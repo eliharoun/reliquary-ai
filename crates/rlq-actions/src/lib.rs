@@ -51,3 +51,6 @@ pub fn default_home() -> Result<std::path::PathBuf> {
         .config_dir()
         .join("reliquary-ai"))
 }
+
+#[cfg(all(unix, feature = "https"))]
+mod remote;

@@ -43,6 +43,12 @@ enum Cmd {
         action: Recovery,
     },
     Save {
+        #[arg(long, default_value = "main")]
+        revision: String,
+        #[arg(long)]
+        include: Vec<String>,
+        #[arg(long)]
+        exclude: Vec<String>,
         folder: String,
         #[arg(long)]
         name: Option<String>,
@@ -205,7 +211,11 @@ fn success(action: &str, data: Value, warnings: &[String]) -> Value {
 }
 fn error(action: &str, f: Fault) -> (u8, Value) {
     let (status, code) = f.status();
-    let msg = if f == Fault::Invalid {
+    let msg = if f == Fault::Restricted {
+        t("restricted")
+    } else if f == Fault::Paused {
+        t("paused")
+    } else if f == Fault::Invalid {
         t("invalid")
     } else {
         t("failed")

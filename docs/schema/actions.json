@@ -208,6 +208,8 @@
       "DAMAGE",
       "UNKNOWN_IDENTITY",
       "OFFLINE",
+      "RESTRICTED",
+      "PAUSED",
       "UNSUPPORTED",
       "REPLAY"
     ],
@@ -298,6 +300,45 @@
           "to",
           "evidence",
           "from"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "hub",
+            "type": "string"
+          },
+          "exclude": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "include": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "repo",
+          "revision",
+          "name",
+          "include",
+          "exclude"
         ],
         "type": "object"
       },
@@ -697,6 +738,45 @@
             "additionalProperties": false,
             "properties": {
               "action": {
+                "const": "hub",
+                "type": "string"
+              },
+              "exclude": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "include": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "type": "string"
+              },
+              "repo": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "repo",
+              "revision",
+              "name",
+              "include",
+              "exclude"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
                 "const": "add",
                 "type": "string"
               },
@@ -869,6 +949,89 @@
           }
         ]
       },
+      "RemoteItem": {
+        "additionalProperties": false,
+        "properties": {
+          "algorithm": {
+            "type": "string"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "size": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "algorithm",
+          "hash"
+        ],
+        "type": "object"
+      },
+      "RemotePlan": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "excluded": {
+            "items": {
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "licence": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revision": {
+            "type": "string"
+          },
+          "selected": {
+            "items": {
+              "$ref": "#/$defs/RemoteItem"
+            },
+            "type": "array"
+          },
+          "uploader": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "uploader",
+          "selected",
+          "excluded",
+          "bytes"
+        ],
+        "type": "object"
+      },
       "Selection": {
         "additionalProperties": false,
         "properties": {
@@ -977,6 +1140,16 @@
       },
       "private_context": {
         "type": "string"
+      },
+      "remote": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/RemotePlan"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "trust_change": {
         "type": "boolean"

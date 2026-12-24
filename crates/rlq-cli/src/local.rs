@@ -259,15 +259,37 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             to: drive,
             from: vec![],
         },
-        Some(Cmd::Save { folder, name }) => {
+        Some(Cmd::Save {
+            folder,
+            name,
+            revision,
+            include,
+            exclude,
+        }) => {
             if !std::path::Path::new(&folder).is_absolute() {
-                return Err(Fault::Offline);
-            }
-            Input::Add {
-                name: name.unwrap_or(archive_name(&folder)?),
-                source: folder,
-                kind: "folder".into(),
-                item: None,
+                if offline {
+                    return Err(Fault::Offline);
+                }
+                if !folder.contains('/') {
+                    look!("search", json!({"choices":cx.search(&folder)?}))
+                }
+                Input::Hub {
+                    name: name.unwrap_or(archive_name(&folder)?),
+                    repo: folder,
+                    revision,
+                    include,
+                    exclude,
+                }
+            } else {
+                if revision != "main" || !include.is_empty() || !exclude.is_empty() {
+                    return Err(Fault::Invalid);
+                }
+                Input::Add {
+                    name: name.unwrap_or(archive_name(&folder)?),
+                    source: folder,
+                    kind: "folder".into(),
+                    item: None,
+                }
             }
         }
         Some(Cmd::Add {
@@ -310,6 +332,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     let warnings = match input {
         Input::Remove { .. } => vec![t("risk")],
         Input::Copy { .. } => vec![t("independence")],
+        Input::Hub { .. } => vec![t("remote")],
         Input::Add { .. } => vec![t("unknown")],
         _ => vec![],
     };

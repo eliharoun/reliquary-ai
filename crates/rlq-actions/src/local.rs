@@ -237,6 +237,10 @@ impl Context {
         let mut copy_bytes = 0u64;
         let mut files = vec![];
         let mut effect = Effect::Change;
+        #[cfg(feature = "https")]
+        let mut remote: Option<RemotePlan> = None;
+        #[cfg(not(feature = "https"))]
+        let remote: Option<RemotePlan> = None;
         let mut catalogue = self.catalogue()?;
         let (root, vault_id, baseline, peak) = match &input {
             Input::Restore { .. } => return Err(Fault::Invalid),
@@ -272,6 +276,25 @@ impl Context {
                     digest(&(m, c.observation))?,
                     copy_bytes.checked_add(65536).ok_or(Fault::Invalid)?,
                 )
+            }
+            #[cfg(not(feature = "https"))]
+            Input::Hub { .. } => return Err(Fault::Offline),
+            #[cfg(feature = "https")]
+            Input::Hub { .. } => {
+                let v = self.open()?;
+                let (_, _, details) = crate::remote::resolve(&input, self.offline)?;
+                let peak = details
+                    .bytes
+                    .checked_mul(3)
+                    .and_then(|n| {
+                        n.checked_add((64 << 20) + 262144 * details.selected.len() as u64)
+                    })
+                    .ok_or(Fault::Invalid)?;
+                copy_bytes = details.bytes;
+                effect = Effect::Costly;
+                let baseline = digest(&(&details, v.descriptor_digest()))?;
+                remote = Some(details);
+                (v.root, Some(v.id.to_string()), baseline, peak)
             }
             Input::Add {
                 name,
@@ -442,12 +465,13 @@ impl Context {
             baseline: digest(&(baseline, self.catalogue()?))?,
             effect,
             offline: self.offline,
-            network: false,
+            network: remote.is_some(),
             execution: false,
             disclosure: false,
             trust_change: false,
             permanent: false,
-            download_bytes: 0,
+            download_bytes: remote.as_ref().map_or(0, |r| r.bytes),
+            remote,
             copy_bytes,
             peak_bytes: peak,
             free_bytes: free,
@@ -500,6 +524,63 @@ impl Context {
         let mut catalogue = self.catalogue()?;
         let bound = |s: String| digest(&(s, &catalogue));
         let (vault_id, model_id) = match input {
+            #[cfg(not(feature = "https"))]
+            Input::Hub { .. } => return Err(Fault::Offline),
+            #[cfg(feature = "https")]
+            Input::Hub {
+                name,
+                repo,
+                revision,
+                ..
+            } => {
+                use rlq_vault::fsx::Phase;
+                let v = self.open()?;
+                let tx = v.writer(host)?;
+                let (mut hub, snapshot, details) = crate::remote::resolve(input, self.offline)?;
+                if p.baseline != bound(digest(&(&details, v.descriptor_digest()))?)?
+                    || Some(&details) != p.remote.as_ref()
+                    || p.vault_id != Some(v.id.to_string())
+                    || v.root.identity().device != p.device
+                    || v.root.identity().inode != p.directory
+                {
+                    return Err(Fault::Changed);
+                }
+                if Timestamp::now().as_second() >= p.expires_at {
+                    return Err(Fault::Expired);
+                }
+                tx.record(id, Phase::Intent, "download")?;
+                let staged = snapshot
+                    .stage(&v.staging, &mut hub, || {
+                        tx.verify().map_err(|_| rlq_source::Error::Storage)
+                    })
+                    .map_err(crate::remote::fault)?;
+                let inv =
+                    disk::Inventory::selected(&staged.directory, "huggingface", staged.mapping)?;
+                for f in &details.selected {
+                    let (stamp, hash) = inv.files.get(&f.path).ok_or(Fault::Damage)?;
+                    if stamp.len != f.size
+                        || staged.digests.get(&f.path) != Some(&records::hex_digest(*hash))
+                    {
+                        return Err(Fault::Damage);
+                    }
+                }
+                let inv = inv.with_origin(disk::OriginInfo {
+                    repo: repo.clone(),
+                    revision: details.revision,
+                    requested: revision.clone(),
+                    licence: details.licence,
+                    evidence: details
+                        .selected
+                        .into_iter()
+                        .map(|f| (f.path, (f.algorithm, f.hash)))
+                        .collect(),
+                })?;
+                tx.verify()?;
+                tx.record(id, Phase::Completed, "download")?;
+                drop(tx);
+                let seal = disk::archive(&v, &local, host, &staged.directory, &inv, name)?;
+                (v.id, Some(seal.pin.model.to_string()))
+            }
             Input::Register => (self.open()?.id, None),
             Input::Forget { vault } => {
                 catalogue.drives.remove(vault);
@@ -1050,6 +1131,7 @@ impl Emergency {
             trust_change: false,
             permanent: false,
             download_bytes: 0,
+            remote: None,
             copy_bytes,
             peak_bytes: peak,
             free_bytes: free,
@@ -1125,4 +1207,18 @@ fn prepare_move(
     records::parse(&bytes).map_err(|_| Fault::Storage)?;
     local.save_catalogue(&bytes)?;
     Ok(())
+}
+
+impl Context {
+    pub fn search(&self, term: &str) -> Result<serde_json::Value> {
+        #[cfg(feature = "https")]
+        {
+            crate::remote::search(term, self.offline)
+        }
+        #[cfg(not(feature = "https"))]
+        {
+            let _ = term;
+            Err(Fault::Offline)
+        }
+    }
 }

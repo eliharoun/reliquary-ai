@@ -1,6 +1,6 @@
 # Reliquary-ai
 
-This development build saves local folders, checks signed archives and repairs recoverable damage offline. Stage 1 qualification is incomplete. Keep your originals and use disposable copies for testing. Downloads, Windows writes, permanent deletion and model execution are unavailable. See [the test ledger](docs/STATUS.md) before relying on this build.
+This development build saves local folders, checks signed archives and repairs recoverable damage offline. Stage 1 qualification is incomplete. Keep your originals and use disposable copies for testing. Native Windows writes, permanent deletion and model execution are unavailable. See [the test ledger](docs/STATUS.md) before relying on this build.
 
 ## Try a local archive
 
@@ -23,6 +23,20 @@ target/release/rlq check sample --no-repair
 The two main commands are interchangeable. Use `reliquary` if `rlq` is taken, or invoke the binary by its full path. Avoid replacing an existing command. With no arguments a terminal offers a menu. For a script use `--json`. A change without approval exits 4 and includes its plan. A preview with `--dry-run` exits 0. For exact replay save the JSON preview in private storage and repeat the same command with `--apply-plan /path/to/plan --yes` in place of `--dry-run`. Plans expire after 30 minutes. Treat plans as private because they contain local paths.
 
 A no-repair check exits 6 on detected damage. Preserve the damaged source. Review `check sample --dry-run` before considering `check sample --yes`. Stop if a drive is unreliable. Keep separate verified copies on independent hardware. Create a second vault with the same local identity and use `copy /path/to/second --model sample` to preview the copy. A remembered path or a second directory does not prove physical independence. Removal moves one entry to trash. It releases no space. Use `undo` to return the latest eligible removal.
+
+## Archive files from Hugging Face
+
+Use the existing vault and private home above. Online search sends your query to Hugging Face. A preview requests metadata. Transfer requires approval.
+
+```sh
+unset RELIQUARY_OFFLINE
+target/release/rlq save Qwen3-0.6B
+target/release/rlq save Qwen/Qwen3-0.6B --revision main --dry-run
+```
+
+Check the uploader, commit, byte counts and paths in the preview. The default archive includes all files, possibly multiple weight formats. Repeat `--include '*.safetensors'` or `--exclude '*.bin'` with different patterns to narrow selection. Exclusions win. A single star matches within a path component, a double star can cross directories and a question mark matches one character within a component. Use the same arguments for approval. Pin the full commit for retries. A paused transfer requires a fresh approval, and previously synced parts are checked before reuse. Budget space for both the archive and retained staging.
+
+Licence labels never filter local saves. Check the terms yourself before use or sharing. Private and gated repositories, unsupported origins and files without usable publisher evidence are unavailable in this anonymous build. A selected archive may lack required companions. It carries no execution or compatibility guarantee. Set `RELIQUARY_OFFLINE=1` to disable remote requests or build with `cargo build -p rlq-cli --no-default-features --locked --release` for local use.
 
 ## Prepare for recovery
 

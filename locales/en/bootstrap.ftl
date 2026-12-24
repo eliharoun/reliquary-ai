@@ -2,6 +2,9 @@ help = Reliquary-ai · Local model archives
     Use reliquary or rlq with an absolute --vault path.
     Set RELIQUARY_HOME to a separate private directory for local records.
 
+    save NAME                  Find up to three public Hub candidates.
+    save OWNER/MODEL           Archive public files at --revision REV.
+                               Use --include or --exclude with path patterns.
     save FOLDER                Save a local folder as an archive.
     add FOLDER [--discover]    Preview or copy a local archive.
     list [MODEL]               Show sealed entries and last known drives.
@@ -19,7 +22,8 @@ help = Reliquary-ai · Local model archives
     recovery export MODEL --to FOLDER [--with-index] | recovery verify FOLDER
 
     Use --dry-run for a preview. Scripts need --yes to apply changes.
-    Use --json for scripts or --plain for text. All actions work offline.
+    Use --json for scripts or --plain for text.
+    Hub search and save require network access.
     This development build leaves drive independence unconfirmed.
 invalid = Reliquary-ai does not recognise this command. Your files are unchanged.
     Run reliquary --help to see the available options.
@@ -62,3 +66,8 @@ independent = Use only evidence you previously saved and kept separately.
 quick-match = Quick inspection found unchanged file details. Contents were not read in full.
 quick-change = File details changed or are incomplete. Run check with --no-repair.
 quick-unknown = No previous full check is available. Run check with --no-repair.
+remote = Saves a public archive without running it. Licence labels do not prevent a local save. Review the source terms before use. Sharing is disabled. Verified download parts stay in staging for retry.
+restricted = The source requires access or the repository may be private.
+    Check the official repository page. No alternative source was tried.
+paused = The download paused. Repeat the save preview for the same revision.
+    Verified parts can be reused with a new approval.

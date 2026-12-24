@@ -195,7 +195,7 @@ pub enum Location {
 }
 
 impl Transaction<'_> {
-    pub(crate) fn verify(&self) -> Result<()> {
+    pub fn verify(&self) -> Result<()> {
         self.guard.verify()?;
         self.vault.unchanged()
     }

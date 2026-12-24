@@ -86,7 +86,16 @@ fn walk(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct OriginInfo {
+    pub repo: String,
+    pub revision: String,
+    pub requested: String,
+    pub licence: Option<String>,
+    pub evidence: BTreeMap<String, (String, String)>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Inventory {
+    origin: Option<OriginInfo>,
     kind: String,
     mapping: BTreeMap<String, String>,
     pub files: BTreeMap<String, (Stamp, [u8; 32])>,
@@ -106,6 +115,7 @@ impl Inventory {
             files,
             kind: "folder".into(),
             mapping: BTreeMap::new(),
+            origin: None,
         })
     }
     pub fn selected(
@@ -114,7 +124,7 @@ impl Inventory {
         mapping: BTreeMap<String, String>,
     ) -> Result<Self> {
         ensure(
-            matches!(kind, "ollama" | "hf_cache" | "lmstudio")
+            matches!(kind, "ollama" | "hf_cache" | "lmstudio" | "huggingface")
                 && !mapping.is_empty()
                 && mapping.len() <= 65536
                 && crate::paths::distinct(mapping.keys().map(String::as_str)),
@@ -127,14 +137,22 @@ impl Inventory {
         Ok(Self {
             files,
             kind: kind.into(),
+            origin: None,
             mapping,
         })
+    }
+    pub fn with_origin(mut self, origin: OriginInfo) -> Result<Self> {
+        ensure(self.kind == "huggingface" && self.files.keys().eq(origin.evidence.keys()))?;
+        self.origin = Some(origin);
+        Ok(self)
     }
     fn refresh(&self, source: &Directory) -> Result<Self> {
         if self.mapping.is_empty() {
             Self::scan(source)
         } else {
-            Self::selected(source, &self.kind, self.mapping.clone())
+            let mut updated = Self::selected(source, &self.kind, self.mapping.clone())?;
+            updated.origin = self.origin.clone();
+            Ok(updated)
         }
     }
     pub fn sizes(&self) -> Vec<u64> {
@@ -459,6 +477,14 @@ pub fn archive(
         let check = inspect(vault, local, &existing)?;
         if check.pin.content == content {
             ensure(check.intact())?;
+            if let Some(origin) = &plan.origin {
+                let raw = limited(&existing, "model.json", 16 << 20)?.ok_or(BAD)?;
+                let doc = records::parse(&raw).map_err(|_| BAD)?;
+                ensure(
+                    doc.pointer("/source/repo") == Some(&json!(origin.repo))
+                        && doc.pointer("/source/revision") == Some(&json!(origin.revision)),
+                )?;
+            }
             return Ok(Sealed {
                 leaf: first,
                 pin: check.pin,
@@ -479,7 +505,12 @@ pub fn archive(
         payload.copy_verified(path, f, &hex)?;
         let full = format!("files/{path}");
 
-        files.push(json!({"path":full,"size":stamp.len,"sha256":hex,"role":"optional","publisher_hash":null,"matched_publisher":false}));
+        let evidence = plan
+            .origin
+            .as_ref()
+            .and_then(|o| o.evidence.get(path))
+            .map(|(algorithm, value)| json!({"algorithm":algorithm,"value":value}));
+        files.push(json!({"path":full,"size":stamp.len,"sha256":hex,"role":"optional","publisher_hash":evidence,"matched_publisher":evidence.is_some()}));
         incoming.push((full, stamp.len, *hash));
     }
     let expected = incoming
@@ -506,13 +537,29 @@ pub fn archive(
     repair.copy_verified("index.copy.bin", repair.read("index.bin")?, &index_hash)?;
 
     let id = Uuid::now_v7();
+    let origin = plan.origin.as_ref();
+    let licence = origin.and_then(|o| o.licence.as_ref());
+    let licence_file = plan
+        .files
+        .keys()
+        .find(|k| {
+            matches!(
+                k.to_ascii_lowercase().as_str(),
+                "license" | "license.md" | "license.txt" | "licence" | "licence.md" | "licence.txt"
+            )
+        })
+        .map(|k| format!("files/{k}"));
+    let mut missing = vec!["publisher"];
+    if licence.is_none() {
+        missing.push("licence");
+    }
     let record = json!({
     "format":1,"id":id,"name":name,"slug":name,"publisher":null,"original_publisher":null,
-    "source":{"kind":plan.kind,"saved_at":jiff::Timestamp::now().to_string(),"repo":null,"revision":null,"requested":null},
+    "source":{"kind":plan.kind,"saved_at":jiff::Timestamp::now().to_string(),"repo":origin.map(|o|&o.repo),"revision":origin.map(|o|&o.revision),"requested":origin.map(|o|&o.requested)},
     "variant":{"purpose":"archive","label":"original","entry":null,"projector":null},
-    "licence":{"id":null,"file":null,"allows_sharing":false,"gated":false},
+    "licence":{"id":licence,"file":licence_file,"allows_sharing":false,"gated":false},
     "files":files,"total_bytes":plan.total()?,"model":{"format":"unknown"},
-    "capabilities":{"chat":"unknown","vision":"unknown"},"missing":["publisher","licence"],
+    "capabilities":{"chat":"unknown","vision":"unknown"},"missing":missing,
     "repair":{"format":"rlq-rs-1","index_sha256":index_hash,"recovery_sha256":hex_digest(seal.recovery_hash)},
     "content_id":content,"made_by":"Reliquary-ai 0.1.0"
     });

@@ -1,3 +1,3 @@
 archive = This is a local archive. It has not been tested for use.
-    The publisher and licence are unknown. Check the source before sharing.
+    Check model.json and the source terms. Sharing permission is unconfirmed.
     Use SHA256SUMS to check the files. Keep a second copy on another drive.

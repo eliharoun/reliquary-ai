@@ -16,6 +16,8 @@ pub enum Fault {
     Damage,
     UnknownIdentity,
     Offline,
+    Restricted,
+    Paused,
     Unsupported,
     Replay,
 }
@@ -31,6 +33,8 @@ impl Fault {
             Self::InsufficientSpace => (8, "NOT_ENOUGH_SPACE"),
             Self::Damage => (6, "DAMAGED"),
             Self::UnknownIdentity => (4, "IDENTITY_UNCONFIRMED"),
+            Self::Restricted => (10, "SOURCE_RESTRICTED"),
+            Self::Paused => (5, "TRANSFER_PAUSED"),
             Self::Offline => (5, "SOURCE_UNAVAILABLE"),
             Self::Unsupported => (2, "UNSUPPORTED"),
             Self::Replay => (4, "PLAN_USED"),
@@ -63,6 +67,13 @@ pub enum Input {
         to: String,
         evidence: String,
         from: Vec<String>,
+    },
+    Hub {
+        repo: String,
+        revision: String,
+        name: String,
+        include: Vec<String>,
+        exclude: Vec<String>,
     },
     Add {
         name: String,
@@ -99,6 +110,7 @@ impl Input {
         match self {
             Self::Export { .. } => "recovery.export",
             Self::Restore { .. } => "recovery.restore",
+            Self::Hub { .. } => "save",
             Self::Add { .. } => "add",
             Self::Register => "vault.register",
             Self::Forget { .. } => "vault.forget",
@@ -128,7 +140,27 @@ pub struct Selection {
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct RemotePlan {
+    pub revision: String,
+    pub licence: Option<String>,
+    pub uploader: String,
+    pub selected: Vec<RemoteItem>,
+    pub excluded: Vec<(String, u64, String)>,
+    pub bytes: u64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RemoteItem {
+    pub path: String,
+    pub size: u64,
+    pub algorithm: String,
+    pub hash: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Plan {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<RemotePlan>,
     pub version: u32,
     pub plan_id: String,
     pub created_at: i64,
