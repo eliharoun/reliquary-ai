@@ -1,0 +1,12 @@
+[package]
+name = "parser-fuzz"
+version = "0.1.0"
+license = "Apache-2.0"
+edition = "2024"
+publish = false
+[workspace]
+resolver = "3"
+[dependencies]
+rlq-model = {path="../crates/rlq-model"}
+rlq-repair = {path="../crates/rlq-repair"}
+sha2 = "0.11"

@@ -309,6 +309,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rlq-model"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rlq-repair"
 version = "0.1.0"
 dependencies = [

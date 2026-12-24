@@ -1,0 +1,22 @@
+name: Nightly parser mutation
+on:
+  schedule:
+    - cron: '19 4 * * *'
+permissions:
+  contents: read
+jobs:
+  mutate:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        parser: [index, gguf, safetensors]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo install cargo-deny --version 0.22.3 --locked
+      - run: cargo fetch --manifest-path fuzz/Cargo.toml --locked
+      - run: cargo deny --manifest-path fuzz/Cargo.toml --config deny.toml check
+      - run: cargo build --manifest-path fuzz/Cargo.toml --offline --release --locked
+      - run: fuzz/target/release/parser-fuzz ${{ matrix.parser }}
