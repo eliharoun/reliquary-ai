@@ -527,3 +527,64 @@ impl Directory {
         ensure(crate::records::hex_digest(crate::disk::sha(self.read(name)?)?) == expected)
     }
 }
+
+/// One private job subdirectory per file. The exclusive part lock also
+/// serialises sidecar replacement. Never open a path supplied by the sidecar.
+pub struct Part<'a> {
+    dir: &'a Directory,
+    file: File,
+}
+impl Directory {
+    pub fn part(&self) -> Result<Part<'_>> {
+        self.controlled()?;
+        let file = self.open("data.part", OFlags::RDWR | OFlags::CREATE)?;
+        file.try_lock()
+            .map_err(|e| Failure::from(io::Error::from(e)))?;
+        self.file.sync_all()?;
+        Ok(Part { dir: self, file })
+    }
+}
+impl Part<'_> {
+    pub fn sidecar(&self) -> Result<Option<Vec<u8>>> {
+        self.dir.same("data.part", &self.file)?;
+        let file = match self.dir.read("data.part.json") {
+            Err(Failure(io::ErrorKind::NotFound)) => return Ok(None),
+            r => r?,
+        };
+        let mut buf = Vec::new();
+        file.take(16_777_217).read_to_end(&mut buf)?;
+        ensure(buf.len() <= 16_777_216)?;
+        Ok(Some(buf))
+    }
+    pub fn read(&self, offset: u64, buf: &mut [u8]) -> Result<()> {
+        use std::os::unix::fs::FileExt;
+        self.dir.same("data.part", &self.file)?;
+        self.file.read_exact_at(buf, offset)?;
+        Ok(())
+    }
+    pub fn commit(&mut self, offset: u64, bytes: &[u8], checkpoint: &[u8]) -> Result<()> {
+        use std::os::unix::fs::FileExt;
+        self.dir.controlled()?;
+        self.dir.same("data.part", &self.file)?;
+        ensure(bytes.len() <= 8 << 20 && checkpoint.len() <= 16 << 20)?;
+        let (unit, free) = self.dir.available()?;
+        super::space(
+            [bytes.len() as u64, checkpoint.len() as u64],
+            unit,
+            free,
+            false,
+        )
+        .map_err(|_| Failure(io::ErrorKind::StorageFull))?;
+        let replace = self.sidecar()?.is_some();
+        self.file.write_all_at(bytes, offset)?;
+        self.file.sync_all()?;
+        self.dir.same("data.part", &self.file)?;
+        install_named(
+            &self.dir.file,
+            "data.part.json",
+            checkpoint,
+            replace,
+            |_| {},
+        )
+    }
+}

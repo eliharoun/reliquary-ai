@@ -20,7 +20,7 @@ Use planned, in progress, locally verified, pending evidence, accepted or blocke
 | 1.2 | cbe8094 | V01, V14, V15 and memory probe | Pending | arm64 and translated x64 | Pending | Memory target missed. Native x64 still required. |
 | 1.3 | 32fe1af | 11 model tests | Type check | arm64 and translated x64 | Type check | Seeded mutations passed. cargo-fuzz pending licence review. |
 | 1.4 | dad8280 | Vault primitives | Type check only | Native arm64, translated x64 | Type checks | Windows mutations unavailable. Secure writer qualification pending. |
-| 1.5 | d834ea3 + follow-up | 46 workspace tests | Type check | arm64 | Type checks | Local archive and disk repair tests passed. See follow-up limitations. |
+| 1.5 | d834ea3 + 632213c | 46 workspace tests | Type check | arm64 | Type checks | Local archive and disk repair tests passed. See follow-up limitations. |
 
 ## External probes and decisions
 
@@ -74,3 +74,9 @@ For each gate record tested build, OS and processor, device class, scenario IDs,
 - Added rlq-vault disk and fsx code, transaction tests and a localised archive README. Root fmt check, policy, Clippy, locked build, 46 locked tests and workspace cargo-deny exited 0. One early rebuild failed because an anonymous scratch file has no directory link. The replacement now verifies its newly linked sibling directly against the authenticated digest before and after rename.
 - On disposable private local directories, the tests published a verified signed archive, independently rechecked it, tolerated an identical repeat, rebuilt the primary index and parity, repaired two corrupted blocks and a missing empty file, and refused stale or insufficient repairs. No original source edits. Full checks rescan, without treating saved timestamps as proof.
 - This is a local archive API, with unknown licence, no publisher attribution and no runtime claims. It requires controlled directories, sufficient space and a local signer. Tail disposal, durable job resume, repair of missing record replicas, complete drive classification, Windows and the remaining crash matrix are pending. No gate passed. Proceed only with independent Stage 1 work.
+
+### 1.6 • Independent source work • 2026-12-24 macOS arm64
+
+- Explicit anonymous python3 tests/contracts/probe.py against sentence-transformers/all-MiniLM-L6-v2 returned revision 1110a243fdf4706b3f48f1d95db1a4f5529b4d41, gated false, apache-2.0, Git and LFS evidence. Search returned 50. Config returned 307 then 206, bytes 0–15 of 612. Missing entry returned 404 EntryNotFound. Scrubbed sample in tests/contracts/hub-2026-12-24.jsonl. Recheck before depending on changed endpoints or release. No tokens or model weights used.
+- rlq-source and vault fsx tests cover 20 interruption points, denied responses, range errors, on-disk resume and corrupt checkpointed data. No live download adapter, credential adapter, full HTTP retry scheduler, parallel transfer or unattended fallback. The all-target licence rejection for the prescribed HTTP dependency remains open. Next independent task is 1.7.
+- Root format check, policy, Clippy, locked build, 50 locked tests and workspace cargo-deny exited 0.

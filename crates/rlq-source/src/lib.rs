@@ -1,0 +1,306 @@
+#![forbid(unsafe_code)]
+//! Offline Hub contract and bounded transfer protocol. No ambient network access.
+use rlq_vault::{
+    paths,
+    records::{self, hex_digest},
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{io::Read, ops::Range};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Invalid,
+    Restricted,
+    Throttled,
+    Unavailable,
+    Interrupted,
+    Replan,
+    Restart,
+    Storage,
+    Cancelled,
+    Mismatch,
+}
+pub type Result<T> = std::result::Result<T, Error>;
+#[derive(Debug, PartialEq, Eq, Clone, Serialize)]
+pub enum Evidence {
+    Sha256(String),
+    Git1(String),
+    Git256(String),
+}
+#[derive(Debug, PartialEq, Eq, Clone, Serialize)]
+pub struct RemoteFile {
+    pub repo: String,
+    pub revision: String,
+    pub path: String,
+    pub size: u64,
+    pub hash: Option<Evidence>,
+}
+fn hex(s: &str, n: usize) -> bool {
+    s.len() == n
+        && s.bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+}
+fn escape(s: &str) -> String {
+    let mut result = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+            result.push(b as char)
+        } else {
+            result.push_str(&format!("%{b:02X}"))
+        }
+    }
+    result
+}
+impl RemoteFile {
+    pub fn request(&self) -> Result<String> {
+        if self.repo.split('/').count() != 2
+            || !paths::valid(&self.repo)
+            || !paths::valid(&self.path)
+            || !hex(&self.revision, 40)
+        {
+            return Err(Error::Invalid);
+        }
+        Ok(format!(
+            "/{}/resolve/{}/{}",
+            escape(&self.repo),
+            self.revision,
+            escape(&self.path)
+        ))
+    }
+}
+pub fn resolve(repo: &str, bytes: &[u8]) -> Result<Vec<RemoteFile>> {
+    let v = records::parse(bytes).map_err(|_| Error::Invalid)?;
+    if v.get("gated").and_then(|v| v.as_bool()) != Some(false)
+        || v.get("private").is_some_and(|x| x.as_bool() != Some(false))
+    {
+        return Err(Error::Restricted);
+    }
+    if v.get("id").is_some_and(|id| id.as_str() != Some(repo)) {
+        return Err(Error::Replan);
+    }
+    let revision = v
+        .get("sha")
+        .and_then(|v| v.as_str())
+        .ok_or(Error::Invalid)?;
+    let mut files = Vec::new();
+    for entry in v
+        .get("siblings")
+        .and_then(|v| v.as_array())
+        .ok_or(Error::Invalid)?
+    {
+        let path = entry
+            .get("rfilename")
+            .and_then(|v| v.as_str())
+            .ok_or(Error::Invalid)?;
+        let size = entry
+            .get("size")
+            .and_then(|v| v.as_u64())
+            .ok_or(Error::Invalid)?;
+        let hash = if let Some(lfs) = entry.get("lfs").filter(|v| !v.is_null()) {
+            let value = lfs
+                .get("sha256")
+                .and_then(|v| v.as_str())
+                .ok_or(Error::Invalid)?;
+            if !hex(value, 64) || lfs.get("size").is_some_and(|n| n.as_u64() != Some(size)) {
+                return Err(Error::Invalid);
+            }
+            Some(Evidence::Sha256(value.into()))
+        } else {
+            match entry.get("blobId").and_then(|v| v.as_str()) {
+                Some(s) if hex(s, 40) => Some(Evidence::Git1(s.into())),
+                Some(s) if hex(s, 64) => Some(Evidence::Git256(s.into())),
+                _ => None,
+            }
+        };
+        let file = RemoteFile {
+            repo: repo.into(),
+            revision: revision.into(),
+            path: path.into(),
+            size,
+            hash,
+        };
+        file.request()?;
+        files.push(file);
+    }
+    if files.is_empty() || !paths::distinct(files.iter().map(|f| f.path.as_str())) {
+        return Err(Error::Invalid);
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(files)
+}
+
+pub struct Response<'a> {
+    pub status: u16,
+    pub restriction: bool,
+    pub encoding: Option<String>,
+    pub range: Option<String>,
+    pub body: Box<dyn Read + 'a>,
+}
+pub trait RangeSource {
+    fn open(&mut self, file: &RemoteFile, range: Range<u64>) -> Result<Response<'_>>;
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Checkpoint {
+    pub identity: String,
+    pub start: u64,
+    pub end: u64,
+    pub sha256: String,
+}
+pub trait Sink {
+    fn checkpoints(&self) -> Result<Vec<Checkpoint>>;
+    fn read(&self, start: u64, buf: &mut [u8]) -> Result<()>;
+    /// Persist bytes, sync, then replace the checkpoint atomically.
+    fn commit(&mut self, part: Checkpoint, data: &[u8]) -> Result<()>;
+}
+const CHUNK: u64 = 8 << 20;
+
+pub fn validate(response: &Response<'_>, range: Range<u64>, size: u64) -> Result<()> {
+    if response.restriction || matches!(response.status, 401 | 403 | 451) {
+        return Err(Error::Restricted);
+    }
+    if range.start >= range.end || range.end > size {
+        return Err(Error::Invalid);
+    }
+    match response.status {
+        206 => {}
+        200 => return Err(Error::Restart),
+        416 => return Err(Error::Replan),
+        429 => return Err(Error::Throttled),
+        _ => return Err(Error::Unavailable),
+    }
+    let expected = format!("bytes {}-{}/{}", range.start, range.end - 1, size);
+    if response.range.as_ref() != Some(&expected)
+        || response
+            .encoding
+            .as_deref()
+            .is_some_and(|s| !s.eq_ignore_ascii_case("identity"))
+    {
+        return Err(Error::Invalid);
+    }
+    Ok(())
+}
+
+/// One active range per worker. Each part belongs to one approved immutable file.
+/// Require a trusted publisher digest for this resumable path.
+pub fn transfer(
+    file: &RemoteFile,
+    source: &mut impl RangeSource,
+    sink: &mut impl Sink,
+    mut poll: impl FnMut() -> Result<()>,
+) -> Result<String> {
+    file.request()?;
+    let evidence = file.hash.as_ref().ok_or(Error::Restart)?;
+    let identity = records::digest(&serde_json::to_vec(file).map_err(|_| Error::Invalid)?);
+    let mut local = Sha256::new();
+    let prefix = format!("blob {}\0", file.size);
+    let mut git1 = sha1::Sha1::new_with_prefix(&prefix);
+    let mut git256 = Sha256::new_with_prefix(&prefix);
+    let mut consume = |bytes: &[u8]| {
+        local.update(bytes);
+        match evidence {
+            Evidence::Git1(_) => git1.update(bytes),
+            Evidence::Git256(_) => git256.update(bytes),
+            _ => {}
+        }
+    };
+    let mut buf = vec![0; CHUNK as usize];
+    let mut start = 0u64;
+    for part in sink.checkpoints()? {
+        poll()?;
+        if part.identity != identity
+            || part.start != start
+            || part.end <= start
+            || part.end != start.saturating_add(CHUNK).min(file.size)
+        {
+            return Err(Error::Replan);
+        }
+        let bytes = buf
+            .get_mut(..(part.end - start) as usize)
+            .ok_or(Error::Invalid)?;
+        sink.read(start, bytes)?;
+        if records::digest(bytes) != part.sha256 {
+            return Err(Error::Restart);
+        }
+        consume(bytes);
+        start = part.end;
+    }
+    while start < file.size {
+        poll()?;
+        let end = start.saturating_add(CHUNK).min(file.size);
+        let mut response = source.open(file, start..end)?;
+        validate(&response, start..end, file.size)?;
+        let bytes = buf
+            .get_mut(..(end - start) as usize)
+            .ok_or(Error::Invalid)?;
+        for piece in bytes.chunks_mut(65536) {
+            poll()?;
+            response
+                .body
+                .read_exact(piece)
+                .map_err(|_| Error::Interrupted)?;
+        }
+        if response
+            .body
+            .read(&mut [0])
+            .map_err(|_| Error::Interrupted)?
+            != 0
+        {
+            return Err(Error::Invalid);
+        }
+        consume(bytes);
+        sink.commit(
+            Checkpoint {
+                identity: identity.clone(),
+                start,
+                end,
+                sha256: records::digest(bytes),
+            },
+            bytes,
+        )?;
+        start = end;
+    }
+    let digest = hex_digest(local.finalize().into());
+    let matched = match evidence {
+        Evidence::Sha256(s) => s == &digest,
+        Evidence::Git256(s) => s == &hex_digest(git256.finalize().into()),
+        Evidence::Git1(s) => {
+            s == &git1
+                .finalize()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        }
+    };
+    if !matched {
+        return Err(Error::Mismatch);
+    }
+    Ok(digest)
+}
+
+#[cfg(unix)]
+impl Sink for rlq_vault::fsx::Part<'_> {
+    fn checkpoints(&self) -> Result<Vec<Checkpoint>> {
+        let Some(raw) = self.sidecar().map_err(|_| Error::Storage)? else {
+            return Ok(Vec::new());
+        };
+        serde_json::from_slice(&raw).map_err(|_| Error::Invalid)
+    }
+    fn read(&self, start: u64, buf: &mut [u8]) -> Result<()> {
+        self.read(start, buf).map_err(|_| Error::Storage)
+    }
+    fn commit(&mut self, part: Checkpoint, data: &[u8]) -> Result<()> {
+        let mut parts = self.checkpoints()?;
+        let start = part.start;
+        if parts.last().map_or(0, |p| p.end) != start
+            || part.end.checked_sub(start) != Some(data.len() as u64)
+            || part.sha256 != records::digest(data)
+        {
+            return Err(Error::Invalid);
+        }
+        parts.push(part);
+        let raw = serde_json::to_vec(&parts).map_err(|_| Error::Invalid)?;
+        self.commit(start, data, &raw).map_err(|_| Error::Storage)
+    }
+}
