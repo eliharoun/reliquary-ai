@@ -507,6 +507,7 @@ dependencies = [
  "blake3",
  "caseless",
  "ed25519-dalek",
+ "fluent",
  "getrandom",
  "jiff",
  "rlq-repair",

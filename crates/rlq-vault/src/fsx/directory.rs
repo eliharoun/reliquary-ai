@@ -314,3 +314,216 @@ impl Directory {
         Ok(lock)
     }
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+pub struct Stamp {
+    pub device: u64,
+    pub inode: u64,
+    pub len: u64,
+    pub modified: (i64, i64),
+    pub changed: (i64, i64),
+}
+impl Stamp {
+    pub fn read(file: &File) -> Result<Self> {
+        let m = file.metadata()?;
+        ensure(m.is_file() && m.nlink() == 1)?;
+        Ok(Self {
+            device: m.dev(),
+            inode: m.ino(),
+            len: m.len(),
+            modified: (m.mtime(), m.mtime_nsec()),
+            changed: (m.ctime(), m.ctime_nsec()),
+        })
+    }
+}
+
+impl Directory {
+    pub(crate) fn controlled(&self) -> Result<()> {
+        self.private()?;
+        #[cfg(target_os = "macos")]
+        {
+            let info = fs::fstatfs(&self.file)?;
+            let name: Vec<u8> = info
+                .f_fstypename
+                .iter()
+                .take_while(|&&x| x != 0)
+                .map(|&x| x as u8)
+                .collect();
+            ensure(name == b"apfs")?;
+        }
+        #[cfg(target_os = "linux")]
+        ensure(matches!(
+            fs::fstatfs(&self.file)?.f_type as u64,
+            0xef53 | 0x9123683e | 0x58465342 | 0x794c7630 | 0x01021994
+        ))?;
+        Ok(())
+    }
+    pub fn entries(&self) -> Result<Vec<(String, bool)>> {
+        self.verify()?;
+        let mut names = Vec::new();
+        for item in fs::Dir::read_from(&self.file)? {
+            let item = item?;
+            let name = item.file_name().to_str().map_err(|_| INVALID)?;
+            if matches!(name, "." | "..") {
+                continue;
+            }
+            ensure(paths::component(name) && names.len() < 100_000)?;
+            let st = fs::statat(&self.file, name, AtFlags::SYMLINK_NOFOLLOW)?;
+            let is_dir = match FileType::from_raw_mode(st.st_mode) {
+                FileType::Directory => true,
+                FileType::RegularFile if st.st_nlink == 1 => false,
+                _ => return Err(INVALID),
+            };
+            names.push((name.to_owned(), is_dir));
+        }
+        ensure(paths::distinct(names.iter().map(|(n, _)| n.as_str())))?;
+        names.sort_unstable();
+        self.verify()?;
+        Ok(names)
+    }
+    pub(crate) fn relative(&self, path: &str, create: bool) -> Result<Self> {
+        ensure(paths::valid(path) && path.split('/').count() <= 64)?;
+        let mut dir = self.copy_handle()?;
+        for part in path.split('/') {
+            dir = match dir.child(part) {
+                Err(Failure(io::ErrorKind::NotFound)) if create => {
+                    dir.controlled()?;
+                    dir.mkdir(part)?
+                }
+                res => res?,
+            };
+        }
+        Ok(dir)
+    }
+    pub(crate) fn parent_of<'a>(&self, path: &'a str, create: bool) -> Result<(Self, &'a str)> {
+        ensure(paths::valid(path))?;
+        match path.rsplit_once('/') {
+            Some((p, n)) => Ok((self.relative(p, create)?, n)),
+            None => Ok((self.copy_handle()?, path)),
+        }
+    }
+    pub fn read_path(&self, path: &str) -> Result<File> {
+        let (p, n) = self.parent_of(path, false)?;
+        p.read(n)
+    }
+    pub(crate) fn fresh(&self, name: &str) -> Result<File> {
+        self.controlled()?;
+        self.open(name, OFlags::RDWR | OFlags::CREATE | OFlags::EXCL)
+    }
+    pub(crate) fn finish(&self, name: &str, mut file: File) -> Result<()> {
+        file.flush()?;
+        file.sync_all()?;
+        self.verify()?;
+        self.same(name, &file)?;
+        self.file.sync_all()?;
+        Ok(())
+    }
+    pub(crate) fn scratch(&self) -> Result<File> {
+        let name = super::temporary()?;
+        let file = self.fresh(&name)?;
+        fs::unlinkat(&self.file, &name, AtFlags::empty())?;
+        ensure(file.metadata()?.nlink() == 0)?;
+        Ok(file)
+    }
+    pub(crate) fn copy_verified(&self, path: &str, mut source: File, expected: &str) -> Result<()> {
+        use sha2::{Digest, Sha256};
+        let (p, name) = self.parent_of(path, true)?;
+        let stamp = Stamp::read(&source)?;
+        let mut dst = p.fresh(name)?;
+        let mut sha = Sha256::new();
+        let mut buf = [0u8; 65536];
+        let mut left = stamp.len;
+        while left != 0 {
+            let n = left.min(buf.len() as u64);
+            let part = buf.get_mut(..n as usize).ok_or(INVALID)?;
+            source.read_exact(part)?;
+            sha.update(&*part);
+            dst.write_all(part)?;
+            left -= n;
+        }
+        ensure(
+            Stamp::read(&source)? == stamp
+                && crate::records::hex_digest(sha.finalize().into()) == expected,
+        )?;
+        p.finish(name, dst)
+    }
+    pub(crate) fn patch(
+        &self,
+        path: &str,
+        old: Option<Stamp>,
+        offset: u64,
+        bytes: &[u8],
+    ) -> Result<Stamp> {
+        use std::os::unix::fs::FileExt;
+        let (p, name) = self.parent_of(path, old.is_none())?;
+        p.controlled()?;
+        let f = match old {
+            Some(stamp) => {
+                let f = p.open(name, OFlags::RDWR)?;
+                ensure(Stamp::read(&f)? == stamp)?;
+                f
+            }
+            None => p.fresh(name)?,
+        };
+        f.try_lock()
+            .map_err(|e| Failure::from(io::Error::from(e)))?;
+        let m = f.metadata()?;
+        ensure(m.uid() == rustix::process::geteuid().as_raw() && m.mode() & 0o077 == 0)?;
+        p.verify()?;
+        p.same(name, &f)?;
+        f.write_all_at(bytes, offset)?;
+        f.sync_all()?;
+        p.same(name, &f)?;
+        p.file.sync_all()?;
+        Stamp::read(&f)
+    }
+}
+
+impl Directory {
+    pub(crate) fn belongs_to(&self, root: &Directory) -> Result<()> {
+        self.controlled()?;
+        if self.identity == root.identity {
+            return root.verify();
+        }
+        self.parent.as_ref().ok_or(INVALID)?.0.belongs_to(root)
+    }
+    pub(crate) fn save_patch(file: &mut File, path: &str, offset: u64, bytes: &[u8]) -> Result<()> {
+        let len = u16::try_from(path.len()).map_err(|_| INVALID)?;
+        let n = u32::try_from(bytes.len()).map_err(|_| INVALID)?;
+        file.write_all(&len.to_le_bytes())?;
+        file.write_all(path.as_bytes())?;
+        file.write_all(&offset.to_le_bytes())?;
+        file.write_all(&n.to_le_bytes())?;
+        file.write_all(super::patch_hash(path, offset, bytes).as_bytes())?;
+        file.write_all(bytes)?;
+        Ok(())
+    }
+    pub(crate) fn swap_verified(
+        &self,
+        name: &str,
+        file: File,
+        old: Option<Stamp>,
+        expected: &str,
+    ) -> Result<()> {
+        use io::Seek;
+        self.controlled()?;
+        ensure(paths::component(name))?;
+        let tmp = super::temporary()?;
+        let mut out = self.fresh(&tmp)?;
+        let mut input = file;
+        input.rewind()?;
+
+        io::copy(&mut input, &mut out)?;
+        self.finish(&tmp, out)?;
+        ensure(crate::records::hex_digest(crate::disk::sha(self.read(&tmp)?)?) == expected)?;
+        self.verify()?;
+        if let Some(expected) = old {
+            ensure(Stamp::read(&self.read(name)?)? == expected)?;
+            fs::renameat(&self.file, &tmp, &self.file, name)?;
+        } else {
+            fs::renameat_with(&self.file, &tmp, &self.file, name, RenameFlags::NOREPLACE)?;
+        }
+        self.file.sync_all()?;
+        ensure(crate::records::hex_digest(crate::disk::sha(self.read(name)?)?) == expected)
+    }
+}

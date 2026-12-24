@@ -20,7 +20,7 @@ Use planned, in progress, locally verified, pending evidence, accepted or blocke
 | 1.2 | cbe8094 | V01, V14, V15 and memory probe | Pending | arm64 and translated x64 | Pending | Memory target missed. Native x64 still required. |
 | 1.3 | 32fe1af | 11 model tests | Type check | arm64 and translated x64 | Type check | Seeded mutations passed. cargo-fuzz pending licence review. |
 | 1.4 | dad8280 | Vault primitives | Type check only | Native arm64, translated x64 | Type checks | Windows mutations unavailable. Secure writer qualification pending. |
-| 1.5 | In progress | 44 workspace tests | Type check | arm64 | Type checks | Read-only assessment and scratch recovery. No production repair or seal publication. |
+| 1.5 | d834ea3 + follow-up | 46 workspace tests | Type check | arm64 | Type checks | Local archive and disk repair tests passed. See follow-up limitations. |
 
 ## External probes and decisions
 
@@ -68,3 +68,9 @@ For each gate record tested build, OS and processor, device class, scenario IDs,
 - Synthetic in-memory coverage includes V02–V08 block reconstruction and refusal arithmetic, altered versus absent replicas, truncated or missing data, long files, extra entries, permission errors, changed staging and index rebuild. V07 produced zero replacement callbacks with one missing equation in the final window. These tests do not establish disk-level refusal or accepted release cases.
 - Next task remains 1.5. Enforce stable snapshots and trusted write capabilities before integration. Finish staged read-back and durable promotion, verified positioned writes, missing files, permanent tail controls, interrupted job recovery, checkpoint continuity, donor fixtures and fault tests. The current callbacks are internal and never exposed as permission to modify a sealed model.
 - Outstanding decisions include the exact decoder geometry versus the memory target and the two package-specific licence findings. No owner permission inferred. The full-version licence failure blocks integration of the specified web stack. No 1.6 work or later stage has begun. No platform gate, public probe, real model trial or release has been completed.
+
+### 1.5 follow-up • 2026-12-24 • macOS arm64
+
+- Added rlq-vault disk and fsx code, transaction tests and a localised archive README. Root fmt check, policy, Clippy, locked build, 46 locked tests and workspace cargo-deny exited 0. One early rebuild failed because an anonymous scratch file has no directory link. The replacement now verifies its newly linked sibling directly against the authenticated digest before and after rename.
+- On disposable private local directories, the tests published a verified signed archive, independently rechecked it, tolerated an identical repeat, rebuilt the primary index and parity, repaired two corrupted blocks and a missing empty file, and refused stale or insufficient repairs. No original source edits. Full checks rescan, without treating saved timestamps as proof.
+- This is a local archive API, with unknown licence, no publisher attribution and no runtime claims. It requires controlled directories, sufficient space and a local signer. Tail disposal, durable job resume, repair of missing record replicas, complete drive classification, Windows and the remaining crash matrix are pending. No gate passed. Proceed only with independent Stage 1 work.

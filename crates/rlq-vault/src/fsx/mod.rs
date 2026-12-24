@@ -257,3 +257,13 @@ pub fn replay(
         visit(event)?;
     }
 }
+
+#[cfg(unix)]
+pub(crate) fn patch_hash(path: &str, offset: u64, data: &[u8]) -> blake3::Hash {
+    let mut hash = blake3::Hasher::new();
+    hash.update(&(path.len() as u64).to_le_bytes());
+    hash.update(path.as_bytes());
+    hash.update(&offset.to_le_bytes());
+    hash.update(data);
+    hash.finalize()
+}

@@ -187,3 +187,33 @@ pub enum Location {
     Staged,
     NeedsAuthentication,
 }
+
+impl Transaction<'_> {
+    pub(crate) fn verify(&self) -> Result<()> {
+        self.guard.verify()?;
+        self.vault.unchanged()
+    }
+    pub(crate) fn repair_event(&self, operation: Uuid, phase: Phase, model: Uuid) -> Result<()> {
+        self.verify()?;
+        self.guard.append(
+            &self.vault.journal,
+            &Event {
+                time: jiff::Timestamp::now().to_string(),
+                operation,
+                host: self.host,
+                phase,
+                action: "check".into(),
+                summary: "repair".into(),
+                caller: "cli".into(),
+                inputs: vec![model],
+                result: if phase == Phase::Completed {
+                    "repaired"
+                } else {
+                    "pending"
+                }
+                .into(),
+                undo: None,
+            },
+        )
+    }
+}

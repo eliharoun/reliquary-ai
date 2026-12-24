@@ -351,3 +351,78 @@ fn higher_reader_refuses_writer() -> Test {
 fn super_record(bytes: &[u8]) -> Result<serde_json::Value, Failure> {
     parse(bytes).map_err(|_| Failure(std::io::ErrorKind::InvalidData))
 }
+
+#[test]
+fn f11_disk_seal_check_and_repair() -> Test {
+    use rlq_vault::{disk::*, layout::Vault};
+    let (tmp, root) = fixture();
+    let local = root.mkdir("config")?;
+    let identity = local.identity_key(true)?;
+    let host = local.local_id(true)?;
+    let vault = Vault::create(&root, "drive", "Test", &identity, b"fixture")?;
+    let source = root.mkdir("origin")?;
+    let bytes = vec![42; 3 * 65536 + 17];
+    source.put_new("sample.bin", &bytes)?;
+    source.put_new("empty", b"")?;
+    let plan = Inventory::scan(&source)?;
+    let sealed = archive(&vault, &local, host, &source, &plan, "example")?;
+    let model = vault.models.child("example")?.child(&sealed.leaf)?;
+    let path = tmp.0.join("drive/models/example").join(&sealed.leaf);
+    assert!(inspect(&vault, &local, &model)?.intact());
+    assert_eq!(
+        archive(&vault, &local, host, &source, &plan, "example")?.pin,
+        sealed.pin
+    );
+    let index = path.join("repair/index.bin");
+    let parity = path.join("repair/recovery.bin");
+    let original_index = fs::read(&index)?;
+    let original_parity = fs::read(&parity)?;
+    fs::write(&index, b"broken")?;
+    fs::write(&parity, b"short")?;
+    let degraded = inspect(&vault, &local, &model)?;
+    assert!(!degraded.intact());
+    assert!(repair(&vault, &local, host, &model, &degraded)?.intact());
+    assert_eq!(fs::read(&index)?, original_index);
+    assert_eq!(fs::read(&parity)?, original_parity);
+    let file = path.join("files/sample.bin");
+    let mut broken = bytes.clone();
+    broken
+        .get_mut(65534..65538)
+        .ok_or(Failure(std::io::ErrorKind::InvalidInput))?
+        .fill(0);
+    fs::write(&file, &broken)?;
+    fs::remove_file(path.join("files/empty"))?;
+    let damage = inspect(&vault, &local, &model)?;
+    assert_eq!(damage.report.damaged_blocks, 2);
+    assert_eq!(fs::read(&file)?, broken);
+    assert!(repair(&vault, &local, host, &model, &damage)?.intact());
+    assert_eq!(fs::read(&file)?, bytes);
+    assert_eq!(fs::metadata(path.join("files/empty"))?.len(), 0);
+    fs::write(&file, &broken)?;
+    let stale = inspect(&vault, &local, &model)?;
+    fs::write(&file, vec![0; bytes.len()])?;
+    let unrepairable = inspect(&vault, &local, &model)?;
+    assert_eq!(unrepairable.report.deficit, 2);
+    assert!(repair(&vault, &local, host, &model, &stale).is_err());
+    assert!(repair(&vault, &local, host, &model, &unrepairable).is_err());
+    assert_eq!(fs::read(&file)?, vec![0; bytes.len()]);
+    assert_eq!(fs::read(tmp.0.join("origin/sample.bin"))?, bytes);
+    Ok(())
+}
+
+#[test]
+fn f11_stale_inventory_never_promotes() -> Test {
+    use rlq_vault::{disk::*, layout::Vault};
+    let (tmp, root) = fixture();
+    let local = root.mkdir("config")?;
+    let identity = local.identity_key(true)?;
+    let host = local.local_id(true)?;
+    let vault = Vault::create(&root, "drive", "Test", &identity, b"fixture")?;
+    let source = root.mkdir("origin")?;
+    source.put_new("x", b"one")?;
+    let plan = Inventory::scan(&source)?;
+    fs::write(tmp.0.join("origin/x"), b"two")?;
+    assert!(archive(&vault, &local, host, &source, &plan, "example").is_err());
+    assert_eq!(fs::read_dir(tmp.0.join("drive/models"))?.count(), 0);
+    Ok(())
+}

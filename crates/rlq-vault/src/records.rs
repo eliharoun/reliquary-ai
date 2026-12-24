@@ -95,8 +95,11 @@ pub fn parse(bytes: &[u8]) -> Result<Value> {
 }
 
 pub fn digest(bytes: &[u8]) -> String {
+    hex_digest(Sha256::digest(bytes).into())
+}
+pub fn hex_digest(hash: [u8; 32]) -> String {
     let mut hex = String::with_capacity(64);
-    for byte in Sha256::digest(bytes) {
+    for byte in hash {
         let _ = write!(hex, "{byte:02x}");
     }
     hex
