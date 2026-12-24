@@ -40,6 +40,7 @@ pub fn search(term: &str, offline: bool) -> Result<serde_json::Value> {
 
 pub fn resolve(input: &Input, offline: bool) -> Result<(Hub, Snapshot, RemotePlan)> {
     let Input::Hub {
+        use_hf_token,
         repo,
         revision,
         name,
@@ -53,6 +54,11 @@ pub fn resolve(input: &Input, offline: bool) -> Result<(Hub, Snapshot, RemotePla
         return Err(Fault::Invalid);
     }
     let hub = Hub::new(offline).map_err(fault)?;
+    let hub = if *use_hf_token {
+        hub.with_env_token().map_err(fault)?
+    } else {
+        hub
+    };
     let mut s = hub.resolve(repo, revision).map_err(fault)?;
     let plan = select(&mut s, include, exclude)?;
     Ok((hub, s, plan))

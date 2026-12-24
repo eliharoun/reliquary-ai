@@ -1,4 +1,4 @@
-//! Anonymous Hub requests. Redirects are checked before any subsequent I/O.
+//! Hub requests with explicit, origin-scoped authentication. Redirects are checked before any subsequent I/O.
 //! URL-bearing transport errors are discarded at this boundary.
 use super::{Error, RangeSource, RemoteFile, Response, Result, records, resolve, validate, web};
 use reqwest::{Client, Url, header as h};
@@ -85,7 +85,25 @@ impl Read for Body {
     }
 }
 
+fn bearer(value: &str) -> Result<h::HeaderValue> {
+    if value.is_empty()
+        || value.len() > 1024
+        || !value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+    {
+        return Err(Error::Restricted);
+    }
+    let mut header =
+        h::HeaderValue::from_str(&format!("Bearer {value}")).map_err(|_| Error::Restricted)?;
+    header.set_sensitive(true);
+    Ok(header)
+}
+fn authorised_origin(url: &Url, hops: u8) -> bool {
+    hops == 0 && target(url).is_ok() && url.host_str() == Some(HOST)
+}
 pub struct Hub {
+    authorization: Option<h::HeaderValue>,
     runtime: std::sync::Arc<Runtime>,
     client: Client,
     stream: Option<(String, u64, Body)>,
@@ -117,6 +135,17 @@ pub fn snapshot(repo: &str, revision: &str, raw: &[u8]) -> Result<Snapshot> {
     Ok(Snapshot { files, licence })
 }
 impl Hub {
+    /// Only called for an explicit CLI opt-in, after offline and endpoint checks.
+    pub fn with_env_token(mut self) -> Result<Self> {
+        let value = std::env::var("HF_TOKEN").map_err(|_| Error::Restricted)?;
+        #[cfg(all(debug_assertions, feature = "fixture-hub"))]
+        if std::env::var_os("RLQ_FIXTURE_PORT").is_some() && value != "synthetic-sentinel" {
+            return Err(Error::Restricted);
+        }
+        self.authorization = Some(bearer(&value)?);
+        Ok(self)
+    }
+
     pub fn new(offline: bool) -> Result<Self> {
         if offline || std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1") {
             return Err(Error::Unavailable);
@@ -149,6 +178,7 @@ impl Hub {
             .build()
             .map_err(|_| Error::Unavailable)?;
         Ok(Self {
+            authorization: None,
             runtime: std::sync::Arc::new(runtime),
             client,
             stream: None,
@@ -159,7 +189,7 @@ impl Hub {
             return Err(Error::Invalid);
         }
         let mut url = Url::parse(&format!("https://{HOST}{path}")).map_err(|_| Error::Invalid)?;
-        let mut hops = 0;
+        let mut hops = 0u8;
         let mut attempts = web::Attempts::default();
         loop {
             target(&url)?;
@@ -180,6 +210,11 @@ impl Hub {
                 dest
             };
             let mut request = self.client.get(dest).header(h::ACCEPT_ENCODING, "identity");
+            if authorised_origin(&url, hops)
+                && let Some(value) = &self.authorization
+            {
+                request = request.header(h::AUTHORIZATION, value.clone());
+            }
             if let Some(r) = &range {
                 if r.end <= r.start {
                     return Err(Error::Invalid);
@@ -445,6 +480,28 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn token_never_follows_redirects_or_reaches_delivery_hosts() -> Result<()> {
+        let header = bearer("synthetic-sentinel")?;
+        assert!(header.is_sensitive());
+        assert!(!format!("{header:?}").contains("synthetic-sentinel"));
+        for bad in ["", "a b", "a\r\nx: injected", "a/b"] {
+            assert!(bearer(bad).is_err());
+        }
+        let repo = Url::parse("https://huggingface.co/user/model").map_err(|_| Error::Invalid)?;
+        assert!(authorised_origin(&repo, 0));
+        assert!(!authorised_origin(&repo, 1));
+        for other in [
+            "https://cas-bridge.xethub.hf.co/file",
+            "http://huggingface.co/",
+            "https://huggingface.co:8443/",
+            "https://huggingface.co.example.org/",
+        ] {
+            let url = Url::parse(other).map_err(|_| Error::Invalid)?;
+            assert!(!authorised_origin(&url, 0));
+        }
+        Ok(())
+    }
     #[test]
     fn licence_is_informational_gate_is_mandatory() -> Result<()> {
         for licence in [

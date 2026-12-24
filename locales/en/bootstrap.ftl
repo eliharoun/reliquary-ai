@@ -71,3 +71,5 @@ restricted = The source requires access or the repository may be private.
     Check the official repository page. No alternative source was tried.
 paused = The download paused. Repeat the save preview for the same revision.
     Verified parts can be reused with a new approval.
+token = This request sends HF_TOKEN only to the official Hugging Face origin.
+    Redirects receive no credentials. Source access requirements still apply.

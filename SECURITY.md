@@ -17,6 +17,8 @@ before retrying. Do not discard staging or overwrite an existing seal.
 Automated reconciliation and permanent operations remain unavailable.
 Native Windows mutations remain disabled. Online saves send explicit searches,
 repository names, revisions and requested file paths to the Hub or approved
-delivery hosts. No account token is used. Keep private data out of queries.
+delivery hosts. Only explicit save --use-hf-token requests use HF_TOKEN.
+Preview also sends it. The token is restricted to initial requests to the
+official Hub origin. Redirects are anonymous. Keep private data out of queries.
 Access restrictions stop the transfer. Licence metadata provides information
 and grants no sharing permission. Use RELIQUARY_OFFLINE=1 for local work.

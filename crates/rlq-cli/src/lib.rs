@@ -43,6 +43,8 @@ enum Cmd {
         action: Recovery,
     },
     Save {
+        #[arg(long)]
+        use_hf_token: bool,
         #[arg(long, default_value = "main")]
         revision: String,
         #[arg(long)]

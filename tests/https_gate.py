@@ -56,6 +56,7 @@ def acquire(root, vault, source, offline, sha):
                     dict(rfilename=n, size=p.stat().st_size,
                          lfs=dict(sha256=sha(p), size=p.stat().st_size))
                     for n, p in files.items()])
+    authenticated = False
     requests = []
     streams = []
 
@@ -65,7 +66,10 @@ def acquire(root, vault, source, offline, sha):
 
         def do_GET(self):
             requests.append(self.path)
-            assert "Authorization" not in self.headers
+            if authenticated:
+                assert self.headers.get("Authorization") == "Bearer synthetic-sentinel"
+            else:
+                assert "Authorization" not in self.headers
             if self.path == f"/api/models/{REPO}/revision/{REV}?blobs=true":
                 data = json.dumps(meta).encode()
                 self.send_response(200)
@@ -103,9 +107,9 @@ def acquire(root, vault, source, offline, sha):
                    RLQ_FIXTURE_CA=(root/"ca.pem").read_text(), HF_TOKEN="synthetic-sentinel")
         del env["RELIQUARY_OFFLINE"]
 
-        def save(*args, code=0):
+        def save(*args, code=0, token=False):
             r = subprocess.run([BIN, "--json", "--vault", vault, *args, "save",
-                                REPO, "--revision", REV], env=env,
+                                REPO, "--revision", REV, *(["--use-hf-token"] if token else [])], env=env,
                                capture_output=True, timeout=900)
             assert b"synthetic-sentinel" not in r.stderr+r.stdout
             data = json.loads(r.stdout)
@@ -119,6 +123,9 @@ def acquire(root, vault, source, offline, sha):
             save("--dry-run", code=10)
             assert len(requests) == 1
             meta["gated"] = False
+            authenticated = True
+            assert save("--dry-run", token=True)["disclosure"]
+            authenticated = False
             for attempt in range(2):
                 plan = save("--dry-run")
                 assert plan["remote"]["licence"] == "custom-trial"

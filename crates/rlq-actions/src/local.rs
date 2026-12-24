@@ -458,7 +458,6 @@ impl Context {
                 Input::Export { to, .. } | Input::Copy { to, .. } => to.clone(),
                 _ => self.vault.to_str().ok_or(Fault::Invalid)?.into(),
             },
-            input,
             vault_id,
             device: root.identity().device,
             directory: root.identity().inode,
@@ -467,7 +466,14 @@ impl Context {
             offline: self.offline,
             network: remote.is_some(),
             execution: false,
-            disclosure: false,
+            disclosure: matches!(
+                &input,
+                Input::Hub {
+                    use_hf_token: true,
+                    ..
+                }
+            ),
+            input,
             trust_change: false,
             permanent: false,
             download_bytes: remote.as_ref().map_or(0, |r| r.bytes),

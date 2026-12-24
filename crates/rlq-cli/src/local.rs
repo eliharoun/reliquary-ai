@@ -260,6 +260,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             from: vec![],
         },
         Some(Cmd::Save {
+            use_hf_token,
             folder,
             name,
             revision,
@@ -271,9 +272,13 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     return Err(Fault::Offline);
                 }
                 if !folder.contains('/') {
+                    if use_hf_token {
+                        return Err(Fault::Invalid);
+                    }
                     look!("search", json!({"choices":cx.search(&folder)?}))
                 }
                 Input::Hub {
+                    use_hf_token,
                     name: name.unwrap_or(archive_name(&folder)?),
                     repo: folder,
                     revision,
@@ -281,7 +286,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     exclude,
                 }
             } else {
-                if revision != "main" || !include.is_empty() || !exclude.is_empty() {
+                if use_hf_token || revision != "main" || !include.is_empty() || !exclude.is_empty()
+                {
                     return Err(Fault::Invalid);
                 }
                 Input::Add {
@@ -332,6 +338,9 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     let warnings = match input {
         Input::Remove { .. } => vec![t("risk")],
         Input::Copy { .. } => vec![t("independence")],
+        Input::Hub {
+            use_hf_token: true, ..
+        } => vec![t("remote"), t("token")],
         Input::Hub { .. } => vec![t("remote")],
         Input::Add { .. } => vec![t("unknown")],
         _ => vec![],

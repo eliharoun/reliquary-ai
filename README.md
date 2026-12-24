@@ -36,7 +36,9 @@ target/release/rlq save Qwen/Qwen3-0.6B --revision main --dry-run
 
 Check the uploader, commit, byte counts and paths in the preview. The default archive includes all files, possibly multiple weight formats. Repeat `--include '*.safetensors'` or `--exclude '*.bin'` with different patterns to narrow selection. Exclusions win. A single star matches within a path component, a double star can cross directories and a question mark matches one character within a component. Use the same arguments for approval. Pin the full commit for retries. A paused transfer requires a fresh approval, and previously synced parts are checked before reuse. Budget space for both the archive and retained staging.
 
-Licence labels never filter local saves. Check the terms yourself before use or sharing. Private and gated repositories, unsupported origins and files without usable publisher evidence are unavailable in this anonymous build. A selected archive may lack required companions. It carries no execution or compatibility guarantee. Set `RELIQUARY_OFFLINE=1` to disable remote requests or build with `cargo build -p rlq-cli --no-default-features --locked --release` for local use.
+Licence labels never filter local saves. Check the terms yourself before use or sharing. Private and gated repositories, unsupported origins and files without usable publisher evidence are unavailable in this build. A selected archive may lack required companions. It carries no execution or compatibility guarantee. Set `RELIQUARY_OFFLINE=1` to disable remote requests or build with `cargo build -p rlq-cli --no-default-features --locked --release` for local use.
+
+Anonymous requests ignore `HF_TOKEN`. For an authorised request, add `--use-hf-token` after `save OWNER/MODEL` in both preview and approval. This sends the environment token to the official Hub immediately for metadata, including during preview. Redirects receive no token. Keep the token out of arguments and plan files. This option does not enable private archives or accept gated terms.
 
 ## Prepare for recovery
 

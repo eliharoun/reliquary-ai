@@ -330,6 +330,9 @@
           },
           "revision": {
             "type": "string"
+          },
+          "use_hf_token": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -761,6 +764,9 @@
               },
               "revision": {
                 "type": "string"
+              },
+              "use_hf_token": {
+                "type": "boolean"
               }
             },
             "required": [
