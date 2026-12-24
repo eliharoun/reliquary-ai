@@ -699,3 +699,142 @@ pub fn repair(
     tx.repair_event(job, Phase::Completed, current.pin.model)?;
     Ok(after)
 }
+
+type Origin<'a> = (&'a Vault, &'a Directory);
+pub fn replicate(
+    (src, dir): Origin<'_>,
+    donors: &[Origin<'_>],
+    dst: &Vault,
+    local: &Directory,
+    host: Uuid,
+    approved: &Check,
+    (group, leaf): (&str, &str),
+) -> Result<scan::Rescue> {
+    let mut ids = BTreeSet::from([dst.id]);
+    ensure(
+        ids.insert(src.id)
+            && src.public_key == dst.public_key
+            && approved.report.identity_confirmed
+            && approved.report.sums_match
+            && !approved.report.extra
+            && approved.replicas == [Replica::Valid; 4],
+    )?;
+    ensure(&inspect(src, local, dir)? == approved)?;
+    ensure(src.models.child(group)?.child(leaf)?.identity() == dir.identity())?;
+    let key = local.identity_key(false)?;
+    ensure(key.public_key() == dst.public_key)?;
+    let (reference, _) = auth(src, dir, Some(&approved.pin))?;
+    let mut sources = vec![];
+    for &(v, d) in donors {
+        v.unchanged()?;
+        ensure(ids.insert(v.id))?;
+        let (r, _) = auth(v, d, None)?;
+        r.pin()
+            .compare(local.pin(v.id, r.pin().model)?.as_ref())
+            .map_err(|_| BAD)?;
+        ensure(reference.compatible(&r))?;
+        sources.push(Tree::open(d)?);
+    }
+    let pin = Pin {
+        vault: dst.id,
+        ..approved.pin.clone()
+    };
+    let acceptance = key.acceptance(&pin, &src.public_key).map_err(|_| BAD)?;
+    let name = format!("{}.acceptance.json", pin.model);
+    for place in [&dst.root, &dst.staging, &dst.models, &dst.state] {
+        place.controlled()?;
+    }
+    let tx = dst.writer(host)?;
+    let dest = match maybe(dst.models.child(group))? {
+        Some(g) => {
+            if let Some(existing) = maybe(g.child(leaf))? {
+                let existing = inspect(dst, local, &existing)?;
+                ensure(
+                    existing.pin == pin
+                        && existing.intact()
+                        && limited(&dst.state, &name, 4096)?.as_ref() == Some(&acceptance),
+                )?;
+                return Ok(scan::Rescue::default());
+            }
+            Some(g)
+        }
+        None => None,
+    };
+    let job = Uuid::now_v7();
+    tx.record(job, Phase::Intent, "copy")?;
+    let stage = dst.staging.mkdir(&job.to_string())?;
+    stage.mkdir("files")?;
+    let repair = stage.mkdir("repair")?;
+    let tree = Tree::open(dir)?;
+    let path = if approved.report.index_valid.first() == Some(&true) {
+        INDEX
+    } else {
+        COPY
+    };
+    let mut stamps = BTreeMap::new();
+    for p in reference.empty_paths() {
+        stage.patch(p, None, 0, &[])?;
+    }
+    let result = reference.rescue(
+        &tree,
+        &sources.iter().collect::<Vec<_>>(),
+        page(dir, path)?.ok_or(BAD)?,
+        |part| {
+            tx.verify()?;
+            let stamp = stage.patch(
+                part.path,
+                stamps.get(part.path).copied(),
+                part.offset,
+                part.bytes,
+            )?;
+            stamps.insert(part.path.to_owned(), stamp);
+            Ok(())
+        },
+    )?;
+    tree.stable()?;
+    for (snap, (v, _)) in sources.iter().zip(donors) {
+        snap.stable()?;
+        v.unchanged()?;
+    }
+    let mut recovery = repair.fresh("recovery.bin")?;
+    let mut index = repair.fresh("index.bin")?;
+    reference.rebuild(
+        &Tree::open(&stage)?,
+        &mut recovery,
+        &mut index,
+        &mut dst.staging.scratch()?,
+    )?;
+    repair.finish("recovery.bin", recovery)?;
+    repair.finish("index.bin", index)?;
+    repair.copy_verified(
+        "index.copy.bin",
+        repair.read("index.bin")?,
+        &hex_digest(sha(repair.read("index.bin")?)?),
+    )?;
+    for n in ["model.json", "model.json.sig", "SHA256SUMS", "README.txt"] {
+        let data = limited(dir, n, 16 << 20)?.ok_or(BAD)?;
+        stage.put_new(n, &data)?;
+        if n.starts_with("model.") {
+            repair.put_new(&format!("{n}.copy"), &data)?;
+        }
+    }
+    ensure(examine(dst, &stage, Some(&pin))?.intact() && &inspect(src, local, dir)? == approved)?;
+    tx.record(job, Phase::Prepared, "copy")?;
+    let dest = match dest {
+        Some(g) => g,
+        None => dst.models.mkdir(group)?,
+    };
+    dest.controlled()?;
+    if maybe(dst.state.read(&name))?.is_none() {
+        dst.state.put_new(&name, &acceptance)?;
+    }
+    ensure(limited(&dst.state, &name, 4096)?.as_ref() == Some(&acceptance))?;
+    tx.verify()?;
+    dst.staging
+        .promote(&job.to_string(), stage.identity(), &dest, leaf)?;
+    tx.record(job, Phase::Promoted, "copy")?;
+    ensure(examine(dst, &dest.child(leaf)?, Some(&pin))?.intact())?;
+    local.remember(&pin)?;
+    tx.record(job, Phase::Completed, "copy")?;
+    Ok(result)
+}

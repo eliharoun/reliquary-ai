@@ -7,6 +7,7 @@ use std::io::Cursor;
 
 const FILE: &str = "files/model.gguf";
 struct Fixture {
+    reads: std::cell::Cell<u64>,
     reference: Reference,
     parity: Vec<u8>,
     index: Vec<u8>,
@@ -44,6 +45,7 @@ impl Snapshot for Fixture {
         }
     }
     fn read_exact(&self, path: &str, offset: u64, out: &mut [u8]) -> Result<()> {
+        self.reads.set(self.reads.get() + out.len() as u64);
         if self.fault {
             return Err(Error::Io(io::ErrorKind::PermissionDenied));
         }
@@ -122,6 +124,7 @@ fn fixture(size: u64) -> Result<Fixture> {
     let unknown = Reference::new(vault, &public, bytes.as_bytes(), &sig, None)?;
     let reference = Reference::new(vault, &public, bytes.as_bytes(), &sig, Some(unknown.pin()))?;
     Ok(Fixture {
+        reads: Default::default(),
         reference,
         parity,
         index,
@@ -529,4 +532,42 @@ fn expected_id(index: usize) -> Result<String> {
         .and_then(|v| v.as_str())
         .map(str::to_owned)
         .ok_or(Error::Conflict)
+}
+
+#[test]
+fn f11_f13_two_damaged_copies() -> Result<()> {
+    let _guard = SERIAL.lock().map_err(|_| Error::Conflict)?;
+    let mut src = fixture(300 << 20)?;
+    let mut donor = fixture(300 << 20)?;
+    src.bad.extend(112..320);
+    donor.bad.extend(512..720);
+    assert_eq!(src.scan()?.deficit, 3);
+    assert_eq!(donor.scan()?.deficit, 3);
+    donor.reads.set(0);
+    let mut seen = BTreeSet::new();
+    let report = src
+        .reference
+        .rescue(&src, &[&donor], Cursor::new(&src.index), |part| {
+            let i = part.offset / BLOCK as u64;
+            let mut state = *src.seeds.get(i as usize).ok_or(Error::Conflict)?;
+            let mut expected = [0; BLOCK];
+            generate(&mut state, &mut expected);
+            assert_eq!(part.bytes, expected.as_slice());
+            assert!(seen.insert(i));
+            Ok(())
+        })?;
+    assert_eq!(donor.reads.get(), 196608);
+    assert_eq!(seen.len(), 4800);
+    assert_eq!(report.donor_bytes, 196608);
+    assert_eq!(report.reconstructed, 205);
+    donor.bad = (114..322).collect();
+    assert_eq!(
+        src.reference
+            .rescue(&src, &[&donor], Cursor::new(&src.index), |_| Ok(()))
+            .err(),
+        Some(Error::Insufficient(1))
+    );
+    assert_eq!(src.bad, (112..320).collect());
+    assert_eq!(donor.bad, (114..322).collect());
+    Ok(())
 }

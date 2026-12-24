@@ -1,4 +1,154 @@
 {
+  "catalogue": {
+    "$defs": {
+      "Model": {
+        "properties": {
+          "confirmed": {
+            "type": "boolean"
+          },
+          "content_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "location",
+          "content_id",
+          "total_bytes",
+          "confirmed"
+        ],
+        "type": "object"
+      },
+      "Remembered": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "independent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/$defs/Model"
+            },
+            "type": "array"
+          },
+          "path": {
+            "type": "string"
+          },
+          "seen": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "seen",
+          "key",
+          "device",
+          "models"
+        ],
+        "type": "object"
+      },
+      "Removed": {
+        "additionalProperties": false,
+        "properties": {
+          "leaf": {
+            "type": "string"
+          },
+          "observation": {
+            "type": "string"
+          },
+          "original": {
+            "$ref": "#/$defs/Model"
+          },
+          "vault": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "vault",
+          "original",
+          "leaf",
+          "observation"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "drives": {
+        "additionalProperties": {
+          "$ref": "#/$defs/Remembered"
+        },
+        "type": "object"
+      },
+      "high": {
+        "additionalProperties": {
+          "type": "boolean"
+        },
+        "type": "object"
+      },
+      "history": {
+        "items": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "type": "array"
+        },
+        "type": "array"
+      },
+      "trash": {
+        "items": {
+          "$ref": "#/$defs/Removed"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "drives",
+      "high",
+      "trash",
+      "history"
+    ],
+    "title": "Catalogue",
+    "type": "object"
+  },
   "error": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "enum": [
@@ -48,6 +198,115 @@
   "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "oneOf": [
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "register",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "forget",
+            "type": "string"
+          },
+          "vault": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "vault"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "priority",
+            "type": "string"
+          },
+          "high": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "model",
+          "high"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "remove",
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "model"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "undo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "copy",
+            "type": "string"
+          },
+          "from": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "model": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "model",
+          "to",
+          "from"
+        ],
+        "type": "object"
+      },
       {
         "additionalProperties": false,
         "properties": {
@@ -243,6 +502,115 @@
       },
       "Input": {
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "register",
+                "type": "string"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "forget",
+                "type": "string"
+              },
+              "vault": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "vault"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "priority",
+                "type": "string"
+              },
+              "high": {
+                "type": "boolean"
+              },
+              "model": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "model",
+              "high"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "remove",
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "model"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "undo",
+                "type": "string"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "copy",
+                "type": "string"
+              },
+              "from": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "model": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "model",
+              "to",
+              "from"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {

@@ -335,3 +335,22 @@ pub fn validate_sums(bytes: &[u8]) -> Result<usize> {
     require(paths::distinct(names.iter().copied()))?;
     Ok(names.len())
 }
+
+impl Identity {
+    pub(crate) fn acceptance(&self, pin: &Pin, source_key: &str) -> Result<Vec<u8>> {
+        let fields = serde_json::json!([
+            "rlq-accept-v1",
+            pin.vault,
+            pin.model,
+            pin.record,
+            pin.content,
+            pin.fingerprint
+        ]);
+        let bytes = serde_json::to_vec(&fields).map_err(|_| Fault::Authentication)?;
+        let signature = BASE64_STANDARD.encode(self.0.sign(&bytes).to_bytes());
+        serde_json::to_vec(
+            &serde_json::json!({"statement":fields,"signature":signature,"source_key":source_key}),
+        )
+        .map_err(|_| Fault::Authentication)
+    }
+}

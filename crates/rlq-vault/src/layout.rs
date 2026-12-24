@@ -134,6 +134,9 @@ pub struct Transaction<'a> {
 
 impl Transaction<'_> {
     pub fn event(&self, operation: Uuid, phase: Phase) -> Result<()> {
+        self.record(operation, phase, "save")
+    }
+    pub fn record(&self, operation: Uuid, phase: Phase, action: &str) -> Result<()> {
         self.vault.unchanged()?;
         self.guard.append(
             &self.vault.journal,
@@ -142,8 +145,8 @@ impl Transaction<'_> {
                 operation,
                 host: self.host,
                 phase,
-                action: "save".into(),
-                summary: "save".into(),
+                action: action.into(),
+                summary: action.into(),
                 caller: "cli".into(),
                 inputs: vec![self.vault.id],
                 result: if phase == Phase::Completed {

@@ -53,12 +53,39 @@ impl From<rlq_vault::fsx::Failure> for Fault {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
-    Create { name: String },
-    Check { model: String },
+    Register,
+    Forget {
+        vault: String,
+    },
+    Priority {
+        model: String,
+        high: bool,
+    },
+    Remove {
+        model: String,
+    },
+    Undo,
+    Copy {
+        model: String,
+        to: String,
+        from: Vec<String>,
+    },
+    Create {
+        name: String,
+    },
+    Check {
+        model: String,
+    },
 }
 impl Input {
     pub fn id(&self) -> &'static str {
         match self {
+            Self::Register => "vault.register",
+            Self::Forget { .. } => "vault.forget",
+            Self::Priority { .. } => "settings.priority",
+            Self::Remove { .. } => "remove",
+            Self::Undo => "undo",
+            Self::Copy { .. } => "copy",
             Self::Create { .. } => "vault.create",
             Self::Check { .. } => "check",
         }
@@ -156,7 +183,7 @@ pub struct Output {
     pub vault_id: String,
     pub model_id: Option<String>,
 }
-#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Model {
     pub id: String,
     pub name: String,
@@ -177,5 +204,33 @@ pub struct Inspection {
 }
 
 pub fn schemas() -> serde_json::Value {
-    serde_json::json!({"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection":schemars::schema_for!(Inspection)})
+    serde_json::json!({"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection":schemars::schema_for!(Inspection)})
+}
+
+use std::collections::BTreeMap;
+#[derive(Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Catalogue {
+    pub drives: BTreeMap<String, Remembered>,
+    pub high: BTreeMap<String, bool>,
+    pub trash: Vec<Removed>,
+    pub history: Vec<(String, String, String)>,
+}
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Remembered {
+    pub path: String,
+    pub seen: i64,
+    pub key: String,
+    pub device: u64,
+    pub independent: Option<String>,
+    pub models: Vec<Model>,
+}
+#[derive(Serialize, Deserialize, JsonSchema, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Removed {
+    pub vault: String,
+    pub original: Model,
+    pub leaf: String,
+    pub observation: String,
 }

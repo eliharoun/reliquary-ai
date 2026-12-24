@@ -199,7 +199,63 @@ impl Context {
         self.build(input, Uuid::now_v7(), Timestamp::now().as_second())
     }
     fn build(&self, input: Input, id: Uuid, now: i64) -> Result<Plan> {
+        let mut copy_bytes = 0;
+        let mut effect = Effect::Change;
+        let mut catalogue = self.catalogue()?;
         let (root, vault_id, baseline, peak) = match &input {
+            Input::Copy { model, to, from } => {
+                let b = self.backup(model, to, from)?;
+                effect = Effect::Costly;
+                copy_bytes = b.m.total_bytes;
+                let peak = copy_bytes
+                    .checked_mul(2)
+                    .and_then(|v| v.checked_add(64 << 20))
+                    .ok_or(Fault::Invalid)?;
+                (b.dst.root, Some(b.dst.id.to_string()), b.baseline, peak)
+            }
+            Input::Forget { vault } => {
+                if !catalogue.drives.contains_key(vault) {
+                    return Err(Fault::Missing);
+                }
+                (
+                    self.local(false)?.ok_or(Fault::Missing)?,
+                    Some(vault.clone()),
+                    digest(&catalogue)?,
+                    0,
+                )
+            }
+            Input::Register => {
+                self.remember(&mut catalogue)?;
+                let v = self.open()?;
+                (
+                    v.root,
+                    Some(v.id.to_string()),
+                    digest(&(v.public_key, self.list()?))?,
+                    0,
+                )
+            }
+            Input::Priority { model, .. } | Input::Remove { model } => {
+                let (v, d, m, c) = self.scan(model)?;
+                if !c.intact() {
+                    return Err(Fault::Damage);
+                }
+                (d, Some(v.id.to_string()), digest(&(m, c.observation))?, 0)
+            }
+            Input::Undo => {
+                let v = self.open()?;
+                let item = catalogue
+                    .trash
+                    .last()
+                    .filter(|x| x.vault == v.id.to_string())
+                    .ok_or(Fault::Missing)?;
+                let d = v.trash.child(&item.leaf)?;
+                let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
+                let check = disk::inspect(&v, &local, &d)?;
+                if check.observation != item.observation || !check.intact() {
+                    return Err(Fault::Changed);
+                }
+                (d, Some(v.id.to_string()), digest(item)?, 0)
+            }
             Input::Create { name } => {
                 if !rlq_vault::paths::component(name) {
                     return Err(Fault::Invalid);
@@ -255,8 +311,8 @@ impl Context {
             vault_id,
             device: root.identity().device,
             directory: root.identity().inode,
-            baseline,
-            effect: Effect::Change,
+            baseline: digest(&(baseline, self.catalogue()?))?,
+            effect,
             offline: self.offline,
             network: false,
             execution: false,
@@ -264,7 +320,7 @@ impl Context {
             trust_change: false,
             permanent: false,
             download_bytes: 0,
-            copy_bytes: 0,
+            copy_bytes,
             peak_bytes: peak,
             free_bytes: free,
             files: vec![],
@@ -313,14 +369,102 @@ impl Context {
             message_key: phase.into(),
         };
         events(event(1, "started"));
+        let mut catalogue = read_catalogue(&local)?;
+        let bound = |s: String| digest(&(s, &catalogue));
         let (vault_id, model_id) = match input {
+            Input::Register => (self.open()?.id, None),
+            Input::Forget { vault } => {
+                catalogue.drives.remove(vault);
+                (records::id(vault).map_err(|_| Fault::Invalid)?, None)
+            }
+            Input::Priority { model, high } => {
+                let (v, _, m) = self.resolve(model)?;
+                catalogue.high.insert(m.content_id, *high);
+                (v.id, Some(m.id))
+            }
+            Input::Copy { model, to, from } => {
+                let b = self.backup(model, to, from)?;
+                if bound(b.baseline)? != p.baseline
+                    || p.vault_id != Some(b.dst.id.to_string())
+                    || b.dst.root.identity().inode != p.directory
+                    || b.dst.root.identity().device != p.device
+                {
+                    return Err(Fault::Changed);
+                }
+                let location = b.m.location.split_once('/').ok_or(Fault::Invalid)?;
+                disk::replicate(
+                    (&b.src, &b.dir),
+                    &b.donors.iter().map(|(v, d)| (v, d)).collect::<Vec<_>>(),
+                    &b.dst,
+                    &local,
+                    host,
+                    &b.check,
+                    location,
+                )?;
+                self.other(to)?.remember(&mut catalogue)?;
+                (b.dst.id, Some(b.m.id))
+            }
+            Input::Remove { model } => {
+                let (v, d, m, c) = self.scan(model)?;
+                let tx = v.writer(host)?;
+                if bound(digest(&(&m, &c.observation))?)? != p.baseline
+                    || disk::inspect(&v, &local, &d)? != c
+                    || !c.intact()
+                {
+                    return Err(Fault::Changed);
+                }
+                let (group, leaf) = m.location.split_once('/').ok_or(Fault::Invalid)?;
+                let parent = v.models.child(group)?;
+                parent.require_local_write()?;
+                v.trash.require_local_write()?;
+                let name = format!("{}-{}-{}", now, m.name, id);
+                tx.record(id, rlq_vault::fsx::Phase::Intent, "remove")?;
+                parent.promote(leaf, d.identity(), &v.trash, &name)?;
+                catalogue.trash.push(Removed {
+                    vault: v.id.to_string(),
+                    original: m.clone(),
+                    leaf: name,
+                    observation: c.observation,
+                });
+                tx.record(id, rlq_vault::fsx::Phase::Completed, "remove")?;
+                (v.id, Some(m.id))
+            }
+            Input::Undo => {
+                let v = self.open()?;
+                let tx = v.writer(host)?;
+                let item = catalogue.trash.pop().ok_or(Fault::Missing)?;
+                let d = v.trash.child(&item.leaf)?;
+                let c = disk::inspect(&v, &local, &d)?;
+                if c.observation != item.observation
+                    || !c.intact()
+                    || item.vault != v.id.to_string()
+                    || c.pin.model.to_string() != item.original.id
+                {
+                    return Err(Fault::Changed);
+                }
+                let (group, leaf) = item
+                    .original
+                    .location
+                    .split_once('/')
+                    .ok_or(Fault::Invalid)?;
+                let parent = v.models.child(group)?;
+                parent.require_local_write()?;
+                v.trash.require_local_write()?;
+                tx.record(id, rlq_vault::fsx::Phase::Intent, "undo")?;
+                v.trash.promote(&item.leaf, d.identity(), &parent, leaf)?;
+                tx.record(id, rlq_vault::fsx::Phase::Completed, "undo")?;
+                (v.id, Some(item.original.id))
+            }
+
             Input::Create { name } => {
                 let (parent, leaf) = parent(&self.vault)?;
                 if (parent.identity().device, parent.identity().inode) != (p.device, p.directory) {
                     return Err(Fault::Changed);
                 }
                 let identity = local.identity_key(true)?;
-                if !p.baseline.is_empty() && p.baseline != identity.public_key() {
+                if p.baseline != bound(String::new())?
+                    && p.baseline != bound(identity.public_key())?
+                {
                     return Err(Fault::Changed);
                 }
                 let text = crate::english(crate::Message::Start).ok_or(Fault::Invalid)?;
@@ -329,13 +473,22 @@ impl Context {
             }
             Input::Check { model } => {
                 let (v, dir, m, c) = self.scan(model)?;
-                if p.baseline != format!("{}-{}", c.pin.record, c.observation) {
+                if p.baseline != bound(format!("{}-{}", c.pin.record, c.observation))? {
                     return Err(Fault::Changed);
                 }
                 disk::repair(&v, &local, host, &dir, &c)?;
                 (v.id, Some(m.id))
             }
         };
+        if !matches!(input, Input::Forget { .. }) {
+            self.remember(&mut catalogue)?;
+        }
+        catalogue
+            .history
+            .push((id.to_string(), input.id().into(), vault_id.to_string()));
+        let raw = serde_json::to_vec(&catalogue).map_err(|_| Fault::Invalid)?;
+        records::parse(&raw).map_err(|_| Fault::Storage)?;
+        local.save_catalogue(&raw)?;
         events(event(2, "finished"));
         Ok(Output {
             operation_id: p.plan_id.clone(),
@@ -343,4 +496,112 @@ impl Context {
             model_id,
         })
     }
+}
+
+fn digest(data: &impl serde::Serialize) -> Result<String> {
+    Ok(records::digest(
+        &serde_json::to_vec(data).map_err(|_| Fault::Invalid)?,
+    ))
+}
+fn read_catalogue(local: &Directory) -> Result<Catalogue> {
+    let Some(file) = optional(local.read("drives.json"))? else {
+        return Ok(Catalogue::default());
+    };
+    let mut bytes = vec![];
+    file.take((16 << 20) + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Fault::Storage)?;
+    serde_json::from_value(records::parse(&bytes).map_err(|_| Fault::Damage)?)
+        .map_err(|_| Fault::Damage)
+}
+impl Context {
+    pub fn catalogue(&self) -> Result<Catalogue> {
+        match self.local(false)? {
+            Some(local) => read_catalogue(&local),
+            None => Ok(Catalogue::default()),
+        }
+    }
+    fn remember(&self, c: &mut Catalogue) -> Result<()> {
+        let v = self.open()?;
+        let path = self.vault.to_str().ok_or(Fault::Invalid)?.to_owned();
+        if let Some(old) = c.drives.get(&v.id.to_string())
+            && (old.key != v.public_key || old.path != path)
+        {
+            return Err(Fault::Changed);
+        }
+        c.drives.insert(
+            v.id.to_string(),
+            Remembered {
+                path,
+                seen: Timestamp::now().as_second(),
+                key: v.public_key,
+                device: v.root.identity().device,
+                independent: None,
+                models: self.list()?,
+            },
+        );
+        Ok(())
+    }
+    fn other(&self, path: &str) -> Result<Self> {
+        let other = Self::new(self.home.clone(), path.into(), self.offline)?;
+        if other.vault.starts_with(&self.vault) || self.vault.starts_with(&other.vault) {
+            return Err(Fault::Invalid);
+        }
+        Ok(other)
+    }
+    fn backup(&self, model: &str, to: &str, from: &[String]) -> Result<Backup> {
+        let (src, dir, m, check) = self.scan(model)?;
+        let dst = self.other(to)?.open()?;
+        if !m.confirmed || src.id == dst.id || src.public_key != dst.public_key || from.len() > 32 {
+            return Err(Fault::Invalid);
+        }
+        let mut donors = vec![];
+        let mut ids = std::collections::BTreeSet::from([src.id, dst.id]);
+        let mut baseline = vec![
+            src.id.to_string(),
+            check.observation.clone(),
+            check.pin.record.clone(),
+            dst.public_key.clone(),
+        ];
+        for path in from {
+            let cx = self.other(path)?;
+            let mut candidates = cx
+                .list()?
+                .into_iter()
+                .filter(|x| x.content_id == m.content_id && x.confirmed);
+            let id = candidates.next().ok_or(Fault::Missing)?.id;
+            if candidates.next().is_some() {
+                return Err(Fault::Invalid);
+            }
+            let (v, d, model) = cx.resolve(&id)?;
+            if !ids.insert(v.id) {
+                return Err(Fault::Invalid);
+            }
+            baseline.extend([
+                v.id.to_string(),
+                model.id,
+                v.public_key.clone(),
+                d.identity().inode.to_string(),
+            ]);
+            donors.push((v, d));
+        }
+        Ok(Backup {
+            src,
+            dir,
+            m,
+            check,
+            dst,
+            donors,
+            baseline: digest(&baseline)?,
+        })
+    }
+}
+struct Backup {
+    src: Vault,
+    dir: Directory,
+    m: Model,
+    check: Check,
+    dst: Vault,
+    donors: Vec<(Vault, Directory)>,
+    baseline: String,
 }

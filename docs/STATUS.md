@@ -86,3 +86,9 @@ For each gate record tested build, OS and processor, device class, scenario IDs,
 - Source work committed as e36d19b. Added rlq-actions local plan, explicit inspection, inventory list, create and checked repair APIs, command-independent status codes, initial event and result types, docs/schema/actions.json and tests/schema.py. Directory traversal from root rejects symlinks, including macOS /var. Tests use physical temporary paths.
 - Plan tests verify no preview writes, duplicate-key refusal, expiry, tampered semantics with recomputed hash, one-shot application, events and replay refusal. No operational Hub search/save, agent caller, or full progress/cancellation implementation yet. Next independent scope is 1.8.
 - Root format, policy, schema regeneration comparison, Clippy, locked build, 51 locked tests and workspace cargo-deny exited 0.
+
+### 1.8 • Partial local recovery and catalogue • 2026-12-24 macOS arm64
+
+- After b7638a2, release f11_f13_two_damaged_copies measured 196,608 bytes using an instrumented snapshot, 205 reconstructed originals and the overlapping negative deficit of one. A smaller three-directory transaction rejected duplicate donors, restored a truncated file, preserved a zero-length file and passed shasum -a 256 -c SHA256SUMS. Registration remained visible when its fixture path disappeared.
+- Added private catalogue, historical observations, priority, action history, reversible single removal, explicit copy planning and destination acceptance statements. Open items include full 300 MiB physical donor gate, device loss, crash reconciliation, independent evidence export, cross-key trust, multi-model incremental selection, physical identity, dated risk, generalized undo, permanent operations and settings. No claim of independent copies. Same-stage import work can proceed separately.
+- Format, policy, schema, Clippy, locked build, 54 locked workspace tests and workspace cargo-deny exited 0.

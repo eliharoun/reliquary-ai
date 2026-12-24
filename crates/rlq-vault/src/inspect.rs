@@ -585,3 +585,192 @@ impl Reference {
         Ok(())
     }
 }
+
+#[derive(Debug, Default)]
+pub struct Rescue {
+    pub donor_bytes: u64,
+    pub reconstructed: u64,
+}
+impl Reference {
+    /// Donor metadata and identities must be checked by the host. This method
+    /// verifies every supplied byte against the reference index independently.
+    /// The sink must be a fresh unpublished staging tree, verified before promotion.
+    pub fn rescue<R: Read + Seek, S: Snapshot>(
+        &self,
+        source: &S,
+        donors: &[&S],
+        mut reader: R,
+        mut stage: impl FnMut(Replacement<'_>) -> Result<()>,
+    ) -> Result<Rescue> {
+        if !self.confirmed {
+            return Err(Error::Record(records::Fault::Unconfirmed));
+        }
+        let mut result = Rescue::default();
+        let mut index = Index::verify(&mut reader, self.manifest.layout, self.index)?;
+        let mut positions = self.files.iter().flat_map(|e| {
+            (0..e.length.div_ceil(BLOCK as u64)).map(move |i| {
+                let offset = i * BLOCK as u64;
+                (
+                    e.path.as_str(),
+                    offset,
+                    (e.length - offset).min(BLOCK as u64) as usize,
+                )
+            })
+        });
+        let mut parity_base = 0;
+        for w in 0..self.manifest.layout.windows() {
+            let window = index.window(w)?;
+            let mut rows = Vec::new();
+            let mut missing = Vec::new();
+            let mut good = 0usize;
+            let mut buf = [0; BLOCK];
+            let mut parity_bytes = 0;
+            for (id, hash) in window.iter() {
+                let (path, offset, n) = match id {
+                    Shard::Data(_) => {
+                        let row = positions.next().ok_or(Error::Conflict)?;
+                        rows.push(row);
+                        row
+                    }
+                    Shard::Recovery(_) => {
+                        let pos = parity_base + parity_bytes;
+                        parity_bytes += BLOCK as u64;
+                        (RECOVERY, pos, BLOCK)
+                    }
+                };
+                buf.fill(0);
+                let present = source
+                    .length(path)?
+                    .is_some_and(|len| len >= offset + n as u64);
+                if present {
+                    source.read_exact(path, offset, buf.get_mut(..n).ok_or(Error::Conflict)?)?;
+                }
+                if present && blake3::hash(&buf).as_bytes() == hash {
+                    good += 1;
+                    if let Shard::Data(_) = id {
+                        stage(Replacement {
+                            path,
+                            offset,
+                            bytes: buf.get(..n).ok_or(Error::Conflict)?,
+                        })?;
+                    }
+                } else {
+                    missing.push((id, path, offset, n, *hash));
+                }
+            }
+            let mut replacements = std::collections::BTreeMap::new();
+            let mut parity_replacements = std::collections::BTreeMap::new();
+            let mut missing_data = missing
+                .iter()
+                .filter(|r| matches!(r.0, Shard::Data(_)))
+                .count();
+            for (id, path, offset, n, hash) in missing {
+                if good >= rows.len() {
+                    break;
+                }
+                for donor in donors {
+                    if donor
+                        .length(path)?
+                        .is_none_or(|len| len < offset + n as u64)
+                    {
+                        continue;
+                    }
+                    buf.fill(0);
+                    donor.read_exact(path, offset, buf.get_mut(..n).ok_or(Error::Conflict)?)?;
+                    result.donor_bytes = result
+                        .donor_bytes
+                        .checked_add(n as u64)
+                        .ok_or(Error::Conflict)?;
+                    if blake3::hash(&buf).as_bytes() != &hash {
+                        continue;
+                    }
+                    if replacements.len() + parity_replacements.len() >= 256 {
+                        return Err(Error::Io(io::ErrorKind::OutOfMemory));
+                    }
+                    match id {
+                        Shard::Data(i) => {
+                            missing_data -= 1;
+                            stage(Replacement {
+                                path,
+                                offset,
+                                bytes: buf.get(..n).ok_or(Error::Conflict)?,
+                            })?;
+                            replacements.insert(i, buf.to_vec());
+                        }
+                        Shard::Recovery(i) => {
+                            parity_replacements.insert(i, buf.to_vec());
+                        }
+                    }
+                    good += 1;
+                    break;
+                }
+            }
+            if good < rows.len() {
+                return Err(Error::Insufficient((rows.len() - good) as u64));
+            }
+            if missing_data > 0 {
+                let recovered = window.restore(|id, out| {
+                    let cached = match id {
+                        Shard::Data(i) => replacements.get(&i),
+                        Shard::Recovery(i) => parity_replacements.get(&i),
+                    };
+                    if let Some(bytes) = cached {
+                        out.copy_from_slice(bytes);
+                        return Ok(true);
+                    }
+                    let file = source;
+                    let (path, offset, n) = match id {
+                        Shard::Data(i) => *rows.get(i).ok_or(rlq_repair::Error::Invalid)?,
+                        Shard::Recovery(j) => {
+                            (RECOVERY, parity_base + j as u64 * BLOCK as u64, BLOCK)
+                        }
+                    };
+                    if file
+                        .length(path)
+                        .map_err(|_| rlq_repair::Error::Invalid)?
+                        .is_none_or(|len| len < offset + n as u64)
+                    {
+                        return Ok(false);
+                    }
+                    file.read_exact(
+                        path,
+                        offset,
+                        out.get_mut(..n).ok_or(rlq_repair::Error::Invalid)?,
+                    )
+                    .map_err(|_| rlq_repair::Error::Invalid)?;
+                    Ok(true)
+                })?;
+                for (i, bytes) in recovered {
+                    let (path, offset, n) = *rows.get(i).ok_or(Error::Conflict)?;
+                    stage(Replacement {
+                        path,
+                        offset,
+                        bytes: bytes.get(..n).ok_or(Error::Conflict)?,
+                    })?;
+                    result.reconstructed += 1;
+                }
+            }
+            parity_base += parity_bytes;
+        }
+        Ok(result)
+    }
+}
+
+impl Reference {
+    pub(crate) fn compatible(&self, other: &Self) -> bool {
+        self.pin.content == other.pin.content
+            && self.index == other.index
+            && self.manifest.sums == other.manifest.sums
+            && self
+                .files
+                .iter()
+                .map(|e| e.length)
+                .eq(other.files.iter().map(|e| e.length))
+    }
+    pub(crate) fn empty_paths(&self) -> impl Iterator<Item = &str> {
+        self.files
+            .iter()
+            .filter(|f| f.length == 0)
+            .map(|f| f.path.as_str())
+    }
+}

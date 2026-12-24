@@ -616,3 +616,15 @@ impl Directory {
         self.controlled()
     }
 }
+
+impl Directory {
+    pub fn save_catalogue(&self, data: &[u8]) -> Result<()> {
+        self.controlled()?;
+        let replace = match self.read("drives.json") {
+            Ok(_) => true,
+            Err(Failure(io::ErrorKind::NotFound)) => false,
+            Err(e) => return Err(e),
+        };
+        super::install_named(&self.file, "drives.json", data, replace, |_| {})
+    }
+}

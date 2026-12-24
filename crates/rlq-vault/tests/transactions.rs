@@ -426,3 +426,75 @@ fn f11_stale_inventory_never_promotes() -> Test {
     assert_eq!(fs::read_dir(tmp.0.join("drive/models"))?.count(), 0);
     Ok(())
 }
+
+#[test]
+fn copy_then_restore_with_read_only_donor() -> Test {
+    use rlq_vault::{disk::*, layout::Vault};
+    let (temp, root) = fixture();
+    let local = root.mkdir("local")?;
+    let host = local.local_id(true)?;
+    let key = local.identity_key(true)?;
+    let create = |name| Vault::create(&root, name, name, &key, b"fixture");
+    let a = create("first")?;
+    let b = create("second")?;
+    let c = create("third")?;
+    let src = root.mkdir("src")?;
+    let data = vec![18; 65536 * 4];
+    src.put_new("model.bin", &data)?;
+    src.put_new("zero", &[])?;
+    let seal = archive(&a, &local, host, &src, &Inventory::scan(&src)?, "sample")?;
+    let model = |v: &Vault| v.models.child("sample")?.child(&seal.leaf);
+    let original = model(&a)?;
+    let check = inspect(&a, &local, &original)?;
+    replicate(
+        (&a, &original),
+        &[],
+        &b,
+        &local,
+        host,
+        &check,
+        ("sample", &seal.leaf),
+    )?;
+    let donor = model(&b)?;
+    let path = temp
+        .0
+        .join("first/models/sample")
+        .join(&seal.leaf)
+        .join("files/model.bin");
+    fs::write(&path, [])?;
+    let check = inspect(&a, &local, &original)?;
+    assert!(
+        replicate(
+            (&a, &original),
+            &[(&b, &donor), (&b, &donor)],
+            &c,
+            &local,
+            host,
+            &check,
+            ("sample", &seal.leaf)
+        )
+        .is_err()
+    );
+    let r = replicate(
+        (&a, &original),
+        &[(&b, &donor)],
+        &c,
+        &local,
+        host,
+        &check,
+        ("sample", &seal.leaf),
+    )?;
+    assert_eq!(r.donor_bytes, 131072);
+    assert!(inspect(&c, &local, &model(&c)?)?.intact());
+    assert_eq!(fs::read(path)?, Vec::<u8>::new());
+    let target = temp.0.join("third/models/sample").join(&seal.leaf);
+    assert_eq!(fs::read(target.join("files/model.bin"))?, data);
+    assert!(
+        Command::new("shasum")
+            .args(["-a", "256", "-c", "SHA256SUMS"])
+            .current_dir(target)
+            .status()?
+            .success()
+    );
+    Ok(())
+}

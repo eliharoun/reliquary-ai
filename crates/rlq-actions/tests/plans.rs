@@ -46,3 +46,25 @@ fn r05_f38_pure_pinned_single_use() -> std::result::Result<(), Fault> {
     assert!(cx.list()?.is_empty());
     fs::remove_dir_all(root).map_err(|_| Fault::Storage)
 }
+
+#[test]
+fn registration_survives_disconnect() -> Result<()> {
+    let root = std::env::temp_dir().join(uuid::Uuid::now_v7().to_string());
+    fs::create_dir(&root).map_err(|_| Fault::Storage)?;
+    let root = root.canonicalize().map_err(|_| Fault::Storage)?;
+    let cx = Context::new(root.join("home"), root.join("drive"), true)?;
+    for input in [
+        Input::Create {
+            name: "Archive".into(),
+        },
+        Input::Register,
+    ] {
+        let plan = cx.plan(input.clone())?;
+        cx.apply(&input, &plan, Approval::script(&plan), |_| {})?;
+    }
+    fs::rename(root.join("drive"), root.join("unplugged")).map_err(|_| Fault::Storage)?;
+    let remembered = cx.catalogue()?;
+    assert_eq!(remembered.drives.len(), 1);
+    assert!(remembered.drives.values().all(|v| v.independent.is_none()));
+    fs::remove_dir_all(root).map_err(|_| Fault::Storage)
+}
