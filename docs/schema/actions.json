@@ -34,6 +34,38 @@
         ],
         "type": "object"
       },
+      "PendingMove": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "inode": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "item": {
+            "$ref": "#/$defs/Removed"
+          },
+          "operation": {
+            "type": "string"
+          },
+          "undo": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "operation",
+          "undo",
+          "item",
+          "device",
+          "inode"
+        ],
+        "type": "object"
+      },
       "Remembered": {
         "additionalProperties": false,
         "properties": {
@@ -139,6 +171,13 @@
           "type": "array"
         },
         "type": "array"
+      },
+      "pending": {
+        "additionalProperties": {
+          "$ref": "#/$defs/PendingMove"
+        },
+        "default": {},
+        "type": "object"
       },
       "trash": {
         "items": {

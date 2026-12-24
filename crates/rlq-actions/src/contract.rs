@@ -239,6 +239,8 @@ use std::collections::BTreeMap;
 #[derive(Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Catalogue {
+    #[serde(default)]
+    pub pending: BTreeMap<String, PendingMove>,
     pub drives: BTreeMap<String, Remembered>,
     pub high: BTreeMap<String, bool>,
     pub trash: Vec<Removed>,
@@ -263,4 +265,14 @@ pub struct Removed {
     pub original: Model,
     pub leaf: String,
     pub observation: String,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PendingMove {
+    pub operation: String,
+    pub undo: bool,
+    pub item: Removed,
+    pub device: u64,
+    pub inode: u64,
 }

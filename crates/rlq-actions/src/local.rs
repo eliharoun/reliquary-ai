@@ -138,7 +138,7 @@ impl Context {
         if v.needs_upgrade() {
             return Err(Fault::Unsupported);
         }
-        let catalogue = self.catalogue()?;
+        let catalogue = self.raw_catalogue()?;
         for (id, known) in &catalogue.drives {
             if (known.path == self.vault.to_str().ok_or(Fault::Invalid)? && id != &v.id.to_string())
                 || (id == &v.id.to_string()
@@ -338,6 +338,14 @@ impl Context {
                     .last()
                     .filter(|x| x.vault == v.id.to_string())
                     .ok_or(Fault::Missing)?;
+                let (group, leaf) = item
+                    .original
+                    .location
+                    .split_once('/')
+                    .ok_or(Fault::Invalid)?;
+                if optional(v.models.child(group)?.child(leaf))?.is_some() {
+                    return Err(Fault::Changed);
+                }
                 let d = v.trash.child(&item.leaf)?;
                 let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
                 let check = disk::inspect(&v, &local, &d)?;
@@ -489,7 +497,7 @@ impl Context {
             message_key: phase.into(),
         };
         events(event(1, "started"));
-        let mut catalogue = read_catalogue(&local)?;
+        let mut catalogue = self.catalogue()?;
         let bound = |s: String| digest(&(s, &catalogue));
         let (vault_id, model_id) = match input {
             Input::Register => (self.open()?.id, None),
@@ -569,21 +577,33 @@ impl Context {
                 parent.require_local_write()?;
                 v.trash.require_local_write()?;
                 let name = format!("{}-{}-{}", now, m.name, id);
-                tx.record(id, rlq_vault::fsx::Phase::Intent, "remove")?;
-                parent.promote(leaf, d.identity(), &v.trash, &name)?;
-                catalogue.trash.push(Removed {
+                let item = Removed {
                     vault: v.id.to_string(),
                     original: m.clone(),
-                    leaf: name,
+                    leaf: name.clone(),
                     observation: c.observation,
-                });
+                };
+                prepare_move(&local, &mut catalogue, &item, id, &d, false)?;
+                tx.record(id, rlq_vault::fsx::Phase::Intent, "remove")?;
+                parent.promote(leaf, d.identity(), &v.trash, &name)?;
+                events(event(2, "promoted"));
+                catalogue.pending.remove(&item.vault);
+                catalogue.trash.push(item);
                 tx.record(id, rlq_vault::fsx::Phase::Completed, "remove")?;
                 (v.id, Some(m.id))
             }
             Input::Undo => {
                 let v = self.open()?;
                 let tx = v.writer(host)?;
-                let item = catalogue.trash.pop().ok_or(Fault::Missing)?;
+                let item = catalogue.trash.last().cloned().ok_or(Fault::Missing)?;
+                let (group, leaf) = item
+                    .original
+                    .location
+                    .split_once('/')
+                    .ok_or(Fault::Invalid)?;
+                if optional(v.models.child(group)?.child(leaf))?.is_some() {
+                    return Err(Fault::Changed);
+                }
                 let d = v.trash.child(&item.leaf)?;
                 let c = disk::inspect(&v, &local, &d)?;
                 if c.observation != item.observation
@@ -601,8 +621,12 @@ impl Context {
                 let parent = v.models.child(group)?;
                 parent.require_local_write()?;
                 v.trash.require_local_write()?;
+                prepare_move(&local, &mut catalogue, &item, id, &d, true)?;
                 tx.record(id, rlq_vault::fsx::Phase::Intent, "undo")?;
                 v.trash.promote(&item.leaf, d.identity(), &parent, leaf)?;
+                events(event(2, "promoted"));
+                catalogue.pending.remove(&item.vault);
+                catalogue.trash.pop();
                 tx.record(id, rlq_vault::fsx::Phase::Completed, "undo")?;
                 (v.id, Some(item.original.id))
             }
@@ -640,7 +664,14 @@ impl Context {
         let raw = serde_json::to_vec(&catalogue).map_err(|_| Fault::Invalid)?;
         records::parse(&raw).map_err(|_| Fault::Storage)?;
         local.save_catalogue(&raw)?;
-        events(event(2, "finished"));
+        events(event(
+            if matches!(input, Input::Remove { .. } | Input::Undo) {
+                3
+            } else {
+                2
+            },
+            "finished",
+        ));
         Ok(Output {
             operation_id: p.plan_id.clone(),
             vault_id: vault_id.to_string(),
@@ -666,7 +697,79 @@ fn read_catalogue(local: &Directory) -> Result<Catalogue> {
         .map_err(|_| Fault::Damage)
 }
 impl Context {
+    // Never repeat a rename during reconciliation. Project only the outcome
+    // proven by the two names, private receipt, physical identity and seal.
     pub fn catalogue(&self) -> Result<Catalogue> {
+        let mut c = self.raw_catalogue()?;
+        if c.pending.is_empty() {
+            return Ok(c);
+        }
+        let Some(local) = self.local(false)? else {
+            return Err(Fault::Missing);
+        };
+        let Some(root) = optional(Directory::absolute(&self.vault))? else {
+            return Ok(c);
+        };
+        let v = Vault::open(root)?;
+        let key = v.id.to_string();
+        let Some(p) = c.pending.remove(&key) else {
+            return Ok(c);
+        };
+        let item = p.item;
+        let op = records::id(&p.operation).map_err(|_| Fault::Damage)?;
+        let known = c.drives.get_mut(&key).ok_or(Fault::Damage)?;
+        if known.descriptor.as_deref() != Some(v.descriptor_digest())
+            || known.path != self.vault.to_str().ok_or(Fault::Invalid)?
+            || item.vault != key
+        {
+            return Err(Fault::Changed);
+        }
+        local.read(&format!("{op}.receipt"))?;
+        let (group, leaf) = item
+            .original
+            .location
+            .split_once('/')
+            .ok_or(Fault::Invalid)?;
+        let live = optional(v.models.child(group)?.child(leaf))?;
+        let trash = optional(v.trash.child(&item.leaf))?;
+        let matches =
+            |d: &Directory| d.identity().device == p.device && d.identity().inode == p.inode;
+        let (dir, restored) = match (live, trash) {
+            (Some(dir), None) if matches(&dir) => (dir, true),
+            (_, Some(dir)) if matches(&dir) => (dir, false),
+            _ => return Err(Fault::Changed),
+        };
+        let scan = disk::inspect(&v, &local, &dir)?;
+        if !scan.intact()
+            || scan.observation != item.observation
+            || scan.pin.model.to_string() != item.original.id
+        {
+            return Err(Fault::Damage);
+        }
+        if p.undo == restored {
+            if restored {
+                if c.trash
+                    .last()
+                    .is_none_or(|t| t.leaf != item.leaf || t.vault != key)
+                {
+                    return Err(Fault::Changed);
+                }
+                c.trash.pop();
+                known.models.push(item.original);
+            } else {
+                known.models.retain(|m| m.id != item.original.id);
+                c.trash.push(item);
+            }
+            c.history.push((
+                op.to_string(),
+                if restored { "undo" } else { "remove" }.into(),
+                key,
+            ));
+        }
+        v.unchanged()?;
+        Ok(c)
+    }
+    fn raw_catalogue(&self) -> Result<Catalogue> {
         match self.local(false)? {
             Some(local) => read_catalogue(&local),
             None => Ok(Catalogue::default()),
@@ -990,4 +1093,36 @@ impl Emergency {
             serde_json::json!({"operation_id":p.plan_id,"donor_bytes":result.donor_bytes,"reconstructed_blocks":result.reconstructed,"intact":true}),
         )
     }
+}
+
+fn prepare_move(
+    local: &Directory,
+    c: &mut Catalogue,
+    item: &Removed,
+    id: Uuid,
+    dir: &Directory,
+    undo: bool,
+) -> Result<()> {
+    if c.pending.contains_key(&item.vault)
+        || c.drives
+            .get(&item.vault)
+            .is_none_or(|d| d.descriptor.is_none())
+    {
+        return Err(Fault::Changed);
+    }
+    let obj = dir.identity();
+    c.pending.insert(
+        item.vault.clone(),
+        PendingMove {
+            operation: id.to_string(),
+            undo,
+            item: item.clone(),
+            device: obj.device,
+            inode: obj.inode,
+        },
+    );
+    let bytes = serde_json::to_vec(c).map_err(|_| Fault::Invalid)?;
+    records::parse(&bytes).map_err(|_| Fault::Storage)?;
+    local.save_catalogue(&bytes)?;
+    Ok(())
 }
