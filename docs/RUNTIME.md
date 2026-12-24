@@ -1,0 +1,84 @@
+# Stage 2 • Run offline
+
+Begin only after Gate 1. Keep engine acquisition, verification, execution and evidence separate. Offer to store engines on the next save after this stage ships. State the incremental bytes first. A user can preserve a model without engines. Do not fetch a missing runtime during an offline run.
+
+## Engine bundles
+
+1. Resolve the newest appropriate stable official llama.cpp release, excluding nightlies, prereleases and ambiguous matches. Match a live, versioned table of target OS, architecture, minimum OS, backend and archive type. Check the release and CLI assumptions in RELEASE.md. Record release tag, full commit, asset names, sizes, available publisher digests and the program's own SHA-256 values. Never silently select a different architecture.
+2. Standard offers Windows x64 CPU and Vulkan, Apple Silicon macOS and Linux x64 CPU and Vulkan. --all adds available Linux arm64, Windows arm64 and NVIDIA CUDA builds. Offer the Linux arm64 build explicitly to that target. Clearly list unsupported targets and fail a promised bundle when required items are absent. Intel Macs can store and use a separately selected compatible local provider. Never imply that an unavailable binary is bundled.
+3. Store `engines/llama.cpp/<version>/<target>/` including engine.json, executable, required libraries, licence notices, asset inventory and repair set. Store source.tar.gz at version level including conversion scripts, with checksums and recovery coverage. Give each signed asset set an explicit root and canonical file list using the same block geometry as models. Preserve versions referenced by proven runs and lift that retention only by explicit action after a clear consequence.
+4. Download in staging. Reject absolute paths, traversal, links, devices, duplicate destinations, conflicts with reserved host files, unexpected executable roles and unbounded extraction. Enforce maximum expanded bytes, entry count, depth and per-file limits using both metadata and streamed totals. Never execute archive installers. Verify the expected inventory and all publisher digests available. Record missing upstream evidence visibly.
+5. Verify the bundled program, launchers, runtime and transitively loaded libraries against signed manifests whose trust comes from outside the writable drive. Use release verification material in a separately trusted application or an independently confirmed signer. A checksum beside an executable is insufficient. Do not automatically run unverified components. A brand-new host must have an OS-trusted signed entry point or an explicit independent verification step. No script can authenticate itself after launch. Document the trust boundary in START-HERE.txt.
+6. Copy a verified runtime into an isolated user-only local cache to support no-exec or slow media. Reverify manifest, binaries and dependencies before every launch, including cached versions. Restrict search paths and working directory to trusted locations. Never load libraries from a model folder. Cache keys include content digests, target and backend. A cache change invalidates proof.
+
+## Capacity and fit
+
+Compute with checked arithmetic, bytes and a default headline context of 8,192 tokens capped to supported context. Use actual requested settings for launch. Include all selected weight shards and relevant auxiliary components. Explain working memory, temporary disk and graphics estimates separately.
+
+```text
+head_size = attention.key_length or embedding_length / attention.head_count
+kv_bytes_per_token = sum over layers of (kv_heads * head_size * 2 * 2)
+kv = kv_bytes_per_token * context
+minimum = max(ceil(weights * 1.2), weights + kv + 1 GiB)
+usable_system = total_system - max(2 GiB, 10% of total_system)
+```
+
+Use architecture-prefixed GGUF keys. Handle scalar and per-layer head counts. Validate divisor, exact dimensions, layer counts and key/value sizes. For unknown designs, sliding windows, unequal key/value dimensions, MLA or recurrent layers use a qualified estimate from weights × 1.2 plus known extra components. Never present this fallback as a guaranteed upper bound. Reassess with available memory at launch.
+
+Use sysinfo, then an authorised verified engine's --list-devices where present. Parse version-tested output such as `Vulkan0: AMD Radeon ... (16368 MiB, 15900 MiB free)`. Otherwise use an authorised local nvidia-smi when available or memory only. Never sum device listings for the same physical card or assume unsupported multi-GPU splitting. On Apple Silicon the GPU share heuristic is 75% of unified memory. Count shared memory once. Distinguish dedicated memory from integrated memory on other hosts too.
+
+| Result | Rule |
+| --- | --- |
+| Runs well on this computer | Fits eligible dedicated graphics memory after 1 GiB reserve, or the usable Apple GPU allowance. Label as estimate before measurement. |
+| Runs, but slowly | Fits usable system plus supported independent graphics allocation with the actual backend and placement. |
+| Too big for this computer | Explain approximate required free memory and offer a smaller saved model or shorter supported context. |
+
+fit without a model lists all. Parse --on descriptions such as “32GB Mac”, “16GB laptop” and “RTX 4090 + 64GB” using versioned data. Unknown descriptions need clarification. Do not predict tokens per second. Record measured output only. On approved local state update compare a local hardware fingerprint to past capacity and display newly runnable models once on a new or stronger host. Never send or put this fingerprint on a portable journal. Pure read-only openings must remain non-mutating.
+
+## Starting and supervising
+
+- Select the exact proven runtime for this content, compatible target and backend, then the newest verified compatible stored runtime. Report missing support and offer an explicit engine update when online. Never silently replace a pinned runtime. Validate signed record, selected inputs and current model bytes before execution, especially after media changes. Refuse archive-only, incomplete, untrusted or damaged input. Do not compete with a concurrent repair.
+- If measured drive throughput over 256 MiB is below 200 MB/s, offer a checked local copy when capacity permits. Measure once per device/session or reuse recent credible evidence. Include copy size and cleanup. Remove only expendable verified caches when space is short and never a sole copy.
+- Spawn directly with typed arguments. Use a fresh user-private directory, a minimal environment without API tokens, proxy credentials, startup injection variables or inherited unneeded handles, and read-only access to model data. Expose only a private socket or loopback port. Supervise the complete child tree using Windows job objects, Linux parent-death handling and a watcher elsewhere. Kill on parent failure, normal exit or cancellation. Test orphan prevention.
+- Intended argument contract below is conditional on the tested version. Supply optional projector only when selected. Use a private random key file, no secret in argv. Fail closed if an essential safety flag lacks an equivalent. Do not assume a given flag has the same semantics in all releases.
+
+```text
+llama-server --model <first-shard> [--mmproj <projector>]
+  --host <private-socket-or-127.0.0.1> --port <free-port>
+  --api-key-file <private-file> --cors-origins localhost --offline --no-ui
+  --fit on --ctx-size <context> --alias <slug>
+```
+
+Poll /health. Treat tested 503 as loading and 200 as ready. Bind readiness to this child and endpoint. Record actual progress, loading errors and memory pressure. Stop if it exits or makes no progress for ten minutes. Translate insufficient memory, unsupported architecture and damaged input into safe next commands. Check shutdown, key deletion and cache isolation.
+
+## Isolation and proof
+
+| Platform | Preferred restriction |
+| --- | --- |
+| Linux | User and network namespaces with private Unix socket where allowed. Otherwise apply available Landlock rules with explicit capability reporting. TCP-only denial is partial. |
+| macOS | If supported, use a tested sandbox-exec profile denying external access with only the necessary local IPC. Otherwise clearly report missing enforcement. |
+| Windows | Report unsealed in Stage 2 unless an independently tested supported isolation mechanism is added. Never claim Windows enforcement from an offline application setting. |
+
+Launch a trusted probe with the same effective restrictions before each session. Compare a reachable control and a listener the restricted process should not reach. Test applicable TCP, UDP, DNS, IPv4/IPv6 and inherited handle paths without calling public services. Keep permitted IPC functional. Report each of application offline mode, actual isolation mechanism, observed coverage and untested paths. A single failed connection or physically disconnected cable cannot prove enforcement. If strict isolation is requested and unavailable, fail safely. Otherwise explain the limits before the person elects to continue. External engines have their own trust boundary.
+
+Distinguish a successful start, a generation of at least eight visible tokens, a passed capability test and an enforced offline drill. For proof record content ID, input and template digests, engine/dependency digests, target, coarse hardware class, backend, settings including context, test ID and version, date, visible outcome and measured speed in state. Keep personal identifiers local. Retain the exact working version after first successful generation. Label that evidence “generated text”. A capability pass additionally requires a deterministic, meaningful check. Use a short verifiable response for chat, a bundled harmless image with a verifiable result for vision and validation of a harmless structured call for tool support. Never execute generated tool calls in a drill. A change in any relevant input invalidates the current proof while keeping history.
+
+## Gateway and chat
+
+The internal gateway is the only application-facing interface. Bind to 127.0.0.1:8642 by default, configurable loopback port. Refuse other binds except explicitly paired Stage 5 sharing. Validate Host exactly against localhost or 127.0.0.1 with the active port, reject unapproved Origin values, omit wildcard CORS, and require a bearer or x-api-key credential for APIs. Use distinct random gateway and engine credentials. Scope gateway access to the user and vault, store it locally with restrictive permissions, expose it only through an intentional private display or file channel and support revocation. No secret in logs, ordinary JSON output or portable records.
+
+Forward /v1/chat/completions, /v1/completions, /v1/embeddings, /v1/responses, /v1/models, /v1/messages and /v1/messages/count_tokens. Preserve streaming with bounded backpressure and cancellation. Strip incoming credentials and replace only with private upstream authentication. Validate requested models and routes. No arbitrary URL proxy. Test native support or a verified adapter per endpoint. Explain unsupported operations without fabricated output. Apply request/body and time limits.
+
+- Terminal chat streams responses with /help, /new, /save and /quit. Suppress separate reasoning streams by default. Escape control characters from generated and remote text.
+- Browser chat serves a self-contained local page. Exchange a short-lived single-use token for an HttpOnly, SameSite=Strict cookie. Remove the token from browser-visible history promptly, use no-referrer and no-store, protect mutations from cross-site requests and set CSP default-src 'self'. Use external same-origin assets without inline unsafe script. Render text or sanitised Markdown only. Never load remote assets.
+- Chat history is local only, configurable, removable and disabled by --no-history. With history off do not persist transcripts in logs, crash dumps under application control or reports. Provide a clear-history action. Keep cache and private state clearing explicit and separate from signing key removal.
+
+## Existing providers and portable launch
+
+Use the stored engine by default. When the exact model is already available by checksum or the user selects a provider, offer Ollama on 127.0.0.1:11434 or LM Studio. Test installed versions before relying on commands. A name match is insufficient. Show import and disk effects before execution. For Ollama generate a controlled Modelfile containing `FROM <path>` with a validated local path, then use ollama create. Never use repository instructions or interpolate a path into a shell. For LM Studio use `lms import <file> --symbolic-link --user-repo <publisher>/<model>` for an explicitly connected-drive workflow or --copy otherwise. Never invoke without one of these modes. The external link must reside outside the vault. Verify original presence and checksum after any import.
+
+From Stage 2, vault create and copy include signed programs for all supported distribution targets and the three launchers when the verified portable bundle is available. Ship the bundle with offline installation media or explicitly approve its acquisition. Never imply a missing target is installed. Launchers resolve themselves safely, quote paths, choose the correct target and run `reliquary open --vault <here>`. open prefers a fitting proven model and starts private browser chat. If none fits, show requirements. Write only local user and cache data for a read-only drive. Offer cleanup of session data. Explain OS trust prompts, independent verification and manual startup.
+
+## Recovery drill
+
+`check --drill` forces offline operation, checks the collection fully and reports each model as failed verification, archive-only, too large, unsupported, missing runtime, isolation unavailable, opened or capability-tested. For each eligible model enforce isolation, run a bounded test, stop it and record results. A model can have a successful offline launch on a disconnected host without satisfying enforced isolation. Never conflate these outcomes. Generate text and JSON reports in the vault with approval, or provide results on stdout or an approved alternate location for read-only media. No user prompts in reports. Exit 6 if any required check, isolation requirement or eligible capability fails. A skipped model never earns proof.

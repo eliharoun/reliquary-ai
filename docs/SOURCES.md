@@ -1,0 +1,80 @@
+# Resolution, transfer and imports
+
+## Contract
+
+A source supplies metadata and bytes. Only the host can approve paths, persist staging, seal or repair. Internal jobs bind to an exact resolved identity. Use an adapter for dynamic plugins later. Preserve a cancellation and rate-control hook from Stage 1.
+
+```rust
+pub trait Source {
+    fn kind(&self) -> &'static str;
+    async fn search(&self, query: &str) -> Result<Vec<Candidate>>;
+    async fn resolve(&self, reference: &ModelRef) -> Result<Resolved>;
+    async fn open(&self, file: &RemoteFile, range: Range<u64>) -> Result<ByteStream>;
+}
+```
+
+Range is half-open. ByteStream exposes status, final origin, validated response headers and a bounded async stream. RemoteFile carries canonical path, size, optional algorithm and digest, representation validator, source identity and role. A short-lived link is never the identity. Resolved carries full revision or immutable source evidence, publisher, original maker if established, candidate provenance, licence, gate, capabilities and full file inventory. Errors separate source denial, unavailable, throttled, inconsistent, cancelled and local I/O.
+
+## Hugging Face adapter
+
+Before task 1.6 relies on external behaviour, run the public, unauthenticated contract check in RELEASE.md. Use versioned recorded fixtures offline for CI. Escape identifiers as path segments and queries as parameters. Validate configured endpoints and all redirects.
+
+| Need | Intended request |
+| --- | --- |
+| Discover | GET {endpoint}/api/models?search=…&filter=gguf&sort=downloads&limit=50 |
+| Resolve | GET {endpoint}/api/models/{repo}/revision/{revision}?blobs=true |
+| Transfer | GET {endpoint}/{repo}/resolve/{full-commit}/{path} with Range |
+
+Use https://huggingface.co unless HF_ENDPOINT is explicitly set. Resolve branch or tag to the full 40-character hexadecimal sha, then fetch only by that commit. Read siblings[].rfilename, size, blobId and lfs.sha256. Record raw SHA-256 from LFS when available. Otherwise verify Git blob IDs over ASCII `blob `, decimal unpadded file length, a single NUL byte and unmodified content. Use SHA-1 for 40 digits and SHA-256 for 64. Always compute independent local SHA-256. Unrecognised evidence is unknown. Do not confuse ETags with publisher checksums.
+
+Runtime token order for an authorised request is HF_TOKEN then ~/.cache/huggingface/token. No real credentials in development without owner approval. Scope tokens to the explicitly authorised HTTPS origin. A custom endpoint needs separate opt-in for credentials. Never forward to another origin, fall back to cleartext, expose a token in arguments, persist temporary links, or include secrets in plans, UI, journal, exceptions, headers or traces. Bound redirect hops. Restrict web-source redirects to permitted destinations. A loopback fake server in tests receives only synthetic credentials.
+
+Read X-Error-Code and sanitised X-Error-Message. Distinguish GatedRepo, RepoNotFound, RevisionNotFound and EntryNotFound. A 401 may mean private or missing. Report both possibilities and the official access page. Do not treat absence of information as permission to bypass a restriction.
+
+| Observation | Response |
+| --- | --- |
+| Source 401/403, explicit gate, sign-in, licence acceptance, terms or identity check, 451 | Stop with 10. No mirrors or alternate search. This takes precedence over retries, including ambiguous responses with restriction indicators. |
+| Expired short-lived storage URL | Only with evidence of expiry and no gate indication, request a fresh link once through the same authorised source and pinned file. A continued denial stops. |
+| 429 | Honour Retry-After including date or seconds and allow cancellation. Suggest an optional authorised account token. No automatic account interaction. |
+| 404, 410, persistent 5xx or connection unavailable | Explain the missing revision or file. Offer known legitimate sources only if there is no gate. No automatic switch. |
+| Alternative bytes | Match original trusted checksums. Without comparable evidence require a new, explicitly unverified archive plan. Never substitute it into an existing identity or label it verified. |
+| Mismatch | Discard untrusted progress for that file according to the approved replacement policy. Retry once from the identical version, then stop. |
+
+## Selection by name and role
+
+1. Accept curated family names such as qwen, explicit publisher/repo, revision, web address or approved local folder. Store alias, maker, uses, trusted uploaders, ready and original repository references, optional role overrides and editorial rationale in data/models.toml. Store plain-language notes and evidence links in data/licences.toml. Treat bundled data as versioned editorial inputs. Live sizes and pinned revisions control the plan.
+2. For an unknown name search only on request. Rank exact match, then known maker/trusted uploader, then downloads with a deterministic tie-break. Show actual uploader separately from maker. Label unverified third parties “unofficial copy”. Never claim a converter is the original maker.
+3. Classify primary weights, shards, vision projector, adapter, base dependency, speculative helper (including MTP and DFlash), tokenizer, configuration, template, licence, model card, indices and optional files. Use metadata, paths and bounded headers where available. Never select a projector or helper as main just because it ends in .gguf. Treat ambiguity as a choice.
+4. Group split files such as -00001-of-00003.gguf by exact parent, variant and total. Require all indices exactly once and a consistent header set. Validate safetensors index references and dependencies. Choose one primary GGUF, preferring Q4_K_M, nearest four-bit, Q5 then Q8. Include all its shards and a matching projector when images are selected, preferring F16 then Q8, then a known compatible alternative. Do not mix unrelated encodings or roles.
+5. Offer at most three top-level choices when available, “For chat”, “Publisher’s original files” and “Both”. For supported vision show “Chat and images” as the ready choice or a refinement, with the size change. Both creates two independent seals, a combined plan and per-object outcomes. A partially successful request must report the incomplete selection. Never call a downloaded variant tested before Stage 2 proof.
+6. Find originals using a confirmed base_model or curated maker mapping. Pin the original repository independently. Preserve safetensors, indices and associated small text, all relevant configuration, licences, descriptions, tokenizer and chat assets including extensionless files. Permit embedded GGUF evidence. Do not assume originals are full precision. With safetensors present skip redundant .bin, .pt, .pth, .ckpt, .h5, .msgpack, .onnx, original/ and metal/ payloads by default. Check dependencies before exclusions.
+7. Accept --variant, repeated --include and --exclude portable glob filters. Apply role defaults, explicit includes then excludes. Show each omitted file and byte count in details and JSON, summarise by reason in plain text. Never deduplicate distinct required paths merely by hash. If a required file is excluded or unavailable, block the claimed capability. An explicit archive-only plan may store a known incomplete collection or unsafe-only format with conspicuous limitations. Never fetch missing dependencies outside the approved plan.
+8. Show exact download, existing reusable bytes, final size, recovery overhead, temporary peak and predicted free space, fit estimate, licence summary and outstanding terms. Unknown licence text gets “Custom or unknown licence. Review the source before sharing.” Include a safe public reference. A matching hash confirms identity only. If there is no evidence for some files, say which ones. No silent capability downgrade after download. Replan when material facts change.
+
+## Safe parsers
+
+- GGUF v2 and v3. Check magic, supported endianness and version, u64 tensor and key counts, typed key/value pairs, strings, arrays, alignment, tensor names, dimensions, types, strides or encoded block sizes and offsets relative to the aligned data start. Check every multiplication and addition. Reject duplicate/conflicting fields, overlap, truncation and ranges outside the file. Unknown layouts cannot be sent to an engine.
+- Read general.architecture, architecture-prefixed context_length, block_count, attention.head_count, attention.head_count_kv, attention.key_length, embedding_length, tokenizer and chat metadata. Allow per-layer arrays with exact length. Keep parsing independent from memory estimates and runtime decisions.
+- Safetensors begins with little-endian u64 header length then bounded UTF-8 JSON. Validate dtypes, shape products, unique names and data_offsets relative to payload, including valid zero-sized tensors. Reject overlap, holes outside the format contract and out-of-file spans. Never load model weights into the parser.
+- Limit metadata pairs to 65,536, individual strings to 16 MiB, tensors to 1,000,000, safetensors header to 100 MiB and GGUF array nesting to one. Also bound aggregate allocation and processing by actual file size and explicit budgets. Do not allocate solely on advertised counts. Malformed or unknown material may be preserved inertly only through an approved archive plan.
+
+## Transfer and restart
+
+- Use plain HTTP semantics over HTTPS for remote requests. No default Xet dependency. Up to three active files, up to four nonoverlapping ranges for a file larger than 256 MiB and eight connections total including retries. Limit memory and queues. Stream directly to positions in a staged .part file. Sidecars live outside the final file tree.
+- Request identity encoding. Convert [a,b) to bytes=a-(b-1) only when b>a. Validate 206 Content-Range start, inclusive end, total length and actual bytes. Reject overlaps, gaps, extra data and encoding changes. Use strong validators and If-Range where applicable. A pinned immutable representation with independently trusted digest must still pass whole-file verification. Never splice responses on a weak ETag or size alone. When identity cannot be established, use one stream and restart safely if interrupted.
+- A 200 response to a range must never be appended at its requested offset. Cancel other writers, isolate prior progress and switch to one validated full stream. Re-resolve on 416. Retry on a moved branch only by the approved original commit. For changed representation or size explain invalidated work and replan when identity changes. Preserve all unrelated proven work.
+- Every 8 MiB per active range and at end or graceful pause, sync covered bytes then replace .part.json. Include job ID, revision, file identity, strong validator, expected size, completed half-open ranges with independent received digests and generation. Rehash claimed ranges on restart. Ignore sparse holes, uncommitted tails and unverified state. Reuse all proven durable checkpoints. The uncommitted tail can be retransmitted. Never guarantee exact-byte resume on a server without ranges.
+- Retry transient failures with 1, 2, 4 seconds doubling to 60 plus jitter. Respect longer server throttles. Reset after meaningful progress. After ten consecutive failures pause with exit 5 and give the exact resume command. Check space before each allocation and periodically while writing. Stop before exhaustion with exit 8. Ctrl+C once initiates bounded cancellation and returns within two seconds under responsive I/O. Twice stops immediately. Leave recoverable staging and return 130. Never mark unflushed work durable to meet a deadline.
+- Preserve a hook for a shared token bucket and allowed time window in Stage 3. Local operations never start a network request unless separately requested. Honour offline mode before DNS, token acquisition or a request.
+
+## Existing collections
+
+`add --discover` inventories only approved roots and offers a read-only preview. Show models, source location locally, matched existing content, missing companions and incremental cost. Do not scan entire disks on launch. `add <folder>` and selected discovered items copy into staging. Prefer copy-on-write when safe. Verify source and destination independently and never link, move or edit the other program's files. Allow custom roots. Online comparison with a publisher is a separate, explicit choice.
+
+| Source | Resolution and safeguards |
+| --- | --- |
+| Ollama | OLLAMA_MODELS or ~/.ollama/models. Parse manifests-v2/ and manifests/. Resolve application/vnd.ollama.image.model and applicable licence, template and projector layers to `blobs/sha256-<hash>`. Enforce digest grammar and verify every referenced blob. |
+| LM Studio | `~/.lmstudio/models/<publisher>/<model>/` or a user-selected folder. Validate every shard and companion. |
+| Hugging Face cache | HF_HUB_CACHE or ~/.cache/huggingface/hub. Read `snapshots/<commit>` and resolve cache-local links to regular blobs. Reject escape, missing blobs and moving source files. Verify object IDs when supported. |
+| Arbitrary folder | Classify weights and companions, calculate independent source digests, preserve relative paths. Source digest alone does not confer publisher verification. |
+| Web link | A direct file needs stable size and safe name. Support an explicit reference digest. Reject ambiguous dynamic content or unbounded downloads without a new bounded plan. Do not persist private URL components. |

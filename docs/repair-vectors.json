@@ -1,0 +1,56 @@
+[
+  {
+    "vector": 1,
+    "files": [
+      {
+        "path": "files/a.bin",
+        "seed": 1,
+        "size": 200000,
+        "sha256": "84a0876628c2a624fc4f78a7d5f02dfcb9b1033f5fc38bd9fdc7f3cab768d58b"
+      },
+      {
+        "path": "files/b.json",
+        "seed": 2,
+        "size": 17,
+        "sha256": "479c3e0b5787a3a0d0164cabb26e826d807ccbea23253393ee5f27a2498cbb02"
+      },
+      {
+        "path": "files/c.empty",
+        "seed": 3,
+        "size": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "path": "files/d.bin",
+        "seed": 4,
+        "size": 196608,
+        "sha256": "3e5be9729ed3434ddba9b2c65cb922edeeedceec21dc32493d25c0df47cbb173"
+      }
+    ],
+    "content_id": "90ec686db45a3965357ec49fb0640fecc842bfeaeffe821b79b649497cf1b412",
+    "data_blocks": 8,
+    "windows": 1,
+    "recovery_blocks": 2,
+    "index_bytes": 392,
+    "index_blake3": "3e921a0b950d776625b7278534d15e0eba4120d29b25ef3694544bfc30d8f6c3",
+    "recovery_blake3": "9e07ab161727c0c7f57ca91b63b949f0e9acdc35af4fc293a90d315ed38e3bc9"
+  },
+  {
+    "vector": 2,
+    "files": [
+      {
+        "path": "files/model.gguf",
+        "seed": 5,
+        "size": 314572800,
+        "sha256": "468b43ca066e20761f8ac9ab118388e9f7c0cf0ff892589b88fd7c2ee5eccbc9"
+      }
+    ],
+    "content_id": "c72014e404a14dc947bbce5b9fe505cc3064c2fed382467986eebeeef27836d8",
+    "data_blocks": 4800,
+    "windows": 2,
+    "recovery_blocks": 241,
+    "index_bytes": 161384,
+    "index_blake3": "ea4826a766baa324de7ae31d335ba06f061c42bd83fd30cf91112d9499051825",
+    "recovery_blake3": "cfbd1d12a0d1f9420a151faa73a6c9d1c608fb15ceee3740e201830a00c4d57d"
+  }
+]

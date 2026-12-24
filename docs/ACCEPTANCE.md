@@ -1,0 +1,103 @@
+# Verification and acceptance
+
+These are requirements for executable tests and recorded evidence. They are not completed test reports. Run against disposable data only. Never unplug or corrupt a user's working drive. Make fault hooks test-only and verify their absence from release builds. Label each test with stage, requirement ID, target, scenario, expected exit, observable evidence and disallowed changes.
+
+## Continuous integration
+
+- On every change run format, Clippy with warnings denied, locked build and tests, cargo-deny, dependency-direction and locale checks and schema diff on Windows, macOS and Linux. Test actual x64 and arm64 for the binary vectors. Include explicit minimum-OS clean-host qualification before release. A cross-compile is build evidence only.
+- Unit tests cover paths, slugs, role grouping, licence precedence, memory, archive counts and unknown fields. Use deterministic seeded property tests. Fuzz GGUF, safetensors, model.json, index.bin, SHA256SUMS and later pack parsers for at least five minutes per active parser in nightly CI. Keep a regression corpus.
+- Nightly also run disposable FAT32, exFAT, NTFS, APFS and ext4 images where supported, read-only and near-full drives, removal mid-operation and sparse 30 GB files. Test deep paths, case-sensitive and insensitive volumes, unsupported locks, attached duplicates, read-only media and multi-process writers. Exercise real removable-drive faults in release qualification. Separate process death from physical power loss.
+- Ordinary tests use local fixtures, loopback fake servers and blocked external egress. Pre-provision dependency and engine fixtures. Separate requested weekly public contract checks and owner-authorised manual live trials from offline CI. Never use real user credentials in tests.
+- Save reproducible test outputs without personal paths or secrets. Include CLI and short alias snapshots at 80 columns, plain and colour-capable terminals, NO_COLOR, redirected streams, cancellation, screen readers and all exit codes. Validate JSON syntax, old schemas, exact stdout count, event sequencing and help visibility by stage.
+
+## Stage 1 • Required cases
+
+### Codec and recovery
+
+Start each row from fresh fixtures. “Wipe” overwrites existing data bytes with zeroes without changing length. Use nonzero deterministic test bytes. For refusal assert the entire sealed directory matches its damaged pre-check snapshot. Include independent file comparisons in addition to internal status.
+
+| ID | Setup | Expected observation |
+| --- | --- | --- |
+| V01 | Both golden fixtures | File hashes, content IDs, counts, index lengths and both binary hashes match repair-vectors.json. |
+| V02 | Vector 1, delete b.json and flip a byte in d.bin | Two blocks restored. Include empty file in final checksum verification. |
+| V03 | Vector 2, wipe 12 MiB at offset 7,340,035 | 193 damaged blocks, exact restoration. |
+| V04 | Vector 2, wipe 13 MiB at offset 7,340,032 | 208 bad, 205 intact recovery blocks, exit 6 and zero sealed writes. |
+| V05 | 280 MiB file truncated to 279 MiB | Last window has 384 blocks and 20 recovery blocks. Rebuild 16 and restore exact length. |
+| V06 | 64 MiB file with 40 of 52 recovery blocks and 12 data blocks wiped | Twelve intact recovery blocks suffice. Rebuild data and recovery. Repeat with 13 data blocks and refuse. |
+| V07 | Vector 2, one bad original in first window and 37 in second | Second window has 36 repair blocks. Refuse before writing the first. |
+| V08 | 1 GiB plus 1 MiB, damage two then three blocks in final window | Final window holds 16 originals and two repair blocks. First restores, second refuses. |
+| V09 | Missing empty file, missing whole small file, appended data, unexpected extra file, sparse hole and shortened last block separately | Detect all. Preserve unrelated data. Require approval for unexpected tail disposal. |
+| V10 | Damage primary index, backup index, both indexes, recovery only, extra recovery bytes and checksum list separately | Restore solely from authenticated evidence. If both indexes fail and payload is damaged, stop unless an independent valid index exists. |
+| V11 | Corrupt a primary record or signature with valid backup, change also_trusted, replace all drive keys, replace an existing model ID | Distinguish failed authentication, unknown first encounter and conflict with remembered/off-drive evidence. No silent re-signing. |
+| V12 | Interrupt after each full window, alter a previously scanned block preserving file size and time, retry within and beyond seven days | No stale full pass. Expired or uncertain progress is rechecked. Quick and no-repair modes write nothing. |
+| V13 | Inject real read-error responses versus missing files, read-only, permission denied and disconnected volumes | No destructive repair attempt on ambiguous failures. Offer distinct healthy target and replacement warning for media faults. |
+| V14 | Generate random multi-file layouts, empty sets, partial blocks and mixed data/recovery loss | Within every window's available coverage recover exactly. If any window exceeds it fail without changing the model. |
+| V15 | Count/header overflow, wrong version, reserved field, truncation, hash order, trailing bytes and synthetic 1 TiB index | Reject malformed inputs before unbounded allocation. Stream a valid large index. |
+| V16 | Alter staged data before sealing when origin gives no hash. Change a local file during import. | Incoming evidence detects mismatch. Never promote altered bytes as baseline. |
+
+### Two damaged copies • F11, F13
+
+1. Use vector 2 with two matching sealed copies A and B and a separate empty destination C. Disable external traffic. Keep identical authenticated block geometry and intact recovery data.
+2. In the first window wipe original blocks 112 through 319 inclusive in A and 512 through 719 in B. Both have 208 missing. Verify each independently refuses local repair and saves no changes to the seal.
+3. Recover A to C with B as donor. Three distinct originals at the missing positions suffice. In this controlled test use the verified donor index and instrument reads during recovery. Request only 3 × 65,536 = 196,608 bytes of donor model payload, excluding metadata and prior diagnostic scans. Use A's 205 intact recovery blocks for the remainder. Verify C with every signed digest and an independent SHA-256 tool. Compare A and B to their damaged pre-operation snapshots.
+4. For the negative case, keep A's damaged range. Reset B, then wipe 114 through 321 in B. Only 112 and 113 are available from B among A's missing data. B's identical recovery positions add no new equations. Report one additional distinct block needed. Exit 6. C must not contain a published model.
+5. Repeat with a mismatching donor content ID, duplicate donor, bad donor block and device removal. Refuse conflicts, count unique positions only, protect donors and leave any progress in staging.
+
+### Source, integrity and approvals
+
+- A fake source records requests and can interrupt at arbitrary byte offsets. Run 20 deterministic cut positions across zero, first and last bytes, 8 MiB sync boundaries, range edges, middle and final chunks. Assert exact commit URLs, no unnecessary refetch of proven ranges and final byte equality. Assert the shared cap of eight connections and three files. Inject normal and expired link redirects, cross-origin redirects, wrong body length, ignored ranges, changed strong validators, same-sized weak validator changes, compressed representation, wrong start/end/total and changed branch.
+- Exercise 401, 403, 404, 410, 416, 429, 451, 5xx, DNS failure, private-or-missing ambiguity and access indicators in a success response. Assert no alternative request after a restriction. Verify both Retry-After forms, bounded retry, ten-failure pause, wrong publisher data retry exactly once, cancellation and no leaked synthetic credential in any stream, job or portable file.
+- Test more than 40 invalid path forms. Include mixed separators, UNC, traversal, device names with extensions, control codes, alternate streams, Unicode collisions, newline injection into checksum entries, concurrent link substitution, nested junctions and hard-linked files. Check no outside object was modified. Confirm malformed headers, notebooks, scripts and an inert marker-producing pickle fixture cannot trigger code execution.
+- Test no writes in planning and read-only checks, with filesystem monitoring. Change inputs, file lists, revision, approval deadline, destination drive at the same path, trust or policy after planning. Assert refusal. Apply one authorised plan concurrently twice. Exactly one operation may execute. Require permanent flags or typed approval, never accept --yes alone. Confirm last-copy warnings include offline and stale evidence.
+- Check two folders on one disk, cloned vault IDs, unknown device identity, stale full check after 180 days, prior success followed by failure and disconnected inventory. Refresh a missing backup without parallel deletions. Simulate an original-name conflict on undo. Test imported files by digest and metadata before and after. Check active lock owner, stale process, reused PID and lock replacement.
+- Exercise source-independent adoption on a new host, loss of local identity and reconstruction with and without the independent record. Verify that foreign signers authorised for one copy cannot approve another. Corrupt each generated metadata type. Prevent informational files from controlling execution.
+
+### Crash matrix
+
+For each point force process exit in a test build, inspect the disk, open twice, resume or reconcile and compare to an uninterrupted reference. Verify operation IDs prevent duplicate entries, no false complete flags exist, no healthy file was overwritten and log replay remains bounded.
+
+| ID | Kill immediately after | Required recovery |
+| --- | --- | --- |
+| C01 | Durable save intent | Discoverable resumable job |
+| C02 | Unsynced partial range write | Ignore untrusted bytes |
+| C03 | Range sync before checkpoint | Revalidate or repeat only uncommitted range |
+| C04 | Checkpoint replacement | Reuse validated checkpoint |
+| C05 | Last file transfer before verification | Resume verification |
+| C06 | First verified file | Reconcile digest and unfinished window |
+| C07 | Recovery window write | Rebuild uncommitted output |
+| C08 | Index complete, prior to signing | No visible seal |
+| C09 | Complete staged seal | Verify and promote once |
+| C10 | Final rename before journal result | Confirm seal and repair bookkeeping |
+| C11 | First check progress record | Resume safe work or recheck |
+| C12 | Preflight finds later unrepairable window | No repair writes |
+| C13 | First restored block sync | Reassess remaining damage |
+| C14 | Length restoration before final hash | Recheck whole file |
+| C15 | Recovery replacement before state update | Verify both data and protection |
+| C16 | First staged copy file | Reuse verified file |
+| C17 | Copy verified before promotion | Publish once after revalidation |
+| C18 | Copy promotion before catalogue update | Reconcile receipt and physical identity |
+| C19 | Trash rename before journal completion | Find original ID in trash and offer undo once |
+| C20 | Undo rename before completion | Confirm one restored model and no repeated undo |
+
+### End-to-end release rehearsal
+
+Use an isolated RELIQUARY_HOME and disposable source, destination and healthy rescue volumes. Automate from the public CLI with the local fake Hub. Set up one valid model fixture of at least 1 GiB with licence, template and independent SHA-256. Keep parser-valid and codec-only fixtures separate.
+
+1. Create and register two vaults, preview the save without approval, inspect plan and apply the exact plan. Disconnect midway after at least one durable checkpoint. Restart with the same job and confirm reused bytes. Repeat a physical disconnect on disposable media in supervised qualification.
+2. Compare the seal using sha256sum -c SHA256SUMS or platform equivalent. Disconnect all network access. Wipe an aligned 10 MiB range wholly within a full window. Run a no-write check and confirm damage and exit 6. Approve repair and require exit 0 and independent checksum success.
+3. Copy to a different physical disk, verify destination, detach it, show remembered state and risk. Remove the source to trash, undo and compare. Demonstrate restoration with only the emergency kit and signed evidence. Run V07 and both donor cases separately.
+4. Repeat manually on each supported OS with an authorised public model meeting the size target. Record exact commit, licence evidence, hardware class, bytes reused, transfer, memory, timing, digest and outcome without sensitive details. Each OS needs actual evidence.
+
+## Later-stage acceptance
+
+| Stage | Required evidence |
+| --- | --- |
+| 2 | Real llama.cpp with a pinned tiny test GGUF such as a verified stories260K build for lifecycle tests and a suitable capable model for semantic tests. Include missing libraries, unsafe archives and expansion limits, tampered binary plus changed adjacent checksum, cache swap, injection-safe paths, orphan termination, correct platform selection, unsupported context, and different-OS offline startup. |
+| 2 | Reject missing tokens, foreign Host or Origin and reused chat links. Prove streaming, backpressure, listener scope, response escaping, history off and report privacy. Run isolation probe controls. An unsealed host cannot claim enforced isolation. Test text success with vision failure. A 16 GB unified-memory host cannot fit a 24 GB workload by double counting. |
+| 3 | Prove exact planner limits, failure-of-either-drive output, opt-in change alerts once per transition, hostile pack rejection, overnight rate behaviour including sleep/time changes, two-client switching, conversion offline and original byte preservation. Verify language-only changes. Record all five unaided user sessions with consent and no identifying data. |
+| 4 | Test look-only and privileged client separation, quota races, midnight rollover, replay, cancellation, malicious tool text, detachment, stdio cleanliness and interrupt under 400 ms. Test both installed clients, local routing and 100-case acceptance. Validate blind report anonymity before reveal, escaping and stable repeat output. |
+| 5 | Independently authored plugin, blocked direct writes, changed executable digest, expired pairing, wrong fingerprint, revocation, read-only partner library, lossless independent unpack, full desktop accessibility, community opt-in and zero default sharing traffic. |
+
+## Performance and reporting
+
+Targets on a documented machine are under 200 ms for a warm local list of 500 models, under 150 ms to an interactive menu, at least 0.5 GB/s per core encoding excluding disk, peak memory below 500 MB for sealing and checking including damaged windows, and a stripped main binary below 40 MB. Measure cold and warm results separately. Include peak allocations, decoder buffers, duplicate indexes, disk I/O and p50/p95 latency. No stale cache can qualify as a fresh full check. Report misses and decisions honestly. Never present a design target as measured evidence.

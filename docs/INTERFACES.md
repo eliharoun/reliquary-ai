@@ -1,0 +1,110 @@
+# Shared actions and user interfaces
+
+## Action boundary
+
+Register one typed action per operation. Use these signatures as the behavioural contract. Add an explicit direct read path for Look, with no fake approval token. Async registration may use erased wrappers generated from the same typed definitions.
+
+```rust
+pub trait Action {
+    type Input: DeserializeOwned + JsonSchema;
+    type Output: Serialize + JsonSchema;
+    const ID: &'static str;
+    const EFFECT: Effect;
+    async fn plan(&self, cx: &Context, input: Self::Input) -> Result<Plan, RlqError>;
+    async fn apply(&self, cx: &Context, plan: Plan, approval: Approval,
+                   events: EventSink) -> Result<Self::Output, RlqError>;
+}
+pub enum Effect { Look, Change, Costly, Permanent }
+```
+
+Context contains authenticated caller, policy, selected vault handles, clock, filesystem and network capabilities, settings snapshot, cancellation and bounded event delivery. EFFECT is the maximum mutation/cost class. Each invocation derives its actual effect and independent flags for source network, local listener, program execution, sending private context, changing trust and permanent loss. A read label cannot grant these capabilities. Make network-free local inspection the default. Do not let clients provide their own principal, level, approval or byte counts.
+
+## Plans and approval
+
+1. Resolve only requested resources without mutation. Planning never creates a key, lock, vault, settings, catalogue or staged job. A Look action returns its result directly. For a new vault bind to the verified volume, existing parent and intended new directory. Under a parent-scoped creation lock, create exclusively and establish its vault ID. An explicit remote search is a network-capable read. An inspection that discovers a needed repair may offer a separate change plan.
+2. Plan fields include version, unique plan_id, created_at, expires_at (30 minutes), action, typed inputs, caller, resolved immutable source identities, exact sorted file list and hashes, destination vault ID, volume and location, baseline state, action flags, effect, download, copy, peak and final disk bytes, remaining free space, repair allowance, licence, exclusions, warnings, plain summary and plan_hash. Include physical-device and last-copy evidence for destructive operations. Never hash display text as the authoritative effect.
+3. Use deterministic versioned encoding for approved semantics. For example, compact UTF-8 JSON with recursively sorted object keys, sorted sets, no floats, no duplicate fields and no unknown execution fields. SHA-256 covers every effect-bearing value including material limits, policy and trust. Exclude presentation, live free-space readouts and the hash field. Check available space again separately. Bind plan ID, requester and expiry to the approval. A public digest alone is not authorisation.
+4. Approval is created by a trusted interface after policy validation. Under exclusive destination lock reconstruct execution from typed inputs and pinned identities. Validate hash, caller, policy generation, trust, expiry, device, budgets, dependencies and file observations. On mismatch refuse the old approval and show a new plan. A job can continue after starting within its valid window. A paused job needs renewed approval before new work. Never silently substitute latest.
+5. Record intent and operation ID before mutation. Concurrent apply of one plan can yield only one job. Replay returns the existing result or a refusal. Recovery must be idempotent across crashes. Do not consume approval on a failed preflight in a way that loses staging.
+6. Started, bytes_done, file_done, checking, repairing, warning and finished events include an operation ID, monotonically increasing sequence, optional file reference, completed and total bytes and a message key. Keep terminal progress separate from results. Guarantee a final result for every normally terminated invocation.
+
+| Caller | Approval |
+| --- | --- |
+| Human terminal | Show plan first. Default yes for ordinary Change and Costly. Default no for Permanent. Require typed target confirmation for permanent deletion. Trust changes, surprise loss or external disclosure require active human choice. |
+| Menu | Same approved plan and consequences on a confirmation screen. Use typed confirmation only where necessary. |
+| Script | No prompt. Omitted --yes returns the plan and exits 4. --yes accepts current Change or Costly. Permanent additionally requires --permanently. Reject incomplete or ambiguous target selections. |
+| Exact script replay | --dry-run prints a plan without applying. `--apply-plan <path> --yes` accepts the previously inspected structured plan from a user-controlled file. Rebuild and validate independently. Require the same permanent flags. No execution of text or paths from an untrusted plan without destination validation. |
+| Agent | Stage 4 policy only. CLI flags or tool parameters cannot confer human approval in an agent context. |
+
+An explicit --dry-run succeeds with 0. Support piping the JSON plan data or whole response to --apply-plan. Never trust an uploaded file as proof of prior approval. Operation receipts are local and protected. If an agent also has unrestricted shell access outside this service, describe the sandbox requirement. An MCP permission level cannot constrain independent OS access.
+
+## Command surface
+
+Expose only working stages. Preserve the command order below for everyday help, displaying other verbs under “More commands”. Both binary names invoke identical dispatch. Every noninteractive action supports --json, --plain, --details, --vault and --offline. Meaningful changes also support --dry-run, --yes and exact replay. Interpret angle brackets as parameters and square brackets as optional. Validate unsafe combinations before effects.
+
+| Stage | Everyday command | Action and effect |
+| --- | --- | --- |
+| 1 | `save <name-or-source> [--revision <ref>] [--variant <label>] [--include <glob>] [--exclude <glob>]` | search is a requested read. save is Costly. Ambiguous noninteractive requests return choices with no transfer. |
+| 1 | `list [model]` | Local Look, including disconnected drives, recent checks, needs and priority. |
+| 1 | `check [model] [--quick or --no-repair]` | No-write inspection for these flags. Reject --quick combined with recovery. Default proposes or executes approved Change for full check, checkpoints and verified repairs. Never assumes approval to contact a source. |
+| 1 | `copy <drive> [--model <id>]` | Costly, incremental verified backup. Default is the current vault's sealed models. Show selection, destination and skips. |
+| 2 | `fit [model] [--on <description>]` | Local capacity estimate. Any executable probe needs execution capability. |
+| 2 | `run <model> [--engine <name>] [--no-history]` | Local runtime execution. Account for cache, state and optional history writes. |
+| 2 | `serve <model> [--port <n>]` | Change plus program and local listener. Stage 4 adds --for. Stage 5 adds explicitly approved --share. |
+| 4 | `compare <tasks.yaml> [--blind] [--repeat <n>]` | Costly execution with local reports. |
+| 1 | `add <folder> or add --discover` | Costly import or local inventory Look. Selection may specify --source ollama, lmstudio, hf_cache or folder. |
+| 1 | `remove <model> [--now]` | Change to trash or Permanent. Warn on last checked independent copy. |
+| 4 | `ask <request> [--with <brain>]` | Typed action loop, each effect independently authorised. |
+
+| Stage | More commands and extensions |
+| --- | --- |
+| 1 | `vault create <path> [--name <label>], vault list, vault forget <id>, vault register <path>`. Forget drops catalogue association only and preserves security pins unless separately confirmed. |
+| 1 | `undo, log, settings [get or set], settings set priority <model> <normal-or-high>, trash list, trash empty [--model <id>]`. Deletion is Permanent. |
+| 1 | `check <model> --from <vault> --restore-to <vault>, recovery export <model> --to <folder> [--with-index], recovery verify <folder>`. Export uses a separate approved write. |
+| 2 | `engines list, engines add [--all], engines remove <version>, open, check --drill`. Runtime removal follows permanent protection. |
+| 3 | `save --plan <size> --for <uses>, save --later <model>, check --sources, pack export <file>, pack save <file>, shrink <model>, engines add convert-kit, save --limit <rate> --between <time-range>` |
+| 4 | `approve <plan-id>, mcp [--level look or save or full], mcp --install <client>, serve <model> --for <client>` |
+| 5 | `pair <code>, pair list, pair revoke <id>, plugin install <path>, plugin list, plugin remove <id>, compress <model>, unpack <model>`. Pairing secrets must have a private interactive input option. |
+
+Use stable model IDs when names collide. Support an exact ID in every model selector. Refuse ambiguous writes. List candidate IDs and safe next commands. Use --plan only for Stage 3 space planning. Avoid interpreting provisional selections as approvals.
+
+## Terminal and dashboard
+
+- With a TTY and no arguments open the keyboard menu. First use asks where to keep models and whether to save now. List volumes with free space and recommend a suitable external drive. Use a combined creation preview and approval if needed. At most three onboarding questions. Never force a download, email, account or model scan. With no TTY show usage or structured guidance without blocking.
+- Opening an existing vault shows needs first, including last copy, failed checks, missing components, stale evidence, resumes and low space. Inventory is local and lightweight. Group by distinct content ID. Use a single primary health category in order of severity. Show independent badges for publisher evidence, run readiness, priority and offline location. Every warning points at an action.
+- For example, “Qwen has one checked copy on Travel. If this drive fails, you could lose it. Connect Archive to make a second copy.” Offer “Make a backup”, “Check and repair”, “Review unfinished saves” and “View models” as appropriate. No scans of entire drives, unrequested network calls or surprise writes on open.
+- Menu entries include Save a model, My models, Check and repair, Copy to another drive, Settings and Help. Add Chat in Stage 2 and Ask in Stage 4. Include approved local discovery under Save. Show equivalent commands. Use arrows, Enter and an obvious cancel action. Preserve screen-reader operation and focus.
+- In a save plan show maker, uploader, selection, relevant uses, licence sentence, source verification coverage, missing assets, itemised space, approved target and whether the machine is likely to fit. Separate “Can store” from “Expected to run” and “Tested offline”. Never infer measured speed or accuracy from a label.
+- Default to plain, short Canadian or British English at 80 columns. Use decimal GB and MB for public drive sizes. Preserve exact bytes in JSON and label binary units accurately. Respect NO_COLOR and --plain. No colour-only state, redraws, spinners or control escapes for plain, non-terminal or JSON output. Use “repair data”, “graphics memory”, “how much text it can keep in mind” and “this file differs from the published copy”. Use “compressed” with a qualified quality trade-off, never a guaranteed loss.
+- Config priority is explicit flags, environment, running program's containing vault, configured default, only known connected vault, then an interactive selection or structured ambiguity. Apply the last three selection steps to vault choice only. RELIQUARY_VAULT, RELIQUARY_HOME, RELIQUARY_OFFLINE=1, HF_TOKEN and HF_ENDPOINT override config. Offline is a hard deny for external traffic. Never let a per-action fallback undo it. Config supports default vault, language, source-check opt-in, history, port, agent limits and local priorities as their stages ship.
+
+## Stable results
+
+One JSON object on stdout, typed progress as JSON Lines on stderr, no prompts, no terminal controls. Include parse and validation failures. Preserve this convention for command setup and teardown. Streaming protocol modes MCP and gateway use their own transports, never inject human or CLI envelopes into a protocol stream. For run --json return one final response for a bounded supplied prompt. Disable interactive modes in JSON unless a separate documented protocol is selected. Detach long-running JSON serve jobs safely and return a job receipt without leaking keys.
+
+```json
+{"ok":true,"action":"list","schema":1,"data":{"models":[]},"warnings":[]}
+```
+
+```json
+{"ok":false,"action":"save","schema":1,"error":{"code":"NOT_ENOUGH_SPACE","message":"There is too little space on this drive.","safe":"Your saved models are unchanged.","needed_bytes":23205000000,"free_bytes":9000000000,"next":["reliquary vault list"]},"warnings":[]}
+```
+
+Generate input, output, plan, event and error schemas from the action types into docs/schema/. Use stable string IDs and explicit units. Success includes typed data. Failure includes error.code, message, safe, next and applicable details including needed/free bytes, affected files, phase, retryability, choices or plan. NEEDS_APPROVAL includes the exact plan. New optional fields are allowed within schema 1. Removal, changed meaning, tighter enum contracts or type changes require migration and a new major schema. Compare generated schemas with committed baselines and old response fixtures.
+
+| Exit | Representative stable code | Meaning |
+| --- | --- | --- |
+| 0 | OK | Completed or fully repaired. A requested quick check states its limits. |
+| 1 | `INTERNAL_ERROR` | Unexpected failure, safe state and next step required |
+| 2 | `INVALID_INPUT` | Invalid invocation or unsupported option |
+| 3 | `NOT_FOUND` | Model, drive, item or local reference missing |
+| 4 | `NEEDS_APPROVAL, PLAN_CHANGED, PLAN_EXPIRED` | Approval, exact selection, trust confirmation or replan required |
+| 5 | `SOURCE_UNAVAILABLE, TRANSFER_PAUSED` | Source or transfer failed. Preserve resumable work. |
+| 6 | DAMAGED, ALTERED, CHECK_INCOMPLETE, DRILL_FAILED | Damage, failed authenticity, unreliable check or required offline proof failure |
+| 7 | DOES_NOT_FIT | Requested execution exceeds machine capacity |
+| 8 | NOT_ENOUGH_SPACE | Space or filesystem file-size limit |
+| 9 | VAULT_BUSY | Writer lock held. Report anonymised owner and start time. |
+| 10 | SOURCE_RESTRICTED | Access requirement, terms or identity restriction |
+| 130 | CANCELLED | User interruption |
+
+For batch checks include every model and any unexamined items. If any required verification fails return 6 even when other models pass. For multiple failures return the principal blocking reason and include the rest in data or error details. Never return success for a partially completed request.

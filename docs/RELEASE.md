@@ -1,0 +1,80 @@
+# External verification, emergency kit and releases
+
+The design fixes product behaviour. It does not freeze third-party releases, model sizes, package availability, command options or legal conditions. Run each relevant check **before depending on it**. Record date, tool or commit, platform, request or command, scrubbed observation, fixture path, decision and expiry of assumptions in STATUS.md or linked evidence. Do not mark anything passed solely because it appeared in an earlier design or a README.
+
+## External contract checks
+
+| When | Probe | Consequence |
+| --- | --- | --- |
+| 1.1 | Resolve listed major versions and exact codec with stable Rust 2024, build on supported targets and run cargo-deny on the complete dependency graph. | Commit the tested lockfile. Record compatible patch choices. Ask before accepting a licence outside the list. Do not alter the codec pin. |
+| 1.2 | Regenerate both fixtures independently on x64 and arm64. Compare emitted bytes with the frozen binary digests. | A mismatch blocks format acceptance. Investigate before changing any fixture. |
+| Before 1.6 | Make at least one anonymous live request to a small public model's revision endpoint with blobs=true. Check sha, siblings, size, blobId, LFS digest, gate and licence metadata. Also check search, a small pinned file range, redirects, errors and validators without downloading a large model. | Pin scrubbed contract fixtures for CI. Stop at restrictions. Never infer a successful live check from fake responses. |
+| 1.9, 2.7 | Test installed Ollama manifests, model layers, paths, API and import semantics. Check LM Studio locations and lms import --help plus a disposable explicit copy/link import. | Verify source bytes remain after each step. Disable unsafe or unsupported paths. |
+| 2.1 | Inspect actual stable llama.cpp GitHub release assets and available asset digests, source/licence, dependencies and target compatibility. | Record patterns and reject absent or ambiguous matches. Record publisher evidence separately from locally computed hashes. |
+| 2.2–2.5 | Run the chosen llama-server version's --help and --list-devices, start a small trusted fixture, exercise offline mode, health, socket, authentication, allowed origins, streaming and all supported routes. Check current Linux namespace and Landlock controls and macOS sandbox availability. | Store version-specific adapter fixtures. Report partial or absent enforcement accurately. |
+| 3.6 | Verify llama-quantize sizing options, the exact Python dependency set and conversion workflow for all supported portable targets. | No online dependency installation during offline conversion. |
+| 4.2–4.3 | Check Claude Code and Codex installed help, MCP setup, process-specific variables, provider settings including env_key, context, and actual routing with approved isolated test profiles. | Never overwrite user config during serve. Record unsupported builds. |
+| 4.5, 5 | Verify helper availability, licence, model sources, ModelScope gate behaviour, plugin protocol, ZipNN round trip, librqbit opt-in controls and actual storage savings. | Never promise a compression percentage, model score or provider support before measurement. |
+| Before publication | Recheck intended package names, binary collisions, domains, marks, notices, redistribution rights and owner approval. | Do not publish as part of a dry run. |
+
+The owner may authorise a separate weekly public-contract job using only bounded public probes. Store no credentials. If unavailable, develop unrelated offline tests and keep the live-dependent acceptance explicitly pending.
+
+Useful upstream references for these checks include [Hugging Face Hub](https://github.com/huggingface/huggingface_hub), [HTTP range semantics](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.7.3), [reed-solomon-simd 3.1.0](https://docs.rs/crate/reed-solomon-simd/3.1.0), [llama.cpp server](https://github.com/ggml-org/llama.cpp/tree/master/tools/server), [releases](https://github.com/ggml-org/llama.cpp/releases), [Ollama](https://github.com/ollama/ollama), [LM Studio import](https://lmstudio.ai/docs/cli/local-models/import), [Claude Code MCP](https://code.claude.com/docs/en/mcp), [Codex MCP](https://developers.openai.com/codex/mcp), [ZipNN](https://github.com/zipnn/zipnn), [trusted distribution metadata](https://theupdateframework.io/docs/metadata/) and [Linux sandboxing](https://docs.kernel.org/userspace-api/landlock.html).
+
+## Stage 1 emergency kit
+
+Ship a minimal, versioned, offline-capable `rlq-recover` utility using the same least-privilege verification and recovery actions. It must not require the main program, catalogue, online registry, existing user account with a service or original signing key. Keep the codec boundary documented and reproducible. Offer the kit at creation and copy, identify missing targets and include storage cost in the plan. Supply through offline installation media or explicit approved acquisition. Never fetch automatically when opening a vault.
+
+Include supported target binaries, their signed manifest, public verification instructions, format references, both golden vectors, buildable source, Cargo.lock, all permitted vendored dependencies for an offline build with a compatible toolchain, notices and build steps. Provide an independent trust path for binaries. Avoid a circular dependency on the damaged vault. A missing or untrusted kit must be reported as such. Do not claim offline recovery readiness merely because the model is intact.
+
+The independent tool inspects a model path, checks exact content, accepts separately obtained evidence and optional donors, and recovers to a distinct clean folder without altering sources. For example, support `rlq-recover verify <model-folder>` and `rlq-recover restore <model-folder> --from <other-model-folder> --to <new-folder>`. Use the same plans, approvals and codes. It can output a verified standalone original folder with intact signatures without registering a destination vault. Verify on a clean machine after removing all installed application binaries, hiding the local catalogue and disabling external networking. Also test the documented build independently.
+
+### START-HERE.txt content
+
+Generate through locales. Keep Stage 1 text limited to shipped functionality. The following is a template. Fill in actual target and licence information rather than promising unavailable files.
+
+```text
+This drive holds AI models saved with Reliquary-ai.
+
+FIND YOUR FILES
+Open models, choose the model and version, then open files.
+Read README.txt for the source, licence and missing parts.
+Programs such as llama.cpp and LM Studio can open compatible GGUF files.
+Never run scripts from a model folder.
+
+CHECK THE FILES
+Open a terminal in the folder containing SHA256SUMS.
+Linux     sha256sum -c SHA256SUMS
+Mac       shasum -a 256 -c SHA256SUMS
+Windows   Use the PowerShell instructions in recovery/VERIFY-WINDOWS.txt.
+
+RECOVER A DAMAGED COPY
+Read recovery/README.txt. Use a trusted recovery program.
+If the drive reports read errors, recover to a different healthy drive.
+Repair data can fix limited damage. Keep a second checked copy elsewhere.
+
+A checksum confirms matching bytes. It cannot tell you who to trust.
+Keep independent verification records away from this drive.
+```
+
+Windows instructions must work with the built-in Get-FileHash -Algorithm SHA256 -LiteralPath command. Show a single-file comparison and a tested all-files method reading UTF-8, preserving paths containing spaces, validating containment and rejecting malformed or missing lines, links, missing files and mismatches with a nonzero result. Never execute values read from a manifest. Test with a non-ASCII filename on the minimum target PowerShell version.
+
+From Stage 2 prepend instructions for double-clicking Start on Windows.cmd or Start on Mac.command and running `sh start-on-linux.sh` on Linux. Describe independent verification, warnings shown by the OS, compatible hosts, supported engine folders and manual use without the main program. Never direct users to disable OS protections.
+
+## Packaging and release ownership
+
+- Use cargo-dist or its tested compatible release to prepare Windows x64 installer and ZIP, macOS arm64 and Intel distributions, Linux x64 and arm64 static musl builds, Homebrew formula and cargo install reliquary-ai packaging. Verify target limitations, bundled assets and native dependencies. Validate archives on clean systems before making claims.
+- A pre-existing reliquary on PATH may belong to another product. Never overwrite it. Offer installation of only rlq. Also handle rlq collisions explicitly. Test installer and package-manager behaviours separately. When a package manager cannot safely select a binary, provide the tested alias-only installation command and abort conflicting installs.
+- Produce per-artifact hashes, release signatures, SBOM, build provenance, applicable licences, source notices and verification instructions. A rehearsal uses disposable test signatures only. Test missing signatures and a changed executable plus changed adjacent checksum. No silent updater. `reliquary --version` is offline. `reliquary --version --check` checks new version information only when explicitly requested and configured.
+- Use semantic versioning. Vault format, repair format, action schema and program versions evolve independently. Keep a read-only sealed fixture per released format. New readers must read all older formats. Migrations require written plans, verified backups, compatibility tests and authorisation. Never mutate original signed evidence in place to upgrade.
+- Maintain README, SECURITY.md, CONTRIBUTING.md, LICENSE, CHANGELOG.md and NOTICE as needed. Record a private release checklist including outstanding limitations. Do not copy competitor code without licence review and required attribution. Optional benchmarking may compare [darsay](https://pypi.org/project/darsay/), [ModelArk](https://github.com/Auspex-Aerie/modelark), [llm-preserver](https://github.com/bbirkinbine/llm-preserver), [model-mirror](https://github.com/xlr8harder/model-mirror) and [PAR2](https://github.com/Parchive/par2cmdline) under identical documented conditions. Avoid unsupported claims of uniqueness.
+
+## Stop for the owner
+
+1. Before publishing a repository, release, package, website, installer, formula, public report or other external artifact. Keep commits local until explicitly authorised to push.
+2. Before creating accounts, buying certificates, using credentials or using production signing keys. The owner creates the organisation and repository, confirms marks, domains and registry choices, obtains signing identities and holds release keys.
+3. Before changing the frozen vault or repair contracts, in particular any change after Stage 1 ships, or changing protected product/security requirements. Never ship a silent downgrade.
+4. Before introducing any dependency outside the licence allowlist. Do not bypass the check by embedding or vendoring it.
+5. For the owner's Stage 3 language choice and recruitment of five testers. Use non-personal fixtures until those inputs are available.
+
+Do not make legal predictions or unsupported guarantees. Respect actual licence and source conditions. A missing external verification or approval stays visible as pending. An agent may prepare safe local artifacts and evidence while waiting.

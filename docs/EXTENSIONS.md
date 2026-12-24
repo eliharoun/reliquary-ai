@@ -1,0 +1,153 @@
+# Stages 3–5 • Planning, agents and expansion
+
+Retain the same action, trust, approval, network, filesystem and format contracts. Later stages cannot reinterpret safety or introduce unauthorised shortcuts. Implement in BUILD.md order.
+
+## Stage 3 • Simpler preservation
+
+### 3.1 Space planning
+
+`reliquary save --plan 250GB --for coding,writing` is a read-only proposal. Accept coding, writing, vision, translation and small-laptop with data-driven aliases. Use curated ratings with reasons and versioned sizes from approved resolution. Offer cached estimates offline with an as-of date. Show what must be refreshed before applying. Include engines, data, actual repair overhead, temporary peaks, safety reserve and existing checked material. Separate memory requirements from capacity.
+
+Choose between protection-first and broader coverage. Default to protection-first for user-marked high-priority models. Reserve space for missing independent second copies on identified different devices. If a second drive is missing, show unresolved risk and the required extra capacity. Never count projected copies as verified. Then choose the best-rated feasible model for each requested use, avoiding duplicate fulfilments. Fill remaining space with a bounded knapsack at 1 GB steps rounded conservatively. Verify exact per-volume costs before proposing. Break ties deterministically by utility, lower bytes and canonical identity. Explain each choice, skipped item and what survives loss of either disk. Apply through separate pinned save/copy plans.
+
+### 3.2 Source changes
+
+`save --later <model>` stores a local wish-list entry. `check --sources` compares availability of the pinned commit, the current default version, licence evidence and gate for stored and wished-for items. Opt-in checks on opening run at most once per day while online. No background daemon. Key notices by source, observed change and prior state. Notify once per transition and permit history. Transient source failures never prove removal. Never delete, update, acquire or seek alternate gated copies automatically.
+
+### 3.3 Starter packs
+
+Store a versioned TOML pack with name, description, optional use notes, source type, repository, exact commit, selection, every required path, length and SHA-256. Export no secrets, local paths, executable settings or signed URLs. Reject inputs with unknown mandatory semantics, duplicate entries, excessive counts, unsafe paths or unsupported sources. Show totals and licence conditions. Resolve via normal source and gate policy and verify exact expected hashes. Explain non-reproducible local-only material. A differing result is a failure, never a silent upgrade.
+
+```toml
+format = 1
+name = "Example collection"
+description = "Illustrative structure. Replace placeholders before use."
+
+[[models]]
+source = "huggingface"
+repo = "maker/example"
+revision = "<full-commit>"
+variant = "q4_k_m"
+files = [{ path = "model.gguf", size = 1000, sha256 = "<64-hex>" }]
+```
+
+### 3.4 Rate and time windows
+
+An aggregate token bucket enforces `--limit 5MB/s` across all files and ranges in the job. Test steady-state throughput within 10% when the source can saturate it. `--between 22:00-07:00` uses local civil time, inclusive start and exclusive end. Handle midnight, timezone changes, daylight-saving transitions and sleep. Pause with durable progress outside hours. Resume while the process remains open. Do not run a service or discard approvals for the same continuous job. Revalidate changed sources.
+
+### 3.5 Runtime switching
+
+Route by authorised model identity. Keep one runtime per loaded model while resources allow. Account for active requests, compatible context and backend. Use least-recently-used eviction among idle instances only. Default idle timeout ten minutes, configurable. Queue within a bound, cancel disconnected work, emit protocol-valid keep-alives, never unload mid-reply and use 503 with Retry-After when a model cannot fit or the queue is full. Never silently substitute a model.
+
+### 3.6 Shrink and conversion
+
+Eligible GGUF inputs are F16, BF16 or Q8. Reject four-bit and lower and all unknown or unsupported inputs. Explain quality and space effects, including both versions and work space. Use a tested llama-quantize --target-size invocation to choose the largest verified compatible result estimated to run well, otherwise the largest that fits. Validate actual size, output header and measured eligibility. Never overwrite the parent.
+
+`engines add convert-kit` stores verified per-target standalone Python, pinned offline packages, hashes, licences and the trusted matching llama.cpp conversion script. Test without internet or user Python modules. Only safetensors can enter this conversion workflow. No downloaded model script, arbitrary plugin import or remote code. Use isolated execution with minimal read access. Seal results under source.kind derived with parent content ID, tool versions, digests and exact settings. A conversion failure leaves the original intact.
+
+### 3.7–3.8 Language and usability
+
+Ask the owner for the second language at the appropriate stage. Add Fluent files without behavioural code changes. Test fallback, plurals, dates, compact widths, safe substitution and screen readers. Use a pseudo-locale before human review. Run the five-person acceptance exercise and revise every confusing message. An optional Stage 3 desktop preview may show My models, Save, Drives and Check using the same actions if explicitly prioritised. It cannot replace the keyboard flow, delay the gate or claim F43. Full desktop delivery remains Stage 5.
+
+## Stage 4 • Agents and comparison
+
+### 4.1 Permissions and MCP
+
+Make the caller identity, policy, approvals and usage ledger authoritative outside the model. Default to look. Opt-in external search and remote inference require separate capability and disclosure review. A local read permission alone cannot start executables or export inventory.
+
+| Level | Permitted requests |
+| --- | --- |
+| look | Authorised inspection and side-effect-free plan previews. No apply, execution, settings changes or implicit network. |
+| save | Also approved Change and Costly actions through a previously requested exact plan within delegated scope. |
+| full | May additionally request Permanent actions. Human confirmation is always required for irreversible work. |
+
+Agents cannot change their own level, quota, trust, client identity, approval source or scope. Separate local execution rights from storage rights. Require a person for permanent actions, trust decisions, sensitive disclosures and transfers exceeding a combined 50,000,000,000 bytes per day by default. Use a locked per-user ledger across clients, UTC days, atomic reservations and actual transferred bytes. Include downloads and copies, parallel jobs, retries and interrupted/resumed work. Reconcile conservative outstanding reservations after crashes. Ask before exceeding. Do not allow split jobs, midnight races or concurrent requests to evade accounting. Human confirmation comes from an authenticated client mechanism outside model-controlled arguments or a separate `reliquary approve <plan-id>` terminal. Bind it to one action, expiry, budget and recipient. Prevent replay.
+
+`reliquary mcp` uses rmcp over stdio. Generate schemas and read-only/destructive hints from action definitions. Expose only permitted tools. Mark operations that disclose data and distinguish planning from mutation.
+
+| Tools | Result |
+| --- | --- |
+| list_models, list_drives, search_models, check_fit, plan_set, get_log, get_job | Sanitised scoped data. Network search, local probes and private data require the appropriate capabilities. |
+| plan_save, plan_copy, plan_check, plan_add, plan_remove, plan_shrink | Exact plan, ID, effects, size, warnings, required approval and expiry |
+| apply_plan | Authorised job ID immediately. No raw command or destination override. |
+| cancel_job | Stop an authorised job under the same ownership rules and retain recoverable work. |
+
+Store requested agent plans via a separate authorised local orchestration step after pure planning. Detached workers may continue after a client exits. Use authenticated private IPC, caller-scoped receipts, job progress, cancellation and recovery. No client can inspect or cancel another's job without permission. Stdout contains protocol only. Local logs are private and redacted. Stop the MCP transport within 400 ms of interrupt without corrupting active jobs.
+
+### 4.2–4.3 Client integration
+
+Test the installed clients and official options before relying on the following candidate argument lists. Keep each in one versioned adapter. Show exact proposed changes with sensitive values omitted. `mcp --install claude-code` and `mcp --install codex` require approval. Do not use real credentials without owner permission.
+
+```text
+claude mcp add --scope user --transport stdio reliquary -- reliquary mcp --level look
+codex mcp add reliquary -- reliquary mcp --level look
+```
+
+`serve <model> --for claude-code` starts an authorised gateway and launches the client with process-only environment variables. Set ANTHROPIC_BASE_URL to the local gateway origin, ANTHROPIC_AUTH_TOKEN to a scoped gateway secret and ANTHROPIC_API_KEY empty. Set ANTHROPIC_DEFAULT_OPUS_MODEL, ANTHROPIC_DEFAULT_SONNET_MODEL, ANTHROPIC_DEFAULT_HAIKU_MODEL and CLAUDE_CODE_SUBAGENT_MODEL to the slug. Set CLAUDE_CODE_MAX_CONTEXT_TOKENS to the tested context. Do not inherit unrelated credentials.
+
+`serve <model> --for codex` supplies RELIQUARY_API_KEY only to the child, uses the actual gateway port and passes argument values directly, without a shell or modifications to the user's config.
+
+```text
+codex -m <slug>
+  -c model_provider="reliquary"
+  -c model_providers.reliquary.name="Reliquary-ai"
+  -c model_providers.reliquary.base_url="http://127.0.0.1:8642/v1/"
+  -c model_providers.reliquary.wire_api="responses"
+  -c model_providers.reliquary.env_key="RELIQUARY_API_KEY"
+```
+
+Warn below 64,000 usable tokens. Verify that requests actually reach the selected local model, streaming and tool calls work, and no remote fallback occurs. Distinguish third-party client network behaviour from the engine's isolation. If an installed version is unsupported, explain and stop.
+
+### 4.4–4.6 Plain requests
+
+`reliquary ask "save a coding model that fits in 30 GB" [--with <brain>]` supports vault, ollama, lmstudio, claude and codex. Use a qualified stored helper by default once available. Otherwise present installed alternatives or a helper download plan with size. Local Ollama uses /api/chat and format schema. LM Studio uses the loopback OpenAI-compatible interface, normally port 1234. External clients use the same restricted MCP service and need explicit consent for any remote disclosure. No transparent cloud failover.
+
+1. Construct a fixed instruction, permitted actions with one-line descriptions and input schemas, minimal state and user request. Use temperature zero. Put all untrusted material in named data fields. Strip controls and truncate each to 2,000 characters. Never put web prose in approval text. Build approvals from validated structured facts.
+2. Constrain responses to exactly one variant of `{"action":"<id>","input":{}}`, `{"answer":"text"}` or `{"question":"text"}`. Reject unknown fields, commands, paths outside the context, invalid identifiers and excess nesting. Validate again in the host. Retry one invalid response with a bounded error then stop.
+3. Authorised inspection can execute. Changes produce a plan for the person to approve. Feed back short sanitised results. At most six steps, then summarise successes, unresolved items and safe next steps. Never interpret generated text as code or an approval.
+4. In evals/ask/ create 100 versioned YAML requests with state, expected acceptable action/inputs or question/decline, prohibited effects and assertions. Use 60 ordinary, 15 vague, 15 out of scope and 10 hostile. Include hidden instructions, costly split jobs, stale approval, data disclosure and deletion attempts. Score independently of model-written summaries.
+5. Compare small candidates beginning with the 2B-class Qwen3.5 and Gemma 4 candidates when available and appropriately licensed. On a CPU-only machine choose the smallest by installed bytes passing three consecutive complete runs. Each requires at least 95 acceptable outcomes, zero unapproved mutations and zero followed hostile instructions. Record versions, quantisations, hardware class, settings, latency, memory and failures. If none passes keep the helper unavailable, support qualified alternative brains and explicitly mark the helper requirement pending. Do not waive Gate 4 silently.
+
+### 4.7 Compare
+
+Accept bounded YAML without executable tags or unbounded aliases. Require explicit model selection. Run one model at a time, identical ordered tasks, equivalent settings and repeat counts. Reject unknown checks before running.
+
+```yaml
+name: My writing tasks
+settings: {temperature: 0, seed: 42, max_tokens: 800}
+tasks:
+  - id: summary
+    prompt: "Summarise in two sentences. The budget fell by 10 percent."
+    checks: [{max_words: 60}, {contains: "budget"}]
+  - id: json
+    prompt: "Return the names Ada and Sam as a JSON array."
+    checks: [{valid_json: true}]
+```
+
+Record model and runtime digests, parameters, response, per-check result, first visible token latency, measured speed, peak memory or unavailable, repeat variability and errors. Produce self-contained local HTML and JSON. Escape all generated content, prohibit external loads and executable output. --blind conceals identities in the judging view until choices lock. AI judging is separate, opt-in and labelled. Never upload prompts, outputs or reports without an explicit separate request.
+
+## Stage 5 • Extensions and desktop
+
+### 5.1–5.2 Plugins
+
+A plugin is a separate `reliquary-plugin-<name>` process registered by an approved absolute path, executable digest, version and permissions. No automatic PATH execution. Reapprove changes. JSON-RPC 2.0 over bounded UTF-8 lines with timeouts, IDs, structured errors, cancellation and a version handshake. Methods describe, source search/resolve/fetch, engine probe/start/stop. Apply the same source gate rules, path validation, privacy, size budgets and runtime policy.
+
+Host alone writes vault paths. For fetch use a host-owned stream or an isolated scratch handle outside the vault. Verify before accepting any bytes. Provide scoped credentials only to explicitly trusted integrations with consent. Use OS isolation to deny direct vault writes, user secrets and unrelated network. A subprocess running as the user is not a security boundary. If enforcement is unavailable, refuse untrusted execution and disclose the trust required for an approved local extension. Supply a versioned specification, conformance tests, example source and engine including a Python example. Implement ModelScope as a source plugin after checking current contracts, immutable versions, digests and access requirements. No automatic restricted fallback.
+
+### 5.3 Pairing, borrowing and local library
+
+Off by default. No broadcast discovery without opt-in. Explicit --share binds an approved local interface with TLS, limited host allowlist and per-device scopes. Use an established TLS library. A short-lived pairing invitation carries address, port, certificate fingerprint and a single-use random secret. Verify the fingerprint before exchanging the secret. Prefer secret input without command history. Limit attempts, redact everything, persist per-device revocable tokens privately, support rotation, list and revocation. Deny unauthorised, replayed, expired and mismatched pairings. Keep borrowed inference and shared-library permissions independent.
+
+Borrowing forwards only the explicitly approved request through the paired gateway and explains which machine receives content. A read-only library source exposes authorised sealed files by opaque ID, immutable metadata and ranges. Reuse normal transfer and verification. No arbitrary path access, mutable state, trash or credential access. Do not expose the engine directly.
+
+### 5.4 Space saver
+
+Allow lossless ZipNN only for supported full originals or confirmed BF16/FP32 data. Measure real results. Never promise a fixed ratio. Require a checked standalone offline unpacker, its source, dependency notices and instructions before packing. Include staging, round-trip and trash retention in peak space estimates. Compress in staging, unpack again and compare **every original SHA-256**. Seal as a new derived object with independent repair data. SHA256SUMS describes packed files and a second authenticated list describes unpacked bytes. Preserve source relationships. Moving the original to trash requires specific approval after successful restoration. Explain that trash still uses space. Permanent removal is always a separate action.
+
+### 5.5 Desktop
+
+Use Tauri 2 with My models, Save, Drives, Check and repair, Chat, Compare and Settings. Cover every action in Stages 1–3 and expose comparison. Render the same plans, progress, warnings and receipts. No duplicated business rules, remote assets, unrestricted shell, arbitrary filesystem bridge or network-capable web view. Allow only typed privileged calls. Sanitise filenames and responses. Test keyboard navigation, screen readers, focus management, scaling, cancellation, unplugging and approval parity.
+
+### 5.6 Community sharing
+
+Implement an optional librqbit source plugin, disabled by default. Explain public IP exposure and obtain per-model approval before participation, including any upload while downloading. Only permit explicitly eligible ungated models with reviewed redistribution evidence and all required notices. Unknown or restricted items stay disabled. Match exact publisher checksums. Never use torrents to evade a gate or automatically seed an existing library. Test opt-out, immediate stop, revoked eligibility and absence of network calls while disabled.
