@@ -1,0 +1,33 @@
+name: Verify
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  workspace:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, ubuntu-24.04, ubuntu-24.04-arm, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.95.0 --profile minimal --component rustfmt,clippy
+      - run: cargo install cargo-deny --version 0.22.3 --locked
+      - run: cargo fetch --locked
+      - run: cargo deny check
+      - run: cargo fmt --all -- --check
+      - run: python3 tests/policy.py
+      - run: cargo clippy --offline --workspace --locked --all-targets -- -D warnings
+      - run: cargo build --workspace --offline --locked
+      - run: cargo test --workspace --offline --locked
+  dependency-probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo install cargo-deny --version 0.22.3 --locked
+      - run: cargo fetch --locked --manifest-path tests/baseline/Cargo.toml
+      - run: cargo deny --manifest-path tests/baseline/Cargo.toml --config deny.toml check

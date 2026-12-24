@@ -1,0 +1,132 @@
+//! Small metadata operations inside an already trusted, exclusively held directory.
+//! An error after rename requires reconciliation before retrying.
+use std::{fmt, fs::File, io};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Failure(pub io::ErrorKind);
+impl From<io::Error> for Failure {
+    fn from(e: io::Error) -> Self {
+        Self(e.kind())
+    }
+}
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "FS_{:?}", self.0)
+    }
+}
+impl std::error::Error for Failure {}
+
+#[derive(Clone, Copy)]
+pub enum Record {
+    Checkpoint,
+    State,
+}
+
+#[cfg(any(unix, test))]
+fn temporary() -> Result<String, Failure> {
+    let mut random = [0u8; 16];
+    getrandom::fill(&mut random).map_err(|_| Failure(io::ErrorKind::Other))?;
+    let bytes = u128::from_le_bytes(random);
+    Ok(format!(".rlq-{bytes:032x}.tmp"))
+}
+
+#[cfg(unix)]
+#[derive(PartialEq, Debug)]
+enum Step {
+    Created,
+    Written,
+    Flushed,
+    Synced,
+    Renamed,
+    ParentSynced,
+}
+
+pub fn create(parent: &File, record: Record, data: &[u8]) -> Result<(), Failure> {
+    install(parent, record, data, false, |_| {})
+}
+pub fn replace(parent: &File, record: Record, data: &[u8]) -> Result<(), Failure> {
+    install(parent, record, data, true, |_| {})
+}
+
+#[cfg(unix)]
+impl From<rustix::io::Errno> for Failure {
+    fn from(e: rustix::io::Errno) -> Self {
+        io::Error::from(e).into()
+    }
+}
+
+#[cfg(unix)]
+fn install(
+    parent: &File,
+    record: Record,
+    data: &[u8],
+    replace: bool,
+    mut observe: impl FnMut(Step),
+) -> Result<(), Failure> {
+    use io::Write;
+    use rustix::fs::{self, AtFlags, FileType, Mode, OFlags, RenameFlags};
+    let name = match record {
+        Record::Checkpoint => "checkpoint.json",
+        Record::State => "state.json",
+    };
+    let tmp = temporary()?;
+    let mut file = File::from(fs::openat(
+        parent,
+        &tmp,
+        OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Mode::RUSR | Mode::WUSR,
+    )?);
+    observe(Step::Created);
+    let result = (|| -> Result<(), Failure> {
+        file.write_all(data)?;
+        observe(Step::Written);
+        file.flush()?;
+        observe(Step::Flushed);
+        file.sync_all()?;
+        observe(Step::Synced);
+        let opened = fs::fstat(&file)?;
+        let current = fs::statat(parent, &tmp, AtFlags::SYMLINK_NOFOLLOW)?;
+        if opened.st_dev != current.st_dev
+            || opened.st_ino != current.st_ino
+            || current.st_nlink != 1
+        {
+            return Err(Failure(io::ErrorKind::InvalidData));
+        }
+        if replace {
+            let old = fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
+            if FileType::from_raw_mode(old.st_mode) != FileType::RegularFile
+                || old.st_nlink != 1
+                || old.st_dev != opened.st_dev
+            {
+                return Err(Failure(io::ErrorKind::InvalidData));
+            }
+            fs::renameat(parent, &tmp, parent, name)?;
+        } else {
+            fs::renameat_with(parent, &tmp, parent, name, RenameFlags::NOREPLACE)?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        // Never unlink a substituted sibling.
+        if let (Ok(a), Ok(b)) = (
+            fs::fstat(&file),
+            fs::statat(parent, &tmp, AtFlags::SYMLINK_NOFOLLOW),
+        ) && a.st_ino == b.st_ino
+            && a.st_dev == b.st_dev
+        {
+            let _ = fs::unlinkat(parent, &tmp, AtFlags::empty());
+        }
+        return Err(error);
+    }
+    observe(Step::Renamed);
+    parent.sync_all()?;
+    observe(Step::ParentSynced);
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn install(_: &File, _: Record, _: &[u8], _: bool, _: impl FnMut(())) -> Result<(), Failure> {
+    Err(Failure(io::ErrorKind::Unsupported))
+}
+#[cfg(test)]
+mod tests;

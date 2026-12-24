@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "dependency-probe"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+tokio = "1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls","stream","json","http2"] }
+axum = "0.8"
+clap = { version = "4", features = ["derive"] }
+inquire = "0.9"
+indicatif = "0.18"
+fluent = "0.17"
+serde = "1"
+serde_json = "1"
+toml = "1"
+schemars = "1"
+sha2 = "0.11"
+sha1 = "0.11"
+blake3 = "1.8"
+reed-solomon-simd = "=3.1.0"
+ed25519-dalek = "3"
+sysinfo = "0.40"
+fs4 = "1"
+reflink-copy = "0.1"
+uuid = {version="1",features=["v7"]}
+directories = "6"
+thiserror = "2"
+tracing = "0.1"
+rmcp = {version="3",features=["server","transport-io"]}
