@@ -1,0 +1,17 @@
+[package]
+name = "rlq-repair"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+blake3 = "1.8"
+sha2 = "0.11"
+reed-solomon-simd = "=3.1.0"
+
+[dev-dependencies]
+serde_json = "1"

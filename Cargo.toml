@@ -19,3 +19,7 @@ indexing_slicing = "deny"
 [profile.release]
 strip = true
 overflow-checks = true
+
+# Keep full-size vector tests practical in debug test runs.
+[profile.test.package."*"]
+opt-level = 2

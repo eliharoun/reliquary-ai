@@ -27,3 +27,4 @@ Append one row per material implementation choice with date, task, decision, alt
 | --- | --- | --- | --- |
 | D15 2026-12-24 | 1.1 | Use a separate resolution probe instead of linking unused libraries. Keep full-graph checks including non-shipping targets. | STATUS records the rejected certificate package. No exception applied. |
 | D16 2026-12-24 | 1.1 | Pin Rust 1.95.0. Use rustix for handle-relative exclusive creation and native no-replace rename with getrandom sibling names. Reject unsupported writes instead of using a check-then-rename fallback. | Local tests cover order, sibling collision and symlink refusal. Restrict use to trusted private directories. Windows pending. |
+| D17 2026-12-24 | 1.2 | Use a caller-supplied recovery hash spool and stable snapshot for paged verification. Retain the exact decoder geometry instead of changing the shard size to reduce memory. | Both vectors match. The measured full-window memory excess is open in STATUS. |

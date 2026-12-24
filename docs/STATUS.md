@@ -16,7 +16,8 @@ Use planned, in progress, locally verified, pending evidence, accepted or blocke
 
 | Task | Commit or run | Local checks | Windows | macOS | Linux | Evidence, blocker and next step |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1.1 | See next entry | 4 passed | Type check | arm64 local, Intel type check | Type check | Full dependency probe failed. Windows mutations fail closed. |
+| 1.1 | 30a19a2 | 4 passed | Type check | arm64 local, Intel type check | Type check | Full dependency probe failed. Windows mutations fail closed. |
+| 1.2 | Pending | V01, V14, V15 and memory probe | Pending | arm64 and translated x64 | Pending | Memory target missed. Native x64 still required. |
 
 ## External probes and decisions
 
@@ -34,3 +35,10 @@ For each gate record tested build, OS and processor, device class, scenario IDs,
 - cargo check --offline --locked --workspace --all-targets --target for x86_64-pc-windows-msvc, x86_64-apple-darwin and both x86_64 and aarch64 unknown-linux-gnu exited 0. Native builds, tests and actual media remain pending. Windows descriptor-relative writes are unavailable pending a safe backend.
 - cargo fetch --manifest-path tests/baseline/Cargo.toml resolved the specified version lines including reed-solomon-simd 3.1.0. cargo deny --manifest-path tests/baseline/Cargo.toml --config deny.toml check exited 4. reqwest 0.13.5 via rustls-platform-verifier 0.7.1 pulls webpki-root-certs 1.0.12 for wasm32 only. CDLA-Permissive-2.0 rejected. No exception granted. Recheck at every resolution. Probe is separate from the product and has not been built.
 - Next independent work is 1.2. No stage gate passed.
+
+### 1.2 • 2026-12-24 • macOS 26.7.3 Apple Silicon
+
+- crates/rlq-repair, workspace and lockfile. Both vectors match every published digest. V14 seeded mixed loss, V15 malformed and virtual 563,740,744-byte index tests passed. cargo test -p rlq-repair --offline --release --target x86_64-apple-darwin -- --test-threads=1 passed under translation. Native Intel evidence remains pending.
+- Release integration test binary under /usr/bin/time -l sandbox-exec with network denied, one --exact test per process. f11_v01_golden_vectors peaked at 344,014,848 bytes RSS and encoded vector 2 in 337 ms including generation. f11_full_window_memory encoded and restored 205 erasures with 843,874,304 bytes peak and 609 ms for restoration. f11_decoder_workspace_only peaked at 548,175,872 bytes. These are single in-memory runs. Durable I/O and end-to-end evidence remain pending.
+- Memory target missed. The pinned high-rate decoder rounds 4,096 + 256 to 8,192 working shards of 65,536 bytes, or 536,870,912 bytes before other allocations. Preserve the specified call pending owner review. Independent next task is 1.3.
+- Root formatting, Clippy, locked build, 11 workspace tests, policy and workspace cargo-deny exited 0. The separate 1.1 probe remains blocked.
