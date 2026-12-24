@@ -60,6 +60,7 @@ fn menu(o: &mut Options) -> Result<()> {
         2 => Some(Cmd::Check {
             model: line("choose-model")?,
             no_repair: false,
+            quick: false,
             from: vec![],
             restore_to: None,
         }),
@@ -207,10 +208,26 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Some(Cmd::Check {
             model,
             no_repair,
+            quick,
             from,
             restore_to,
         }) => {
             *action = "check";
+            if quick {
+                if o.yes || o.dry_run || stored.is_some() {
+                    return Err(Fault::Invalid);
+                }
+                let q = cx.quick(&model)?;
+                if !q.complete || q.unchanged == Some(false) {
+                    let (code, mut e) = error("check", Fault::Storage);
+                    if let Some(obj) = e.get_mut("error").and_then(Value::as_object_mut) {
+                        obj.insert("inspection".into(), json!(q));
+                        obj.insert("message".into(), json!(t("quick-change")));
+                    }
+                    return Ok((code, e));
+                }
+                look!("check", json!(q))
+            }
             if let Some(to) = restore_to {
                 if no_repair {
                     return Err(Fault::Invalid);

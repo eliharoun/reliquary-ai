@@ -150,6 +150,9 @@ impl Reference {
             recovery,
         })
     }
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
     pub fn pin(&self) -> &Pin {
         &self.pin
     }

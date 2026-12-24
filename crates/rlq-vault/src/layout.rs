@@ -97,6 +97,9 @@ impl Vault {
         })
     }
 
+    pub fn descriptor_digest(&self) -> &str {
+        &self.record_digest
+    }
     pub fn needs_upgrade(&self) -> bool {
         self.reader_version > 1
     }

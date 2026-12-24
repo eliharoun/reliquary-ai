@@ -278,6 +278,7 @@ pub struct Check {
     pub replicas: [Replica; 4],
     pub pin: Pin,
     pub observation: String,
+    snapshot: String,
 }
 impl Check {
     pub fn intact(&self) -> bool {
@@ -306,6 +307,9 @@ fn auth(vault: &Vault, dir: &Directory, known: Option<&Pin>) -> Result<(Referenc
             .map(|s| std::str::from_utf8(s).unwrap_or("")),
     };
     Ok(evidence.diagnose(vault.id, &vault.public_key, known)?)
+}
+pub fn metadata(vault: &Vault, dir: &Directory) -> Result<(Reference, [Replica; 4])> {
+    auth(vault, dir, None)
 }
 fn observations(dir: &Directory) -> Result<Vec<Option<Stamp>>> {
     [
@@ -365,6 +369,7 @@ fn examine(vault: &Vault, dir: &Directory, known: Option<&Pin>) -> Result<Check>
         report,
         replicas,
         pin: reference.pin().clone(),
+        snapshot: stamp_digest(dir, &start, &tree)?,
         observation: hex_digest(hash.finalize().into()),
     })
 }
@@ -555,8 +560,10 @@ pub fn archive(
             .staging
             .promote(&job.to_string(), stage.identity(), &destination, leaf)?;
         tx.event(job, Phase::Promoted)?;
-        ensure(examine(vault, &destination.child(leaf)?, Some(&pin))?.intact())?;
+        let verified = examine(vault, &destination.child(leaf)?, Some(&pin))?;
+        ensure(verified.intact())?;
         local.remember(&pin)?;
+        verified.record_pass(local)?;
         tx.event(job, Phase::Completed)?;
         return Ok(Sealed {
             leaf: leaf.into(),
@@ -611,20 +618,37 @@ pub fn repair(
     ensure(
         current == *approved
             && current.report.identity_confirmed
-            && current.replicas == [Replica::Valid; 4],
+            && !current.replicas.contains(&Replica::Altered),
     )?;
     if current.intact() {
+        current.record_pass(local)?;
         return Ok(current);
     }
     let report = &current.report;
-    ensure(!report.extra && report.long_files == 0 && report.deficit == 0 && report.sums_match)?;
+    ensure(!report.extra && report.long_files == 0 && report.deficit == 0)?;
     if !report.index_valid.contains(&true) {
         ensure(report.differing_files == 0 && report.lengths_changed == 0)?;
     }
     let (reference, _) = auth(vault, dir, Some(&current.pin))?;
     let tree = Tree::open(dir)?;
-    let raw = limited(dir, "model.json", 16 << 20)?.ok_or(BAD)?;
-    let manifest = records::Manifest::read(&raw).map_err(|_| BAD)?;
+    let raw = limited(dir, "model.json", 16 << 20)?
+        .or(limited(dir, "repair/model.json.copy", 16 << 20)?)
+        .ok_or(BAD)?;
+    let signature = limited(dir, "model.json.sig", 1024)?
+        .or(limited(dir, "repair/model.json.sig.copy", 1024)?)
+        .ok_or(BAD)?;
+    Reference::new(
+        vault.id,
+        &vault.public_key,
+        &raw,
+        std::str::from_utf8(&signature).map_err(|_| BAD)?,
+        Some(&current.pin),
+    )?;
+    let manifest = reference.manifest();
+    let previous_sums = maybe(dir.read("SHA256SUMS"))?
+        .as_ref()
+        .map(Stamp::read)
+        .transpose()?;
     let sums = manifest.sums.as_bytes();
     let repair = dir.child("repair")?;
     repair.controlled()?;
@@ -638,7 +662,12 @@ pub fn repair(
     } else {
         0
     };
-    crate::fsx::space([scratch, needed], unit, free, false)
+    let metadata_space = if report.sums_match && !current.replicas.contains(&Replica::Absent) {
+        0
+    } else {
+        (raw.len() as u64 + signature.len() as u64 + sums.len() as u64) * 2
+    };
+    crate::fsx::space([scratch, needed, metadata_space], unit, free, false)
         .map_err(|_| Failure(io::ErrorKind::StorageFull))?;
     let mut patches = vault.staging.scratch()?;
     let mut count = 0;
@@ -729,8 +758,28 @@ pub fn repair(
             }
         }
     }
+    // Only missing replicas may be recreated. An existing invalid signature
+    // is a trust conflict even if the other copy validates.
+    for (status, (parent, name, bytes)) in current.replicas.into_iter().zip([
+        (dir, "model.json", &raw),
+        (dir, "model.json.sig", &signature),
+        (&repair, "model.json.copy", &raw),
+        (&repair, "model.json.sig.copy", &signature),
+    ]) {
+        if status == Replica::Absent {
+            tx.verify()?;
+            parent.put_new(name, bytes)?;
+        }
+    }
+    if !report.sums_match {
+        tx.verify()?;
+        ensure(records::digest(sums) == current.pin.content)?;
+        let mut staged = vault.staging.scratch()?;
+        std::io::Write::write_all(&mut staged, sums)?;
+        dir.swap_verified("SHA256SUMS", staged, previous_sums, &current.pin.content)?;
+    }
     let after = inspect(vault, local, dir)?;
-    ensure(after.intact())?;
+    after.record_pass(local)?;
     tx.repair_event(job, Phase::Completed, current.pin.model)?;
     Ok(after)
 }
@@ -830,8 +879,10 @@ pub fn replicate(
     dst.staging
         .promote(&job.to_string(), stage.identity(), &dest, leaf)?;
     tx.record(job, Phase::Promoted, "copy")?;
-    ensure(examine(dst, &dest.child(leaf)?, Some(&pin))?.intact())?;
+    let verified = examine(dst, &dest.child(leaf)?, Some(&pin))?;
+    ensure(verified.intact())?;
     local.remember(&pin)?;
+    verified.record_pass(local)?;
     tx.record(job, Phase::Completed, "copy")?;
     Ok(result)
 }
@@ -1003,6 +1054,7 @@ impl Proof {
             pin: self.pin.clone(),
             report,
             replicas,
+            snapshot: observation.clone(),
             observation,
         })
     }
@@ -1095,4 +1147,72 @@ pub fn export(
     ensure(Proof::read(&stage)?.pin == approved.pin && inspect(v, local, dir)? == *approved)?;
     parent.promote(&job.to_string(), stage.identity(), parent, name)?;
     ensure(Proof::read(&parent.child(name)?)?.pin == approved.pin)
+}
+
+fn stamp_digest(dir: &Directory, meta: &[Option<Stamp>], tree: &Tree<'_>) -> Result<String> {
+    let obj = dir.identity();
+    Ok(records::digest(
+        &serde_json::to_vec(&(obj.device, obj.inode, meta, &tree.files)).map_err(|_| BAD)?,
+    ))
+}
+fn pass_name(pin: &Pin) -> String {
+    format!("{}-{}.pass", pin.vault, pin.model)
+}
+impl Check {
+    fn record_pass(&self, local: &Directory) -> Result<()> {
+        ensure(self.intact())?;
+        let data = json!({"v":1,"record":self.pin.record,"snapshot":self.snapshot,"time":jiff::Timestamp::now().as_second()});
+        local.record_pass(&pass_name(&self.pin), data.to_string().as_bytes())
+    }
+}
+pub struct Quick {
+    pub complete: bool,
+    pub unchanged: Option<bool>,
+    pub last_full: Option<i64>,
+}
+pub fn quick(
+    v: &Vault,
+    local: Option<&Directory>,
+    dir: &Directory,
+    expected: Uuid,
+) -> Result<Quick> {
+    v.unchanged()?;
+    let meta = observations(dir)?;
+    let pin = local.map(|l| l.pin(v.id, expected)).transpose()?.flatten();
+    let (reference, replicas) = auth(v, dir, pin.as_ref())?;
+    ensure(reference.pin().model == expected)?;
+    let tree = Tree::open(dir)?;
+    let snapshot = stamp_digest(dir, &meta, &tree)?;
+    let m = reference.manifest();
+    let entries = m.data.get("files").and_then(|f| f.as_array()).ok_or(BAD)?;
+    let mut complete = replicas == [Replica::Valid; 4]
+        && meta.iter().all(Option::is_some)
+        && tree.files.len() == entries.len() + 1
+        && tree.length(scan::RECOVERY)? == Some(m.layout.recovery_bytes())
+        && meta
+            .iter()
+            .take(2)
+            .all(|s| s.is_some_and(|stamp| stamp.len == m.layout.index_bytes()))
+        && limited(dir, "SHA256SUMS", 16 << 20)?.as_deref() == Some(m.sums.as_bytes());
+    for entry in entries {
+        let path = entry.get("path").and_then(|x| x.as_str()).ok_or(BAD)?;
+        complete &= tree.length(path)? == entry.get("size").and_then(|x| x.as_u64());
+    }
+    let mut result = Quick {
+        complete,
+        unchanged: None,
+        last_full: None,
+    };
+    if let (Some(local), Some(pin)) = (local, pin)
+        && let Some(raw) = limited(local, &pass_name(&pin), 4096)?
+    {
+        let data = records::parse(&raw).map_err(|_| BAD)?;
+        ensure(data.get("v") == Some(&json!(1)) && data.get("record") == Some(&json!(pin.record)))?;
+        result.last_full = Some(data.get("time").and_then(|x| x.as_i64()).ok_or(BAD)?);
+        result.unchanged = Some(data.get("snapshot") == Some(&json!(snapshot)));
+    }
+    tree.stable()?;
+    ensure(meta == observations(dir)?)?;
+    v.unchanged()?;
+    Ok(result)
 }

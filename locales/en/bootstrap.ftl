@@ -5,6 +5,7 @@ help = Reliquary-ai · Local model archives
     save FOLDER                Save a local folder as an archive.
     add FOLDER [--discover]    Preview or copy a local archive.
     list [MODEL]               Show sealed entries and last known drives.
+    check MODEL --quick        Compare file details with the last full check.
     check MODEL --no-repair    Check all saved bytes without writing.
     check MODEL                Preview verified repairs.
     copy DRIVE --model ID      Copy to an existing vault.
@@ -58,3 +59,6 @@ kit = Reliquary-ai offline recovery
     Review the plan before adding --yes. Choose a private destination parent.
     Use independently protected evidence from a previous verified export.
 independent = Use only evidence you previously saved and kept separately.
+quick-match = Quick inspection found unchanged file details. Contents were not read in full.
+quick-change = File details changed or are incomplete. Run check with --no-repair.
+quick-unknown = No previous full check is available. Run check with --no-repair.

@@ -54,6 +54,8 @@ enum Cmd {
         model: String,
         #[arg(long)]
         no_repair: bool,
+        #[arg(long,conflicts_with_all=["from","restore_to","no_repair"])]
+        quick: bool,
         #[arg(long)]
         from: Vec<String>,
         #[arg(long)]
@@ -141,6 +143,14 @@ fn safe(s: &str) -> String {
 fn text(data: &Value) -> String {
     if let Some(s) = data.as_str() {
         return s.lines().map(safe).collect::<Vec<_>>().join("\n");
+    }
+    if data.get("quick") == Some(&Value::Bool(true)) {
+        let status = match data.get("unchanged").and_then(Value::as_bool) {
+            Some(true) => "quick-match",
+            Some(false) => "quick-change",
+            None => "quick-unknown",
+        };
+        return t(status);
     }
     if let Some(models) = data.get("models").and_then(Value::as_array) {
         let mut out = if models.is_empty() {

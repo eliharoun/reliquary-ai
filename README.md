@@ -61,3 +61,11 @@ With the product dependencies already cached, run `python3 tests/rehearsal.py` a
 10. [Test cases, security checks and release qualification](docs/ACCEPTANCE.md)
 11. [External checks, packaging and release ownership](docs/RELEASE.md)
 12. [Decision log](docs/DECISIONS.md) and [progress ledger](docs/STATUS.md)
+
+## Quick inspection
+
+Use `rlq check sample --quick` to compare file details with the last full check.
+A missing baseline is reported as unknown. This read-only shortcut cannot
+verify payload bytes or refresh the full-check date. Use `--no-repair` for a
+full read. A changed signature or unexpected vault identity requires review.
+Keep independent evidence and avoid replacing the original files.

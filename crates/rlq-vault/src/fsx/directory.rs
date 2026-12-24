@@ -704,3 +704,16 @@ impl Directory {
         Ok(out)
     }
 }
+
+impl Directory {
+    pub(crate) fn record_pass(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        self.controlled()?;
+        ensure(paths::component(name) && name.ends_with(".pass") && bytes.len() <= 4096)?;
+        let replace = match self.read(name) {
+            Ok(_) => true,
+            Err(Failure(io::ErrorKind::NotFound)) => false,
+            Err(e) => return Err(e),
+        };
+        install_named(&self.file, name, bytes, replace, |_| {})
+    }
+}

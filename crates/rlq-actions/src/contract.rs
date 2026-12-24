@@ -223,8 +223,16 @@ pub struct Inspection {
     pub repair_blocks_damaged: u64,
 }
 
+#[derive(Serialize, JsonSchema)]
+pub struct QuickInspection {
+    pub model: Model,
+    pub quick: bool,
+    pub complete: bool,
+    pub unchanged: Option<bool>,
+    pub last_full: Option<i64>,
+}
 pub fn schemas() -> serde_json::Value {
-    serde_json::json!({"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection":schemars::schema_for!(Inspection)})
+    serde_json::json!({"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection":schemars::schema_for!(Inspection)})
 }
 
 use std::collections::BTreeMap;
@@ -239,6 +247,8 @@ pub struct Catalogue {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Remembered {
+    #[serde(default)]
+    pub descriptor: Option<String>,
     pub path: String,
     pub seen: i64,
     pub key: String,

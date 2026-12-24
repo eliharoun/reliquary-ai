@@ -37,6 +37,13 @@
       "Remembered": {
         "additionalProperties": false,
         "properties": {
+          "descriptor": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "device": {
             "format": "uint64",
             "minimum": 0,
@@ -974,6 +981,75 @@
       "plan_hash"
     ],
     "title": "Plan",
+    "type": "object"
+  },
+  "quick": {
+    "$defs": {
+      "Model": {
+        "properties": {
+          "confirmed": {
+            "type": "boolean"
+          },
+          "content_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "location",
+          "content_id",
+          "total_bytes",
+          "confirmed"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "complete": {
+        "type": "boolean"
+      },
+      "last_full": {
+        "format": "int64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "model": {
+        "$ref": "#/$defs/Model"
+      },
+      "quick": {
+        "type": "boolean"
+      },
+      "unchanged": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "model",
+      "quick",
+      "complete"
+    ],
+    "title": "QuickInspection",
     "type": "object"
   }
 }

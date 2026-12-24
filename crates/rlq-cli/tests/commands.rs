@@ -50,6 +50,58 @@ fn script_parity() -> Result<(), Box<dyn std::error::Error>> {
     invoke(a, &["add", src, "--yes"], 0)?;
     let verified = invoke(b, &["check", "original", "--no-repair"], 0)?;
     assert_eq!(verified.pointer("/data/intact"), Some(&Value::Bool(true)));
+    let dir = fs::read_dir(vault.join("models/original"))?
+        .next()
+        .ok_or("missing")??
+        .path();
+    let before = fs::read(root.join("home/drives.json"))?;
+    let q = invoke(a, &["check", "original", "--quick"], 0)?;
+    assert_eq!(q.pointer("/data/unchanged"), Some(&Value::Bool(true)));
+    assert!(q.pointer("/data/intact").is_none());
+    invoke(a, &["check", "original", "--quick", "--yes"], 2)?;
+    let note = dir.join("files/note");
+    let modified = fs::metadata(&note)?.modified()?;
+    fs::write(&note, b"edit")?;
+    fs::File::options()
+        .write(true)
+        .open(&note)?
+        .set_modified(modified)?;
+    invoke(b, &["check", "original", "--quick"], 6)?;
+    assert_eq!(fs::read(root.join("home/drives.json"))?, before);
+    assert_eq!(fs::read(&note)?, b"edit");
+    invoke(b, &["check", "original", "--yes"], 0)?;
+    assert_eq!(fs::read(note)?, b"test");
+    let record = dir.join("model.json");
+    let sig = dir.join("model.json.sig");
+    let raw = fs::read(&record)?;
+    let signature = fs::read(&sig)?;
+    let sums = dir.join("SHA256SUMS");
+    let expected = fs::read(&sums)?;
+    fs::remove_file(&record)?;
+    fs::remove_file(&sig)?;
+    fs::write(&sums, b"incorrect")?;
+    invoke(b, &["check", "original", "--no-repair"], 6)?;
+    assert!(!record.exists());
+    invoke(a, &["check", "original", "--yes"], 0)?;
+    assert_eq!(fs::read(&record)?, raw);
+    assert_eq!(fs::read(&sig)?, signature);
+    assert_eq!(fs::read(&sums)?, expected);
+    fs::write(&sig, b"untrusted")?;
+    let error = invoke(b, &["check", "original", "--no-repair"], 6)?;
+    assert_eq!(
+        error.pointer("/error/inspection/altered"),
+        Some(&Value::Bool(true))
+    );
+    invoke(a, &["check", "original", "--yes"], 6)?;
+    assert_eq!(fs::read(&sig)?, b"untrusted");
+    fs::write(&sig, signature)?;
+    let vault_json = vault.join(".reliquary/vault.json");
+    let bytes = fs::read(&vault_json)?;
+    let mut changed: Value = serde_json::from_slice(&bytes)?;
+    *changed.get_mut("also_trusted").ok_or("trust")? = serde_json::json!(["other"]);
+    fs::write(&vault_json, changed.to_string())?;
+    invoke(a, &["check", "original", "--yes"], 6)?;
+    fs::write(vault_json, bytes)?;
     invoke(a, &["remove", "original"], 4)?;
     invoke(b, &["check", "original", "--no-repair"], 0)?;
     fs::remove_dir_all(root)?;

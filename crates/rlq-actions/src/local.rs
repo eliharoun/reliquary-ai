@@ -54,23 +54,14 @@ fn info(
     local: Option<&Directory>,
     location: String,
 ) -> Result<Model> {
-    let mut raw = Vec::new();
-    dir.read("model.json")?
-        .take(16 * 1024 * 1024 + 1)
-        .read_to_end(&mut raw)
-        .map_err(|_| Fault::Storage)?;
-    let mut sig = String::new();
-    dir.read("model.json.sig")?
-        .take(89)
-        .read_to_string(&mut sig)
-        .map_err(|_| Fault::Storage)?;
-    let pin = records::authenticate(
-        vault.id,
-        &records::public(&vault.public_key).map_err(|_| Fault::Damage)?,
-        &raw,
-        &sig,
-    )
-    .map_err(|_| Fault::Damage)?;
+    let (reference, replicas) = disk::metadata(vault, dir).map_err(|e| {
+        if e.0 == ErrorKind::InvalidData {
+            Fault::Damage
+        } else {
+            e.into()
+        }
+    })?;
+    let pin = reference.pin();
     let confirmed = match local {
         Some(local) => match local.pin(vault.id, pin.model)? {
             Some(known) => {
@@ -81,7 +72,7 @@ fn info(
         },
         None => false,
     };
-    let manifest = Manifest::read(&raw).map_err(|_| Fault::Damage)?;
+    let manifest = reference.manifest();
     let name = manifest
         .data
         .get("slug")
@@ -95,11 +86,11 @@ fn info(
         .ok_or(Fault::Damage)?;
     Ok(Model {
         id: pin.model.to_string(),
-        content_id: pin.content,
+        content_id: pin.content.clone(),
         name,
         location,
         total_bytes,
-        confirmed,
+        confirmed: confirmed && !replicas.contains(&rlq_vault::inspect::Replica::Altered),
     })
 }
 fn separate(a: &Path, b: &Path) -> Result<()> {
@@ -146,6 +137,19 @@ impl Context {
         let v = Vault::open(Directory::absolute(&self.vault)?)?;
         if v.needs_upgrade() {
             return Err(Fault::Unsupported);
+        }
+        let catalogue = self.catalogue()?;
+        for (id, known) in &catalogue.drives {
+            if (known.path == self.vault.to_str().ok_or(Fault::Invalid)? && id != &v.id.to_string())
+                || (id == &v.id.to_string()
+                    && (known.key != v.public_key
+                        || known
+                            .descriptor
+                            .as_deref()
+                            .is_some_and(|hash| hash != v.descriptor_digest())))
+            {
+                return Err(Fault::Damage);
+            }
         }
         Ok(v)
     }
@@ -197,6 +201,22 @@ impl Context {
             return Err(Fault::Changed);
         }
         Ok((v, dir, model, check))
+    }
+    pub fn quick(&self, selector: &str) -> Result<QuickInspection> {
+        let (v, dir, model) = self.resolve(selector)?;
+        let q = disk::quick(
+            &v,
+            self.local(false)?.as_ref(),
+            &dir,
+            records::id(&model.id).map_err(|_| Fault::Damage)?,
+        )?;
+        Ok(QuickInspection {
+            model,
+            quick: true,
+            complete: q.complete,
+            unchanged: q.unchanged,
+            last_full: q.last_full,
+        })
     }
     pub fn inspect(&self, selector: &str) -> Result<Inspection> {
         let (_, _, model, c) = self.scan(selector)?;
@@ -342,20 +362,47 @@ impl Context {
             }
             Input::Check { model } => {
                 let (v, dir, _, c) = self.scan(model)?;
+                if c.replicas.contains(&rlq_vault::inspect::Replica::Altered) {
+                    return Err(Fault::Damage);
+                }
                 if !c.report.identity_confirmed {
                     return Err(Fault::UnknownIdentity);
                 }
                 if c.report.deficit != 0
                     || c.report.long_files != 0
                     || c.report.extra
-                    || !c.report.sums_match
+                    || (!c.report.index_valid.contains(&true)
+                        && (c.report.differing_files > 0 || c.report.lengths_changed > 0))
                 {
                     return Err(Fault::Damage);
                 }
+                let (reference, _) = disk::metadata(&v, &dir)?;
+                let manifest = reference.manifest();
+                let repair = if c.report.index_valid != [true, true]
+                    || c.report.damaged_recovery > 0
+                    || c.report.recovery_length_changed
+                {
+                    manifest
+                        .layout
+                        .payload_bytes()
+                        .checked_mul(2)
+                        .ok_or(Fault::Invalid)?
+                } else {
+                    0
+                };
+                let meta = if !c.report.sums_match
+                    || c.replicas.contains(&rlq_vault::inspect::Replica::Absent)
+                {
+                    (64 << 20) + 2048
+                } else {
+                    0
+                };
                 let size = c
                     .report
                     .damaged_blocks
                     .checked_mul(69736)
+                    .and_then(|n| n.checked_add(repair))
+                    .and_then(|n| n.checked_add(meta))
                     .ok_or(Fault::Invalid)?;
                 (
                     dir,
@@ -636,6 +683,7 @@ impl Context {
         c.drives.insert(
             v.id.to_string(),
             Remembered {
+                descriptor: Some(v.descriptor_digest().into()),
                 path,
                 seen: Timestamp::now().as_second(),
                 key: v.public_key,
