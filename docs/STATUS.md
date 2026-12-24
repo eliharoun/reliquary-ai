@@ -27,7 +27,7 @@ Use planned, in progress, locally verified, pending evidence, accepted or blocke
 | 1.9 | c48b28b | 56 tests | Pending | arm64 | Pending | Installed provider trials open |
 | 1.10 | ec08b56 | 57 tests | Type check | arm64 | Pending | CLI subset |
 | 1.11 | c1b36df | 59 tests | Pending | arm64 | Pending | Remote policy only |
-| 1.12 | See local task commit | 60 tests + disk tests | Type check | arm64 and Intel type check | Type checks | Local process and package rehearsal. Gate open. |
+| 1.12 | 5d159b1 | 60 tests + disk tests | Type check | arm64 and Intel type check | Type checks | Local process and package rehearsal. Gate open. |
 
 ## External probes and decisions
 
@@ -130,4 +130,10 @@ For each gate record tested build, OS and processor, device class, scenario IDs,
 
 ### Gate 1 remains open
 
-The local subsets above do not qualify a release. The complete dependency probe and coverage fuzzer require owner licence decisions. The pinned decoder still misses its memory target. Native platform and filesystem runs, clean-host installation, physical removal and independent disks, authorised real-model tests, installed provider evidence, interrupted fake-Hub save/reuse and full package/signature matrix remain outstanding. Product gaps include live transport, persistent resume and crash reconciliation, Windows handles, detailed risk and selection workflows, permanent approval and full accessibility tests. Preserve security restrictions. No Stage 2, 3 or 4 work started.
+The local subsets above do not qualify a release. The complete dependency probe and coverage fuzzer require owner licence decisions. The pinned decoder still misses its memory target. Native platform and filesystem runs, clean-host installation, physical removal and independent disks, authorised real-model tests, installed provider evidence, interrupted public CLI fake-Hub save/reuse and full package/signature matrix remain outstanding. Product gaps include live transport, persistent resume and crash reconciliation, Windows handles, detailed risk and selection workflows, permanent approval and full accessibility tests. Preserve security restrictions. No Stage 2, 3 or 4 work started.
+
+### Gate 1 follow-up • Interrupted transfer • 2026-12-24 macOS arm64
+
+- After 5d159b1, cargo test --offline --release --locked -p rlq-source --test interruption -- --ignored passed in 5.91 seconds with loopback permission. The default sandbox refused to bind. The local range fixture used the same synthetic safetensors header, payload and SHA-256 as tests/local_gate.py. It cut the connection 65,536 bytes into the range starting at 536,870,912. After closure and reopening of the part and directory, transfer rehashed and reused all 64 durable checkpoints. The next requested range began at 536,870,912. The server asserted every requested offset and counted 1,073,741,920 completed bytes across both attempts. Final digest and safetensors structure checked. The partial 65,536 bytes were sent again.
+- This exercises the real transfer and storage interfaces using test-only local HTTP. It does not establish public CLI networking, process-kill recovery, physical unplug, or full job continuity. The separate tests/baseline dependency probe was rerun and exited 4 on CDLA-Permissive-2.0. Owner review of that licence and NCSA is outstanding.
+- Final root format, Clippy, policy, schema comparison, locked build, 60 default tests and workspace cargo-deny exited 0. Both resource-intensive tests were run separately in release mode and passed as recorded above.
