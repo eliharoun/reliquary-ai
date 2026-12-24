@@ -148,3 +148,9 @@ The local subsets above do not qualify a release. The complete dependency probe 
 
 - Added a durable private pending move entry before trash and undo renames. New c19_c20_move_recovery failed initially because the process never reported the rename boundary. It now kills a test child with exit 77 at each boundary, opens twice, checks a conflicting original, refuses duplicate undo, rechecks the seal and confirms a single history entry per action. This tests process death on APFS, not drive removal. Interrupted portable journal entries may remain pending.
 - Format, policy, schema, Clippy, locked build, 61 default tests and workspace cargo-deny exited 0 on macOS arm64.
+
+### 1.1 follow-up after 037eded • Dependency clearance
+
+- Owner approved webpki-root-certs 1.0.12 only for CDLA-Permissive-2.0. The first exception syntax did not match and cargo-deny correctly rejected it. Exact name and version fields passed cargo-deny for the full tests/baseline graph and the workspace. Offline locked macOS arm64 build of the full dependency probe passed in 32.01 seconds. tests/licenses.py passed for the current product and probe and checks all five native target graphs.
+- Owner also approved NCSA for development-only libfuzzer-sys 0.4.13, compatibility-tested decoder slicing, and a one-time bounded public trial. Anonymous Hub metadata for Qwen/Qwen3-0.6B reported private false, gated false, apache-2.0, revision c1899de289a04d12100db370d81485cdf75e47ca and model.safetensors size 1,503,300,328. This was a metadata request only.
+- Root format, policy, schema, Clippy, locked build and 61 default tests exited 0. Next task is 1.2 decoder compatibility.

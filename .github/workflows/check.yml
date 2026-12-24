@@ -31,4 +31,6 @@ jobs:
           persist-credentials: false
       - run: cargo install cargo-deny --version 0.22.3 --locked
       - run: cargo fetch --locked --manifest-path tests/baseline/Cargo.toml
+      - run: cargo fetch --locked
+      - run: python3 tests/licenses.py
       - run: cargo deny --manifest-path tests/baseline/Cargo.toml --config deny.toml check
