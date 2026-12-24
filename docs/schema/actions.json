@@ -1,0 +1,435 @@
+{
+  "error": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "enum": [
+      "INVALID",
+      "CHANGED",
+      "EXPIRED",
+      "BUSY",
+      "STORAGE",
+      "MISSING",
+      "INSUFFICIENT_SPACE",
+      "DAMAGE",
+      "UNKNOWN_IDENTITY",
+      "OFFLINE",
+      "UNSUPPORTED",
+      "REPLAY"
+    ],
+    "title": "Fault",
+    "type": "string"
+  },
+  "event": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "message_key": {
+        "type": "string"
+      },
+      "operation_id": {
+        "type": "string"
+      },
+      "phase": {
+        "type": "string"
+      },
+      "sequence": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "operation_id",
+      "sequence",
+      "phase",
+      "message_key"
+    ],
+    "title": "Event",
+    "type": "object"
+  },
+  "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "oneOf": [
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "create",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "name"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "check",
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "model"
+        ],
+        "type": "object"
+      }
+    ],
+    "title": "Input"
+  },
+  "inspection": {
+    "$defs": {
+      "Model": {
+        "properties": {
+          "confirmed": {
+            "type": "boolean"
+          },
+          "content_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "location",
+          "content_id",
+          "total_bytes",
+          "confirmed"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "altered": {
+        "type": "boolean"
+      },
+      "damaged_blocks": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "intact": {
+        "type": "boolean"
+      },
+      "lengths_changed": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "missing_blocks": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "model": {
+        "$ref": "#/$defs/Model"
+      },
+      "repair_blocks_damaged": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "model",
+      "intact",
+      "damaged_blocks",
+      "missing_blocks",
+      "altered",
+      "lengths_changed",
+      "repair_blocks_damaged"
+    ],
+    "title": "Inspection",
+    "type": "object"
+  },
+  "list": {
+    "$defs": {
+      "Model": {
+        "properties": {
+          "confirmed": {
+            "type": "boolean"
+          },
+          "content_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "location",
+          "content_id",
+          "total_bytes",
+          "confirmed"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "items": {
+      "$ref": "#/$defs/Model"
+    },
+    "title": "Array_of_Model",
+    "type": "array"
+  },
+  "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "model_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "operation_id": {
+        "type": "string"
+      },
+      "vault_id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "operation_id",
+      "vault_id"
+    ],
+    "title": "Output",
+    "type": "object"
+  },
+  "plan": {
+    "$defs": {
+      "Effect": {
+        "enum": [
+          "change",
+          "costly",
+          "permanent"
+        ],
+        "type": "string"
+      },
+      "Input": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "create",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "name"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "check",
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "model"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "Selection": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "sha256"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "baseline": {
+        "type": "string"
+      },
+      "caller": {
+        "type": "string"
+      },
+      "copy_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "created_at": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "destination": {
+        "type": "string"
+      },
+      "device": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "directory": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "disclosure": {
+        "type": "boolean"
+      },
+      "download_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "effect": {
+        "$ref": "#/$defs/Effect"
+      },
+      "execution": {
+        "type": "boolean"
+      },
+      "expires_at": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "files": {
+        "items": {
+          "$ref": "#/$defs/Selection"
+        },
+        "type": "array"
+      },
+      "free_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "input": {
+        "$ref": "#/$defs/Input"
+      },
+      "network": {
+        "type": "boolean"
+      },
+      "offline": {
+        "type": "boolean"
+      },
+      "peak_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "permanent": {
+        "type": "boolean"
+      },
+      "plan_hash": {
+        "type": "string"
+      },
+      "plan_id": {
+        "type": "string"
+      },
+      "private_context": {
+        "type": "string"
+      },
+      "trust_change": {
+        "type": "boolean"
+      },
+      "vault_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "version": {
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "version",
+      "plan_id",
+      "created_at",
+      "expires_at",
+      "caller",
+      "private_context",
+      "input",
+      "destination",
+      "device",
+      "directory",
+      "baseline",
+      "effect",
+      "offline",
+      "network",
+      "execution",
+      "disclosure",
+      "trust_change",
+      "permanent",
+      "download_bytes",
+      "copy_bytes",
+      "peak_bytes",
+      "free_bytes",
+      "files",
+      "plan_hash"
+    ],
+    "title": "Plan",
+    "type": "object"
+  }
+}

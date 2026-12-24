@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 use fluent::{FluentBundle, FluentResource, fluent_args};
 pub enum Message {
+    Start,
     Help,
     Invalid,
     Version,
@@ -15,6 +16,7 @@ pub fn english(message: Message) -> Option<String> {
         )
         .ok()?;
     let key = match message {
+        Message::Start => "start",
         Message::Help => "help",
         Message::Invalid => "invalid",
         Message::Version => "version",
@@ -25,3 +27,10 @@ pub fn english(message: Message) -> Option<String> {
     let text = bundle.format_pattern(pattern, Some(&args), &mut errors);
     errors.is_empty().then(|| text.into_owned())
 }
+
+mod contract;
+pub use contract::*;
+#[cfg(unix)]
+mod local;
+#[cfg(unix)]
+pub use local::*;

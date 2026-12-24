@@ -80,3 +80,9 @@ For each gate record tested build, OS and processor, device class, scenario IDs,
 - Explicit anonymous python3 tests/contracts/probe.py against sentence-transformers/all-MiniLM-L6-v2 returned revision 1110a243fdf4706b3f48f1d95db1a4f5529b4d41, gated false, apache-2.0, Git and LFS evidence. Search returned 50. Config returned 307 then 206, bytes 0–15 of 612. Missing entry returned 404 EntryNotFound. Scrubbed sample in tests/contracts/hub-2026-12-24.jsonl. Recheck before depending on changed endpoints or release. No tokens or model weights used.
 - rlq-source and vault fsx tests cover 20 interruption points, denied responses, range errors, on-disk resume and corrupt checkpointed data. No live download adapter, credential adapter, full HTTP retry scheduler, parallel transfer or unattended fallback. The all-target licence rejection for the prescribed HTTP dependency remains open. Next independent task is 1.7.
 - Root format check, policy, Clippy, locked build, 50 locked tests and workspace cargo-deny exited 0.
+
+### 1.7 • Initial actions • 2026-12-24 macOS arm64
+
+- Source work committed as e36d19b. Added rlq-actions local plan, explicit inspection, inventory list, create and checked repair APIs, command-independent status codes, initial event and result types, docs/schema/actions.json and tests/schema.py. Directory traversal from root rejects symlinks, including macOS /var. Tests use physical temporary paths.
+- Plan tests verify no preview writes, duplicate-key refusal, expiry, tampered semantics with recomputed hash, one-shot application, events and replay refusal. No operational Hub search/save, agent caller, or full progress/cancellation implementation yet. Next independent scope is 1.8.
+- Root format, policy, schema regeneration comparison, Clippy, locked build, 51 locked tests and workspace cargo-deny exited 0.

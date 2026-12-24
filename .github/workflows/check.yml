@@ -19,6 +19,7 @@ jobs:
       - run: cargo deny check
       - run: cargo fmt --all -- --check
       - run: python3 tests/policy.py
+      - run: python3 tests/schema.py
       - run: cargo clippy --offline --workspace --locked --all-targets -- -D warnings
       - run: cargo build --workspace --offline --locked
       - run: cargo test --workspace --offline --locked

@@ -588,3 +588,31 @@ impl Part<'_> {
         )
     }
 }
+
+impl Directory {
+    /// Traverse from the filesystem root without following any symlink.
+    /// Treat the selected directory as the volume boundary for later operations.
+    pub fn absolute(path: &std::path::Path) -> Result<Self> {
+        use std::path::Component;
+        ensure(path.is_absolute() && path.components().count() <= 64)?;
+        let mut file = File::open("/")?;
+        for item in path.components() {
+            let name = match item {
+                Component::RootDir => continue,
+                Component::Normal(s) => s.to_str().ok_or(INVALID)?,
+                _ => return Err(INVALID),
+            };
+            ensure(paths::component(name))?;
+            file = File::from(fs::openat(
+                &file,
+                name,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )?);
+        }
+        Self::trusted(file)
+    }
+    pub fn require_local_write(&self) -> Result<()> {
+        self.controlled()
+    }
+}

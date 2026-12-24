@@ -1,0 +1,181 @@
+use rlq_vault::records;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+pub type Result<T> = std::result::Result<T, Fault>;
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Serialize, JsonSchema)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Fault {
+    Invalid,
+    Changed,
+    Expired,
+    Busy,
+    Storage,
+    Missing,
+    InsufficientSpace,
+    Damage,
+    UnknownIdentity,
+    Offline,
+    Unsupported,
+    Replay,
+}
+impl Fault {
+    pub fn status(self) -> (u8, &'static str) {
+        match self {
+            Self::Invalid => (2, "INVALID_INPUT"),
+            Self::Changed => (4, "PLAN_CHANGED"),
+            Self::Expired => (4, "PLAN_EXPIRED"),
+            Self::Busy => (9, "VAULT_BUSY"),
+            Self::Storage => (6, "CHECK_INCOMPLETE"),
+            Self::Missing => (3, "NOT_FOUND"),
+            Self::InsufficientSpace => (8, "NOT_ENOUGH_SPACE"),
+            Self::Damage => (6, "DAMAGED"),
+            Self::UnknownIdentity => (4, "IDENTITY_UNCONFIRMED"),
+            Self::Offline => (5, "SOURCE_UNAVAILABLE"),
+            Self::Unsupported => (2, "UNSUPPORTED"),
+            Self::Replay => (4, "PLAN_USED"),
+        }
+    }
+}
+impl From<rlq_vault::fsx::Failure> for Fault {
+    fn from(e: rlq_vault::fsx::Failure) -> Self {
+        use std::io::ErrorKind::*;
+        match e.0 {
+            WouldBlock => Self::Busy,
+            AlreadyExists => Self::Changed,
+            NotFound => Self::Missing,
+            StorageFull => Self::InsufficientSpace,
+            InvalidInput => Self::Invalid,
+            _ => Self::Storage,
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Input {
+    Create { name: String },
+    Check { model: String },
+}
+impl Input {
+    pub fn id(&self) -> &'static str {
+        match self {
+            Self::Create { .. } => "vault.create",
+            Self::Check { .. } => "check",
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Effect {
+    Change,
+    Costly,
+    Permanent,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Selection {
+    pub path: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Plan {
+    pub version: u32,
+    pub plan_id: String,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub caller: String,
+    pub private_context: String,
+    pub input: Input,
+    pub destination: String,
+    pub vault_id: Option<String>,
+    pub device: u64,
+    pub directory: u64,
+    pub baseline: String,
+    pub effect: Effect,
+    pub offline: bool,
+    pub network: bool,
+    pub execution: bool,
+    pub disclosure: bool,
+    pub trust_change: bool,
+    pub permanent: bool,
+    pub download_bytes: u64,
+    pub copy_bytes: u64,
+    pub peak_bytes: u64,
+    pub free_bytes: u64,
+    pub files: Vec<Selection>,
+    pub plan_hash: String,
+}
+impl Plan {
+    pub fn digest(&self) -> Result<String> {
+        let mut value = serde_json::to_value(self).map_err(|_| Fault::Invalid)?;
+        let map = value.as_object_mut().ok_or(Fault::Invalid)?;
+        map.remove("plan_hash");
+        map.remove("free_bytes");
+        Ok(records::digest(
+            &serde_json::to_vec(&value).map_err(|_| Fault::Invalid)?,
+        ))
+    }
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let mut v = records::parse(bytes).map_err(|_| Fault::Invalid)?;
+        if v.get("ok").and_then(|x| x.as_bool()) == Some(true)
+            && let Some(data) = v.get_mut("data")
+        {
+            v = data.take();
+        }
+        serde_json::from_value(v).map_err(|_| Fault::Invalid)
+    }
+}
+
+pub struct Approval {
+    pub(crate) hash: String,
+}
+impl Approval {
+    pub fn matches(&self, p: &Plan) -> bool {
+        self.hash == p.plan_hash
+    }
+    /// Only the trusted script front end may call this after an explicit --yes.
+    pub fn script(plan: &Plan) -> Self {
+        Self {
+            hash: plan.plan_hash.clone(),
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Event {
+    pub operation_id: String,
+    pub sequence: u64,
+    pub phase: String,
+    pub message_key: String,
+}
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Output {
+    pub operation_id: String,
+    pub vault_id: String,
+    pub model_id: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Model {
+    pub id: String,
+    pub name: String,
+    pub location: String,
+    pub content_id: String,
+    pub total_bytes: u64,
+    pub confirmed: bool,
+}
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Inspection {
+    pub model: Model,
+    pub intact: bool,
+    pub damaged_blocks: u64,
+    pub missing_blocks: u64,
+    pub altered: bool,
+    pub lengths_changed: u64,
+    pub repair_blocks_damaged: u64,
+}
+
+pub fn schemas() -> serde_json::Value {
+    serde_json::json!({"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection":schemars::schema_for!(Inspection)})
+}
