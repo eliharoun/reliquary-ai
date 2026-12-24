@@ -1,0 +1,532 @@
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+use super::*;
+use crate::records::{Identity, digest};
+use rlq_repair::encode;
+use serde_json::json;
+use std::io::Cursor;
+
+const FILE: &str = "files/model.gguf";
+struct Fixture {
+    reference: Reference,
+    parity: Vec<u8>,
+    index: Vec<u8>,
+    length: Option<u64>,
+    bad: BTreeSet<u64>,
+    fault: bool,
+    extra: bool,
+    seeds: Vec<u64>,
+    wipe: Option<std::ops::Range<u64>>,
+}
+fn generate(state: &mut u64, out: &mut [u8]) {
+    for word in out.chunks_exact_mut(8) {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        word.copy_from_slice(&state.to_le_bytes());
+    }
+}
+impl Snapshot for Fixture {
+    fn payload_names(&self) -> Result<BTreeSet<String>> {
+        let mut paths = BTreeSet::new();
+        if self.length.is_some() {
+            paths.insert(FILE.into());
+        }
+        if self.extra {
+            paths.insert("files/other".into());
+        }
+        Ok(paths)
+    }
+    fn length(&self, path: &str) -> Result<Option<u64>> {
+        match path {
+            FILE => Ok(self.length),
+            RECOVERY => Ok(Some(self.parity.len() as u64)),
+            _ => Err(Error::Conflict),
+        }
+    }
+    fn read_exact(&self, path: &str, offset: u64, out: &mut [u8]) -> Result<()> {
+        if self.fault {
+            return Err(Error::Io(io::ErrorKind::PermissionDenied));
+        }
+        if path == FILE {
+            let block = offset / BLOCK as u64;
+            let mut state = *self.seeds.get(block as usize).ok_or(Error::Conflict)?;
+            generate(&mut state, out);
+            if let Some(range) = &self.wipe {
+                let a = range.start.saturating_sub(offset).min(out.len() as u64);
+                let b = range.end.saturating_sub(offset).min(out.len() as u64);
+                out.get_mut(a as usize..b as usize)
+                    .ok_or(Error::Conflict)?
+                    .fill(0);
+            }
+            if self.bad.contains(&block) {
+                out.fill(0);
+            }
+        } else {
+            let start = offset as usize;
+            out.copy_from_slice(
+                self.parity
+                    .get(start..start + out.len())
+                    .ok_or(Error::Conflict)?,
+            );
+        }
+        Ok(())
+    }
+}
+fn hex(bytes: &Hash) -> String {
+    use std::fmt::Write;
+    let mut s = String::new();
+    for byte in bytes {
+        let _ = write!(s, "{byte:02x}");
+    }
+    s
+}
+fn fixture(size: u64) -> Result<Fixture> {
+    let mut parity = Vec::new();
+    let mut index = Vec::new();
+    let mut seeds = Vec::new();
+    let mut state = 5;
+    let mut sha = Sha256::new();
+    let seal = encode(
+        &[size],
+        |_, _, buf| {
+            seeds.push(state);
+            generate(&mut state, buf);
+            sha.update(buf);
+            Ok(())
+        },
+        &mut parity,
+        &mut index,
+        &mut Cursor::new(Vec::new()),
+    )?;
+    let hash = hex(&sha.finalize().into());
+    let sums = format!("{hash}  {FILE}\n");
+    let mut data = records::parse(include_bytes!("../../../../fuzz/seeds/record"))?;
+    let object = data.as_object_mut().ok_or(Error::Conflict)?;
+    object.insert("files".into(),json!([{"path":FILE,"size":size,"sha256":hash,"matched_publisher":false,"publisher_hash":null,"role":"weights"}]));
+    object.insert("content_id".into(), digest(sums.as_bytes()).into());
+    object.insert("total_bytes".into(), size.into());
+    object.insert("repair".into(),json!({"format":"rlq-rs-1","index_sha256":hex(&seal.index_hash),"recovery_sha256":hex(&seal.recovery_hash)}));
+    object.insert(
+        "variant".into(),
+        json!({"purpose":"archive","label":"synthetic","entry":null,"projector":null}),
+    );
+    object.insert(
+        "licence".into(),
+        json!({"file":null,"id":null,"gated":false,"allows_sharing":false}),
+    );
+    let key = Identity(ed25519_dalek::SigningKey::from_bytes(&[7; 32]));
+    let bytes = data.to_string();
+    let sig = key.sign(bytes.as_bytes())?;
+    let vault = Uuid::now_v7();
+    let public = key.public_key();
+    let unknown = Reference::new(vault, &public, bytes.as_bytes(), &sig, None)?;
+    let reference = Reference::new(vault, &public, bytes.as_bytes(), &sig, Some(unknown.pin()))?;
+    Ok(Fixture {
+        reference,
+        parity,
+        index,
+        seeds,
+        wipe: None,
+        length: Some(size),
+        bad: BTreeSet::new(),
+        fault: false,
+        extra: false,
+    })
+}
+impl Fixture {
+    fn scan(&self) -> Result<Assessment> {
+        let reader = Cursor::new(&self.index);
+        self.reference.check(
+            self,
+            Some(self.reference.manifest.sums.as_bytes()),
+            [Some(reader.clone()), Some(reader)],
+            |_| Ok(()),
+        )
+    }
+}
+
+#[test]
+fn f12_v07_last_window_refusal() -> Result<()> {
+    let _guard = SERIAL.lock().map_err(|_| Error::Conflict)?;
+    let mut sample = fixture(314572800)?;
+    assert_eq!(sample.reference.pin().content, expected_id(1)?);
+    sample.bad.insert(0);
+    sample.bad.extend(4096..4133);
+    let before = sample.bad.clone();
+    let mut deficits = Vec::new();
+    let index = Cursor::new(&sample.index);
+    let report = sample
+        .reference
+        .check(&sample, None, [Some(index), None], |d| {
+            deficits.push(d.deficit());
+            Ok(())
+        })?;
+    assert_eq!(deficits, [0, 1]);
+    assert_eq!(report.damaged_blocks, 38);
+    assert_eq!(report.deficit, 1);
+    assert_eq!(
+        sample.reference.reconstruct(
+            &sample,
+            sample.reference.manifest.sums.as_bytes(),
+            Cursor::new(&sample.index),
+            |_| panic!("unexpected output")
+        ),
+        Err(Error::Insufficient(1))
+    );
+    assert_eq!(sample.bad, before);
+    assert_eq!(report.index_valid, [true, false]);
+    assert!(!report.sums_match);
+    Ok(())
+}
+#[test]
+fn f12_v09_v10_v13() -> Result<()> {
+    let _guard = SERIAL.lock().map_err(|_| Error::Conflict)?;
+    let mut sample = fixture(65536)?;
+    let healthy = sample.scan()?;
+    assert!(
+        healthy.identity_confirmed && healthy.sums_match && healthy.index_valid == [true, true]
+    );
+    assert_eq!(healthy.damaged_blocks, 0);
+    sample.length = Some(65537);
+    assert_eq!(sample.scan()?.long_files, 1);
+    sample.length = Some(65535);
+    assert_eq!(sample.scan()?.damaged_blocks, 1);
+    sample.length = None;
+    assert_eq!(sample.scan()?.lengths_changed, 1);
+    sample.length = Some(65536);
+    sample.extra = true;
+    assert!(sample.scan()?.extra);
+    sample.fault = true;
+    assert_eq!(
+        sample.scan(),
+        Err(Error::Io(io::ErrorKind::PermissionDenied))
+    );
+    sample.fault = false;
+    sample.parity.pop();
+    assert_eq!(sample.scan()?.damaged_recovery, 1);
+    sample.index.push(0);
+    let report = sample.scan()?;
+    assert_eq!(report.index_valid, [false, false]);
+    assert_eq!(report.differing_files, 0);
+    sample.bad.insert(0);
+    assert_eq!(sample.scan()?.differing_files, 1);
+    let mut empty = fixture(0)?;
+    empty.length = None;
+    assert_eq!(empty.scan()?.lengths_changed, 1);
+    Ok(())
+}
+
+#[test]
+fn f11_v06_mixed_parity_and_data() -> Result<()> {
+    let _guard = SERIAL.lock().map_err(|_| Error::Conflict)?;
+    let mut sample = fixture(64 << 20)?;
+    sample
+        .parity
+        .get_mut(..40 * BLOCK)
+        .ok_or(Error::Conflict)?
+        .fill(0);
+    sample.bad.extend(0..12);
+    let sums = sample.reference.manifest.sums.as_bytes();
+    let mut count = 0;
+    let report =
+        sample
+            .reference
+            .reconstruct(&sample, sums, Cursor::new(&sample.index), |range| {
+                assert_eq!(range.path, FILE);
+                let mut state = *sample
+                    .seeds
+                    .get(range.offset as usize / BLOCK)
+                    .ok_or(Error::Conflict)?;
+                let mut expected = vec![0; range.bytes.len()];
+                generate(&mut state, &mut expected);
+                assert_eq!(range.bytes, expected);
+                count += 1;
+                Ok(())
+            })?;
+    assert_eq!(count, 12);
+    assert_eq!(report.damaged_recovery, 40);
+    sample.bad.insert(12);
+    assert_eq!(
+        sample
+            .reference
+            .reconstruct(&sample, sums, Cursor::new(&sample.index), |_| panic!(
+                "unexpected output"
+            )),
+        Err(Error::Insufficient(1))
+    );
+    Ok(())
+}
+
+fn verify_restored(sample: &Fixture, count: usize) -> Result<()> {
+    let mut actual = 0;
+    sample.reference.reconstruct(
+        sample,
+        sample.reference.manifest.sums.as_bytes(),
+        Cursor::new(&sample.index),
+        |range| {
+            let mut seed = *sample
+                .seeds
+                .get(range.offset as usize / BLOCK)
+                .ok_or(Error::Conflict)?;
+            let mut expected = vec![0; range.bytes.len()];
+            generate(&mut seed, &mut expected);
+            assert_eq!(range.bytes, expected);
+            actual += 1;
+            Ok(())
+        },
+    )?;
+    assert_eq!(actual, count);
+    Ok(())
+}
+fn refuse(sample: &Fixture, short: u64) {
+    assert_eq!(
+        sample.reference.reconstruct(
+            sample,
+            sample.reference.manifest.sums.as_bytes(),
+            Cursor::new(&sample.index),
+            |_| panic!("unexpected output")
+        ),
+        Err(Error::Insufficient(short))
+    );
+}
+#[test]
+fn f11_v03_v04_ranges() -> Result<()> {
+    let _guard = SERIAL.lock().map_err(|_| Error::Conflict)?;
+    let mut sample = fixture(300 << 20)?;
+    sample.wipe = Some(7340035..7340035 + (12 << 20));
+    verify_restored(&sample, 193)?;
+    sample.wipe = Some(7340032..7340032 + (13 << 20));
+    refuse(&sample, 3);
+    Ok(())
+}
+#[test]
+fn f11_v05_short_tail() -> Result<()> {
+    let _guard = SERIAL.lock().map_err(|_| Error::Conflict)?;
+    let mut sample = fixture(280 << 20)?;
+    sample.length = Some(279 << 20);
+    verify_restored(&sample, 16)
+}
+#[test]
+fn f11_v08_final_budget() -> Result<()> {
+    let _guard = SERIAL.lock().map_err(|_| Error::Conflict)?;
+    let mut sample = fixture((1 << 30) + (1 << 20))?;
+    sample.bad.extend(16384..16386);
+    verify_restored(&sample, 2)?;
+    sample.bad.insert(16386);
+    refuse(&sample, 1);
+    Ok(())
+}
+
+#[test]
+fn v16_changed_staging_and_v12_recheck() -> Result<()> {
+    let mut sample = fixture(65536)?;
+    let first = sample.reference.files.first().ok_or(Error::Conflict)?;
+    let expected = [Incoming {
+        path: FILE,
+        length: 65536,
+        sha256: first.hash,
+    }];
+    let mut parity = Vec::new();
+    let mut index = Vec::new();
+    protect(
+        &sample,
+        &expected,
+        &mut parity,
+        &mut index,
+        &mut Cursor::new(Vec::new()),
+    )?;
+    assert_eq!(index, sample.index);
+    assert_eq!(parity, sample.parity);
+    sample.bad.insert(0);
+    assert!(matches!(
+        protect(
+            &sample,
+            &expected,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut Cursor::new(Vec::new())
+        ),
+        Err(Error::Conflict)
+    ));
+    assert_eq!(sample.scan()?.damaged_blocks, 1);
+    Ok(())
+}
+#[test]
+fn v11_backup_never_clears_auth_failure() -> Result<()> {
+    let key = Identity(ed25519_dalek::SigningKey::from_bytes(&[12; 32]));
+    let record = include_bytes!("../../../../fuzz/seeds/record");
+    let signature = key.sign(record)?;
+    let vault = Uuid::now_v7();
+    let public = key.public_key();
+    let reference = Reference::new(vault, &public, record, &signature, None)?;
+    let evidence = Evidence {
+        record: Some(b"bad"),
+        signature: Some(&signature),
+        record_copy: Some(record),
+        signature_copy: None,
+    };
+    let (diagnosis, status) = evidence.diagnose(vault, &public, Some(reference.pin()))?;
+    assert_eq!(
+        status,
+        [
+            Replica::Altered,
+            Replica::Valid,
+            Replica::Valid,
+            Replica::Absent
+        ]
+    );
+    assert!(!diagnosis.confirmed);
+    Ok(())
+}
+
+#[test]
+fn v10_rebuild_only_from_verified_files() -> Result<()> {
+    let mut sample = fixture(8192)?;
+    let original = sample.parity.clone();
+    let original_index = sample.index.clone();
+    sample.parity.clear();
+    sample.index.clear();
+    let mut parity = Vec::new();
+    let mut index = Vec::new();
+    sample.reference.rebuild(
+        &sample,
+        &mut parity,
+        &mut index,
+        &mut Cursor::new(Vec::new()),
+    )?;
+    assert_eq!(original, parity);
+    assert_eq!(original_index, index);
+    sample.bad.insert(0);
+    assert_eq!(
+        sample.reference.rebuild(
+            &sample,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut Cursor::new(Vec::new())
+        ),
+        Err(Error::Conflict)
+    );
+    Ok(())
+}
+
+#[test]
+fn f11_v02_missing_and_flipped() -> Result<()> {
+    use std::collections::BTreeMap;
+    struct Files(BTreeMap<String, Vec<u8>>);
+    impl Snapshot for Files {
+        fn payload_names(&self) -> Result<BTreeSet<String>> {
+            Ok(self
+                .0
+                .keys()
+                .filter(|p| p.starts_with("files/"))
+                .cloned()
+                .collect())
+        }
+        fn length(&self, path: &str) -> Result<Option<u64>> {
+            Ok(self.0.get(path).map(|v| v.len() as u64))
+        }
+        fn read_exact(&self, path: &str, offset: u64, out: &mut [u8]) -> Result<()> {
+            let n = offset as usize;
+            out.copy_from_slice(
+                self.0
+                    .get(path)
+                    .and_then(|v| v.get(n..n + out.len()))
+                    .ok_or(Error::Conflict)?,
+            );
+            Ok(())
+        }
+    }
+    let mut files = Files(BTreeMap::new());
+    let mut metadata = Vec::new();
+    let mut sums = String::new();
+    let mut total = 0u64;
+    for (path, mut seed, size) in [
+        ("files/a.bin", 1, 200000usize),
+        ("files/b.json", 2, 17),
+        ("files/c.empty", 3, 0),
+        ("files/d.bin", 4, 196608),
+    ] {
+        let mut bytes = vec![0; size.next_multiple_of(8)];
+        generate(&mut seed, &mut bytes);
+        bytes.truncate(size);
+        let hash = digest(&bytes);
+        sums.push_str(&format!("{hash}  {path}\n"));
+        total += size as u64;
+        metadata.push(json!({"path":path,"size":size,"sha256":hash,"role":"weights","publisher_hash":null,"matched_publisher":false}));
+        files.0.insert(path.to_owned(), bytes);
+    }
+    assert_eq!(digest(sums.as_bytes()), expected_id(0)?);
+    let expected = files
+        .0
+        .iter()
+        .map(|(path, v)| Incoming {
+            path,
+            length: v.len() as u64,
+            sha256: Sha256::digest(v).into(),
+        })
+        .collect::<Vec<_>>();
+    let mut parity = Vec::new();
+    let mut index = Vec::new();
+    let seal = protect(
+        &files,
+        &expected,
+        &mut parity,
+        &mut index,
+        &mut Cursor::new(Vec::new()),
+    )?;
+    let mut data = records::parse(include_bytes!("../../../../fuzz/seeds/record"))?;
+    let object = data.as_object_mut().ok_or(Error::Conflict)?;
+    object.insert("files".into(), json!(metadata));
+    object.insert("content_id".into(), digest(sums.as_bytes()).into());
+    object.insert("total_bytes".into(), total.into());
+    object.insert("repair".into(),json!({"format":"rlq-rs-1","index_sha256":hex(&seal.index_hash),"recovery_sha256":hex(&seal.recovery_hash)}));
+    object.insert(
+        "variant".into(),
+        json!({"purpose":"archive","label":"synthetic","entry":null,"projector":null}),
+    );
+    object.insert(
+        "licence".into(),
+        json!({"file":null,"id":null,"gated":false,"allows_sharing":false}),
+    );
+    let key = Identity(ed25519_dalek::SigningKey::from_bytes(&[7; 32]));
+    let bytes = data.to_string();
+    let sig = key.sign(bytes.as_bytes())?;
+    let id = Uuid::now_v7();
+    let public = key.public_key();
+    let pin = records::authenticate(id, &records::public(&public)?, bytes.as_bytes(), &sig)?;
+    let reference = Reference::new(id, &public, bytes.as_bytes(), &sig, Some(&pin))?;
+    files.0.insert(RECOVERY.into(), parity);
+    let mut repaired = Files(files.0.clone());
+    repaired.0.remove("files/b.json");
+    *repaired
+        .0
+        .get_mut("files/d.bin")
+        .and_then(|v| v.first_mut())
+        .ok_or(Error::Conflict)? ^= 1;
+    let mut output = repaired.0.clone();
+    let report = reference.reconstruct(&repaired, sums.as_bytes(), Cursor::new(&index), |r| {
+        let v = output.entry(r.path.to_owned()).or_default();
+        let start = r.offset as usize;
+        let end = start + r.bytes.len();
+        v.resize(v.len().max(end), 0);
+        v.get_mut(start..end)
+            .ok_or(Error::Conflict)?
+            .copy_from_slice(r.bytes);
+        Ok(())
+    })?;
+    assert_eq!(report.damaged_blocks, 2);
+    assert_eq!(files.0, output);
+    Ok(())
+}
+
+fn expected_id(index: usize) -> Result<String> {
+    let vectors: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../../../docs/repair-vectors.json"))
+            .map_err(|_| Error::Conflict)?;
+    vectors
+        .get(index)
+        .and_then(|v| v.get("content_id"))
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
+        .ok_or(Error::Conflict)
+}

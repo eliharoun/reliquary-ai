@@ -424,6 +424,7 @@ name = "rlq-vault"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "blake3",
  "caseless",
  "ed25519-dalek",
  "getrandom",

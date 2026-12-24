@@ -19,7 +19,8 @@ Use planned, in progress, locally verified, pending evidence, accepted or blocke
 | 1.1 | 30a19a2 | 4 passed | Type check | arm64 local, Intel type check | Type check | Full dependency probe failed. Windows mutations fail closed. |
 | 1.2 | cbe8094 | V01, V14, V15 and memory probe | Pending | arm64 and translated x64 | Pending | Memory target missed. Native x64 still required. |
 | 1.3 | 32fe1af | 11 model tests | Type check | arm64 and translated x64 | Type check | Seeded mutations passed. cargo-fuzz pending licence review. |
-| 1.4 | Pending | Vault primitives | Type check only | Native arm64, translated x64 | Type checks | Windows mutations unavailable. Secure writer qualification pending. |
+| 1.4 | dad8280 | Vault primitives | Type check only | Native arm64, translated x64 | Type checks | Windows mutations unavailable. Secure writer qualification pending. |
+| 1.5 | In progress | 44 workspace tests | Type check | arm64 | Type checks | Read-only assessment and scratch recovery. No production repair or seal publication. |
 
 ## External probes and decisions
 
@@ -60,3 +61,10 @@ For each gate record tested build, OS and processor, device class, scenario IDs,
 - No Windows key or file mutation implementation yet. Unix directory operations require an authorised root and reliable exclusion. The parent substitution checks do not prove safety against hostile writers racing individual syscalls. Physical independence, network filesystem policy, live removable-media tests and native Windows/Linux evidence are open. Do not expose the primitives as safe user-facing writes.
 - Final checks passed with exit 0 for formatting, Clippy, policy, locked build, 34 workspace tests, workspace and fuzz cargo-deny, and all four cross-target type checks. The separate full-version probe in 1.1 remains rejected.
 - Seeded manifest and checksum runs completed 301 seconds each with 85,058,729 and 623,098,978 iterations respectively, without observed crashes. Background scheduling priority change was unavailable. Next independent work is read-only assessment under 1.5.
+
+### 1.5 • Partial • 2026-12-24 • macOS 26.7.3 Apple Silicon
+
+- crates/rlq-vault/src/inspect.rs and tests, Cargo manifests and locks. Formatting, policy, Clippy, locked workspace build and tests (44), cargo-deny (workspace and fuzz), and four target type checks exited 0. The initial V02 comparison had a manually copied digest missing a digit. The regression now reads docs/repair-vectors.json directly. The fixture is unchanged.
+- Synthetic in-memory coverage includes V02–V08 block reconstruction and refusal arithmetic, altered versus absent replicas, truncated or missing data, long files, extra entries, permission errors, changed staging and index rebuild. V07 produced zero replacement callbacks with one missing equation in the final window. These tests do not establish disk-level refusal or accepted release cases.
+- Next task remains 1.5. Enforce stable snapshots and trusted write capabilities before integration. Finish staged read-back and durable promotion, verified positioned writes, missing files, permanent tail controls, interrupted job recovery, checkpoint continuity, donor fixtures and fault tests. The current callbacks are internal and never exposed as permission to modify a sealed model.
+- Outstanding decisions include the exact decoder geometry versus the memory target and the two package-specific licence findings. No owner permission inferred. The full-version licence failure blocks integration of the specified web stack. No 1.6 work or later stage has begun. No platform gate, public probe, real model trial or release has been completed.
