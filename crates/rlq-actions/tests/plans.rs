@@ -68,3 +68,110 @@ fn registration_survives_disconnect() -> Result<()> {
     assert!(remembered.drives.values().all(|v| v.independent.is_none()));
     fs::remove_dir_all(root).map_err(|_| Fault::Storage)
 }
+
+#[test]
+fn add_copy_remove_undo() -> Result<()> {
+    let root = std::env::temp_dir().join(uuid::Uuid::now_v7().to_string());
+    fs::create_dir(&root).map_err(|_| Fault::Storage)?;
+    let root = root.canonicalize().map_err(|_| Fault::Storage)?;
+    let source = root.join("source");
+    fs::create_dir(&source).map_err(|_| Fault::Storage)?;
+    fs::write(source.join("notes"), b"original").map_err(|_| Fault::Storage)?;
+    let context = |name: &str| Context::new(root.join("home"), root.join(name), true);
+    let a = context("first")?;
+    let b = context("second")?;
+    let execute = |cx: &Context, input: Input| {
+        let plan = cx.plan(input.clone())?;
+        cx.apply(&input, &plan, Approval::script(&plan), |_| {})
+    };
+    for cx in [&a, &b] {
+        execute(
+            cx,
+            Input::Create {
+                name: "test".into(),
+            },
+        )?;
+    }
+    let add = Input::Add {
+        name: "archive".into(),
+        source: source.to_string_lossy().into(),
+        kind: "folder".into(),
+        item: None,
+    };
+    let plan = a.plan(add.clone())?;
+    assert_eq!(plan.copy_bytes, 8);
+    fs::write(source.join("notes"), b"modified").map_err(|_| Fault::Storage)?;
+    assert!(
+        a.apply(&add, &plan, Approval::script(&plan), |_| {})
+            .is_err()
+    );
+    let model = execute(&a, add)?.model_id.ok_or(Fault::Missing)?;
+    execute(
+        &a,
+        Input::Copy {
+            to: root.join("second").to_string_lossy().into(),
+            model: model.clone(),
+            from: vec![],
+        },
+    )?;
+    execute(
+        &a,
+        Input::Priority {
+            model: model.clone(),
+            high: true,
+        },
+    )?;
+    execute(
+        &a,
+        Input::Remove {
+            model: model.clone(),
+        },
+    )?;
+    assert!(a.list()?.is_empty());
+    assert!(b.inspect(&model)?.intact);
+    execute(&a, Input::Undo)?;
+    assert!(a.inspect(&model)?.intact);
+    assert!(a.plan(Input::Undo).is_err());
+    assert_eq!(
+        fs::read(source.join("notes")).map_err(|_| Fault::Storage)?,
+        b"modified"
+    );
+    fs::remove_dir_all(root).map_err(|_| Fault::Storage)
+}
+
+#[test]
+fn provider_containment() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use rlq_source::import::inventory;
+    use rlq_vault::{fsx::Directory, records::digest};
+    use std::os::unix::fs::symlink;
+    let dir = std::env::temp_dir().join(uuid::Uuid::now_v7().to_string());
+    fs::create_dir(&dir)?;
+    let dir = dir.canonicalize()?;
+    let root = Directory::absolute(&dir)?;
+    let commit = "a".repeat(40);
+    let snap = dir.join("snapshots").join(&commit);
+    fs::create_dir_all(&snap)?;
+    fs::create_dir(dir.join("blobs"))?;
+    let hash = digest(b"data");
+    let file = dir.join("blobs").join(&hash);
+    fs::write(&file, b"data")?;
+    symlink(format!("../../blobs/{hash}"), snap.join("inside"))?;
+    assert_eq!(inventory(&root, "hf_cache", Some(&commit))?.total()?, 4);
+    symlink(format!("../../../blobs/{hash}"), snap.join("outside"))?;
+    assert!(inventory(&root, "hf_cache", Some(&commit)).is_err());
+    assert!(inventory(&root, "folder", None).is_err());
+    fs::create_dir(dir.join("manifests"))?;
+    let blob = dir.join(format!("blobs/sha256-{hash}"));
+    fs::write(&blob, b"data")?;
+    let layer = serde_json::json!({"mediaType":"application/vnd.ollama.image.model","size":4,"digest":format!("sha256:{hash}")});
+    let doc = serde_json::json!({"schemaVersion":2,"config":{"mediaType":"config","digest":format!("sha256:{hash}"),"size":4},"layers":[layer]});
+    fs::write(dir.join("manifests/test"), doc.to_string())?;
+    let check = || inventory(&root, "ollama", Some("manifests/test"));
+    assert_eq!(check()?.files.len(), 2);
+    fs::write(&blob, b"oops")?;
+    assert!(check().is_err());
+    assert_eq!(fs::read(file)?, b"data");
+    assert_eq!(fs::read(blob)?, b"oops");
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}

@@ -53,6 +53,12 @@ impl From<rlq_vault::fsx::Failure> for Fault {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
+    Add {
+        name: String,
+        source: String,
+        kind: String,
+        item: Option<String>,
+    },
     Register,
     Forget {
         vault: String,
@@ -80,6 +86,7 @@ pub enum Input {
 impl Input {
     pub fn id(&self) -> &'static str {
         match self {
+            Self::Add { .. } => "add",
             Self::Register => "vault.register",
             Self::Forget { .. } => "vault.forget",
             Self::Priority { .. } => "settings.priority",

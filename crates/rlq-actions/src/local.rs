@@ -102,13 +102,28 @@ fn info(
         confirmed,
     })
 }
+fn separate(a: &Path, b: &Path) -> Result<()> {
+    for (ancestor, child) in [(a, b), (b, a)] {
+        if child.starts_with(ancestor) {
+            return Err(Fault::Invalid);
+        }
+        if let Some(base) = optional(Directory::absolute(ancestor))? {
+            for path in child.ancestors() {
+                if let Some(part) = optional(Directory::absolute(path))?
+                    && base.identity() == part.identity()
+                {
+                    return Err(Fault::Invalid);
+                }
+            }
+        }
+    }
+    Ok(())
+}
 impl Context {
     pub fn new(home: PathBuf, vault: PathBuf, offline: bool) -> Result<Self> {
         let home = host_path(home)?;
         let vault = host_path(vault)?;
-        if home.starts_with(&vault) || vault.starts_with(&home) {
-            return Err(Fault::Invalid);
-        }
+        separate(&home, &vault)?;
         Ok(Self {
             home,
             vault,
@@ -200,9 +215,30 @@ impl Context {
     }
     fn build(&self, input: Input, id: Uuid, now: i64) -> Result<Plan> {
         let mut copy_bytes = 0;
+        let mut files = vec![];
         let mut effect = Effect::Change;
         let mut catalogue = self.catalogue()?;
         let (root, vault_id, baseline, peak) = match &input {
+            Input::Add {
+                name,
+                source,
+                kind,
+                item,
+            } => {
+                if name.is_empty() || rlq_vault::paths::slug(name) != *name {
+                    return Err(Fault::Invalid);
+                }
+                let (_, inv, baseline) = self.import(source, kind, item.as_deref())?;
+                let v = self.open()?;
+                copy_bytes = inv.total()?;
+                effect = Effect::Costly;
+                let (unit, free) = v.staging.available()?;
+                let peak = disk::cost(&inv, unit, free)?
+                    .checked_sub(2 << 30)
+                    .ok_or(Fault::Invalid)?;
+                files = selections(&inv);
+                (v.root, Some(v.id.to_string()), baseline, peak)
+            }
             Input::Copy { model, to, from } => {
                 let b = self.backup(model, to, from)?;
                 effect = Effect::Costly;
@@ -323,7 +359,7 @@ impl Context {
             copy_bytes,
             peak_bytes: peak,
             free_bytes: free,
-            files: vec![],
+            files,
             plan_hash: String::new(),
         };
         p.plan_hash = p.digest()?;
@@ -381,6 +417,24 @@ impl Context {
                 let (v, _, m) = self.resolve(model)?;
                 catalogue.high.insert(m.content_id, *high);
                 (v.id, Some(m.id))
+            }
+            Input::Add {
+                name,
+                source,
+                kind,
+                item,
+            } => {
+                let (dir, inv, baseline) = self.import(source, kind, item.as_deref())?;
+                let v = self.open()?;
+                if p.baseline != bound(baseline)?
+                    || p.vault_id != Some(v.id.to_string())
+                    || v.root.identity().device != p.device
+                    || v.root.identity().inode != p.directory
+                {
+                    return Err(Fault::Changed);
+                }
+                let seal = disk::archive(&v, &local, host, &dir, &inv, name)?;
+                (v.id, Some(seal.pin.model.to_string()))
             }
             Input::Copy { model, to, from } => {
                 let b = self.backup(model, to, from)?;
@@ -544,9 +598,7 @@ impl Context {
     }
     fn other(&self, path: &str) -> Result<Self> {
         let other = Self::new(self.home.clone(), path.into(), self.offline)?;
-        if other.vault.starts_with(&self.vault) || self.vault.starts_with(&other.vault) {
-            return Err(Fault::Invalid);
-        }
+        separate(&self.vault, &other.vault)?;
         Ok(other)
     }
     fn backup(&self, model: &str, to: &str, from: &[String]) -> Result<Backup> {
@@ -604,4 +656,36 @@ struct Backup {
     dst: Vault,
     donors: Vec<(Vault, Directory)>,
     baseline: String,
+}
+
+fn selections(inv: &disk::Inventory) -> Vec<Selection> {
+    inv.files
+        .iter()
+        .map(|(path, (stamp, hash))| Selection {
+            path: path.clone(),
+            size: stamp.len,
+            sha256: records::hex_digest(*hash),
+        })
+        .collect()
+}
+impl Context {
+    fn import(
+        &self,
+        source: &str,
+        kind: &str,
+        item: Option<&str>,
+    ) -> Result<(Directory, disk::Inventory, String)> {
+        let path = host_path(source.into())?;
+        for protected in [&self.home, &self.vault] {
+            separate(&path, protected)?;
+        }
+        let dir = Directory::absolute(&path)?;
+        let inv = rlq_source::import::inventory(&dir, kind, item)?;
+        let obj = dir.identity();
+        let baseline = digest(&(obj.device, obj.inode, &inv))?;
+        Ok((dir, inv, baseline))
+    }
+    pub fn discover(&self, source: &str, kind: &str, item: Option<&str>) -> Result<Vec<Selection>> {
+        Ok(selections(&self.import(source, kind, item)?.1))
+    }
 }

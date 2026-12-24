@@ -202,6 +202,37 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "add",
+            "type": "string"
+          },
+          "item": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "name",
+          "source",
+          "kind"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "register",
             "type": "string"
           }
@@ -502,6 +533,37 @@
       },
       "Input": {
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "add",
+                "type": "string"
+              },
+              "item": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "name",
+              "source",
+              "kind"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {

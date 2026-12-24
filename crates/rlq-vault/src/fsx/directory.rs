@@ -359,6 +359,9 @@ impl Directory {
         Ok(())
     }
     pub fn entries(&self) -> Result<Vec<(String, bool)>> {
+        self.enumerate(false)
+    }
+    fn enumerate(&self, links: bool) -> Result<Vec<(String, bool)>> {
         self.verify()?;
         let mut names = Vec::new();
         for item in fs::Dir::read_from(&self.file)? {
@@ -372,6 +375,7 @@ impl Directory {
             let is_dir = match FileType::from_raw_mode(st.st_mode) {
                 FileType::Directory => true,
                 FileType::RegularFile if st.st_nlink == 1 => false,
+                FileType::Symlink if links => false,
                 _ => return Err(INVALID),
             };
             names.push((name.to_owned(), is_dir));
@@ -626,5 +630,63 @@ impl Directory {
             Err(e) => return Err(e),
         };
         super::install_named(&self.file, "drives.json", data, replace, |_| {})
+    }
+}
+
+impl Directory {
+    /// Interpret a cache link as an object ID. Never follow the link itself.
+    pub fn snapshot_objects(
+        &self,
+        commit: &str,
+    ) -> Result<std::collections::BTreeMap<String, String>> {
+        fn walk(
+            dir: &Directory,
+            root: &str,
+            path: &str,
+            depth: usize,
+            out: &mut std::collections::BTreeMap<String, String>,
+        ) -> Result<()> {
+            ensure(depth <= 64)?;
+            for (name, folder) in dir.enumerate(true)? {
+                let logical = format!("{path}{name}");
+                ensure(out.len() < 65536 && paths::valid(&logical))?;
+                if folder {
+                    walk(
+                        &dir.child(&name)?,
+                        root,
+                        &format!("{logical}/"),
+                        depth + 1,
+                        out,
+                    )?;
+                    continue;
+                }
+                let stat = fs::statat(&dir.file, &name, AtFlags::SYMLINK_NOFOLLOW)?;
+                let origin = if FileType::from_raw_mode(stat.st_mode) == FileType::Symlink {
+                    let link = fs::readlinkat(&dir.file, &name, Vec::new())?;
+                    let prefix = format!("{}blobs/", "../".repeat(depth + 2));
+                    let hash = link
+                        .to_str()
+                        .map_err(|_| INVALID)?
+                        .strip_prefix(&prefix)
+                        .ok_or(INVALID)?;
+                    ensure(
+                        matches!(hash.len(), 40 | 64)
+                            && hash
+                                .bytes()
+                                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+                    )?;
+                    format!("blobs/{hash}")
+                } else {
+                    format!("{root}/{logical}")
+                };
+                out.insert(logical, origin);
+            }
+            Ok(())
+        }
+        ensure(commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()))?;
+        let root = format!("snapshots/{commit}");
+        let mut out = std::collections::BTreeMap::new();
+        walk(&self.relative(&root, false)?, &root, "", 0, &mut out)?;
+        Ok(out)
     }
 }

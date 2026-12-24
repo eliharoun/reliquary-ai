@@ -87,6 +87,8 @@ fn walk(
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Inventory {
+    kind: String,
+    mapping: BTreeMap<String, String>,
     pub files: BTreeMap<String, (Stamp, [u8; 32])>,
 }
 impl Inventory {
@@ -100,7 +102,40 @@ impl Inventory {
             files.insert(path, (stamp, sha(f)?));
         }
         ensure(!files.is_empty())?;
-        Ok(Self { files })
+        Ok(Self {
+            files,
+            kind: "folder".into(),
+            mapping: BTreeMap::new(),
+        })
+    }
+    pub fn selected(
+        source: &Directory,
+        kind: &str,
+        mapping: BTreeMap<String, String>,
+    ) -> Result<Self> {
+        ensure(
+            matches!(kind, "ollama" | "hf_cache" | "lmstudio")
+                && !mapping.is_empty()
+                && mapping.len() <= 65536
+                && crate::paths::distinct(mapping.keys().map(String::as_str)),
+        )?;
+        let mut files = BTreeMap::new();
+        for (name, origin) in &mapping {
+            let file = source.read_path(origin)?;
+            files.insert(name.clone(), (Stamp::read(&file)?, sha(file)?));
+        }
+        Ok(Self {
+            files,
+            kind: kind.into(),
+            mapping,
+        })
+    }
+    fn refresh(&self, source: &Directory) -> Result<Self> {
+        if self.mapping.is_empty() {
+            Self::scan(source)
+        } else {
+            Self::selected(source, &self.kind, self.mapping.clone())
+        }
     }
     pub fn sizes(&self) -> Vec<u64> {
         self.files.values().map(|(stamp, _)| stamp.len).collect()
@@ -398,7 +433,7 @@ pub fn archive(
     plan: &Inventory,
     name: &str,
 ) -> Result<Sealed> {
-    ensure(crate::paths::slug(name) == name && &Inventory::scan(source)? == plan)?;
+    ensure(crate::paths::slug(name) == name && &plan.refresh(source)? == plan)?;
     vault.root.controlled()?;
     vault.staging.controlled()?;
     vault.models.controlled()?;
@@ -433,7 +468,7 @@ pub fn archive(
     let mut incoming = Vec::new();
     for (path, (stamp, hash)) in &plan.files {
         tx.verify()?;
-        let f = source.read_path(path)?;
+        let f = source.read_path(plan.mapping.get(path).unwrap_or(path))?;
         ensure(Stamp::read(&f)? == *stamp)?;
         let hex = hex_digest(*hash);
         payload.copy_verified(path, f, &hex)?;
@@ -468,7 +503,7 @@ pub fn archive(
     let id = Uuid::now_v7();
     let record = json!({
     "format":1,"id":id,"name":name,"slug":name,"publisher":null,"original_publisher":null,
-    "source":{"kind":"folder","saved_at":jiff::Timestamp::now().to_string(),"repo":null,"revision":null,"requested":null},
+    "source":{"kind":plan.kind,"saved_at":jiff::Timestamp::now().to_string(),"repo":null,"revision":null,"requested":null},
     "variant":{"purpose":"archive","label":"original","entry":null,"projector":null},
     "licence":{"id":null,"file":null,"allows_sharing":false,"gated":false},
     "files":files,"total_bytes":plan.total()?,"model":{"format":"unknown"},
@@ -497,7 +532,7 @@ pub fn archive(
     )
     .map_err(|_| BAD)?;
     ensure(examine(vault, &stage, Some(&pin))?.intact())?;
-    ensure(Inventory::scan(source)? == *plan)?;
+    ensure(plan.refresh(source)? == *plan)?;
     tx.event(job, Phase::Prepared)?;
     let destination = match maybe(vault.models.child(name))? {
         Some(d) => d,
