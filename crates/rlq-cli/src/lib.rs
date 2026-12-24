@@ -38,6 +38,10 @@ struct Options {
 }
 #[derive(Subcommand)]
 enum Cmd {
+    Recovery {
+        #[command(subcommand)]
+        action: Recovery,
+    },
     Save {
         folder: String,
         #[arg(long)]
@@ -260,6 +264,119 @@ pub fn main() -> ExitCode {
         lines.join("\n")
     };
     if emit(!json && code != 0, &msg).is_err() {
+        return ExitCode::FAILURE;
+    }
+    ExitCode::from(code)
+}
+
+#[derive(Subcommand)]
+enum Recovery {
+    Export {
+        model: String,
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        with_index: bool,
+    },
+    Verify {
+        folder: String,
+    },
+}
+
+#[derive(Parser)]
+#[command(disable_help_flag = true)]
+struct Kit {
+    #[arg(value_parser=["verify","restore"])]
+    verb: String,
+    model: String,
+    #[arg(long)]
+    evidence: String,
+    #[arg(long)]
+    to: Option<String>,
+    #[arg(long)]
+    from: Vec<String>,
+    #[arg(long)]
+    json: bool,
+    #[arg(long)]
+    plain: bool,
+    #[arg(long)]
+    offline: bool,
+    #[arg(long, conflicts_with = "dry_run")]
+    yes: bool,
+    #[arg(long)]
+    dry_run: bool,
+    #[arg(long, requires = "yes")]
+    apply_plan: Option<String>,
+}
+#[cfg(unix)]
+fn recovery(k: Kit) -> Result<(u8, Value)> {
+    if k.verb == "verify" {
+        if k.to.is_some() || !k.from.is_empty() || k.yes || k.dry_run || k.apply_plan.is_some() {
+            return Err(Fault::Invalid);
+        }
+        let report = independent_check(&k.model, &k.evidence)?;
+        if report.get("intact") != Some(&Value::Bool(true)) {
+            let (code, mut value) = error("recovery.verify", Fault::Damage);
+            if let Some(e) = value.get_mut("error").and_then(Value::as_object_mut) {
+                e.insert("inspection".into(), report);
+            }
+            return Ok((code, value));
+        }
+        return Ok((0, success("recovery.verify", report, &[t("independent")])));
+    }
+    let input = Input::Restore {
+        model: k.model,
+        to: k.to.ok_or(Fault::Invalid)?,
+        evidence: k.evidence,
+        from: k.from,
+    };
+    let p = match k.apply_plan {
+        Some(path) => local::load(&path)?,
+        None => Emergency::preview(input.clone())?.plan().clone(),
+    };
+    let warnings = [t("independent"), t("independence")];
+    if k.dry_run {
+        return Ok((0, success(input.id(), json!(p), &warnings)));
+    }
+    if !k.yes {
+        return Ok((
+            4,
+            json!({"schema":1,"ok":false,"action":input.id(),"error":{"code":"NEEDS_APPROVAL","message":t("approval"),"plan":p,"safe":t("safe"),"next":["rlq-recover --help"]},"warnings":warnings}),
+        ));
+    }
+    let data = Emergency::apply(input, &p, Approval::script(&p))?;
+    Ok((0, success("recovery.restore", data, &warnings)))
+}
+pub fn recover() -> ExitCode {
+    let json = std::env::args_os().any(|a| a == "--json");
+    let result = if std::env::args_os().any(|a| a == "--help" || a == "--version") {
+        let key = if std::env::args_os().any(|a| a == "--version") {
+            "version"
+        } else {
+            "kit"
+        };
+        Ok((0, success("help", json!(t(key)), &[])))
+    } else {
+        #[cfg(unix)]
+        {
+            Kit::try_parse()
+                .map_err(|_| Fault::Invalid)
+                .and_then(recovery)
+        }
+        #[cfg(not(unix))]
+        {
+            Err(Fault::Unsupported)
+        }
+    };
+    let (code, value) = result.unwrap_or_else(|f| error("recovery", f));
+    let message = if json {
+        value.to_string()
+    } else if let Some(s) = value.get("data").and_then(Value::as_str) {
+        s.to_string()
+    } else {
+        safe_json(&value)
+    };
+    if emit(!json && code != 0, &message).is_err() {
         return ExitCode::FAILURE;
     }
     ExitCode::from(code)

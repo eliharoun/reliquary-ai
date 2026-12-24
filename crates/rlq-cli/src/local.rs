@@ -73,7 +73,7 @@ fn menu(o: &mut Options) -> Result<()> {
     };
     Ok(())
 }
-fn load(path: &str) -> Result<Plan> {
+pub(super) fn load(path: &str) -> Result<Plan> {
     let mut bytes = Vec::new();
     let mut file: Box<dyn Read> = if path == "-" {
         Box::new(io::stdin())
@@ -151,6 +151,21 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }};
     }
     let input = match o.command {
+        Some(Cmd::Recovery {
+            action:
+                Recovery::Export {
+                    model,
+                    to,
+                    with_index,
+                },
+        }) => Input::Export {
+            model,
+            to,
+            index: with_index,
+        },
+        Some(Cmd::Recovery {
+            action: Recovery::Verify { folder },
+        }) => look!("recovery.verify", verify_evidence(&folder)?),
         None => {
             let p = stored.as_ref().ok_or(Fault::Invalid)?;
             if !matches!(

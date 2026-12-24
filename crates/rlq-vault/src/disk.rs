@@ -798,60 +798,22 @@ pub fn replicate(
     let job = Uuid::now_v7();
     tx.record(job, Phase::Intent, "copy")?;
     let stage = dst.staging.mkdir(&job.to_string())?;
-    stage.mkdir("files")?;
-    let repair = stage.mkdir("repair")?;
-    let tree = Tree::open(dir)?;
     let path = if approved.report.index_valid.first() == Some(&true) {
         INDEX
     } else {
         COPY
     };
-    let mut stamps = BTreeMap::new();
-    for p in reference.empty_paths() {
-        stage.patch(p, None, 0, &[])?;
-    }
-    let result = reference.rescue(
-        &tree,
-        &sources.iter().collect::<Vec<_>>(),
+    let result = materialize(
+        &reference,
+        dir,
+        &sources,
         page(dir, path)?.ok_or(BAD)?,
-        |part| {
-            tx.verify()?;
-            let stamp = stage.patch(
-                part.path,
-                stamps.get(part.path).copied(),
-                part.offset,
-                part.bytes,
-            )?;
-            stamps.insert(part.path.to_owned(), stamp);
-            Ok(())
-        },
+        &stage,
+        dir,
+        || tx.verify(),
     )?;
-    tree.stable()?;
-    for (snap, (v, _)) in sources.iter().zip(donors) {
-        snap.stable()?;
+    for (v, _) in donors {
         v.unchanged()?;
-    }
-    let mut recovery = repair.fresh("recovery.bin")?;
-    let mut index = repair.fresh("index.bin")?;
-    reference.rebuild(
-        &Tree::open(&stage)?,
-        &mut recovery,
-        &mut index,
-        &mut dst.staging.scratch()?,
-    )?;
-    repair.finish("recovery.bin", recovery)?;
-    repair.finish("index.bin", index)?;
-    repair.copy_verified(
-        "index.copy.bin",
-        repair.read("index.bin")?,
-        &hex_digest(sha(repair.read("index.bin")?)?),
-    )?;
-    for n in ["model.json", "model.json.sig", "SHA256SUMS", "README.txt"] {
-        let data = limited(dir, n, 16 << 20)?.ok_or(BAD)?;
-        stage.put_new(n, &data)?;
-        if n.starts_with("model.") {
-            repair.put_new(&format!("{n}.copy"), &data)?;
-        }
     }
     ensure(examine(dst, &stage, Some(&pin))?.intact() && &inspect(src, local, dir)? == approved)?;
     tx.record(job, Phase::Prepared, "copy")?;
@@ -872,4 +834,265 @@ pub fn replicate(
     local.remember(&pin)?;
     tx.record(job, Phase::Completed, "copy")?;
     Ok(result)
+}
+
+fn materialize(
+    reference: &Reference,
+    dir: &Directory,
+    sources: &[Tree<'_>],
+    reader: Pages,
+    stage: &Directory,
+    metadata: &Directory,
+    verify: impl Fn() -> Result<()>,
+) -> Result<scan::Rescue> {
+    stage.mkdir("files")?;
+    let repair = stage.mkdir("repair")?;
+    let tree = Tree::open(dir)?;
+    let mut stamps = BTreeMap::new();
+    for p in reference.empty_paths() {
+        stage.patch(p, None, 0, &[])?;
+    }
+    // Only unpublished output is batched. Flush before changing files,
+    // seeking backwards for restored blocks, or reading any staged bytes.
+    let mut pending = Vec::<u8>::new();
+    pending
+        .try_reserve_exact(8 << 20)
+        .map_err(|_| Failure(io::ErrorKind::OutOfMemory))?;
+    let mut current = String::new();
+    let mut offset = 0;
+    let mut flush = |path: &str, start: u64, buf: &mut Vec<u8>| -> Result<()> {
+        if !buf.is_empty() {
+            verify()?;
+            let stamp = stage.patch(path, stamps.get(path).copied(), start, buf)?;
+            stamps.insert(path.to_owned(), stamp);
+            buf.clear();
+        }
+        Ok(())
+    };
+    let result = reference.rescue(&tree, &sources.iter().collect::<Vec<_>>(), reader, |part| {
+        if current != part.path
+            || offset + pending.len() as u64 != part.offset
+            || pending.len() + part.bytes.len() > 8 << 20
+        {
+            flush(&current, offset, &mut pending)?;
+            current.clear();
+            current.push_str(part.path);
+            offset = part.offset;
+        }
+        pending.extend_from_slice(part.bytes);
+        Ok(())
+    })?;
+    flush(&current, offset, &mut pending)?;
+    drop(pending);
+    tree.stable()?;
+    for snap in sources {
+        snap.stable()?;
+    }
+    let mut recovery = repair.fresh("recovery.bin")?;
+    let mut index = repair.fresh("index.bin")?;
+    reference.rebuild(
+        &Tree::open(stage)?,
+        &mut recovery,
+        &mut index,
+        &mut stage.scratch()?,
+    )?;
+    repair.finish("recovery.bin", recovery)?;
+    repair.finish("index.bin", index)?;
+    repair.copy_verified(
+        "index.copy.bin",
+        repair.read("index.bin")?,
+        &hex_digest(sha(repair.read("index.bin")?)?),
+    )?;
+    for n in ["model.json", "model.json.sig", "SHA256SUMS"] {
+        let data = limited(metadata, n, 16 << 20)?.ok_or(BAD)?;
+        stage.put_new(n, &data)?;
+        if n.starts_with("model.") {
+            repair.put_new(&format!("{n}.copy"), &data)?;
+        }
+    }
+    stage.put_new("README.txt", archive_text()?.as_bytes())?;
+    Ok(result)
+}
+
+pub struct Proof {
+    pub pin: Pin,
+    pub key: String,
+    reference: Reference,
+}
+impl Proof {
+    pub fn read(folder: &Directory) -> Result<Self> {
+        let raw = limited(folder, "identity.json", 4096)?.ok_or(BAD)?;
+        let value = records::parse(&raw).map_err(|_| BAD)?;
+        let pin: Pin =
+            serde_json::from_value(value.get("pin").ok_or(BAD)?.clone()).map_err(|_| BAD)?;
+        let key = value
+            .get("public_key")
+            .and_then(|s| s.as_str())
+            .ok_or(BAD)?
+            .to_string();
+        let record = limited(folder, "model.json", 16 << 20)?.ok_or(BAD)?;
+        let signature = limited(folder, "model.json.sig", 1024)?.ok_or(BAD)?;
+        let reference = Reference::new(
+            pin.vault,
+            &key,
+            &record,
+            std::str::from_utf8(&signature).map_err(|_| BAD)?,
+            Some(&pin),
+        )?;
+        let manifest = records::Manifest::read(&record).map_err(|_| BAD)?;
+        ensure(
+            limited(folder, "SHA256SUMS", 16 << 20)?.as_deref() == Some(manifest.sums.as_bytes()),
+        )?;
+        if let Some(file) = maybe(folder.read("index.bin"))? {
+            ensure(
+                manifest
+                    .data
+                    .pointer("/repair/index_sha256")
+                    .and_then(|v| v.as_str())
+                    == Some(hex_digest(sha(file)?).as_str()),
+            )?;
+        }
+        Ok(Self {
+            pin,
+            key,
+            reference,
+        })
+    }
+    pub fn scan(&self, dir: &Directory) -> Result<Check> {
+        let start = observations(dir)?;
+        let tree = Tree::open(dir)?;
+        let sums = limited(dir, "SHA256SUMS", 16 << 20)?;
+        let report = self.reference.check(
+            &tree,
+            sums.as_deref(),
+            [page(dir, INDEX)?, page(dir, COPY)?],
+            |_| Ok(()),
+        )?;
+        let mut replicas = [Replica::Absent; 4];
+        for (slot, path) in replicas.iter_mut().zip([
+            "model.json",
+            "repair/model.json.copy",
+            "model.json.sig",
+            "repair/model.json.sig.copy",
+        ]) {
+            if let Some(bytes) = limited(dir, path, 16 << 20)? {
+                let valid = if path.contains(".sig") {
+                    let record = limited(dir, "model.json", 16 << 20)?
+                        .or(limited(dir, "repair/model.json.copy", 16 << 20)?)
+                        .ok_or(BAD)?;
+                    std::str::from_utf8(&bytes).is_ok_and(|sig| {
+                        Reference::new(self.pin.vault, &self.key, &record, sig, Some(&self.pin))
+                            .is_ok()
+                    })
+                } else {
+                    records::digest(&bytes) == self.pin.record
+                };
+                *slot = if valid {
+                    Replica::Valid
+                } else {
+                    Replica::Altered
+                };
+            }
+        }
+        tree.stable()?;
+        ensure(start == observations(dir)?)?;
+        let observation = records::digest(
+            &serde_json::to_vec(&(start, tree.files, dir.identity().inode)).map_err(|_| BAD)?,
+        );
+        Ok(Check {
+            pin: self.pin.clone(),
+            report,
+            replicas,
+            observation,
+        })
+    }
+    pub fn restore(
+        &self,
+        evidence: &Directory,
+        dir: &Directory,
+        donors: &[Directory],
+        dest: (&Directory, &str),
+        check: &Check,
+        job: Uuid,
+    ) -> Result<scan::Rescue> {
+        let (parent, name) = dest;
+        parent.controlled()?;
+        let _lock = parent.creation_lock()?;
+        ensure(
+            maybe(parent.child(name))?.is_none()
+                && self.scan(dir)? == *check
+                && Self::read(evidence)?.pin == self.pin,
+        )?;
+        let mut unique = vec![dir.identity()];
+        let mut snapshots = vec![];
+        for other in donors {
+            ensure(!unique.contains(&other.identity()))?;
+            unique.push(other.identity());
+            let c = self.scan(other)?;
+            ensure(c.replicas == [Replica::Valid; 4])?;
+            snapshots.push(Tree::open(other)?);
+        }
+        let reader = if let Some(file) = maybe(evidence.read("index.bin"))? {
+            Pages::new(file)?
+        } else {
+            page(
+                dir,
+                if check.report.index_valid.first() == Some(&true) {
+                    INDEX
+                } else {
+                    COPY
+                },
+            )?
+            .ok_or(BAD)?
+        };
+        let stage = parent.mkdir(&job.to_string())?;
+        let result = materialize(
+            &self.reference,
+            dir,
+            &snapshots,
+            reader,
+            &stage,
+            evidence,
+            || parent.verify(),
+        )?;
+        ensure(self.scan(&stage)?.intact() && self.scan(dir)? == *check)?;
+        parent.promote(&job.to_string(), stage.identity(), parent, name)?;
+        ensure(self.scan(&parent.child(name)?)?.intact())?;
+        Ok(result)
+    }
+}
+pub fn export(
+    v: &Vault,
+    dir: &Directory,
+    local: &Directory,
+    approved: &Check,
+    dest: (&Directory, &str),
+    index: bool,
+    job: Uuid,
+) -> Result<()> {
+    let (parent, name) = dest;
+    parent.controlled()?;
+    let _lock = parent.creation_lock()?;
+    ensure(
+        maybe(parent.child(name))?.is_none()
+            && approved.intact()
+            && inspect(v, local, dir)? == *approved,
+    )?;
+    let stage = parent.mkdir(&job.to_string())?;
+    let identity = json!({"pin":approved.pin,"public_key":v.public_key});
+    stage.put_new("identity.json", identity.to_string().as_bytes())?;
+    for n in ["model.json", "model.json.sig", "SHA256SUMS"] {
+        stage.put_new(n, &limited(dir, n, 16 << 20)?.ok_or(BAD)?)?;
+    }
+    stage.put_new("README.txt", archive_text()?.as_bytes())?;
+    if index {
+        stage.copy_verified(
+            "index.bin",
+            dir.read_path(INDEX)?,
+            &hex_digest(sha(dir.read_path(INDEX)?)?),
+        )?;
+    }
+    ensure(Proof::read(&stage)?.pin == approved.pin && inspect(v, local, dir)? == *approved)?;
+    parent.promote(&job.to_string(), stage.identity(), parent, name)?;
+    ensure(Proof::read(&parent.child(name)?)?.pin == approved.pin)
 }

@@ -214,11 +214,45 @@ impl Context {
         self.build(input, Uuid::now_v7(), Timestamp::now().as_second())
     }
     fn build(&self, input: Input, id: Uuid, now: i64) -> Result<Plan> {
-        let mut copy_bytes = 0;
+        let mut copy_bytes = 0u64;
         let mut files = vec![];
         let mut effect = Effect::Change;
         let mut catalogue = self.catalogue()?;
         let (root, vault_id, baseline, peak) = match &input {
+            Input::Restore { .. } => return Err(Fault::Invalid),
+            Input::Export { model, to, index } => {
+                let (v, d, m, c) = self.scan(model)?;
+                if !c.intact() {
+                    return Err(Fault::Damage);
+                }
+                let path = host_path(to.into())?;
+                separate(&path, &self.vault)?;
+                separate(&path, &self.home)?;
+                let (dest, leaf) = parent(&path)?;
+                dest.require_local_write()?;
+                if optional(dest.child(leaf))?.is_some() {
+                    return Err(Fault::Changed);
+                }
+                for n in [
+                    "model.json",
+                    "model.json.sig",
+                    "SHA256SUMS",
+                    "repair/index.bin",
+                ] {
+                    if !index && n.starts_with("repair/") {
+                        continue;
+                    }
+                    copy_bytes = copy_bytes
+                        .checked_add(rlq_vault::fsx::Stamp::read(&d.read_path(n)?)?.len)
+                        .ok_or(Fault::Invalid)?;
+                }
+                (
+                    dest,
+                    Some(v.id.to_string()),
+                    digest(&(m, c.observation))?,
+                    copy_bytes.checked_add(65536).ok_or(Fault::Invalid)?,
+                )
+            }
             Input::Add {
                 name,
                 source,
@@ -341,9 +375,12 @@ impl Context {
             created_at: now,
             expires_at: now.checked_add(1800).ok_or(Fault::Invalid)?,
             caller: "cli".into(),
-            private_context: records::digest(self.home.as_os_str().as_encoded_bytes()),
+            private_context: digest(&(&self.home, &self.vault))?,
+            destination: match &input {
+                Input::Export { to, .. } | Input::Copy { to, .. } => to.clone(),
+                _ => self.vault.to_str().ok_or(Fault::Invalid)?.into(),
+            },
             input,
-            destination: self.vault.to_str().ok_or(Fault::Invalid)?.into(),
             vault_id,
             device: root.identity().device,
             directory: root.identity().inode,
@@ -417,6 +454,19 @@ impl Context {
                 let (v, _, m) = self.resolve(model)?;
                 catalogue.high.insert(m.content_id, *high);
                 (v.id, Some(m.id))
+            }
+            Input::Restore { .. } => return Err(Fault::Invalid),
+            Input::Export { model, to, index } => {
+                let (v, d, m, c) = self.scan(model)?;
+                let (dest, leaf) = parent(Path::new(to))?;
+                if bound(digest(&(m, &c.observation))?)? != p.baseline
+                    || dest.identity().inode != p.directory
+                    || dest.identity().device != p.device
+                {
+                    return Err(Fault::Changed);
+                }
+                disk::export(&v, &d, &local, &c, (&dest, leaf), *index, id)?;
+                (v.id, Some(c.pin.model.to_string()))
             }
             Input::Add {
                 name,
@@ -687,5 +737,209 @@ impl Context {
     }
     pub fn discover(&self, source: &str, kind: &str, item: Option<&str>) -> Result<Vec<Selection>> {
         Ok(selections(&self.import(source, kind, item)?.1))
+    }
+}
+
+fn physical(s: &str) -> Result<Directory> {
+    Ok(Directory::absolute(&host_path(s.into())?)?)
+}
+pub fn verify_evidence(folder: &str) -> Result<serde_json::Value> {
+    let proof = disk::Proof::read(&physical(folder)?)?;
+    Ok(serde_json::json!({"pin":proof.pin,"signature_valid":true,"identity_confirmed":false}))
+}
+pub fn independent_check(model: &str, evidence: &str) -> Result<serde_json::Value> {
+    separate(Path::new(model), Path::new(evidence))?;
+    let proof = disk::Proof::read(&physical(evidence)?)?;
+    let c = proof.scan(&physical(model)?)?;
+    Ok(
+        serde_json::json!({"pin":c.pin,"intact":c.intact(),"damaged_blocks":c.report.damaged_blocks,"deficit":c.report.deficit}),
+    )
+}
+
+pub struct Emergency {
+    proof: disk::Proof,
+    root: Directory,
+    source: Directory,
+    donors: Vec<Directory>,
+    check: Check,
+    destination: Directory,
+    leaf: String,
+    plan: Plan,
+}
+impl Emergency {
+    pub fn plan(&self) -> &Plan {
+        &self.plan
+    }
+    pub fn preview(input: Input) -> Result<Self> {
+        Self::build(input, Uuid::now_v7(), Timestamp::now().as_second())
+    }
+    fn build(input: Input, id: Uuid, time: i64) -> Result<Self> {
+        let Input::Restore {
+            model,
+            to,
+            evidence,
+            from,
+        } = &input
+        else {
+            return Err(Fault::Invalid);
+        };
+        if from.len() > 32 {
+            return Err(Fault::Invalid);
+        }
+        let out = host_path(to.into())?;
+        let (destination, leaf) = parent(&out)?;
+        destination.require_local_write()?;
+        if optional(destination.child(leaf))?.is_some() {
+            return Err(Fault::Changed);
+        }
+        for path in [model, evidence].into_iter().chain(from) {
+            separate(Path::new(path), &out)?;
+        }
+        separate(Path::new(model), Path::new(evidence))?;
+        let source = physical(model)?;
+        let root = physical(evidence)?;
+        let proof = disk::Proof::read(&root)?;
+        let check = proof.scan(&source)?;
+        if check
+            .replicas
+            .contains(&rlq_vault::inspect::Replica::Altered)
+        {
+            return Err(Fault::Damage);
+        }
+        let mut donors = vec![];
+        let mut observations = vec![
+            check.observation.clone(),
+            proof.pin.record.clone(),
+            proof.pin.fingerprint.clone(),
+        ];
+        for path in from {
+            let dir = physical(path)?;
+            let c = proof.scan(&dir)?;
+            if c.replicas != [rlq_vault::inspect::Replica::Valid; 4]
+                || dir.identity() == source.identity()
+                || donors
+                    .iter()
+                    .any(|other: &Directory| other.identity() == dir.identity())
+            {
+                return Err(Fault::Invalid);
+            }
+            observations.push(c.observation);
+            donors.push(dir);
+        }
+        let mut raw = vec![];
+        root.read("model.json")?
+            .take((16 << 20) + 1)
+            .read_to_end(&mut raw)
+            .map_err(|_| Fault::Storage)?;
+        if records::digest(&raw) != proof.pin.record {
+            return Err(Fault::Changed);
+        }
+        let manifest = Manifest::read(&raw).map_err(|_| Fault::Damage)?;
+        let copy_bytes = manifest
+            .data
+            .get("total_bytes")
+            .and_then(|v| v.as_u64())
+            .ok_or(Fault::Damage)?;
+        let files = manifest
+            .data
+            .get("files")
+            .and_then(|f| f.as_array())
+            .ok_or(Fault::Damage)?
+            .iter()
+            .map(|f| {
+                Ok(Selection {
+                    path: f
+                        .get("path")
+                        .and_then(|v| v.as_str())
+                        .ok_or(Fault::Damage)?
+                        .into(),
+                    size: f
+                        .get("size")
+                        .and_then(|v| v.as_u64())
+                        .ok_or(Fault::Damage)?,
+                    sha256: f
+                        .get("sha256")
+                        .and_then(|v| v.as_str())
+                        .ok_or(Fault::Damage)?
+                        .into(),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let (unit, free) = destination.available()?;
+        let peak = rlq_vault::fsx::space(
+            files
+                .iter()
+                .map(|f| f.size)
+                .chain([manifest.layout.index_bytes(); 3])
+                .chain([manifest.layout.recovery_bytes(), 64 << 20]),
+            unit,
+            free,
+            false,
+        )
+        .map_err(|_| Fault::InsufficientSpace)?
+            - (2 << 30);
+        let mut plan = Plan {
+            version: 1,
+            plan_id: id.to_string(),
+            created_at: time,
+            expires_at: time.checked_add(1800).ok_or(Fault::Invalid)?,
+            caller: "rlq-recover".into(),
+            private_context: proof.pin.fingerprint.clone(),
+            destination: to.clone(),
+            input,
+            vault_id: None,
+            device: destination.identity().device,
+            directory: destination.identity().inode,
+            baseline: digest(&observations)?,
+            effect: Effect::Costly,
+            offline: true,
+            network: false,
+            execution: false,
+            disclosure: false,
+            trust_change: false,
+            permanent: false,
+            download_bytes: 0,
+            copy_bytes,
+            peak_bytes: peak,
+            free_bytes: free,
+            files,
+            plan_hash: String::new(),
+        };
+        plan.plan_hash = plan.digest()?;
+        Ok(Self {
+            proof,
+            root,
+            source,
+            donors,
+            check,
+            destination,
+            leaf: leaf.to_owned(),
+            plan,
+        })
+    }
+    pub fn apply(input: Input, p: &Plan, approval: Approval) -> Result<serde_json::Value> {
+        if input != p.input || p.digest()? != p.plan_hash || !approval.matches(p) {
+            return Err(Fault::Changed);
+        }
+        let id = records::id(&p.plan_id).map_err(|_| Fault::Invalid)?;
+        let job = Self::build(input, id, p.created_at)?;
+        if job.plan.plan_hash != p.plan_hash {
+            return Err(Fault::Changed);
+        }
+        let now = Timestamp::now().as_second();
+        if p.expires_at <= now || p.created_at > now {
+            return Err(Fault::Expired);
+        }
+        let result = job.proof.restore(
+            &job.root,
+            &job.source,
+            &job.donors,
+            (&job.destination, &job.leaf),
+            &job.check,
+            id,
+        )?;
+        Ok(
+            serde_json::json!({"operation_id":p.plan_id,"donor_bytes":result.donor_bytes,"reconstructed_blocks":result.reconstructed,"intact":true}),
+        )
     }
 }

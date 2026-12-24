@@ -26,6 +26,8 @@ Use planned, in progress, locally verified, pending evidence, accepted or blocke
 | 1.8 | f256b76 | 54 tests | Pending | arm64 | Pending | Physical donor and reconciliation gates open |
 | 1.9 | c48b28b | 56 tests | Pending | arm64 | Pending | Installed provider trials open |
 | 1.10 | ec08b56 | 57 tests | Type check | arm64 | Pending | CLI subset |
+| 1.11 | c1b36df | 59 tests | Pending | arm64 | Pending | Remote policy only |
+| 1.12 | See local task commit | 60 tests + disk tests | Type check | arm64 and Intel type check | Type checks | Local process and package rehearsal. Gate open. |
 
 ## External probes and decisions
 
@@ -116,3 +118,16 @@ For each gate record tested build, OS and processor, device class, scenario IDs,
 - After ec08b56, local save uses the approved add action. rlq-source web.rs tests precedence, one storage refresh, Retry-After dates and seconds, capped waits, pause, alternative approval, bad digest, size changes, invalid names and a fresh start after interruption. CLI denied an offline remote save.
 - Independent transport policy only. No working remote HTTPS save, live retry scheduler, provider search, real approved alternative, credentials or live weight download. 1.1 dependency blocker persists. Next independent task is 1.12.
 - Format, policy, schema, Clippy, locked build, 59 locked tests and workspace cargo-deny exited 0.
+
+### 1.12 • Local recovery and rehearsal • 2026-12-24 macOS arm64
+
+- Following c1b36df, added independently protected evidence export with optional index, a separate rlq-recover command, shared reconstruction and verification, local installation and recovery guidance, a release disk vector, tests/local_gate.py and tests/rehearsal.py. No publication, real accounts or production keys. Recovery requires a previously exported trusted evidence directory. A full replacement of that directory cannot be detected without external trust.
+- Empty-environment CLI test copied only the recovery binary, hid the catalogue and signing key, detected corruption, refused a write without approval, restored into a fresh folder, preserved the damaged source and refused an existing destination. This is process isolation on the development host.
+- First workspace run encountered an intermittent WouldBlock in copy_then_restore_with_read_only_donor. Reproduced under concurrent tests. Explicit guard unlock followed by eight consecutive successful 11-test transaction runs. Format, Clippy with warnings denied, locked build, policy, schema diff, workspace cargo-deny and 60 default tests passed. All-target cross-checks exited 0 for x86_64-pc-windows-msvc, x86_64-apple-darwin, x86_64-unknown-linux-gnu and aarch64-unknown-linux-gnu. No native runs on these targets.
+- Separate cargo test --release --locked -p rlq-vault --test transactions vector_two_disk_rescue -- --ignored exited 0 in 22.02 seconds. 300 MiB vector 2 on disposable APFS directories matched frozen content ID. Both local repairs refused. Positive result used 196,608 donor bytes, recovered 205 blocks and passed shasum. The overlapping negative case left the target models directory empty. Pre/post source observations matched. Only the lower-level diagnostic test reports the exact residual deficit. No physical device faults exercised.
+- Release tests/local_gate.py with RELIQUARY_OFFLINE=1 completed in 115 seconds. Synthetic weights.safetensors 1,073,741,920 bytes SHA-256 a1d8e67fce80b2c0b07449e3f3a5605ccf944a54ea0aabfddcf15eeef131d529 plus template and licence. Exact replay, independent checksums, 10 MiB aligned wipe, read-only exit 6 with unchanged damaged bytes, approved repair, copy, simulated detach, trash and undo succeeded. With catalogue hidden, empty environment and a new 10 MiB wipe, rlq-recover restored 160 blocks. Independent checksums passed and the damaged source stayed unchanged. The earlier 198-second run used an intact source for the standalone step.
+- tests/rehearsal.py exited 0. Native vendored offline recovery rebuild with empty Cargo home, 153 workspace and dependency packages inventoried, disposable executable collision checks, missing signature rejection, modified executable plus modified adjacent inventory rejection and archive content comparison passed. Private rehearsal archive SHA-256 138b946b9050ab85840987b6504cb16888c85e6b0bfcfd38b780265a2a0d3e49. Test key only. No release or publication.
+
+### Gate 1 remains open
+
+The local subsets above do not qualify a release. The complete dependency probe and coverage fuzzer require owner licence decisions. The pinned decoder still misses its memory target. Native platform and filesystem runs, clean-host installation, physical removal and independent disks, authorised real-model tests, installed provider evidence, interrupted fake-Hub save/reuse and full package/signature matrix remain outstanding. Product gaps include live transport, persistent resume and crash reconciliation, Windows handles, detailed risk and selection workflows, permanent approval and full accessibility tests. Preserve security restrictions. No Stage 2, 3 or 4 work started.

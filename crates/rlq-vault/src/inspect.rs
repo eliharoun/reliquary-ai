@@ -756,6 +756,7 @@ impl Reference {
     }
 }
 
+#[cfg(unix)]
 impl Reference {
     pub(crate) fn compatible(&self, other: &Self) -> bool {
         self.pin.content == other.pin.content

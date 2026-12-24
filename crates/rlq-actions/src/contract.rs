@@ -53,6 +53,17 @@ impl From<rlq_vault::fsx::Failure> for Fault {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
+    Export {
+        model: String,
+        to: String,
+        index: bool,
+    },
+    Restore {
+        model: String,
+        to: String,
+        evidence: String,
+        from: Vec<String>,
+    },
     Add {
         name: String,
         source: String,
@@ -86,6 +97,8 @@ pub enum Input {
 impl Input {
     pub fn id(&self) -> &'static str {
         match self {
+            Self::Export { .. } => "recovery.export",
+            Self::Restore { .. } => "recovery.restore",
             Self::Add { .. } => "add",
             Self::Register => "vault.register",
             Self::Forget { .. } => "vault.forget",

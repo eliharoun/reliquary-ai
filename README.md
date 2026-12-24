@@ -1,16 +1,51 @@
 # Reliquary-ai
 
-**Save an open-weight model today. Check it, repair it and run it offline years later.**
+This development build saves local folders, checks signed archives and repairs recoverable damage offline. Stage 1 qualification is incomplete. Keep your originals and use disposable copies for testing. Downloads, Windows writes, permanent deletion and model execution are unavailable. See [the test ledger](docs/STATUS.md) before relying on this build.
 
-Implementation handoff · Specification 1.1 · 24 December 2026 · Apache-2.0
+## Try a local archive
 
-This is the design for a new product. It includes no built application. The first public release is the safe vault. Offline execution follows in Stage 2. The design covers all five stages and supersedes the December 23 research, build specification and design review for implementation. No prior conversation is needed.
+Build with the pinned Rust toolchain from the workspace root. The commands below use a Unix shell and an existing private directory on a supported local filesystem. Set the example paths to physical absolute paths without links. Keep local records, input and vault separate. The parent of each new folder must exist. macOS tests used APFS. At least 2 GiB of free space must remain after the operation.
 
-## Starting a repository
+```sh
+cargo build --locked --release
+export RELIQUARY_HOME=/path/to/private/records
+export RELIQUARY_VAULT=/path/to/private/archive
+export RELIQUARY_OFFLINE=1
+target/release/rlq vault create --name Archive --dry-run
+target/release/rlq vault create --name Archive --yes
+target/release/rlq add /path/to/input --discover
+target/release/rlq save /path/to/input --name sample --dry-run
+target/release/rlq save /path/to/input --name sample --yes
+target/release/rlq list
+target/release/rlq check sample --no-repair
+```
 
-Place this tree at the repository root. Keep the filenames and relative locations. If integrating into an existing repository, reconcile existing guidance and preserve unrelated work. Read AGENTS.md and the entire numbered reading list first. Give the coding agent the following instruction.
+The two main commands are interchangeable. Use `reliquary` if `rlq` is taken, or invoke the binary by its full path. Avoid replacing an existing command. With no arguments a terminal offers a menu. For a script use `--json`. A change without approval exits 4 and includes its plan. A preview with `--dry-run` exits 0. For exact replay save the JSON preview in private storage and repeat the same command with `--apply-plan /path/to/plan --yes` in place of `--dry-run`. Plans expire after 30 minutes. Treat plans as private because they contain local paths.
 
-> Build Reliquary-ai under the supplied specification 1.1. Inspect the repository and read the entire handoff before editing. Start with the first unverified task in docs/BUILD.md, initially 1.1. Implement and test in order, commit locally per task and maintain docs/DECISIONS.md and docs/STATUS.md. Honour the owner-only boundaries. Never equate a local pass with cross-platform acceptance. Stop at any unmet stage gate with the evidence, blocker and exact next step. Do not implement later stages early. Do not publish.
+A no-repair check exits 6 on detected damage. Preserve the damaged source. Review `check sample --dry-run` before considering `check sample --yes`. Stop if a drive is unreliable. Keep separate verified copies on independent hardware. Create a second vault with the same local identity and use `copy /path/to/second --model sample` to preview the copy. A remembered path or a second directory does not prove physical independence. Removal moves one entry to trash. It releases no space. Use `undo` to return the latest eligible removal.
+
+## Prepare for recovery
+
+Use an independently protected drive for evidence while the original archive still checks successfully. Its parent folder must be private to you. Replace the example paths below. Keep the resulting evidence safe, together with a trusted copy of the recovery executable. Files obtained from an untrusted drive alone cannot establish its identity.
+
+```sh
+target/release/rlq recovery export sample --to /other/private/evidence --with-index --yes
+target/release/rlq recovery verify /other/private/evidence
+```
+
+Locate the sealed folder under `models` using the location in `list --json`. It contains `model.json`, `SHA256SUMS`, `repair` and `files`. The standalone program requires the exported evidence. Use a fresh path on healthy storage. Add `--from /path/to/other/sealed-folder` to restore from an additional copy of the exact signed record. No original signing key or catalogue is required.
+
+```sh
+rlq-recover verify /path/to/sealed-folder --evidence /other/private/evidence
+rlq-recover restore /path/to/sealed-folder --evidence /other/private/evidence --to /healthy/private/result --dry-run
+rlq-recover restore /path/to/sealed-folder --evidence /other/private/evidence --to /healthy/private/result --yes
+```
+
+After recovery, run `shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS` on Linux from inside the verified result. The payload is under `files`. Avoid executing scripts or trusting model code. A checksum comparison checks bytes against the supplied list. Independently protected evidence is needed to authenticate that list.
+
+## Private rehearsal
+
+With the product dependencies already cached, run `python3 tests/rehearsal.py` after the release build and workspace licence check. The script builds from a vendored tree with an empty Cargo home, tests a disposable signing key and writes to a unique directory under `target`. From a trusted rehearsal kit's `source` directory, run `cargo build --frozen --release -p rlq-cli --bin rlq-recover` with the pinned toolchain and native build tools already installed. The executable appears in `target/release`. The rehearsal key is disposable. There is no production release identity or certified installation package.
 
 ## Reading order
 
@@ -26,11 +61,3 @@ Place this tree at the repository root. Keep the filenames and relative location
 10. [Test cases, security checks and release qualification](docs/ACCEPTANCE.md)
 11. [External checks, packaging and release ownership](docs/RELEASE.md)
 12. [Decision log](docs/DECISIONS.md) and [progress ledger](docs/STATUS.md)
-
-## First complete user journey
-
-A person chooses a drive, previews a local model or a download, approves the exact files and sees which parts have publisher evidence. They make a second checked copy. Months later, a check identifies damage, shows what can be saved and repairs it offline. Even if both drives have faults, matching good blocks may be enough to reconstruct a verified copy on a healthy drive. A person with only a file browser and a checksum program can still inspect and check the result.
-
-After Stage 2 the person can also plug the drive into a supported, sufficiently powerful computer with empty caches, no installed model software and no network, and start a tested model. Report the platform and functions actually tested.
-
-Replace the opening setup material with tested end-user instructions as the product ships. Keep the technical contract under docs/.

@@ -297,10 +297,24 @@ impl Directory {
     }
 }
 
+// Explicit unlock also releases a description temporarily inherited across
+// a concurrent fork before the child's close-on-exec descriptors disappear.
+pub(crate) struct CreationLock(File);
+impl Drop for CreationLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+impl Drop for Writer<'_> {
+    fn drop(&mut self) {
+        let _ = self.handle.unlock();
+    }
+}
+
 impl Directory {
     /// Acquire an independent open description so closing the guard releases
     /// this lock even when the caller retains its parent handle.
-    pub(crate) fn creation_lock(&self) -> Result<File> {
+    pub(crate) fn creation_lock(&self) -> Result<CreationLock> {
         self.verify()?;
         let lock = File::from(fs::openat(
             &self.file,
@@ -311,7 +325,7 @@ impl Directory {
         ensure(object(&lock)? == self.identity)?;
         lock.try_lock()
             .map_err(|err| Failure::from(io::Error::from(err)))?;
-        Ok(lock)
+        Ok(CreationLock(lock))
     }
 }
 

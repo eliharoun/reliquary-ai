@@ -202,6 +202,63 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "export",
+            "type": "string"
+          },
+          "index": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "model",
+          "to",
+          "index"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "restore",
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "from": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "model": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "model",
+          "to",
+          "evidence",
+          "from"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "add",
             "type": "string"
           },
@@ -533,6 +590,63 @@
       },
       "Input": {
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "export",
+                "type": "string"
+              },
+              "index": {
+                "type": "boolean"
+              },
+              "model": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "model",
+              "to",
+              "index"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "restore",
+                "type": "string"
+              },
+              "evidence": {
+                "type": "string"
+              },
+              "from": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "model": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "model",
+              "to",
+              "evidence",
+              "from"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {

@@ -498,3 +498,113 @@ fn copy_then_restore_with_read_only_donor() -> Test {
     );
     Ok(())
 }
+
+/// Large disk evidence is separate from the in-memory counter regression.
+#[test]
+#[ignore = "requires 5 GiB disposable capacity and release build"]
+fn vector_two_disk_rescue() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use rlq_vault::{disk::*, layout::Vault};
+    use std::io::{Seek, SeekFrom, Write};
+    let (temp, root) = fixture();
+    let local = root.mkdir("local")?;
+    let host = local.local_id(true)?;
+    let key = local.identity_key(true)?;
+    let create = |name| Vault::create(&root, name, name, &key, b"fixture");
+    let a = create("first")?;
+    let b = create("second")?;
+    let c = create("third")?;
+    let d = create("negative")?;
+    let src = root.mkdir("origin")?;
+    let mut state = 5u64;
+    let mut buf = [0; 65536];
+    let mut file = File::create_new(temp.0.join("origin/model.gguf"))?;
+    for _ in 0..4800 {
+        for word in buf.chunks_exact_mut(8) {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            word.copy_from_slice(&state.to_le_bytes());
+        }
+        file.write_all(&buf)?;
+    }
+    file.sync_all()?;
+    drop(file);
+    let seal = archive(&a, &local, host, &src, &Inventory::scan(&src)?, "sample")?;
+    assert_eq!(
+        seal.pin.content,
+        "c72014e404a14dc947bbce5b9fe505cc3064c2fed382467986eebeeef27836d8"
+    );
+    let model = |v: &Vault| v.models.child("sample")?.child(&seal.leaf);
+    let path = |name: &str| temp.0.join(name).join("models/sample").join(&seal.leaf);
+    let original = model(&a)?;
+    let location = ("sample", seal.leaf.as_str());
+    replicate(
+        (&a, &original),
+        &[],
+        &b,
+        &local,
+        host,
+        &inspect(&a, &local, &original)?,
+        location,
+    )?;
+    let donor = model(&b)?;
+    let wipe = |name: &str, start: u64| -> std::io::Result<()> {
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .open(path(name).join("files/model.gguf"))?;
+        f.seek(SeekFrom::Start(start * 65536))?;
+        for _ in 0..208 {
+            f.write_all(&[0; 65536])?;
+        }
+        f.sync_all()
+    };
+    wipe("first", 112)?;
+    wipe("second", 512)?;
+    let ca = inspect(&a, &local, &original)?;
+    let cb = inspect(&b, &local, &donor)?;
+    assert_eq!((ca.report.deficit, cb.report.deficit), (3, 3));
+    assert!(repair(&a, &local, host, &original, &ca).is_err());
+    assert!(repair(&b, &local, host, &donor, &cb).is_err());
+    let r = replicate(
+        (&a, &original),
+        &[(&b, &donor)],
+        &c,
+        &local,
+        host,
+        &ca,
+        location,
+    )?;
+    assert_eq!((r.donor_bytes, r.reconstructed), (196608, 205));
+    assert_eq!(inspect(&a, &local, &original)?, ca);
+    assert_eq!(inspect(&b, &local, &donor)?, cb);
+    assert!(inspect(&c, &local, &model(&c)?)?.intact());
+    assert!(
+        Command::new("shasum")
+            .args(["-a", "256", "-c", "SHA256SUMS"])
+            .current_dir(path("third"))
+            .status()?
+            .success()
+    );
+    fs::copy(
+        temp.0.join("origin/model.gguf"),
+        path("second").join("files/model.gguf"),
+    )?;
+    wipe("second", 114)?;
+    let before = inspect(&b, &local, &donor)?;
+    assert!(
+        replicate(
+            (&a, &original),
+            &[(&b, &donor)],
+            &d,
+            &local,
+            host,
+            &ca,
+            location
+        )
+        .is_err()
+    );
+    assert!(d.models.entries()?.is_empty());
+    assert_eq!(inspect(&a, &local, &original)?, ca);
+    assert_eq!(inspect(&b, &local, &donor)?, before);
+    Ok(())
+}

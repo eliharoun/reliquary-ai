@@ -336,6 +336,7 @@ pub fn validate_sums(bytes: &[u8]) -> Result<usize> {
     Ok(names.len())
 }
 
+#[cfg(unix)]
 impl Identity {
     pub(crate) fn acceptance(&self, pin: &Pin, source_key: &str) -> Result<Vec<u8>> {
         let fields = serde_json::json!([

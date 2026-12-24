@@ -15,6 +15,7 @@ help = Reliquary-ai · Local model archives
     check MODEL --from DRIVE --restore-to DRIVE
     settings set priority MODEL high|normal
     remove MODEL | trash list | undo | log | settings get
+    recovery export MODEL --to FOLDER [--with-index] | recovery verify FOLDER
 
     Use --dry-run for a preview. Scripts need --yes to apply changes.
     Use --json for scripts or --plain for text. All actions work offline.
@@ -26,7 +27,7 @@ start = This drive holds local archives saved with Reliquary-ai.
     Open models, choose a version and open files. Never run scripts found there.
     In a model folder run sha256sum -c SHA256SUMS on Linux or
     shasum -a 256 -c SHA256SUMS on macOS. Keep a second checked copy.
-    This development build does not include an independent recovery kit.
+    Keep rlq-recover and exported evidence separately on healthy storage.
 menu = Reliquary-ai · Choose a local action
 save-local = Save a local folder
 models = My models
@@ -50,3 +51,10 @@ historical = Last known drives may be disconnected. Check them before relying on
 intact = The complete check passed.
 damaged = The check found damage or unconfirmed evidence. Keep your originals.
 done = The action finished.
+kit = Reliquary-ai offline recovery
+    rlq-recover verify MODEL_FOLDER --evidence EVIDENCE_FOLDER
+    rlq-recover restore MODEL_FOLDER --evidence EVIDENCE_FOLDER --to NEW_FOLDER
+    Use --from OTHER_MODEL_FOLDER for a second copy of the same seal.
+    Review the plan before adding --yes. Choose a private destination parent.
+    Use independently protected evidence from a previous verified export.
+independent = Use only evidence you previously saved and kept separately.
