@@ -256,3 +256,39 @@ fn f11_decoder_workspace_only() -> Test {
     assert_eq!(decoded.restored_original(0), Some(zero.as_slice()));
     Ok(())
 }
+
+#[test]
+fn slices_reject_new_erasure_between_passes() -> Test {
+    let mut parity = vec![];
+    let mut index = vec![];
+    let seal = encode(
+        &[BLOCK as u64 * 3],
+        |_, _, buf| {
+            buf.fill(19);
+            Ok(())
+        },
+        &mut parity,
+        &mut index,
+        &mut Cursor::new(Vec::new()),
+    )?;
+    let window = Index::verify(Cursor::new(index), seal.layout, seal.index_hash)?.window(0)?;
+    let mut round = 0;
+    let result = window.restore(|id, buf| {
+        match id {
+            Shard::Data(0) => {
+                round += 1;
+                return Ok(false);
+            }
+            Shard::Data(1) if round > 1 => return Ok(false),
+            Shard::Data(_) => buf.fill(19),
+            Shard::Recovery(j) => buf.copy_from_slice(
+                parity
+                    .get(j * BLOCK..(j + 1) * BLOCK)
+                    .ok_or(Error::Invalid)?,
+            ),
+        }
+        Ok(true)
+    });
+    assert!(matches!(result, Err(Error::Invalid)));
+    Ok(())
+}

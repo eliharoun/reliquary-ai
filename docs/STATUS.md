@@ -154,3 +154,9 @@ The local subsets above do not qualify a release. The complete dependency probe 
 - Owner approved webpki-root-certs 1.0.12 only for CDLA-Permissive-2.0. The first exception syntax did not match and cargo-deny correctly rejected it. Exact name and version fields passed cargo-deny for the full tests/baseline graph and the workspace. Offline locked macOS arm64 build of the full dependency probe passed in 32.01 seconds. tests/licenses.py passed for the current product and probe and checks all five native target graphs.
 - Owner also approved NCSA for development-only libfuzzer-sys 0.4.13, compatibility-tested decoder slicing, and a one-time bounded public trial. Anonymous Hub metadata for Qwen/Qwen3-0.6B reported private false, gated false, apache-2.0, revision c1899de289a04d12100db370d81485cdf75e47ca and model.safetensors size 1,503,300,328. This was a metadata request only.
 - Root format, policy, schema, Clippy, locked build and 61 default tests exited 0. Next task is 1.2 decoder compatibility.
+
+### 1.2 follow-up after 3636bb7 • Decoder memory
+
+- All six release vectors tests passed on arm64 and translated x86_64, including both original file and repair digests and a new between-round erasure change rejection. The unsliced library control test remains for comparison. No wire change.
+- macOS arm64, /usr/bin/time -l with network denied, exact f11_full_window_memory. In a single process with encoding and 205 missing originals, peak RSS 374,128,640 bytes, peak footprint 373,244,504, decode 2.455 seconds. Prior unsliced RSS 843,874,304 and decode 0.609 seconds. The first sandboxed meter could not read timing counters and was rerun with permission. This meets the targeted fixture budget. End-to-end profiling and native target matrix remain open.
+- Full 300 MiB disk donor test exited 0 in 20.92 seconds including independent shasum. Root checks, 62 default tests and cargo-deny exited 0. Next task is 1.3.

@@ -297,45 +297,70 @@ impl Window {
         mut read: impl FnMut(Shard, &mut [u8]) -> Result<bool>,
     ) -> Result<Vec<(usize, Vec<u8>)>> {
         let m = self.hashes.len() - self.k;
-        let mut decoder = ReedSolomonDecoder::new(self.k, m, BLOCK)?;
+        // The pinned codec operates on independent, aligned groups of 64
+        // bytes. Slice only the decoder workspace. Every read and final
+        // digest still covers a whole zero-padded block of the wire format.
+        const STRIPE: usize = 8192;
+        let mut decoder = ReedSolomonDecoder::new(self.k, m, STRIPE)?;
+        let mut present = Vec::new();
+        present
+            .try_reserve_exact(self.hashes.len())
+            .map_err(|_| Error::Memory)?;
         let mut missing = Vec::new();
         missing
             .try_reserve_exact(self.k)
             .map_err(|_| Error::Memory)?;
-        let mut good = 0;
+        let mut out = Vec::new();
         let mut buf = [0; BLOCK];
-        for (id, hash) in self.iter() {
-            buf.fill(0);
-            let ok = read(id, &mut buf)? && blake3::hash(&buf).as_bytes() == hash;
-            match (id, ok) {
-                (Shard::Data(i), true) => decoder.add_original_shard(i, buf.as_slice())?,
-                (Shard::Data(i), false) => missing.push(i),
-                (Shard::Recovery(i), true) => {
-                    decoder.add_recovery_shard(i, buf.as_slice())?;
-                    good += 1;
+        for start in (0..BLOCK).step_by(STRIPE) {
+            let mut good = 0;
+            for (position, (id, hash)) in self.iter().enumerate() {
+                buf.fill(0);
+                let ok = read(id, &mut buf)? && blake3::hash(&buf).as_bytes() == hash;
+                if start == 0 {
+                    present.push(ok);
+                } else if present.get(position) != Some(&ok) {
+                    return Err(Error::Invalid);
                 }
-                _ => {}
+                let stripe = buf.get(start..start + STRIPE).ok_or(Error::Invalid)?;
+                match (id, ok) {
+                    (Shard::Data(i), true) => decoder.add_original_shard(i, stripe)?,
+                    (Shard::Data(i), false) if start == 0 => missing.push(i),
+                    (Shard::Recovery(i), true) => {
+                        decoder.add_recovery_shard(i, stripe)?;
+                        good += 1;
+                    }
+                    _ => {}
+                }
+            }
+            if missing.len() > good {
+                return Err(Error::Deficit(missing.len() - good));
+            }
+            if missing.is_empty() {
+                return Ok(Vec::new());
+            }
+            if start == 0 {
+                out.try_reserve_exact(missing.len())
+                    .map_err(|_| Error::Memory)?;
+                for &i in &missing {
+                    let mut block = Vec::new();
+                    block.try_reserve_exact(BLOCK).map_err(|_| Error::Memory)?;
+                    out.push((i, block));
+                }
+            }
+            let decoded = decoder.decode()?;
+            for (i, bytes) in &mut out {
+                let restored = decoded.restored_original(*i).ok_or(Error::Invalid)?;
+                if restored.len() != STRIPE {
+                    return Err(Error::Invalid);
+                }
+                bytes.extend_from_slice(restored);
             }
         }
-        if missing.len() > good {
-            return Err(Error::Deficit(missing.len() - good));
-        }
-        if missing.is_empty() {
-            return Ok(Vec::new());
-        }
-        let decoded = decoder.decode()?;
-        let mut out = Vec::new();
-        out.try_reserve_exact(missing.len())
-            .map_err(|_| Error::Memory)?;
-        for i in missing {
-            let bytes = decoded.restored_original(i).ok_or(Error::Invalid)?;
-            if self.hashes.get(i) != Some(blake3::hash(bytes).as_bytes()) {
+        for (i, bytes) in &out {
+            if bytes.len() != BLOCK || self.hashes.get(*i) != Some(blake3::hash(bytes).as_bytes()) {
                 return Err(Error::Invalid);
             }
-            let mut copy = Vec::new();
-            copy.try_reserve_exact(BLOCK).map_err(|_| Error::Memory)?;
-            copy.extend_from_slice(bytes);
-            out.push((i, copy));
         }
         Ok(out)
     }
