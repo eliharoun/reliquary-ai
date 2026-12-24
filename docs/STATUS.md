@@ -99,3 +99,9 @@ For each gate record tested build, OS and processor, device class, scenario IDs,
 - Installed Ollama 0.35.1 confirmed from Info.plist. serve --help reported OLLAMA_MODELS, OLLAMA_HOST and OLLAMA_NO_CLOUD. tests/contracts/ollama.py used disposable HOME, explicit loopback, cloud disabled, synthetic config and model layer under manifests and blobs. Sandbox bind refused. Outside sandbox the first two-second request timed out, then a 30-second timeout passed with the expected /api/tags name and unchanged bytes. Retest on version/layout changes. No real imports, weights, account, or personal collection inspected.
 - No lms on PATH or /Applications/LM Studio.app. Explicit LM folder parser remains experimental. No installed LM import, full provider discovery, role completeness, or real cache matrix. Next independent task is 1.10.
 - Format, policy, schema, Clippy, locked build, 56 locked workspace tests and workspace cargo-deny exited 0.
+
+### 1.10 • Local CLI • 2026-12-24 macOS arm64
+
+- Following c48b28b both aliases now invoke rlq-actions via clap. Added Fluent guidance, local selection menu, plain output, JSON envelope and events, safe argument errors, dry runs, approval and plan replay. Test commands.rs creates a private vault through exact replay, rejects reuse, discovers, imports, checks and refuses unapproved removal. The initial bootstrap width failure identified lost line breaks and passed after correction.
+- Pending interactive and screen-reader matrix, volume recommendation, detailed dashboard, comprehensive vocabulary and failure recovery, all-command fixtures, cancellation, selection defaults, permanent operations and live downloads. No independent storage claim. Commands require physical absolute paths. Next independent task is 1.11.
+- Format, policy, schema, Clippy, locked build, 57 locked tests and workspace cargo-deny exited 0. Windows MSVC cross-check passed with two unused Unix helper warnings. No native Windows execution.

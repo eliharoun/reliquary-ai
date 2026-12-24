@@ -1,0 +1,302 @@
+use super::*;
+fn line(prompt: &str) -> Result<String> {
+    emit(true, &t(prompt))?;
+    let mut s = String::new();
+    if io::stdin()
+        .lock()
+        .take(4097)
+        .read_line(&mut s)
+        .map_err(|_| Fault::Invalid)?
+        == 0
+        || s.len() > 4096
+    {
+        return Err(Fault::Invalid);
+    }
+    if s.len() > 4096 || !s.ends_with('\n') {
+        return Err(Fault::Invalid);
+    }
+    Ok(s.trim().to_owned())
+}
+use std::io::BufRead;
+fn menu(o: &mut Options) -> Result<()> {
+    let options = [
+        "save-local",
+        "models",
+        "check-local",
+        "backup",
+        "settings",
+        "guide",
+        "cancel",
+    ]
+    .map(t);
+    let index = if o.plain || std::env::var_os("NO_COLOR").is_some() {
+        for (i, item) in options.iter().enumerate() {
+            emit(true, &format!("{} {item}", i + 1))?;
+        }
+        line("menu")?
+            .parse::<usize>()
+            .ok()
+            .and_then(|i| i.checked_sub(1))
+            .ok_or(Fault::Invalid)?
+    } else {
+        let choice = inquire::Select::new(&t("menu"), options.to_vec())
+            .without_help_message()
+            .prompt_skippable()
+            .map_err(|_| Fault::Invalid)?;
+        options
+            .iter()
+            .position(|s| Some(s) == choice.as_ref())
+            .unwrap_or(6)
+    };
+    o.command = match index {
+        0 => Some(Cmd::Add {
+            folder: line("choose-path")?,
+            name: None,
+            source: "folder".into(),
+            item: None,
+            discover: false,
+        }),
+        1 => Some(Cmd::List { model: None }),
+        2 => Some(Cmd::Check {
+            model: line("choose-model")?,
+            no_repair: false,
+            from: vec![],
+            restore_to: None,
+        }),
+        3 => Some(Cmd::Copy {
+            drive: line("choose-path")?,
+            model: line("choose-model")?,
+        }),
+        4 => Some(Cmd::Settings { action: None }),
+        5 | 6 => None,
+        _ => return Err(Fault::Invalid),
+    };
+    Ok(())
+}
+fn load(path: &str) -> Result<Plan> {
+    let mut bytes = Vec::new();
+    let mut file: Box<dyn Read> = if path == "-" {
+        Box::new(io::stdin())
+    } else {
+        let p = std::path::Path::new(path);
+        if !p.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            return Err(Fault::Invalid);
+        }
+        Box::new(std::fs::File::open(p).map_err(|_| Fault::Missing)?)
+    };
+    file.by_ref()
+        .take((16 << 20) + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Fault::Invalid)?;
+    Plan::parse(&bytes)
+}
+pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8, Value)> {
+    let interactive = !o.json && io::stdin().is_terminal() && io::stderr().is_terminal();
+    let stored = o.apply_plan.as_deref().map(load).transpose()?;
+    if o.command.is_none() && stored.is_none() {
+        if interactive && !o.yes && !o.dry_run {
+            if o.vault.is_none() && std::env::var_os("RELIQUARY_VAULT").is_none() {
+                let path = PathBuf::from(line("choose-path")?);
+                if !path.try_exists().map_err(|_| Fault::Storage)? {
+                    o.command = Some(Cmd::Vault {
+                        action: Drive::Create {
+                            path: Some(path),
+                            name: None,
+                        },
+                    });
+                } else {
+                    o.vault = Some(path);
+                    menu(&mut o)?;
+                }
+            } else {
+                menu(&mut o)?;
+            }
+        }
+        if o.command.is_none() {
+            return Ok((0, success("help", json!(t("help")), &[])));
+        }
+    }
+    let home = match std::env::var_os("RELIQUARY_HOME") {
+        Some(h) => PathBuf::from(h),
+        None => default_home()?,
+    };
+    let explicit = match &o.command {
+        Some(Cmd::Vault {
+            action: Drive::Create { path, .. },
+        }) => path.clone(),
+        Some(Cmd::Vault {
+            action: Drive::Register { path },
+        }) => Some(path.clone()),
+        _ => None,
+    };
+    if explicit.is_some() && o.vault.is_some() && explicit != o.vault {
+        return Err(Fault::Invalid);
+    }
+    let mut vault = explicit
+        .or(o.vault)
+        .or_else(|| std::env::var_os("RELIQUARY_VAULT").map(PathBuf::from));
+    if vault.is_none() && interactive && stored.is_none() {
+        vault = Some(line("choose-path")?.into());
+    }
+    let vault = vault.ok_or(Fault::Invalid)?;
+    let offline = o.offline || std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1");
+    let cx = Context::new(home, vault.clone(), offline)?;
+    macro_rules! look {
+        ($id:literal,$data:expr) => {{
+            *action = $id;
+            if o.yes || o.dry_run || stored.is_some() {
+                return Err(Fault::Invalid);
+            }
+            return Ok((0, success($id, $data, &[])));
+        }};
+    }
+    let input = match o.command {
+        None => {
+            let p = stored.as_ref().ok_or(Fault::Invalid)?;
+            if !matches!(
+                p.input,
+                Input::Create { .. }
+                    | Input::Check { .. }
+                    | Input::Remove { .. }
+                    | Input::Undo
+                    | Input::Priority { .. }
+            ) {
+                return Err(Fault::Invalid);
+            }
+            p.input.clone()
+        }
+        Some(Cmd::Vault { action: drive }) => match drive {
+            Drive::Create { name, .. } => Input::Create {
+                name: name.unwrap_or(archive_name(vault.to_str().ok_or(Fault::Invalid)?)?),
+            },
+            Drive::Register { .. } => Input::Register,
+            Drive::Forget { id } => Input::Forget { vault: id },
+            Drive::List => look!("vault.list", json!({"drives":cx.catalogue()?.drives})),
+        },
+        Some(Cmd::List { model }) => {
+            *action = "list";
+            let mut models = cx.list()?;
+            if let Some(sel) = model {
+                models.retain(|m| m.name == sel || m.id == sel);
+                if models.is_empty() {
+                    return Err(Fault::Missing);
+                }
+            }
+            models.sort_by_key(|m| m.confirmed);
+            let c = cx.catalogue()?;
+            look!(
+                "list",
+                json!({"models":models,"remembered":c.drives,"high":c.high})
+            )
+        }
+        Some(Cmd::Check {
+            model,
+            no_repair,
+            from,
+            restore_to,
+        }) => {
+            *action = "check";
+            if let Some(to) = restore_to {
+                if no_repair {
+                    return Err(Fault::Invalid);
+                }
+                Input::Copy { model, to, from }
+            } else {
+                if !from.is_empty() {
+                    return Err(Fault::Invalid);
+                }
+                if no_repair {
+                    if o.yes || o.dry_run || stored.is_some() {
+                        return Err(Fault::Invalid);
+                    }
+                    let scan = cx.inspect(&model)?;
+                    if !scan.intact {
+                        let (code, mut e) = error("check", Fault::Damage);
+                        if let Some(obj) = e.get_mut("error").and_then(Value::as_object_mut) {
+                            obj.insert("inspection".into(), json!(scan));
+                        }
+                        return Ok((code, e));
+                    }
+                    look!("check", json!(scan))
+                }
+                Input::Check { model }
+            }
+        }
+        Some(Cmd::Copy { drive, model }) => Input::Copy {
+            model,
+            to: drive,
+            from: vec![],
+        },
+        Some(Cmd::Add {
+            folder,
+            name,
+            source,
+            item,
+            discover,
+        }) => {
+            if discover {
+                look!(
+                    "add.discover",
+                    json!({"files":cx.discover(&folder,&source,item.as_deref())?})
+                )
+            }
+            Input::Add {
+                name: name.unwrap_or(archive_name(&folder)?),
+                source: folder,
+                kind: source,
+                item,
+            }
+        }
+        Some(Cmd::Remove { model }) => Input::Remove { model },
+        Some(Cmd::Undo) => Input::Undo,
+        Some(Cmd::Log) => look!("log", json!({"history":cx.catalogue()?.history})),
+        Some(Cmd::Trash { .. }) => look!("trash.list", json!({"trash":cx.catalogue()?.trash})),
+        Some(Cmd::Settings {
+            action: Some(Setting::Set { model, value, .. }),
+        }) => Input::Priority {
+            model,
+            high: value == "high",
+        },
+        Some(Cmd::Settings { .. }) => look!("settings.get", json!({"high":cx.catalogue()?.high})),
+    };
+    *action = input.id();
+    let p = match stored {
+        Some(p) => p,
+        None => cx.plan(input.clone())?,
+    };
+    let warnings = match input {
+        Input::Remove { .. } => vec![t("risk")],
+        Input::Copy { .. } => vec![t("independence")],
+        Input::Add { .. } => vec![t("unknown")],
+        _ => vec![],
+    };
+    if o.dry_run {
+        return Ok((0, success(action, json!(p), &warnings)));
+    }
+    let approved = if o.yes {
+        true
+    } else if interactive {
+        for w in &warnings {
+            emit(true, w)?;
+        }
+        emit(true, &safe_json(&json!(p)))?;
+        matches!(
+            line("confirm")?.to_ascii_lowercase().as_str(),
+            "" | "y" | "yes"
+        )
+    } else {
+        false
+    };
+    if !approved {
+        return Ok((
+            4,
+            json!({"schema":1,"action":action,"ok":false,"error":{"code":"NEEDS_APPROVAL","message":t("approval"),"safe":t("approval"),"plan":p,"next":["reliquary --help"]},"warnings":warnings}),
+        ));
+    }
+    let result = cx.apply(&input, &p, Approval::script(&p), |event| {
+        if o.json {
+            let _ = emit(true, &json!(event).to_string());
+        }
+    })?;
+    Ok((0, success(action, json!(result), &warnings)))
+}

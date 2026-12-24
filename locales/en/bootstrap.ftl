@@ -1,5 +1,23 @@
-help = Reliquary-ai is under development. This build cannot change your files.
-    Run reliquary --version to see the installed version.
+help = Reliquary-ai · Local model archives
+    Use reliquary or rlq with an absolute --vault path.
+    Set RELIQUARY_HOME to a separate private directory for local records.
+
+    add FOLDER [--discover]    Preview or copy a local archive.
+    list [MODEL]               Show sealed entries and last known drives.
+    check MODEL --no-repair    Check all saved bytes without writing.
+    check MODEL                Preview verified repairs.
+    copy DRIVE --model ID      Copy to an existing vault.
+
+    More commands
+    vault create PATH [--name LABEL]     Set up a new vault.
+    vault list | register PATH | forget ID
+    check MODEL --from DRIVE --restore-to DRIVE
+    settings set priority MODEL high|normal
+    remove MODEL | trash list | undo | log | settings get
+
+    Use --dry-run for a preview. Scripts need --yes to apply changes.
+    Use --json for scripts or --plain for text. All actions work offline.
+    This development build leaves drive independence unconfirmed.
 invalid = Reliquary-ai does not recognise this command. Your files are unchanged.
     Run reliquary --help to see the available options.
 version = Reliquary-ai { $version }
@@ -8,3 +26,26 @@ start = This drive holds local archives saved with Reliquary-ai.
     In a model folder run sha256sum -c SHA256SUMS on Linux or
     shasum -a 256 -c SHA256SUMS on macOS. Keep a second checked copy.
     This development build does not include an independent recovery kit.
+menu = Reliquary-ai · Choose a local action
+save-local = Save a local folder
+models = My models
+check-local = Check and repair
+backup = Copy to another drive
+settings = Settings
+guide = Help
+cancel = Cancel
+choose-path = Enter the full physical folder path.
+choose-model = Enter the exact model name or ID.
+confirm = Apply this plan? [Y/n]
+risk = This may be the last checked copy. Moving it to trash frees no space.
+independence = Independent storage is unconfirmed. Keep a checked second drive.
+unknown = Publisher and licence are unconfirmed. Check the terms before sharing.
+    This is an archive. Offline use and hardware fit are untested.
+failed = Reliquary-ai could not complete this action.
+safe = Keep your originals and any staged files. Review the vault before retrying.
+approval = Review the plan and use --yes to apply it.
+empty = No saved models were found in this vault.
+historical = Last known drives may be disconnected. Check them before relying on them.
+intact = The complete check passed.
+damaged = The check found damage or unconfirmed evidence. Keep your originals.
+done = The action finished.
