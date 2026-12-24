@@ -4,6 +4,9 @@ version = "0.1.0"
 license = "Apache-2.0"
 edition = "2024"
 publish = false
+autobins = false
+[package.metadata]
+cargo-fuzz = true
 [workspace]
 resolver = "3"
 [dependencies]
@@ -11,3 +14,43 @@ rlq-model = {path="../crates/rlq-model"}
 rlq-repair = {path="../crates/rlq-repair"}
 sha2 = "0.11"
 rlq-vault = {path="../crates/rlq-vault"}
+libfuzzer-sys = "=0.4.13"
+
+[[example]]
+name = "mutation"
+path = "src/main.rs"
+
+[[bin]]
+name = "gguf"
+path = "fuzz_targets/gguf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "safetensors"
+path = "fuzz_targets/safetensors.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "record"
+path = "fuzz_targets/record.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sums"
+path = "fuzz_targets/sums.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "index"
+path = "fuzz_targets/index.rs"
+test = false
+doc = false
+bench = false

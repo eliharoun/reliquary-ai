@@ -1,24 +1,21 @@
-# Parser mutation tests
+# Parser tests
 
-From the project root, run the following after fetching the locked dependencies.
+Install Rust nightly and cargo-fuzz 0.13.2. From the project root, fetch the
+locked development dependencies and audit the separate harness graph.
 
 ```sh
-cargo deny --manifest-path fuzz/Cargo.toml --config deny.toml check
-cargo build --manifest-path fuzz/Cargo.toml --release --offline --locked
-fuzz/target/release/parser-fuzz index
-fuzz/target/release/parser-fuzz safetensors
-fuzz/target/release/parser-fuzz gguf
-fuzz/target/release/parser-fuzz record
-fuzz/target/release/parser-fuzz sums
+cargo fetch --manifest-path fuzz/Cargo.toml --locked
+cargo deny --manifest-path fuzz/Cargo.toml --config fuzz/deny.toml check
+sh fuzz/run.sh gguf
 ```
 
-Each run mutates a synthetic seed for 301 seconds. The index seed is an
-empty file to which the codec appends a valid index for one zero byte.
-The model seeds are tiny files containing zero-valued weights. Unit tests
-check that the unmodified seeds reach the tensor data boundary.
+Repeat for safetensors, record, sums and index. Each invocation starts with
+a valid seed, uses libFuzzer and the default address sanitiser, and runs for
+at least 301 seconds unless a finding or resource limit stops it. The index
+seed is generated with the pinned encoder. Keep artifacts private. Reproduce
+a failure with cargo +nightly fuzz run followed by the target and artifact
+path. Add a minimal regression case before fixing a finding.
 
-The harness starts at seed 42, then flips bits, inserts bytes, truncates
-and resizes. An uncaught panic fails the run. Reproduce with the same
-binary and argument. Add a minimal reproduction and a regression test
-for each finding. This smoke test has no coverage feedback or sanitiser.
-The cargo-fuzz dependency review remains open in docs/STATUS.md.
+The separate deterministic smoke test is still available through
+`cargo run --manifest-path fuzz/Cargo.toml --example mutation --release --locked -- gguf`.
+The NCSA exception is limited to libfuzzer-sys 0.4.13 in fuzz/deny.toml.

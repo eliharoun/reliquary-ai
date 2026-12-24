@@ -160,3 +160,9 @@ The local subsets above do not qualify a release. The complete dependency probe 
 - All six release vectors tests passed on arm64 and translated x86_64, including both original file and repair digests and a new between-round erasure change rejection. The unsliced library control test remains for comparison. No wire change.
 - macOS arm64, /usr/bin/time -l with network denied, exact f11_full_window_memory. In a single process with encoding and 205 missing originals, peak RSS 374,128,640 bytes, peak footprint 373,244,504, decode 2.455 seconds. Prior unsliced RSS 843,874,304 and decode 0.609 seconds. The first sandboxed meter could not read timing counters and was rerun with permission. This meets the targeted fixture budget. End-to-end profiling and native target matrix remain open.
 - Full 300 MiB disk donor test exited 0 in 20.92 seconds including independent shasum. Root checks, 62 default tests and cargo-deny exited 0. Next task is 1.3.
+
+### 1.3 follow-up after 5e91122 • Coverage fuzzing
+
+- Added five cargo-fuzz targets under fuzz/fuzz_targets and updated the nightly workflow. Nightly cargo-fuzz 0.13.2 built on macOS arm64. Fuzz cargo-deny, harness Clippy and tests/licenses.py passed. The version-bound NCSA allowance exists only in fuzz/deny.toml. The harness uses the pinned encoder to generate an initial binary index.
+- Launched five separate 301-second local jobs with sh fuzz/run.sh. The shell reported that lowering scheduling priority was unavailable. Check final run entries for completion evidence.
+- Root format, policy, schema, Clippy, locked build, 62 default tests and workspace cargo-deny exited 0. Continue with 1.6 public transport while long-running parser evidence is collected.

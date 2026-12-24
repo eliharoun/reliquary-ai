@@ -24,6 +24,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &mut Cursor::new(Vec::new()),
         )?;
     }
+    if std::env::args().nth(2).as_deref() == Some("--emit-seed") {
+        std::io::Write::write_all(&mut std::io::stdout(), &seed)?;
+        return Ok(());
+    }
     let mut state = 42u64;
     let mut next = || {
         state ^= state << 13;

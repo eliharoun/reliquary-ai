@@ -9,6 +9,11 @@ def check():
     assert root["licenses"]["exceptions"] == [
         dict(name="webpki-root-certs", version="=1.0.12", allow=["CDLA-Permissive-2.0"])]
     assert not {"NCSA", "CDLA-Permissive-2.0"}.intersection(root["licenses"]["allow"])
+    fuzz = tomllib.loads(Path("fuzz/deny.toml").read_text())
+    assert fuzz["licenses"].pop("exceptions") == [
+        dict(name="libfuzzer-sys", version="=0.4.13", allow=["NCSA"])]
+    root["licenses"].pop("exceptions")
+    assert fuzz == root
     for manifest in ("Cargo.toml", "tests/baseline/Cargo.toml"):
         graph = subprocess.check_output(["cargo", "tree", "--manifest-path", manifest,
             "--offline", "--locked", "--prefix", "none", "--target", "all", "--all-features"],
