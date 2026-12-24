@@ -38,6 +38,11 @@ struct Options {
 }
 #[derive(Subcommand)]
 enum Cmd {
+    Save {
+        folder: String,
+        #[arg(long)]
+        name: Option<String>,
+    },
     List {
         model: Option<String>,
     },

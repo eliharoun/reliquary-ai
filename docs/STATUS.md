@@ -21,6 +21,11 @@ Use planned, in progress, locally verified, pending evidence, accepted or blocke
 | 1.3 | 32fe1af | 11 model tests | Type check | arm64 and translated x64 | Type check | Seeded mutations passed. cargo-fuzz pending licence review. |
 | 1.4 | dad8280 | Vault primitives | Type check only | Native arm64, translated x64 | Type checks | Windows mutations unavailable. Secure writer qualification pending. |
 | 1.5 | d834ea3 + 632213c | 46 workspace tests | Type check | arm64 | Type checks | Local archive and disk repair tests passed. See follow-up limitations. |
+| 1.6 | e36d19b | 50 tests | Pending | arm64 | Pending | Anonymous probe and protocol only |
+| 1.7 | b7638a2 | 51 tests | Pending | arm64 | Pending | Local subset |
+| 1.8 | f256b76 | 54 tests | Pending | arm64 | Pending | Physical donor and reconciliation gates open |
+| 1.9 | c48b28b | 56 tests | Pending | arm64 | Pending | Installed provider trials open |
+| 1.10 | ec08b56 | 57 tests | Type check | arm64 | Pending | CLI subset |
 
 ## External probes and decisions
 
@@ -105,3 +110,9 @@ For each gate record tested build, OS and processor, device class, scenario IDs,
 - Following c48b28b both aliases now invoke rlq-actions via clap. Added Fluent guidance, local selection menu, plain output, JSON envelope and events, safe argument errors, dry runs, approval and plan replay. Test commands.rs creates a private vault through exact replay, rejects reuse, discovers, imports, checks and refuses unapproved removal. The initial bootstrap width failure identified lost line breaks and passed after correction.
 - Pending interactive and screen-reader matrix, volume recommendation, detailed dashboard, comprehensive vocabulary and failure recovery, all-command fixtures, cancellation, selection defaults, permanent operations and live downloads. No independent storage claim. Commands require physical absolute paths. Next independent task is 1.11.
 - Format, policy, schema, Clippy, locked build, 57 locked tests and workspace cargo-deny exited 0. Windows MSVC cross-check passed with two unused Unix helper warnings. No native Windows execution.
+
+### 1.11 • Offline source policy • 2026-12-24 macOS arm64
+
+- After ec08b56, local save uses the approved add action. rlq-source web.rs tests precedence, one storage refresh, Retry-After dates and seconds, capped waits, pause, alternative approval, bad digest, size changes, invalid names and a fresh start after interruption. CLI denied an offline remote save.
+- Independent transport policy only. No working remote HTTPS save, live retry scheduler, provider search, real approved alternative, credentials or live weight download. 1.1 dependency blocker persists. Next independent task is 1.12.
+- Format, policy, schema, Clippy, locked build, 59 locked tests and workspace cargo-deny exited 0.

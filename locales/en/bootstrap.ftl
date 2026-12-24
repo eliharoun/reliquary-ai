@@ -2,6 +2,7 @@ help = Reliquary-ai · Local model archives
     Use reliquary or rlq with an absolute --vault path.
     Set RELIQUARY_HOME to a separate private directory for local records.
 
+    save FOLDER                Save a local folder as an archive.
     add FOLDER [--discover]    Preview or copy a local archive.
     list [MODEL]               Show sealed entries and last known drives.
     check MODEL --no-repair    Check all saved bytes without writing.

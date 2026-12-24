@@ -227,6 +227,17 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             to: drive,
             from: vec![],
         },
+        Some(Cmd::Save { folder, name }) => {
+            if !std::path::Path::new(&folder).is_absolute() {
+                return Err(Fault::Offline);
+            }
+            Input::Add {
+                name: name.unwrap_or(archive_name(&folder)?),
+                source: folder,
+                kind: "folder".into(),
+                item: None,
+            }
+        }
         Some(Cmd::Add {
             folder,
             name,

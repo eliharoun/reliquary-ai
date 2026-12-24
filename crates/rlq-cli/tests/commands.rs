@@ -45,6 +45,8 @@ fn script_parity() -> Result<(), Box<dyn std::error::Error>> {
     let src = root.join("original");
     let src = src.to_str().ok_or("path")?;
     invoke(a, &["add", src, "--discover"], 0)?;
+    invoke(a, &["save", src, "--dry-run"], 0)?;
+    invoke(a, &["save", "https://example.invalid/weights", "--yes"], 5)?;
     invoke(a, &["add", src, "--yes"], 0)?;
     let verified = invoke(b, &["check", "original", "--no-repair"], 0)?;
     assert_eq!(verified.pointer("/data/intact"), Some(&Value::Bool(true)));
