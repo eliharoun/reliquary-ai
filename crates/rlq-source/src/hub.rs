@@ -1,0 +1,457 @@
+//! Anonymous Hub requests. Redirects are checked before any subsequent I/O.
+//! URL-bearing transport errors are discarded at this boundary.
+use super::{Error, RangeSource, RemoteFile, Response, Result, records, resolve, validate, web};
+use reqwest::{Client, Url, header as h};
+use std::{
+    io::{self, Read},
+    ops::Range,
+    time::{Duration, SystemTime},
+};
+use tokio::runtime::Runtime;
+
+const HOST: &str = "huggingface.co";
+const LIMIT: u64 = 16 << 20;
+fn target(u: &Url) -> Result<()> {
+    if u.scheme() != "https"
+        || u.port().is_some()
+        || !u.username().is_empty()
+        || u.password().is_some()
+        || u.fragment().is_some()
+        || !matches!(
+            u.host_str(),
+            Some(
+                "huggingface.co"
+                    | "cas-bridge.xethub.hf.co"
+                    | "cdn-lfs.huggingface.co"
+                    | "cdn-lfs-us-1.hf.co"
+                    | "cdn-lfs-eu-1.hf.co"
+                    | "us.aws.cdn.hf.co"
+                    | "eu.aws.cdn.hf.co"
+            )
+        )
+    {
+        return Err(Error::Restricted);
+    }
+    Ok(())
+}
+fn identifier(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && s != "."
+        && s != ".."
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
+}
+pub fn valid_repo(repo: &str) -> bool {
+    repo.split_once('/')
+        .is_some_and(|(a, b)| identifier(a) && identifier(b))
+}
+fn header(r: &reqwest::Response, name: h::HeaderName) -> Result<Option<String>> {
+    let mut all = r.headers().get_all(name).iter();
+    let first = all
+        .next()
+        .map(|s| s.to_str().map(str::to_owned).map_err(|_| Error::Invalid))
+        .transpose()?;
+    if all.next().is_some() {
+        return Err(Error::Invalid);
+    }
+    Ok(first)
+}
+struct Body {
+    runtime: std::sync::Arc<Runtime>,
+    response: reqwest::Response,
+    pending: bytes::Bytes,
+}
+impl Read for Body {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if out.is_empty() {
+            return Ok(0);
+        }
+        while self.pending.is_empty() {
+            let Some(chunk) = self
+                .runtime
+                .block_on(self.response.chunk())
+                .map_err(|_| io::ErrorKind::ConnectionAborted)?
+            else {
+                return Ok(0);
+            };
+            self.pending = chunk;
+        }
+        let n = out.len().min(self.pending.len());
+        out.get_mut(..n)
+            .ok_or(io::ErrorKind::InvalidData)?
+            .copy_from_slice(&self.pending.split_to(n));
+        Ok(n)
+    }
+}
+
+pub struct Hub {
+    runtime: std::sync::Arc<Runtime>,
+    client: Client,
+    stream: Option<(String, u64, Body)>,
+}
+#[derive(Debug, serde::Serialize)]
+pub struct Snapshot {
+    pub files: Vec<RemoteFile>,
+    pub licence: Option<String>,
+}
+pub fn snapshot(repo: &str, revision: &str, raw: &[u8]) -> Result<Snapshot> {
+    let doc = records::parse(raw).map_err(|_| Error::Invalid)?;
+    if doc.get("private").and_then(|v| v.as_bool()) != Some(false)
+        || doc.get("gated").and_then(|v| v.as_bool()) != Some(false)
+    {
+        return Err(Error::Restricted);
+    }
+    if doc.get("id").and_then(|s| s.as_str()) != Some(repo) {
+        return Err(Error::Replan);
+    }
+    let files = resolve(repo, raw)?;
+    if super::hex(revision, 40) && files.iter().any(|f| f.revision != revision) {
+        return Err(Error::Replan);
+    }
+    let licence = doc
+        .pointer("/cardData/license")
+        .and_then(|v| v.as_str())
+        .filter(|v| identifier(v))
+        .map(str::to_owned);
+    Ok(Snapshot { files, licence })
+}
+impl Hub {
+    pub fn new(offline: bool) -> Result<Self> {
+        if offline || std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1") {
+            return Err(Error::Unavailable);
+        }
+        if std::env::var_os("HF_ENDPOINT").is_some_and(|v| v != "https://huggingface.co") {
+            return Err(Error::Invalid);
+        }
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| Error::Unavailable)?;
+        let client = Client::builder()
+            .https_only(true)
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .referer(false)
+            .user_agent("Reliquary-ai/0.1.0")
+            .connect_timeout(Duration::from_secs(12))
+            .read_timeout(Duration::from_secs(45))
+            .build()
+            .map_err(|_| Error::Unavailable)?;
+        Ok(Self {
+            runtime: std::sync::Arc::new(runtime),
+            client,
+            stream: None,
+        })
+    }
+    fn fetch(&self, path: &str, range: Option<Range<u64>>) -> Result<reqwest::Response> {
+        if !path.starts_with('/') || path.starts_with("//") {
+            return Err(Error::Invalid);
+        }
+        let mut url = Url::parse(&format!("https://{HOST}{path}")).map_err(|_| Error::Invalid)?;
+        let mut hops = 0;
+        let mut attempts = web::Attempts::default();
+        loop {
+            target(&url)?;
+            let mut request = self
+                .client
+                .get(url.clone())
+                .header(h::ACCEPT_ENCODING, "identity");
+            if let Some(r) = &range {
+                if r.end <= r.start {
+                    return Err(Error::Invalid);
+                }
+                request = request.header(h::RANGE, format!("bytes={}-{}", r.start, r.end - 1));
+            }
+            let response = self.runtime.block_on(async { request.send().await });
+            let (code, restricted, retry) = match &response {
+                Ok(r) => {
+                    let code = r.status().as_u16();
+                    let restricted = matches!(code, 401 | 403 | 451)
+                        || r.headers().contains_key("x-error-code")
+                            && header(r, h::HeaderName::from_static("x-error-code"))?.is_some_and(
+                                |c| {
+                                    !matches!(
+                                        c.as_str(),
+                                        "EntryNotFound" | "RepoNotFound" | "RevisionNotFound"
+                                    )
+                                },
+                            )
+                        || r.headers().contains_key("www-authenticate")
+                        || r.headers().contains_key("x-error-message");
+                    if restricted {
+                        return Err(Error::Restricted);
+                    }
+                    if matches!(code, 301 | 302 | 303 | 307 | 308) {
+                        hops += 1;
+                        if hops > 5 {
+                            return Err(Error::Restricted);
+                        }
+                        let next = url
+                            .join(&header(r, h::LOCATION)?.ok_or(Error::Invalid)?)
+                            .map_err(|_| Error::Invalid)?;
+                        target(&next)?;
+                        if next
+                            .path()
+                            .split('/')
+                            .any(|s| matches!(s, "login" | "signup" | "terms" | "authorize"))
+                        {
+                            return Err(Error::Restricted);
+                        }
+                        url = next;
+                        continue;
+                    }
+                    (
+                        code,
+                        restricted,
+                        header(r, h::RETRY_AFTER)?
+                            .and_then(|v| web::retry_after(&v, SystemTime::now())),
+                    )
+                }
+                Err(_) => (0, false, None),
+            };
+            match attempts.decide(code, restricted, false, retry, 0) {
+                web::Decision::Stream => {
+                    let r = response.map_err(|_| Error::Unavailable)?;
+                    if header(&r, h::CONTENT_ENCODING)?
+                        .is_some_and(|v| !v.eq_ignore_ascii_case("identity"))
+                        || header(&r, h::CONTENT_TYPE)?
+                            .is_some_and(|v| v.to_ascii_lowercase().contains("text/html"))
+                    {
+                        return Err(Error::Restricted);
+                    }
+                    return Ok(r);
+                }
+                web::Decision::WaitMillis(ms) if ms <= 60000 => {
+                    drop(response);
+                    std::thread::sleep(Duration::from_millis(ms));
+                }
+                web::Decision::Denied => return Err(Error::Restricted),
+                web::Decision::Resolve => return Err(Error::Replan),
+                _ => {
+                    return Err(if code == 429 {
+                        Error::Throttled
+                    } else {
+                        Error::Unavailable
+                    });
+                }
+            }
+        }
+    }
+    fn body(&self, response: reqwest::Response) -> Body {
+        Body {
+            runtime: self.runtime.clone(),
+            response,
+            pending: bytes::Bytes::new(),
+        }
+    }
+    fn json(&self, path: &str) -> Result<Vec<u8>> {
+        let r = self.fetch(path, None)?;
+        if r.status().as_u16() != 200 || r.content_length().is_some_and(|n| n > LIMIT) {
+            return Err(Error::Invalid);
+        }
+        let mut bytes = vec![];
+        self.body(r)
+            .take(LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| Error::Interrupted)?;
+        if bytes.len() as u64 > LIMIT {
+            return Err(Error::Invalid);
+        }
+        Ok(bytes)
+    }
+    pub fn resolve(&self, repo: &str, revision: &str) -> Result<Snapshot> {
+        if !valid_repo(repo) || !identifier(revision) {
+            return Err(Error::Invalid);
+        }
+        snapshot(
+            repo,
+            revision,
+            &self.json(&format!(
+                "/api/models/{repo}/revision/{revision}?blobs=true"
+            ))?,
+        )
+    }
+    pub fn search(&self, term: &str) -> Result<Vec<String>> {
+        if !identifier(term) {
+            return Err(Error::Invalid);
+        }
+        let raw = self.json(&format!(
+            "/api/models?search={term}&sort=downloads&limit=50"
+        ))?;
+        let wrapper = [b"{\"results\":".as_slice(), &raw, b"}"].concat();
+        let doc = records::parse(&wrapper).map_err(|_| Error::Invalid)?;
+        let mut names = doc
+            .get("results")
+            .and_then(|x| x.as_array())
+            .ok_or(Error::Invalid)?
+            .iter()
+            .filter_map(|v| v.get("id")?.as_str())
+            .filter(|n| valid_repo(n))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        names.sort_by_key(|s| {
+            !s.rsplit('/')
+                .next()
+                .is_some_and(|n| n.eq_ignore_ascii_case(term))
+        });
+        names.truncate(3);
+        Ok(names)
+    }
+}
+impl RangeSource for Hub {
+    fn open(&mut self, file: &RemoteFile, range: Range<u64>) -> Result<Response<'_>> {
+        if range.end <= range.start || range.end > file.size || !valid_repo(&file.repo) {
+            return Err(Error::Invalid);
+        }
+        let path = file.request()?;
+        // One bounded HTTP stream per contiguous suffix. The transfer engine
+        // independently validates and commits each 8 MiB section in order.
+        if !self
+            .stream
+            .as_ref()
+            .is_some_and(|(p, n, _)| p == &path && *n == range.start)
+        {
+            self.stream = None;
+            let whole = range.start..file.size;
+            let r = self.fetch(&path, Some(whole.clone()))?;
+            let code = r.status().as_u16();
+            let actual = header(&r, h::CONTENT_RANGE)?;
+            if code == 200 && range.start == 0 && actual.is_none() {
+                if r.content_length() != Some(file.size) {
+                    return Err(Error::Invalid);
+                }
+            } else {
+                validate(
+                    &Response {
+                        status: code,
+                        encoding: None,
+                        range: actual,
+                        restriction: false,
+                        body: Box::new(io::empty()),
+                    },
+                    whole,
+                    file.size,
+                )?;
+            }
+            if r.content_length()
+                .is_some_and(|n| n != file.size - range.start)
+            {
+                return Err(Error::Invalid);
+            }
+            self.stream = Some((path, range.start, self.body(r)));
+        }
+        let (_, next, body) = self.stream.as_mut().ok_or(Error::Invalid)?;
+        *next = range.end;
+        let stream: Box<dyn Read + '_> = if range.end == file.size {
+            Box::new(body)
+        } else {
+            Box::new(body.take(range.end - range.start))
+        };
+        Ok(Response {
+            status: 206,
+            restriction: false,
+            encoding: None,
+            range: Some(format!(
+                "bytes {}-{}/{}",
+                range.start,
+                range.end - 1,
+                file.size
+            )),
+            body: stream,
+        })
+    }
+}
+#[cfg(unix)]
+pub struct Staged {
+    pub directory: rlq_vault::fsx::Directory,
+    pub mapping: std::collections::BTreeMap<String, String>,
+    pub digests: std::collections::BTreeMap<String, String>,
+    pub reused: u64,
+}
+
+#[cfg(unix)]
+impl Snapshot {
+    /// The caller holds the destination writer guard. A changed commit, selection
+    /// or evidence creates a different directory. No remote name is a part path.
+    pub fn stage(
+        &self,
+        parent: &rlq_vault::fsx::Directory,
+        source: &mut impl RangeSource,
+        mut poll: impl FnMut() -> Result<()>,
+    ) -> Result<Staged> {
+        use super::Sink;
+        use rlq_vault::fsx::{Directory, Failure};
+        fn folder(parent: &Directory, name: &str) -> Result<Directory> {
+            let dir = match parent.child(name) {
+                Ok(d) => d,
+                Err(Failure(io::ErrorKind::NotFound)) => {
+                    parent.mkdir(name).map_err(|_| Error::Storage)?
+                }
+                Err(_) => return Err(Error::Storage),
+            };
+            dir.require_local_write().map_err(|_| Error::Storage)?;
+            Ok(dir)
+        }
+        parent.require_local_write().map_err(|_| Error::Storage)?;
+        let raw = serde_json::to_vec(self).map_err(|_| Error::Invalid)?;
+        let directory = folder(parent, &format!("transfer-{}", records::digest(&raw)))?;
+        let mut result = Staged {
+            directory,
+            mapping: Default::default(),
+            digests: Default::default(),
+            reused: 0,
+        };
+        for file in &self.files {
+            poll()?;
+            let key = records::digest(&serde_json::to_vec(file).map_err(|_| Error::Invalid)?);
+            let sub = folder(&result.directory, &key)?;
+            let mut sink = sub.part().map_err(|_| Error::Storage)?;
+            let previous = sink.checkpoints()?.last().map_or(0, |p| p.end);
+            let digest = super::transfer(file, source, &mut sink, &mut poll)?;
+            result.reused = result.reused.checked_add(previous).ok_or(Error::Invalid)?;
+            result
+                .mapping
+                .insert(file.path.clone(), format!("{key}/data.part"));
+            result.digests.insert(file.path.clone(), digest);
+        }
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn licence_is_informational_gate_is_mandatory() -> Result<()> {
+        for licence in [
+            "apache-2.0",
+            "other",
+            "non-commercial",
+            "unknown",
+            "custom terms",
+        ] {
+            let mut doc = serde_json::json!({"id":"a/b","private":false,"gated":false,"sha":"a".repeat(40),"cardData":{"license":licence},"siblings":[{"rfilename":"LICENSE","size":1,"blobId":"b".repeat(40)}]});
+            assert!(snapshot("a/b", "main", doc.to_string().as_bytes()).is_ok());
+            *doc.get_mut("gated").ok_or(Error::Invalid)? = serde_json::json!("manual");
+            assert!(matches!(
+                snapshot("a/b", "main", doc.to_string().as_bytes()),
+                Err(Error::Restricted)
+            ));
+        }
+        Ok(())
+    }
+    #[test]
+    fn transport_boundaries() {
+        assert!(Hub::new(true).is_err());
+        for s in [
+            "http://huggingface.co",
+            "https://huggingface.co.attacker.invalid",
+            "https://user@huggingface.co",
+            "https://127.0.0.1",
+            "https://huggingface.co:8443",
+        ] {
+            assert!(Url::parse(s).is_ok_and(|u| target(&u).is_err()));
+        }
+    }
+}

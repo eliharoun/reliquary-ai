@@ -308,3 +308,6 @@ impl Sink for rlq_vault::fsx::Part<'_> {
 #[cfg(unix)]
 pub mod import;
 pub mod web;
+
+#[cfg(feature = "https")]
+pub mod hub;

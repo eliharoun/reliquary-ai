@@ -166,3 +166,9 @@ The local subsets above do not qualify a release. The complete dependency probe 
 - Added five cargo-fuzz targets under fuzz/fuzz_targets and updated the nightly workflow. Nightly cargo-fuzz 0.13.2 built on macOS arm64. Fuzz cargo-deny, harness Clippy and tests/licenses.py passed. The version-bound NCSA allowance exists only in fuzz/deny.toml. The harness uses the pinned encoder to generate an initial binary index.
 - Launched five separate 301-second local jobs with sh fuzz/run.sh. The shell reported that lowering scheduling priority was unavailable. Check final run entries for completion evidence.
 - Root format, policy, schema, Clippy, locked build, 62 default tests and workspace cargo-deny exited 0. Continue with 1.6 public transport while long-running parser evidence is collected.
+
+### 1.6 follow-up after fdd9be0 • Anonymous Hub transport
+
+- Added optional HTTPS transport and persistent part selection. The first live licence test failed due to a Tokio reactor context error. Moving request construction into the runtime fixed it. The explicit anonymous_pinned_license release test then exited 0 for the 11,343-byte LICENSE at the exact Qwen revision above. No model data transferred by this test. Restrictive, non-commercial, unknown and custom licence metadata tests permit public resolution while denying gated access. Untrusted origins and offline mode fail closed.
+- Public Hub only. No private credentials, automatic term acceptance, custom origins or fallback. CI still uses local tests by default. Remaining work includes credential isolation for authenticated providers and cancellation/retry coverage.
+- Format, policy, schema, Clippy, locked build and 64 tests exited 0, as did cargo-deny. The five 1.3 fuzz jobs each exited 0 after 302 seconds. Executions by target were index 103252107, record 8865243, sums 3060757, safetensors 54790001 and gguf 52549027. Next is 1.7 integration.
