@@ -6,7 +6,7 @@ Use planned, in progress, locally verified, pending evidence, accepted or blocke
 
 | Stage | Scope | State | Required next evidence |
 | --- | --- | --- | --- |
-| 1 | Safe vault | In progress | Native matrix and full dependency clearance |
+| 1 | Safe vault | In progress | Native matrix, implementation gaps and hardware qualification |
 | 2 | Offline execution | Planned | Gate 1 |
 | 3 | Simpler preservation | Planned | Gate 2 |
 | 4 | Agents | Planned | Gate 3 |
@@ -16,13 +16,13 @@ Use planned, in progress, locally verified, pending evidence, accepted or blocke
 
 | Task | Commit or run | Local checks | Windows | macOS | Linux | Evidence, blocker and next step |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1.1 | 30a19a2 | 4 passed | Type check | arm64 local, Intel type check | Type check | Full dependency probe failed. Windows mutations fail closed. |
-| 1.2 | cbe8094 | V01, V14, V15 and memory probe | Pending | arm64 and translated x64 | Pending | Memory target missed. Native x64 still required. |
-| 1.3 | 32fe1af | 11 model tests | Type check | arm64 and translated x64 | Type check | Seeded mutations passed. cargo-fuzz pending licence review. |
+| 1.1 | 30a19a2 | 4 passed | Type check | arm64 local, Intel type check | Type check | Scoped dependency approval in 3636bb7. Windows mutations fail closed. |
+| 1.2 | cbe8094 | V01, V14, V15 and memory probe | Pending | arm64 and translated x64 | Pending | Bounded fixture passed in 5e91122. Native x64 still required. |
+| 1.3 | 32fe1af | 11 model tests | Type check | arm64 and translated x64 | Type check | Five fuzz targets completed after fdd9be0. |
 | 1.4 | dad8280 | Vault primitives | Type check only | Native arm64, translated x64 | Type checks | Windows mutations unavailable. Secure writer qualification pending. |
 | 1.5 | d834ea3 + 632213c | 46 workspace tests | Type check | arm64 | Type checks | Local archive and disk repair tests passed. See follow-up limitations. |
-| 1.6 | e36d19b | 50 tests | Pending | arm64 | Pending | Anonymous probe and protocol only |
-| 1.7 | b7638a2 | 51 tests | Pending | arm64 | Pending | Local subset |
+| 1.6 | e36d19b | 50 tests | Pending | arm64 | Pending | Anonymous HTTPS in 3bebfc0 |
+| 1.7 | b7638a2 | 66 tests | Pending | arm64 | Pending | Public archive in f3dab62 |
 | 1.8 | f256b76 | 54 tests | Pending | arm64 | Pending | Physical donor and reconciliation gates open |
 | 1.9 | c48b28b | 56 tests | Pending | arm64 | Pending | Installed provider trials open |
 | 1.10 | ec08b56 | 57 tests | Type check | arm64 | Pending | CLI subset |
@@ -128,7 +128,7 @@ For each gate record tested build, OS and processor, device class, scenario IDs,
 - Release tests/local_gate.py with RELIQUARY_OFFLINE=1 completed in 115 seconds. Synthetic weights.safetensors 1,073,741,920 bytes SHA-256 a1d8e67fce80b2c0b07449e3f3a5605ccf944a54ea0aabfddcf15eeef131d529 plus template and licence. Exact replay, independent checksums, 10 MiB aligned wipe, read-only exit 6 with unchanged damaged bytes, approved repair, copy, simulated detach, trash and undo succeeded. With catalogue hidden, empty environment and a new 10 MiB wipe, rlq-recover restored 160 blocks. Independent checksums passed and the damaged source stayed unchanged. The earlier 198-second run used an intact source for the standalone step.
 - tests/rehearsal.py exited 0. Native vendored offline recovery rebuild with empty Cargo home, 153 workspace and dependency packages inventoried, disposable executable collision checks, missing signature rejection, modified executable plus modified adjacent inventory rejection and archive content comparison passed. Private rehearsal archive SHA-256 138b946b9050ab85840987b6504cb16888c85e6b0bfcfd38b780265a2a0d3e49. Test key only. No release or publication.
 
-### Gate 1 remains open
+### Historical Gate 1 snapshot before follow-ups
 
 The local subsets above do not qualify a release. The complete dependency probe and coverage fuzzer require owner licence decisions. The pinned decoder still misses its memory target. Native platform and filesystem runs, clean-host installation, physical removal and independent disks, authorised real-model tests, installed provider evidence, interrupted public CLI fake-Hub save/reuse and full package/signature matrix remain outstanding. Product gaps include live transport, persistent resume and crash reconciliation, Windows handles, detailed risk and selection workflows, permanent approval and full accessibility tests. Preserve security restrictions. No Stage 2, 3 or 4 work started.
 
@@ -180,3 +180,11 @@ The local subsets above do not qualify a release. The complete dependency probe 
 - Offline tests/contracts/trial_recovery.py exited 0. Wiped 10 MiB at 16 MiB in the disposable archive. Read-only exit 6 preserved the wipe. Approved repair, same-device copy, trash and undo succeeded. Independent checksum checks passed after each restoration and copy. This is a local subset only. Fresh-host, supervised removal and other native platform evidence remain outstanding.
 - Archive-only selection. Role-aware choices and dependencies, curated makers, typed search schema, full space breakdown, credentials, automatic cleanup and the rest of the source/crash and platform matrices remain open. No Stage 2 work.
 - Format, policy, schema, Clippy, locked build, 66 default tests, release CLI build, no-default-features recovery build and cargo-deny exited 0. Next independent work is the CLI interruption rehearsal.
+
+### 1.12 follow-up after f3dab62 • Gate 1 HTTPS and recovery rehearsal
+
+- Added tests/https_gate.py, reused tests/local_gate.py and documented the fixture build in CONTRIBUTING.md. Initial sandbox bind denied. The permitted loopback rerun exited 0 on macOS arm64. No external service or model was used. The public CLI in the test profile used a loopback-only ephemeral TLS certificate. Verified offline exit 5 with zero requests, gated exit 10, changed revision exit 4, custom licence plan, pinned URLs, anonymous requests and no companion refetch.
+- Cut after 536,936,448 weight bytes. The process exited 5 with no visible model. A new approval reused the same staged identity and all 536,870,912 checkpointed bytes, requesting exactly the remaining suffix. Final 1,073,741,920-byte synthetic weights SHA-256 a1d8e67fce80b2c0b07449e3f3a5605ccf944a54ea0aabfddcf15eeef131d529. Offline 10 MiB wipe, read-only refusal, repair, same-device copy, simulated detach, trash and undo succeeded. Standalone recovery with the catalogue hidden restored 160 blocks after the second wipe. shasum passed. The test exercised process restart and a dropped connection. Physical faults and persistent job receipts remain separate.
+- Format, policy, schema, Clippy, locked build, 66 default tests, fixture-feature Clippy and cargo-deny exited 0. Release CLI built even with fixture-hub enabled contained no RLQ_FIXTURE marker. No-default-features CLI type checks succeeded for x86_64 macOS and Windows and both Linux targets. Windows writes remain disabled.
+- Intel Mac HTTPS CLI type check passed. tests/rehearsal.py exited 0 with 263 vendored packages, frozen offline recovery build from empty cache, no reqwest, Tokio or rustls in its normal graph, alias collision and disposable signature checks. Local test kit SHA-256 6df5fbced61a3d696ff9a1a2bbf197c113f232c90cebed2bb63cb32c61d13b45. No production identity or publication.
+- Gate 1 stays open. Native target and filesystem qualification, independent disposable disks with supervised disconnect, clean-host install and trust checks, and an installed LM Studio fixture require other environments. Open engineering includes secure Windows mutation, complete crash recovery, authenticated source isolation, web fallback, role selection, approval workflows and accessibility. Next work stays in Stage 1.

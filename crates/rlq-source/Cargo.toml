@@ -22,3 +22,4 @@ bytes = {version="1",optional=true}
 
 [features]
 https = ["dep:reqwest","dep:tokio","dep:bytes"]
+fixture-hub = ["https"]

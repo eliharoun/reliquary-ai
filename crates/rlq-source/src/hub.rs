@@ -128,7 +128,17 @@ impl Hub {
             .enable_all()
             .build()
             .map_err(|_| Error::Unavailable)?;
-        let client = Client::builder()
+        let builder = Client::builder();
+        #[cfg(all(debug_assertions, feature = "fixture-hub"))]
+        let builder = if std::env::var_os("RLQ_FIXTURE_PORT").is_some() {
+            let pem = std::env::var("RLQ_FIXTURE_CA").map_err(|_| Error::Invalid)?;
+            let cert =
+                reqwest::Certificate::from_pem(pem.as_bytes()).map_err(|_| Error::Invalid)?;
+            builder.tls_certs_only([cert])
+        } else {
+            builder
+        };
+        let client = builder
             .https_only(true)
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -153,10 +163,23 @@ impl Hub {
         let mut attempts = web::Attempts::default();
         loop {
             target(&url)?;
-            let mut request = self
-                .client
-                .get(url.clone())
-                .header(h::ACCEPT_ENCODING, "identity");
+            let dest = url.clone();
+            #[cfg(all(debug_assertions, feature = "fixture-hub"))]
+            let dest = if let Ok(port) = std::env::var("RLQ_FIXTURE_PORT") {
+                if dest.host_str() != Some(HOST) || hops != 0 {
+                    return Err(Error::Restricted);
+                }
+                let port = port.parse::<u16>().map_err(|_| Error::Invalid)?;
+                let mut local = dest;
+                local
+                    .set_host(Some("127.0.0.1"))
+                    .map_err(|_| Error::Invalid)?;
+                local.set_port(Some(port)).map_err(|_| Error::Invalid)?;
+                local
+            } else {
+                dest
+            };
+            let mut request = self.client.get(dest).header(h::ACCEPT_ENCODING, "identity");
             if let Some(r) = &range {
                 if r.end <= r.start {
                     return Err(Error::Invalid);

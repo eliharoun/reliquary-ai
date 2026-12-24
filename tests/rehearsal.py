@@ -56,9 +56,14 @@ def prepare():
     inventory = sorted((p["name"], p["version"], p["license"], p["checksum"]
                         if "checksum" in p else None) for p in packages)
     (KIT/"dependencies.json").write_text(json.dumps(inventory, indent=2))
-    run(CARGO, "build", "--frozen", "--release", "-p", "rlq-cli",
+    tree = run(CARGO, "tree", "--frozen", "--no-default-features", "-p",
+               "rlq-cli", "-e", "normal", cwd=SOURCE, env=env,
+               stdout=subprocess.PIPE).stdout
+    assert all(n not in tree for n in (b"reqwest ", b"rustls ", b"tokio "))
+    run(CARGO, "build", "--frozen", "--release", "-p", "rlq-cli", "--no-default-features",
         "--bin", "rlq-recover", cwd=SOURCE, env=env)
     copy_new(OUT/"build/release/rlq-recover", KIT/"rlq-recover")
+    assert b"RLQ_FIXTURE_" not in (KIT/"rlq-recover").read_bytes()
     run(KIT/"rlq-recover", "--version", env={})
     print("Vendored packages", len(packages), flush=True)
 

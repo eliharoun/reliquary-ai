@@ -20,3 +20,20 @@ archive, requires at least 7 GiB free and exercises only a local subset of
 Gate 1. Run python3 tests/rehearsal.py separately. Keep target artifacts
 private. The provider probe runs an isolated local server and requires the
 installed Ollama binary.
+
+For the synthetic HTTPS CLI exercise, use a private checkout, OpenSSL,
+Python 3.11 or newer, loopback access and at least 8 GiB of free space.
+The server generates a temporary CA confined to the fixture client. The
+test checks that the client asks for the exact missing suffix. Use a fresh
+test build. The fixture port and CA hooks are absent from release builds.
+
+```sh
+cargo build --locked --offline --release -p rlq-cli
+cargo build --locked --offline --release -p rlq-cli --bin rlq-recover --no-default-features
+cargo build --locked --offline --profile test -p rlq-cli -p rlq-source --features rlq-source/fixture-hub --bin rlq
+cp target/debug/rlq target/fixture-rlq
+python3 -B tests/https_gate.py
+```
+
+Keep the public trial separate. It requires explicit authorisation and
+downloads real weights. Never add that trial to default CI.

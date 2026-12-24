@@ -1,0 +1,154 @@
+"""Gate 1 CLI test. Use a separate --profile test build with fixture-hub."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import shutil
+import ssl
+import subprocess
+import tempfile
+import threading
+import local_gate
+
+BIN = Path("target/fixture-rlq").resolve()
+REPO = "synthetic/input"
+REV = "1" * 40
+CUT = 512 << 20
+TAIL = 65536
+
+
+def tls(root):
+    (root/"tls.cnf").write_text("""[req]
+distinguished_name=dn
+prompt=no
+x509_extensions=ca
+[dn]
+CN=Disposable
+[ca]
+basicConstraints=critical,CA:true
+keyUsage=critical,keyCertSign
+[leaf]
+basicConstraints=critical,CA:false
+extendedKeyUsage=serverAuth
+subjectAltName=IP:127.0.0.1
+""")
+
+    def openssl(*args):
+        subprocess.run(["openssl", *args], check=True, cwd=root,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+    for name, extra in (("ca", ["-x509", "-days", "1"]), ("leaf", [])):
+        openssl("req", "-new", "-nodes", "-newkey", "rsa:2048", "-sha256",
+                "-config", "tls.cnf", "-subj", "/CN="+name, *extra,
+                "-keyout", name+".key", "-out", name+".pem")
+    openssl("x509", "-req", "-in", "leaf.pem", "-CA", "ca.pem", "-CAkey", "ca.key",
+            "-set_serial", "23", "-days", "1", "-sha256", "-extfile", "tls.cnf",
+            "-extensions", "leaf", "-out", "server.pem")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(root/"server.pem", root/"leaf.key")
+    return context
+
+
+def acquire(root, vault, source, offline, sha):
+    weights = "weights.safetensors"
+    files = {p.name: p for p in source.iterdir()}
+    meta = dict(id=REPO, sha=REV, private=False, gated=False,
+                cardData=dict(license="custom-trial"), siblings=[
+                    dict(rfilename=n, size=p.stat().st_size,
+                         lfs=dict(sha256=sha(p), size=p.stat().st_size))
+                    for n, p in files.items()])
+    requests = []
+    streams = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            requests.append(self.path)
+            assert "Authorization" not in self.headers
+            if self.path == f"/api/models/{REPO}/revision/{REV}?blobs=true":
+                data = json.dumps(meta).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            prefix = f"/{REPO}/resolve/{REV}/"
+            assert self.path.startswith(prefix)
+            name = self.path.removeprefix(prefix)
+            path = files[name]
+            size = path.stat().st_size
+            start = CUT if (weights, 0) in streams and name == weights else 0
+            assert self.headers["Range"] == f"bytes={start}-{size-1}"
+            streams.append((name, start))
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{size-1}/{size}")
+            self.send_header("Content-Length", str(size-start))
+            self.end_headers()
+            count = CUT+TAIL if name == weights and start == 0 else size-start
+            with path.open("rb") as src:
+                src.seek(start)
+                while count:
+                    data = src.read(min(count, 1 << 20))
+                    assert data
+                    self.wfile.write(data)
+                    count -= len(data)
+            self.close_connection = True
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        server.socket = tls(root).wrap_socket(server.socket, server_side=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        env = dict(offline, RLQ_FIXTURE_PORT=str(server.server_port),
+                   RLQ_FIXTURE_CA=(root/"ca.pem").read_text(), HF_TOKEN="synthetic-sentinel")
+        del env["RELIQUARY_OFFLINE"]
+
+        def save(*args, code=0):
+            r = subprocess.run([BIN, "--json", "--vault", vault, *args, "save",
+                                REPO, "--revision", REV], env=env,
+                               capture_output=True, timeout=900)
+            assert b"synthetic-sentinel" not in r.stderr+r.stdout
+            data = json.loads(r.stdout)
+            assert r.returncode == code, (r.returncode, data.get("error", {}).get("code"))
+            return data.get("data")
+
+        try:
+            save("--offline", "--dry-run", code=5)
+            assert requests == []
+            meta["gated"] = True
+            save("--dry-run", code=10)
+            assert len(requests) == 1
+            meta["gated"] = False
+            for attempt in range(2):
+                plan = save("--dry-run")
+                assert plan["remote"]["licence"] == "custom-trial"
+                assert plan["download_bytes"] == sum(p.stat().st_size for p in files.values())
+                preview = root / f"plan-{attempt}"
+                preview.write_text(json.dumps(plan))
+                if not attempt:
+                    assert not streams
+                    meta["sha"] = "b"*40
+                    save("--apply-plan", preview, "--yes", code=4)
+                    assert not streams
+                    meta["sha"] = REV
+                result = save("--apply-plan", preview, "--yes", code=0 if attempt else 5)
+                if not attempt:
+                    assert not list((vault/"models").iterdir())
+                    assert streams[-1] == (weights, 0)
+                    print("Interrupted after", CUT+TAIL, flush=True)
+            assert streams == [(n, 0) for n in sorted(files)] + [(weights, CUT)]
+            print("Validated and reused", CUT, "bytes without requesting companions again", flush=True)
+            return result
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+if __name__ == "__main__":
+    marker = b"RLQ_FIXTURE_PORT"
+    assert marker in BIN.read_bytes()
+    for binary in (local_gate.BIN, local_gate.KIT):
+        assert marker not in binary.read_bytes()
+    with tempfile.TemporaryDirectory() as temp:
+        assert shutil.disk_usage(temp).free >= 8 << 30
+        local_gate.run(Path(temp).resolve(), acquire)

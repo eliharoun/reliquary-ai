@@ -11,7 +11,7 @@ BIN = Path("target/release/rlq").resolve()
 KIT = BIN.with_name("rlq-recover")
 
 
-def run(root):
+def run(root, acquire=None):
     env = dict(PATH="/usr/bin:/bin", RELIQUARY_HOME=str(root / "home"),
                RELIQUARY_OFFLINE="1")
     a, b, src = (root / x for x in ("first", "second", "input"))
@@ -45,11 +45,14 @@ def run(root):
     for vault in [a, b]:
         cli(vault, "vault", "create", "--yes")
         cli(vault, "vault", "register", vault, "--yes")
-    plan = cli(a, "save", src, "--dry-run")
-    assert plan["copy_bytes"] > 1 << 30
-    preview = root / "preview"
-    preview.write_text(json.dumps(plan))
-    result = cli(a, "--apply-plan", preview, "--yes", "save", src)
+    if acquire:
+        result = acquire(root, a, src, env, sha)
+    else:
+        plan = cli(a, "save", src, "--dry-run")
+        assert plan["copy_bytes"] > 1 << 30
+        preview = root / "preview"
+        preview.write_text(json.dumps(plan))
+        result = cli(a, "--apply-plan", preview, "--yes", "save", src)
     model = result["model_id"]
     folder = next((a / "models/input").iterdir())
     check(folder)
