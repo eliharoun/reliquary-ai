@@ -8,6 +8,8 @@ cargo build --manifest-path fuzz/Cargo.toml --release --offline --locked
 fuzz/target/release/parser-fuzz index
 fuzz/target/release/parser-fuzz safetensors
 fuzz/target/release/parser-fuzz gguf
+fuzz/target/release/parser-fuzz record
+fuzz/target/release/parser-fuzz sums
 ```
 
 Each run mutates a synthetic seed for 301 seconds. The index seed is an

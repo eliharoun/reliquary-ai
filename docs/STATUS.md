@@ -18,7 +18,8 @@ Use planned, in progress, locally verified, pending evidence, accepted or blocke
 | --- | --- | --- | --- | --- | --- | --- |
 | 1.1 | 30a19a2 | 4 passed | Type check | arm64 local, Intel type check | Type check | Full dependency probe failed. Windows mutations fail closed. |
 | 1.2 | cbe8094 | V01, V14, V15 and memory probe | Pending | arm64 and translated x64 | Pending | Memory target missed. Native x64 still required. |
-| 1.3 | Pending | 11 model tests | Type check | arm64 and translated x64 | Type check | Seeded mutations passed. cargo-fuzz pending licence review. |
+| 1.3 | 32fe1af | 11 model tests | Type check | arm64 and translated x64 | Type check | Seeded mutations passed. cargo-fuzz pending licence review. |
+| 1.4 | Pending | Vault primitives | Type check only | Native arm64, translated x64 | Type checks | Windows mutations unavailable. Secure writer qualification pending. |
 
 ## External probes and decisions
 
@@ -50,3 +51,12 @@ For each gate record tested build, OS and processor, device class, scenario IDs,
 - Format references consulted for bounds and tensor layout include [GGUF](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md), [GGML blocks](https://github.com/ggml-org/llama.cpp/blob/master/ggml/src/ggml-common.h) and [safetensors](https://github.com/safetensors/safetensors/blob/main/README.md). Support covers a validated subset, with unfamiliar layouts and big-endian data refused. No live model or runtime compatibility is established.
 - Each seeded run reached 301 seconds with no crash. Index ran 606,254,155 iterations, GGUF 473,954,115 and safetensors 787,506,919. Iterations include repeated inputs. zsh could not lower background scheduling priority. All three counters reached their end marker.
 - Network-denied macOS retest passed all 22 tests and 11 translated x64 model tests. Model type checks passed for all four other targets. Native matrix, cargo-fuzz and gate evidence remain outstanding. Next is 1.4.
+
+### 1.4 • 2026-12-24 • macOS 26.7.3 Apple Silicon
+
+- crates/rlq-vault, BLAKE3 feature in rlq-repair, fuzz, workflow and locks. Tests cover more than 40 invalid path forms, alias and parent replacement, hard links, independent shasum -a 256 -c SHA256SUMS, strict JSON and manifest parsing, signature failure, unknown identity, replacement refusal, non-overwrite, allocation estimates and read-only higher min_reader. Private keys in disposable 0700 test directories only.
+- A test subprocess exited 79 immediately after rename. The parent acquired the released lock, checked expected fixture bytes and replayed twice with one journal completion. This exercises the C10 boundary in a synthetic transaction. Full sealed-model crash qualification is pending.
+- macOS network-denied tests passed 33 workspace cases and 15 translated Intel vault cases before the final collision-name test. The first Windows type check failed due to missing ml64.exe. After selecting the pure Rust BLAKE3 backend the two release vector suites passed natively and under translation. Vector 2 native encoding took 455 ms. No codec pin or fixture changes.
+- No Windows key or file mutation implementation yet. Unix directory operations require an authorised root and reliable exclusion. The parent substitution checks do not prove safety against hostile writers racing individual syscalls. Physical independence, network filesystem policy, live removable-media tests and native Windows/Linux evidence are open. Do not expose the primitives as safe user-facing writes.
+- Final checks passed with exit 0 for formatting, Clippy, policy, locked build, 34 workspace tests, workspace and fuzz cargo-deny, and all four cross-target type checks. The separate full-version probe in 1.1 remains rejected.
+- Seeded manifest and checksum runs completed 301 seconds each with 85,058,729 and 623,098,978 iterations respectively, without observed crashes. Background scheduling priority change was unavailable. Next independent work is read-only assessment under 1.5.

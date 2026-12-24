@@ -1,2 +1,7 @@
 #![forbid(unsafe_code)]
 pub mod fsx;
+pub mod paths;
+pub mod records;
+
+#[cfg(unix)]
+pub mod layout;

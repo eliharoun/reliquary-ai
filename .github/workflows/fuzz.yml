@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        parser: [index, gguf, safetensors]
+        parser: [index, gguf, safetensors, record, sums]
     steps:
       - uses: actions/checkout@v4
         with:

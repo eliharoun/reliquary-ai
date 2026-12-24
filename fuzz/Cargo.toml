@@ -10,3 +10,4 @@ resolver = "3"
 rlq-model = {path="../crates/rlq-model"}
 rlq-repair = {path="../crates/rlq-repair"}
 sha2 = "0.11"
+rlq-vault = {path="../crates/rlq-vault"}

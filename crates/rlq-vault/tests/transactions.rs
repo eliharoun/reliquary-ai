@@ -1,0 +1,353 @@
+#![forbid(unsafe_code)]
+#![cfg(unix)]
+use rlq_vault::{fsx::*, records::*};
+use serde_json::json;
+use std::{
+    fs::{self, File},
+    io::Cursor,
+    os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
+    path::PathBuf,
+    process::Command,
+};
+use uuid::Uuid;
+struct Temp(PathBuf);
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+fn fixture() -> (Temp, Directory) {
+    let path = std::env::temp_dir().join(Uuid::now_v7().to_string());
+    assert!(fs::DirBuilder::new().mode(0o700).create(&path).is_ok());
+    let Ok(file) = File::open(&path) else {
+        panic!("temp")
+    };
+    let Ok(root) = Directory::trusted(file) else {
+        panic!("handle")
+    };
+    (Temp(path), root)
+}
+type Test = Result<(), Failure>;
+fn event(id: Uuid, host: Uuid, phase: Phase) -> Event {
+    Event {
+        time: "2026-12-24T00:00:00Z".into(),
+        operation: id,
+        host,
+        phase,
+        action: "save".into(),
+        caller: "cli".into(),
+        inputs: vec![],
+        summary: "fixture".into(),
+        result: "pending".into(),
+        undo: None,
+    }
+}
+#[test]
+fn c10_reopen_after_promotion() -> Test {
+    let (_tmp, root) = fixture();
+    let internal = root.mkdir(".reliquary")?;
+    let staging = internal.mkdir("staging")?;
+    let journal = internal.mkdir("journal")?;
+    let models = root.mkdir("models")?;
+    let host = Uuid::now_v7();
+    let job = Uuid::now_v7();
+    let lock = internal.lock(host)?;
+    assert!(internal.lock(host).is_err());
+    lock.append(&journal, &event(job, host, Phase::Intent))?;
+    let stage = staging.mkdir(&job.to_string())?;
+    stage.put_new("test", b"data")?;
+    lock.append(&journal, &event(job, host, Phase::Prepared))?;
+    let expected = stage.identity();
+    staging.promote(&job.to_string(), expected, &models, "saved")?;
+    assert!(stage.verify().is_err());
+    drop(lock);
+    let lock = internal.lock(host)?;
+    let mut seen = Vec::new();
+    assert!(!replay(
+        std::io::BufReader::new(journal.read("2026-12.jsonl")?),
+        |e| {
+            seen.push(e.phase);
+            Ok(())
+        }
+    )?);
+    assert_eq!(seen, [Phase::Intent, Phase::Prepared]);
+    assert_eq!(models.child("saved")?.identity(), expected);
+    let other = staging.mkdir("other")?;
+    assert!(
+        staging
+            .promote("other", other.identity(), &models, "saved")
+            .is_err()
+    );
+    assert_eq!(models.child("saved")?.identity(), expected);
+    lock.append(&journal, &event(job, host, Phase::Promoted))?;
+    lock.append(&journal, &event(job, host, Phase::Completed))?;
+    assert!(replay(Cursor::new(b"{"), |_| Ok(()))?);
+    assert!(replay(Cursor::new(b"broken\n{"), |_| Ok(())).is_err());
+    Ok(())
+}
+
+#[test]
+fn r02_link_and_lock_replacement() -> Test {
+    let (tmp, root) = fixture();
+    let private = root.mkdir("private")?;
+    private.put_new("item", b"abc")?;
+    fs::hard_link(tmp.0.join("private/item"), tmp.0.join("outside"))?;
+    assert!(private.read("item").is_err());
+    symlink("private", tmp.0.join("alias"))?;
+    assert!(root.child("alias").is_err());
+    let lock = private.lock(Uuid::now_v7())?;
+    fs::rename(tmp.0.join("private/lock"), tmp.0.join("private/moved"))?;
+    assert!(lock.verify().is_err());
+    fs::rename(tmp.0.join("private"), tmp.0.join("original"))?;
+    root.mkdir("private")?;
+    assert!(private.put_new("bad", b"change").is_err());
+    assert!(!tmp.0.join("original/bad").exists());
+    assert_eq!(fs::read(tmp.0.join("outside"))?, b"abc");
+    Ok(())
+}
+#[test]
+fn f14_v11_r03_independent_read() -> Test {
+    let (tmp, root) = fixture();
+    let config = root.mkdir("private")?;
+    assert!(config.identity_key(false).is_err());
+    let identity = config.identity_key(true)?;
+    assert_eq!(
+        config.identity_key(false)?.public_key(),
+        identity.public_key()
+    );
+    let second = root.mkdir("second")?.identity_key(true)?;
+    let Ok(key) = public(&identity.public_key()) else {
+        panic!("key")
+    };
+    let payload = b"preserve";
+    let name = "files/café demo";
+    let hash = digest(payload);
+    let sums = format!("{hash}  {name}\n");
+    let vault_id = Uuid::now_v7();
+    let mut record = json!({
+    "format":1,"id":Uuid::now_v7(),"slug":"demo","name":"Demo","publisher":null,"original_publisher":null,
+    "source":{"kind":"folder","saved_at":"2026-12-24T00:00:00Z","repo":null,"revision":null,"requested":null},
+    "variant":{"entry":null,"projector":null,"label":"original","purpose":"archive"},
+    "licence":{"file":null,"id":null,"allows_sharing":false,"gated":false},
+    "files":[{"path":name,"sha256":hash,"size":payload.len(),"role":"weights","publisher_hash":null,"matched_publisher":false}],
+    "total_bytes":payload.len(),"model":{},"capabilities":{},"missing":[],"made_by":"Reliquary-ai 0.1.0",
+    "repair":{"format":"rlq-rs-1","index_sha256":digest(b"index"),"recovery_sha256":digest(b"repair")},
+    "content_id":digest(sums.as_bytes()),"future":{"kept":true}
+    });
+    let raw = record.to_string();
+    let Ok(sig) = identity.sign(raw.as_bytes()) else {
+        panic!("signature")
+    };
+    let Ok(pin) = authenticate(vault_id, &key, raw.as_bytes(), &sig) else {
+        panic!("verification")
+    };
+    assert_eq!(pin.compare(None), Err(Fault::Unconfirmed));
+    assert!(pin.compare(Some(&pin)).is_ok());
+    assert_eq!(config.local_id(true)?, config.local_id(false)?);
+    assert!(config.pin(vault_id, pin.model)?.is_none());
+    config.remember(&pin)?;
+    assert_eq!(config.pin(vault_id, pin.model)?.as_ref(), Some(&pin));
+    let mut replacement = pin.clone();
+    replacement.record = digest(b"other");
+    assert!(config.remember(&replacement).is_err());
+    assert_eq!(
+        authenticate(vault_id, &key, format!("{raw} ").as_bytes(), &sig),
+        Err(Fault::Authentication)
+    );
+    let (Ok(other), Ok(signature)) = (public(&second.public_key()), second.sign(raw.as_bytes()))
+    else {
+        panic!("key")
+    };
+    assert_eq!(
+        authenticate(vault_id, &other, raw.as_bytes(), &signature)
+            .and_then(|p| p.compare(Some(&pin))),
+        Err(Fault::Conflict)
+    );
+    let Ok(manifest) = Manifest::read(raw.as_bytes()) else {
+        panic!("record")
+    };
+    assert_eq!(manifest.data, record);
+    assert_eq!(manifest.sums, sums);
+    assert!(parse(br#"{"x":{"k":1,"k":2}}"#).is_err());
+    *record
+        .get_mut("total_bytes")
+        .ok_or(Failure(std::io::ErrorKind::InvalidData))? = json!(42);
+    assert!(identity.sign(record.to_string().as_bytes()).is_err());
+    root.mkdir("files")?.put_new("café demo", payload)?;
+    root.put_new("SHA256SUMS", sums.as_bytes())?;
+    let mut cmd = if cfg!(target_os = "macos") {
+        let mut c = Command::new("shasum");
+        c.args(["-a", "256"]);
+        c
+    } else {
+        Command::new("sha256sum")
+    };
+    assert!(
+        cmd.current_dir(&tmp.0)
+            .args(["-c", "SHA256SUMS"])
+            .output()?
+            .status
+            .success()
+    );
+    fs::set_permissions(
+        tmp.0.join("private/identity.key"),
+        fs::Permissions::from_mode(0o644),
+    )?;
+    assert!(config.identity_key(true).is_err());
+    Ok(())
+}
+#[test]
+fn volume_budget() {
+    assert_eq!(
+        space([1, 4097], 4096, 2 << 30, false),
+        Err(SpaceError::Short(12288))
+    );
+    assert_eq!(
+        space([1 << 32], 4096, u64::MAX, true),
+        Err(SpaceError::TooLarge)
+    );
+    assert_eq!(
+        space([u64::MAX], 4096, u64::MAX, false),
+        Err(SpaceError::Overflow)
+    );
+}
+
+#[test]
+fn r04_vault_layout_reopens() -> Test {
+    use rlq_vault::layout::*;
+    let (_tmp, root) = fixture();
+    let config = root.mkdir("local")?;
+    let identity = config.identity_key(true)?;
+    let host = config.local_id(true)?;
+    let vault = Vault::create(&root, "vault", "Backup", &identity, b"fixture")?;
+    assert!(Vault::create(&root, "vault", "Backup", &identity, b"fixture").is_err());
+    let id = vault.id;
+    let writer = vault.writer(host)?;
+    let (operation, stage) = writer.begin()?;
+    assert_eq!(
+        writer.locate(operation, &vault.models, "demo")?,
+        Location::Staged
+    );
+    assert!(vault.models.child("demo").is_err());
+    let (unit, available) = stage.available()?;
+    assert!(unit > 0 && available > 0);
+    drop(writer);
+    drop(vault);
+    let reopened = Vault::open(root.child("vault")?)?;
+    assert_eq!(id, reopened.id);
+    let writer = reopened.writer(host)?;
+    assert_eq!(
+        writer.locate(operation, &reopened.models, "demo")?,
+        Location::Staged
+    );
+    Ok(())
+}
+
+#[test]
+fn refuse_alias_on_disk() -> Test {
+    let (_tmp, root) = fixture();
+    root.put_new("File", b"value")?;
+    assert!(root.read("file").is_err());
+    assert!(root.mkdir("FILE").is_err());
+    assert!(root.put_new("Ｆile", b"other").is_err());
+    assert_eq!(root.read("File")?.metadata()?.len(), 5);
+    Ok(())
+}
+
+#[test]
+fn c10_process_death() -> Test {
+    const VAR: &str = "RLQ_TEST_C10_ROOT";
+    if let Some(path) = std::env::var_os(VAR) {
+        let root = Directory::trusted(File::open(path)?)?;
+        let vault = rlq_vault::layout::Vault::open(root.child("vault")?)?;
+        let writer = vault.writer(Uuid::now_v7())?;
+        let (job, stage) = writer.begin()?;
+        stage.put_new("payload", b"fixture bytes")?;
+        writer.event(job, Phase::Prepared)?;
+        vault
+            .staging
+            .promote(&job.to_string(), stage.identity(), &vault.models, "fixture")?;
+        std::process::exit(79);
+    }
+    let (tmp, root) = fixture();
+    let cfg = root.mkdir("local")?;
+    let vault = rlq_vault::layout::Vault::create(
+        &root,
+        "vault",
+        "Demo",
+        &cfg.identity_key(true)?,
+        b"fixture",
+    )?;
+    let status = Command::new(std::env::current_exe()?)
+        .args(["--exact", "c10_process_death"])
+        .env(VAR, &tmp.0)
+        .status()?;
+    assert_eq!(status.code(), Some(79));
+    let month = event(Uuid::now_v7(), Uuid::now_v7(), Phase::Intent);
+    let mut name = month;
+    name.time = jiff::Timestamp::now().to_string();
+    let file = name.month()?;
+    for round in 0..2 {
+        let writer = vault.writer(cfg.local_id(true)?)?;
+        let mut events = Vec::new();
+        assert!(!replay(
+            std::io::BufReader::new(vault.journal.read(&file)?),
+            |e| {
+                events.push(e);
+                Ok(())
+            }
+        )?);
+        let Some(first) = events.first() else {
+            panic!("intent")
+        };
+        let operation = first.operation;
+        assert!(events.iter().all(|e| e.operation == operation));
+        assert_eq!(events.len(), 2 + round * 2);
+        assert_eq!(
+            writer.locate(operation, &vault.models, "fixture")?,
+            rlq_vault::layout::Location::NeedsAuthentication
+        );
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(
+            &mut vault.models.child("fixture")?.read("payload")?,
+            &mut data,
+        )?;
+        assert_eq!(data, b"fixture bytes");
+        if events.last().map(|e| e.phase) == Some(Phase::Prepared) {
+            writer.event(operation, Phase::Promoted)?;
+            writer.event(operation, Phase::Completed)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn higher_reader_refuses_writer() -> Test {
+    let (tmp, root) = fixture();
+    let cfg = root.mkdir("local")?;
+    let vault = rlq_vault::layout::Vault::create(
+        &root,
+        "vault",
+        "Demo",
+        &cfg.identity_key(true)?,
+        b"fixture",
+    )?;
+    let path = tmp.0.join("vault/.reliquary/vault.json");
+    let mut data = super_record(&fs::read(&path)?)?;
+    let Some(map) = data.as_object_mut() else {
+        panic!("object")
+    };
+    map.insert("min_reader".into(), json!(2));
+    map.insert("future".into(), json!({"field":true}));
+    fs::write(&path, data.to_string())?;
+    assert!(vault.unchanged().is_err());
+    let read_only = rlq_vault::layout::Vault::open(root.child("vault")?)?;
+    assert!(read_only.needs_upgrade());
+    assert!(read_only.writer(Uuid::now_v7()).is_err());
+    assert!(!tmp.0.join("vault/.reliquary/lock").exists());
+    assert_eq!(super_record(&fs::read(&path)?)?, data);
+    Ok(())
+}
+fn super_record(bytes: &[u8]) -> Result<serde_json::Value, Failure> {
+    parse(bytes).map_err(|_| Failure(std::io::ErrorKind::InvalidData))
+}

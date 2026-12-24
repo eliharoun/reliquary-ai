@@ -61,14 +61,24 @@ fn install(
     record: Record,
     data: &[u8],
     replace: bool,
-    mut observe: impl FnMut(Step),
+    observe: impl FnMut(Step),
 ) -> Result<(), Failure> {
-    use io::Write;
-    use rustix::fs::{self, AtFlags, FileType, Mode, OFlags, RenameFlags};
     let name = match record {
         Record::Checkpoint => "checkpoint.json",
         Record::State => "state.json",
     };
+    install_named(parent, name, data, replace, observe)
+}
+#[cfg(unix)]
+fn install_named(
+    parent: &File,
+    name: &str,
+    data: &[u8],
+    replace: bool,
+    mut observe: impl FnMut(Step),
+) -> Result<(), Failure> {
+    use io::Write;
+    use rustix::fs::{self, AtFlags, FileType, Mode, OFlags, RenameFlags};
     let tmp = temporary()?;
     let mut file = File::from(fs::openat(
         parent,
@@ -130,3 +140,120 @@ fn install(_: &File, _: Record, _: &[u8], _: bool, _: impl FnMut(())) -> Result<
 }
 #[cfg(test)]
 mod tests;
+
+#[cfg(unix)]
+mod directory;
+#[cfg(unix)]
+pub use directory::*;
+
+#[derive(Debug, PartialEq)]
+pub enum SpaceError {
+    TooLarge,
+    Unknown,
+    Overflow,
+    Short(u64),
+}
+pub fn space(
+    sizes: impl IntoIterator<Item = u64>,
+    unit: u64,
+    available: u64,
+    fat32: bool,
+) -> Result<u64, SpaceError> {
+    if unit == 0 {
+        return Err(SpaceError::Unknown);
+    }
+    let mut need = 2u64 << 30;
+    for size in sizes {
+        if fat32 && size >= 1 << 32 {
+            return Err(SpaceError::TooLarge);
+        }
+        need = need
+            .checked_add(
+                size.checked_next_multiple_of(unit)
+                    .ok_or(SpaceError::Overflow)?,
+            )
+            .ok_or(SpaceError::Overflow)?;
+    }
+    if need > available {
+        return Err(SpaceError::Short(need - available));
+    }
+    Ok(need)
+}
+
+#[derive(serde::Deserialize, serde::Serialize, Debug, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Intent,
+    Prepared,
+    Promoted,
+    Completed,
+}
+#[derive(serde::Deserialize, serde::Serialize, Debug)]
+pub struct Event {
+    pub time: String,
+    pub operation: uuid::Uuid,
+    pub phase: Phase,
+    pub host: uuid::Uuid,
+    pub action: String,
+    pub summary: String,
+    pub caller: String,
+    pub inputs: Vec<uuid::Uuid>,
+    pub result: String,
+    pub undo: Option<uuid::Uuid>,
+}
+impl Event {
+    pub fn month(&self) -> Result<String, Failure> {
+        if !self.time.ends_with('Z') || self.time.parse::<jiff::Timestamp>().is_err() {
+            return Err(Failure(io::ErrorKind::InvalidData));
+        }
+        let month = self
+            .time
+            .get(..7)
+            .ok_or(Failure(io::ErrorKind::InvalidData))?;
+        Ok(format!("{month}.jsonl"))
+    }
+    pub fn line(&self) -> Result<String, Failure> {
+        self.month()?;
+        for key in [&self.action, &self.summary, &self.caller, &self.result] {
+            if key.is_empty()
+                || key.len() > 64
+                || !key.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+            {
+                return Err(Failure(io::ErrorKind::InvalidData));
+            }
+        }
+        if self.inputs.len() > 256 {
+            return Err(Failure(io::ErrorKind::InvalidData));
+        }
+        let mut line =
+            serde_json::to_string(self).map_err(|_| Failure(io::ErrorKind::InvalidData))?;
+        line.push('\n');
+        Ok(line)
+    }
+}
+
+pub fn replay(
+    mut input: impl io::BufRead,
+    mut visit: impl FnMut(Event) -> Result<(), Failure>,
+) -> Result<bool, Failure> {
+    use io::{BufRead, Read};
+    let invalid = Failure(io::ErrorKind::InvalidData);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        let n = input.by_ref().take(16385).read_until(b'\n', &mut buf)?;
+        if n == 0 {
+            return Ok(false);
+        }
+        if n > 16384 {
+            return Err(invalid);
+        }
+        if buf.last() != Some(&b'\n') {
+            return Ok(true);
+        }
+        let value = crate::records::parse(&buf).map_err(|_| invalid)?;
+        let event: Event = serde_json::from_value(value).map_err(|_| invalid)?;
+        event.line()?;
+        visit(event)?;
+    }
+}

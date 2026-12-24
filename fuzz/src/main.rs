@@ -7,7 +7,10 @@ use std::{
 };
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let kind = std::env::args().nth(1).ok_or("parser")?;
-    if !matches!(kind.as_str(), "index" | "gguf" | "safetensors") {
+    if !matches!(
+        kind.as_str(),
+        "index" | "gguf" | "safetensors" | "record" | "sums"
+    ) {
         return Err("kind".into());
     }
     let mut seed = std::fs::read(format!("fuzz/seeds/{kind}"))?;
@@ -46,6 +49,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         match kind.as_str() {
+            "record" => {
+                let _ = rlq_vault::records::Manifest::read(&data);
+            }
+            "sums" => {
+                let _ = rlq_vault::records::validate_sums(&data);
+            }
             "index" => {
                 let _ = Index::verify(Cursor::new(&data), layout, Sha256::digest(&data).into());
             }

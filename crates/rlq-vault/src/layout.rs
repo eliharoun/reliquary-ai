@@ -1,0 +1,189 @@
+//! Internal transaction building blocks. Callers supply the approved parent
+//! and keep the writer lock for the full interval from intent through completion.
+use crate::{
+    fsx::{Directory, Event, Failure, Phase, Writer},
+    paths,
+    records::{self, Identity},
+};
+use std::io::{self, Read};
+use uuid::Uuid;
+type Result<T> = std::result::Result<T, Failure>;
+const INVALID: Failure = Failure(io::ErrorKind::InvalidData);
+
+pub struct Vault {
+    pub id: Uuid,
+    reader_version: u64,
+    record_digest: String,
+    pub root: Directory,
+    pub models: Directory,
+    pub recovery: Directory,
+    pub control: Directory,
+    pub staging: Directory,
+    pub trash: Directory,
+    pub state: Directory,
+    pub journal: Directory,
+    pub public_key: String,
+}
+
+impl Vault {
+    /// Bootstrap exclusively under an existing approved parent. A failed bootstrap
+    /// is never resumed just because a directory of the same name already exists.
+    pub fn create(
+        parent: &Directory,
+        leaf: &str,
+        name: &str,
+        identity: &Identity,
+        start_here: &[u8],
+    ) -> Result<Self> {
+        if !paths::component(leaf) || !paths::component(name) || start_here.is_empty() {
+            return Err(INVALID);
+        }
+        let _guard = parent.creation_lock()?;
+        let root = parent.mkdir(leaf)?;
+        let control = root.mkdir(".reliquary")?;
+        for dir in ["state", "journal", "staging", "trash"] {
+            control.mkdir(dir)?;
+        }
+        for dir in ["models", "recovery", "reliquary"] {
+            root.mkdir(dir)?;
+        }
+        let data = serde_json::json!({"format":1,"vault_id":Uuid::now_v7(),"name":name,
+ "created_at":jiff::Timestamp::now().to_string(),"public_key":identity.public_key(),
+ "also_trusted":[],"min_reader":1});
+        root.put_new("START-HERE.txt", start_here)?;
+        control.put_new("vault.json", data.to_string().as_bytes())?;
+        Self::open(root)
+    }
+
+    pub fn open(root: Directory) -> Result<Self> {
+        let control = root.child(".reliquary")?;
+        let mut buf = Vec::new();
+        control
+            .read("vault.json")?
+            .take(65537)
+            .read_to_end(&mut buf)?;
+        if buf.len() > 65536 {
+            return Err(INVALID);
+        }
+        let raw = records::parse(&buf).map_err(|_| INVALID)?;
+        let reader_version = raw
+            .get("min_reader")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or(INVALID)?;
+        let v = if reader_version > 1 {
+            raw
+        } else {
+            records::vault(&buf).map_err(|_| INVALID)?
+        };
+        let field = |name: &str| {
+            v.get(name)
+                .and_then(serde_json::Value::as_str)
+                .ok_or(INVALID)
+        };
+        let id = records::id(field("vault_id")?).map_err(|_| INVALID)?;
+        Ok(Self {
+            id,
+            reader_version,
+            record_digest: records::digest(&buf),
+            public_key: field("public_key")?.into(),
+            models: root.child("models")?,
+            recovery: root.child("recovery")?,
+            root,
+            staging: control.child("staging")?,
+            trash: control.child("trash")?,
+            state: control.child("state")?,
+            journal: control.child("journal")?,
+            control,
+        })
+    }
+
+    pub fn needs_upgrade(&self) -> bool {
+        self.reader_version > 1
+    }
+    pub fn unchanged(&self) -> Result<()> {
+        let mut buf = Vec::new();
+        self.control
+            .read("vault.json")?
+            .take(65537)
+            .read_to_end(&mut buf)?;
+        if records::digest(&buf) != self.record_digest {
+            return Err(INVALID);
+        }
+        Ok(())
+    }
+    pub fn writer(&self, host: Uuid) -> Result<Transaction<'_>> {
+        if self.needs_upgrade() {
+            return Err(Failure(io::ErrorKind::Unsupported));
+        }
+        self.unchanged()?;
+        let guard = self.control.lock(host)?;
+        self.unchanged()?;
+        Ok(Transaction {
+            vault: self,
+            guard,
+            host,
+        })
+    }
+}
+
+pub struct Transaction<'a> {
+    vault: &'a Vault,
+    guard: Writer<'a>,
+    host: Uuid,
+}
+
+impl Transaction<'_> {
+    pub fn event(&self, operation: Uuid, phase: Phase) -> Result<()> {
+        self.vault.unchanged()?;
+        self.guard.append(
+            &self.vault.journal,
+            &Event {
+                time: jiff::Timestamp::now().to_string(),
+                operation,
+                host: self.host,
+                phase,
+                action: "save".into(),
+                summary: "save".into(),
+                caller: "cli".into(),
+                inputs: vec![self.vault.id],
+                result: if phase == Phase::Completed {
+                    "complete"
+                } else {
+                    "pending"
+                }
+                .into(),
+                undo: None,
+            },
+        )
+    }
+    pub fn begin(&self) -> Result<(Uuid, Directory)> {
+        let job = Uuid::now_v7();
+        self.event(job, Phase::Intent)?;
+        let stage = self.vault.staging.mkdir(&job.to_string())?;
+        Ok((job, stage))
+    }
+    /// Reconciliation consults actual identities, never strings in the journal.
+    pub fn locate(&self, job: Uuid, dest: &Directory, leaf: &str) -> Result<Location> {
+        self.guard.verify()?;
+        fn exists(result: Result<Directory>) -> Result<bool> {
+            match result {
+                Ok(_) => Ok(true),
+                Err(Failure(io::ErrorKind::NotFound)) => Ok(false),
+                Err(e) => Err(e),
+            }
+        }
+        match (
+            exists(self.vault.staging.child(&job.to_string()))?,
+            exists(dest.child(leaf))?,
+        ) {
+            (true, false) => Ok(Location::Staged),
+            (false, true) => Ok(Location::NeedsAuthentication),
+            _ => Err(INVALID),
+        }
+    }
+}
+#[derive(Debug, PartialEq)]
+pub enum Location {
+    Staged,
+    NeedsAuthentication,
+}
