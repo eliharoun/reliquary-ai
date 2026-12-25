@@ -221,6 +221,10 @@ fn r04_vault_layout_reopens() -> Test {
     let host = config.local_id(true)?;
     let vault = Vault::create(&root, "vault", "Backup", &identity, b"fixture")?;
     assert!(Vault::create(&root, "vault", "Backup", &identity, b"fixture").is_err());
+    let mut guide = String::new();
+    std::io::Read::read_to_string(&mut vault.recovery.read("README.txt")?, &mut guide)?;
+    assert!(guide.contains("rlq-recover verify") && guide.contains("--evidence"));
+    assert!(vault.recovery.read("rlq-recover").is_err());
     let id = vault.id;
     let writer = vault.writer(host)?;
     let (operation, stage) = writer.begin()?;

@@ -63,7 +63,7 @@ After recovery, run `shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA2
 
 ## Private rehearsal
 
-With the product dependencies already cached, run `python3 tests/rehearsal.py` after the release build and workspace licence check. The script builds from a vendored tree with an empty Cargo home, tests a disposable signing key and writes to a unique directory under `target`. From a trusted rehearsal kit's `source` directory, run `cargo build --frozen --release -p rlq-cli --bin rlq-recover` with the pinned toolchain and native build tools already installed. The executable appears in `target/release`. The rehearsal key is disposable. There is no production release identity or certified installation package.
+With the product dependencies already cached, run `python3 tests/rehearsal.py` after the release build and workspace licence check. The script builds from a vendored tree with an empty Cargo home, tests a disposable signing key and writes to a unique directory under `target`. From a trusted rehearsal kit's `source` directory, run `cargo build --frozen --release -p rlq-cli --no-default-features --bin rlq-recover` with the pinned toolchain and native build tools already installed. The private test verifies the signed inventory again after unpacking, then uses the extracted executable to check, detect damage and restore a disposable sample with the original catalogue hidden. On macOS these recovery commands run with networking denied. The executable appears in `target/release`. The rehearsal key is disposable. There is no production release identity or certified installation package.
 
 ## Reading order
 
@@ -131,3 +131,18 @@ rlq --vault /path/to/vault save https://models.example/weights.bin --name sample
 ```
 
 Omit the digest option when no independent checksum exists. In that case an intact seal confirms only the bytes originally received. This saves one file for preservation. It does not fetch companions. Interrupted attempts start over and may leave staged data. Preview and approve each new location separately. Stop at a sign-in, permission or terms requirement and resolve it with the publisher.
+
+The rehearsal also produces a private host archive and a signed checksum
+list. In its output directory, use an independently retained copy of the
+test signers file for the following checks. A key supplied only alongside
+an untrusted download cannot establish authenticity.
+
+```sh
+ssh-keygen -Y verify -f /trusted/test-signers -I fixture -n rlq-native -s native.sha256.sig < native.sha256
+shasum -a 256 -c native.sha256
+ssh-keygen -Y verify -f /trusted/test-signers -I fixture -n rlq-rehearsal -s artifacts.json.sig < artifacts.json
+```
+
+Stop on any failure. The last command authenticates the kit inventory.
+The rehearsal verifies each kit file against that inventory before testing
+the extracted utility. These test signatures are for local development only.

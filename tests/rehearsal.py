@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import tarfile
+import platform
 
 ROOT = Path.cwd()
 OUT = Path(tempfile.mkdtemp(prefix="rehearsal-", dir=ROOT/"target"))
@@ -90,6 +91,7 @@ def sign_test():
         assert not verify()
         run("ssh-keygen", "-Y", "sign", "-f", key, "-n", "rlq-rehearsal", manifest)
         assert verify()
+        native_package(key, allowed)
         original = manifest.read_bytes()
         exe = KIT/"rlq-recover"
         saved = exe.read_bytes()
@@ -103,20 +105,121 @@ def sign_test():
     with tarfile.open(OUT/"local-kit.tar.gz", "x:gz") as archive:
         for f in (KIT, manifest, OUT/"artifacts.json.sig"):
             archive.add(f, arcname=f.name)
-    with tarfile.open(OUT/"local-kit.tar.gz", "r:gz") as archive:
+    with tempfile.TemporaryDirectory() as tmp, tarfile.open(OUT/"local-kit.tar.gz", "r:gz") as archive:
+        root = Path(tmp).resolve()
+        seen = set()
         entries = json.loads(manifest.read_text())
         for member in archive:
+            assert member.name not in seen
+            seen.add(member.name)
             if member.isdir():
                 continue
             assert member.isfile()
             file = archive.extractfile(member)
             if member.name.startswith("kit/"):
-                assert hashlib.sha256(file.read()).hexdigest() == entries.pop(member.name)
+                data = file.read()
+                assert hashlib.sha256(data).hexdigest() == entries.pop(member.name)
+                if member.name == "kit/rlq-recover":
+                    (root/"rlq-recover").write_bytes(data)
             else:
                 assert member.name in {"artifacts.json", "artifacts.json.sig"}
-                assert file.read() == (OUT/member.name).read_bytes()
+                data = file.read()
+                assert data == (OUT/member.name).read_bytes()
+                (root/member.name).write_bytes(data)
         assert not entries
+        with (root/"artifacts.json").open("rb") as stream:
+            run("ssh-keygen", "-Y", "verify", "-f", allowed, "-I", "fixture",
+                "-n", "rlq-rehearsal", "-s", root/"artifacts.json.sig", stdin=stream)
+        recovery_test(root)
     print("Private kit", OUT.name, digest(OUT/"local-kit.tar.gz"), flush=True)
+
+
+def recovery_test(root):
+    """F15. Only the authenticated archive executable is available via cwd."""
+    exe = root/"rlq-recover"
+    exe.chmod(0o700)
+    vault, proof, home = root/"vault", root/"proof", root/"home"
+    source = root/"sample"
+    source.mkdir()
+    payload = source/"weights.bin"
+    payload.write_bytes(b"R" * (4 << 20))
+    expected = digest(payload)
+
+    def main(*args):
+        run(ROOT/"target/release/rlq", "--json", "--vault", vault, *args, "--yes",
+            env=dict(RELIQUARY_OFFLINE="1", RELIQUARY_HOME=str(home)),
+            stdout=subprocess.PIPE, timeout=90)
+
+    main("vault", "create")
+    assert "recovery/README.txt" in (vault/"START-HERE.txt").read_text()
+    assert (vault/"recovery/README.txt").read_bytes() == (ROOT/"locales/en/recovery.txt").read_bytes()
+    main("save", source)
+    main("recovery", "export", "sample", "--to", proof, "--with-index")
+    home.rename(root/"unavailable")
+    folder, = (vault/"models/sample").iterdir()
+    archived = folder/"files/weights.bin"
+
+    def kit(command, path, *args, status=0):
+        cmd = [exe, command, path, "--evidence", proof, "--json", *args]
+        if os.uname().sysname == "Darwin":
+            cmd = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)", *cmd]
+        result = subprocess.run(cmd, env={}, cwd=root, capture_output=True, timeout=90)
+        assert result.returncode == status, (command, result.returncode, result.stderr[:300])
+        json.loads(result.stdout)
+
+    kit("verify", folder)
+    with archived.open("r+b") as stream:
+        stream.write(bytes(65536))
+    damaged = digest(archived)
+    assert damaged != expected
+    kit("verify", folder, status=6)
+    restored = root/"restored"
+    kit("restore", folder, "--to", restored, "--yes")
+    kit("verify", restored)
+    assert digest(restored/"files/weights.bin") == digest(payload) == expected
+    assert digest(archived) == damaged and not home.exists()
+    print("Extracted recovery verified with independent evidence", flush=True)
+
+
+def native_package(key, allowed):
+    """Private host smoke archive. No writes to an installed location."""
+    names = ("rlq", "reliquary", "rlq-recover")
+    package = OUT/f"private-{platform.system()}-{platform.machine()}.tar.gz"
+    tools = {name: ROOT/"target/release"/name for name in names}
+    tools.update({name: ROOT/name for name in ("README.md", "LICENSE", "SECURITY.md")})
+    tools["dependencies.json"] = KIT/"dependencies.json"
+    with tarfile.open(package, "x:gz") as tar:
+        for name, path in tools.items():
+            assert path.is_file() and not path.is_symlink()
+            if name in names:
+                assert b"RLQ_FIXTURE_" not in path.read_bytes()
+            tar.add(path, arcname=name)
+    sums = OUT/"native.sha256"
+    sums.write_text(f"{digest(package)}  {package.name}\n")
+    run("ssh-keygen", "-Y", "sign", "-f", key, "-n", "rlq-native", sums)
+    with sums.open("rb") as stream:
+        run("ssh-keygen", "-Y", "verify", "-f", allowed, "-I", "fixture",
+            "-n", "rlq-native", "-s", str(sums)+".sig", stdin=stream)
+    assert sums.read_text() == f"{digest(package)}  {package.name}\n"
+    with tempfile.TemporaryDirectory() as tmp, tarfile.open(package) as tar:
+        dest = Path(tmp).resolve()
+        assert sorted(tar.getnames()) == sorted(tools)
+        for member in tar:
+            assert member.isfile()
+            data = tar.extractfile(member).read()
+            assert hashlib.sha256(data).hexdigest() == digest(tools[member.name])
+            if member.name in names:
+                path = dest/member.name
+                path.write_bytes(data)
+                path.chmod(0o700)
+                run(path, "--version", env={}, cwd=dest)
+        alias = dest/"alias-only"
+        alias.mkdir()
+        (alias/"reliquary").write_bytes(b"existing")
+        copy_new(dest/"rlq", alias/"rlq")
+        run(alias/"rlq", "--version", env={}, cwd=alias)
+        assert (alias/"reliquary").read_bytes() == b"existing"
+    print("Private native", package.name, digest(package), flush=True)
 
 
 def collisions():

@@ -40,3 +40,20 @@ downloads real weights. Never add that trial to default CI.
 
 Run `python3 -B tests/terminal.py` after a debug build on Unix to exercise
 both aliases in a pseudo-terminal. The test uses an empty private home.
+
+For the disposable HTTPS contracts, build the fixture binary separately from
+the release binaries. Run on an isolated machine with loopback available and
+at least 8 GiB free. The feature enables a local CA only in debug builds.
+
+```sh
+cargo build --locked --release -p rlq-cli
+cargo build --locked --release -p rlq-cli --no-default-features --bin rlq-recover
+cargo build --locked --profile test -p rlq-cli -p rlq-source --features rlq-source/fixture-hub --bin rlq
+cp target/debug/rlq target/fixture-rlq
+python3 -B tests/https_file.py
+python3 -B tests/https_gate.py
+```
+
+Rebuild the ordinary CLI before testing the plain terminal. Run the private
+kit rehearsal separately to avoid competing for disk space. Use a disposable
+test identity only. Keep the kit private.

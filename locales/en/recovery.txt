@@ -1,0 +1,27 @@
+OFFLINE RECOVERY
+
+This guide is not a recovery program. Vault creation does not install one.
+Keep a verified rlq-recover for your computer and independent evidence on
+separate healthy storage. Never run an executable just because it is on
+this drive. Verify it through a separate trusted source.
+
+While a copy is healthy, use the main program with the correct vault.
+Replace MODEL and the example paths with your own values.
+  rlq --vault /path/to/vault recovery export MODEL --to /separate/proof --with-index --dry-run
+Review the plan. Replace --dry-run with --yes to export.
+
+If a drive reports read errors, avoid further writes and use a different
+healthy drive for recovery. Keep the original and any donor unchanged.
+Choose a fresh destination under a private directory. Use an independently
+verified utility and evidence saved before the damage.
+
+  rlq-recover verify /path/to/model/version --evidence /separate/proof
+  rlq-recover restore /path/to/model/version --evidence /separate/proof --to /healthy/result --dry-run
+
+For a second copy of the same seal add --from /other/model/version.
+Review the plan. Replace --dry-run with --yes to restore. Then run
+  rlq-recover verify /healthy/result --evidence /separate/proof
+
+Stop if evidence conflicts, authentication fails or damage exceeds coverage.
+Never run scripts from a model directory. A checksum list alone cannot
+authenticate the files. Keep independent checked copies on separate drives.
