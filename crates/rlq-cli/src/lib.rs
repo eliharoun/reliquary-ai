@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod presentation;
 use clap::{Parser, Subcommand};
 use rlq_actions::*;
 use serde_json::{Value, json};
@@ -235,15 +236,23 @@ fn success(action: &str, data: Value, warnings: &[String]) -> Value {
 }
 fn error(action: &str, f: Fault) -> (u8, Value) {
     let (status, code) = f.status();
-    let msg = if f == Fault::Restricted {
-        t("restricted")
-    } else if f == Fault::Paused {
-        t("paused")
-    } else if f == Fault::Invalid {
-        t("invalid")
-    } else {
-        t("failed")
-    };
+    let msg = t(match f {
+        Fault::Invalid => "invalid",
+        Fault::Changed => "changed",
+        Fault::Expired => "expired",
+        Fault::Busy => "busy",
+        Fault::Storage => "failed",
+        Fault::Missing => "not-found",
+        Fault::InsufficientSpace => "space",
+        Fault::Damage => "damaged",
+        Fault::UnknownIdentity => "unconfirmed",
+        Fault::Offline => "unavailable",
+        Fault::Restricted => "restricted",
+        Fault::Paused => "paused",
+        Fault::Unsupported => "unsupported",
+        Fault::Replay => "used",
+        Fault::Cancelled => "cancelled",
+    });
     (
         status,
         json!({"schema":1,"action":action,"ok":false,"error":{"code":code,"message":msg,"safe":t("safe"),"next":["reliquary --help"]},"warnings":[]}),
@@ -258,9 +267,11 @@ pub fn main() -> ExitCode {
     let mut action = "cli";
     #[cfg(not(unix))]
     let action = "cli";
+    let mut details = false;
     let result = Options::try_parse()
         .map_err(|_| Fault::Invalid)
         .and_then(|o| {
+            details = o.details;
             if o.help || o.version {
                 return Ok((
                     0,
@@ -293,7 +304,7 @@ pub fn main() -> ExitCode {
             lines.extend(w.iter().filter_map(Value::as_str).map(String::from));
         }
         if let Some(v) = value.get("data") {
-            lines.push(text(v));
+            lines.push(presentation::render(v, details));
         }
         if let Some(e) = value.get("error") {
             for k in ["code", "message", "safe"] {
@@ -301,8 +312,11 @@ pub fn main() -> ExitCode {
                     lines.push(s.into());
                 }
             }
+            if let Some(scan) = e.get("inspection") {
+                lines.push(presentation::render(scan, details));
+            }
             if let Some(p) = e.get("plan") {
-                lines.push(text(p));
+                lines.push(presentation::render(p, details));
             }
         }
         lines.join("\n")
@@ -415,8 +429,17 @@ pub fn recover() -> ExitCode {
     let (code, value) = result.unwrap_or_else(|f| error("recovery", f));
     let message = if json {
         value.to_string()
-    } else if let Some(s) = value.get("data").and_then(Value::as_str) {
-        s.to_string()
+    } else if let Some(data) = value.get("data") {
+        let mut lines = value
+            .get("warnings")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(safe)
+            .collect::<Vec<_>>();
+        lines.push(presentation::render(data, false));
+        lines.join("\n")
     } else {
         safe_json(&value)
     };

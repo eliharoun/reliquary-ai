@@ -261,7 +261,8 @@
       "RESTRICTED",
       "PAUSED",
       "UNSUPPORTED",
-      "REPLAY"
+      "REPLAY",
+      "CANCELLED"
     ],
     "title": "Fault",
     "type": "string"

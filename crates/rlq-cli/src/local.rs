@@ -26,6 +26,8 @@ fn menu(o: &mut Options) -> Result<()> {
         "backup",
         "settings",
         "guide",
+        "save-hub",
+        "save-discover",
         "cancel",
     ]
     .map(t);
@@ -46,7 +48,7 @@ fn menu(o: &mut Options) -> Result<()> {
         options
             .iter()
             .position(|s| Some(s) == choice.as_ref())
-            .unwrap_or(6)
+            .unwrap_or(8)
     };
     o.command = match index {
         0 => Some(Cmd::Add {
@@ -69,7 +71,24 @@ fn menu(o: &mut Options) -> Result<()> {
             model: line("choose-model")?,
         }),
         4 => Some(Cmd::Settings { action: None }),
-        5 | 6 => None,
+        5 => None,
+        6 => Some(Cmd::Save {
+            folder: line("choose-repo-name")?,
+            name: None,
+            revision: "main".into(),
+            variant: None,
+            include: vec![],
+            exclude: vec![],
+            use_hf_token: false,
+        }),
+        7 => Some(Cmd::Add {
+            folder: None,
+            name: None,
+            source: None,
+            item: None,
+            discover: true,
+        }),
+        8 => return Err(Fault::Cancelled),
         _ => return Err(Fault::Invalid),
     };
     Ok(())
@@ -432,11 +451,17 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         for w in &warnings {
             emit(true, w)?;
         }
-        emit(true, &safe_json(&json!(p)))?;
-        matches!(
-            line("confirm")?.to_ascii_lowercase().as_str(),
-            "" | "y" | "yes"
-        )
+        emit(true, &presentation::render(&json!(p), o.details))?;
+        let active = p.disclosure || p.trust_change || p.permanent;
+        let response = line(if active {
+            "confirm-sensitive"
+        } else {
+            "confirm"
+        })?;
+        if !confirmed(&response, active) {
+            return Err(Fault::Cancelled);
+        }
+        true
     } else {
         false
     };
@@ -452,4 +477,21 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }
     })?;
     Ok((0, success(action, json!(result), &warnings)))
+}
+
+fn confirmed(input: &str, active: bool) -> bool {
+    matches!(input.trim().to_ascii_lowercase().as_str(), "yes" | "y")
+        || (!active && input.trim().is_empty())
+}
+
+#[cfg(test)]
+mod confirmation {
+    #[test]
+    fn disclosure_requires_a_positive_choice() {
+        for value in ["", " ", "n", "no", "maybe"] {
+            assert!(!super::confirmed(value, true));
+        }
+        assert!(super::confirmed("Yes", true));
+        assert!(super::confirmed("", false));
+    }
 }

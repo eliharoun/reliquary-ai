@@ -37,3 +37,6 @@ python3 -B tests/https_gate.py
 
 Keep the public trial separate. It requires explicit authorisation and
 downloads real weights. Never add that trial to default CI.
+
+Run `python3 -B tests/terminal.py` after a debug build on Unix to exercise
+both aliases in a pseudo-terminal. The test uses an empty private home.

@@ -24,6 +24,7 @@ help = Reliquary-ai · Local model archives
     remove MODEL | trash list | undo | log | settings get
     recovery export MODEL --to FOLDER [--with-index] | recovery verify FOLDER
 
+    Use --details for full records and exact byte counts.
     Use --dry-run for a preview. Scripts need --yes to apply changes.
     Use --json for scripts or --plain for text.
     Hub search and save require network access.
@@ -36,11 +37,11 @@ start = This drive holds local archives saved with Reliquary-ai.
     In a model folder run sha256sum -c SHA256SUMS on Linux or
     shasum -a 256 -c SHA256SUMS on macOS. Keep a second checked copy.
     Keep rlq-recover and exported evidence separately on healthy storage.
-menu = Reliquary-ai · Choose a local action
-save-local = Save a local folder
-models = My models
-check-local = Check and repair
-backup = Copy to another drive
+menu = Reliquary-ai · Choose an action
+save-local = Save a local folder (rlq add)
+models = My models (rlq list)
+check-local = Check and repair (rlq check)
+backup = Copy to another drive (rlq copy)
 settings = Settings
 guide = Help
 cancel = Cancel
@@ -69,7 +70,9 @@ independent = Use only evidence you previously saved and kept separately.
 quick-match = Quick inspection found unchanged file details. Contents were not read in full.
 quick-change = File details changed or are incomplete. Run check with --no-repair.
 quick-unknown = No previous full check is available. Run check with --no-repair.
-remote = Saves a public archive without running it. Licence labels do not prevent a local save. Review the source terms before use. Sharing is disabled. Verified download parts stay in staging for retry.
+remote = Saves an archive without running it. Review the licence before use.
+    Licence labels do not prevent a local save. Sharing is disabled.
+    Verified download parts stay in staging for retry.
     A failed hash or unsafe resume may require one fresh download of that file.
 restricted = The source requires access or the repository may be private.
     Check the official repository page. No alternative source was tried.
@@ -89,3 +92,68 @@ health-never_checked = No full check is on record. Run a full check.
 health-stale = Last full check was over 180 days ago. Check again.
 health-recent = File details match a recent full check. Keep a separate backup.
 unverified-candidates = These locations are unverified. Preview a selection before copying.
+plan-add = Copy local files into a protected archive
+plan-save = Download a model archive
+plan-check = Check the model and repair verified damage
+plan-copy = Verify or update a backup
+plan-remove = Move a model to the trash
+plan-undo = Restore the last model moved to the trash
+plan-recovery-export = Export independent recovery evidence
+plan-recovery-restore = Restore to a separate location
+plan-vault-create = Create a vault
+plan-vault-register = Remember a vault
+plan-vault-forget = Forget a vault without deleting files
+plan-settings-priority = Change backup priority
+destination = Destination
+source = Source
+source-id = Source vault
+item = Item
+folder = Folder
+saved-as = Save as
+model-name = Model
+evidence = Recovery evidence
+vault-id = Vault ID
+high-priority = High priority
+normal-priority = Normal priority
+include-index = Include the recovery index.
+pinned-revision = Exact revision
+selected-variant = Selection
+uploader = Uploaded by
+unknown-maker = Original creator unconfirmed.
+licence-id = Licence label
+unknown-licence = Custom or unknown licence. Review the source before sharing.
+download-size = Download
+retry-budget = Additional retry allowance
+repair-size = Repair data and indexes
+protected-size = Model files with repair data
+absent-files = No separate file identified
+selected-files = Selected files
+omitted-files = Files left out
+archive-only = Archive only. Hardware fit and offline use are untested.
+copy-size = Files to copy
+bad-blocks = Damaged blocks
+historical-count = Other locations on record
+independent-count = Confirmed independent backups
+peak-size = Estimated peak space
+remaining-size = Estimated free space at peak
+plan-details = Use --details to review the complete plan.
+no-choices = No matching repositories were found. Try a publisher and model name.
+choose-repo = Preview a choice with rlq save OWNER/MODEL --dry-run.
+choose-local = Preview a folder with rlq add FOLDER --source SOURCE --dry-run.
+    Include --item ITEM when listed.
+no-local = No candidates found. Check the provider location and try again.
+reused = Verified bytes reused
+confirm-sensitive = Explicit approval required. Continue? [y/N]
+cancelled = Cancelled. No action was approved.
+not-found = Could not find that location or model. Check the path or run rlq list.
+changed = The approved details changed. Review a new preview with --dry-run.
+expired = The plan expired. Use --dry-run to prepare a new one.
+busy = Another writer holds the vault. Wait for it to finish and try again.
+space = Too little free space. Choose another drive or free space outside the vault.
+unconfirmed = Verify the saved identity against independent recovery evidence.
+unavailable = Source unavailable. Check offline mode and the source address.
+unsupported = This operation is unavailable here. Run rlq --help for other options.
+used = This plan was used. Check rlq log before creating another plan.
+save-hub = Search or save from Hugging Face (rlq save)
+save-discover = Discover local models (rlq add --discover)
+choose-repo-name = Enter a public search term or OWNER/MODEL. This uses the network.

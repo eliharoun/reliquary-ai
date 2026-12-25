@@ -20,6 +20,7 @@ pub enum Fault {
     Paused,
     Unsupported,
     Replay,
+    Cancelled,
 }
 impl Fault {
     pub fn status(self) -> (u8, &'static str) {
@@ -37,6 +38,7 @@ impl Fault {
             Self::Paused => (5, "TRANSFER_PAUSED"),
             Self::Offline => (5, "SOURCE_UNAVAILABLE"),
             Self::Unsupported => (2, "UNSUPPORTED"),
+            Self::Cancelled => (130, "CANCELLED"),
             Self::Replay => (4, "PLAN_USED"),
         }
     }

@@ -1,0 +1,206 @@
+use super::*;
+
+fn size(bytes: u64) -> String {
+    if bytes >= 1_000_000_000 {
+        format!("{:.2} GB", bytes as f64 / 1e9)
+    } else if bytes >= 1_000_000 {
+        format!("{:.2} MB", bytes as f64 / 1e6)
+    } else {
+        format!("{} B", bytes)
+    }
+}
+fn field(rows: &mut Vec<String>, label: &str, value: &str) {
+    rows.push(format!("{}  {}", t(label), safe(value)));
+}
+fn summary(p: &Plan) -> String {
+    let mut rows = vec![t(&format!("plan-{}", p.input.id().replace('.', "-")))];
+    field(&mut rows, "destination", &p.destination);
+    match &p.input {
+        Input::Add {
+            name, source, item, ..
+        } => {
+            field(&mut rows, "source", source);
+            if let Some(item) = item {
+                field(&mut rows, "model-name", item)
+            }
+            field(&mut rows, "saved-as", name);
+        }
+        Input::Hub { repo, name, .. } => {
+            field(&mut rows, "source", repo);
+            field(&mut rows, "saved-as", name);
+        }
+        Input::Priority { model, high } => {
+            field(&mut rows, "model-name", model);
+            rows.push(t(if *high {
+                "high-priority"
+            } else {
+                "normal-priority"
+            }));
+        }
+        Input::Copy { model, from, .. } | Input::Restore { model, from, .. } => {
+            field(&mut rows, "model-name", model);
+            for source in from {
+                field(&mut rows, "source", source)
+            }
+            if let Input::Restore { evidence, .. } = &p.input {
+                field(&mut rows, "evidence", evidence);
+            }
+        }
+        Input::Export { model, index, .. } => {
+            field(&mut rows, "model-name", model);
+            if *index {
+                rows.push(t("include-index"));
+            }
+        }
+        Input::Remove { model } | Input::Check { model } => field(&mut rows, "model-name", model),
+        Input::Create { name } => field(&mut rows, "saved-as", name),
+        Input::Forget { vault } => field(&mut rows, "vault-id", vault),
+        Input::Register | Input::Undo => {}
+    }
+    if let Some(remote) = &p.remote {
+        field(&mut rows, "pinned-revision", &remote.revision);
+        field(&mut rows, "selected-variant", &remote.variant);
+        field(&mut rows, "uploader", &remote.uploader);
+        rows.push(t("unknown-maker"));
+        if let Some(id) = &remote.licence {
+            field(&mut rows, "licence-id", id)
+        } else {
+            rows.push(t("unknown-licence"))
+        }
+        field(&mut rows, "download-size", &size(p.download_bytes));
+        field(
+            &mut rows,
+            "retry-budget",
+            &size(remote.retry_allowance_bytes),
+        );
+        field(
+            &mut rows,
+            "repair-size",
+            &size(remote.recovery_bytes.saturating_add(remote.index_bytes)),
+        );
+        field(&mut rows, "protected-size", &size(remote.protected_bytes));
+        if !remote.missing.is_empty() {
+            field(&mut rows, "absent-files", &remote.missing.join(", "));
+        }
+        field(
+            &mut rows,
+            "selected-files",
+            &remote.selected.len().to_string(),
+        );
+        for f in remote.selected.iter().take(8) {
+            rows.push(format!("  {}  {}", safe(&f.path), size(f.size)))
+        }
+        field(
+            &mut rows,
+            "omitted-files",
+            &remote.excluded.len().to_string(),
+        );
+        rows.push(t("archive-only"));
+    } else if p.copy_bytes > 0 {
+        field(&mut rows, "copy-size", &size(p.copy_bytes));
+        if !p.files.is_empty() {
+            field(&mut rows, "selected-files", &p.files.len().to_string());
+        }
+    }
+    if let Some(b) = &p.backup {
+        field(&mut rows, "source-id", &b.source_vault);
+        if b.mode == CopyMode::Repair {
+            field(&mut rows, "bad-blocks", &b.damaged_blocks.to_string());
+        }
+    }
+    if let Some(r) = &p.removal {
+        field(
+            &mut rows,
+            "historical-count",
+            &r.remembered_vaults.len().to_string(),
+        );
+        field(
+            &mut rows,
+            "independent-count",
+            &r.independent_backups_confirmed.to_string(),
+        );
+    }
+    field(&mut rows, "peak-size", &size(p.peak_bytes));
+    field(
+        &mut rows,
+        "remaining-size",
+        &size(p.free_bytes.saturating_sub(p.peak_bytes)),
+    );
+    if p.disclosure {
+        rows.push(t("token"));
+    }
+    rows.push(t("plan-details"));
+    rows.join("\n")
+}
+pub(super) fn render(data: &Value, details: bool) -> String {
+    let mut out = if data.get("plan_hash").is_some() {
+        match serde_json::from_value::<Plan>(data.clone()) {
+            Ok(plan) => summary(&plan),
+            Err(_) => return safe_json(data),
+        }
+    } else if let Some(choices) = data.get("choices").and_then(Value::as_array) {
+        let mut rows = vec![t(if choices.is_empty() {
+            "no-choices"
+        } else {
+            "choose-repo"
+        })];
+        for choice in choices {
+            if let Some(repo) = choice.get("repo").and_then(Value::as_str) {
+                rows.push(safe(repo))
+            }
+            if choice.get("restricted") == Some(&Value::Bool(true)) {
+                rows.push(t("restricted"));
+                continue;
+            }
+            if let Some(bytes) = choice.get("bytes").and_then(Value::as_u64) {
+                field(&mut rows, "download-size", &size(bytes));
+            }
+            if let Some(uploader) = choice.get("uploader").and_then(Value::as_str) {
+                field(&mut rows, "uploader", uploader);
+            }
+            rows.push(t("unknown-maker"));
+            if let Some(id) = choice.get("licence").and_then(Value::as_str) {
+                field(&mut rows, "licence-id", id)
+            } else {
+                rows.push(t("unknown-licence"))
+            }
+        }
+        rows.join("\n")
+    } else if let Some(items) = data.get("candidates").and_then(Value::as_array) {
+        let mut rows = vec![t(if items.is_empty() {
+            "no-local"
+        } else {
+            "choose-local"
+        })];
+        for item in items {
+            for key in ["source", "folder", "item"] {
+                if let Some(value) = item.get(key).and_then(Value::as_str) {
+                    field(&mut rows, key, value);
+                }
+            }
+        }
+        rows.join("\n")
+    } else if let Some(intact) = data.get("intact").and_then(Value::as_bool) {
+        let mut rows = vec![t(if intact { "intact" } else { "damaged" })];
+        if let Some(count) = data.get("damaged_blocks").and_then(Value::as_u64) {
+            field(&mut rows, "bad-blocks", &count.to_string());
+        }
+        rows.join("\n")
+    } else if data.get("operation_id").is_some() {
+        let mut rows = vec![t("done")];
+        if let Some(model) = data.get("model_id").and_then(Value::as_str) {
+            field(&mut rows, "model-name", model)
+        }
+        if let Some(n) = data.get("reused_bytes").and_then(Value::as_u64) {
+            field(&mut rows, "reused", &size(n))
+        }
+        rows.join("\n")
+    } else {
+        return text(data);
+    };
+    if details {
+        out.push('\n');
+        out.push_str(&safe_json(data));
+    }
+    out
+}

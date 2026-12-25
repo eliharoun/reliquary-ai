@@ -28,3 +28,36 @@ fn f36_r09_r11_r12_aliases_are_private_and_identical() -> std::io::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn f36_plain_plan_and_details() -> std::io::Result<()> {
+    let dir = std::env::temp_dir()
+        .canonicalize()?
+        .join(format!("rlq-plain-{}", std::process::id()));
+    std::fs::create_dir(&dir)?;
+    for details in [false, true] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rlq"));
+        cmd.env_clear()
+            .env("NO_COLOR", "1")
+            .env("RELIQUARY_HOME", dir.join("private"))
+            .arg("--vault")
+            .arg(dir.join("test"))
+            .args(["vault", "create", "--plain", "--dry-run"]);
+        if details {
+            cmd.arg("--details");
+        }
+        let output = cmd.output()?;
+        let s = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success());
+        assert!(
+            s.contains("Create a vault")
+                && s.contains("Destination")
+                && s.contains("Estimated free space")
+        );
+        assert!(!s.contains('\x1b'));
+        assert_eq!(s.contains("plan_hash"), details);
+        assert!(std::fs::read_dir(&dir)?.next().is_none());
+    }
+    std::fs::remove_dir_all(dir)
+}
