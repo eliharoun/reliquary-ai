@@ -90,7 +90,12 @@ Keep independent evidence and avoid replacing the original files.
 
 ## Refresh a backup
 
-Preview `rlq copy /path/to/backup --model ID --dry-run` from the source vault.
+From the source vault, preview `rlq copy /path/to/backup --dry-run` to check every
+sealed model, or add `--model ID` for a single model. Review the byte totals
+and per-model decisions before replacing `--dry-run` with `--yes`. Each model
+is committed separately. If interrupted, repeat the preview and approve a new
+plan. Completed copies are rechecked and their payloads are skipped.
+A damaged source requiring rescue needs a separate check before a bulk copy.
 The plan distinguishes a new copy from a verified destination, a local repair
 and recovery of a missing local identity record. If the destination changed,
 review a fresh preview. The copy command never mirrors deletions.

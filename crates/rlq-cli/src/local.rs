@@ -68,7 +68,7 @@ fn menu(o: &mut Options) -> Result<()> {
         }),
         3 => Some(Cmd::Copy {
             drive: line("choose-path")?,
-            model: line("choose-model")?,
+            model: Some(line("choose-model")?),
         }),
         4 => Some(Cmd::Settings { action: None }),
         5 => None,
@@ -334,7 +334,11 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 Input::Check { model }
             }
         }
-        Some(Cmd::Copy { drive, model }) => Input::Copy {
+        Some(Cmd::Copy { drive, model: None }) => Input::CopyAll { to: drive },
+        Some(Cmd::Copy {
+            drive,
+            model: Some(model),
+        }) => Input::Copy {
             model,
             to: drive,
             from: vec![],
@@ -453,6 +457,13 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Input::Destroy { .. } | Input::EmptyTrash { .. } => vec![t("permanent-risk")],
         Input::Undo if matches!(p.inverse, Some(Inverse::Added { .. })) => vec![t("risk")],
         Input::Remove { .. } => vec![t("risk")],
+        Input::CopyAll { .. } => {
+            let mut warnings = vec![t("independence"), t("copy-all")];
+            if p.batch.iter().any(|e| e.backup.same_volume) {
+                warnings.push(t("same-volume"));
+            }
+            warnings
+        }
         Input::Copy { .. } => {
             let mut w = vec![t("independence")];
             if let Some(b) = &p.backup {

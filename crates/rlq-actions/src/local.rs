@@ -253,6 +253,7 @@ impl Context {
     fn build(&self, input: Input, id: Uuid, now: i64) -> Result<Plan> {
         let mut copy_bytes = 0u64;
         let mut backup = None;
+        let mut batch = vec![];
         let mut removal = None;
         let mut deletions = vec![];
         let mut files = vec![];
@@ -383,48 +384,51 @@ impl Context {
                 files = selections(&inv);
                 (v.root, Some(v.id.to_string()), baseline, peak)
             }
+            Input::CopyAll { to } => {
+                let src = self.open()?;
+                let dst = self.other(to)?.open()?;
+                let mut models = self.list()?;
+                if models.is_empty() {
+                    return Err(Fault::Missing);
+                }
+                models.sort_by(|a, b| a.location.cmp(&b.location));
+                let mut peak = 0u64;
+                effect = Effect::Costly;
+                let mut seen = std::collections::BTreeSet::new();
+                for model in models {
+                    if !seen.insert(model.id.clone()) {
+                        return Err(Fault::Damage);
+                    }
+                    let b = self.batch_backup(&model, to)?;
+                    if b.m != model
+                        || b.src.root.identity() != src.root.identity()
+                        || b.dst.root.identity() != dst.root.identity()
+                        || b.dst.id != dst.id
+                        || b.src.id != src.id
+                    {
+                        return Err(Fault::Changed);
+                    }
+                    let item = b.summary()?;
+                    if item.backup.mode == CopyMode::Create && !b.check.intact() {
+                        return Err(Fault::Damage);
+                    }
+                    copy_bytes = copy_bytes
+                        .checked_add(item.copy_bytes)
+                        .ok_or(Fault::Invalid)?;
+                    peak = peak.checked_add(item.peak_bytes).ok_or(Fault::Invalid)?;
+                    batch.push(item);
+                }
+                src.unchanged()?;
+                dst.unchanged()?;
+                (dst.root, Some(dst.id.to_string()), digest(&batch)?, peak)
+            }
             Input::Copy { model, to, from } => {
                 let b = self.backup(model, to, from)?;
                 effect = Effect::Costly;
-                let (mode, peak, damaged_blocks, damaged_recovery) = match &b.existing {
-                    None => {
-                        copy_bytes = b.m.total_bytes;
-                        (
-                            CopyMode::Create,
-                            copy_bytes
-                                .checked_mul(2)
-                                .and_then(|v| v.checked_add(64 << 20))
-                                .ok_or(Fault::Invalid)?,
-                            0,
-                            0,
-                        )
-                    }
-                    Some((c, missing)) => {
-                        let mode = if *missing {
-                            CopyMode::Reconcile
-                        } else if c.intact() {
-                            CopyMode::Verified
-                        } else {
-                            CopyMode::Repair
-                        };
-                        let (group, leaf) = b.m.location.split_once('/').ok_or(Fault::Invalid)?;
-                        let d = b.dst.models.child(group)?.child(leaf)?;
-                        (
-                            mode,
-                            repair_cost(&b.dst, &d, c)?,
-                            c.report.damaged_blocks,
-                            c.report.damaged_recovery,
-                        )
-                    }
-                };
-                backup = Some(BackupPlan {
-                    mode,
-                    same_volume: b.src.root.identity().device == b.dst.root.identity().device,
-                    source_vault: b.src.id.to_string(),
-                    content_id: b.m.content_id,
-                    damaged_blocks,
-                    damaged_recovery,
-                });
+                let item = b.summary()?;
+                copy_bytes = item.copy_bytes;
+                let peak = item.peak_bytes;
+                backup = Some(item.backup);
                 (b.dst.root, Some(b.dst.id.to_string()), b.baseline, peak)
             }
             Input::Forget { vault } => {
@@ -542,7 +546,9 @@ impl Context {
             caller: "cli".into(),
             private_context: digest(&(&self.home, &self.vault))?,
             destination: match &input {
-                Input::Export { to, .. } | Input::Copy { to, .. } => to.clone(),
+                Input::Export { to, .. } | Input::Copy { to, .. } | Input::CopyAll { to } => {
+                    to.clone()
+                }
                 _ => self.vault.to_str().ok_or(Fault::Invalid)?.into(),
             },
             vault_id,
@@ -570,6 +576,7 @@ impl Context {
             remote,
             removal,
             backup,
+            batch,
             copy_bytes,
             peak_bytes: peak,
             free_bytes: free,
@@ -846,36 +853,47 @@ impl Context {
                 }
                 (v.id, Some(seal.pin.model.to_string()))
             }
+            Input::CopyAll { to } => {
+                let destination = self.other(to)?;
+                let dst = destination.open()?;
+                if p.batch.is_empty()
+                    || bound(digest(&p.batch)?)? != p.baseline
+                    || p.vault_id != Some(dst.id.to_string())
+                    || dst.root.identity().inode != p.directory
+                    || dst.root.identity().device != p.device
+                {
+                    return Err(Fault::Changed);
+                }
+                let mut copied = 0u64;
+                for item in &p.batch {
+                    let b = self.batch_backup(&item.model, to)?;
+                    if b.dst.id != dst.id
+                        || b.dst.root.identity() != dst.root.identity()
+                        || &b.summary()? != item
+                    {
+                        return Err(Fault::Changed);
+                    }
+                    if Timestamp::now().as_second() >= p.expires_at {
+                        return Err(Fault::Expired);
+                    }
+                    b.execute(&local, host)?;
+                    copied = copied.checked_add(item.copy_bytes).ok_or(Fault::Invalid)?;
+                    emit("model_done", None, copied);
+                }
+                dst.unchanged()?;
+                destination.remember(&mut catalogue)?;
+                (dst.id, None)
+            }
             Input::Copy { model, to, from } => {
                 let b = self.backup(model, to, from)?;
-                if bound(b.baseline)? != p.baseline
+                if bound(b.baseline.clone())? != p.baseline
                     || p.vault_id != Some(b.dst.id.to_string())
                     || b.dst.root.identity().inode != p.directory
                     || b.dst.root.identity().device != p.device
                 {
                     return Err(Fault::Changed);
                 }
-                let location = b.m.location.split_once('/').ok_or(Fault::Invalid)?;
-                if let Some(existing) = &b.existing {
-                    disk::refresh_replica(
-                        &b.dst,
-                        &local,
-                        host,
-                        (&b.check, &b.src.public_key),
-                        location,
-                        existing,
-                    )?;
-                } else {
-                    disk::replicate(
-                        (&b.src, &b.dir),
-                        &b.donors.iter().map(|(v, d)| (v, d)).collect::<Vec<_>>(),
-                        &b.dst,
-                        &local,
-                        host,
-                        &b.check,
-                        location,
-                    )?;
-                }
+                b.execute(&local, host)?;
                 self.other(to)?.remember(&mut catalogue)?;
                 (b.dst.id, Some(b.m.id))
             }
@@ -1175,7 +1193,31 @@ impl Context {
         Ok(other)
     }
     fn backup(&self, model: &str, to: &str, from: &[String]) -> Result<Backup> {
-        let (src, dir, m, check) = self.scan(model)?;
+        self.backup_from(self.scan(model)?, to, from)
+    }
+    // Use the exact location in the validated selection. Avoid re-enumerating
+    // every other signed record for each model in the batch.
+    fn batch_backup(&self, model: &Model, to: &str) -> Result<Backup> {
+        let src = self.open()?;
+        let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
+        let (group, leaf) = model.location.split_once('/').ok_or(Fault::Invalid)?;
+        let dir = src.models.child(group)?.child(leaf)?;
+        let observed = info(&dir, &src, Some(&local), model.location.clone())?;
+        if &observed != model {
+            return Err(Fault::Changed);
+        }
+        let check = disk::inspect(&src, &local, &dir)?;
+        if check.pin.model.to_string() != model.id || check.pin.content != model.content_id {
+            return Err(Fault::Changed);
+        }
+        self.backup_from((src, dir, observed, check), to, &[])
+    }
+    fn backup_from(
+        &self,
+        (src, dir, m, check): (Vault, Directory, Model, Check),
+        to: &str,
+        from: &[String],
+    ) -> Result<Backup> {
         let dst = self.other(to)?.open()?;
         if !m.confirmed || src.id == dst.id || src.public_key != dst.public_key || from.len() > 32 {
             return Err(Fault::Invalid);
@@ -1184,6 +1226,11 @@ impl Context {
         let mut ids = std::collections::BTreeSet::from([src.id, dst.id]);
         let mut baseline = vec![
             src.id.to_string(),
+            src.descriptor_digest().into(),
+            dst.descriptor_digest().into(),
+            src.root.identity().device.to_string(),
+            src.root.identity().inode.to_string(),
+            dir.identity().inode.to_string(),
             check.observation.clone(),
             check.pin.record.clone(),
             dst.public_key.clone(),
@@ -1250,6 +1297,85 @@ struct Backup {
     baseline: String,
 }
 
+impl Backup {
+    fn summary(&self) -> Result<BackupItem> {
+        let b = self;
+        let mut copy_bytes = 0;
+        let (mode, peak, damaged_blocks, damaged_recovery) = match &b.existing {
+            None => {
+                copy_bytes = b.m.total_bytes;
+                (
+                    CopyMode::Create,
+                    copy_bytes
+                        .checked_mul(2)
+                        .and_then(|v| v.checked_add(64 << 20))
+                        .ok_or(Fault::Invalid)?,
+                    0,
+                    0,
+                )
+            }
+            Some((c, missing)) => {
+                let mode = if *missing {
+                    CopyMode::Reconcile
+                } else if c.intact() {
+                    CopyMode::Verified
+                } else {
+                    CopyMode::Repair
+                };
+                let (group, leaf) = b.m.location.split_once('/').ok_or(Fault::Invalid)?;
+                let d = b.dst.models.child(group)?.child(leaf)?;
+                (
+                    mode,
+                    repair_cost(&b.dst, &d, c)?,
+                    c.report.damaged_blocks,
+                    c.report.damaged_recovery,
+                )
+            }
+        };
+        let backup = BackupPlan {
+            mode,
+            same_volume: b.src.root.identity().device == b.dst.root.identity().device,
+            source_vault: b.src.id.to_string(),
+            content_id: b.m.content_id.clone(),
+            damaged_blocks,
+            damaged_recovery,
+        };
+
+        Ok(BackupItem {
+            model: b.m.clone(),
+            backup,
+            baseline: b.baseline.clone(),
+            copy_bytes,
+            peak_bytes: peak,
+        })
+    }
+    fn execute(&self, local: &Directory, host: Uuid) -> Result<()> {
+        let b = self;
+        let location = b.m.location.split_once('/').ok_or(Fault::Invalid)?;
+        if let Some(existing) = &b.existing {
+            disk::refresh_replica(
+                &b.dst,
+                local,
+                host,
+                (&b.check, &b.src.public_key),
+                location,
+                existing,
+            )?;
+        } else {
+            disk::replicate(
+                (&b.src, &b.dir),
+                &b.donors.iter().map(|(v, d)| (v, d)).collect::<Vec<_>>(),
+                &b.dst,
+                local,
+                host,
+                &b.check,
+                location,
+            )?;
+        }
+
+        Ok(())
+    }
+}
 fn selections(inv: &disk::Inventory) -> Vec<Selection> {
     inv.files
         .iter()
@@ -1446,6 +1572,7 @@ impl Emergency {
             remote: None,
             removal: None,
             backup: None,
+            batch: vec![],
             copy_bytes,
             peak_bytes: peak,
             free_bytes: free,

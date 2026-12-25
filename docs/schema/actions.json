@@ -677,6 +677,23 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "copy_all",
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "to"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "copy",
             "type": "string"
           },
@@ -894,6 +911,38 @@
   },
   "plan": {
     "$defs": {
+      "BackupItem": {
+        "additionalProperties": false,
+        "properties": {
+          "backup": {
+            "$ref": "#/$defs/BackupPlan"
+          },
+          "baseline": {
+            "type": "string"
+          },
+          "copy_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model": {
+            "$ref": "#/$defs/Model"
+          },
+          "peak_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "model",
+          "backup",
+          "baseline",
+          "copy_bytes",
+          "peak_bytes"
+        ],
+        "type": "object"
+      },
       "BackupPlan": {
         "additionalProperties": false,
         "properties": {
@@ -1312,6 +1361,23 @@
             "additionalProperties": false,
             "properties": {
               "action": {
+                "const": "copy_all",
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "to"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
                 "const": "copy",
                 "type": "string"
               },
@@ -1676,6 +1742,12 @@
       },
       "baseline": {
         "type": "string"
+      },
+      "batch": {
+        "items": {
+          "$ref": "#/$defs/BackupItem"
+        },
+        "type": "array"
       },
       "caller": {
         "type": "string"

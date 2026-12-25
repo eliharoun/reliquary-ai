@@ -81,7 +81,7 @@ enum Cmd {
     Copy {
         drive: String,
         #[arg(long)]
-        model: String,
+        model: Option<String>,
     },
     Add {
         folder: Option<String>,

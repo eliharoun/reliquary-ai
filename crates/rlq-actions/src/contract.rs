@@ -113,6 +113,9 @@ pub enum Input {
         model: String,
     },
     Undo,
+    CopyAll {
+        to: String,
+    },
     Copy {
         model: String,
         to: String,
@@ -139,7 +142,7 @@ impl Input {
             Self::EmptyTrash { .. } => "trash.empty",
             Self::Remove { .. } => "remove",
             Self::Undo => "undo",
-            Self::Copy { .. } => "copy",
+            Self::CopyAll { .. } | Self::Copy { .. } => "copy",
             Self::Create { .. } => "vault.create",
             Self::Check { .. } => "check",
         }
@@ -185,6 +188,15 @@ pub struct RemoteItem {
     pub size: u64,
     pub algorithm: String,
     pub hash: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BackupItem {
+    pub model: Model,
+    pub backup: BackupPlan,
+    pub baseline: String,
+    pub copy_bytes: u64,
+    pub peak_bytes: u64,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -253,6 +265,8 @@ pub struct Plan {
     pub removal: Option<Protection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup: Option<BackupPlan>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub batch: Vec<BackupItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote: Option<RemotePlan>,
     pub version: u32,

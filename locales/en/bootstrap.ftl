@@ -17,7 +17,7 @@ help = Reliquary-ai · Local model archives
     check MODEL --quick        Compare file details with the last full check.
     check MODEL --no-repair    Check all saved bytes without writing.
     check MODEL                Preview verified repairs.
-    copy DRIVE --model ID      Copy to an existing vault.
+    copy DRIVE [--model ID]    Back up all sealed models or one selected model.
 
     More commands
     vault create PATH [--name LABEL]     Set up a new vault.
@@ -193,3 +193,6 @@ checking = Checking the saved files.
 repairing = Repairing damaged data.
 promoted = The move reached its destination.
 finished = The action finished.
+copy-all = Each model is verified separately. Destination-only models stay in place.
+copy-id = Model ID
+model_done = A model passed the destination check.

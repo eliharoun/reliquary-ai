@@ -51,6 +51,22 @@ fn summary(p: &Plan) -> String {
                 "normal-priority"
             }));
         }
+        Input::CopyAll { .. } => {
+            if let Some(item) = p.batch.first() {
+                field(&mut rows, "source-id", &item.backup.source_vault);
+            }
+            for item in &p.batch {
+                field(&mut rows, "model-name", &item.model.name);
+                field(&mut rows, "copy-id", &item.model.id);
+                rows.push(t(match item.backup.mode {
+                    CopyMode::Create => "new-copy",
+                    CopyMode::Repair => "refresh-copy",
+                    CopyMode::Reconcile => "reconcile-copy",
+                    CopyMode::Verified => "verified-copy",
+                }));
+                field(&mut rows, "copy-size", &size(item.copy_bytes));
+            }
+        }
         Input::Copy { model, from, .. } | Input::Restore { model, from, .. } => {
             field(&mut rows, "model-name", model);
             for source in from {

@@ -158,3 +158,150 @@ fn undo_add_and_priority_once() -> Result<()> {
     assert_eq!(fs::read(src.join("content")).map_err(io)?, b"original");
     fs::remove_dir_all(root).map_err(io)
 }
+
+#[test]
+fn incremental_vault_copy_revalidates_and_preserves_destination() -> Result<()> {
+    const MARKER: &str = "RLQ_TEST_BATCH_CHILD";
+    if let Some(path) = std::env::var_os(MARKER) {
+        let root = std::path::PathBuf::from(path);
+        let cx = context(&root)?;
+        let input = Input::CopyAll {
+            to: root.join("backup").to_string_lossy().into(),
+        };
+        let plan = cx.plan(input.clone())?;
+        cx.apply(&input, &plan, Approval::script(&plan), |event| {
+            if event.phase == "model_done" {
+                std::process::exit(77);
+            }
+        })?;
+        return Err(Fault::Invalid);
+    }
+    let io = |_: std::io::Error| Fault::Storage;
+    let root = std::env::temp_dir().join(uuid::Uuid::now_v7().to_string());
+    fs::create_dir(&root).map_err(io)?;
+    let root = root.canonicalize().map_err(io)?;
+    let a = context(&root)?;
+    let dst = root.join("backup");
+    let b = Context::new(root.join("local"), dst.clone(), true)?;
+    for cx in [&a, &b] {
+        apply(
+            cx,
+            Input::Create {
+                name: "test".into(),
+            },
+        )?;
+    }
+    let to = dst.to_string_lossy().to_string();
+    let all = Input::CopyAll { to: to.clone() };
+    assert_eq!(a.plan(all.clone()).err(), Some(Fault::Missing));
+    let add = |cx: &Context, name: &str| -> Result<String> {
+        let path = root.join(name);
+        fs::create_dir(&path).map_err(io)?;
+        fs::write(path.join("notes"), name).map_err(io)?;
+        apply(
+            cx,
+            Input::Add {
+                name: name.into(),
+                source: path.to_string_lossy().into(),
+                kind: "folder".into(),
+                item: None,
+            },
+        )?
+        .model_id
+        .ok_or(Fault::Missing)
+    };
+    let retained = add(&b, "extra")?;
+    let first = add(&a, "first")?;
+    apply(
+        &a,
+        Input::Copy {
+            model: first.clone(),
+            to,
+            from: vec![],
+        },
+    )?;
+    let second = add(&a, "second")?;
+    let plan = a.plan(all.clone())?;
+    assert_eq!(plan.batch.len(), 2);
+    assert_eq!(plan.copy_bytes, 6);
+    assert!(plan.batch.iter().all(|e| e.backup.same_volume));
+    assert!(
+        plan.batch
+            .iter()
+            .any(|e| e.model.id == first && e.backup.mode == CopyMode::Verified)
+    );
+    assert!(
+        plan.batch
+            .iter()
+            .any(|e| e.model.id == second && e.backup.mode == CopyMode::Create)
+    );
+    let target = dst
+        .join("models")
+        .join(
+            b.list()?
+                .into_iter()
+                .find(|m| m.id == first)
+                .ok_or(Fault::Missing)?
+                .location,
+        )
+        .join("files/notes");
+    fs::write(&target, b"wrong").map_err(io)?;
+    assert_eq!(
+        a.apply(&all, &plan, Approval::script(&plan), |_| {}).err(),
+        Some(Fault::Changed)
+    );
+    assert_eq!(b.list()?.len(), 2);
+    let fresh = a.plan(all.clone())?;
+    assert!(
+        fresh
+            .batch
+            .iter()
+            .any(|e| e.model.id == first && e.backup.mode == CopyMode::Repair)
+    );
+    assert_eq!(fs::read(&target).map_err(io)?, b"wrong");
+    let status = Command::new(std::env::current_exe().map_err(io)?)
+        .args([
+            "--exact",
+            "incremental_vault_copy_revalidates_and_preserves_destination",
+        ])
+        .env(MARKER, &root)
+        .status()
+        .map_err(io)?;
+    assert_eq!(status.code(), Some(77));
+    assert_eq!(b.list()?.len(), 2);
+    assert_eq!(fs::read(&target).map_err(io)?, b"first");
+    assert_eq!(
+        a.apply(&all, &fresh, Approval::script(&fresh), |_| {})
+            .err(),
+        Some(Fault::Changed)
+    );
+    let fresh = a.plan(all.clone())?;
+    assert!(
+        fresh
+            .batch
+            .iter()
+            .any(|e| e.model.id == first && e.backup.mode == CopyMode::Verified)
+    );
+    a.apply(&all, &fresh, Approval::script(&fresh), |_| {})?;
+    assert_eq!(fs::read(&target).map_err(io)?, b"first");
+    assert_eq!(
+        a.apply(&all, &fresh, Approval::script(&fresh), |_| {})
+            .err(),
+        Some(Fault::Replay)
+    );
+    assert_eq!(a.plan(all.clone())?.copy_bytes, 0);
+    apply(
+        &a,
+        Input::Remove {
+            model: first.clone(),
+        },
+    )?;
+    apply(&a, all)?;
+    let ids = b.list()?.into_iter().map(|m| m.id).collect::<Vec<_>>();
+    assert_eq!(ids.len(), 3);
+    for id in [first, second, retained] {
+        assert!(ids.contains(&id));
+    }
+    fs::remove_dir_all(root).map_err(io)?;
+    Ok(())
+}
