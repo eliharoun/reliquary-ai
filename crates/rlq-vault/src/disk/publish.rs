@@ -1,0 +1,668 @@
+//! Private publication evidence. Journal strings never select a path or pin.
+use super::*;
+use crate::layout::{Location, Transaction};
+
+pub(super) struct Target<'a> {
+    pub vault: &'a Vault,
+    pub local: &'a Directory,
+    pub tx: &'a Transaction<'a>,
+    pub action: &'static str,
+    pub leaf: &'a str,
+    pub slot: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Prepared {
+    slot: String,
+    job: Uuid,
+    inode: u64,
+    parent: u64,
+    pub pin: Pin,
+}
+
+pub(super) fn slot(v: &Vault, identity: impl serde::Serialize) -> Result<String> {
+    let root = v.root.identity();
+    let data = serde_json::to_vec(&(
+        v.id,
+        v.descriptor_digest(),
+        root.device,
+        root.inode,
+        identity,
+    ))
+    .map_err(|_| BAD)?;
+    Ok(format!("{}.pending", records::digest(&data)))
+}
+
+pub(super) struct Work {
+    pub job: Uuid,
+    pub stage: Directory,
+    pub verified: BTreeSet<String>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkRecord {
+    action: String,
+    root: u64,
+    device: u64,
+    slot: String,
+    job: Uuid,
+    inode: u64,
+}
+
+/// Hints are private metadata only. A new approved operation must rederive
+/// its slot and authenticate the actual bytes before any reuse.
+pub fn unfinished(vault: &Vault, local: &Directory) -> Result<Vec<(Uuid, String)>> {
+    vault.unchanged()?;
+    local.controlled()?;
+    let prefix = format!("work-{}-", vault.id);
+    let mut jobs = Vec::new();
+    for (file, is_dir) in local.entries()? {
+        if !file.starts_with(&prefix) || !file.ends_with(".pending") {
+            continue;
+        }
+        ensure(!is_dir)?;
+        let bytes = limited(local, &file, 4096)?.ok_or(BAD)?;
+        if bytes == b"done" {
+            continue;
+        }
+        let item: WorkRecord =
+            serde_json::from_value(records::parse(&bytes).map_err(|_| BAD)?).map_err(|_| BAD)?;
+        ensure(
+            file == format!("{prefix}{}", item.slot)
+                && matches!(item.action.as_str(), "save" | "copy"),
+        )?;
+        if item.root == vault.root.identity().inode && item.device == vault.root.identity().device {
+            jobs.push((item.job, item.action));
+        }
+    }
+    vault.unchanged()?;
+    Ok(jobs)
+}
+
+// The record signatures cover payload and protection. The generated guide
+// and surrounding directory entries also have to match before promotion.
+fn shape(dir: &Directory) -> Result<()> {
+    let expected = |items: &[(&str, bool)]| {
+        items
+            .iter()
+            .map(|(s, b)| (s.to_string(), *b))
+            .collect::<BTreeSet<_>>()
+    };
+    ensure(
+        dir.entries()?.into_iter().collect::<BTreeSet<_>>()
+            == expected(&[
+                ("files", true),
+                ("repair", true),
+                ("README.txt", false),
+                ("SHA256SUMS", false),
+                ("model.json", false),
+                ("model.json.sig", false),
+            ]),
+    )?;
+    ensure(
+        dir.child("repair")?
+            .entries()?
+            .into_iter()
+            .collect::<BTreeSet<_>>()
+            == expected(&[
+                ("model.json.copy", false),
+                ("model.json.sig.copy", false),
+                ("index.bin", false),
+                ("index.copy.bin", false),
+                ("recovery.bin", false),
+            ]),
+    )?;
+    ensure(limited(dir, "README.txt", 65536)?.as_deref() == Some(archive_text()?.as_bytes()))
+}
+
+impl Target<'_> {
+    fn work_key(&self) -> String {
+        format!("work-{}-{}", self.vault.id, self.slot)
+    }
+
+    /// Reuse only complete private files verified against this invocation's
+    /// inventory. Partial files and unfinished protection get a fresh stage.
+    pub fn work(&self, expected: &BTreeMap<String, (u64, String)>) -> Result<Work> {
+        self.tx.verify()?;
+        self.local.controlled()?;
+        let key = self.work_key();
+        if let Some(bytes) = limited(self.local, &key, 4096)?
+            && bytes != b"done"
+        {
+            let WorkRecord {
+                slot,
+                job,
+                inode,
+                action,
+                root,
+                device,
+            } = serde_json::from_value(records::parse(&bytes).map_err(|_| BAD)?)
+                .map_err(|_| BAD)?;
+            ensure(
+                slot == self.slot
+                    && action == self.action
+                    && root == self.vault.root.identity().inode
+                    && device == self.vault.root.identity().device,
+            )?;
+            let stage = self.vault.staging.child(&job.to_string())?;
+            stage.controlled()?;
+            ensure(stage.identity().inode == inode)?;
+            if stage.entries()? == [("files".into(), true), ("repair".into(), true)]
+                && stage.child("repair")?.entries()?.is_empty()
+            {
+                let tree = Tree::open(&stage)?;
+                let mut verified = BTreeSet::new();
+                for (name, stamp) in &tree.files {
+                    let (size, hash) = expected.get(name).ok_or(BAD)?;
+                    if stamp.len == *size && hex_digest(sha(stage.read_path(name)?)?) == *hash {
+                        verified.insert(name.clone());
+                    }
+                }
+                tree.stable()?;
+                if verified.len() == tree.files.len() {
+                    return Ok(Work {
+                        job,
+                        stage,
+                        verified,
+                    });
+                }
+            }
+        }
+        let job = Uuid::now_v7();
+        self.tx.record(job, Phase::Intent, self.action)?;
+        let stage = self.vault.staging.mkdir(&job.to_string())?;
+        stage.mkdir("files")?;
+        stage.mkdir("repair")?;
+        let data = serde_json::to_vec(&WorkRecord {
+            action: self.action.into(),
+            root: self.vault.root.identity().inode,
+            device: self.vault.root.identity().device,
+            slot: self.slot.clone(),
+            job,
+            inode: stage.identity().inode,
+        })
+        .map_err(|_| BAD)?;
+        self.local.publication(&key, &data)?;
+        #[cfg(test)]
+        crash(self.action, "intent");
+        Ok(Work {
+            job,
+            stage,
+            verified: BTreeSet::new(),
+        })
+    }
+
+    pub fn pending(&self) -> Result<Option<Prepared>> {
+        self.local.controlled()?;
+        let Some(bytes) = limited(self.local, &self.slot, 4096)? else {
+            return Ok(None);
+        };
+        if bytes == b"done" {
+            return Ok(None);
+        }
+        let value = records::parse(&bytes).map_err(|_| BAD)?;
+        let prepared: Prepared = serde_json::from_value(value).map_err(|_| BAD)?;
+        ensure(prepared.slot == self.slot && prepared.pin.vault == self.vault.id)?;
+        Ok(Some(prepared))
+    }
+
+    pub fn publish(&self, dest: &Directory, stage: &Directory, job: Uuid, pin: &Pin) -> Result<()> {
+        self.tx.verify()?;
+        ensure(self.pending()?.is_none())?;
+        let state = Prepared {
+            slot: self.slot.clone(),
+            job,
+            inode: stage.identity().inode,
+            parent: dest.identity().inode,
+            pin: pin.clone(),
+        };
+        let bytes = serde_json::to_vec(&state).map_err(|_| BAD)?;
+        self.local.publication(&self.slot, &bytes)?;
+        self.tx.record(job, Phase::Prepared, self.action)?;
+        #[cfg(test)]
+        crash(self.action, "prepared");
+        self.finish(dest, &state, false)
+    }
+
+    pub fn finish(&self, dest: &Directory, state: &Prepared, replay: bool) -> Result<()> {
+        dest.controlled()?;
+        self.tx.verify()?;
+        ensure(dest.identity().inode == state.parent)?;
+        let pin = &state.pin;
+        if let Some(old) = self.local.pin(self.vault.id, pin.model)? {
+            ensure(old == *pin)?;
+        }
+        let location = self.tx.locate(state.job, dest, self.leaf)?;
+        if location == Location::Staged {
+            let name = state.job.to_string();
+            let stage = self.vault.staging.child(&name)?;
+            stage.controlled()?;
+            ensure(stage.identity().inode == state.inode)?;
+            if replay {
+                let check = examine(self.vault, &stage, Some(pin))?;
+                ensure(check.intact() && check.pin == *pin)?;
+            }
+            shape(&stage)?;
+            self.tx.verify()?;
+            self.vault
+                .staging
+                .promote(&name, stage.identity(), dest, self.leaf)?;
+            #[cfg(test)]
+            crash(self.action, "renamed");
+            self.tx.record(state.job, Phase::Promoted, self.action)?;
+        } else {
+            ensure(replay && location == Location::NeedsAuthentication)?;
+        }
+        let visible = dest.child(self.leaf)?;
+        ensure(visible.identity().inode == state.inode)?;
+        let check = examine(self.vault, &visible, Some(pin))?;
+        ensure(check.pin == *pin && check.intact())?;
+        shape(&visible)?;
+        visible.verify()?;
+        self.tx.verify()?;
+        self.local.remember(pin)?;
+        check.record_pass(self.local)?;
+        self.tx.record(state.job, Phase::Completed, self.action)?;
+        self.local.publication(&self.work_key(), b"done")?;
+        self.local.publication(&self.slot, b"done")
+    }
+}
+
+#[cfg(test)]
+pub(super) fn crash(action: &str, phase: &str) {
+    if std::env::var("RLQ_TEST_PUBLISH").ok() == Some(format!("{action}-{phase}")) {
+        std::process::exit(77);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::DirBuilderExt, process::Command};
+
+    type Test = std::result::Result<(), Box<dyn std::error::Error>>;
+
+    fn run(root: &Directory, copy: bool) -> Result<Pin> {
+        let local = root.child("local")?;
+        let host = local.local_id(false)?;
+        let src = root.child("input")?;
+        let vault = Vault::open(root.child("a")?)?;
+        let sealed = archive(&vault, &local, host, &src, &Inventory::scan(&src)?, "demo")?;
+        if !copy {
+            return Ok(sealed.pin);
+        }
+        let dst = Vault::open(root.child("b")?)?;
+        let dir = vault.models.child("demo")?.child(&sealed.leaf)?;
+        let check = inspect(&vault, &local, &dir)?;
+        if let Some(existing) = replica_status(
+            &dst,
+            &local,
+            &check,
+            &vault.public_key,
+            ("demo", &sealed.leaf),
+        )? {
+            refresh_replica(
+                &dst,
+                &local,
+                host,
+                (&check, &vault.public_key),
+                ("demo", &sealed.leaf),
+                &existing,
+            )?;
+        } else {
+            replicate(
+                (&vault, &dir),
+                &[],
+                &dst,
+                &local,
+                host,
+                &check,
+                ("demo", &sealed.leaf),
+            )?;
+        }
+        let rep = dst.models.child("demo")?.child(&sealed.leaf)?;
+        let verified = inspect(&dst, &local, &rep)?;
+        ensure(verified.intact())?;
+        Ok(verified.pin)
+    }
+
+    #[test]
+    fn c09_c10_c17_c18() -> Test {
+        if let Some(tmp) = std::env::var_os("RLQ_PUBLISH_FIXTURE") {
+            let root = Directory::trusted(File::open(tmp)?)?;
+            run(
+                &root,
+                std::env::var("RLQ_TEST_PUBLISH")?.starts_with("copy-"),
+            )?;
+            panic!("missed crash boundary")
+        }
+        for scenario in [
+            "save-prepared",
+            "save-renamed",
+            "copy-prepared",
+            "copy-renamed",
+        ] {
+            let tmp = std::env::temp_dir().join(Uuid::now_v7().to_string());
+            fs::DirBuilder::new().mode(0o700).create(&tmp)?;
+            let root = Directory::trusted(File::open(&tmp)?)?;
+            let local = root.mkdir("local")?;
+            let key = local.identity_key(true)?;
+            local.local_id(true)?;
+            Vault::create(&root, "a", "First", &key, b"test")?;
+            Vault::create(&root, "b", "Second", &key, b"test")?;
+            root.mkdir("input")?.put_new("model.bin", b"payload")?;
+            let status = Command::new(std::env::current_exe()?)
+                .args(["--exact", "disk::publish::tests::c09_c10_c17_c18"])
+                .env("RLQ_PUBLISH_FIXTURE", &tmp)
+                .env("RLQ_TEST_PUBLISH", scenario)
+                .status()?;
+            assert_eq!(status.code(), Some(77), "{scenario}");
+            let copy = scenario.starts_with("copy");
+            let dst = Vault::open(root.child(if copy { "b" } else { "a" })?)?;
+            let parent = dst.models.child("demo")?;
+            let staged = scenario.ends_with("prepared");
+            let place = if staged { &dst.staging } else { &parent };
+            let entries = place.entries()?;
+            assert_eq!(entries.len(), 1);
+            let folder = place.child(&entries.first().ok_or(BAD)?.0)?;
+            let expected = folder.identity();
+            let (reference, _) = auth(&dst, &folder, None)?;
+            let pin = reference.pin();
+            assert!(local.pin(dst.id, pin.model)?.is_none());
+            assert_eq!(parent.entries()?.is_empty(), staged);
+            // A modified prepared or visible file must not acquire a pin.
+            let file = folder.child("files")?;
+            let payload = tmp
+                .join(if copy { "b" } else { "a" })
+                .join(if staged {
+                    ".reliquary/staging"
+                } else {
+                    "models/demo"
+                })
+                .join(&entries.first().ok_or(BAD)?.0)
+                .join("files/model.bin");
+            file.verify()?;
+            fs::write(&payload, b"altered")?;
+            assert!(run(&root, copy).is_err());
+            assert!(local.pin(dst.id, pin.model)?.is_none());
+            assert_eq!(parent.entries()?.is_empty(), staged);
+            fs::write(&payload, b"payload")?;
+            let guide = payload
+                .parent()
+                .and_then(|p| p.parent())
+                .ok_or(BAD)?
+                .join("README.txt");
+            let text = fs::read(&guide)?;
+            fs::write(&guide, b"untrusted replacement")?;
+            assert!(run(&root, copy).is_err());
+            assert!(local.pin(dst.id, pin.model)?.is_none());
+            fs::write(&guide, text)?;
+            for _ in 0..2 {
+                assert_eq!(run(&root, copy)?, *pin);
+                assert!(dst.staging.entries()?.is_empty());
+                let entries = parent.entries()?;
+                assert_eq!(entries.len(), 1);
+                assert_eq!(
+                    parent.child(&entries.first().ok_or(BAD)?.0)?.identity(),
+                    expected
+                );
+                assert_eq!(local.pin(dst.id, pin.model)?.as_ref(), Some(pin));
+            }
+            fs::remove_dir_all(tmp)?;
+        }
+        Ok(())
+    }
+    fn recheck(root: &Directory) -> Result<Check> {
+        let vault = Vault::open(root.child("a")?)?;
+        let local = root.child("local")?;
+        let group = vault.models.child("demo")?;
+        let dir = group.child(&group.entries()?.first().ok_or(BAD)?.0)?;
+        let checked = inspect(&vault, &local, &dir)?;
+        repair(&vault, &local, local.local_id(false)?, &dir, &checked)
+    }
+
+    #[test]
+    fn c13_c14_c15() -> Test {
+        if let Some(tmp) = std::env::var_os("RLQ_REPAIR_FIXTURE") {
+            let root = Directory::trusted(File::open(tmp)?)?;
+            recheck(&root)?;
+            panic!("missed repair boundary")
+        }
+        for scenario in ["repair-block", "repair-length", "repair-parity"] {
+            let tmp = std::env::temp_dir().join(Uuid::now_v7().to_string());
+            fs::DirBuilder::new().mode(0o700).create(&tmp)?;
+            let root = Directory::trusted(File::open(&tmp)?)?;
+            let local = root.mkdir("local")?;
+            let key = local.identity_key(true)?;
+            local.local_id(true)?;
+            let vault = Vault::create(&root, "a", "First", &key, b"test")?;
+            let bytes = vec![19; 64 * 65536];
+            root.mkdir("input")?.put_new("model.bin", &bytes)?;
+            let pin = run(&root, false)?;
+            let group = vault.models.child("demo")?;
+            let entries = group.entries()?;
+            let leaf = &entries.first().ok_or(BAD)?.0;
+            let dir = group.child(leaf)?;
+            let path = tmp.join("a/models/demo").join(leaf);
+            let file = path.join("files/model.bin");
+            let parity = path.join("repair/recovery.bin");
+            let protection = fs::read(&parity)?;
+            match scenario {
+                "repair-block" => File::options()
+                    .write(true)
+                    .open(&file)?
+                    .write_all_at(&vec![0; 131072], 0)?,
+                "repair-length" => File::options()
+                    .write(true)
+                    .open(&file)?
+                    .set_len((bytes.len() - 65536) as u64)?,
+                _ => File::options()
+                    .write(true)
+                    .open(&parity)?
+                    .write_all_at(&[protection.first().ok_or(BAD)? ^ 1], 0)?,
+            }
+            let stale = inspect(&vault, &local, &dir)?;
+            assert!(!stale.intact());
+            let status = Command::new(std::env::current_exe()?)
+                .args(["--exact", "disk::publish::tests::c13_c14_c15"])
+                .env("RLQ_REPAIR_FIXTURE", &tmp)
+                .env("RLQ_TEST_PUBLISH", scenario)
+                .status()?;
+            assert_eq!(status.code(), Some(77), "{scenario}");
+            assert!(repair(&vault, &local, local.local_id(false)?, &dir, &stale).is_err());
+            let current = inspect(&vault, &local, &dir)?;
+            assert_eq!(
+                current.report.damaged_blocks,
+                u64::from(scenario == "repair-block")
+            );
+            for _ in 0..2 {
+                let after = recheck(&root)?;
+                assert!(after.intact() && after.pin == pin);
+                assert_eq!(fs::read(&file)?, bytes);
+                assert_eq!(fs::read(&parity)?, protection);
+            }
+            fs::remove_dir_all(tmp)?;
+        }
+        Ok(())
+    }
+    #[test]
+    fn c01_c06_c07_c08_c16() -> Test {
+        if let Some(tmp) = std::env::var_os("RLQ_WORK_FIXTURE") {
+            let root = Directory::trusted(File::open(tmp)?)?;
+            run(
+                &root,
+                std::env::var("RLQ_TEST_PUBLISH")?.starts_with("copy-"),
+            )?;
+            panic!("missed work boundary")
+        }
+        for (scenario, alter) in [
+            ("save-intent", false),
+            ("save-file", false),
+            ("save-file", true),
+            ("save-recovery", false),
+            ("save-index", false),
+            ("copy-file", false),
+            ("copy-file", true),
+        ] {
+            let tmp = std::env::temp_dir().join(Uuid::now_v7().to_string());
+            fs::DirBuilder::new().mode(0o700).create(&tmp)?;
+            let root = Directory::trusted(File::open(&tmp)?)?;
+            let local = root.mkdir("local")?;
+            let key = local.identity_key(true)?;
+            local.local_id(true)?;
+            Vault::create(&root, "a", "First", &key, b"test")?;
+            Vault::create(&root, "b", "Second", &key, b"test")?;
+            let input = root.mkdir("input")?;
+            input.put_new("first.bin", b"payload")?;
+            input.put_new("second.bin", b"other")?;
+            let status = Command::new(std::env::current_exe()?)
+                .args(["--exact", "disk::publish::tests::c01_c06_c07_c08_c16"])
+                .env("RLQ_WORK_FIXTURE", &tmp)
+                .env("RLQ_TEST_PUBLISH", scenario)
+                .status()?;
+            assert_eq!(status.code(), Some(77), "{scenario}");
+            let copy = scenario.starts_with("copy");
+            let name = if copy { "b" } else { "a" };
+            let dst = Vault::open(root.child(name)?)?;
+            assert!(dst.models.entries()?.is_empty());
+            let entries = dst.staging.entries()?;
+            assert_eq!(entries.len(), 1);
+            let job = &entries.first().ok_or(BAD)?.0;
+            let stage = dst.staging.child(job)?;
+            let hints = unfinished(&dst, &local)?;
+            assert_eq!(hints.len(), 1);
+            assert_eq!(hints.first().ok_or(BAD)?.0.to_string(), *job);
+            if scenario == "save-intent" {
+                assert!(stage.child("files")?.entries()?.is_empty());
+                let pin = run(&root, false)?;
+                assert_eq!(run(&root, false)?, pin);
+                assert!(unfinished(&dst, &local)?.is_empty());
+                assert!(dst.staging.entries()?.is_empty());
+                fs::remove_dir_all(tmp)?;
+                continue;
+            }
+            let original = Stamp::read(&stage.read_path("files/first.bin")?)?;
+            if alter {
+                fs::write(
+                    tmp.join(name)
+                        .join(".reliquary/staging")
+                        .join(job)
+                        .join("files/first.bin"),
+                    b"changed",
+                )?;
+            }
+            let pin = run(&root, copy)?;
+            let group = dst.models.child("demo")?;
+            let entries = group.entries()?;
+            assert_eq!(entries.len(), 1);
+            let dir = group.child(&entries.first().ok_or(BAD)?.0)?;
+            let file = dir.read_path("files/first.bin")?;
+            let reused = scenario.ends_with("file") && !alter;
+            assert_eq!(Stamp::read(&file)? == original, reused);
+            assert_eq!(sha(file)?, <[u8; 32]>::from(Sha256::digest(b"payload")));
+            assert_eq!(run(&root, copy)?, pin);
+            assert!(inspect(&dst, &local, &dir)?.intact());
+            fs::remove_dir_all(tmp)?;
+        }
+        Ok(())
+    }
+    fn stop_scan(test: &str, point: &str, wide: bool) -> Test {
+        use std::io::Write;
+        if let Some(path) = std::env::var_os("RLQ_SCAN_FIXTURE") {
+            let root = Directory::trusted(File::open(path)?)?;
+            recheck(&root)?;
+            panic!("missed scan boundary");
+        }
+        let tmp = std::env::temp_dir().join(Uuid::now_v7().to_string());
+        fs::DirBuilder::new().mode(0o700).create(&tmp)?;
+        let root = Directory::trusted(File::open(&tmp)?)?;
+        let local = root.mkdir("local")?;
+        let key = local.identity_key(true)?;
+        local.local_id(true)?;
+        let vault = Vault::create(&root, "a", "First", &key, b"test")?;
+        let input = root.mkdir("input")?;
+        let mut source = input.fresh("model.bin")?;
+        for _ in 0..if wide { 4800 } else { 64 } {
+            source.write_all(&[93; 65536])?;
+        }
+        input.finish("model.bin", source)?;
+        let pin = run(&root, false)?;
+        let group = vault.models.child("demo")?;
+        let entries = group.entries()?;
+        let leaf = &entries.first().ok_or(BAD)?.0;
+        let dir = group.child(leaf)?;
+        let payload = tmp.join("a/models/demo").join(leaf).join("files/model.bin");
+        let file = File::options().write(true).open(&payload)?;
+        file.write_all_at(&[0; 65536], 0)?;
+        if wide {
+            for i in 4096..4133 {
+                file.write_all_at(&[0; 65536], i * 65536)?;
+            }
+        }
+        file.sync_all()?;
+        let snapshot = Inventory::scan(&dir)?;
+        let name = format!("{}-{}.scan", vault.id, pin.model);
+        assert!(limited(&local, &name, 4096)?.is_none());
+        let status = Command::new(std::env::current_exe()?)
+            .args(["--include-ignored", "--exact", test])
+            .env("RLQ_SCAN_FIXTURE", &tmp)
+            .env("RLQ_TEST_PUBLISH", point)
+            .status()?;
+        assert_eq!(status.code(), Some(77));
+        assert_eq!(Inventory::scan(&dir)?, snapshot);
+        let raw = limited(&local, &name, 4096)?.ok_or(BAD)?;
+        let note = records::parse(&raw).map_err(|_| BAD)?;
+        assert_eq!(
+            note.get("scanned_windows"),
+            Some(&json!(if wide { 2 } else { 1 }))
+        );
+        assert_eq!(note.get("full_pass"), Some(&json!(false)));
+        assert_eq!(note.get("record"), Some(&json!(pin.record)));
+        let check = inspect(&vault, &local, &dir)?;
+        assert_eq!(check.report.damaged_blocks, if wide { 38 } else { 1 });
+        assert_eq!(limited(&local, &name, 4096)?.as_ref(), Some(&raw));
+        if wide {
+            assert_eq!(check.report.deficit, 1);
+            for _ in 0..2 {
+                assert!(recheck(&root).is_err());
+                assert_eq!(Inventory::scan(&dir)?, snapshot);
+            }
+        } else {
+            let time = file.metadata()?.modified()?;
+            file.write_all_at(&[0; 65536], 65536)?;
+            file.set_modified(time)?;
+            file.sync_all()?;
+            assert!(repair(&vault, &local, local.local_id(false)?, &dir, &check).is_err());
+            assert_eq!(inspect(&vault, &local, &dir)?.report.damaged_blocks, 2);
+            for _ in 0..2 {
+                assert!(recheck(&root)?.intact());
+            }
+            assert_eq!(
+                limited(&local, &name, 4096)?.as_deref(),
+                Some(b"done".as_slice())
+            );
+            assert_eq!(sha(File::open(payload)?)?, sha(input.read("model.bin")?)?);
+        }
+        fs::remove_dir_all(tmp)?;
+        Ok(())
+    }
+    #[test]
+    fn c11_progress() -> Test {
+        stop_scan(
+            "disk::publish::tests::c11_progress",
+            "check-progress",
+            false,
+        )
+    }
+    #[test]
+    #[ignore = "release disk preflight, 300 MiB and a second window"]
+    fn c12_last_window() -> Test {
+        stop_scan(
+            "disk::publish::tests::c12_last_window",
+            "check-deficit",
+            true,
+        )
+    }
+}

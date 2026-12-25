@@ -15,6 +15,8 @@ use std::{
     os::unix::fs::FileExt,
 };
 use uuid::Uuid;
+mod publish;
+pub use publish::unfinished;
 type Result<T> = std::result::Result<T, Failure>;
 const BAD: Failure = Failure(io::ErrorKind::InvalidData);
 fn ensure(ok: bool) -> Result<()> {
@@ -383,11 +385,21 @@ fn observations(dir: &Directory) -> Result<Vec<Option<Stamp>>> {
     .collect()
 }
 fn examine(vault: &Vault, dir: &Directory, known: Option<&Pin>) -> Result<Check> {
+    examine_progress(vault, dir, known, |_, _, _| Ok(()))
+}
+
+fn examine_progress(
+    vault: &Vault,
+    dir: &Directory,
+    known: Option<&Pin>,
+    mut note: impl FnMut(&scan::Damage, &Reference, &str) -> Result<()>,
+) -> Result<Check> {
     vault.unchanged()?;
     let start = observations(dir)?;
     let (reference, replicas) = auth(vault, dir, known)?;
     let sums = limited(dir, "SHA256SUMS", 16 << 20)?;
     let tree = Tree::open(dir)?;
+    let snapshot = stamp_digest(dir, &start, &tree)?;
     let mut hash = Sha256::new();
     hash.update(serde_json::to_vec(&start).map_err(|_| BAD)?);
     hash.update(serde_json::to_vec(&tree.files).map_err(|_| BAD)?);
@@ -397,6 +409,7 @@ fn examine(vault: &Vault, dir: &Directory, known: Option<&Pin>) -> Result<Check>
         sums.as_deref(),
         [page(dir, INDEX)?, page(dir, COPY)?],
         |damage| {
+            note(&damage, &reference, &snapshot)?;
             hash.update(damage.window.to_le_bytes());
             for positions in [damage.missing, damage.recovery] {
                 hash.update(positions.len().to_le_bytes());
@@ -420,7 +433,7 @@ fn examine(vault: &Vault, dir: &Directory, known: Option<&Pin>) -> Result<Check>
         report,
         replicas,
         pin: reference.pin().clone(),
-        snapshot: stamp_digest(dir, &start, &tree)?,
+        snapshot,
         observation: hex_digest(hash.finalize().into()),
     })
 }
@@ -577,8 +590,28 @@ pub fn archive(
     let candidates = crate::paths::locations(name, None, version, variant, &content).ok_or(BAD)?;
     let mut available = None;
     let parent = maybe(vault.models.child(name))?;
+    let inventory = records::digest(&serde_json::to_vec(plan).map_err(|_| BAD)?);
+    let target = |leaf| -> Result<publish::Target<'_>> {
+        Ok(publish::Target {
+            vault,
+            local,
+            tx: &tx,
+            action: "save",
+            leaf,
+            slot: publish::slot(vault, ("save", name, leaf, &inventory))?,
+        })
+    };
     for candidate in &candidates {
         let leaf = candidate.rsplit('/').next().ok_or(BAD)?;
+        let publication = target(leaf)?;
+        if let Some(state) = publication.pending()? {
+            ensure(state.pin.content == content)?;
+            publication.finish(parent.as_ref().ok_or(BAD)?, &state, true)?;
+            return Ok(Sealed {
+                leaf: leaf.into(),
+                pin: state.pin,
+            });
+        }
         let existing = match &parent {
             Some(d) => maybe(d.child(leaf))?,
             None => None,
@@ -611,9 +644,18 @@ pub fn archive(
         });
     }
     let leaf = available.ok_or(Failure(io::ErrorKind::AlreadyExists))?;
-    let (job, stage) = tx.begin()?;
-    let payload = stage.mkdir("files")?;
-    let repair = stage.mkdir("repair")?;
+    let expected_files = plan
+        .files
+        .iter()
+        .map(|(name, (stamp, hash))| (format!("files/{name}"), (stamp.len, hex_digest(*hash))))
+        .collect();
+    let publish::Work {
+        job,
+        stage,
+        verified,
+    } = target(leaf)?.work(&expected_files)?;
+    let payload = stage.child("files")?;
+    let repair = stage.child("repair")?;
     let mut files = Vec::new();
 
     let mut incoming = Vec::new();
@@ -622,8 +664,12 @@ pub fn archive(
         let f = source.read_path(plan.mapping.get(path).unwrap_or(path))?;
         ensure(Stamp::read(&f)? == *stamp)?;
         let hex = hex_digest(*hash);
-        payload.copy_verified(path, f, &hex)?;
         let full = format!("files/{path}");
+        if !verified.contains(&full) {
+            payload.copy_verified(path, f, &hex)?;
+            #[cfg(test)]
+            publish::crash("save", "file");
+        }
 
         let evidence = plan
             .origin
@@ -658,7 +704,11 @@ pub fn archive(
         &mut vault.staging.scratch()?,
     )?;
     repair.finish("recovery.bin", parity)?;
+    #[cfg(test)]
+    publish::crash("save", "recovery");
     repair.finish("index.bin", index)?;
+    #[cfg(test)]
+    publish::crash("save", "index");
     let index_hash = hex_digest(seal.index_hash);
     repair.copy_verified("index.copy.bin", repair.read("index.bin")?, &index_hash)?;
 
@@ -714,22 +764,12 @@ pub fn archive(
     .map_err(|_| BAD)?;
     ensure(examine(vault, &stage, Some(&pin))?.intact())?;
     ensure(plan.refresh(source)? == *plan)?;
-    tx.event(job, Phase::Prepared)?;
     let destination = match maybe(vault.models.child(name))? {
         Some(d) => d,
         None => vault.models.mkdir(name)?,
     };
     destination.controlled()?;
-    tx.verify()?;
-    vault
-        .staging
-        .promote(&job.to_string(), stage.identity(), &destination, leaf)?;
-    tx.event(job, Phase::Promoted)?;
-    let verified = examine(vault, &destination.child(leaf)?, Some(&pin))?;
-    ensure(verified.intact())?;
-    local.remember(&pin)?;
-    verified.record_pass(local)?;
-    tx.event(job, Phase::Completed)?;
+    target(leaf)?.publish(&destination, &stage, job, &pin)?;
     Ok(Sealed {
         leaf: leaf.into(),
         pin,
@@ -786,7 +826,42 @@ fn repair_locked(
     approved: &Check,
     tx: &crate::layout::Transaction<'_>,
 ) -> Result<Check> {
-    let current = inspect(vault, local, dir)?;
+    // There is no immutable filesystem snapshot on this path. An interrupted
+    // scan is evidence of progress only, never authority to skip earlier bytes.
+    let job = Uuid::now_v7();
+    let generation = Uuid::now_v7();
+    let pin = &approved.pin;
+    ensure(pin.vault == vault.id && local.pin(vault.id, pin.model)?.as_ref() == Some(pin))?;
+    let progress_name = format!("{}-{}.scan", vault.id, pin.model);
+    let mut missing = 0u64;
+    let mut deficit = 0u64;
+    let current = examine_progress(vault, dir, Some(pin), |damage, reference, snapshot| {
+        tx.verify()?;
+        ensure(reference.pin() == pin && snapshot == approved.snapshot)?;
+        missing = missing
+            .checked_add(damage.missing.len() as u64)
+            .ok_or(BAD)?;
+        deficit = deficit.checked_add(damage.deficit() as u64).ok_or(BAD)?;
+        let index = reference
+            .manifest()
+            .data
+            .pointer("/repair/index_sha256")
+            .and_then(|v| v.as_str())
+            .ok_or(BAD)?;
+        let state = json!({"v":1,"operation":job,"generation":generation,"record":pin.record,
+            "index":index,"device":dir.identity().device,"directory":dir.identity().inode,
+            "file_stamps_digest":snapshot,"scanned_windows":damage.window+1,"missing":missing,
+            "deficit":deficit,"time":jiff::Timestamp::now().to_string(),"full_pass":false});
+        local.scan_progress(&progress_name, state.to_string().as_bytes())?;
+        #[cfg(test)]
+        {
+            publish::crash("check", "progress");
+            if damage.window > 0 && deficit > 0 {
+                publish::crash("check", "deficit");
+            }
+        }
+        Ok(())
+    })?;
     ensure(
         current == *approved
             && current.report.identity_confirmed
@@ -794,6 +869,7 @@ fn repair_locked(
     )?;
     if current.intact() {
         current.record_pass(local)?;
+        local.scan_progress(&progress_name, b"done")?;
         return Ok(current);
     }
     let report = &current.report;
@@ -871,13 +947,19 @@ fn repair_locked(
     patches.sync_all()?;
     tree.stable()?;
     ensure(inspect(vault, local, dir)? == current)?;
-    let job = Uuid::now_v7();
     tx.repair_event(job, Phase::Intent, current.pin.model)?;
     let mut stamps = tree.files;
     replay_patches(patches, count, |path, offset, data| {
         tx.verify()?;
         let old = stamps.get(path).copied();
         let new = dir.patch(path, old, offset, data)?;
+        #[cfg(test)]
+        {
+            publish::crash("repair", "block");
+            if old.is_some_and(|stamp| stamp.len < new.len) {
+                publish::crash("repair", "length");
+            }
+        }
         stamps.insert(path.to_string(), new);
         Ok(())
     })?;
@@ -927,6 +1009,10 @@ fn repair_locked(
                     .and_then(|h| h.as_str())
                     .ok_or(BAD)?;
                 repair.swap_verified(path, file.try_clone()?, stamp, expected)?;
+                #[cfg(test)]
+                if path == "recovery.bin" {
+                    publish::crash("repair", "parity");
+                }
             }
         }
     }
@@ -952,6 +1038,7 @@ fn repair_locked(
     }
     let after = inspect(vault, local, dir)?;
     after.record_pass(local)?;
+    local.scan_progress(&progress_name, b"done")?;
     tx.repair_event(job, Phase::Completed, current.pin.model)?;
     Ok(after)
 }
@@ -1001,6 +1088,21 @@ pub fn replicate(
         place.controlled()?;
     }
     let tx = dst.writer(host)?;
+    let publication = publish::Target {
+        vault: dst,
+        local,
+        tx: &tx,
+        action: "copy",
+        leaf,
+        slot: publish::slot(dst, ("copy", group, leaf, &pin))?,
+    };
+    if let Some(state) = publication.pending()? {
+        ensure(
+            state.pin == pin && limited(&dst.state, &name, 4096)?.as_ref() == Some(&acceptance),
+        )?;
+        publication.finish(&dst.models.child(group)?, &state, true)?;
+        return Ok(scan::Rescue::default());
+    }
     let dest = match maybe(dst.models.child(group))? {
         Some(g) => {
             if let Some(existing) = maybe(g.child(leaf))? {
@@ -1016,9 +1118,28 @@ pub fn replicate(
         }
         None => None,
     };
-    let job = Uuid::now_v7();
-    tx.record(job, Phase::Intent, "copy")?;
-    let stage = dst.staging.mkdir(&job.to_string())?;
+    let mut expected_files = BTreeMap::new();
+    for f in reference
+        .manifest()
+        .data
+        .get("files")
+        .and_then(|v| v.as_array())
+        .ok_or(BAD)?
+    {
+        let path = f.get("path").and_then(|v| v.as_str()).ok_or(BAD)?;
+        let size = f.get("size").and_then(|v| v.as_u64()).ok_or(BAD)?;
+        let hash = f.get("sha256").and_then(|v| v.as_str()).ok_or(BAD)?;
+        ensure(
+            expected_files
+                .insert(path.to_owned(), (size, hash.to_owned()))
+                .is_none(),
+        )?;
+    }
+    let publish::Work {
+        job,
+        stage,
+        verified,
+    } = publication.work(&expected_files)?;
     let path = if approved.report.index_valid.first() == Some(&true) {
         INDEX
     } else {
@@ -1029,7 +1150,7 @@ pub fn replicate(
         dir,
         &sources,
         page(dir, path)?.ok_or(BAD)?,
-        &stage,
+        (&stage, &verified),
         dir,
         || tx.verify(),
     )?;
@@ -1037,7 +1158,6 @@ pub fn replicate(
         v.unchanged()?;
     }
     ensure(examine(dst, &stage, Some(&pin))?.intact() && &inspect(src, local, dir)? == approved)?;
-    tx.record(job, Phase::Prepared, "copy")?;
     let dest = match dest {
         Some(g) => g,
         None => dst.models.mkdir(group)?,
@@ -1047,15 +1167,7 @@ pub fn replicate(
         dst.state.put_new(&name, &acceptance)?;
     }
     ensure(limited(&dst.state, &name, 4096)?.as_ref() == Some(&acceptance))?;
-    tx.verify()?;
-    dst.staging
-        .promote(&job.to_string(), stage.identity(), &dest, leaf)?;
-    tx.record(job, Phase::Promoted, "copy")?;
-    let verified = examine(dst, &dest.child(leaf)?, Some(&pin))?;
-    ensure(verified.intact())?;
-    local.remember(&pin)?;
-    verified.record_pass(local)?;
-    tx.record(job, Phase::Completed, "copy")?;
+    publication.publish(&dest, &stage, job, &pin)?;
     Ok(result)
 }
 
@@ -1064,16 +1176,17 @@ fn materialize(
     dir: &Directory,
     sources: &[Tree<'_>],
     reader: Pages,
-    stage: &Directory,
+    (stage, verified): (&Directory, &BTreeSet<String>),
     metadata: &Directory,
     verify: impl Fn() -> Result<()>,
 ) -> Result<scan::Rescue> {
-    stage.mkdir("files")?;
-    let repair = stage.mkdir("repair")?;
+    let repair = stage.child("repair")?;
     let tree = Tree::open(dir)?;
     let mut stamps = BTreeMap::new();
     for p in reference.empty_paths() {
-        stage.patch(p, None, 0, &[])?;
+        if !verified.contains(p) {
+            stage.patch(p, None, 0, &[])?;
+        }
     }
     // Only unpublished output is batched. Flush before changing files,
     // seeking backwards for restored blocks, or reading any staged bytes.
@@ -1088,11 +1201,16 @@ fn materialize(
             verify()?;
             let stamp = stage.patch(path, stamps.get(path).copied(), start, buf)?;
             stamps.insert(path.to_owned(), stamp);
+            #[cfg(test)]
+            publish::crash("copy", "file");
             buf.clear();
         }
         Ok(())
     };
     let result = reference.rescue(&tree, &sources.iter().collect::<Vec<_>>(), reader, |part| {
+        if verified.contains(part.path) {
+            return Ok(());
+        }
         if current != part.path
             || offset + pending.len() as u64 != part.offset
             || pending.len() + part.bytes.len() > 8 << 20
@@ -1270,12 +1388,14 @@ impl Proof {
             .ok_or(BAD)?
         };
         let stage = parent.mkdir(&job.to_string())?;
+        stage.mkdir("files")?;
+        stage.mkdir("repair")?;
         let result = materialize(
             &self.reference,
             dir,
             &snapshots,
             reader,
-            &stage,
+            (&stage, &BTreeSet::new()),
             evidence,
             || parent.verify(),
         )?;
@@ -1438,6 +1558,18 @@ pub fn refresh_replica(
     let dir = dst.models.child(location.0)?.child(location.1)?;
     dir.belongs_to(&dst.models)?;
     tx.verify()?;
+    let target = publish::Target {
+        vault: dst,
+        local,
+        tx: &tx,
+        action: "copy",
+        leaf: location.1,
+        slot: publish::slot(dst, ("copy", location.0, location.1, &current.0.pin))?,
+    };
+    if let Some(state) = target.pending()? {
+        ensure(current.0.intact() && state.pin == current.0.pin)?;
+        return target.finish(&dst.models.child(location.0)?, &state, true);
+    }
     if current.1 {
         ensure(current.0.intact())?;
         local.remember(&current.0.pin)?;

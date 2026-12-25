@@ -158,6 +158,18 @@ impl Context {
         }
         Ok(v)
     }
+    pub fn unfinished(&self) -> Result<Vec<Unfinished>> {
+        let Some(local) = self.local(false)? else {
+            return Ok(vec![]);
+        };
+        Ok(disk::unfinished(&self.open()?, &local)?
+            .into_iter()
+            .map(|(id, action)| Unfinished {
+                operation_id: id.to_string(),
+                action,
+            })
+            .collect())
+    }
     pub fn list(&self) -> Result<Vec<Model>> {
         let v = self.open()?;
         let local = self.local(false)?;

@@ -302,3 +302,68 @@ fn f02_isolated_restart_once_and_reuse() -> Result<()> {
     fs::remove_dir_all(path).map_err(|_| Error::Storage)?;
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn c05_recheck_finished_part() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use rlq_vault::fsx::Directory;
+    use std::{
+        fs::{self, File},
+        os::unix::fs::DirBuilderExt,
+        process::Command,
+    };
+    struct StopAfterSync(Fake<'static>);
+    impl RangeSource for StopAfterSync {
+        fn open(&mut self, file: &RemoteFile, r: Range<u64>) -> Result<Response<'_>> {
+            self.0.open(file, r)
+        }
+        fn committed(&mut self) {
+            std::process::exit(79);
+        }
+    }
+    let bytes = b"fully received";
+    let file = RemoteFile {
+        repo: "a/b".into(),
+        revision: "1".repeat(40),
+        path: "payload".into(),
+        size: bytes.len() as u64,
+        hash: Some(Evidence::Sha256(digest(bytes))),
+    };
+    if let Some(path) = std::env::var_os("RLQ_TEST_FINAL_CHUNK") {
+        let dir = Directory::trusted(File::open(path)?)?;
+        let mut source = StopAfterSync(Fake {
+            data: bytes,
+            cut: bytes.len(),
+            starts: vec![],
+        });
+        let _ = transfer(&file, &mut source, &mut dir.part()?, || Ok(()));
+        panic!("missed final sync")
+    }
+    let tmp = std::env::temp_dir().join(format!("final-chunk-{}", std::process::id()));
+    fs::DirBuilder::new().mode(0o700).create(&tmp)?;
+    let status = Command::new(std::env::current_exe()?)
+        .args(["--exact", "c05_recheck_finished_part"])
+        .env("RLQ_TEST_FINAL_CHUNK", &tmp)
+        .status()?;
+    assert_eq!(status.code(), Some(79));
+    let dir = Directory::trusted(File::open(&tmp)?)?;
+    let mut offline = Fake {
+        data: &[],
+        cut: 0,
+        starts: vec![],
+    };
+    for _ in 0..2 {
+        assert_eq!(
+            transfer(&file, &mut offline, &mut dir.part()?, || Ok(())),
+            Ok(digest(bytes))
+        );
+    }
+    fs::write(tmp.join("data.part"), b"fully tampered")?;
+    assert_eq!(
+        transfer(&file, &mut offline, &mut dir.part()?, || Ok(())),
+        Err(Error::Restart)
+    );
+    assert!(offline.starts.is_empty());
+    fs::remove_dir_all(tmp)?;
+    Ok(())
+}

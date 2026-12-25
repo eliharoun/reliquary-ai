@@ -280,7 +280,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             models.sort_by_key(|m| order.get(&m.content_id).copied());
             look!(
                 "list",
-                json!({"models":models,"remembered":c.drives,"high":c.high,"protection":protection,"offline":false})
+                json!({"unfinished":cx.unfinished()?,"models":models,"remembered":c.drives,"high":c.high,"protection":protection,"offline":false})
             )
         }
         Some(Cmd::Check {

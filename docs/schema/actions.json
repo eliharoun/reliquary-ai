@@ -1755,5 +1755,30 @@
     ],
     "title": "Search",
     "type": "object"
+  },
+  "unfinished": {
+    "$defs": {
+      "Unfinished": {
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation_id",
+          "action"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "items": {
+      "$ref": "#/$defs/Unfinished"
+    },
+    "title": "Array_of_Unfinished",
+    "type": "array"
   }
 }

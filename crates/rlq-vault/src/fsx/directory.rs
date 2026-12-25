@@ -624,7 +624,11 @@ impl Part<'_> {
         .map_err(|_| Failure(io::ErrorKind::StorageFull))?;
         let replace = self.sidecar()?.is_some();
         self.file.write_all_at(bytes, offset)?;
+        #[cfg(test)]
+        part_crash("written");
         self.file.sync_all()?;
+        #[cfg(test)]
+        part_crash("synced");
         self.dir.same("data.part", &self.file)?;
         install_named(
             &self.dir.file,
@@ -632,7 +636,16 @@ impl Part<'_> {
             checkpoint,
             replace,
             |_| {},
-        )
+        )?;
+        #[cfg(test)]
+        part_crash("checkpoint");
+        Ok(())
+    }
+}
+#[cfg(test)]
+fn part_crash(point: &str) {
+    if std::env::var("RLQ_TEST_PART_CRASH").as_deref() == Ok(point) {
+        std::process::exit(78)
     }
 }
 
@@ -736,8 +749,20 @@ impl Directory {
 
 impl Directory {
     pub(crate) fn record_pass(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        ensure(name.ends_with(".pass"))?;
+        self.write_local_record(name, bytes)
+    }
+    pub(crate) fn scan_progress(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        ensure(name.ends_with(".scan"))?;
+        self.write_local_record(name, bytes)
+    }
+    pub(crate) fn publication(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        ensure(name.ends_with(".pending"))?;
+        self.write_local_record(name, bytes)
+    }
+    fn write_local_record(&self, name: &str, bytes: &[u8]) -> Result<()> {
         self.controlled()?;
-        ensure(paths::component(name) && name.ends_with(".pass") && bytes.len() <= 4096)?;
+        ensure(paths::component(name) && bytes.len() <= 4096)?;
         let replace = match self.read(name) {
             Ok(_) => true,
             Err(Failure(io::ErrorKind::NotFound)) => false,

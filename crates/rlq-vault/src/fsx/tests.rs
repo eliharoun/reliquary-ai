@@ -49,3 +49,41 @@ fn random_single_component_names() -> Result<(), Failure> {
     assert_eq!(std::path::Path::new(&a).components().count(), 1);
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn c02_c03_c04() -> Result<(), Box<dyn std::error::Error>> {
+    use std::{os::unix::fs::DirBuilderExt, process::Command};
+    if let Some(root) = std::env::var_os("RLQ_TEST_PART_DIRECTORY") {
+        let dir = Directory::trusted(File::open(root)?)?;
+        dir.part()?.commit(4, b"last", b"eight")?;
+        panic!("missed checkpoint boundary");
+    }
+    for step in ["written", "synced", "checkpoint"] {
+        let root = std::env::temp_dir().join(temporary()?);
+        fs::DirBuilder::new().mode(0o700).create(&root)?;
+        let dir = Directory::trusted(File::open(&root)?)?;
+        dir.part()?.commit(0, b"head", b"four")?;
+        let status = Command::new(std::env::current_exe()?)
+            .args(["--exact", "fsx::tests::c02_c03_c04"])
+            .env("RLQ_TEST_PART_DIRECTORY", &root)
+            .env("RLQ_TEST_PART_CRASH", step)
+            .status()?;
+        assert_eq!(status.code(), Some(78));
+        for round in 0..2 {
+            let mut part = dir.part()?;
+            let mut data = [0; 4];
+            part.read(0, &mut data)?;
+            assert_eq!(&data, b"head");
+            if round == 0 && step != "checkpoint" {
+                assert_eq!(part.sidecar()?.as_deref(), Some(b"four".as_slice()));
+                part.commit(4, b"last", b"eight")?;
+            }
+            assert_eq!(part.sidecar()?.as_deref(), Some(b"eight".as_slice()));
+            part.read(4, &mut data)?;
+            assert_eq!(&data, b"last");
+        }
+        fs::remove_dir_all(root)?;
+    }
+    Ok(())
+}

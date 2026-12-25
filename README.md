@@ -146,3 +146,19 @@ ssh-keygen -Y verify -f /trusted/test-signers -I fixture -n rlq-rehearsal -s art
 Stop on any failure. The last command authenticates the kit inventory.
 The rehearsal verifies each kit file against that inventory before testing
 the extracted utility. These test signatures are for local development only.
+
+### After interruption
+
+On the original machine, use `rlq list` with the same local records and
+vault. The list can show unfinished archive or copy jobs. Check the drive
+first. On healthy storage preview the same source, selection and destination
+and approve a fresh plan. The program checks completed files before reusing
+them. If the final rename already happened it verifies the existing seal
+and its location before finishing the local record. Changed prepared
+archives, conflicting locations and changed trust evidence stop recovery.
+Incomplete temporary data can still occupy space. Never move it into
+`models` manually.
+
+A check interrupted after writing progress leaves a private scan record.
+Repeat the check. Without an immutable snapshot it rereads the full model.
+Quick checks and read-only checks do not update progress.

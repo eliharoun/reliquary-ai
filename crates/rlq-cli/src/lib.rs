@@ -175,6 +175,18 @@ fn text(data: &Value) -> String {
         } else {
             t("independence")
         };
+        if let Some(jobs) = data.get("unfinished").and_then(Value::as_array) {
+            for job in jobs {
+                let label = if job.get("action").and_then(Value::as_str) == Some("copy") {
+                    "resume-copy"
+                } else {
+                    "resume-save"
+                };
+                if let Some(id) = job.get("operation_id").and_then(Value::as_str) {
+                    out.push_str(&format!("\n{}  {}", t(label), safe(id)));
+                }
+            }
+        }
         let mut states = std::collections::BTreeMap::new();
         if let Some(groups) = data.get("protection").and_then(Value::as_array) {
             for g in groups {
