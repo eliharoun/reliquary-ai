@@ -18,6 +18,10 @@ fn line(prompt: &str) -> Result<String> {
     Ok(s.trim().to_owned())
 }
 use std::io::BufRead;
+fn drive_history(home: &std::path::Path, c: Catalogue) -> Result<Value> {
+    let checks = historical_checks(home, &c, None)?;
+    Ok(json!({"drives":c.drives,"checks":checks}))
+}
 fn home_path() -> Result<PathBuf> {
     match std::env::var_os("RELIQUARY_HOME") {
         Some(h) => Ok(PathBuf::from(h)),
@@ -303,7 +307,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     Some(Cmd::Recovery {
                         action: Recovery::Verify { folder },
                     }) => ("recovery.verify", verify_evidence(folder)?),
-                    _ => ("vault.list", json!({"drives":history(&home)?.drives})),
+                    _ => ("vault.list", drive_history(&home, history(&home)?)?),
                 };
                 return Ok((0, success(id, data, &[])));
             }
@@ -390,7 +394,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             },
             Drive::Register { .. } => Input::Register,
             Drive::Forget { id } => Input::Forget { vault: id },
-            Drive::List => look!("vault.list", json!({"drives":cx.catalogue()?.drives})),
+            Drive::List => look!("vault.list", drive_history(&home_path()?, cx.catalogue()?)?),
         },
         Some(Cmd::List { model }) => {
             *action = "list";
@@ -412,7 +416,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     }
                     look!(
                         "list",
-                        json!({"offline":true,"models":history,"remembered":c.drives,"high":c.high,"protection":[]})
+                        json!({"offline":true,"checks":historical_checks(&home_path()?,&c,Some((&vault,model.as_deref())))?,"models":history,"remembered":c.drives,"high":c.high,"protection":[]})
                     )
                 }
                 value => value?,

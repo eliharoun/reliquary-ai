@@ -769,6 +769,10 @@ impl Directory {
 }
 
 impl Directory {
+    pub(crate) fn record_fault(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        ensure(name.ends_with(".fault"))?;
+        self.write_local_record(name, bytes)
+    }
     pub(crate) fn record_pass(&self, name: &str, bytes: &[u8]) -> Result<()> {
         ensure(name.ends_with(".pass"))?;
         self.write_local_record(name, bytes)

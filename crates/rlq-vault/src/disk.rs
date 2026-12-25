@@ -886,6 +886,24 @@ fn repair_locked(
         return Ok(current);
     }
     let report = &current.report;
+    let fault = DamageRecord {
+        v: 1,
+        record: pin.record.clone(),
+        time: jiff::Timestamp::now().as_second(),
+        damaged_blocks: report.damaged_blocks,
+        damaged_recovery: report.damaged_recovery,
+        lengths_changed: report.lengths_changed,
+        metadata_changed: !report.sums_match
+            || !report.index_valid.iter().all(|v| *v)
+            || current.replicas != [Replica::Valid; 4],
+        extra: report.extra,
+        recovery_length_changed: report.recovery_length_changed,
+        differing_files: report.differing_files,
+    };
+    local.record_fault(
+        &format!("{}-{}.fault", pin.vault, pin.model),
+        &serde_json::to_vec(&fault).map_err(|_| BAD)?,
+    )?;
     ensure(!report.extra && report.long_files == 0 && report.deficit == 0)?;
     if !report.index_valid.contains(&true) {
         ensure(report.differing_files == 0 && report.lengths_changed == 0)?;
@@ -1460,6 +1478,59 @@ fn stamp_digest(dir: &Directory, meta: &[Option<Stamp>], tree: &Tree<'_>) -> Res
         &serde_json::to_vec(&(obj.device, obj.inode, meta, &tree.files)).map_err(|_| BAD)?,
     ))
 }
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DamageRecord {
+    v: u8,
+    record: String,
+    pub time: i64,
+    pub damaged_blocks: u64,
+    pub damaged_recovery: u64,
+    pub lengths_changed: u64,
+    pub differing_files: u64,
+    pub metadata_changed: bool,
+    pub extra: bool,
+    pub recovery_length_changed: bool,
+}
+
+pub struct History {
+    pub last_full: Option<i64>,
+    pub last_fault: Option<DamageRecord>,
+    pub incomplete_scan: bool,
+}
+
+/// Only use the private pin and its matching local records. No drive access.
+pub fn check_history(local: &Directory, pin: &Pin) -> Result<History> {
+    local.require_local_write()?;
+    let stem = format!("{}-{}", pin.vault, pin.model);
+    let last_full = match limited(local, &pass_name(pin), 4096)? {
+        None => None,
+        Some(raw) => {
+            let data = records::parse(&raw).map_err(|_| BAD)?;
+            ensure(
+                data.get("v") == Some(&json!(1)) && data.get("record") == Some(&json!(pin.record)),
+            )?;
+            Some(data.get("time").and_then(|x| x.as_i64()).ok_or(BAD)?)
+        }
+    };
+    let last_fault = match limited(local, &format!("{stem}.fault"), 4096)? {
+        None => None,
+        Some(raw) => {
+            let record: DamageRecord =
+                serde_json::from_value(records::parse(&raw).map_err(|_| BAD)?).map_err(|_| BAD)?;
+            ensure(record.v == 1 && record.record == pin.record)?;
+            Some(record)
+        }
+    };
+    let incomplete_scan =
+        limited(local, &format!("{stem}.scan"), 4096)?.is_some_and(|data| data != b"done");
+    Ok(History {
+        last_full,
+        last_fault,
+        incomplete_scan,
+    })
+}
+
 fn pass_name(pin: &Pin) -> String {
     format!("{}-{}.pass", pin.vault, pin.model)
 }

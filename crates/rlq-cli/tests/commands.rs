@@ -62,6 +62,16 @@ fn script_parity() -> Result<(), Box<dyn std::error::Error>> {
         Some(&Value::from("original"))
     );
     assert!(!vault.exists());
+    let row = history
+        .pointer("/data/checks/0")
+        .ok_or("no offline history")?;
+    assert!(row.get("last_full").is_some_and(Value::is_string));
+    assert_eq!(row.get("model_id"), listed.pointer("/data/models/0/id"));
+    assert_eq!(row.get("last_fault"), Some(&Value::Null));
+    assert_eq!(
+        history.pointer("/data/protection"),
+        Some(&serde_json::json!([]))
+    );
     fs::rename(&detached, &vault)?;
     let verified = invoke(b, &["check", "original", "--no-repair"], 0)?;
     assert_eq!(verified.pointer("/data/intact"), Some(&Value::Bool(true)));
@@ -88,6 +98,11 @@ fn script_parity() -> Result<(), Box<dyn std::error::Error>> {
     );
     invoke(b, &["check", "original", "--no-repair"], 0)?;
     assert_eq!(fs::read(&progress)?, b"incomplete");
+    let interrupted = invoke(a, &["vault", "list"], 0)?;
+    assert_eq!(
+        interrupted.pointer("/data/checks/0/incomplete_scan"),
+        Some(&Value::Bool(true))
+    );
     invoke(a, &["check", "original", "--yes"], 0)?;
     assert_eq!(fs::read(&progress)?, b"done");
     let before = fs::read(root.join("home/drives.json"))?;
@@ -112,6 +127,51 @@ fn script_parity() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(fs::read(&note)?, b"edit");
     invoke(b, &["check", "original", "--yes"], 0)?;
     assert_eq!(fs::read(note)?, b"test");
+    fs::rename(&vault, &detached)?;
+    let repaired = invoke(b, &["list", "original"], 0)?;
+    let row = repaired.pointer("/data/checks/0").ok_or("history")?;
+    assert_eq!(
+        row.pointer("/last_fault/damaged_blocks"),
+        Some(&Value::from(1))
+    );
+    assert!(
+        row.pointer("/last_fault/time")
+            .is_some_and(Value::is_string)
+    );
+    assert_eq!(row.get("incomplete_scan"), Some(&Value::Bool(false)));
+    let catalog = invoke(a, &["vault", "list"], 0)?;
+    assert_eq!(catalog.pointer("/data/checks/0"), Some(row));
+    let key = row.get("vault_id").and_then(Value::as_str).ok_or("id")?;
+    assert_eq!(
+        catalog.pointer(&format!("/data/drives/{key}/label")),
+        Some(&Value::from("drive"))
+    );
+    let plain = Command::new(a)
+        .args(["--plain", "--offline", "vault", "list"])
+        .env_clear()
+        .env("RELIQUARY_HOME", root.join("home"))
+        .output()?;
+    let out = String::from_utf8(plain.stdout)?;
+    assert!(
+        plain.status.success()
+            && out.contains("Damage last recorded")
+            && out.contains("Last full check passed")
+            && out.contains(key)
+    );
+    let fault = progress.with_extension("fault");
+    let original = fs::read(&fault)?;
+    let mut altered: Value = serde_json::from_slice(&original)?;
+    *altered.get_mut("record").ok_or("missing record")? = Value::from("0".repeat(64));
+    fs::write(&fault, altered.to_string())?;
+    invoke(a, &["vault", "list"], 6)?;
+    fs::write(&fault, original)?;
+    assert!(!vault.exists());
+    fs::rename(&detached, &vault)?;
+    invoke(a, &["check", "original", "--yes"], 0)?;
+    assert_eq!(
+        invoke(a, &["vault", "list"], 0)?.pointer("/data/checks/0/last_fault"),
+        row.get("last_fault")
+    );
     let record = dir.join("model.json");
     let sig = dir.join("model.json.sig");
     let raw = fs::read(&record)?;

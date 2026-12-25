@@ -458,7 +458,7 @@ pub struct Unfinished {
     pub action: String,
 }
 pub fn schemas() -> serde_json::Value {
-    serde_json::json!({"unfinished":schemars::schema_for!(Vec<Unfinished>),"discovery":schemars::schema_for!(Discovery),"protection":schemars::schema_for!(Vec<Protection>),"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection":schemars::schema_for!(Inspection)})
+    serde_json::json!({"checks":schemars::schema_for!(Vec<HistoricalCheck>),"unfinished":schemars::schema_for!(Vec<Unfinished>),"discovery":schemars::schema_for!(Discovery),"protection":schemars::schema_for!(Vec<Protection>),"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection":schemars::schema_for!(Inspection)})
 }
 
 use std::collections::BTreeMap;
@@ -524,6 +524,8 @@ pub struct Catalogue {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Remembered {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     #[serde(default)]
     pub descriptor: Option<String>,
     pub path: String,
@@ -577,4 +579,26 @@ pub struct PendingDisposal {
     pub observation: String,
     pub device: u64,
     pub inode: u64,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct HistoricalCheck {
+    pub vault_id: String,
+    pub model_id: String,
+    pub record_id: String,
+    pub last_full: Option<String>,
+    pub last_fault: Option<HistoricalFault>,
+    pub incomplete_scan: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct HistoricalFault {
+    pub time: String,
+    pub damaged_blocks: u64,
+    pub damaged_recovery: u64,
+    pub lengths_changed: u64,
+    pub differing_files: u64,
+    pub metadata_changed: bool,
+    pub extra: bool,
+    pub recovery_length_changed: bool,
 }

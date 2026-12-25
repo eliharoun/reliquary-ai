@@ -12,6 +12,7 @@ const INVALID: Failure = Failure(io::ErrorKind::InvalidData);
 
 pub struct Vault {
     pub id: Uuid,
+    pub label: Option<String>,
     reader_version: u64,
     record_digest: String,
     pub root: Directory,
@@ -88,6 +89,7 @@ impl Vault {
         Ok(Self {
             id,
             reader_version,
+            label: v.get("name").and_then(|s| s.as_str()).map(str::to_owned),
             record_digest: records::digest(&buf),
             public_key: field("public_key")?.into(),
             models: root.child("models")?,

@@ -166,6 +166,50 @@ fn safe(s: &str) -> String {
         })
         .collect()
 }
+fn show_drives(out: &mut String, map: &serde_json::Map<String, Value>) {
+    out.push_str(&t("historical"));
+    for (id, v) in map {
+        let label = v
+            .get("label")
+            .and_then(Value::as_str)
+            .map(safe)
+            .unwrap_or_default();
+        out.push_str(&format!("\n{label}  {}", safe(id)));
+        if let Some(time) = v.get("seen").and_then(Value::as_i64).and_then(display_time) {
+            out.push_str(&format!("\n  {}  {time}", t("last-seen")));
+        }
+    }
+}
+fn show_checks(out: &mut String, data: &Value) {
+    if let Some(rows) = data.get("checks").and_then(Value::as_array) {
+        for row in rows {
+            let Some(id) = row.get("model_id").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(vault) = row.get("vault_id").and_then(Value::as_str) else {
+                continue;
+            };
+            out.push_str(&format!(
+                "\n{}  {}\n  {}  {}",
+                t("history-vault"),
+                safe(vault),
+                t("copy-id"),
+                safe(id)
+            ));
+            if row.get("incomplete_scan") == Some(&Value::Bool(true)) {
+                out.push_str(&format!("\n  {}", t("history-incomplete")));
+            }
+            for (path, label) in [
+                ("/last_full", "history-full"),
+                ("/last_fault/time", "history-fault"),
+            ] {
+                if let Some(time) = row.pointer(path).and_then(Value::as_str) {
+                    out.push_str(&format!("\n  {}  {}", t(label), safe(time)));
+                }
+            }
+        }
+    }
+}
 fn text(data: &Value) -> String {
     if let Some(s) = data.as_str() {
         return s.lines().map(safe).collect::<Vec<_>>().join("\n");
@@ -180,6 +224,12 @@ fn text(data: &Value) -> String {
             None => "quick-unknown",
         };
         return t(status);
+    }
+    if let Some(map) = data.get("drives").and_then(Value::as_object) {
+        let mut out = String::new();
+        show_drives(&mut out, map);
+        show_checks(&mut out, data);
+        return out;
     }
     if let Some(models) = data.get("models").and_then(Value::as_array) {
         let mut out = if data.get("offline") == Some(&Value::Bool(true)) {
@@ -248,15 +298,10 @@ fn text(data: &Value) -> String {
             }
         }
         if let Some(map) = data.get("remembered").and_then(Value::as_object) {
-            out.push_str(&format!("\n{}", t("historical")));
-            for (id, v) in map {
-                out.push_str(&format!(
-                    "\n{}  {}",
-                    safe(id),
-                    v.get("seen").unwrap_or(&Value::Null)
-                ));
-            }
+            out.push('\n');
+            show_drives(&mut out, map);
         }
+        show_checks(&mut out, data);
         return out;
     }
     let prefix = match data.get("intact").and_then(Value::as_bool) {

@@ -133,6 +133,16 @@ verify payload bytes or refresh the full-check date. Use `--no-repair` for a
 full read. A changed signature or unexpected vault identity requires review.
 Keep independent evidence and avoid replacing the original files.
 
+### Check history while a drive is offline
+
+Use `rlq vault list` for remembered drive labels and dates, or `rlq list MODEL`
+for a disconnected vault you selected. The dates use UTC. The last full pass
+and most recent confirmed damage are separate entries. A successful repair
+preserves the damage report. A later interruption leaves a warning. The JSON
+`checks` array includes the vault, model and record IDs and damage counts.
+Quick checks, previews and `--no-repair` never record new damage. Historical
+entries cannot confirm that a separate backup is healthy.
+
 ## Refresh a backup
 
 From the source vault, preview `rlq copy /path/to/backup --dry-run` to check every

@@ -72,7 +72,12 @@ def run(root, acquire=None):
     cli(a, "copy", b, "--model", model, "--yes")
     check(next((b / "models/input").iterdir()))
     b.rename(root / "detached")
-    assert len(cli(a, "vault", "list")["drives"]) == 2
+    history = cli(a, "vault", "list")
+    assert len(history["drives"]) == 2
+    checks = [row for row in history["checks"] if row["model_id"] == model]
+    assert len(checks) == 2 and len({row["vault_id"] for row in checks}) == 2
+    assert all(row["last_full"] and not row["incomplete_scan"] for row in checks)
+    assert [row["last_fault"]["damaged_blocks"] for row in checks if row["last_fault"]] == [160]
     cli(a, "remove", model, "--yes")
     cli(a, "undo", "--yes")
     check(folder)

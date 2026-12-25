@@ -64,3 +64,9 @@ pub fn transfer_cancellation() -> std::sync::Arc<std::sync::atomic::AtomicBool> 
 pub fn select_cached_token(allowed: bool) -> bool {
     allowed && std::env::var_os("HF_TOKEN").is_none()
 }
+
+pub fn display_time(seconds: i64) -> Option<String> {
+    jiff::Timestamp::from_second(seconds)
+        .ok()
+        .map(|stamp| stamp.to_string())
+}

@@ -148,6 +148,69 @@ pub fn history(home: &Path) -> Result<Catalogue> {
     local.require_local_write()?;
     read_catalogue(&local)
 }
+/// Read historical evidence without probing a remembered filesystem path.
+pub fn historical_checks(
+    home: &Path,
+    catalogue: &Catalogue,
+    selection: Option<(&Path, Option<&str>)>,
+) -> Result<Vec<HistoricalCheck>> {
+    let mut rows = Vec::new();
+    if catalogue.drives.is_empty() {
+        return Ok(rows);
+    }
+    let local = Directory::absolute(&host_path(home.to_owned())?)?;
+    local.require_local_write()?;
+    let date = |seconds| {
+        Timestamp::from_second(seconds)
+            .map(|ts| ts.to_string())
+            .map_err(|_| Fault::Damage)
+    };
+    for (id, drive) in &catalogue.drives {
+        if selection.is_some_and(|(path, _)| Path::new(&drive.path) != path) {
+            continue;
+        }
+        let vault = records::id(id).map_err(|_| Fault::Damage)?;
+        let public = records::public(&drive.key).map_err(|_| Fault::Damage)?;
+        let fingerprint = records::digest(public.as_bytes());
+        for model in &drive.models {
+            if !model.confirmed
+                || selection
+                    .is_some_and(|(_, s)| s.is_some_and(|s| s != model.id && s != model.name))
+            {
+                continue;
+            }
+            let mid = records::id(&model.id).map_err(|_| Fault::Damage)?;
+            let pin = local.pin(vault, mid)?.ok_or(Fault::UnknownIdentity)?;
+            if pin.content != model.content_id || pin.fingerprint != fingerprint {
+                return Err(Fault::Damage);
+            }
+            let h = disk::check_history(&local, &pin)?;
+            let last_fault = if let Some(d) = h.last_fault {
+                Some(HistoricalFault {
+                    time: date(d.time)?,
+                    damaged_blocks: d.damaged_blocks,
+                    damaged_recovery: d.damaged_recovery,
+                    lengths_changed: d.lengths_changed,
+                    differing_files: d.differing_files,
+                    metadata_changed: d.metadata_changed,
+                    extra: d.extra,
+                    recovery_length_changed: d.recovery_length_changed,
+                })
+            } else {
+                None
+            };
+            rows.push(HistoricalCheck {
+                vault_id: id.clone(),
+                model_id: model.id.clone(),
+                record_id: pin.record,
+                last_full: h.last_full.map(date).transpose()?,
+                last_fault,
+                incomplete_scan: h.incomplete_scan,
+            });
+        }
+    }
+    Ok(rows)
+}
 /// Only an already registered, matching descriptor may supply an implicit vault.
 /// An occupied but invalid path is a conflict, never a reason to choose another.
 pub fn select_vault(home: &Path, executable: &Path, historical: bool) -> Result<VaultChoice> {
@@ -1447,6 +1510,7 @@ impl Context {
         c.drives.insert(
             v.id.to_string(),
             Remembered {
+                label: v.label.clone(),
                 descriptor: Some(v.descriptor_digest().into()),
                 path,
                 seen: Timestamp::now().as_second(),

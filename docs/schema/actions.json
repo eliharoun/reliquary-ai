@@ -225,6 +225,12 @@
           "key": {
             "type": "string"
           },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "models": {
             "items": {
               "$ref": "#/$defs/Model"
@@ -352,6 +358,102 @@
     ],
     "title": "Catalogue",
     "type": "object"
+  },
+  "checks": {
+    "$defs": {
+      "HistoricalCheck": {
+        "properties": {
+          "incomplete_scan": {
+            "type": "boolean"
+          },
+          "last_fault": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/HistoricalFault"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_full": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model_id": {
+            "type": "string"
+          },
+          "record_id": {
+            "type": "string"
+          },
+          "vault_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "vault_id",
+          "model_id",
+          "record_id",
+          "incomplete_scan"
+        ],
+        "type": "object"
+      },
+      "HistoricalFault": {
+        "properties": {
+          "damaged_blocks": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "damaged_recovery": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "differing_files": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "extra": {
+            "type": "boolean"
+          },
+          "lengths_changed": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "metadata_changed": {
+            "type": "boolean"
+          },
+          "recovery_length_changed": {
+            "type": "boolean"
+          },
+          "time": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "time",
+          "damaged_blocks",
+          "damaged_recovery",
+          "lengths_changed",
+          "differing_files",
+          "metadata_changed",
+          "extra",
+          "recovery_length_changed"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "items": {
+      "$ref": "#/$defs/HistoricalCheck"
+    },
+    "title": "Array_of_HistoricalCheck",
+    "type": "array"
   },
   "discovery": {
     "$defs": {
