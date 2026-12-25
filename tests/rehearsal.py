@@ -11,8 +11,13 @@ import platform
 import tomllib
 import kit_media
 
+if not __debug__:
+    raise RuntimeError("The rehearsal requires Python assertions")
+
 ROOT = Path.cwd()
 OUT = Path(tempfile.mkdtemp(prefix="rehearsal-", dir=ROOT/"target"))
+BUILT = OUT/"build/release"
+NAMES = ("rlq", "reliquary", "rlq-recover")
 KIT = OUT / "kit"
 SOURCE = KIT / "source"
 SOURCE.mkdir(parents=True)
@@ -94,7 +99,9 @@ def prepare():
     (SOURCE/".cargo/config.toml").write_bytes(vendor.stdout)
     env = dict(os.environ, CARGO_HOME=str(OUT/"empty-cache"),
                CARGO_TARGET_DIR=str(OUT/"build"), CARGO_NET_OFFLINE="true")
-    env.pop("RUSTC_WRAPPER", None)
+    for name in ("RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "RUSTFLAGS",
+                 "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_TARGET", "CARGO_BUILD_RUSTFLAGS"):
+        env.pop(name, None)
     meta = run(CARGO, "metadata", "--frozen", "--format-version", "1",
                cwd=SOURCE, env=env, stdout=subprocess.PIPE)
     packages = json.loads(meta.stdout)["packages"]
@@ -105,8 +112,25 @@ def prepare():
     assert all(n not in tree for n in (b"reqwest ", b"rustls ", b"tokio "))
     run(CARGO, "build", "--frozen", "--release", "-p", "rlq-cli", "--no-default-features",
         "--bin", "rlq-recover", cwd=SOURCE, env=env)
-    copy_new(OUT/"build/release/rlq-recover", KIT/"rlq-recover")
-    assert b"RLQ_FIXTURE_" not in (KIT/"rlq-recover").read_bytes()
+    copy_new(BUILT/"rlq-recover", KIT/"rlq-recover")
+    run(CARGO, "build", "--frozen", "--release", "-p", "rlq-cli",
+        "--bin", "rlq", "--bin", "reliquary", cwd=SOURCE, env=env)
+    assert digest(BUILT/"rlq-recover") == digest(KIT/"rlq-recover")
+    for name in NAMES:
+        binary = BUILT/name
+        assert binary.is_file() and not binary.is_symlink()
+        assert all(marker not in binary.read_bytes() for marker in
+                   (b"RLQ_FIXTURE_", b"RLQ_TEST_", b"synthetic-sentinel"))
+    provenance = KIT/"provenance.json"
+    details = json.loads(provenance.read_bytes())
+    details["native_build"] = "cargo build --frozen --release -p rlq-cli --bin rlq --bin reliquary"
+    details["outputs"] = {name:digest(BUILT/name) for name in NAMES}
+    inputs = {file.relative_to(SOURCE).as_posix():digest(file)
+              for file in sorted(SOURCE.rglob("*")) if file.is_file()}
+    (KIT/"source-digests.json").write_text(json.dumps(inputs,sort_keys=True))
+    details["source_inventory_sha256"] = digest(KIT/"source-digests.json")
+    provenance.write_text(json.dumps(details,indent=2))
+    assert str(ROOT) not in provenance.read_text()
     run(KIT/"rlq-recover", "--version", env={})
     print("Vendored packages", len(packages), flush=True)
     return target
@@ -181,7 +205,7 @@ def sign_test(target):
         key=kit_media.sign(media,target)
         (OUT/"independent-kit-key.txt").write_text(key+"\n")
         with tempfile.TemporaryDirectory() as tmp:
-            kit_media.exercise(ROOT/"target/release/rlq",media,key,Path(tmp).resolve(),target)
+            kit_media.exercise(BUILT/"rlq",media,key,Path(tmp).resolve(),target)
         print("Signed offline media verified on vault creation",target,flush=True)
     print("Private kit", OUT.name, digest(OUT/"local-kit.tar.gz"), flush=True)
 
@@ -198,13 +222,13 @@ def recovery_test(root):
     expected = digest(payload)
 
     def main(*args):
-        run(ROOT/"target/release/rlq", "--json", "--vault", vault, *args, "--yes",
+        run(BUILT/"rlq", "--json", "--vault", vault, *args, "--yes",
             env=dict(RELIQUARY_OFFLINE="1", RELIQUARY_HOME=str(home)),
             stdout=subprocess.PIPE, timeout=90)
 
     main("vault", "create")
     assert "recovery/README.txt" in (vault/"START-HERE.txt").read_text()
-    assert (vault/"recovery/README.txt").read_bytes() == (ROOT/"locales/en/recovery.txt").read_bytes()
+    assert (vault/"recovery/README.txt").read_bytes() == (SOURCE/"locales/en/recovery.txt").read_bytes()
     main("save", source)
     main("recovery", "export", "sample", "--to", proof, "--with-index")
     home.rename(root/"unavailable")
@@ -235,11 +259,11 @@ def recovery_test(root):
 
 def native_package(key, allowed):
     """Private host smoke archive. No writes to an installed location."""
-    names = ("rlq", "reliquary", "rlq-recover")
+    names = NAMES
     package = OUT/f"private-{platform.system()}-{platform.machine()}.tar.gz"
-    tools = {name: ROOT/"target/release"/name for name in names}
-    tools.update({name: ROOT/name for name in ("README.md", "LICENSE", "SECURITY.md")})
-    for label in ("dependencies.json","provenance.json","THIRD-PARTY-NOTICES.txt"):
+    tools = {name: BUILT/name for name in names}
+    tools.update({name: SOURCE/name for name in ("README.md", "LICENSE", "SECURITY.md")})
+    for label in ("dependencies.json","provenance.json","source-digests.json","THIRD-PARTY-NOTICES.txt"):
         tools[label] = KIT/label
     with tarfile.open(package, "x:gz") as tar:
         for name, path in tools.items():
@@ -249,11 +273,30 @@ def native_package(key, allowed):
             tar.add(path, arcname=name)
     sums = OUT/"native.sha256"
     sums.write_text(f"{digest(package)}  {package.name}\n")
+    def verified():
+        with sums.open("rb") as stream:
+            result = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", allowed,
+                "-I", "fixture", "-n", "rlq-native", "-s", str(sums)+".sig"],
+                stdin=stream, capture_output=True)
+        return (result.returncode == 0 and
+                sums.read_bytes() == f"{digest(package)}  {package.name}\n".encode())
+
+    assert not verified()
     run("ssh-keygen", "-Y", "sign", "-f", key, "-n", "rlq-native", sums)
-    with sums.open("rb") as stream:
-        run("ssh-keygen", "-Y", "verify", "-f", allowed, "-I", "fixture",
-            "-n", "rlq-native", "-s", str(sums)+".sig", stdin=stream)
-    assert sums.read_text() == f"{digest(package)}  {package.name}\n"
+    assert verified()
+    original = package.read_bytes()
+    signed = sums.read_bytes()
+    with package.open("ab") as stream:
+        stream.write(b"changed")
+    assert not verified()
+    sums.write_text(f"{digest(package)}  {package.name}\n")
+    assert not verified()
+    package.write_bytes(original)
+    sums.write_bytes(signed)
+    assert verified()
+    manifest = json.loads((KIT/"provenance.json").read_bytes())
+    assert manifest["source_inventory_sha256"] == digest(KIT/"source-digests.json")
+    assert manifest["outputs"] == {name:digest(tools[name]) for name in names}
     with tempfile.TemporaryDirectory() as tmp, tarfile.open(package) as tar:
         dest = Path(tmp).resolve()
         assert sorted(tar.getnames()) == sorted(tools)
@@ -262,10 +305,13 @@ def native_package(key, allowed):
             data = tar.extractfile(member).read()
             assert hashlib.sha256(data).hexdigest() == digest(tools[member.name])
             if member.name in names:
+                assert hashlib.sha256(data).hexdigest() == manifest["outputs"][member.name]
                 path = dest/member.name
-                path.write_bytes(data)
+                with path.open("xb") as exe:
+                    exe.write(data)
                 path.chmod(0o700)
-                run(path, "--version", env={}, cwd=dest)
+        for name in names:
+            run(dest/name, "--version", env={}, cwd=dest)
         alias = dest/"alias-only"
         alias.mkdir()
         (alias/"reliquary").write_bytes(b"existing")
@@ -278,9 +324,9 @@ def native_package(key, allowed):
 def collisions():
     with tempfile.TemporaryDirectory() as root:
         dest = Path(root)
-        for name in ("reliquary", "rlq", "rlq-recover"):
+        for name in NAMES:
             path = dest/name
-            copy_new(ROOT/"target/release"/name, path)
+            copy_new(BUILT/name, path)
             run(path, "--version", env={})
             before = digest(path)
             try:
@@ -289,6 +335,14 @@ def collisions():
                 assert before == digest(path)
             else:
                 raise AssertionError(name)
+            link = dest/(name+".link")
+            link.symlink_to(path)
+            try:
+                copy_new(BUILT/name, link)
+            except FileExistsError:
+                assert link.is_symlink() and digest(path) == before
+            else:
+                raise AssertionError("followed occupied link")
 
 
 if __name__ == "__main__":

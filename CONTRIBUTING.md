@@ -50,6 +50,9 @@ cargo build --locked --release -p rlq-cli
 cargo build --locked --release -p rlq-cli --no-default-features --bin rlq-recover
 cargo build --locked --profile test -p rlq-cli -p rlq-source --features rlq-source/fixture-hub --bin rlq
 cp target/debug/rlq target/fixture-rlq
+python3 -B tests/delivery.py
+python3 -B tests/parallel_faults.py
+python3 -B tests/alternative.py
 python3 -B tests/transfer_control.py
 python3 -B tests/https_file.py
 python3 -B tests/https_gate.py
@@ -66,3 +69,19 @@ and sends SIGINT after 512 MiB. It validates approval replay refusal, checks
 the fresh plan, compares checkpoint reuse, checks publisher evidence, damages
 only its own disposable copy and exercises repair, copy and undo. Do not run
 this live trial as part of ordinary CI. Do not use Python optimisation flags.
+
+## Private native package checklist
+
+- Use a disposable Unix checkout with a pinned toolchain, working native
+  build tools, OpenSSH signing support and the locked Cargo sources cached.
+  Run the dependency and workspace checks first.
+- Run `python3 -B tests/rehearsal.py` with assertions enabled. It rebuilds
+  the recovery tool and both aliases in a fresh build directory from the
+  same vendored sources. Check the printed host, inventory and artifact
+  hashes. Keep the independent test signer separate from the archive.
+- Inspect `provenance.json` and the SHA-256 entries in `source-digests.json`.
+  Match the source inventory digest and the three output digests. Check
+  the dependency inventory and notices before any distribution decision.
+- Record the native target and clean-host results separately. This rehearsal
+  uses temporary paths and disposable keys. It cannot establish release
+  trust, package-manager behaviour or compatibility on another target.
