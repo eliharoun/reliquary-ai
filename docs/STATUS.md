@@ -395,3 +395,7 @@ Vault, actions, schema, CLI, English and tests/fit.py now distinguish archive-on
 ### 2.4 Authenticate and bound gateway requests and streaming
 
 Engine gateway and lockfile updated. Format, policy, schema, Clippy, build, 99 workspace tests, deny and diff passed. After adding the relay, all seven engine tests and workspace Clippy passed. Synthetic 16 KiB cancellation verified. HTTP framing, private scoped persistence, per-route adapter compatibility, transport deadlines and live forwarding remain pending.
+
+### 2.5 Separate network probe evidence from offline mode
+
+Engine isolation classification and tests/isolation.py added. Format, policy, schema, Clippy, locked build, 101 workspace tests, deny and diff passed. On this Mac the initial nc probe was inconclusive. Isolated Python reported PermissionError on all four local controls under one sandbox-exec profile with functional Unix IPC. No DNS, inherited-handle, actual session or other OS enforcement proof.

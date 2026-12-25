@@ -1,0 +1,91 @@
+//! Evidence for one session only. A disconnected control is inconclusive.
+use serde::Serialize;
+#[derive(Serialize, PartialEq, Eq, Debug, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum Coverage {
+    Untested,
+    Blocked,
+    Reachable,
+}
+impl Coverage {
+    pub fn observe(control: bool, restricted: Option<bool>) -> Self {
+        match (control, restricted) {
+            (_, Some(true)) => Self::Reachable,
+            (true, Some(false)) => Self::Blocked,
+            _ => Self::Untested,
+        }
+    }
+}
+#[derive(Serialize, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Protection {
+    Missing,
+    Partial,
+    Enforced,
+}
+#[derive(Serialize, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Method {
+    None,
+    LandlockTcp,
+    Namespace,
+    MacSandbox,
+}
+#[derive(Serialize)]
+pub struct Evidence {
+    pub application_offline: bool,
+    pub method: Method,
+    pub private_ipc: bool,
+    pub tcp4: Coverage,
+    pub tcp6: Coverage,
+    pub udp4: Coverage,
+    pub udp6: Coverage,
+    pub dns: Coverage,
+    pub inherited: Coverage,
+}
+impl Evidence {
+    pub fn protection(&self) -> Protection {
+        let tests = [
+            self.tcp4,
+            self.tcp6,
+            self.udp4,
+            self.udp6,
+            self.dns,
+            self.inherited,
+        ];
+        if self.method == Method::None || !self.private_ipc || !tests.contains(&Coverage::Blocked) {
+            return Protection::Missing;
+        }
+        if self.method != Method::LandlockTcp && tests.iter().all(|t| *t == Coverage::Blocked) {
+            Protection::Enforced
+        } else {
+            Protection::Partial
+        }
+    }
+}
+#[test]
+fn f18_disconnected_is_not_isolated() {
+    use Coverage::*;
+    assert_eq!(Coverage::observe(false, Some(false)), Untested);
+    let mut e = Evidence {
+        application_offline: true,
+        method: Method::None,
+        private_ipc: true,
+        tcp4: Blocked,
+        tcp6: Blocked,
+        udp4: Blocked,
+        udp6: Blocked,
+        dns: Untested,
+        inherited: Untested,
+    };
+    assert_eq!(e.protection(), Protection::Missing);
+    e.method = Method::MacSandbox;
+    assert_eq!(e.protection(), Protection::Partial);
+    e.inherited = Blocked;
+    e.dns = Blocked;
+    assert_eq!(e.protection(), Protection::Enforced);
+    e.method = Method::LandlockTcp;
+    assert_eq!(e.protection(), Protection::Partial);
+    e.private_ipc = false;
+    assert_eq!(e.protection(), Protection::Missing);
+}

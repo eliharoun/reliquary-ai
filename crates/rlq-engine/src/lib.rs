@@ -3,4 +3,5 @@
 pub mod archive;
 pub mod gateway;
 pub mod health;
+pub mod isolation;
 pub mod release;
