@@ -15,6 +15,8 @@ help = Reliquary-ai · Local model archives
     save FOLDER                Save a local folder as an archive.
     add --discover             List local provider candidates without copying.
     add FOLDER [--discover]    Preview or copy a local archive.
+    open                       Show local requirements if chat cannot start.
+    run MODEL --dry-run        Verify the model and inspect launch eligibility.
     fit [MODEL]                Estimate memory. Try --on "32GB Mac".
                                --context sets the number of tokens.
     engines list               List local engine folders without running them.
@@ -46,6 +48,14 @@ invalid = Reliquary-ai does not recognise this command. Your files are unchanged
     Run reliquary --help to see the available options.
 version = Reliquary-ai { $version }
 start = This drive holds local archives saved with Reliquary-ai.
+    Before opening any drive program, independently verify the signed bundle,
+    including its launcher, libraries and program. Use a trusted verifier
+    obtained separately. Stop on any mismatch or unexpected OS warning.
+    With a verified bundle, double-click Start on Windows.cmd or
+    Start on Mac.command. On Linux run sh start-on-linux.sh from this drive.
+    Without a verified bundle, use a separately trusted installation and run
+    reliquary open --vault followed by the quoted full path to this drive.
+    Chat needs a verified runtime. Do not disable OS security to start it.
     Open models, choose a version and open files. Never run scripts found there.
     In a model folder run sha256sum -c SHA256SUMS on Linux or
     shasum -a 256 -c SHA256SUMS on macOS. Keep a second checked copy.
@@ -259,3 +269,4 @@ chat-send = Send
 chat-input = Your message
 chat-failure = Chat stopped. Open a new private link to try again.
 chat-clear = Clear this page
+open-unavailable = No verified runtime is available for chat. Review memory requirements below.

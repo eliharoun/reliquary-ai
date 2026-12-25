@@ -43,6 +43,8 @@ def exercise(root):
         return {p:p.stat().st_mtime_ns for p in root.rglob("*")}
     before=snapshot()
     for binary in ["rlq","reliquary"]:
+        run(binary,"open",status=6)
+        assert run(binary,"open","--dry-run")["estimates"]
         preview=run(binary,"run","sample","--no-history","--dry-run")
         assert preview["status"]=="archive_only" and not preview["execution"]
         run(binary,"run","sample","--yes",status=6)

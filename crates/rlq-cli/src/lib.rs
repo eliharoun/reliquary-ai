@@ -45,6 +45,7 @@ struct Options {
 }
 #[derive(Subcommand)]
 enum Cmd {
+    Open,
     Run {
         model: String,
         #[arg(long)]

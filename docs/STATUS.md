@@ -407,3 +407,7 @@ Engine session and terminal controls passed format, policy, schema, workspace Cl
 ### 2.7 Validate provider import previews and original file checks
 
 Engine provider and archive code plus tests/contracts/ollama.py. Format, policy, schema, Clippy, locked build, 104 workspace tests, deny and diff passed. Installed Ollama 0.35.1 create help, version, synthetic discovery, sealed copy, source preservation and offline check passed. LM Studio unavailable. Real provider imports, Windows paths, verified destination containment, launch and post-import qualification remain pending.
+
+### 2.8 Add portable launcher templates and offline open inspection
+
+Packaging templates, English instructions, CLI, tests/launchers.py and tests/fit.py. Format, policy, schema, Clippy, locked build, 104 workspace tests, deny and diff passed. Native Mac argument boundaries and missing-target failure passed. Both aliases preserved fixture state. Signed bundle installation, Windows and Linux execution, proven selection and clean-host browser launch remain pending.

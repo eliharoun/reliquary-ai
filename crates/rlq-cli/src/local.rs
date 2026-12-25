@@ -356,6 +356,20 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }};
     }
     let input = match o.command {
+        Some(Cmd::Open) => {
+            *action = "open";
+            if stored.is_some() || o.yes {
+                return Err(Fault::Invalid);
+            }
+            let report = json!(cx.fit(None, None, None)?);
+            if o.dry_run {
+                return Ok((0, success("open", report, &[t("open-unavailable")])));
+            }
+            return Ok((
+                6,
+                json!({"schema":1,"action":"open","ok":false,"error":{"code":"NO_VERIFIED_RUNTIME","message":t("open-unavailable"),"inspection":report,"safe":t("safe"),"next":["rlq engines list"]},"warnings":[]}),
+            ));
+        }
         Some(Cmd::Run {
             model,
             engine,
