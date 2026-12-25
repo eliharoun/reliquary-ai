@@ -191,10 +191,11 @@ fn text(data: &Value) -> String {
         };
         if let Some(jobs) = data.get("unfinished").and_then(Value::as_array) {
             for job in jobs {
-                let label = if job.get("action").and_then(Value::as_str) == Some("copy") {
-                    "resume-copy"
-                } else {
-                    "resume-save"
+                let label = match job.get("action").and_then(Value::as_str) {
+                    Some("copy") => "resume-copy",
+                    Some("save") => "resume-save",
+                    Some("delete") => "delete-residual",
+                    _ => "unfinished-hint",
                 };
                 if let Some(id) = job.get("operation_id").and_then(Value::as_str) {
                     out.push_str(&format!("\n{}  {}", t(label), safe(id)));

@@ -77,6 +77,15 @@ pub fn unfinished(vault: &Vault, local: &Directory) -> Result<Vec<(Uuid, String)
             jobs.push((item.job, item.action));
         }
     }
+    // A staging name is a warning only. Never open it to resume deletion.
+    for (name, directory) in vault.staging.entries()? {
+        if let Some(suffix) = name.strip_prefix("delete-") {
+            let (op, rest) = suffix.split_at_checked(36).ok_or(BAD)?;
+            let model = rest.strip_prefix('-').ok_or(BAD)?;
+            ensure(directory && records::id(model).is_ok())?;
+            jobs.push((records::id(op).map_err(|_| BAD)?, "delete".into()));
+        }
+    }
     vault.unchanged()?;
     Ok(jobs)
 }

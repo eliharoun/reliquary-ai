@@ -333,3 +333,154 @@ fn incremental_vault_copy_revalidates_and_preserves_destination() -> Result<()> 
     fs::remove_dir_all(root).map_err(io)?;
     Ok(())
 }
+
+#[test]
+fn permanent_batch_crashes() -> Result<()> {
+    const CHILD: &str = "RLQ_TEST_DISPOSAL_CHILD";
+    let io = |_: std::io::Error| Fault::Storage;
+    if let Some(path) = std::env::var_os(CHILD) {
+        let root = std::path::PathBuf::from(path);
+        let cx = context(&root)?;
+        let plan: Plan = serde_json::from_slice(&fs::read(root.join("plan")).map_err(io)?)
+            .map_err(|_| Fault::Invalid)?;
+        let stop = std::env::var("RLQ_TEST_PHASE").map_err(|_| Fault::Invalid)?;
+        cx.apply(
+            &plan.input,
+            &plan,
+            Approval::permanent(&plan, plan.confirmation()?)?,
+            |e| {
+                if e.phase == stop {
+                    std::process::exit(77)
+                }
+            },
+        )?;
+        return Err(Fault::Invalid);
+    }
+    for (direct, phase) in [
+        (true, "delete-staged"),
+        (false, "delete-intent"),
+        (false, "delete-staged"),
+        (false, "delete-retired"),
+        (false, "delete-finished"),
+    ] {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .map_err(io)?
+            .join(uuid::Uuid::now_v7().to_string());
+        let source = root.join("source");
+        fs::create_dir_all(&source).map_err(io)?;
+        let cx = context(&root)?;
+        apply(
+            &cx,
+            Input::Create {
+                name: "vault".into(),
+            },
+        )?;
+        for name in ["first", "second"] {
+            fs::write(source.join("payload"), name).map_err(io)?;
+            let id = apply(
+                &cx,
+                Input::Add {
+                    name: name.into(),
+                    source: source.to_string_lossy().into(),
+                    kind: "folder".into(),
+                    item: None,
+                },
+            )?
+            .model_id
+            .ok_or(Fault::Missing)?;
+            if direct {
+                break;
+            }
+            apply(&cx, Input::Remove { model: id })?;
+        }
+        let input = if direct {
+            Input::Destroy {
+                model: "first".into(),
+            }
+        } else {
+            Input::EmptyTrash { model: None }
+        };
+        let p = cx.plan(input.clone())?;
+        assert_eq!(p.deletions.len(), if direct { 1 } else { 2 });
+        fs::write(
+            root.join("plan"),
+            serde_json::to_vec(&p).map_err(|_| Fault::Invalid)?,
+        )
+        .map_err(io)?;
+        let status = Command::new(std::env::current_exe().map_err(io)?)
+            .args(["--exact", "permanent_batch_crashes"])
+            .env(CHILD, &root)
+            .env("RLQ_TEST_PHASE", phase)
+            .status()
+            .map_err(io)?;
+        assert_eq!(status.code(), Some(77));
+        let state = root.join("local/drives.json");
+        let before = fs::read(&state).map_err(io)?;
+        let stage = root.join("vault/.reliquary/staging").join(format!(
+            "delete-{}-{}",
+            p.plan_id,
+            p.deletions.first().ok_or(Fault::Invalid)?.model.id
+        ));
+        let residual = matches!(phase, "delete-staged" | "delete-retired");
+        assert_eq!(stage.exists(), residual);
+        assert_eq!(
+            cx.unfinished()?
+                .iter()
+                .any(|j| j.action == "delete" && j.operation_id == p.plan_id),
+            residual
+        );
+        if phase == "delete-staged" {
+            let receipt = root.join("local").join(format!("{}.receipt", p.plan_id));
+            fs::write(&receipt, b"wrong").map_err(io)?;
+            assert!(cx.catalogue().is_err());
+            fs::write(&receipt, p.plan_hash.as_bytes()).map_err(io)?;
+            fs::rename(&stage, root.join("saved")).map_err(io)?;
+            fs::create_dir(&stage).map_err(io)?;
+            assert!(cx.catalogue().is_err());
+            fs::remove_dir(&stage).map_err(io)?;
+            fs::rename(root.join("saved"), &stage).map_err(io)?;
+        }
+        if direct {
+            let c = cx.catalogue()?;
+            assert!(c.drives.values().all(|d| d.models.is_empty()));
+            assert!(c.inverse.is_empty());
+            assert!(cx.plan(Input::Undo).is_err());
+            assert_eq!(fs::read(&state).map_err(io)?, before);
+            fs::remove_dir_all(root).map_err(io)?;
+            continue;
+        }
+        let expected = if phase == "delete-intent" { 2 } else { 1 };
+        for _ in 0..2 {
+            assert_eq!(cx.catalogue()?.trash.len(), expected);
+            assert_eq!(cx.plan(input.clone())?.deletions.len(), expected);
+        }
+        assert_eq!(fs::read(&state).map_err(io)?, before);
+        assert!(matches!(
+            cx.apply(
+                &input,
+                &p,
+                Approval::permanent(&p, p.confirmation()?)?,
+                |_| {}
+            ),
+            Err(Fault::Replay)
+        ));
+        let fresh = cx.plan(input.clone())?;
+        assert!(
+            cx.apply(&input, &fresh, Approval::script(&fresh), |_| {})
+                .is_err()
+        );
+        cx.apply(
+            &input,
+            &fresh,
+            Approval::permanent(&fresh, fresh.confirmation()?)?,
+            |_| {},
+        )?;
+        assert!(cx.catalogue()?.trash.is_empty());
+        if residual {
+            assert_eq!(fs::read(stage.join("files/payload")).map_err(io)?, b"first");
+        }
+        fs::remove_dir_all(root).map_err(io)?;
+    }
+    Ok(())
+}

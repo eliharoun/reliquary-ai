@@ -509,6 +509,8 @@ impl Inverse {
 #[serde(deny_unknown_fields)]
 pub struct Catalogue {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub retiring: BTreeMap<String, PendingDisposal>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub inverse: BTreeMap<String, Inverse>,
     #[serde(default)]
     pub pending: BTreeMap<String, PendingMove>,
@@ -563,4 +565,16 @@ pub struct LocalCandidate {
     pub folder: String,
     pub item: Option<String>,
     pub verified: bool,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PendingDisposal {
+    pub operation: String,
+    pub approval: String,
+    pub model: Model,
+    pub trash_leaf: Option<String>,
+    pub observation: String,
+    pub device: u64,
+    pub inode: u64,
 }

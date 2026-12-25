@@ -127,6 +127,48 @@
         ],
         "type": "object"
       },
+      "PendingDisposal": {
+        "additionalProperties": false,
+        "properties": {
+          "approval": {
+            "type": "string"
+          },
+          "device": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "inode": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model": {
+            "$ref": "#/$defs/Model"
+          },
+          "observation": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string"
+          },
+          "trash_leaf": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "operation",
+          "approval",
+          "model",
+          "observation",
+          "device",
+          "inode"
+        ],
+        "type": "object"
+      },
       "PendingMove": {
         "additionalProperties": false,
         "properties": {
@@ -287,6 +329,12 @@
           "$ref": "#/$defs/PendingMove"
         },
         "default": {},
+        "type": "object"
+      },
+      "retiring": {
+        "additionalProperties": {
+          "$ref": "#/$defs/PendingDisposal"
+        },
         "type": "object"
       },
       "trash": {

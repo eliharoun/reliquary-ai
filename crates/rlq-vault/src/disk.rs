@@ -1611,6 +1611,12 @@ pub struct Disposal {
     leaf: String,
 }
 impl Disposal {
+    pub fn identity(&self) -> crate::fsx::Object {
+        self.dir.identity()
+    }
+    pub fn trash_leaf(&self) -> Option<String> {
+        self.group.is_none().then(|| self.leaf.clone())
+    }
     pub fn inspect(v: &Vault, local: &Directory, group: Option<&str>, leaf: &str) -> Result<Self> {
         let dir = match group {
             Some(g) => v.models.child(g)?.child(leaf)?,
@@ -1641,6 +1647,7 @@ impl Disposal {
         local: &Directory,
         tx: &crate::layout::Transaction<'_>,
         job: Uuid,
+        staged: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
         tx.verify()?;
         ensure(self.check.pin.vault == v.id && inspect(v, local, &self.dir)? == self.check)?;
@@ -1661,6 +1668,9 @@ impl Disposal {
         ensure(
             moved.identity() == self.dir.identity() && inspect(v, local, &moved)? == self.check,
         )?;
+        // Catalogue retirement must be durable before the first unlink.
+        staged()?;
+        tx.verify()?;
         moved.unlink_checked(&self.files, || tx.verify())
     }
 }

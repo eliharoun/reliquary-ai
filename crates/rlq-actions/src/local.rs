@@ -1,3 +1,4 @@
+mod disposal;
 use crate::contract::*;
 use jiff::Timestamp;
 use rlq_vault::{
@@ -1186,26 +1187,21 @@ impl Context {
                 }
                 tx.record(id, rlq_vault::fsx::Phase::Intent, "delete")?;
                 for (target, entry) in targets.into_iter().zip(&selected) {
-                    target.apply(&v, &local, &tx, id)?;
-                    if catalogue
-                        .inverse
-                        .get(&v.id.to_string())
-                        .is_some_and(|step| match step {
-                            Inverse::Added { model, .. }
-                            | Inverse::CopyGoal { model, .. }
-                            | Inverse::Priority { model, .. } => model == &entry.model.id,
-                        })
-                    {
-                        catalogue.inverse.remove(&v.id.to_string());
+                    if Timestamp::now().as_second() >= p.expires_at {
+                        return Err(Fault::Expired);
                     }
-                    if matches!(input, Input::EmptyTrash { .. }) {
-                        catalogue.trash.retain(|r| {
-                            r.vault != v.id.to_string() || r.original.id != entry.model.id
-                        });
-                        local.save_catalogue(
-                            &serde_json::to_vec(&catalogue).map_err(|_| Fault::Storage)?,
-                        )?;
-                    }
+                    let key = v.id.to_string();
+                    disposal::prepare(&local, &mut catalogue, &v, p, entry, &target)?;
+                    emit("delete-intent", None, 0);
+                    target.apply(&v, &local, &tx, id, || {
+                        emit("delete-staged", None, 0);
+                        disposal::retire(&mut catalogue, &key)
+                            .and_then(|_| disposal::persist(&local, &catalogue))
+                            .map_err(|_| Failure(ErrorKind::InvalidData))?;
+                        emit("delete-retired", None, 0);
+                        Ok(())
+                    })?;
+                    emit("delete-finished", None, 0);
                 }
                 tx.record(id, rlq_vault::fsx::Phase::Completed, "delete")?;
                 (v.id, None)
@@ -1354,7 +1350,7 @@ impl Context {
     // proven by the two names, private receipt, physical identity and seal.
     pub fn catalogue(&self) -> Result<Catalogue> {
         let mut c = self.raw_catalogue()?;
-        if c.pending.is_empty() {
+        if c.pending.is_empty() && c.retiring.is_empty() {
             return Ok(c);
         }
         let Some(local) = self.local(false)? else {
@@ -1365,6 +1361,9 @@ impl Context {
         };
         let v = Vault::open(root)?;
         let key = v.id.to_string();
+        if c.retiring.contains_key(&key) {
+            disposal::reconcile(&mut c, &v, &local, &self.vault)?;
+        }
         let Some(p) = c.pending.remove(&key) else {
             return Ok(c);
         };

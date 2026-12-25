@@ -255,4 +255,8 @@ authenticated entries with private, unlinked contents are eligible.
 Permanent deletion cannot be undone. It makes no guarantee of secure
 erasure or space reclaimed. A device failure can leave an incomplete batch
 or residual files in private staging. Stop and inspect the drive before
-attempting further changes.
+attempting further changes. Use `rlq list` to check for a staging warning.
+A staged item may still occupy space. The catalogue checks the move against
+the approval receipt and archive identity. It never resumes deletion while
+reading the catalogue. Preview the remaining trash again and approve the new
+selection separately. Leave staged files alone if any evidence conflicts.
