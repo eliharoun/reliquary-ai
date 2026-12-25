@@ -356,6 +356,7 @@ impl Context {
             records::id(&model.id).map_err(|_| Fault::Damage)?,
         )?;
         Ok(QuickInspection {
+            incomplete_scan: q.incomplete_scan,
             model,
             quick: true,
             complete: q.complete,
@@ -2024,7 +2025,7 @@ fn health(confirmed: bool, q: &disk::Quick, now: i64) -> Health {
     if !q.complete || q.unchanged == Some(false) {
         return Health::Changed;
     }
-    if !confirmed {
+    if !confirmed || q.incomplete_scan {
         return Health::Unconfirmed;
     }
     let Some(t) = q.last_full else {
@@ -2071,6 +2072,7 @@ impl Context {
                     independent_backups_confirmed: 0,
                 });
             item.current_models.push(CopyEvidence {
+                incomplete_scan: q.incomplete_scan,
                 model_id: m.id.clone(),
                 last_full: q.last_full,
                 status: health(m.confirmed, &q, now),
@@ -2271,11 +2273,15 @@ mod health_tests {
     fn f13_age_and_change_supersede_prior_pass() {
         let now = 2_000_000_000;
         let mut q = disk::Quick {
+            incomplete_scan: false,
             complete: true,
             unchanged: Some(true),
             last_full: Some(now - 180 * 86400),
         };
         assert_eq!(health(true, &q, now), Health::Recent);
+        q.incomplete_scan = true;
+        assert_eq!(health(true, &q, now), Health::Unconfirmed);
+        q.incomplete_scan = false;
         assert_eq!(health(true, &q, now + 1), Health::Stale);
         q.last_full = Some(now + 1);
         assert_eq!(health(true, &q, now), Health::Unconfirmed);

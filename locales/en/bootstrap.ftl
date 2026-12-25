@@ -223,3 +223,4 @@ copy-goal = Independent copy goal
 undo-goal = Restore the previous copy goal.
 clear-goal = Clear the custom copy goal.
 goal-risk = This setting does not create backups or change safety warnings.
+incomplete-scan = The last approved check did not finish. Preview check with --dry-run.

@@ -1103,6 +1103,9 @@
       },
       "CopyEvidence": {
         "properties": {
+          "incomplete_scan": {
+            "type": "boolean"
+          },
           "last_full": {
             "format": "int64",
             "type": [
@@ -2189,6 +2192,9 @@
     "$defs": {
       "CopyEvidence": {
         "properties": {
+          "incomplete_scan": {
+            "type": "boolean"
+          },
           "last_full": {
             "format": "int64",
             "type": [
@@ -2325,6 +2331,9 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "complete": {
+        "type": "boolean"
+      },
+      "incomplete_scan": {
         "type": "boolean"
       },
       "last_full": {

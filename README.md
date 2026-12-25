@@ -228,7 +228,10 @@ Incomplete temporary data can still occupy space. Never move it into
 
 A check interrupted after writing progress leaves a private scan record.
 Repeat the check. Without an immutable snapshot it rereads the full model.
-Quick checks and read-only checks do not update progress.
+Until an approved check finishes, a quick check reports the interruption
+and exits with code 6 even when the file details still match. The previous
+full-check date is historical. Quick checks and read-only checks leave this
+warning in place.
 
 ### Permanent deletion
 

@@ -837,6 +837,15 @@ fn repair_locked(
     let pin = &approved.pin;
     ensure(pin.vault == vault.id && local.pin(vault.id, pin.model)?.as_ref() == Some(pin))?;
     let progress_name = format!("{}-{}.scan", vault.id, pin.model);
+    // Invalidate the previous quick result before the first window, including
+    // when media I/O fails before a window checkpoint can be written.
+    tx.verify()?;
+    let start = json!({"v":1,"operation":job,"generation":generation,"record":pin.record,
+        "device":dir.identity().device,"directory":dir.identity().inode,
+        "scanned_windows":0,"time":jiff::Timestamp::now().to_string(),"full_pass":false});
+    local.scan_progress(&progress_name, start.to_string().as_bytes())?;
+    #[cfg(test)]
+    publish::crash("check", "start");
     let mut missing = 0u64;
     let mut deficit = 0u64;
     let current = examine_progress(vault, dir, Some(pin), |damage, reference, snapshot| {
@@ -1462,6 +1471,7 @@ impl Check {
     }
 }
 pub struct Quick {
+    pub incomplete_scan: bool,
     pub complete: bool,
     pub unchanged: Option<bool>,
     pub last_full: Option<i64>,
@@ -1495,6 +1505,7 @@ pub fn quick(
         complete &= tree.length(path)? == entry.get("size").and_then(|x| x.as_u64());
     }
     let mut result = Quick {
+        incomplete_scan: false,
         complete,
         unchanged: None,
         last_full: None,
@@ -1506,6 +1517,13 @@ pub fn quick(
         ensure(data.get("v") == Some(&json!(1)) && data.get("record") == Some(&json!(pin.record)))?;
         result.last_full = Some(data.get("time").and_then(|x| x.as_i64()).ok_or(BAD)?);
         result.unchanged = Some(data.get("snapshot") == Some(&json!(snapshot)));
+    }
+    if let Some(local) = local {
+        let name = format!("{}-{}.scan", v.id, expected);
+        result.incomplete_scan = limited(local, &name, 4096)?.is_some_and(|data| data != b"done");
+        if result.incomplete_scan && result.unchanged == Some(true) {
+            result.unchanged = None;
+        }
     }
     tree.stable()?;
     ensure(meta == observations(dir)?)?;

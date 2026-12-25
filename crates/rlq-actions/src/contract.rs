@@ -246,6 +246,8 @@ pub struct Protection {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct CopyEvidence {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incomplete_scan: bool,
     pub model_id: String,
     pub last_full: Option<i64>,
     pub status: Health,
@@ -428,6 +430,8 @@ pub struct Inspection {
 
 #[derive(Serialize, JsonSchema)]
 pub struct QuickInspection {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incomplete_scan: bool,
     pub model: Model,
     pub quick: bool,
     pub complete: bool,

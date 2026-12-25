@@ -171,6 +171,9 @@ fn text(data: &Value) -> String {
         return s.lines().map(safe).collect::<Vec<_>>().join("\n");
     }
     if data.get("quick") == Some(&Value::Bool(true)) {
+        if data.get("incomplete_scan") == Some(&Value::Bool(true)) {
+            return t("incomplete-scan");
+        }
         let status = match data.get("unchanged").and_then(Value::as_bool) {
             Some(true) => "quick-match",
             Some(false) => "quick-change",
@@ -207,7 +210,14 @@ fn text(data: &Value) -> String {
                             e.get("model_id").and_then(Value::as_str),
                             e.get("status").and_then(Value::as_str),
                         ) {
-                            states.insert(id, (status, g.get("copy_goal").and_then(Value::as_u64)));
+                            states.insert(
+                                id,
+                                (
+                                    status,
+                                    g.get("copy_goal").and_then(Value::as_u64),
+                                    e.get("incomplete_scan") == Some(&Value::Bool(true)),
+                                ),
+                            );
                         }
                     }
                 }
@@ -225,7 +235,10 @@ fn text(data: &Value) -> String {
                     size as f64 / 1e6,
                     safe(id)
                 ));
-                if let Some((status, goal)) = states.get(id) {
+                if let Some((status, goal, interrupted)) = states.get(id) {
+                    if *interrupted {
+                        out.push_str(&format!("\n  {}", t("incomplete-scan")));
+                    }
                     if let Some(count) = goal {
                         out.push_str(&format!("\n  {}  {count}", t("copy-goal")));
                     }

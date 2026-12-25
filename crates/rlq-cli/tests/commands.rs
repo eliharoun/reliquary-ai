@@ -69,6 +69,27 @@ fn script_parity() -> Result<(), Box<dyn std::error::Error>> {
         .next()
         .ok_or("missing")??
         .path();
+    let progress = fs::read_dir(root.join("home"))?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "pass"))
+        .ok_or("no full pass")?
+        .with_extension("scan");
+    fs::write(&progress, b"incomplete")?;
+    let result = invoke(a, &["check", "original", "--quick"], 6)?;
+    assert_eq!(
+        result.pointer("/error/inspection/incomplete_scan"),
+        Some(&Value::Bool(true))
+    );
+    let summary = invoke(b, &["list"], 0)?;
+    assert_eq!(
+        summary.pointer("/data/protection/0/current_models/0/status"),
+        Some(&Value::from("unconfirmed"))
+    );
+    invoke(b, &["check", "original", "--no-repair"], 0)?;
+    assert_eq!(fs::read(&progress)?, b"incomplete");
+    invoke(a, &["check", "original", "--yes"], 0)?;
+    assert_eq!(fs::read(&progress)?, b"done");
     let before = fs::read(root.join("home/drives.json"))?;
     let q = invoke(a, &["check", "original", "--quick"], 0)?;
     assert_eq!(q.pointer("/data/unchanged"), Some(&Value::Bool(true)));

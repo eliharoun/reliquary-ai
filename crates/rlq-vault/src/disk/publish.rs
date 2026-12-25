@@ -649,6 +649,54 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn interrupted_scan_supersedes_an_unchanged_pass() -> Test {
+        if let Some(path) = std::env::var_os("RLQ_INTERRUPTED_CHECK") {
+            recheck(&Directory::trusted(File::open(path)?)?)?;
+            panic!("missed scan start");
+        }
+        let tmp = std::env::temp_dir().join(Uuid::now_v7().to_string());
+        fs::DirBuilder::new().mode(0o700).create(&tmp)?;
+        let root = Directory::trusted(File::open(&tmp)?)?;
+        let local = root.mkdir("local")?;
+        let key = local.identity_key(true)?;
+        local.local_id(true)?;
+        let vault = Vault::create(&root, "a", "First", &key, b"test")?;
+        root.mkdir("input")?
+            .put_new("model.bin", b"still the same")?;
+        let pin = run(&root, false)?;
+        let group = vault.models.child("demo")?;
+        let dir = group.child(&group.entries()?.first().ok_or(BAD)?.0)?;
+        let status = || quick(&vault, Some(&local), &dir, pin.model);
+        let before = status()?;
+        assert_eq!(before.unchanged, Some(true));
+        for point in ["check-start", "check-progress"] {
+            let child = Command::new(std::env::current_exe()?)
+                .args([
+                    "--exact",
+                    "disk::publish::tests::interrupted_scan_supersedes_an_unchanged_pass",
+                ])
+                .env("RLQ_INTERRUPTED_CHECK", &tmp)
+                .env("RLQ_TEST_PUBLISH", point)
+                .status()?;
+            assert_eq!(child.code(), Some(77));
+            let snapshot = Inventory::scan(&local)?;
+            for _ in 0..2 {
+                let after = status()?;
+                assert!(after.incomplete_scan);
+                assert_eq!(after.unchanged, None);
+                assert_eq!(after.last_full, before.last_full);
+                assert!(inspect(&vault, &local, &dir)?.intact());
+            }
+            assert_eq!(snapshot, Inventory::scan(&local)?);
+        }
+        assert!(recheck(&root)?.intact());
+        assert!(!status()?.incomplete_scan);
+        assert_eq!(status()?.unchanged, Some(true));
+        fs::remove_dir_all(tmp)?;
+        Ok(())
+    }
+
+    #[test]
     fn c11_progress() -> Test {
         stop_scan(
             "disk::publish::tests::c11_progress",

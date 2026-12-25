@@ -66,6 +66,14 @@ fn dashboard(path: PathBuf) -> Result<()> {
         if group.high_priority {
             emit(true, &t("high-priority"))?;
         }
+        if entry.incomplete_scan {
+            emit(true, &t("incomplete-scan"))?;
+            emit(
+                true,
+                &format!("rlq check {} --dry-run", safe(&entry.model_id)),
+            )?;
+            continue;
+        }
         let key = serde_json::to_value(&entry.status).map_err(|_| Fault::Invalid)?;
         emit(
             true,
@@ -440,11 +448,18 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     return Err(Fault::Invalid);
                 }
                 let q = cx.quick(&model)?;
-                if !q.complete || q.unchanged == Some(false) {
+                if q.incomplete_scan || !q.complete || q.unchanged == Some(false) {
                     let (code, mut e) = error("check", Fault::Storage);
                     if let Some(obj) = e.get_mut("error").and_then(Value::as_object_mut) {
                         obj.insert("inspection".into(), json!(q));
-                        obj.insert("message".into(), json!(t("quick-change")));
+                        obj.insert(
+                            "message".into(),
+                            json!(t(if q.incomplete_scan {
+                                "incomplete-scan"
+                            } else {
+                                "quick-change"
+                            })),
+                        );
                     }
                     return Ok((code, e));
                 }
