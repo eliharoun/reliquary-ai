@@ -60,6 +60,8 @@ enum PackCommand {
 enum Cmd {
     #[cfg(all(unix, feature = "mcp"))]
     Mcp {
+        #[arg(long)]
+        install: Option<String>,
         #[arg(long, default_value = "look")]
         level: String,
         #[arg(long)]
@@ -349,6 +351,17 @@ fn text(data: &Value) -> String {
             "shrink-format"
         });
     }
+    if data.get("installed").is_some() {
+        let mut lines = vec![safe(
+            data.get("client")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+        )];
+        if let Some(args) = data.get("arguments").and_then(Value::as_array) {
+            lines.extend(args.iter().filter_map(Value::as_str).map(safe));
+        }
+        return lines.join(" ");
+    }
     if data.get("execution") == Some(&Value::Bool(false)) {
         return t(match data.get("status").and_then(Value::as_str) {
             Some("failed_verification") => "damaged",
@@ -569,7 +582,7 @@ pub fn main() -> ExitCode {
     let options = Options::try_parse();
     #[cfg(all(unix, feature = "mcp"))]
     if let Ok(o) = &options
-        && matches!(o.command, Some(Cmd::Mcp { .. }))
+        && matches!(o.command, Some(Cmd::Mcp { install: None, .. }))
     {
         return match mcp::run(o) {
             Ok(()) => ExitCode::SUCCESS,

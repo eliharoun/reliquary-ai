@@ -27,6 +27,7 @@ help = Reliquary-ai · Local model archives
     copy DRIVE [--model ID]    Back up all sealed models or one selected model.
 
     More commands
+    mcp --install CLIENT --dry-run   Review a client registration.
     mcp --vault PATH           Offline inspection over standard input and output.
                                Add --allow-inventory only for a trusted client.
     pack export FILE           Export checked Hub selections to a new TOML file.
@@ -321,3 +322,5 @@ agent-drive = Discloses available bytes on the selected vault only.
 agent-fit = Estimate memory on a hypothetical host without probing this computer.
 agent-plan = Estimate aggregate backup space. Never writes or downloads.
 agent-invalid = This tool or request is unavailable within the authorised scope.
+client-review = Preview only. User settings would include the program and vault
+    paths. Check the client version first. Nothing has been installed.

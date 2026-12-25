@@ -375,6 +375,26 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     }
     let input = match o.command {
         #[cfg(feature = "mcp")]
+        Some(Cmd::Mcp {
+            install: Some(client),
+            level,
+            allow_inventory,
+        }) => {
+            *action = "mcp.install";
+            if level != "look" || stored.is_some() || o.yes || !o.dry_run {
+                return Err(Fault::Unsupported);
+            }
+            let client = Client::parse(&client)?;
+            return Ok((
+                0,
+                success(
+                    "mcp.install",
+                    client.registration(allow_inventory),
+                    &[t("client-review")],
+                ),
+            ));
+        }
+        #[cfg(feature = "mcp")]
         Some(Cmd::Mcp { .. }) => return Err(Fault::Restricted),
         Some(Cmd::Pack {
             action: PackCommand::Export { file },

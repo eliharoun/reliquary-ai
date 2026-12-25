@@ -451,3 +451,7 @@ English help, docs/USABILITY.md and tests/walkthrough.py. Format, policy, schema
 ### 4.1 Expose scoped offline MCP look tools and reserve transfer budgets
 
 Actions, CLI, lockfile, English, fsx and tests/mcp.py. Format, policy, schema, Clippy, build, 113 workspace tests, deny and diff passed. Added ledger and passed focused shared-home and midnight/replay tests, Clippy, CLI build, language and MCP smoke including SIGINT under 400 ms. Pending detached jobs, ledger integration with workers, authenticated external approvals, cancellation and remaining tools.
+
+### 4.2 Preview client registration and qualify disposable Codex configuration
+
+Actions and CLI adapters, English and tests/contracts/clients.py. Format, policy, schema, Clippy, build, 116 workspace tests, deny, diff and MCP smoke passed. Codex CLI 0.138.0 add help and isolated add, parsed configuration and removal passed. The managed Claude wrapper could not provide usable help in isolation. Pending approved product installation workflow, Claude qualification and end-to-end client jobs.

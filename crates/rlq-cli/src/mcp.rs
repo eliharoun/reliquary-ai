@@ -51,6 +51,7 @@ pub(super) fn run(o: &Options) -> Result<()> {
     let Some(Cmd::Mcp {
         level,
         allow_inventory,
+        install: None,
     }) = &o.command
     else {
         return Err(Fault::Invalid);
