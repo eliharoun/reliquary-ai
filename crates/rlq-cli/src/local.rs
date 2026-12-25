@@ -22,7 +22,7 @@ fn drive_history(home: &std::path::Path, c: Catalogue) -> Result<Value> {
     let checks = historical_checks(home, &c, None)?;
     Ok(json!({"drives":c.drives,"checks":checks}))
 }
-fn home_path() -> Result<PathBuf> {
+pub(super) fn home_path() -> Result<PathBuf> {
     match std::env::var_os("RELIQUARY_HOME") {
         Some(h) => Ok(PathBuf::from(h)),
         None => default_home(),
@@ -374,6 +374,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }};
     }
     let input = match o.command {
+        #[cfg(feature = "mcp")]
+        Some(Cmd::Mcp { .. }) => return Err(Fault::Restricted),
         Some(Cmd::Pack {
             action: PackCommand::Export { file },
         }) => Input::PackExport { to: file },

@@ -302,3 +302,26 @@ fn exercise_import(
     fs::remove_dir_all(tmp)?;
     Ok(())
 }
+
+#[test]
+fn shared_agent_reservations() -> std::result::Result<(), Fault> {
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|_| Fault::Storage)?
+        .join(uuid::Uuid::now_v7().to_string());
+    fs::create_dir(&root).map_err(|_| Fault::Storage)?;
+    let make = || Context::new(root.join("private"), root.join("drive"), true);
+    let first = make()?;
+    let input = Input::Create {
+        name: "Backup".into(),
+    };
+    let p = first.plan(input.clone())?;
+    first.apply(&input, &p, Approval::script(&p), |_| {})?;
+    let hold = first.reserve_transfer(30_000_000_000)?;
+    assert!(make()?.reserve_transfer(20_000_000_001).is_err());
+    hold.settle(10_000_000_000)?;
+    drop(make()?.reserve_transfer(40_000_000_000)?);
+    assert!(first.reserve_transfer(1).is_err());
+    fs::remove_dir_all(root).map_err(|_| Fault::Storage)?;
+    Ok(())
+}

@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+#[cfg(all(unix, feature = "mcp"))]
+mod mcp;
 mod presentation;
 use clap::{Parser, Subcommand};
 use rlq_actions::*;
@@ -56,6 +58,13 @@ enum PackCommand {
 }
 #[derive(Subcommand)]
 enum Cmd {
+    #[cfg(all(unix, feature = "mcp"))]
+    Mcp {
+        #[arg(long, default_value = "look")]
+        level: String,
+        #[arg(long)]
+        allow_inventory: bool,
+    },
     Pack {
         #[command(subcommand)]
         action: PackCommand,
@@ -557,33 +566,44 @@ pub fn main() -> ExitCode {
     #[cfg(not(unix))]
     let action = "cli";
     let mut details = false;
-    let result = Options::try_parse()
-        .map_err(|_| Fault::Invalid)
-        .and_then(|o| {
-            details = o.details;
-            if o.help || o.version {
-                return Ok((
-                    0,
-                    success(
-                        "help",
-                        json!(t(if o.version { "version" } else { "help" })),
-                        &[],
-                    ),
-                ));
+    let options = Options::try_parse();
+    #[cfg(all(unix, feature = "mcp"))]
+    if let Ok(o) = &options
+        && matches!(o.command, Some(Cmd::Mcp { .. }))
+    {
+        return match mcp::run(o) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(f) => {
+                let _ = emit(true, &t("agent-invalid"));
+                ExitCode::from(f.status().0)
             }
-            #[cfg(unix)]
-            {
-                local::dispatch(o, &mut action)
+        };
+    }
+    let result = options.map_err(|_| Fault::Invalid).and_then(|o| {
+        details = o.details;
+        if o.help || o.version {
+            return Ok((
+                0,
+                success(
+                    "help",
+                    json!(t(if o.version { "version" } else { "help" })),
+                    &[],
+                ),
+            ));
+        }
+        #[cfg(unix)]
+        {
+            local::dispatch(o, &mut action)
+        }
+        #[cfg(not(unix))]
+        {
+            if o.command.is_none() {
+                Ok((0, success("help", json!(t("help")), &[])))
+            } else {
+                Err(Fault::Unsupported)
             }
-            #[cfg(not(unix))]
-            {
-                if o.command.is_none() {
-                    Ok((0, success("help", json!(t("help")), &[])))
-                } else {
-                    Err(Fault::Unsupported)
-                }
-            }
-        });
+        }
+    });
     let (code, value) = result.unwrap_or_else(|f| error(action, f));
     let msg = if json {
         value.to_string()

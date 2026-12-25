@@ -919,3 +919,19 @@ impl Directory {
         Ok(())
     }
 }
+
+impl Writer<'_> {
+    /// The private accounting record is replaceable only while the caller
+    /// holds the per-user writer. No caller-selected path is accepted.
+    pub fn save_usage(&self, data: &[u8]) -> Result<()> {
+        self.verify()?;
+        self.dir.controlled()?;
+        let replace = match self.dir.read("usage.json") {
+            Ok(_) => true,
+            Err(Failure(io::ErrorKind::NotFound)) => false,
+            Err(e) => return Err(e),
+        };
+        super::install_named(&self.dir.file, "usage.json", data, replace, |_| {})?;
+        self.verify()
+    }
+}

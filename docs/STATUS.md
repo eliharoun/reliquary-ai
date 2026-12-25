@@ -9,7 +9,7 @@ Use planned, in progress, locally verified, pending evidence, accepted or blocke
 | 1 | Safe vault | In progress | Native matrix, implementation gaps and hardware qualification |
 | 2 | Offline execution | In progress | Stable release qualification |
 | 3 | Simpler preservation | In progress | Planner qualification and later tasks |
-| 4 | Agents | Planned | Ordered implementation, gates deferred |
+| 4 | Agents | In progress | Limited inspection, delegated jobs and qualification pending |
 | 5 | Expansion | Planned | Gate 4 |
 
 ## Task ledger
@@ -447,3 +447,7 @@ Actions locale module, English and pseudo resources, CLI and tests/language.py. 
 ### 3.8 Rehearse save, check, backup and repair with disposable data
 
 English help, docs/USABILITY.md and tests/walkthrough.py. Format, policy, schema, Clippy, build, 113 workspace tests, deny, diff, language and plain CLI rehearsal passed. Repaired a changed byte and compared both copies. Same host and disk only. Five consented unaided sessions and independent devices pending. Gate 3 deferred.
+
+### 4.1 Expose scoped offline MCP look tools and reserve transfer budgets
+
+Actions, CLI, lockfile, English, fsx and tests/mcp.py. Format, policy, schema, Clippy, build, 113 workspace tests, deny and diff passed. Added ledger and passed focused shared-home and midnight/replay tests, Clippy, CLI build, language and MCP smoke including SIGINT under 400 ms. Pending detached jobs, ledger integration with workers, authenticated external approvals, cancellation and remaining tools.

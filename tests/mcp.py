@@ -1,0 +1,75 @@
+"""MCP stdio smoke and authority boundary, disposable vault only."""
+from pathlib import Path
+import json
+import signal
+import subprocess
+import tempfile
+import time
+import select
+
+def exercise(root):
+    env={"RELIQUARY_HOME":str(root/"home"),"RELIQUARY_OFFLINE":"1","HF_TOKEN":"token-sentinel"}
+    vault=root/"drive"
+    src=root/"private-name"
+    src.mkdir()
+    (src/"private-file.txt").write_text("secret data")
+    cmd=["target/debug/rlq","--vault",vault]
+    for args in [["vault","create"],["add",src]]:
+        subprocess.run(cmd+args+["--yes"],env=env,check=True,capture_output=True,timeout=30)
+    def snapshot():
+        return {p:p.stat().st_mtime_ns for p in root.rglob("*")}
+    before=snapshot()
+    for flags in [[],["--allow-inventory"]]:
+        with subprocess.Popen(cmd+["mcp",*flags],env=env,stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
+            try:
+                def request(method,params,number=None):
+                    msg={"jsonrpc":"2.0","method":method,"params":params}
+                    if number is not None:
+                        msg["id"]=number
+                    proc.stdin.write((json.dumps(msg)+"\n").encode())
+                    proc.stdin.flush()
+                    if number is None:
+                        return
+                    assert select.select([proc.stdout],[],[],8)[0],method
+                    line=proc.stdout.readline()
+                    assert line,(method,proc.poll())
+                    assert not any(b in line for b in [b"private-name",b"private-file",b"secret data",
+                                                      b"token-sentinel",str(root).encode()])
+                    r=json.loads(line)
+                    assert r["id"]==number and r["jsonrpc"]=="2.0"
+                    return r
+                init=request("initialize",{"protocolVersion":"2025-11-25","capabilities":{},
+                    "clientInfo":{"name":"full","version":"1"}},1)
+                assert "result" in init,init
+                request("notifications/initialized",{})
+                tools=request("tools/list",{},2)["result"]["tools"]
+                assert all(t["annotations"]["readOnlyHint"] and not t["annotations"]["destructiveHint"] for t in tools)
+                def call(name,args,i):
+                    return request("tools/call",{"name":name,"arguments":args},i)
+                listed=call("list_models",{},3)
+                if flags:
+                    assert {t["name"] for t in tools}=={"list_models","list_drives","check_fit","plan_set"}
+                    item,=listed["result"]["structuredContent"]["models"]
+                    assert set(item)=={"bytes","model_id"}
+                    assert "result" in call("check_fit",{"model_id":item["model_id"],"on":"16GB Mac"},4)
+                    assert "result" in call("plan_set",{"size":"4GB","uses":"coding"},5)
+                else:
+                    assert tools==[] and "error" in listed
+                for i,(name,args) in enumerate([("list_models",{"level":"full"}),("apply_plan",{}),
+                    ("list_drives",{"vault":str(root)}),("check_fit",{"model_id":"../other"})],10):
+                    assert "error" in call(name,args,i)
+                start=time.monotonic()
+                proc.send_signal(signal.SIGINT)
+                proc.wait(timeout=.4)
+                assert time.monotonic()-start<.4
+                assert proc.stdout.read()==b""
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+    assert before==snapshot()
+    print("MCP scope, redaction, tool hints, refusal, no writes and interrupt passed")
+
+with tempfile.TemporaryDirectory() as tmp:
+    exercise(Path(tmp).resolve())
