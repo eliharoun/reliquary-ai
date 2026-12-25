@@ -37,6 +37,9 @@ def probe(base):
     env = dict(PATH="/usr/bin:/bin", HOME=str(base), OLLAMA_NO_CLOUD="1",
                OLLAMA_NOPRUNE="1", OLLAMA_MODELS=str(models),
                OLLAMA_HOST=f"127.0.0.1:{port}")
+    help_text = subprocess.check_output(["/usr/local/bin/ollama","create","--help"],
+                                        env=env,timeout=10,text=True)
+    assert "ollama create MODEL" in help_text and "-f, --file" in help_text
     with subprocess.Popen(["/usr/local/bin/ollama", "serve"], env=env,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
         try:
@@ -47,6 +50,10 @@ def probe(base):
                     conn.request("GET", "/api/tags")
                     tags = json.loads(conn.getresponse().read(65536))
                     assert any(m["name"] == "rlq-fixture:latest" for m in tags["models"])
+                    conn.request("GET", "/api/version")
+                    version = json.loads(conn.getresponse().read(4096))["version"]
+                    assert all(n.isdigit() for n in version.split("."))
+                    print("Ollama",version)
                     break
                 except ConnectionRefusedError:
                     time.sleep(.1)
@@ -58,7 +65,7 @@ def probe(base):
             proc.terminate()
             proc.wait(timeout=5)
     assert before == snapshot()
-    binary = Path("target/release/rlq").resolve()
+    binary = Path("target/debug/rlq").resolve()
     env.update(RELIQUARY_OFFLINE="1", RELIQUARY_HOME=str(base/"records"),
                RELIQUARY_VAULT=str(base/"drive"))
 

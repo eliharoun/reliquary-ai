@@ -403,3 +403,7 @@ Engine isolation classification and tests/isolation.py added. Format, policy, sc
 ### 2.6 Protect private chat links and render generated text safely
 
 Engine session and terminal controls passed format, policy, schema, workspace Clippy, build, 102 workspace tests, deny and diff. Embedded action assets and English messages then passed both actions unit tests, workspace Clippy, format, policy, diff and Node simulated DOM tests. Live terminal and HTTP sessions, browser qualification and private history persistence and erasure remain pending.
+
+### 2.7 Validate provider import previews and original file checks
+
+Engine provider and archive code plus tests/contracts/ollama.py. Format, policy, schema, Clippy, locked build, 104 workspace tests, deny and diff passed. Installed Ollama 0.35.1 create help, version, synthetic discovery, sealed copy, source preservation and offline check passed. LM Studio unavailable. Real provider imports, Windows paths, verified destination containment, launch and post-import qualification remain pending.

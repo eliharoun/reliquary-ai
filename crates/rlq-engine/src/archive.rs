@@ -77,28 +77,35 @@ impl Inventory {
     pub fn verify(
         &self,
         path: &str,
-        mut stream: impl Read,
+        stream: impl Read,
         expected: Option<&str>,
     ) -> Result<String, Error> {
         let length = *self.files.get(path).ok_or(Error::Unsafe)?;
-        let mut hash = Sha256::new();
-        let mut bounded = (&mut stream).take(length + 1);
-        let mut buffer = [0u8; 32768];
-        let mut n = 0u64;
-        loop {
-            let read = bounded.read(&mut buffer).map_err(|_| Error::Content)?;
-            if read == 0 {
-                break;
-            }
-            hash.update(buffer.get(..read).ok_or(Error::Content)?);
-            n = n.checked_add(read as u64).ok_or(Error::Content)?;
-        }
-        let digest = records::hex_digest(hash.finalize().into());
-        if n != length || expected.is_some_and(|d| d != digest) {
-            return Err(Error::Content);
-        }
-        Ok(digest)
+        readback(stream, length, expected)
     }
+}
+pub(crate) fn readback(
+    mut stream: impl Read,
+    length: u64,
+    expected: Option<&str>,
+) -> Result<String, Error> {
+    let mut hash = Sha256::new();
+    let mut bounded = (&mut stream).take(length.checked_add(1).ok_or(Error::Limit)?);
+    let mut buffer = [0u8; 32768];
+    let mut n = 0u64;
+    loop {
+        let read = bounded.read(&mut buffer).map_err(|_| Error::Content)?;
+        if read == 0 {
+            break;
+        }
+        hash.update(buffer.get(..read).ok_or(Error::Content)?);
+        n = n.checked_add(read as u64).ok_or(Error::Content)?;
+    }
+    let digest = records::hex_digest(hash.finalize().into());
+    if n != length || expected.is_some_and(|d| d != digest) {
+        return Err(Error::Content);
+    }
+    Ok(digest)
 }
 
 #[test]
