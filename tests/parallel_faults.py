@@ -39,7 +39,12 @@ def run(root, mode):
                 self.send_response(451)
             else:
                 wave.wait()
-                if span.startswith("bytes=0-") and mode == "mixed":
+                if mode == "expired" or (mode == "expiry-denial" and span.startswith("bytes=0-")):
+                    self.send_response(302)
+                    self.send_header("Location", "https://cdn-lfs.huggingface.co/blob?Expires=1600000000&Signature=test&Key-Pair-Id=test")
+                elif mode == "expiry-denial":
+                    self.send_response(403)
+                elif span.startswith("bytes=0-") and mode == "mixed":
                     self.send_response(403)
                 elif span.startswith("bytes=0-") and mode == "invalid":
                     self.send_response(206)
@@ -81,7 +86,8 @@ def run(root, mode):
                 assert metadata.count(True) == 1, metadata
             if mode == "conflict":
                 assert metadata.count(True) == 0, metadata
-            assert sorted(requests) == sorted(f"bytes={n}-{n+chunk-1}" for n in range(0,4*chunk,chunk))
+            wave_requests = [f"bytes={n}-{n+chunk-1}" for n in range(0,4*chunk,chunk)]
+            assert sorted(requests) == sorted(wave_requests * (2 if mode == "expired" else 1))
             print(mode, expected)
         finally:
             server.shutdown()
@@ -90,6 +96,6 @@ def run(root, mode):
 
 if __name__ == "__main__":
     assert b"RLQ_FIXTURE_PORT" in BIN.read_bytes()
-    for scenario in ("mixed","ignored","invalid","changed","conflict"):
+    for scenario in ("mixed","ignored","invalid","changed","conflict","expired","expiry-denial"):
         with tempfile.TemporaryDirectory() as tmp:
             run(Path(tmp).resolve(), scenario)

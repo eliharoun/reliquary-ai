@@ -64,6 +64,7 @@ fn jitter() -> u16 {
     (std::collections::hash_map::RandomState::new().hash_one(()) % 1000) as u16
 }
 
+mod delivery;
 pub mod direct;
 const HOST: &str = "huggingface.co";
 const LIMIT: u64 = 16 << 20;
@@ -157,6 +158,7 @@ fn authorised_origin(url: &Url, hops: u8) -> bool {
     hops == 0 && target(url).is_ok() && url.host_str() == Some(HOST)
 }
 pub struct Hub {
+    refreshed: std::collections::BTreeSet<String>,
     attempts: RefCell<web::Attempts>,
     batch: VecDeque<(Range<u64>, Vec<u8>)>,
     batched_file: Option<RemoteFile>,
@@ -259,6 +261,7 @@ impl Hub {
             client,
             stream: None,
             attempts: Default::default(),
+            refreshed: Default::default(),
             batch: VecDeque::new(),
             batched_file: None,
             serial: None,
@@ -268,7 +271,10 @@ impl Hub {
         let dest = url.clone();
         #[cfg(all(debug_assertions, feature = "fixture-hub"))]
         let dest = if let Ok(port) = std::env::var("RLQ_FIXTURE_PORT") {
-            if dest.host_str() != Some(HOST) || _hops != 0 {
+            if !matches!(
+                (dest.host_str(), _hops),
+                (Some(HOST), 0) | (Some("cdn-lfs.huggingface.co"), 1)
+            ) {
                 return Err(Error::Restricted);
             }
             let port = port.parse::<u16>().map_err(|_| Error::Invalid)?;
@@ -340,7 +346,7 @@ impl Hub {
         path: &str,
         range: Option<Range<u64>>,
         attempts: &RefCell<web::Attempts>,
-    ) -> Result<reqwest::Response> {
+    ) -> Result<Option<reqwest::Response>> {
         if !path.starts_with('/') || path.starts_with("//") {
             return Err(Error::Invalid);
         }
@@ -390,13 +396,18 @@ impl Hub {
                         let next = url
                             .join(&header(r, h::LOCATION)?.ok_or(Error::Invalid)?)
                             .map_err(|_| Error::Invalid)?;
-                        target(&next)?;
-                        if next
-                            .path()
-                            .split('/')
-                            .any(|s| matches!(s, "login" | "signup" | "terms" | "authorize"))
-                        {
-                            return Err(Error::Restricted);
+                        if delivery::check(
+                            &next,
+                            header(r, h::DATE)?.as_deref(),
+                            SystemTime::now(),
+                        )? {
+                            if hops != 1
+                                || range.is_none()
+                                || r.headers().contains_key("x-error-code")
+                            {
+                                return Err(Error::Restricted);
+                            }
+                            return Ok(None);
                         }
                         url = next;
                         continue;
@@ -423,7 +434,7 @@ impl Hub {
                     {
                         return Err(Error::Restricted);
                     }
-                    return Ok(r);
+                    return Ok(Some(r));
                 }
                 web::Decision::WaitMillis(ms) => {
                     drop(response);
@@ -442,10 +453,13 @@ impl Hub {
             }
         }
     }
-    async fn section(&self, path: &str, range: Range<u64>, size: u64) -> Result<Vec<u8>> {
-        let mut r = self
+    async fn section(&self, path: &str, range: Range<u64>, size: u64) -> Result<Option<Vec<u8>>> {
+        let Some(mut r) = self
             .fetch(path, Some(range.clone()), &self.attempts)
-            .await?;
+            .await?
+        else {
+            return Ok(None);
+        };
         let length = range.end - range.start;
         validate(
             &Response {
@@ -472,7 +486,14 @@ impl Hub {
         if data.len() != length as usize {
             return Err(Error::Interrupted);
         }
-        Ok(data)
+        Ok(Some(data))
+    }
+
+    fn refresh(&mut self, path: &str) -> Result<()> {
+        if !self.refreshed.insert(path.to_owned()) {
+            return Err(Error::Restricted);
+        }
+        poll()
     }
 
     // The runtime owns at most four requests for the one active file. Dropping
@@ -491,64 +512,79 @@ impl Hub {
             let ranges = (range.start..file.size)
                 .step_by(super::CHUNK as usize)
                 .take(4)
-                .map(|n| n..n.saturating_add(super::CHUNK).min(file.size));
-            let result = {
-                let mut jobs = ranges
-                    .map(|r| {
-                        let job = Box::pin(self.section(&path, r.clone(), file.size));
-                        (r, job, None)
-                    })
-                    .collect::<Vec<_>>();
-                drive(
-                    &self.runtime,
-                    std::future::poll_fn(|cx| {
-                        use std::task::Poll;
-                        let mut waiting = false;
-                        for (_, job, out) in &mut jobs {
-                            if out.is_some() {
-                                continue;
+                .map(|n| n..n.saturating_add(super::CHUNK).min(file.size))
+                .collect::<Vec<_>>();
+            let mut ready = std::collections::BTreeMap::new();
+            while ready.len() < ranges.len() {
+                let result = {
+                    let mut jobs = ranges
+                        .iter()
+                        .filter(|r| !ready.contains_key(&r.start))
+                        .cloned()
+                        .map(|r| {
+                            let job = Box::pin(self.section(&path, r.clone(), file.size));
+                            (r, job, None)
+                        })
+                        .collect::<Vec<_>>();
+                    drive(
+                        &self.runtime,
+                        std::future::poll_fn(|cx| {
+                            use std::task::Poll;
+                            let mut waiting = false;
+                            for (_, job, out) in &mut jobs {
+                                if out.is_some() {
+                                    continue;
+                                }
+                                match job.as_mut().poll(cx) {
+                                    Poll::Pending => waiting = true,
+                                    Poll::Ready(Err(e))
+                                        if matches!(e, Error::Restricted | Error::Cancelled) =>
+                                    {
+                                        return Poll::Ready(Err(e));
+                                    }
+                                    Poll::Ready(value) => *out = Some(value),
+                                }
                             }
-                            match job.as_mut().poll(cx) {
-                                Poll::Pending => waiting = true,
-                                Poll::Ready(Err(e))
-                                    if matches!(e, Error::Restricted | Error::Cancelled) =>
-                                {
+                            if waiting {
+                                return Poll::Pending;
+                            }
+                            // No transient retry or serial restart may mask a denial,
+                            // changed representation, malformed header or exhausted budget.
+                            for e in [
+                                Error::Invalid,
+                                Error::Replan,
+                                Error::Throttled,
+                                Error::Unavailable,
+                                Error::Restart,
+                                Error::Interrupted,
+                            ] {
+                                if jobs.iter().any(
+                                    |(_, _, out)| matches!(out,Some(Err(actual)) if *actual==e),
+                                ) {
                                     return Poll::Ready(Err(e));
                                 }
-                                Poll::Ready(value) => *out = Some(value),
                             }
-                        }
-                        if waiting {
-                            return Poll::Pending;
-                        }
-                        // No transient retry or serial restart may mask a denial,
-                        // changed representation, malformed header or exhausted budget.
-                        for e in [
-                            Error::Invalid,
-                            Error::Replan,
-                            Error::Throttled,
-                            Error::Unavailable,
-                            Error::Restart,
-                            Error::Interrupted,
-                        ] {
-                            if jobs
-                                .iter()
-                                .any(|(_, _, out)| matches!(out,Some(Err(actual)) if *actual==e))
-                            {
-                                return Poll::Ready(Err(e));
-                            }
-                        }
-                        Poll::Ready(
-                            jobs.iter_mut()
-                                .map(|(r, _, out)| {
-                                    Ok((r.clone(), out.take().ok_or(Error::Invalid)??))
-                                })
-                                .collect::<Result<VecDeque<_>>>(),
-                        )
-                    }),
-                )
-            };
-            self.batch = result?;
+                            Poll::Ready(
+                                jobs.iter_mut()
+                                    .map(|(r, _, out)| {
+                                        Ok((r.clone(), out.take().ok_or(Error::Invalid)??))
+                                    })
+                                    .collect::<Result<VecDeque<_>>>(),
+                            )
+                        }),
+                    )
+                };
+                for (span, bytes) in result? {
+                    if let Some(data) = bytes {
+                        ready.insert(span.start, (span, data));
+                    }
+                }
+                // An expired link never outranks a denial from a sibling range.
+                if ready.len() < ranges.len() {
+                    self.refresh(&path)?;
+                }
+            }
+            self.batch = ready.into_values().collect();
         }
         let (_, data) = self.batch.pop_front().ok_or(Error::Invalid)?;
         Ok(Response {
@@ -572,7 +608,8 @@ impl Hub {
         }
     }
     fn json(&self, path: &str) -> Result<Vec<u8>> {
-        let r = drive(&self.runtime, self.fetch(path, None, &RefCell::default()))?;
+        let r = drive(&self.runtime, self.fetch(path, None, &RefCell::default()))?
+            .ok_or(Error::Restricted)?;
         if r.status().as_u16() != 200 || r.content_length().is_some_and(|n| n > LIMIT) {
             return Err(Error::Invalid);
         }
@@ -679,10 +716,15 @@ impl RangeSource for Hub {
         {
             self.stream = None;
             let whole = range.start..file.size;
-            let r = drive(
-                &self.runtime,
-                self.fetch(&path, Some(whole.clone()), &self.attempts),
-            )?;
+            let r = loop {
+                if let Some(response) = drive(
+                    &self.runtime,
+                    self.fetch(&path, Some(whole.clone()), &self.attempts),
+                )? {
+                    break response;
+                }
+                self.refresh(&path)?;
+            };
             let code = r.status().as_u16();
             let actual = header(&r, h::CONTENT_RANGE)?;
             if code == 200 && range.start == 0 && actual.is_none() {

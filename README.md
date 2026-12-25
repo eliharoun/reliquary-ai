@@ -55,6 +55,11 @@ Choose a smaller set with `--variant gguf` for one preferred GGUF family, an exa
 
 Licence labels never filter local saves. Check the terms yourself before use or sharing. Private and gated repositories, unsupported origins and files without usable publisher evidence are unavailable in this build. A selected archive may lack required companions. It carries no execution or compatibility guarantee. Set `RELIQUARY_OFFLINE=1` to disable remote requests or build with `cargo build -p rlq-cli --no-default-features --locked --release` for local use.
 
+When the Hub returns an already expired delivery link with a clear expiry
+time, signature and key ID, the CLI can request the same pinned file once
+more. Both the Hub date and local clock must indicate expiry. A denial,
+sign-in challenge or ambiguous expiry stops the transfer.
+
 Anonymous requests ignore `HF_TOKEN`. For an authorised request, add `--use-hf-token` after `save OWNER/MODEL` in both preview and approval. This sends the environment token to the official Hub immediately for metadata, including during preview. On Unix, also pass `--allow-hf-token-file` to permit the private `~/.cache/huggingface/token` file when the environment variable is absent. The two flags together authorise use during preview. A present but invalid environment token stops the request. Changing the credential source requires a new plan. Redirects receive no token. Keep the token out of arguments and plan files. This option does not enable private archives or accept gated terms.
 
 ## Prepare for recovery
