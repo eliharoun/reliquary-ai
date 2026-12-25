@@ -114,6 +114,66 @@ fn add_copy_remove_undo() -> Result<()> {
             from: vec![],
         },
     )?;
+    let copy = Input::Copy {
+        to: root.join("second").to_string_lossy().into(),
+        model: model.clone(),
+        from: vec![],
+    };
+    let risk = a
+        .plan(Input::Remove {
+            model: model.clone(),
+        })?
+        .removal
+        .ok_or(Fault::Missing)?;
+    assert!(risk.at_risk);
+    assert_eq!(risk.same_volume_history.len(), 1);
+    assert_eq!(risk.independent_backups_confirmed, 0);
+    let skip = a.plan(copy.clone())?;
+    assert_eq!(skip.copy_bytes, 0);
+    assert_eq!(
+        skip.backup.as_ref().map(|b| &b.mode),
+        Some(&CopyMode::Verified)
+    );
+    assert!(skip.backup.as_ref().is_some_and(|b| b.same_volume));
+    let location = b.list()?.into_iter().next().ok_or(Fault::Missing)?.location;
+    let target = root
+        .join("second/models")
+        .join(location)
+        .join("files/notes");
+    fs::write(&target, b"bad-copy").map_err(|_| Fault::Storage)?;
+    assert_eq!(
+        a.apply(&copy, &skip, Approval::script(&skip), |_| {}).err(),
+        Some(Fault::Changed)
+    );
+    let refresh = a.plan(copy.clone())?;
+    assert_eq!(
+        refresh.backup.as_ref().map(|b| &b.mode),
+        Some(&CopyMode::Repair)
+    );
+    assert_eq!(fs::read(&target).map_err(|_| Fault::Storage)?, b"bad-copy");
+    execute(&a, copy.clone())?;
+    assert_eq!(fs::read(&target).map_err(|_| Fault::Storage)?, b"modified");
+    let pin = root.join("home").join(format!(
+        "{}-{model}.pin",
+        skip.vault_id.as_ref().ok_or(Fault::Invalid)?
+    ));
+    fs::remove_file(&pin).map_err(|_| Fault::Storage)?;
+    let reconcile = a.plan(copy.clone())?;
+    assert_eq!(
+        reconcile.backup.as_ref().map(|b| &b.mode),
+        Some(&CopyMode::Reconcile)
+    );
+    assert!(!pin.exists());
+    execute(&a, copy.clone())?;
+    assert!(pin.exists());
+    assert_eq!(b.list()?.len(), 1);
+    let acceptance = root
+        .join("second/.reliquary/state")
+        .join(format!("{model}.acceptance.json"));
+    let original = fs::read(&acceptance).map_err(|_| Fault::Storage)?;
+    fs::write(&acceptance, b"{}").map_err(|_| Fault::Storage)?;
+    assert!(a.plan(copy).is_err());
+    fs::write(acceptance, original).map_err(|_| Fault::Storage)?;
     execute(
         &a,
         Input::Priority {

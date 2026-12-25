@@ -142,7 +142,8 @@ impl Context {
         for (id, known) in &catalogue.drives {
             if (known.path == self.vault.to_str().ok_or(Fault::Invalid)? && id != &v.id.to_string())
                 || (id == &v.id.to_string()
-                    && (known.key != v.public_key
+                    && (known.path != self.vault.to_str().ok_or(Fault::Invalid)?
+                        || known.key != v.public_key
                         || known
                             .descriptor
                             .as_deref()
@@ -235,6 +236,8 @@ impl Context {
     }
     fn build(&self, input: Input, id: Uuid, now: i64) -> Result<Plan> {
         let mut copy_bytes = 0u64;
+        let mut backup = None;
+        let mut removal = None;
         let mut files = vec![];
         let mut effect = Effect::Change;
         #[cfg(feature = "https")]
@@ -320,11 +323,45 @@ impl Context {
             Input::Copy { model, to, from } => {
                 let b = self.backup(model, to, from)?;
                 effect = Effect::Costly;
-                copy_bytes = b.m.total_bytes;
-                let peak = copy_bytes
-                    .checked_mul(2)
-                    .and_then(|v| v.checked_add(64 << 20))
-                    .ok_or(Fault::Invalid)?;
+                let (mode, peak, damaged_blocks, damaged_recovery) = match &b.existing {
+                    None => {
+                        copy_bytes = b.m.total_bytes;
+                        (
+                            CopyMode::Create,
+                            copy_bytes
+                                .checked_mul(2)
+                                .and_then(|v| v.checked_add(64 << 20))
+                                .ok_or(Fault::Invalid)?,
+                            0,
+                            0,
+                        )
+                    }
+                    Some((c, missing)) => {
+                        let mode = if *missing {
+                            CopyMode::Reconcile
+                        } else if c.intact() {
+                            CopyMode::Verified
+                        } else {
+                            CopyMode::Repair
+                        };
+                        let (group, leaf) = b.m.location.split_once('/').ok_or(Fault::Invalid)?;
+                        let d = b.dst.models.child(group)?.child(leaf)?;
+                        (
+                            mode,
+                            repair_cost(&b.dst, &d, c)?,
+                            c.report.damaged_blocks,
+                            c.report.damaged_recovery,
+                        )
+                    }
+                };
+                backup = Some(BackupPlan {
+                    mode,
+                    same_volume: b.src.root.identity().device == b.dst.root.identity().device,
+                    source_vault: b.src.id.to_string(),
+                    content_id: b.m.content_id,
+                    damaged_blocks,
+                    damaged_recovery,
+                });
                 (b.dst.root, Some(b.dst.id.to_string()), b.baseline, peak)
             }
             Input::Forget { vault } => {
@@ -352,6 +389,19 @@ impl Context {
                 let (v, d, m, c) = self.scan(model)?;
                 if !c.intact() {
                     return Err(Fault::Damage);
+                }
+                if matches!(input, Input::Remove { .. }) {
+                    let same = self
+                        .list()?
+                        .into_iter()
+                        .filter(|item| item.content_id == m.content_id)
+                        .collect::<Vec<_>>();
+                    removal = Some(
+                        self.protection(&same, &catalogue)?
+                            .into_iter()
+                            .next()
+                            .ok_or(Fault::Changed)?,
+                    );
                 }
                 (d, Some(v.id.to_string()), digest(&(m, c.observation))?, 0)
             }
@@ -394,48 +444,7 @@ impl Context {
             }
             Input::Check { model } => {
                 let (v, dir, _, c) = self.scan(model)?;
-                if c.replicas.contains(&rlq_vault::inspect::Replica::Altered) {
-                    return Err(Fault::Damage);
-                }
-                if !c.report.identity_confirmed {
-                    return Err(Fault::UnknownIdentity);
-                }
-                if c.report.deficit != 0
-                    || c.report.long_files != 0
-                    || c.report.extra
-                    || (!c.report.index_valid.contains(&true)
-                        && (c.report.differing_files > 0 || c.report.lengths_changed > 0))
-                {
-                    return Err(Fault::Damage);
-                }
-                let (reference, _) = disk::metadata(&v, &dir)?;
-                let manifest = reference.manifest();
-                let repair = if c.report.index_valid != [true, true]
-                    || c.report.damaged_recovery > 0
-                    || c.report.recovery_length_changed
-                {
-                    manifest
-                        .layout
-                        .payload_bytes()
-                        .checked_mul(2)
-                        .ok_or(Fault::Invalid)?
-                } else {
-                    0
-                };
-                let meta = if !c.report.sums_match
-                    || c.replicas.contains(&rlq_vault::inspect::Replica::Absent)
-                {
-                    (64 << 20) + 2048
-                } else {
-                    0
-                };
-                let size = c
-                    .report
-                    .damaged_blocks
-                    .checked_mul(69736)
-                    .and_then(|n| n.checked_add(repair))
-                    .and_then(|n| n.checked_add(meta))
-                    .ok_or(Fault::Invalid)?;
+                let size = repair_cost(&v, &dir, &c)?;
                 (
                     dir,
                     Some(v.id.to_string()),
@@ -479,6 +488,8 @@ impl Context {
             permanent: false,
             download_bytes: remote.as_ref().map_or(0, |r| r.bytes),
             remote,
+            removal,
+            backup,
             copy_bytes,
             peak_bytes: peak,
             free_bytes: free,
@@ -646,15 +657,26 @@ impl Context {
                     return Err(Fault::Changed);
                 }
                 let location = b.m.location.split_once('/').ok_or(Fault::Invalid)?;
-                disk::replicate(
-                    (&b.src, &b.dir),
-                    &b.donors.iter().map(|(v, d)| (v, d)).collect::<Vec<_>>(),
-                    &b.dst,
-                    &local,
-                    host,
-                    &b.check,
-                    location,
-                )?;
+                if let Some(existing) = &b.existing {
+                    disk::refresh_replica(
+                        &b.dst,
+                        &local,
+                        host,
+                        (&b.check, &b.src.public_key),
+                        location,
+                        existing,
+                    )?;
+                } else {
+                    disk::replicate(
+                        (&b.src, &b.dir),
+                        &b.donors.iter().map(|(v, d)| (v, d)).collect::<Vec<_>>(),
+                        &b.dst,
+                        &local,
+                        host,
+                        &b.check,
+                        location,
+                    )?;
+                }
                 self.other(to)?.remember(&mut catalogue)?;
                 (b.dst.id, Some(b.m.id))
             }
@@ -934,7 +956,25 @@ impl Context {
             ]);
             donors.push((v, d));
         }
+        let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
+        let location = m.location.split_once('/').ok_or(Fault::Invalid)?;
+        let existing = disk::replica_status(&dst, &local, &check, &src.public_key, location)
+            .map_err(|e| {
+                if e.0 == ErrorKind::InvalidData {
+                    Fault::Damage
+                } else {
+                    e.into()
+                }
+            })?;
+        if let Some((c, missing)) = &existing {
+            baseline.extend([
+                c.observation.clone(),
+                c.pin.record.clone(),
+                missing.to_string(),
+            ]);
+        }
         Ok(Backup {
+            existing,
             src,
             dir,
             m,
@@ -946,6 +986,7 @@ impl Context {
     }
 }
 struct Backup {
+    existing: Option<(Check, bool)>,
     src: Vault,
     dir: Directory,
     m: Model,
@@ -1147,6 +1188,8 @@ impl Emergency {
             permanent: false,
             download_bytes: 0,
             remote: None,
+            removal: None,
+            backup: None,
             copy_bytes,
             peak_bytes: peak,
             free_bytes: free,
@@ -1235,5 +1278,166 @@ impl Context {
             let _ = term;
             Err(Fault::Offline)
         }
+    }
+}
+
+fn repair_cost(v: &Vault, dir: &Directory, c: &Check) -> Result<u64> {
+    if c.replicas.contains(&rlq_vault::inspect::Replica::Altered) {
+        return Err(Fault::Damage);
+    }
+    if !c.report.identity_confirmed {
+        return Err(Fault::UnknownIdentity);
+    }
+    if c.report.deficit != 0
+        || c.report.long_files != 0
+        || c.report.extra
+        || (!c.report.index_valid.contains(&true)
+            && (c.report.differing_files > 0 || c.report.lengths_changed > 0))
+    {
+        return Err(Fault::Damage);
+    }
+    let (reference, _) = disk::metadata(v, dir)?;
+    let manifest = reference.manifest();
+    let repair = if c.report.index_valid != [true, true]
+        || c.report.damaged_recovery > 0
+        || c.report.recovery_length_changed
+    {
+        manifest
+            .layout
+            .payload_bytes()
+            .checked_mul(2)
+            .ok_or(Fault::Invalid)?
+    } else {
+        0
+    };
+    let meta = if !c.report.sums_match || c.replicas.contains(&rlq_vault::inspect::Replica::Absent)
+    {
+        (64 << 20) + 2048
+    } else {
+        0
+    };
+    let size = c
+        .report
+        .damaged_blocks
+        .checked_mul(69736)
+        .and_then(|n| n.checked_add(repair))
+        .and_then(|n| n.checked_add(meta))
+        .ok_or(Fault::Invalid)?;
+    Ok(size)
+}
+
+fn health(confirmed: bool, q: &disk::Quick, now: i64) -> Health {
+    if !q.complete || q.unchanged == Some(false) {
+        return Health::Changed;
+    }
+    if !confirmed {
+        return Health::Unconfirmed;
+    }
+    let Some(t) = q.last_full else {
+        return Health::NeverChecked;
+    };
+    if q.unchanged != Some(true) || t <= 0 || t > now {
+        return Health::Unconfirmed;
+    }
+    if now - t > 180 * 86400 {
+        Health::Stale
+    } else {
+        Health::Recent
+    }
+}
+impl Context {
+    /// Read only the explicitly selected vault. Historical rows never
+    /// contribute to an independent copy count, even for distinct devices.
+    pub fn protection(&self, models: &[Model], catalogue: &Catalogue) -> Result<Vec<Protection>> {
+        let vault = self.open()?;
+        let local = self.local(false)?;
+        let now = Timestamp::now().as_second();
+        let id = vault.id.to_string();
+        let mut groups = std::collections::BTreeMap::new();
+        for m in models {
+            let (name, leaf) = m.location.split_once('/').ok_or(Fault::Damage)?;
+            let dir = vault.models.child(name)?.child(leaf)?;
+            let q = disk::quick(
+                &vault,
+                local.as_ref(),
+                &dir,
+                records::id(&m.id).map_err(|_| Fault::Damage)?,
+            )?;
+            let item = groups
+                .entry(m.content_id.clone())
+                .or_insert_with(|| Protection {
+                    content_id: m.content_id.clone(),
+                    current_vault: id.clone(),
+                    current_models: vec![],
+                    remembered_vaults: vec![],
+                    same_volume_history: vec![],
+                    high_priority: catalogue.high.get(&m.content_id) == Some(&true),
+                    at_risk: true,
+                    independent_backups_confirmed: 0,
+                });
+            item.current_models.push(CopyEvidence {
+                model_id: m.id.clone(),
+                last_full: q.last_full,
+                status: health(m.confirmed, &q, now),
+            });
+        }
+        for (key, drive) in &catalogue.drives {
+            if key == &id {
+                continue;
+            }
+            let contents = drive
+                .models
+                .iter()
+                .map(|m| &m.content_id)
+                .collect::<std::collections::BTreeSet<_>>();
+            for content in contents {
+                if let Some(item) = groups.get_mut(content) {
+                    item.remembered_vaults.push(key.clone());
+                    if drive.device == vault.root.identity().device {
+                        item.same_volume_history.push(key.clone());
+                    }
+                }
+            }
+        }
+        vault.unchanged()?;
+        let mut result = groups.into_values().collect::<Vec<_>>();
+        for item in &mut result {
+            item.current_models
+                .sort_by(|a, b| (&a.status, &a.model_id).cmp(&(&b.status, &b.model_id)))
+        }
+        result.sort_by(|a, b| {
+            (
+                a.current_models.first().map(|m| &m.status),
+                !a.high_priority,
+            )
+                .cmp(&(
+                    b.current_models.first().map(|m| &m.status),
+                    !b.high_priority,
+                ))
+        });
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod health_tests {
+    use super::*;
+    #[test]
+    fn f13_age_and_change_supersede_prior_pass() {
+        let now = 2_000_000_000;
+        let mut q = disk::Quick {
+            complete: true,
+            unchanged: Some(true),
+            last_full: Some(now - 180 * 86400),
+        };
+        assert_eq!(health(true, &q, now), Health::Recent);
+        assert_eq!(health(true, &q, now + 1), Health::Stale);
+        q.last_full = Some(now + 1);
+        assert_eq!(health(true, &q, now), Health::Unconfirmed);
+        q.last_full = None;
+        assert_eq!(health(true, &q, now), Health::NeverChecked);
+        q.last_full = Some(now);
+        q.unchanged = Some(false);
+        assert_eq!(health(true, &q, now), Health::Changed);
     }
 }

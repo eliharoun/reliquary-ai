@@ -87,3 +87,16 @@ A missing baseline is reported as unknown. This read-only shortcut cannot
 verify payload bytes or refresh the full-check date. Use `--no-repair` for a
 full read. A changed signature or unexpected vault identity requires review.
 Keep independent evidence and avoid replacing the original files.
+
+## Refresh a backup
+
+Preview `rlq copy /path/to/backup --model ID --dry-run` from the source vault.
+The plan distinguishes a new copy from a verified destination, a local repair
+and recovery of a missing local identity record. If the destination changed,
+review a fresh preview. The copy command never mirrors deletions.
+
+`rlq list` compares current file details with the last recorded full check.
+A check older than 180 days is stale. When a remembered vault is disconnected,
+the list shows its last inventory and marks it offline. Another folder on the
+same volume does not protect against drive failure. Physical independence is
+still unconfirmed in this build.

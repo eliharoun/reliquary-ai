@@ -339,14 +339,7 @@ pub fn validate_sums(bytes: &[u8]) -> Result<usize> {
 #[cfg(unix)]
 impl Identity {
     pub(crate) fn acceptance(&self, pin: &Pin, source_key: &str) -> Result<Vec<u8>> {
-        let fields = serde_json::json!([
-            "rlq-accept-v1",
-            pin.vault,
-            pin.model,
-            pin.record,
-            pin.content,
-            pin.fingerprint
-        ]);
+        let fields = acceptance_statement(pin);
         let bytes = serde_json::to_vec(&fields).map_err(|_| Fault::Authentication)?;
         let signature = BASE64_STANDARD.encode(self.0.sign(&bytes).to_bytes());
         serde_json::to_vec(
@@ -354,4 +347,39 @@ impl Identity {
         )
         .map_err(|_| Fault::Authentication)
     }
+}
+
+#[cfg(unix)]
+fn acceptance_statement(pin: &Pin) -> Value {
+    serde_json::json!([
+        "rlq-accept-v1",
+        pin.vault,
+        pin.model,
+        pin.record,
+        pin.content,
+        pin.fingerprint
+    ])
+}
+#[cfg(unix)]
+pub(crate) fn verify_acceptance(
+    raw: &[u8],
+    pin: &Pin,
+    source_key: &str,
+    destination_key: &str,
+) -> Result<()> {
+    let doc = parse(raw)?;
+    let fields = acceptance_statement(pin);
+    require(
+        doc.get("statement") == Some(&fields)
+            && string(&doc, "source_key")? == source_key
+            && digest(public(source_key)?.as_bytes()) == pin.fingerprint,
+    )?;
+    let signature = BASE64_STANDARD
+        .decode(string(&doc, "signature")?)
+        .map_err(|_| Fault::Authentication)?;
+    let sig = Signature::from_slice(&signature).map_err(|_| Fault::Authentication)?;
+    let bytes = serde_json::to_vec(&fields).map_err(|_| Fault::Invalid)?;
+    public(destination_key)?
+        .verify_strict(&bytes, &sig)
+        .map_err(|_| Fault::Authentication)
 }

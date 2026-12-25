@@ -163,11 +163,28 @@ fn text(data: &Value) -> String {
         return t(status);
     }
     if let Some(models) = data.get("models").and_then(Value::as_array) {
-        let mut out = if models.is_empty() {
+        let mut out = if data.get("offline") == Some(&Value::Bool(true)) {
+            t("offline-list")
+        } else if models.is_empty() {
             t("empty")
         } else {
             t("independence")
         };
+        let mut states = std::collections::BTreeMap::new();
+        if let Some(groups) = data.get("protection").and_then(Value::as_array) {
+            for g in groups {
+                if let Some(entries) = g.get("current_models").and_then(Value::as_array) {
+                    for e in entries {
+                        if let (Some(id), Some(status)) = (
+                            e.get("model_id").and_then(Value::as_str),
+                            e.get("status").and_then(Value::as_str),
+                        ) {
+                            states.insert(id, status);
+                        }
+                    }
+                }
+            }
+        }
         for m in models {
             if let (Some(name), Some(id), Some(size)) = (
                 m.get("name").and_then(Value::as_str),
@@ -180,6 +197,9 @@ fn text(data: &Value) -> String {
                     size as f64 / 1e6,
                     safe(id)
                 ));
+                if let Some(status) = states.get(id) {
+                    out.push_str(&format!("\n  {}", t(&format!("health-{status}"))));
+                }
             }
         }
         if let Some(map) = data.get("remembered").and_then(Value::as_object) {

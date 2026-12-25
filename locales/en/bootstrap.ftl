@@ -76,3 +76,14 @@ paused = The download paused. Repeat the save preview for the same revision.
     Verified parts can be reused with a new approval.
 token = This request sends HF_TOKEN only to the official Hugging Face origin.
     Redirects receive no credentials. Source access requirements still apply.
+same-volume = Both vaults use the same volume. Use another drive for a backup.
+refresh-copy = Repair the existing copy using its verified repair data.
+reconcile-copy = Verify the existing copy and restore its local identity record.
+verified-copy = The copy passed a full check. No model bytes need copying.
+new-copy = Write a new copy and verify it before adding it to the catalogue.
+offline-list = This vault is offline. These are historical entries only.
+health-changed = Files changed or are incomplete. Run a full check.
+health-unconfirmed = Identity or check time is unconfirmed. Verify your evidence.
+health-never_checked = No full check is on record. Run a full check.
+health-stale = Last full check was over 180 days ago. Check again.
+health-recent = File details match a recent full check. Keep a separate backup.

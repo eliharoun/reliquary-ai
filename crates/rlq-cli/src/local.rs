@@ -191,18 +191,45 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         },
         Some(Cmd::List { model }) => {
             *action = "list";
-            let mut models = cx.list()?;
+            let c = cx.catalogue()?;
+            let mut models = match cx.list() {
+                Err(Fault::Missing) if !vault.try_exists().map_err(|_| Fault::Storage)? => {
+                    let known = c
+                        .drives
+                        .values()
+                        .find(|r| std::path::Path::new(&r.path) == vault)
+                        .ok_or(Fault::Missing)?;
+                    let history = known
+                        .models
+                        .iter()
+                        .filter(|m| model.as_ref().is_none_or(|s| s == &m.id || s == &m.name))
+                        .collect::<Vec<_>>();
+                    if model.is_some() && history.is_empty() {
+                        return Err(Fault::Missing);
+                    }
+                    look!(
+                        "list",
+                        json!({"offline":true,"models":history,"remembered":c.drives,"high":c.high,"protection":[]})
+                    )
+                }
+                value => value?,
+            };
             if let Some(sel) = model {
                 models.retain(|m| m.name == sel || m.id == sel);
                 if models.is_empty() {
                     return Err(Fault::Missing);
                 }
             }
-            models.sort_by_key(|m| m.confirmed);
-            let c = cx.catalogue()?;
+            let protection = cx.protection(&models, &c)?;
+            let order = protection
+                .iter()
+                .enumerate()
+                .map(|(i, g)| (&g.content_id, i))
+                .collect::<std::collections::BTreeMap<_, _>>();
+            models.sort_by_key(|m| order.get(&m.content_id).copied());
             look!(
                 "list",
-                json!({"models":models,"remembered":c.drives,"high":c.high})
+                json!({"models":models,"remembered":c.drives,"high":c.high,"protection":protection,"offline":false})
             )
         }
         Some(Cmd::Check {
@@ -348,7 +375,21 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     };
     let warnings = match input {
         Input::Remove { .. } => vec![t("risk")],
-        Input::Copy { .. } => vec![t("independence")],
+        Input::Copy { .. } => {
+            let mut w = vec![t("independence")];
+            if let Some(b) = &p.backup {
+                if b.same_volume {
+                    w.push(t("same-volume"));
+                }
+                w.push(t(match b.mode {
+                    CopyMode::Repair => "refresh-copy",
+                    CopyMode::Reconcile => "reconcile-copy",
+                    CopyMode::Verified => "verified-copy",
+                    CopyMode::Create => "new-copy",
+                }));
+            }
+            w
+        }
         Input::Hub {
             use_hf_token: true, ..
         } => vec![t("remote"), t("token")],

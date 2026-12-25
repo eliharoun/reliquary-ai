@@ -743,6 +743,15 @@ pub fn repair(
     dir.belongs_to(&vault.models)?;
     vault.control.controlled()?;
     let tx = vault.writer(host)?;
+    repair_locked(vault, local, dir, approved, &tx)
+}
+fn repair_locked(
+    vault: &Vault,
+    local: &Directory,
+    dir: &Directory,
+    approved: &Check,
+    tx: &crate::layout::Transaction<'_>,
+) -> Result<Check> {
     let current = inspect(vault, local, dir)?;
     ensure(
         current == *approved
@@ -1344,4 +1353,61 @@ pub fn quick(
     ensure(meta == observations(dir)?)?;
     v.unchanged()?;
     Ok(result)
+}
+
+/// Inspect only the approved location. Derive destination identity from a
+/// pinned source and verify the destination's per-record acceptance.
+pub fn replica_status(
+    dst: &Vault,
+    local: &Directory,
+    source: &Check,
+    source_key: &str,
+    (group, leaf): (&str, &str),
+) -> Result<Option<(Check, bool)>> {
+    ensure(
+        source.report.identity_confirmed
+            && source.pin.vault != dst.id
+            && dst.public_key == source_key,
+    )?;
+    let Some(parent) = maybe(dst.models.child(group))? else {
+        return Ok(None);
+    };
+    let Some(dir) = maybe(parent.child(leaf))? else {
+        return Ok(None);
+    };
+    let pin = Pin {
+        vault: dst.id,
+        ..source.pin.clone()
+    };
+    let known = local.pin(dst.id, pin.model)?;
+    ensure(known.as_ref().is_none_or(|p| p == &pin))?;
+    let acceptance =
+        limited(&dst.state, &format!("{}.acceptance.json", pin.model), 4096)?.ok_or(BAD)?;
+    records::verify_acceptance(&acceptance, &pin, source_key, &dst.public_key).map_err(|_| BAD)?;
+    let check = examine(dst, &dir, Some(&pin))?;
+    ensure(check.pin == pin && (known.is_some() || check.intact()))?;
+    Ok(Some((check, known.is_none())))
+}
+
+pub fn refresh_replica(
+    dst: &Vault,
+    local: &Directory,
+    host: Uuid,
+    source: (&Check, &str),
+    location: (&str, &str),
+    approved: &(Check, bool),
+) -> Result<()> {
+    dst.control.controlled()?;
+    let tx = dst.writer(host)?;
+    let current = replica_status(dst, local, source.0, source.1, location)?.ok_or(BAD)?;
+    ensure(current == *approved)?;
+    let dir = dst.models.child(location.0)?.child(location.1)?;
+    dir.belongs_to(&dst.models)?;
+    tx.verify()?;
+    if current.1 {
+        ensure(current.0.intact())?;
+        local.remember(&current.0.pin)?;
+    }
+    repair_locked(dst, local, &dir, &current.0, &tx)?;
+    Ok(())
 }

@@ -170,7 +170,56 @@ pub struct RemoteItem {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct BackupPlan {
+    pub mode: CopyMode,
+    pub same_volume: bool,
+    pub source_vault: String,
+    pub content_id: String,
+    pub damaged_blocks: u64,
+    pub damaged_recovery: u64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CopyMode {
+    Create,
+    Verified,
+    Repair,
+    Reconcile,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Protection {
+    pub content_id: String,
+    pub current_vault: String,
+    pub current_models: Vec<CopyEvidence>,
+    pub remembered_vaults: Vec<String>,
+    pub same_volume_history: Vec<String>,
+    pub high_priority: bool,
+    pub at_risk: bool,
+    pub independent_backups_confirmed: u32,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct CopyEvidence {
+    pub model_id: String,
+    pub last_full: Option<i64>,
+    pub status: Health,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum Health {
+    Changed,
+    Unconfirmed,
+    NeverChecked,
+    Stale,
+    Recent,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Plan {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removal: Option<Protection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup: Option<BackupPlan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote: Option<RemotePlan>,
     pub version: u32,
@@ -292,7 +341,7 @@ pub struct Choice {
     pub restricted: bool,
 }
 pub fn schemas() -> serde_json::Value {
-    serde_json::json!({"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection":schemars::schema_for!(Inspection)})
+    serde_json::json!({"protection":schemars::schema_for!(Vec<Protection>),"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection":schemars::schema_for!(Inspection)})
 }
 
 use std::collections::BTreeMap;

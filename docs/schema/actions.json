@@ -684,11 +684,88 @@
   },
   "plan": {
     "$defs": {
+      "BackupPlan": {
+        "additionalProperties": false,
+        "properties": {
+          "content_id": {
+            "type": "string"
+          },
+          "damaged_blocks": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "damaged_recovery": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mode": {
+            "$ref": "#/$defs/CopyMode"
+          },
+          "same_volume": {
+            "type": "boolean"
+          },
+          "source_vault": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "same_volume",
+          "source_vault",
+          "content_id",
+          "damaged_blocks",
+          "damaged_recovery"
+        ],
+        "type": "object"
+      },
+      "CopyEvidence": {
+        "properties": {
+          "last_full": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "model_id": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/$defs/Health"
+          }
+        },
+        "required": [
+          "model_id",
+          "status"
+        ],
+        "type": "object"
+      },
+      "CopyMode": {
+        "enum": [
+          "create",
+          "verified",
+          "repair",
+          "reconcile"
+        ],
+        "type": "string"
+      },
       "Effect": {
         "enum": [
           "change",
           "costly",
           "permanent"
+        ],
+        "type": "string"
+      },
+      "Health": {
+        "enum": [
+          "changed",
+          "unconfirmed",
+          "never_checked",
+          "stale",
+          "recent"
         ],
         "type": "string"
       },
@@ -975,6 +1052,57 @@
           }
         ]
       },
+      "Protection": {
+        "additionalProperties": false,
+        "properties": {
+          "at_risk": {
+            "type": "boolean"
+          },
+          "content_id": {
+            "type": "string"
+          },
+          "current_models": {
+            "items": {
+              "$ref": "#/$defs/CopyEvidence"
+            },
+            "type": "array"
+          },
+          "current_vault": {
+            "type": "string"
+          },
+          "high_priority": {
+            "type": "boolean"
+          },
+          "independent_backups_confirmed": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "remembered_vaults": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "same_volume_history": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "content_id",
+          "current_vault",
+          "current_models",
+          "remembered_vaults",
+          "same_volume_history",
+          "high_priority",
+          "at_risk",
+          "independent_backups_confirmed"
+        ],
+        "type": "object"
+      },
       "RemoteItem": {
         "additionalProperties": false,
         "properties": {
@@ -1127,6 +1255,16 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "properties": {
+      "backup": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/BackupPlan"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "baseline": {
         "type": "string"
       },
@@ -1220,6 +1358,16 @@
           }
         ]
       },
+      "removal": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Protection"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "trust_change": {
         "type": "boolean"
       },
@@ -1263,6 +1411,99 @@
     ],
     "title": "Plan",
     "type": "object"
+  },
+  "protection": {
+    "$defs": {
+      "CopyEvidence": {
+        "properties": {
+          "last_full": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "model_id": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/$defs/Health"
+          }
+        },
+        "required": [
+          "model_id",
+          "status"
+        ],
+        "type": "object"
+      },
+      "Health": {
+        "enum": [
+          "changed",
+          "unconfirmed",
+          "never_checked",
+          "stale",
+          "recent"
+        ],
+        "type": "string"
+      },
+      "Protection": {
+        "additionalProperties": false,
+        "properties": {
+          "at_risk": {
+            "type": "boolean"
+          },
+          "content_id": {
+            "type": "string"
+          },
+          "current_models": {
+            "items": {
+              "$ref": "#/$defs/CopyEvidence"
+            },
+            "type": "array"
+          },
+          "current_vault": {
+            "type": "string"
+          },
+          "high_priority": {
+            "type": "boolean"
+          },
+          "independent_backups_confirmed": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "remembered_vaults": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "same_volume_history": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "content_id",
+          "current_vault",
+          "current_models",
+          "remembered_vaults",
+          "same_volume_history",
+          "high_priority",
+          "at_risk",
+          "independent_backups_confirmed"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "items": {
+      "$ref": "#/$defs/Protection"
+    },
+    "title": "Array_of_Protection",
+    "type": "array"
   },
   "quick": {
     "$defs": {

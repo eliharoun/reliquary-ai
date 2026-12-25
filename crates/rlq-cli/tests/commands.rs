@@ -48,6 +48,21 @@ fn script_parity() -> Result<(), Box<dyn std::error::Error>> {
     invoke(a, &["save", src, "--dry-run"], 0)?;
     invoke(a, &["save", "https://example.invalid/weights", "--yes"], 5)?;
     invoke(a, &["add", src, "--yes"], 0)?;
+    let listed = invoke(a, &["list"], 0)?;
+    assert_eq!(
+        listed.pointer("/data/protection/0/current_models/0/status"),
+        Some(&Value::from("recent"))
+    );
+    let detached = root.join("detached");
+    fs::rename(&vault, &detached)?;
+    let history = invoke(b, &["list", "original"], 0)?;
+    assert_eq!(history.pointer("/data/offline"), Some(&Value::Bool(true)));
+    assert_eq!(
+        history.pointer("/data/models/0/name"),
+        Some(&Value::from("original"))
+    );
+    assert!(!vault.exists());
+    fs::rename(&detached, &vault)?;
     let verified = invoke(b, &["check", "original", "--no-repair"], 0)?;
     assert_eq!(verified.pointer("/data/intact"), Some(&Value::Bool(true)));
     let dir = fs::read_dir(vault.join("models/original"))?
@@ -67,6 +82,11 @@ fn script_parity() -> Result<(), Box<dyn std::error::Error>> {
         .open(&note)?
         .set_modified(modified)?;
     invoke(b, &["check", "original", "--quick"], 6)?;
+    let changed = invoke(a, &["list"], 0)?;
+    assert_eq!(
+        changed.pointer("/data/protection/0/current_models/0/status"),
+        Some(&Value::from("changed"))
+    );
     assert_eq!(fs::read(root.join("home/drives.json"))?, before);
     assert_eq!(fs::read(&note)?, b"edit");
     invoke(b, &["check", "original", "--yes"], 0)?;
