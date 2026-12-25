@@ -212,3 +212,93 @@ fn f02_r01_disk_rehash() -> Result<()> {
     fs::remove_dir_all(path).map_err(|_| Error::Storage)?;
     Ok(())
 }
+
+#[cfg(all(unix, feature = "https"))]
+#[test]
+fn f02_isolated_restart_once_and_reuse() -> Result<()> {
+    use rlq_vault::fsx::Directory;
+    use std::{fs, os::unix::fs::DirBuilderExt};
+    struct Server {
+        calls: Vec<String>,
+        bad: usize,
+        denied: bool,
+    }
+    impl RangeSource for Server {
+        fn open(&mut self, f: &RemoteFile, r: Range<u64>) -> Result<Response<'_>> {
+            self.calls.push(f.path.clone());
+            if self.denied {
+                return Err(Error::Restricted);
+            }
+            let mut bytes = b"good".to_vec();
+            if f.path == "weights" && self.bad > 0 {
+                self.bad -= 1;
+                bytes = b"oops".to_vec();
+            }
+            assert_eq!(r, 0..4);
+            Ok(Response {
+                status: 206,
+                restriction: false,
+                encoding: None,
+                range: Some("bytes 0-3/4".into()),
+                body: Box::new(Cursor::new(bytes)),
+            })
+        }
+    }
+    let path = std::env::temp_dir().join(format!(
+        "rlq-retry-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| Error::Storage)?
+            .as_nanos()
+    ));
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&path)
+        .map_err(|_| Error::Storage)?;
+    let root = Directory::trusted(fs::File::open(&path).map_err(|_| Error::Storage)?)
+        .map_err(|_| Error::Storage)?;
+    let snap = hub::Snapshot {
+        licence: None,
+        files: ["config", "weights"]
+            .into_iter()
+            .map(|name| RemoteFile {
+                repo: "a/b".into(),
+                revision: "c".repeat(40),
+                path: name.into(),
+                size: 4,
+                hash: Some(Evidence::Sha256(digest(b"good"))),
+            })
+            .collect(),
+    };
+    for (bad, denied) in [(1, false), (2, false), (0, true)] {
+        let dir = root
+            .mkdir(&format!("job-{bad}"))
+            .map_err(|_| Error::Storage)?;
+        let mut server = Server {
+            calls: vec![],
+            bad,
+            denied,
+        };
+        let outcome = snap.stage(&dir, &mut server, || Ok(()));
+        if denied {
+            assert!(matches!(outcome, Err(Error::Restricted)));
+            assert_eq!(server.calls, ["config"]);
+            continue;
+        }
+        assert_eq!(server.calls, ["config", "weights", "weights"]);
+        if bad == 2 {
+            assert!(matches!(outcome, Err(Error::Mismatch)));
+            continue;
+        }
+        let staged = outcome?;
+        assert_eq!(staged.reused, 0);
+        let name = staged.mapping.get("weights").ok_or(Error::Invalid)?;
+        assert!(name.contains("-retry"));
+        server.calls.clear();
+        assert_eq!(snap.stage(&dir, &mut server, || Ok(()))?.reused, 8);
+        assert!(server.calls.is_empty());
+    }
+    fs::remove_dir_all(path).map_err(|_| Error::Storage)?;
+    Ok(())
+}

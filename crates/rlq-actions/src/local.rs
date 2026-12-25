@@ -286,6 +286,7 @@ impl Context {
                 let peak = details
                     .bytes
                     .checked_mul(3)
+                    .and_then(|n| n.checked_add(details.retry_allowance_bytes))
                     .and_then(|n| {
                         n.checked_add((64 << 20) + 262144 * details.selected.len() as u64)
                     })

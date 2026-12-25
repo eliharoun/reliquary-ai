@@ -1016,6 +1016,11 @@
               "null"
             ]
           },
+          "retry_allowance_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "revision": {
             "type": "string"
           },
@@ -1030,6 +1035,7 @@
           }
         },
         "required": [
+          "retry_allowance_bytes",
           "revision",
           "uploader",
           "selected",

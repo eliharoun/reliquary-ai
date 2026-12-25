@@ -128,6 +128,7 @@ fn glob(pattern: &str, path: &str, budget: &mut usize) -> Result<bool> {
 fn select(s: &mut Snapshot, include: &[String], exclude: &[String]) -> Result<RemotePlan> {
     let first = s.files.first().ok_or(Fault::Invalid)?;
     let mut plan = RemotePlan {
+        retry_allowance_bytes: 0,
         revision: first.revision.clone(),
         licence: s.licence.clone(),
         uploader: first.repo.split_once('/').ok_or(Fault::Invalid)?.0.into(),
@@ -170,6 +171,7 @@ fn select(s: &mut Snapshot, include: &[String], exclude: &[String]) -> Result<Re
             hash: hash.clone(),
         });
     }
+    plan.retry_allowance_bytes = plan.bytes;
     Ok(plan)
 }
 

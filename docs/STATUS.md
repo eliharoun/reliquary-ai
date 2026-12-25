@@ -199,3 +199,8 @@ The local subsets above do not qualify a release. The complete dependency probe 
 
 - Added choose_gguf and tightened quantization ranking in rlq-model. The first targeted run failed because the selector was absent. All seven selection tests then passed including a deceptive longer quantization name, ambiguity, duplicate shards, missing parts, wrong parent, projector and speculative helper exclusion. The selector runs on metadata only.
 - Format, policy, schema, Clippy, locked build, 68 workspace tests and cargo-deny exited 0. Native matrix still open. Next is 1.6 verified restart.
+
+### 1.6 follow-up after 48d86f2 • Isolate a failed transfer
+
+- The new F02 disk test initially observed just one weights request on mismatch. The revised implementation made exactly two on the same pin, reused the completed companion, stopped at the second mismatch and did not retry a restriction. Reopening a successful retry reused all eight fixture bytes without network requests. All five targeted Hub integration tests passed. Updated retry space, schema, CLI warning and README. A failed retry still requires review. No automatic permanent disposal.
+- Format, policy, schema, Clippy, locked build, 69 default tests and cargo-deny exited 0. Next is 1.7 role-aware planning and sealing.

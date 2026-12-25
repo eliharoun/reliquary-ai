@@ -463,10 +463,35 @@ impl Snapshot {
         for file in &self.files {
             poll()?;
             let key = records::digest(&serde_json::to_vec(file).map_err(|_| Error::Invalid)?);
-            let sub = folder(&result.directory, &key)?;
-            let mut sink = sub.part().map_err(|_| Error::Storage)?;
-            let previous = sink.checkpoints()?.last().map_or(0, |p| p.end);
-            let digest = super::transfer(file, source, &mut sink, &mut poll)?;
+            // Keep the original part intact. A retry has a separate durable
+            // identity, so a process restart cannot append to a failed stream.
+            let retry = format!("{key}-retry");
+            let retry_exists = match result.directory.child(&retry) {
+                Ok(_) => true,
+                Err(Failure(io::ErrorKind::NotFound)) => false,
+                Err(_) => return Err(Error::Storage),
+            };
+            let mut attempt = |name: &str| -> Result<(u64, String)> {
+                poll()?;
+                let sub = folder(&result.directory, name)?;
+                let mut sink = sub.part().map_err(|_| Error::Storage)?;
+                let previous = sink.checkpoints()?.last().map_or(0, |p| p.end);
+                let digest = super::transfer(file, source, &mut sink, &mut poll)?;
+                Ok((previous, digest))
+            };
+            let (key, (previous, digest)) = if retry_exists {
+                let verified = attempt(&retry)?;
+                (retry, verified)
+            } else {
+                match attempt(&key) {
+                    Ok(verified) => (key, verified),
+                    Err(Error::Restart | Error::Mismatch) if file.hash.is_some() => {
+                        let verified = attempt(&retry)?;
+                        (retry, verified)
+                    }
+                    Err(e) => return Err(e),
+                }
+            };
             result.reused = result.reused.checked_add(previous).ok_or(Error::Invalid)?;
             result
                 .mapping

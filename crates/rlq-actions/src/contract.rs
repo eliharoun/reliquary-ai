@@ -143,6 +143,7 @@ pub struct Selection {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct RemotePlan {
+    pub retry_allowance_bytes: u64,
     pub revision: String,
     pub licence: Option<String>,
     pub uploader: String,

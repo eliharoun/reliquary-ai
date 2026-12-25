@@ -67,6 +67,7 @@ quick-match = Quick inspection found unchanged file details. Contents were not r
 quick-change = File details changed or are incomplete. Run check with --no-repair.
 quick-unknown = No previous full check is available. Run check with --no-repair.
 remote = Saves a public archive without running it. Licence labels do not prevent a local save. Review the source terms before use. Sharing is disabled. Verified download parts stay in staging for retry.
+    A failed hash or unsafe resume may require one fresh download of that file.
 restricted = The source requires access or the repository may be private.
     Check the official repository page. No alternative source was tried.
 paused = The download paused. Repeat the save preview for the same revision.
