@@ -7,6 +7,7 @@ help = Reliquary-ai · Local model archives
                                --variant gguf, Q4_K_M, original or archive
                                --use-hf-token opts in even for a preview.
                                Use --include or --exclude with path patterns.
+    save HTTPS_URL             Save one public binary file [--sha256 DIGEST].
     save FOLDER                Save a local folder as an archive.
     add --discover             List local provider candidates without copying.
     add FOLDER [--discover]    Preview or copy a local archive.
@@ -157,3 +158,8 @@ used = This plan was used. Check rlq log before creating another plan.
 save-hub = Search or save from Hugging Face (rlq save)
 save-discover = Discover local models (rlq add --discover)
 choose-repo-name = Enter a public search term or OWNER/MODEL. This uses the network.
+web-reference = Public HTTPS file. The supplied SHA-256 must match before sealing.
+    Interrupted transfers restart from the beginning.
+web-unknown = No published checksum supplied. Source identity is unconfirmed.
+    This is an inert archive. Interrupted transfers restart from the beginning.
+reference = Expected SHA-256

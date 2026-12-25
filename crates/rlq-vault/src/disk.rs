@@ -126,8 +126,10 @@ impl Inventory {
         mapping: BTreeMap<String, String>,
     ) -> Result<Self> {
         ensure(
-            matches!(kind, "ollama" | "hf_cache" | "lmstudio" | "huggingface")
-                && !mapping.is_empty()
+            matches!(
+                kind,
+                "ollama" | "hf_cache" | "lmstudio" | "huggingface" | "web"
+            ) && !mapping.is_empty()
                 && mapping.len() <= 65536
                 && crate::paths::distinct(mapping.keys().map(String::as_str)),
         )?;

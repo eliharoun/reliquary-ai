@@ -73,6 +73,7 @@ fn menu(o: &mut Options) -> Result<()> {
         4 => Some(Cmd::Settings { action: None }),
         5 => None,
         6 => Some(Cmd::Save {
+            sha256: None,
             folder: line("choose-repo-name")?,
             name: None,
             revision: "main".into(),
@@ -184,7 +185,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     }
     let vault = vault.ok_or(Fault::Invalid)?;
     let offline = o.offline || std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1");
-    let cx = Context::new(home, vault.clone(), offline)?;
+    let mut cx = Context::new(home, vault.clone(), offline)?;
     macro_rules! look {
         ($id:literal,$data:expr) => {{
             *action = $id;
@@ -330,6 +331,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             from: vec![],
         },
         Some(Cmd::Save {
+            sha256,
             variant,
             use_hf_token,
             folder,
@@ -338,7 +340,19 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             include,
             exclude,
         }) => {
-            if !std::path::Path::new(&folder).is_absolute() {
+            if folder.contains("://") {
+                if use_hf_token
+                    || variant.is_some()
+                    || revision != "main"
+                    || !include.is_empty()
+                    || !exclude.is_empty()
+                {
+                    return Err(Fault::Invalid);
+                }
+                cx.web_input(folder, name, sha256)?
+            } else if sha256.is_some() {
+                return Err(Fault::Invalid);
+            } else if !std::path::Path::new(&folder).is_absolute() {
                 if offline {
                     return Err(Fault::Offline);
                 }
@@ -418,7 +432,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Some(p) => p,
         None => cx.plan(input.clone())?,
     };
-    let warnings = match input {
+    let warnings = match &input {
         Input::Remove { .. } => vec![t("risk")],
         Input::Copy { .. } => {
             let mut w = vec![t("independence")];
@@ -435,6 +449,11 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             }
             w
         }
+        Input::Web { sha256, .. } => vec![t(if sha256.is_some() {
+            "web-reference"
+        } else {
+            "web-unknown"
+        })],
         Input::Hub {
             use_hf_token: true, ..
         } => vec![t("remote"), t("token")],

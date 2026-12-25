@@ -1,0 +1,309 @@
+//! Explicit, anonymous HTTPS file requests. Only the URL digest is durable.
+use super::{Body, Client, Duration, Error, Response, Result, Runtime, Url, h, header, web};
+use std::{
+    net::{IpAddr, Ipv4Addr, ToSocketAddrs},
+    sync::Arc,
+};
+
+fn public(ip: Ipv4Addr) -> bool {
+    let [a, b, c, _] = ip.octets();
+    !(ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_documentation()
+        || a == 0
+        || a >= 224
+        || a == 100 && (64..=127).contains(&b)
+        || a == 192 && (b == 0 && c == 0 || b == 88 && c == 99)
+        || a == 198 && (b == 18 || b == 19))
+}
+fn parse(raw: &str) -> Result<Url> {
+    if raw.len() > 4096
+        || !raw.is_ascii()
+        || raw.bytes().any(|c| c <= 32 || c == 127)
+        || raw.contains(['@', '%', '?', '#', '\\'])
+    {
+        return Err(Error::Invalid);
+    }
+    let url = Url::parse(raw).map_err(|_| Error::Invalid)?;
+    let host = url.domain().ok_or(Error::Invalid)?;
+    if url.scheme() != "https"
+        || url.port().is_some()
+        || url.as_str() != raw
+        || !host.contains('.')
+        || host.split('.').any(|s| {
+            s.is_empty()
+                || s.starts_with('-')
+                || s.ends_with('-')
+                || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        || [
+            "localhost",
+            "local",
+            "internal",
+            "home.arpa",
+            "huggingface.co",
+            "hf.co",
+        ]
+        .iter()
+        .any(|s| host == *s || host.ends_with(&format!(".{s}")))
+    {
+        return Err(Error::Restricted);
+    }
+    for part in url.path_segments().ok_or(Error::Invalid)? {
+        if !rlq_vault::paths::component(part)
+            || matches!(
+                part.to_ascii_lowercase().as_str(),
+                "login" | "signup" | "authorize" | "terms" | "signin"
+            )
+        {
+            return Err(Error::Restricted);
+        }
+    }
+    Ok(url)
+}
+pub fn filename(raw: &str) -> Result<String> {
+    parse(raw)?
+        .path_segments()
+        .and_then(|mut s| s.next_back())
+        .map(str::to_owned)
+        .ok_or(Error::Invalid)
+}
+pub struct FileSource {
+    client: Client,
+    runtime: Arc<Runtime>,
+    url: Url,
+    size: u64,
+    etag: Option<String>,
+}
+fn validate(r: &reqwest::Response) -> Result<(u64, Option<String>)> {
+    let status = r.status().as_u16();
+    if matches!(status, 301..=308 | 401 | 403 | 451)
+        || [
+            "www-authenticate",
+            "x-error-code",
+            "x-error-message",
+            "location",
+        ]
+        .iter()
+        .any(|k| r.headers().contains_key(*k))
+    {
+        return Err(Error::Restricted);
+    }
+    if status == 429 {
+        return Err(Error::Throttled);
+    }
+    if status != 200 {
+        return Err(Error::Unavailable);
+    }
+    if r.headers().contains_key(h::CONTENT_RANGE)
+        || r.headers().contains_key(h::TRANSFER_ENCODING)
+        || header(r, h::CONTENT_ENCODING)?.is_some_and(|v| !v.eq_ignore_ascii_case("identity"))
+    {
+        return Err(Error::Invalid);
+    }
+    let mime = header(r, h::CONTENT_TYPE)?
+        .ok_or(Error::Invalid)?
+        .to_ascii_lowercase();
+    if !matches!(
+        mime.split(';').next().map(str::trim),
+        Some(
+            "application/octet-stream"
+                | "application/x-gguf"
+                | "application/x-safetensors"
+                | "binary/octet-stream"
+        )
+    ) {
+        return Err(Error::Restricted);
+    }
+    let size = header(r, h::CONTENT_LENGTH)?
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|n| *n > 0)
+        .ok_or(Error::Invalid)?;
+    let etag = header(r, h::ETAG)?
+        .filter(|v| v.starts_with('"') && v.ends_with('"') && v.len() >= 2 && v.len() <= 256);
+    Ok((size, etag))
+}
+impl FileSource {
+    pub fn probe(raw: &str, offline: bool) -> Result<Self> {
+        if offline || std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|s| s == "1") {
+            return Err(Error::Unavailable);
+        }
+        let url = parse(raw)?;
+        let host = url.domain().ok_or(Error::Invalid)?;
+        let builder = Client::builder()
+            .https_only(true)
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .referer(false)
+            .connect_timeout(Duration::from_secs(12))
+            .read_timeout(Duration::from_secs(45));
+        #[cfg(all(debug_assertions, feature = "fixture-hub"))]
+        let (url, builder, fixture) = if host == "fixture.invalid" {
+            let port = std::env::var("RLQ_FIXTURE_PORT")
+                .map_err(|_| Error::Invalid)?
+                .parse::<u16>()
+                .map_err(|_| Error::Invalid)?;
+            let ca = std::env::var("RLQ_FIXTURE_CA").map_err(|_| Error::Invalid)?;
+            let mut local = url.clone();
+            local
+                .set_host(Some("127.0.0.1"))
+                .map_err(|_| Error::Invalid)?;
+            local.set_port(Some(port)).map_err(|_| Error::Invalid)?;
+            (
+                local,
+                builder
+                    .tls_certs_only([reqwest::Certificate::from_pem(ca.as_bytes())
+                        .map_err(|_| Error::Invalid)?]),
+                true,
+            )
+        } else {
+            (url.clone(), builder, false)
+        };
+        #[cfg(not(all(debug_assertions, feature = "fixture-hub")))]
+        let fixture = false;
+        let builder = if fixture {
+            builder
+        } else {
+            // Pin the checked address so connection setup cannot re-resolve it.
+            let mut addresses = Vec::new();
+            for addr in (host, 443)
+                .to_socket_addrs()
+                .map_err(|_| Error::Unavailable)?
+            {
+                if let IpAddr::V4(ip) = addr.ip() {
+                    if !public(ip) {
+                        return Err(Error::Restricted);
+                    }
+                    addresses.push(addr);
+                }
+            }
+            if addresses.is_empty() {
+                return Err(Error::Unavailable);
+            }
+            builder.resolve_to_addrs(host, &addresses)
+        };
+        let runtime = Arc::new(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|_| Error::Unavailable)?,
+        );
+        let client = builder.build().map_err(|_| Error::Unavailable)?;
+        let head = runtime
+            .block_on(async {
+                client
+                    .head(url.clone())
+                    .header(h::ACCEPT_ENCODING, "identity")
+                    .send()
+                    .await
+            })
+            .map_err(|_| Error::Unavailable)?;
+        let (size, etag) = validate(&head)?;
+        Ok(Self {
+            client,
+            runtime,
+            url,
+            size,
+            etag,
+        })
+    }
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+    pub fn validator(&self) -> Option<String> {
+        self.etag
+            .as_ref()
+            .map(|s| rlq_vault::records::digest(s.as_bytes()))
+    }
+    pub fn save(
+        self,
+        name: &str,
+        reference: Option<String>,
+        mut write: impl FnMut(u64, &[u8]) -> Result<()>,
+    ) -> Result<String> {
+        let spec = web::Direct::new(name, self.size, self.size, reference)?;
+        let mut request = self
+            .client
+            .get(self.url)
+            .header(h::ACCEPT_ENCODING, "identity");
+        if let Some(tag) = &self.etag {
+            request = request.header(h::IF_MATCH, tag);
+        }
+        let r = self
+            .runtime
+            .block_on(async { request.send().await })
+            .map_err(|_| Error::Unavailable)?;
+        if validate(&r)? != (self.size, self.etag) {
+            return Err(Error::Replan);
+        }
+        let body = Body {
+            runtime: self.runtime,
+            response: r,
+            pending: Default::default(),
+        };
+        let mut prefix = vec![];
+        spec.receive(
+            Response {
+                status: 200,
+                encoding: None,
+                range: None,
+                restriction: false,
+                body: Box::new(body),
+            },
+            |pos, bytes| {
+                if prefix.len() < 512 {
+                    prefix.extend(bytes.iter().take(512 - prefix.len()).copied());
+                    let text = String::from_utf8_lossy(&prefix).to_ascii_lowercase();
+                    if text.trim_start().starts_with('<')
+                        || text.contains("sign in to continue")
+                        || text.contains("accept the terms")
+                    {
+                        return Err(Error::Restricted);
+                    }
+                }
+                write(pos, bytes)
+            },
+        )
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn private_or_ambiguous_links_fail_before_network() {
+        for url in [
+            "http://models.example/a",
+            "https://127.0.0.1/a",
+            "https://user@models.example/a",
+            "https://models.example/a?token=x",
+            "https://models.example/../a",
+            "https://models.example/%2e%2e/a",
+            "https://models.example/login/file",
+            "https://huggingface.co/a/b",
+            "https://test.local/x",
+        ] {
+            assert!(parse(url).is_err())
+        }
+        assert_eq!(
+            filename("https://models.example/files/model.gguf"),
+            Ok("model.gguf".into())
+        );
+        for ip in [
+            "127.0.0.1",
+            "169.254.169.254",
+            "10.0.0.1",
+            "192.168.0.5",
+            "100.64.0.1",
+            "198.18.0.1",
+            "224.0.0.1",
+            "0.0.0.0",
+        ] {
+            assert!(ip.parse().is_ok_and(|x| !public(x)))
+        }
+        assert!(matches!(
+            FileSource::probe("https://models.example/files/a", true),
+            Err(Error::Unavailable)
+        ));
+    }
+}

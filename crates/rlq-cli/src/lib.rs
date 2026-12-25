@@ -45,6 +45,8 @@ enum Cmd {
     },
     Save {
         #[arg(long)]
+        sha256: Option<String>,
+        #[arg(long)]
         variant: Option<String>,
         #[arg(long)]
         use_hf_token: bool,

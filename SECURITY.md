@@ -22,3 +22,14 @@ Preview also sends it. The token is restricted to initial requests to the
 official Hub origin. Redirects are anonymous. Keep private data out of queries.
 Access restrictions stop the transfer. Licence metadata provides information
 and grants no sharing permission. Use RELIQUARY_OFFLINE=1 for local work.
+
+Direct downloads require anonymous HTTPS on the standard port, a public IPv4
+destination, canonical ASCII path, binary MIME type and known positive length
+on HEAD and GET. The client pins the resolved address per attempt and refuses
+redirects, credentials, queries and fragments. Use the official Hub workflow
+for Hub repositories. The URL can be visible to the local shell and process
+list. Plans include a digest of the URL and the filename is preserved.
+Never supply a secret link. A strong ETag binds requests when available.
+Without an independent checksum, a server can silently substitute bytes.
+Model licence labels do not control eligibility. Access restrictions still stop
+the operation. No alternate origin is contacted automatically.

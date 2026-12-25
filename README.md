@@ -120,3 +120,14 @@ rlq add /path/to/publisher/model --source lmstudio --dry-run
 
 Replace COMMIT with the full snapshot ID. Preview and approval recheck
 referenced bytes. The LM Studio parser has only synthetic coverage here.
+
+### Save a public HTTPS file
+
+Use a public link with a non-sensitive path and filename. Previewing contacts the server. The following example uses a placeholder domain. Replace it with the publisher's direct binary URL and supply a trusted SHA-256 digest when available.
+
+```sh
+rlq --vault /path/to/vault save https://models.example/weights.bin --name sample --sha256 "$DIGEST" --dry-run
+rlq --vault /path/to/vault save https://models.example/weights.bin --name sample --sha256 "$DIGEST" --yes
+```
+
+Omit the digest option when no independent checksum exists. In that case an intact seal confirms only the bytes originally received. This saves one file for preservation. It does not fetch companions. Interrupted attempts start over and may leave staged data. Preview and approve each new location separately. Stop at a sign-in, permission or terms requirement and resolve it with the publisher.

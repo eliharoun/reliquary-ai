@@ -358,6 +358,37 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "web",
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_digest": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "name",
+          "file",
+          "source_digest"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "hub",
             "type": "string"
           },
@@ -876,6 +907,37 @@
               "to",
               "evidence",
               "from"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "web",
+                "type": "string"
+              },
+              "file": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source_digest": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "name",
+              "file",
+              "source_digest"
             ],
             "type": "object"
           },

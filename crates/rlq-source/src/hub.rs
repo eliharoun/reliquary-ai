@@ -9,6 +9,7 @@ use std::{
 };
 use tokio::runtime::Runtime;
 
+pub mod direct;
 const HOST: &str = "huggingface.co";
 const LIMIT: u64 = 16 << 20;
 fn target(u: &Url) -> Result<()> {

@@ -25,6 +25,16 @@ fn summary(p: &Plan) -> String {
             }
             field(&mut rows, "saved-as", name);
         }
+        Input::Web {
+            file, name, sha256, ..
+        } => {
+            field(&mut rows, "source", file);
+            field(&mut rows, "saved-as", name);
+            field(&mut rows, "download-size", &size(p.download_bytes));
+            if let Some(hash) = sha256 {
+                field(&mut rows, "reference", hash);
+            }
+        }
         Input::Hub { repo, name, .. } => {
             field(&mut rows, "source", repo);
             field(&mut rows, "saved-as", name);

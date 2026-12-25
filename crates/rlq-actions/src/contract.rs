@@ -70,6 +70,12 @@ pub enum Input {
         evidence: String,
         from: Vec<String>,
     },
+    Web {
+        name: String,
+        file: String,
+        source_digest: String,
+        sha256: Option<String>,
+    },
     Hub {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         variant: Option<String>,
@@ -116,7 +122,7 @@ impl Input {
         match self {
             Self::Export { .. } => "recovery.export",
             Self::Restore { .. } => "recovery.restore",
-            Self::Hub { .. } => "save",
+            Self::Web { .. } | Self::Hub { .. } => "save",
             Self::Add { .. } => "add",
             Self::Register => "vault.register",
             Self::Forget { .. } => "vault.forget",

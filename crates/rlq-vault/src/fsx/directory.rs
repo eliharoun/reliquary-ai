@@ -717,3 +717,41 @@ impl Directory {
         install_named(&self.file, name, bytes, replace, |_| {})
     }
 }
+
+/// One-shot input for an uncommitted archive. No offset may be skipped or
+/// repeated. Reopen only after sync, then compare an independent digest.
+pub struct Incoming<'a> {
+    dir: &'a Directory,
+    file: File,
+    position: u64,
+    size: u64,
+}
+impl Directory {
+    pub fn incoming(&self, size: u64) -> Result<Incoming<'_>> {
+        let (unit, free) = self.available()?;
+        super::space([size], unit, free, false).map_err(|_| Failure(io::ErrorKind::StorageFull))?;
+        Ok(Incoming {
+            dir: self,
+            file: self.fresh("data.part")?,
+            position: 0,
+            size,
+        })
+    }
+}
+impl Incoming<'_> {
+    pub fn append(&mut self, offset: u64, bytes: &[u8]) -> Result<()> {
+        let end = offset.checked_add(bytes.len() as u64).ok_or(INVALID)?;
+        ensure(offset == self.position && end <= self.size && !bytes.is_empty())?;
+        let (unit, free) = self.dir.available()?;
+        super::space([bytes.len() as u64], unit, free, false)
+            .map_err(|_| Failure(io::ErrorKind::StorageFull))?;
+        self.dir.same("data.part", &self.file)?;
+        self.file.write_all(bytes)?;
+        self.position = end;
+        Ok(())
+    }
+    pub fn finish(self) -> Result<()> {
+        ensure(self.position == self.size && self.file.metadata()?.len() == self.size)?;
+        self.dir.finish("data.part", self.file)
+    }
+}

@@ -229,3 +229,9 @@ The local subsets above do not qualify a release. The complete dependency probe 
 - Added presentation.rs, localised action previews, decimal file sizes, selection and transfer details, identity and backup warnings, provider and Hub menu options and per-fault guidance. Added CANCELLED to the generated schema. The confirmation test rejects blank or unrelated responses on disclosure. The plain preview test verifies the --details distinction and no writes.
 - python3 -B tests/terminal.py exited 0 for both aliases using a real PTY, isolated directories, plain mode, NO_COLOR and network policy disabled for remote use. Help, empty local discovery and exit 130 cancellation emitted no terminal control sequences. This is not screen-reader qualification. cargo-deny exited 0.
 - Format, policy, schema, Clippy, locked build and 76 default tests exited 0. Next is 1.11 direct web acquisition.
+
+### 1.11 follow-up after b14143f • Direct HTTPS files
+
+- Added the source client, fresh incoming writes, web inventory, action plan and CLI, schema, English messages, usage and security notes. No automatic fallback, signed links, unknown lengths, private origins or cross-source reuse. A different URL needs a new approval. Full provider fallback and network fault coverage remain pending.
+- python3 -B tests/https_file.py exited 0 against disposable loopback TLS. Covered offline refusal with zero requests, restricted HEAD, redirect, missing size, ETag change, interrupted GET and complete restart, disguised HTML, wrong digest, substituted location refusal, independent approval without a reference and offline seal checks. No public endpoint tested here.
+- Format, policy, schema, Clippy (including CLI without default features), locked build, 77 workspace tests, diff check and cargo-deny exited 0. Next is 1.12 private rehearsal.
