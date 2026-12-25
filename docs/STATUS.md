@@ -431,3 +431,7 @@ Actions including toml display, CLI, schema, English and tests/packs.py. Format,
 ### 3.4 Budget Hub transfers by rate and local time
 
 Source, actions, CLI, schema, English, lockfile and tests/packs.py. Format, policy, schema, Clippy, build, 108 workspace tests, deny and diff passed. Two alternating consumers shared 5 MB in 1.00 s. Local midnight boundaries and scheduled public README round trip passed. Direct URL flags refused. Pending sustained network, sleep, zone and DST transitions, long pause and resume qualification.
+
+### 3.5 Schedule authorised runtime leases under memory pressure
+
+Engine pool, format, policy, schema, Clippy, build, 109 workspace tests, deny and diff passed. Added retry response and SSE comment constants plus a second test. Both scheduling tests and workspace Clippy passed. Pending supervisor and gateway integration, live two-client switching and transport cancellation.

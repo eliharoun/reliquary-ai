@@ -5,5 +5,6 @@ pub mod chat;
 pub mod gateway;
 pub mod health;
 pub mod isolation;
+pub mod pool;
 pub mod provider;
 pub mod release;
