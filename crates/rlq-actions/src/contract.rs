@@ -57,6 +57,13 @@ impl From<rlq_vault::fsx::Failure> for Fault {
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Alternative {
+    pub repo: String,
+    pub revision: String,
+    pub path: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
     Export {
@@ -74,6 +81,8 @@ pub enum Input {
         name: String,
         file: String,
         source_digest: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        alternative: Option<Alternative>,
         sha256: Option<String>,
     },
     Hub {
@@ -267,6 +276,8 @@ pub struct Plan {
     pub backup: Option<BackupPlan>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub batch: Vec<BackupItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_retry_bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote: Option<RemotePlan>,
     pub version: u32,

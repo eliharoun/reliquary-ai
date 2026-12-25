@@ -384,6 +384,28 @@
     "type": "object"
   },
   "input": {
+    "$defs": {
+      "Alternative": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "revision",
+          "path"
+        ],
+        "type": "object"
+      }
+    },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "oneOf": [
       {
@@ -449,6 +471,16 @@
           "action": {
             "const": "web",
             "type": "string"
+          },
+          "alternative": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Alternative"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "file": {
             "type": "string"
@@ -911,6 +943,26 @@
   },
   "plan": {
     "$defs": {
+      "Alternative": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "revision",
+          "path"
+        ],
+        "type": "object"
+      },
       "BackupItem": {
         "additionalProperties": false,
         "properties": {
@@ -1133,6 +1185,16 @@
               "action": {
                 "const": "web",
                 "type": "string"
+              },
+              "alternative": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Alternative"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "file": {
                 "type": "string"
@@ -1878,6 +1940,14 @@
         "format": "uint32",
         "minimum": 0,
         "type": "integer"
+      },
+      "web_retry_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
       }
     },
     "required": [

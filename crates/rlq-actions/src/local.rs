@@ -330,6 +330,10 @@ impl Context {
     }
     fn build(&self, input: Input, id: Uuid, now: i64) -> Result<Plan> {
         let mut copy_bytes = 0u64;
+        #[cfg(feature = "https")]
+        let mut web_retry_bytes = None;
+        #[cfg(not(feature = "https"))]
+        let web_retry_bytes = None;
         let mut backup = None;
         let mut batch = vec![];
         let mut removal = None;
@@ -412,13 +416,15 @@ impl Context {
             #[cfg(not(feature = "https"))]
             Input::Web { .. } | Input::Hub { .. } => return Err(Fault::Offline),
             #[cfg(feature = "https")]
-            Input::Web { .. } => {
+            Input::Web { sha256, .. } => {
                 let v = self.open()?;
                 let web = self.probe(&input)?;
                 effect = Effect::Costly;
                 copy_bytes = web.size();
+                web_retry_bytes = sha256.as_ref().map(|_| copy_bytes);
                 let peak = copy_bytes
                     .checked_mul(3)
+                    .and_then(|n| n.checked_add(web_retry_bytes.unwrap_or(0)))
                     .and_then(|n| n.checked_add(64 << 20))
                     .ok_or(Fault::Invalid)?;
                 let baseline = digest(&(web.size(), web.validator(), v.descriptor_digest()))?;
@@ -655,6 +661,7 @@ impl Context {
             removal,
             backup,
             batch,
+            web_retry_bytes,
             copy_bytes,
             peak_bytes: peak,
             free_bytes: free,
@@ -735,39 +742,55 @@ impl Context {
                 use rlq_vault::fsx::Phase;
                 let v = self.open()?;
                 let tx = v.writer(host)?;
-                let web = self.probe(input)?;
-                if p.baseline
-                    != bound(digest(&(
-                        web.size(),
-                        web.validator(),
-                        v.descriptor_digest(),
-                    ))?)?
-                    || web.size() != p.download_bytes
-                    || p.vault_id != Some(v.id.to_string())
-                    || v.root.identity().device != p.device
-                    || v.root.identity().inode != p.directory
-                {
-                    return Err(Fault::Changed);
-                }
-                if Timestamp::now().as_second() >= p.expires_at {
-                    return Err(Fault::Expired);
-                }
-                tx.record(id, Phase::Intent, "download")?;
-                let stage = v.staging.mkdir(&format!("web-{id}"))?;
-                let mut incoming = stage.incoming(web.size())?;
-                let mut storage = None;
-                let hash = web
-                    .save(file, sha256.clone(), |offset, bytes| {
+                let mut retry = false;
+                let (stage, hash) = loop {
+                    let web = self.probe(input)?;
+                    if p.baseline
+                        != bound(digest(&(
+                            web.size(),
+                            web.validator(),
+                            v.descriptor_digest(),
+                        ))?)?
+                        || web.size() != p.download_bytes
+                        || p.vault_id != Some(v.id.to_string())
+                        || v.root.identity().device != p.device
+                        || v.root.identity().inode != p.directory
+                    {
+                        return Err(Fault::Changed);
+                    }
+                    if Timestamp::now().as_second() >= p.expires_at {
+                        return Err(Fault::Expired);
+                    }
+                    if !retry {
+                        tx.record(id, Phase::Intent, "download")?;
+                    }
+                    let suffix = if retry { "-retry" } else { "" };
+                    let stage = v.staging.mkdir(&format!("web-{id}{suffix}"))?;
+                    let mut incoming = stage.incoming(web.size())?;
+                    let mut storage = None;
+                    let result = web.save(file, sha256.clone(), |offset, bytes| {
                         tx.verify()
                             .and_then(|()| incoming.append(offset, bytes))
                             .map_err(|e| {
                                 storage = Some(Fault::from(e));
                                 rlq_source::Error::Storage
                             })
-                    })
-                    .map_err(|e| storage.unwrap_or_else(|| crate::remote::fault(e)))?;
-                rlq_source::hub::poll().map_err(crate::remote::fault)?;
-                incoming.finish()?;
+                    });
+                    if matches!(result, Err(rlq_source::Error::Mismatch))
+                        && !retry
+                        && sha256.is_some()
+                        && p.web_retry_bytes == Some(p.download_bytes)
+                    {
+                        retry = true;
+                        emit("warning", Some(1), 0);
+                        continue;
+                    }
+                    let hash =
+                        result.map_err(|e| storage.unwrap_or_else(|| crate::remote::fault(e)))?;
+                    rlq_source::hub::poll().map_err(crate::remote::fault)?;
+                    incoming.finish()?;
+                    break (stage, hash);
+                };
                 emit("bytes_done", Some(1), total);
                 emit("checking", None, total);
                 let inv = disk::Inventory::selected(
@@ -1651,6 +1674,7 @@ impl Emergency {
             removal: None,
             backup: None,
             batch: vec![],
+            web_retry_bytes: None,
             copy_bytes,
             peak_bytes: peak,
             free_bytes: free,
@@ -1734,10 +1758,11 @@ impl Context {
         url: String,
         name: Option<String>,
         sha256: Option<String>,
+        alternative: Option<Alternative>,
     ) -> Result<Input> {
         #[cfg(not(feature = "https"))]
         {
-            let _ = (url, name, sha256);
+            let _ = (url, name, sha256, alternative);
             Err(Fault::Offline)
         }
         #[cfg(feature = "https")]
@@ -1753,6 +1778,7 @@ impl Context {
                 name,
                 file,
                 source_digest,
+                alternative,
                 sha256,
             })
         }
@@ -1763,6 +1789,7 @@ impl Context {
             name,
             file,
             source_digest,
+            alternative,
             sha256,
         } = input
         else {
@@ -1776,7 +1803,25 @@ impl Context {
             return Err(Fault::Changed);
         }
         rlq_source::web::Direct::new(file, 1, 1, sha256.clone()).map_err(crate::remote::fault)?;
-        rlq_source::hub::direct::FileSource::probe(url, self.offline).map_err(crate::remote::fault)
+        let expected = if let Some(original) = alternative {
+            let hash = sha256.as_deref().ok_or(Fault::Invalid)?;
+            if original.path.rsplit('/').next() != Some(file.as_str()) {
+                return Err(Fault::Invalid);
+            }
+            let hub = rlq_source::hub::Hub::new(self.offline).map_err(crate::remote::fault)?;
+            Some(
+                hub.missing_object(&original.repo, &original.revision, &original.path, hash)
+                    .map_err(crate::remote::fault)?,
+            )
+        } else {
+            None
+        };
+        let web = rlq_source::hub::direct::FileSource::probe(url, self.offline)
+            .map_err(crate::remote::fault)?;
+        if expected.is_some_and(|size| size != web.size()) {
+            return Err(Fault::Changed);
+        }
+        Ok(web)
     }
     pub fn search(&self, term: &str) -> Result<Search> {
         #[cfg(feature = "https")]

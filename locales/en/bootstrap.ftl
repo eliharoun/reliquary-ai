@@ -10,6 +10,8 @@ help = Reliquary-ai · Local model archives
                                cached token when HF_TOKEN is absent.
                                Use --include or --exclude with path patterns.
     save HTTPS_URL             Save one public binary file [--sha256 DIGEST].
+                               --alternative-for OWNER/REPO requires --sha256,
+                               --revision COMMIT and one exact --include PATH.
     save FOLDER                Save a local folder as an archive.
     add --discover             List local provider candidates without copying.
     add FOLDER [--discover]    Preview or copy a local archive.
@@ -201,3 +203,7 @@ available = Available space
 low-space = Less than the 2 GiB reserve remains. Choose a drive with more space.
 unfinished-hint = Unfinished work is available. Use rlq list to review it.
 more-models = Use rlq list to see all saved models.
+alternative-risk = This separate web archive must match the missing public Hub file.
+    Check that you trust the alternate website before approving.
+revision = Pinned revision
+warning = The checksum differed. Rechecking access before one fresh download.

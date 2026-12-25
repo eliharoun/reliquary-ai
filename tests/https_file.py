@@ -36,10 +36,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("X-Error-Code", "GatedRepo")
         if not self.path.endswith("unbounded"):
             self.send_header("Content-Length", str(len(body)))
-        self.send_header("ETag", etag)
+        if not self.path.endswith("absent.bin"):
+            self.send_header("ETag", 'W/"weak"' if self.path.endswith("weak.bin") else etag)
         self.end_headers()
         if send:
-            assert self.headers["If-Match"] == etag
+            if self.path.endswith(("weak.bin","absent.bin")):
+                assert "If-Match" not in self.headers
+            else:
+                assert self.headers["If-Match"] == etag
             data = body
             if self.path.endswith("login.bin"):
                 data = b"<html>sign in</html>".ljust(len(body), b" ")
@@ -100,6 +104,10 @@ def run(base, port):
     preview.write_text(json.dumps(unsigned))
     invoke("--apply-plan", preview, "--yes", *other)
     assert invoke("--offline", "check", "other", "--no-repair")["intact"]
+    assert requests.count(("GET","/private-segment/wrong.bin")) == 2
+    for label in ("weak","absent"):
+        invoke("save",url+label+".bin","--name",label,"--yes")
+        assert invoke("--offline","check",label,"--no-repair")["intact"]
     print("Offline denial, gate, redirect, length, ETag, restart, HTML, digest and seal OK")
 
 

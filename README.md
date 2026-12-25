@@ -145,6 +145,27 @@ rlq --vault /path/to/vault save https://models.example/weights.bin --name sample
 
 Omit the digest option when no independent checksum exists. In that case an intact seal confirms only the bytes originally received. This saves one file for preservation. It does not fetch companions. Interrupted attempts start over and may leave staged data. Preview and approve each new location separately. Stop at a sign-in, permission or terms requirement and resolve it with the publisher.
 
+A supplied SHA-256 allows one fresh download if the checksum differs. The plan
+shows the extra allowance. A second mismatch leaves both attempts unpublished.
+
+### Check an alternative for a missing public Hub file
+
+Use only an independently authorised, public HTTPS location. The example
+requires a full Hub commit, one exact Hub path, a matching filename and the
+published SHA-256. Previewing contacts the Hub first. A private repository,
+access challenge or ambiguous absence stops the request.
+
+```sh
+rlq save https://models.example/weights.bin --alternative-for OWNER/REPO --revision "$COMMIT" --include folder/weights.bin --sha256 "$DIGEST" --dry-run
+```
+
+Review the separate plan before approval. The Hub must still publish the
+same digest and file size and report the pinned object missing. A successful
+save creates a web archive. It never replaces a Hub selection. If access
+requires permission, use the official repository page to resolve it.
+
+## Private rehearsal artifacts
+
 The rehearsal also produces a private host archive and a signed checksum
 list. In its output directory, use an independently retained copy of the
 test signers file for the following checks. A key supplied only alongside

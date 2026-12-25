@@ -141,6 +141,7 @@ fn menu(o: &mut Options) -> Result<()> {
         5 => None,
         6 => Some(Cmd::Save {
             sha256: None,
+            alternative_for: None,
             folder: line("choose-repo-name")?,
             name: None,
             revision: "main".into(),
@@ -465,6 +466,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         },
         Some(Cmd::Save {
             sha256,
+            alternative_for,
             variant,
             use_hf_token,
             allow_hf_token_file,
@@ -475,16 +477,20 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             exclude,
         }) => {
             if folder.contains("://") {
-                if use_hf_token
-                    || variant.is_some()
-                    || revision != "main"
-                    || !include.is_empty()
-                    || !exclude.is_empty()
-                {
+                if use_hf_token || allow_hf_token_file || variant.is_some() || !exclude.is_empty() {
                     return Err(Fault::Invalid);
                 }
-                cx.web_input(folder, name, sha256)?
-            } else if sha256.is_some() {
+                let alternative = match (alternative_for, include.as_slice()) {
+                    (Some(repo), [path]) if sha256.is_some() => Some(Alternative {
+                        repo,
+                        revision,
+                        path: path.clone(),
+                    }),
+                    (None, []) if revision == "main" => None,
+                    _ => return Err(Fault::Invalid),
+                };
+                cx.web_input(folder, name, sha256, alternative)?
+            } else if sha256.is_some() || alternative_for.is_some() {
                 return Err(Fault::Invalid);
             } else if !std::path::Path::new(&folder).is_absolute() {
                 if offline {
@@ -599,6 +605,10 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             }
             w
         }
+        Input::Web {
+            alternative: Some(_),
+            ..
+        } => vec![t("alternative-risk")],
         Input::Web { sha256, .. } => vec![t(if sha256.is_some() {
             "web-reference"
         } else {

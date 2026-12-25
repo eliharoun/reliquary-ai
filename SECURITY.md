@@ -43,3 +43,11 @@ Never supply a secret link. A strong ETag binds requests when available.
 Without an independent checksum, a server can silently substitute bytes.
 Model licence labels do not control eligibility. Access restrictions still stop
 the operation. No alternate origin is contacted automatically.
+
+An explicit --alternative-for requires public, ungated pinned metadata with
+a matching SHA-256 and a clean missing-object response from the official
+file path. Only EntryNotFound with 404 or an unambiguous 410 is eligible.
+Redirects, ambiguous errors and access challenges stop this workflow.
+The storage identity remains a separate web archive. A checksum mismatch
+allows one isolated retry within the planned allowance. Access checks run
+again before contacting the alternate host.

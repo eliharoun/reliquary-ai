@@ -30,11 +30,24 @@ fn summary(p: &Plan) -> String {
             field(&mut rows, "saved-as", name);
         }
         Input::Web {
-            file, name, sha256, ..
+            file,
+            name,
+            sha256,
+            alternative,
+            ..
         } => {
+            if let Some(original) = alternative {
+                field(&mut rows, "source", &original.repo);
+                field(&mut rows, "revision", &original.revision);
+                field(&mut rows, "source", &original.path);
+                rows.push(t("alternative-risk"));
+            }
             field(&mut rows, "source", file);
             field(&mut rows, "saved-as", name);
             field(&mut rows, "download-size", &size(p.download_bytes));
+            if let Some(bytes) = p.web_retry_bytes {
+                field(&mut rows, "retry-budget", &size(bytes));
+            }
             if let Some(hash) = sha256 {
                 field(&mut rows, "reference", hash);
             }

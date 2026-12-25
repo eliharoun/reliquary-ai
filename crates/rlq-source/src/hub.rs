@@ -264,6 +264,77 @@ impl Hub {
             serial: None,
         })
     }
+    fn destination(&self, url: &Url, _hops: u8) -> Result<Url> {
+        let dest = url.clone();
+        #[cfg(all(debug_assertions, feature = "fixture-hub"))]
+        let dest = if let Ok(port) = std::env::var("RLQ_FIXTURE_PORT") {
+            if dest.host_str() != Some(HOST) || _hops != 0 {
+                return Err(Error::Restricted);
+            }
+            let port = port.parse::<u16>().map_err(|_| Error::Invalid)?;
+            let mut local = dest;
+            local
+                .set_host(Some("127.0.0.1"))
+                .map_err(|_| Error::Invalid)?;
+            local.set_port(Some(port)).map_err(|_| Error::Invalid)?;
+            local
+        } else {
+            dest
+        };
+
+        Ok(dest)
+    }
+    /// Only a public pinned file with an independently comparable digest and
+    /// an unambiguous missing-object response permits an alternate origin.
+    pub fn missing_object(
+        &self,
+        repo: &str,
+        revision: &str,
+        path: &str,
+        digest: &str,
+    ) -> Result<u64> {
+        if self.authorization.is_some()
+            || !super::hex(revision, 40)
+            || !super::hex(digest, 64)
+            || !rlq_vault::paths::valid(path)
+        {
+            return Err(Error::Invalid);
+        }
+        let snapshot = self.resolve(repo, revision)?;
+        let file = snapshot
+            .files
+            .iter()
+            .find(|f| f.path == path)
+            .ok_or(Error::Replan)?;
+        if !matches!(&file.hash,Some(super::Evidence::Sha256(value)) if value==digest) {
+            return Err(Error::Replan);
+        }
+        let url = Url::parse(&format!("https://{HOST}{}", file.request()?))
+            .map_err(|_| Error::Invalid)?;
+        target(&url)?;
+        let request = self
+            .client
+            .head(self.destination(&url, 0)?)
+            .header(h::ACCEPT_ENCODING, "identity");
+        let r = wait_for(&self.runtime, async { request.send().await })?;
+        if r.headers().contains_key(h::LOCATION)
+            || r.headers().contains_key(h::WWW_AUTHENTICATE)
+            || r.headers().contains_key("x-error-message")
+            || matches!(r.status().as_u16(), 301..=308 | 401 | 403 | 451)
+            || header(&r, h::HeaderName::from_static("x-error-code"))?
+                .is_some_and(|v| v != "EntryNotFound")
+            || header(&r, h::CONTENT_TYPE)?.is_some_and(|v| v.to_ascii_lowercase().contains("html"))
+        {
+            return Err(Error::Restricted);
+        }
+        match r.status().as_u16() {
+            404 if !r.headers().contains_key("x-error-code") => Err(Error::Restricted),
+            404 | 410 => Ok(file.size),
+            429 => Err(Error::Throttled),
+            500..=599 => Err(Error::Unavailable),
+            _ => Err(Error::Replan),
+        }
+    }
     async fn fetch(
         &self,
         path: &str,
@@ -278,22 +349,7 @@ impl Hub {
 
         loop {
             target(&url)?;
-            let dest = url.clone();
-            #[cfg(all(debug_assertions, feature = "fixture-hub"))]
-            let dest = if let Ok(port) = std::env::var("RLQ_FIXTURE_PORT") {
-                if dest.host_str() != Some(HOST) || hops != 0 {
-                    return Err(Error::Restricted);
-                }
-                let port = port.parse::<u16>().map_err(|_| Error::Invalid)?;
-                let mut local = dest;
-                local
-                    .set_host(Some("127.0.0.1"))
-                    .map_err(|_| Error::Invalid)?;
-                local.set_port(Some(port)).map_err(|_| Error::Invalid)?;
-                local
-            } else {
-                dest
-            };
+            let dest = self.destination(&url, hops)?;
             let mut request = self.client.get(dest).header(h::ACCEPT_ENCODING, "identity");
             if authorised_origin(&url, hops)
                 && let Some(value) = &self.authorization
