@@ -77,11 +77,11 @@ enum Cmd {
         model: String,
     },
     Add {
-        folder: String,
+        folder: Option<String>,
         #[arg(long)]
         name: Option<String>,
-        #[arg(long, default_value = "folder")]
-        source: String,
+        #[arg(long)]
+        source: Option<String>,
         #[arg(long)]
         item: Option<String>,
         #[arg(long)]

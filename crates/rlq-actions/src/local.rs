@@ -1419,6 +1419,67 @@ impl Context {
     }
 }
 
+/// Read-only discovery is available before the first vault is created.
+pub fn discover_providers(
+    home: &Path,
+    vault: Option<&Path>,
+    kind: Option<&str>,
+    custom: Option<&str>,
+) -> Result<Discovery> {
+    let base = directories::BaseDirs::new().ok_or(Fault::Invalid)?;
+    let mut result = Discovery {
+        candidates: vec![],
+        unavailable: vec![],
+    };
+    let providers = match kind {
+        None if custom.is_none() => vec!["ollama", "hf_cache", "lmstudio"],
+        Some(s @ ("ollama" | "lmstudio" | "hf_cache")) => vec![s],
+        _ => return Err(Fault::Invalid),
+    };
+    for provider in providers {
+        let path = if let Some(path) = custom {
+            PathBuf::from(path)
+        } else {
+            match provider {
+                "ollama" => std::env::var_os("OLLAMA_MODELS")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| base.home_dir().join(".ollama/models")),
+                "hf_cache" => std::env::var_os("HF_HUB_CACHE")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| base.home_dir().join(".cache/huggingface/hub")),
+                "lmstudio" => base.home_dir().join(".lmstudio/models"),
+                _ => return Err(Fault::Invalid),
+            }
+        };
+        let path = host_path(path)?;
+        if path.parent().is_none() || path == base.home_dir() {
+            return Err(Fault::Invalid);
+        }
+        separate(&path, home)?;
+        if let Some(v) = vault {
+            separate(&path, v)?;
+        }
+        let Some(dir) = optional(Directory::absolute(&path))? else {
+            result.unavailable.push(provider.into());
+            continue;
+        };
+        for (sub, item) in rlq_source::import::candidates(&dir, provider)? {
+            let folder = if sub.is_empty() {
+                path.clone()
+            } else {
+                path.join(sub)
+            };
+            result.candidates.push(LocalCandidate {
+                source: provider.into(),
+                folder: folder.to_str().ok_or(Fault::Invalid)?.into(),
+                item,
+                verified: false,
+            });
+        }
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 mod health_tests {
     use super::*;

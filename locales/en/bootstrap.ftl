@@ -8,6 +8,7 @@ help = Reliquary-ai · Local model archives
                                --use-hf-token opts in even for a preview.
                                Use --include or --exclude with path patterns.
     save FOLDER                Save a local folder as an archive.
+    add --discover             List local provider candidates without copying.
     add FOLDER [--discover]    Preview or copy a local archive.
     list [MODEL]               Show sealed entries and last known drives.
     check MODEL --quick        Compare file details with the last full check.
@@ -87,3 +88,4 @@ health-unconfirmed = Identity or check time is unconfirmed. Verify your evidence
 health-never_checked = No full check is on record. Run a full check.
 health-stale = Last full check was over 180 days ago. Check again.
 health-recent = File details match a recent full check. Keep a separate backup.
+unverified-candidates = These locations are unverified. Preview a selection before copying.

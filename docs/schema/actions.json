@@ -195,6 +195,56 @@
     "title": "Catalogue",
     "type": "object"
   },
+  "discovery": {
+    "$defs": {
+      "LocalCandidate": {
+        "properties": {
+          "folder": {
+            "type": "string"
+          },
+          "item": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "verified": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "source",
+          "folder",
+          "verified"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "candidates": {
+        "items": {
+          "$ref": "#/$defs/LocalCandidate"
+        },
+        "type": "array"
+      },
+      "unavailable": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "candidates",
+      "unavailable"
+    ],
+    "title": "Discovery",
+    "type": "object"
+  },
   "error": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "enum": [

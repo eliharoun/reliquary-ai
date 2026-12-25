@@ -157,6 +157,35 @@ impl Inventory {
             Ok(updated)
         }
     }
+    pub fn validate_provider(&self, root: &Directory) -> Result<()> {
+        use rlq_model::{Candidate, Role, role};
+        let mut ggufs = vec![];
+        let mut safe = false;
+        for path in self.files.keys() {
+            let lower = path.to_ascii_lowercase();
+            if lower.ends_with(".gguf") {
+                let facts = rlq_model::gguf(root.read_path(path)?).map_err(|_| BAD)?;
+                if role(path, None) == Role::Weights {
+                    ensure(role(path, Some(&facts)) == Role::Weights && facts.tensors > 0)?;
+                    ggufs.push(Candidate { path, facts });
+                }
+            } else if lower.ends_with(".safetensors") {
+                if role(path, None) == Role::Weights {
+                    safe = true;
+                } else {
+                    rlq_model::safetensors(root.read_path(path)?).map_err(|_| BAD)?;
+                }
+            }
+        }
+        if safe {
+            verify_selection(root, self, "original")?;
+        }
+        ensure(safe || !ggufs.is_empty())?;
+        if !ggufs.is_empty() {
+            ensure(!rlq_model::variants(&ggufs).map_err(|_| BAD)?.is_empty())?;
+        }
+        Ok(())
+    }
     pub fn sizes(&self) -> Vec<u64> {
         self.files.values().map(|(stamp, _)| stamp.len).collect()
     }
@@ -601,6 +630,9 @@ pub fn archive(
             .map(|(algorithm, value)| json!({"algorithm":algorithm,"value":value}));
         files.push(json!({"path":full,"size":stamp.len,"sha256":hex,"role":rlq_model::role(path,None).label(),"publisher_hash":evidence,"matched_publisher":evidence.is_some()}));
         incoming.push((full, stamp.len, *hash));
+    }
+    if plan.kind == "lmstudio" {
+        plan.validate_provider(&payload)?;
     }
     if let Some(origin) = &plan.origin {
         verify_selection(&payload, plan, &origin.variant)?;

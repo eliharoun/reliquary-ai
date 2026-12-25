@@ -58,6 +58,28 @@ def probe(base):
             proc.terminate()
             proc.wait(timeout=5)
     assert before == snapshot()
+    binary = Path("target/release/rlq").resolve()
+    env.update(RELIQUARY_OFFLINE="1", RELIQUARY_HOME=str(base/"records"),
+               RELIQUARY_VAULT=str(base/"drive"))
+
+    def cli(*args):
+        r = subprocess.run([binary, "--json", *args], env=env,
+                           check=True, capture_output=True, timeout=120)
+        return json.loads(r.stdout)["data"]
+
+    candidates = cli("add", "--source", "ollama", "--discover")["candidates"]
+    item = manifest.relative_to(models).as_posix()
+    assert any(c["item"] == item and c["folder"] == str(models) for c in candidates)
+    cli("vault", "create", "--yes")
+    args = ["add", models, "--source", "ollama", "--item", item, "--name", "trial"]
+    plan = cli(*args, "--dry-run")
+    assert plan["offline"] and not plan["network"]
+    preview = base/"plan.json"
+    preview.write_text(json.dumps(plan))
+    result = cli("--apply-plan", preview, "--yes", *args)
+    assert cli("check", result["model_id"], "--no-repair")["intact"]
+    assert before == snapshot()
+    print("Isolated Ollama tags, discovery, pinned copy and offline check passed")
 
 
 if __name__ == "__main__":

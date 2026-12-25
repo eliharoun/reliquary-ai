@@ -50,9 +50,9 @@ fn menu(o: &mut Options) -> Result<()> {
     };
     o.command = match index {
         0 => Some(Cmd::Add {
-            folder: line("choose-path")?,
+            folder: Some(line("choose-path")?),
             name: None,
-            source: "folder".into(),
+            source: Some("folder".into()),
             item: None,
             discover: false,
         }),
@@ -136,6 +136,30 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     let mut vault = explicit
         .or(o.vault)
         .or_else(|| std::env::var_os("RELIQUARY_VAULT").map(PathBuf::from));
+    if let Some(Cmd::Add {
+        folder,
+        name,
+        source,
+        item: None,
+        discover: true,
+    }) = &o.command
+        && (folder.is_none() || matches!(source.as_deref(), Some("ollama" | "hf_cache")))
+    {
+        *action = "add.discover";
+        if o.yes || o.dry_run || stored.is_some() || name.is_some() {
+            return Err(Fault::Invalid);
+        }
+        let discovery = discover_providers(
+            &home,
+            vault.as_deref(),
+            source.as_deref(),
+            folder.as_deref(),
+        )?;
+        return Ok((
+            0,
+            success(action, json!(discovery), &[t("unverified-candidates")]),
+        ));
+    }
     if vault.is_none() && interactive && stored.is_none() {
         vault = Some(line("choose-path")?.into());
     }
@@ -343,6 +367,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             item,
             discover,
         }) => {
+            let folder = folder.ok_or(Fault::Invalid)?;
+            let source = source.unwrap_or_else(|| "folder".into());
             if discover {
                 look!(
                     "add.discover",

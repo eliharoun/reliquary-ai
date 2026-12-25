@@ -100,3 +100,23 @@ A check older than 180 days is stale. When a remembered vault is disconnected,
 the list shows its last inventory and marks it offline. Another folder on the
 same volume does not protect against drive failure. Physical independence is
 still unconfirmed in this build.
+
+## Discover existing models
+
+`rlq add --discover` reads the configured Ollama and Hugging Face cache
+locations and the standard LM Studio model directory. No vault is required.
+The list contains local paths and unverified candidates. Keep it private.
+Use `--source ollama`, `--source hf_cache` or `--source lmstudio` to narrow
+the search. For a custom Ollama or Hugging Face cache, supply its root
+as the folder too. The commands do not run any model or import automatically.
+
+Preview an entry using the folder and item returned by discovery.
+
+```sh
+rlq add /path/to/ollama/models --source ollama --item manifests/registry.example/team/name/latest --dry-run
+rlq add /path/to/models--team--name --source hf_cache --item COMMIT --dry-run
+rlq add /path/to/publisher/model --source lmstudio --dry-run
+```
+
+Replace COMMIT with the full snapshot ID. Preview and approval recheck
+referenced bytes. The LM Studio parser has only synthetic coverage here.

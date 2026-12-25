@@ -217,6 +217,9 @@ fn provider_containment() -> std::result::Result<(), Box<dyn std::error::Error>>
     fs::write(&file, b"data")?;
     symlink(format!("../../blobs/{hash}"), snap.join("inside"))?;
     assert_eq!(inventory(&root, "hf_cache", Some(&commit))?.total()?, 4);
+    exercise_import(&dir, "hf_cache", Some(commit.clone()))?;
+    assert_eq!(fs::read(snap.join("inside"))?, b"data");
+    assert!(snap.join("inside").is_symlink());
     symlink(format!("../../../blobs/{hash}"), snap.join("outside"))?;
     assert!(inventory(&root, "hf_cache", Some(&commit)).is_err());
     assert!(inventory(&root, "folder", None).is_err());
@@ -233,5 +236,69 @@ fn provider_containment() -> std::result::Result<(), Box<dyn std::error::Error>>
     assert_eq!(fs::read(file)?, b"data");
     assert_eq!(fs::read(blob)?, b"oops");
     fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
+fn f06_lmstudio_validates_shard_map_before_copy()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let path = std::env::temp_dir().join(uuid::Uuid::now_v7().to_string());
+    fs::create_dir(&path)?;
+    let path = path.canonicalize()?;
+    let dir = rlq_vault::fsx::Directory::absolute(&path)?;
+    let shard = "model-00001-of-00001.safetensors";
+    let mut header = br#"{"tensor":{"dtype":"U8","shape":[4],"data_offsets":[0,4]}}"#.to_vec();
+    header.resize(header.len().next_multiple_of(8), b' ');
+    let bytes = [
+        (header.len() as u64).to_le_bytes().as_slice(),
+        &header,
+        b"data",
+    ]
+    .concat();
+    fs::write(path.join(shard), &bytes)?;
+    let inspect = || rlq_source::import::inventory(&dir, "lmstudio", None);
+    assert!(inspect().is_err());
+    let index = path.join("model.safetensors.index.json");
+    fs::write(&index, br#"{"weight_map":{"tensor":"wrong.safetensors"}}"#)?;
+    assert!(inspect().is_err());
+    fs::write(
+        &index,
+        serde_json::json!({"weight_map":{"tensor":shard}}).to_string(),
+    )?;
+    assert_eq!(inspect()?.files.len(), 2);
+    exercise_import(&path, "lmstudio", None)?;
+    assert_eq!(fs::read(path.join(shard))?, bytes);
+    fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+fn exercise_import(
+    path: &std::path::Path,
+    kind: &str,
+    item: Option<String>,
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let tmp = std::env::temp_dir()
+        .canonicalize()?
+        .join(uuid::Uuid::now_v7().to_string());
+    fs::create_dir(&tmp)?;
+    let cx = Context::new(tmp.join("home"), tmp.join("drive"), true).map_err(|_| "context")?;
+    for input in [
+        Input::Create {
+            name: "Trial".into(),
+        },
+        Input::Add {
+            name: "fixture".into(),
+            source: path.to_str().ok_or("path")?.into(),
+            kind: kind.into(),
+            item,
+        },
+    ] {
+        let p = cx.plan(input.clone()).map_err(|_| "preview")?;
+        assert!(!p.network && !p.execution);
+        cx.apply(&input, &p, Approval::script(&p), |_| {})
+            .map_err(|_| "apply")?;
+    }
+    assert!(cx.inspect("fixture").map_err(|_| "verify")?.intact);
+    fs::remove_dir_all(tmp)?;
     Ok(())
 }

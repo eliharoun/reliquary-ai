@@ -205,3 +205,63 @@ fn standalone_recovery() -> Result<(), Box<dyn std::error::Error>> {
     fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn f06_scoped_provider_discovery() -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir()
+        .canonicalize()?
+        .join(format!("rlq-discover-{}", std::process::id()));
+    fs::create_dir(&root)?;
+    let ollama = root.join("ollama");
+    let hf = root.join("hub");
+    let lm = root.join(".lmstudio/models/demo/fixture");
+    let commit = "b".repeat(40);
+    let id = "manifests/registry.example/test/small/latest";
+    fs::create_dir_all(ollama.join("manifests/registry.example/test/small"))?;
+    fs::write(ollama.join(id), b"{}")?;
+    fs::create_dir_all(hf.join("models--demo--small/snapshots").join(&commit))?;
+    fs::create_dir_all(&lm)?;
+    fs::write(lm.join("fixture.gguf"), b"invalid")?;
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_rlq"))
+            .env_clear()
+            .env("HOME", &root)
+            .env("RELIQUARY_HOME", root.join("private"))
+            .env("HF_HUB_CACHE", &hf)
+            .env("OLLAMA_MODELS", &ollama)
+            .args(["--json", "--offline", "add", "--discover"])
+            .args(args)
+            .output()
+    };
+    let all = run(&[])?;
+    assert!(
+        all.status.success(),
+        "{}",
+        String::from_utf8_lossy(&all.stdout)
+    );
+    let value: Value = serde_json::from_slice(&all.stdout)?;
+    let options = value
+        .pointer("/data/candidates")
+        .and_then(Value::as_array)
+        .ok_or("candidates")?;
+    assert_eq!(options.len(), 3);
+    for expected in [id, commit.as_str()] {
+        assert!(
+            options
+                .iter()
+                .any(|o| o.get("item").and_then(Value::as_str) == Some(expected))
+        )
+    }
+    assert!(
+        options
+            .iter()
+            .all(|o| o.get("verified") == Some(&Value::Bool(false)))
+    );
+    assert!(run(&["--source", "ollama"])?.status.success());
+    assert!(!run(&["--yes"])?.status.success());
+    assert!(!root.join("private").exists());
+    assert_eq!(fs::read(ollama.join(id))?, b"{}");
+    assert_eq!(fs::read(lm.join("fixture.gguf"))?, b"invalid");
+    fs::remove_dir_all(root)?;
+    Ok(())
+}

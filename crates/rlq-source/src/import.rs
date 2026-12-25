@@ -26,9 +26,12 @@ fn ollama(root: &Directory, item: &str) -> Result<Inventory> {
     let mut model = false;
     let mut mapping = BTreeMap::from([("manifest.json".to_string(), item.to_owned())]);
     let mut expected = vec![];
-    for layer in std::iter::once(doc.get("config").ok_or(BAD)?).chain(layers) {
+    for (i, layer) in std::iter::once(doc.get("config").ok_or(BAD)?)
+        .chain(layers)
+        .enumerate()
+    {
         let media = layer.get("mediaType").and_then(|v| v.as_str()).ok_or(BAD)?;
-        model |= media == "application/vnd.ollama.image.model";
+        model |= i > 0 && media == "application/vnd.ollama.image.model";
         let hash = layer
             .get("digest")
             .and_then(|v| v.as_str())
@@ -64,23 +67,14 @@ pub fn inventory(root: &Directory, kind: &str, item: Option<&str>) -> Result<Inv
         ("folder", None) => Inventory::scan(root),
         ("lmstudio", None) => {
             let inv = Inventory::scan(root)?;
-            let mut weights = false;
-            for path in inv.files.keys() {
-                if path.ends_with(".gguf") {
-                    rlq_model::gguf(root.read_path(path)?).map_err(|_| BAD)?;
-                    weights = true;
-                }
-                if path.ends_with(".safetensors") {
-                    rlq_model::safetensors(root.read_path(path)?).map_err(|_| BAD)?;
-                    weights = true;
-                }
-            }
-            ensure(weights)?;
-            Inventory::selected(
+            inv.validate_provider(root)?;
+            let selected = Inventory::selected(
                 root,
                 kind,
                 inv.files.keys().map(|n| (n.clone(), n.clone())).collect(),
-            )
+            )?;
+            ensure(inv.files == selected.files)?;
+            Ok(selected)
         }
         ("ollama", Some(name)) => ollama(root, name),
         ("hf_cache", Some(commit)) => {
@@ -120,4 +114,91 @@ pub fn inventory(root: &Directory, kind: &str, item: Option<&str>) -> Result<Inv
         }
         _ => Err(BAD),
     }
+}
+
+/// Only enumerate the provider's documented hierarchy. A result is an
+/// unverified candidate. Opening its bytes requires an explicit selection.
+pub fn candidates(root: &Directory, kind: &str) -> Result<Vec<(String, Option<String>)>> {
+    type Items = Vec<(String, Option<String>)>;
+    fn child(d: &Directory, name: &str) -> Result<Option<Directory>> {
+        match d.child(name) {
+            Ok(dir) => Ok(Some(dir)),
+            Err(Failure(io::ErrorKind::NotFound)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+    fn charged(d: &Directory, budget: &mut usize) -> Result<Vec<(String, bool)>> {
+        let entries = d.entries()?;
+        *budget = budget.checked_sub(entries.len()).ok_or(BAD)?;
+        Ok(entries)
+    }
+    fn manifests(
+        d: &Directory,
+        prefix: &str,
+        depth: u8,
+        budget: &mut usize,
+        out: &mut Items,
+    ) -> Result<()> {
+        ensure(depth < 12)?;
+        for (name, folder) in charged(d, budget)? {
+            let path = format!("{prefix}/{name}");
+            if folder {
+                manifests(&d.child(&name)?, &path, depth + 1, budget, out)?
+            } else {
+                out.push((String::new(), Some(path)))
+            }
+        }
+        Ok(())
+    }
+    fn snapshots(dir: &Directory, prefix: &str, budget: &mut usize, out: &mut Items) -> Result<()> {
+        if let Some(d) = child(dir, "snapshots")? {
+            for (name, folder) in charged(&d, budget)? {
+                if folder && name.len() == 40 && name.bytes().all(|c| c.is_ascii_hexdigit()) {
+                    d.child(&name)?.verify()?;
+                    out.push((prefix.to_owned(), Some(name)));
+                }
+            }
+        }
+        Ok(())
+    }
+    let mut out = vec![];
+    let mut budget = 16384usize;
+    match kind {
+        "ollama" => {
+            for path in ["manifests", "manifests-v2"] {
+                if let Some(d) = child(root, path)? {
+                    manifests(&d, path, 0, &mut budget, &mut out)?
+                }
+            }
+        }
+        "hf_cache" => {
+            snapshots(root, "", &mut budget, &mut out)?;
+            for (name, folder) in charged(root, &mut budget)? {
+                if folder && name.starts_with("models--") {
+                    snapshots(&root.child(&name)?, &name, &mut budget, &mut out)?
+                }
+            }
+        }
+        "lmstudio" => {
+            for (publisher, folder) in charged(root, &mut budget)? {
+                if !folder || publisher.starts_with('.') {
+                    continue;
+                }
+                let author = root.child(&publisher)?;
+                for (model, is_dir) in charged(&author, &mut budget)? {
+                    if is_dir && !model.starts_with('.') {
+                        let dir = author.child(&model)?;
+                        if charged(&dir, &mut budget)?.iter().any(|(p, d)| {
+                            !*d && rlq_model::role(p, None) == rlq_model::Role::Weights
+                        }) {
+                            out.push((format!("{publisher}/{model}"), None));
+                        }
+                    }
+                }
+            }
+        }
+        _ => return Err(BAD),
+    }
+    root.verify()?;
+    Ok(out)
 }
