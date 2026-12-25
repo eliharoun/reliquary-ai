@@ -1,6 +1,6 @@
-"""Explicit one-time private trial. Requires the owner's prior download approval."""
+"""Explicit private trial. Requires the owner's prior download approval."""
 from pathlib import Path
-import os
+import signal
 import json
 import shutil
 import hashlib
@@ -44,12 +44,49 @@ def run(base,phase):
         with (base/"plan.json").open("x") as dst:
             json.dump(plan,dst)
         return
+    if phase=="interrupt":
+        assert shutil.disk_usage(base).free >= 9 << 30
+        with subprocess.Popen([CLI,"--json","--vault",vault,"--apply-plan",base/"plan.json",
+                               "--yes",*args],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as child:
+            try:
+                deadline = time.monotonic()+600
+                while time.monotonic() < deadline and child.poll() is None:
+                    if any(p.stat().st_size >= 512 << 20 for p in
+                           (vault/".reliquary/staging").rglob("data.part")):
+                        break
+                    time.sleep(.025)
+                else:
+                    raise RuntimeError(("checkpoint not reached",child.poll()))
+                start = time.monotonic()
+                child.send_signal(signal.SIGINT)
+                out, _ = child.communicate(timeout=2)
+                elapsed = time.monotonic()-start
+                assert child.returncode==130 and elapsed<2
+                assert json.loads(out)["error"]["code"]=="CANCELLED"
+            finally:
+                if child.poll() is None:
+                    child.kill()
+        assert not list((vault/"models").iterdir())
+        parts = [json.loads(p.read_bytes()) for p in (vault/".reliquary/staging").rglob("data.part.json")]
+        committed = sum(part[-1]["end"] for part in parts if part)
+        assert (512<<20) <= committed < SIZE
+        cli("--apply-plan",base/"plan.json","--yes",*args,expected=4)
+        before = json.loads((base/"plan.json").read_text())
+        fresh = cli(*args,"--dry-run")
+        assert fresh["plan_id"] != before["plan_id"]
+        for k in ("input","remote","network","execution","disclosure","vault_id","download_bytes"):
+            assert fresh[k] == before[k], k
+        with (base/"resume.json").open("x") as dst:
+            json.dump(fresh,dst)
+        print("Cancelled",round(elapsed,3),"seconds, durable bytes",committed,flush=True)
+        return committed
     if phase=="transfer":
         assert shutil.disk_usage(base).free>=6<<30
         start=time.monotonic()
-        data=cli("--apply-plan",base/"plan.json","--yes",*args)
+        approved = base/"resume.json" if (base/"resume.json").exists() else base/"plan.json"
+        data=cli("--apply-plan",approved,"--yes",*args)
         print("Transfer and seal",round(time.monotonic()-start,2),data["model_id"],flush=True)
-        return
+        return data["reused_bytes"]
     assert phase=="verify"
     env["RELIQUARY_OFFLINE"]="1"
     folder=next((vault/"models/trial").iterdir())

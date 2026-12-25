@@ -18,7 +18,11 @@ Automated reconciliation and permanent operations remain unavailable.
 Native Windows mutations remain disabled. Online saves send explicit searches,
 repository names, revisions and requested file paths to the Hub or approved
 delivery hosts. Only explicit save --use-hf-token requests use HF_TOKEN.
-Preview also sends it. The token is restricted to initial requests to the
+An additional --allow-hf-token-file permits the fixed Unix cache location
+when HF_TOKEN is absent. The file must be private, single-link and owned by
+the current user. Symlinks and group or world writable cache directories
+are refused. Plans bind the chosen source without the secret. Preview also
+sends the selected token. The token is restricted to initial requests to the
 official Hub origin. Redirects are anonymous. Keep private data out of queries.
 Access restrictions stop the transfer. Licence metadata provides information
 and grants no sharing permission. Use RELIQUARY_OFFLINE=1 for local work.

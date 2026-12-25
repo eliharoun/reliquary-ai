@@ -138,6 +138,11 @@ pub struct Response<'a> {
     pub body: Box<dyn Read + 'a>,
 }
 pub trait RangeSource {
+    /// Only transports that can reopen the same immutable suffix may retry.
+    fn interrupted(&mut self) -> Result<()> {
+        Err(Error::Interrupted)
+    }
+    fn committed(&mut self) {}
     fn open(&mut self, file: &RemoteFile, range: Range<u64>) -> Result<Response<'_>>;
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -229,25 +234,40 @@ pub fn transfer(
     while start < file.size {
         poll()?;
         let end = start.saturating_add(CHUNK).min(file.size);
-        let mut response = source.open(file, start..end)?;
-        validate(&response, start..end, file.size)?;
         let bytes = buf
             .get_mut(..(end - start) as usize)
             .ok_or(Error::Invalid)?;
-        for piece in bytes.chunks_mut(65536) {
-            poll()?;
-            response
-                .body
-                .read_exact(piece)
-                .map_err(|_| Error::Interrupted)?;
-        }
-        if response
-            .body
-            .read(&mut [0])
-            .map_err(|_| Error::Interrupted)?
-            != 0
-        {
-            return Err(Error::Invalid);
+        loop {
+            let outcome = (|| {
+                let mut response = source.open(file, start..end)?;
+                validate(&response, start..end, file.size)?;
+                for piece in bytes.chunks_mut(65536) {
+                    poll()?;
+                    response
+                        .body
+                        .read_exact(piece)
+                        .map_err(|_| Error::Interrupted)?;
+                }
+                if response
+                    .body
+                    .read(&mut [0])
+                    .map_err(|_| Error::Interrupted)?
+                    != 0
+                {
+                    return Err(Error::Invalid);
+                }
+                Ok(())
+            })();
+            match outcome {
+                Err(Error::Interrupted) => {
+                    poll()?;
+                    source.interrupted()?;
+                }
+                other => {
+                    other?;
+                    break;
+                }
+            }
         }
         consume(bytes);
         sink.commit(
@@ -259,6 +279,7 @@ pub fn transfer(
             },
             bytes,
         )?;
+        source.committed();
         start = end;
     }
     let digest = hex_digest(local.finalize().into());

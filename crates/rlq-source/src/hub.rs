@@ -9,6 +9,53 @@ use std::{
 };
 use tokio::runtime::Runtime;
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+thread_local! {
+    static CANCELLED: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+}
+/// The flag belongs to the current synchronous transfer thread.
+pub fn cancellation() -> Arc<AtomicBool> {
+    CANCELLED.with(Arc::clone)
+}
+pub fn poll() -> Result<()> {
+    if CANCELLED.with(|c| c.load(Ordering::SeqCst)) {
+        return Err(Error::Cancelled);
+    }
+    Ok(())
+}
+
+fn wait_for<T>(runtime: &Runtime, task: impl Future<Output = reqwest::Result<T>>) -> Result<T> {
+    runtime.block_on(async {
+        let mut task = std::pin::pin!(task);
+        loop {
+            poll()?;
+            // Keep polling the same future. No duplicate HTTP requests.
+            if let Ok(value) = tokio::time::timeout(Duration::from_millis(100), &mut task).await {
+                poll()?;
+                return value.map_err(|_| Error::Unavailable);
+            }
+        }
+    })
+}
+fn backoff(ms: u64) -> Result<()> {
+    let mut left = ms;
+    while left > 0 {
+        poll()?;
+        let step = left.min(100);
+        std::thread::sleep(Duration::from_millis(step));
+        left -= step;
+    }
+    poll()
+}
+fn jitter() -> u16 {
+    // Per-call random state avoids synchronising clients after a shared outage.
+    use std::hash::BuildHasher;
+    (std::collections::hash_map::RandomState::new().hash_one(()) % 1000) as u16
+}
+
 pub mod direct;
 const HOST: &str = "huggingface.co";
 const LIMIT: u64 = 16 << 20;
@@ -69,9 +116,7 @@ impl Read for Body {
             return Ok(0);
         }
         while self.pending.is_empty() {
-            let Some(chunk) = self
-                .runtime
-                .block_on(self.response.chunk())
+            let Some(chunk) = wait_for(&self.runtime, self.response.chunk())
                 .map_err(|_| io::ErrorKind::ConnectionAborted)?
             else {
                 return Ok(0);
@@ -104,6 +149,7 @@ fn authorised_origin(url: &Url, hops: u8) -> bool {
     hops == 0 && target(url).is_ok() && url.host_str() == Some(HOST)
 }
 pub struct Hub {
+    attempts: web::Attempts,
     authorization: Option<h::HeaderValue>,
     runtime: std::sync::Arc<Runtime>,
     client: Client,
@@ -137,13 +183,31 @@ pub fn snapshot(repo: &str, revision: &str, raw: &[u8]) -> Result<Snapshot> {
 }
 impl Hub {
     /// Only called for an explicit CLI opt-in, after offline and endpoint checks.
-    pub fn with_env_token(mut self) -> Result<Self> {
+    pub fn with_env_token(self) -> Result<Self> {
         let value = std::env::var("HF_TOKEN").map_err(|_| Error::Restricted)?;
+        self.authorize(&value)
+    }
+    #[cfg(unix)]
+    pub fn with_cached_token(self) -> Result<Self> {
+        if std::env::var_os("HF_TOKEN").is_some() {
+            return Err(Error::Replan);
+        }
+        let home = std::env::var_os("HOME").ok_or(Error::Restricted)?;
+        let value = rlq_vault::fsx::Directory::absolute(std::path::Path::new(&home))
+            .and_then(|dir| dir.hub_token())
+            .map_err(|_| Error::Restricted)?;
+        let token = value
+            .strip_suffix("\r\n")
+            .or_else(|| value.strip_suffix('\n'))
+            .unwrap_or(&value);
+        self.authorize(token)
+    }
+    fn authorize(mut self, value: &str) -> Result<Self> {
         #[cfg(all(debug_assertions, feature = "fixture-hub"))]
         if std::env::var_os("RLQ_FIXTURE_PORT").is_some() && value != "synthetic-sentinel" {
             return Err(Error::Restricted);
         }
-        self.authorization = Some(bearer(&value)?);
+        self.authorization = Some(bearer(value)?);
         Ok(self)
     }
 
@@ -183,15 +247,21 @@ impl Hub {
             runtime: std::sync::Arc::new(runtime),
             client,
             stream: None,
+            attempts: Default::default(),
         })
     }
-    fn fetch(&self, path: &str, range: Option<Range<u64>>) -> Result<reqwest::Response> {
+    fn fetch(
+        &self,
+        path: &str,
+        range: Option<Range<u64>>,
+        attempts: &mut web::Attempts,
+    ) -> Result<reqwest::Response> {
         if !path.starts_with('/') || path.starts_with("//") {
             return Err(Error::Invalid);
         }
         let mut url = Url::parse(&format!("https://{HOST}{path}")).map_err(|_| Error::Invalid)?;
         let mut hops = 0u8;
-        let mut attempts = web::Attempts::default();
+
         loop {
             target(&url)?;
             let dest = url.clone();
@@ -222,7 +292,8 @@ impl Hub {
                 }
                 request = request.header(h::RANGE, format!("bytes={}-{}", r.start, r.end - 1));
             }
-            let response = self.runtime.block_on(async { request.send().await });
+            let response = wait_for(&self.runtime, async { request.send().await });
+            poll()?;
             let (code, restricted, retry) = match &response {
                 Ok(r) => {
                     let code = r.status().as_u16();
@@ -269,7 +340,7 @@ impl Hub {
                 }
                 Err(_) => (0, false, None),
             };
-            match attempts.decide(code, restricted, false, retry, 0) {
+            match attempts.decide(code, restricted, false, retry, jitter()) {
                 web::Decision::Stream => {
                     let r = response.map_err(|_| Error::Unavailable)?;
                     if header(&r, h::CONTENT_ENCODING)?
@@ -281,10 +352,11 @@ impl Hub {
                     }
                     return Ok(r);
                 }
-                web::Decision::WaitMillis(ms) if ms <= 60000 => {
+                web::Decision::WaitMillis(ms) => {
                     drop(response);
-                    std::thread::sleep(Duration::from_millis(ms));
+                    backoff(ms)?;
                 }
+                web::Decision::Pause => return Err(Error::Throttled),
                 web::Decision::Denied => return Err(Error::Restricted),
                 web::Decision::Resolve => return Err(Error::Replan),
                 _ => {
@@ -305,7 +377,7 @@ impl Hub {
         }
     }
     fn json(&self, path: &str) -> Result<Vec<u8>> {
-        let r = self.fetch(path, None)?;
+        let r = self.fetch(path, None, &mut web::Attempts::default())?;
         if r.status().as_u16() != 200 || r.content_length().is_some_and(|n| n > LIMIT) {
             return Err(Error::Invalid);
         }
@@ -359,6 +431,18 @@ impl Hub {
     }
 }
 impl RangeSource for Hub {
+    fn interrupted(&mut self) -> Result<()> {
+        self.stream = None;
+        poll()?;
+        match self.attempts.decide(0, false, false, None, jitter()) {
+            web::Decision::WaitMillis(ms) => backoff(ms),
+            _ => Err(Error::Interrupted),
+        }
+    }
+    fn committed(&mut self) {
+        self.attempts.progress();
+    }
+
     fn open(&mut self, file: &RemoteFile, range: Range<u64>) -> Result<Response<'_>> {
         if range.end <= range.start || range.end > file.size || !valid_repo(&file.repo) {
             return Err(Error::Invalid);
@@ -373,7 +457,10 @@ impl RangeSource for Hub {
         {
             self.stream = None;
             let whole = range.start..file.size;
-            let r = self.fetch(&path, Some(whole.clone()))?;
+            let mut attempts = std::mem::take(&mut self.attempts);
+            let result = self.fetch(&path, Some(whole.clone()), &mut attempts);
+            self.attempts = attempts;
+            let r = result?;
             let code = r.status().as_u16();
             let actual = header(&r, h::CONTENT_RANGE)?;
             if code == 200 && range.start == 0 && actual.is_none() {

@@ -50,6 +50,7 @@ cargo build --locked --release -p rlq-cli
 cargo build --locked --release -p rlq-cli --no-default-features --bin rlq-recover
 cargo build --locked --profile test -p rlq-cli -p rlq-source --features rlq-source/fixture-hub --bin rlq
 cp target/debug/rlq target/fixture-rlq
+python3 -B tests/transfer_control.py
 python3 -B tests/https_file.py
 python3 -B tests/https_gate.py
 ```
@@ -57,3 +58,11 @@ python3 -B tests/https_gate.py
 Rebuild the ordinary CLI before testing the plain terminal. Run the private
 kit rehearsal separately to avoid competing for disk space. Use a disposable
 test identity only. Keep the kit private.
+
+For an explicitly authorised public qualification trial on macOS, run
+`python3 -B tests/contracts/qualification.py` after the release build with at
+least 9 GiB free. This command downloads a pinned public Qwen snapshot subset
+and sends SIGINT after 512 MiB. It validates approval replay refusal, checks
+the fresh plan, compares checkpoint reuse, checks publisher evidence, damages
+only its own disposable copy and exercises repair, copy and undo. Do not run
+this live trial as part of ordinary CI. Do not use Python optimisation flags.

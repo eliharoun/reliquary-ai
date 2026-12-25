@@ -536,6 +536,12 @@ impl Context {
             return Err(Fault::Changed);
         }
         let id = records::id(&p.plan_id).map_err(|_| Fault::Invalid)?;
+        let key = format!("{}.receipt", p.plan_id);
+        if let Some(local) = self.local(false)?
+            && optional(local.read(&key))?.is_some()
+        {
+            return Err(Fault::Replay);
+        }
         let current = self.build(input.clone(), id, p.created_at)?;
         if current.plan_hash != p.plan_hash {
             return Err(Fault::Changed);
@@ -543,7 +549,6 @@ impl Context {
         let local = self.local(true)?.ok_or(Fault::Storage)?;
         let host = local.local_id(true)?;
         let _lock = local.lock(host)?;
-        let key = format!("{}.receipt", p.plan_id);
         if optional(local.read(&key))?.is_some() {
             return Err(Fault::Replay);
         }
@@ -608,6 +613,7 @@ impl Context {
                             })
                     })
                     .map_err(|e| storage.unwrap_or_else(|| crate::remote::fault(e)))?;
+                rlq_source::hub::poll().map_err(crate::remote::fault)?;
                 incoming.finish()?;
                 let inv = disk::Inventory::selected(
                     &stage,
@@ -648,9 +654,11 @@ impl Context {
                 tx.record(id, Phase::Intent, "download")?;
                 let staged = snapshot
                     .stage(&v.staging, &mut hub, || {
+                        rlq_source::hub::poll()?;
                         tx.verify().map_err(|_| rlq_source::Error::Storage)
                     })
                     .map_err(crate::remote::fault)?;
+                rlq_source::hub::poll().map_err(crate::remote::fault)?;
                 let inv =
                     disk::Inventory::selected(&staged.directory, "huggingface", staged.mapping)?;
                 for f in &details.selected {

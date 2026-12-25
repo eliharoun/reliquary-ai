@@ -6,13 +6,21 @@ use rlq_source::{
 };
 
 pub fn fault(e: Error) -> Fault {
+    if matches!(
+        e,
+        Error::Interrupted | Error::Unavailable | Error::Throttled
+    ) && rlq_source::hub::poll().is_err()
+    {
+        return Fault::Cancelled;
+    }
     match e {
         Error::Restricted => Fault::Restricted,
         Error::Invalid => Fault::Invalid,
         Error::Replan => Fault::Changed,
         Error::Storage => Fault::Storage,
         Error::Restart | Error::Mismatch => Fault::Damage,
-        Error::Interrupted | Error::Cancelled | Error::Throttled => Fault::Paused,
+        Error::Cancelled => Fault::Cancelled,
+        Error::Interrupted | Error::Throttled => Fault::Paused,
         Error::Unavailable => Fault::Offline,
     }
 }
@@ -53,6 +61,7 @@ pub fn resolve(input: &Input, offline: bool) -> Result<(Hub, Snapshot, RemotePla
     let Input::Hub {
         variant,
         use_hf_token,
+        cached_token,
         repo,
         revision,
         name,
@@ -66,7 +75,12 @@ pub fn resolve(input: &Input, offline: bool) -> Result<(Hub, Snapshot, RemotePla
         return Err(Fault::Invalid);
     }
     let hub = Hub::new(offline).map_err(fault)?;
-    let hub = if *use_hf_token {
+    let hub = if *cached_token {
+        if !*use_hf_token || !crate::select_cached_token(true) {
+            return Err(Fault::Changed);
+        }
+        hub.with_cached_token().map_err(fault)?
+    } else if *use_hf_token {
         hub.with_env_token().map_err(fault)?
     } else {
         hub

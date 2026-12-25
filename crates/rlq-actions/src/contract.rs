@@ -81,6 +81,8 @@ pub enum Input {
         variant: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         use_hf_token: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cached_token: bool,
         repo: String,
         revision: String,
         name: String,

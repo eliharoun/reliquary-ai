@@ -50,6 +50,8 @@ enum Cmd {
         variant: Option<String>,
         #[arg(long)]
         use_hf_token: bool,
+        #[arg(long, requires = "use_hf_token")]
+        allow_hf_token_file: bool,
         #[arg(long, default_value = "main")]
         revision: String,
         #[arg(long)]

@@ -252,6 +252,35 @@ impl Directory {
         let meta = self.file.metadata()?;
         ensure(meta.uid() == rustix::process::geteuid().as_raw() && meta.mode() & 0o077 == 0)
     }
+    /// Only the current user's private, single-link token can be disclosed.
+    /// Resolve the fixed suffix under a descriptor, never an arbitrary file.
+    pub fn hub_token(&self) -> Result<Zeroizing<String>> {
+        let owner = rustix::process::geteuid().as_raw();
+        let check = |dir: &Self| -> Result<()> {
+            let m = dir.file.metadata()?;
+            ensure(m.uid() == owner && m.mode() & 0o022 == 0)
+        };
+        check(self)?;
+        let cache = self.child(".cache")?;
+        check(&cache)?;
+        let provider = cache.child("huggingface")?;
+        check(&provider)?;
+        let mut file = provider.read("token")?;
+        let validate = |file: &File| -> Result<()> {
+            provider.verify()?;
+            provider.same("token", file)?;
+            let m = file.metadata()?;
+            ensure(m.uid() == owner && m.mode() & 0o077 == 0 && (1..=1026).contains(&m.len()))
+        };
+        validate(&file)?;
+        let mut value = Zeroizing::new(String::new());
+        Read::by_ref(&mut file)
+            .take(1027)
+            .read_to_string(&mut value)?;
+        validate(&file)?;
+        ensure(value.len() as u64 == file.metadata()?.len())?;
+        Ok(value)
+    }
     pub fn local_id(&self, create: bool) -> Result<uuid::Uuid> {
         self.private()?;
         let file = match self.read("host.id") {

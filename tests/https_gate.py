@@ -2,6 +2,8 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import signal
+import time
 import shutil
 import ssl
 import subprocess
@@ -59,6 +61,8 @@ def acquire(root, vault, source, offline, sha):
     authenticated = False
     requests = []
     streams = []
+    cut = threading.Event()
+    release = threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -98,6 +102,9 @@ def acquire(root, vault, source, offline, sha):
                     self.wfile.write(data)
                     count -= len(data)
             self.close_connection = True
+            if name == weights and start == 0:
+                cut.set()
+                release.wait(30)
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         server.socket = tls(root).wrap_socket(server.socket, server_side=True)
@@ -108,9 +115,33 @@ def acquire(root, vault, source, offline, sha):
         del env["RELIQUARY_OFFLINE"]
 
         def save(*args, code=0, token=False):
-            r = subprocess.run([BIN, "--json", "--vault", vault, *args, "save",
+            with subprocess.Popen([BIN, "--json", "--vault", vault, *args, "save",
                                 REPO, "--revision", REV, "--variant", "original", *(["--use-hf-token"] if token else [])], env=env,
-                               capture_output=True, timeout=900)
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+                if code == 130:
+                    if not cut.wait(180):
+                        child.kill()
+                        raise AssertionError("missing cut")
+                    deadline = time.monotonic()+15
+                    while time.monotonic() < deadline:
+                        if any(json.loads(p.read_bytes())[-1]["end"] == CUT for p in
+                               (vault/".reliquary/staging").rglob("data.part.json")):
+                            break
+                        time.sleep(.025)
+                    else:
+                        child.kill()
+                        raise AssertionError("no durable checkpoint")
+                    start = time.monotonic()
+                    child.send_signal(signal.SIGINT)
+                try:
+                    out, err = child.communicate(timeout=3 if code == 130 else 900)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    raise
+                if code == 130:
+                    release.set()
+                    assert time.monotonic()-start < 2
+                r = subprocess.CompletedProcess(child.args, child.returncode, out, err)
             assert b"synthetic-sentinel" not in r.stderr+r.stdout
             data = json.loads(r.stdout)
             assert r.returncode == code, (r.returncode, data.get("error", {}).get("code"))
@@ -138,7 +169,7 @@ def acquire(root, vault, source, offline, sha):
                     save("--apply-plan", preview, "--yes", code=4)
                     assert not streams
                     meta["sha"] = REV
-                result = save("--apply-plan", preview, "--yes", code=0 if attempt else 5)
+                result = save("--apply-plan", preview, "--yes", code=0 if attempt else 130)
                 if not attempt:
                     assert not list((vault/"models").iterdir())
                     assert streams[-1] == (weights, 0)
@@ -152,6 +183,7 @@ def acquire(root, vault, source, offline, sha):
             print("Validated and reused", CUT, "bytes without requesting companions again", flush=True)
             return result
         finally:
+            release.set()
             server.shutdown()
             thread.join()
 

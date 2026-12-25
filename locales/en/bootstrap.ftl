@@ -6,6 +6,8 @@ help = Reliquary-ai · Local model archives
     save OWNER/MODEL           Archive public files at --revision REV.
                                --variant gguf, Q4_K_M, original or archive
                                --use-hf-token opts in even for a preview.
+                               Add --allow-hf-token-file to allow a private
+                               cached token when HF_TOKEN is absent.
                                Use --include or --exclude with path patterns.
     save HTTPS_URL             Save one public binary file [--sha256 DIGEST].
     save FOLDER                Save a local folder as an archive.
@@ -167,3 +169,4 @@ web-reference = Public HTTPS file. The supplied SHA-256 must match before sealin
 web-unknown = No published checksum supplied. Source identity is unconfirmed.
     This is an inert archive. Interrupted transfers restart from the beginning.
 reference = Expected SHA-256
+cached-token = This request sends the private cached token only to the official Hugging Face origin.

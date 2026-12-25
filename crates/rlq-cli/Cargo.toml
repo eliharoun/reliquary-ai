@@ -16,4 +16,7 @@ inquire = "0.9"
 
 [features]
 default = ["https"]
-https = ["rlq-actions/https"]
+https = ["rlq-actions/https", "dep:signal-hook"]
+
+[target.'cfg(unix)'.dependencies]
+signal-hook = { version = "0.3", optional = true }

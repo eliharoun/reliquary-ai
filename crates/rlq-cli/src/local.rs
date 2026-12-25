@@ -81,6 +81,7 @@ fn menu(o: &mut Options) -> Result<()> {
             include: vec![],
             exclude: vec![],
             use_hf_token: false,
+            allow_hf_token_file: false,
         }),
         7 => Some(Cmd::Add {
             folder: None,
@@ -136,6 +137,12 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         if o.command.is_none() {
             return Ok((0, success("help", json!(t("help")), &[])));
         }
+    }
+    #[cfg(feature = "https")]
+    if matches!(&o.command, Some(Cmd::Save{folder,..}) if !std::path::Path::new(folder).is_absolute())
+        || stored.as_ref().is_some_and(|p| p.network)
+    {
+        install_interrupt()?;
     }
     let home = match std::env::var_os("RELIQUARY_HOME") {
         Some(h) => PathBuf::from(h),
@@ -334,6 +341,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             sha256,
             variant,
             use_hf_token,
+            allow_hf_token_file,
             folder,
             name,
             revision,
@@ -370,6 +378,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 Input::Hub {
                     variant,
                     use_hf_token,
+                    cached_token: select_cached_token(allow_hf_token_file),
                     name: name.unwrap_or(archive_name(&folder)?),
                     repo: folder,
                     revision,
@@ -455,6 +464,9 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             "web-unknown"
         })],
         Input::Hub {
+            cached_token: true, ..
+        } => vec![t("remote"), t("cached-token")],
+        Input::Hub {
             use_hf_token: true, ..
         } => vec![t("remote"), t("token")],
         Input::Hub { .. } => vec![t("remote")],
@@ -501,6 +513,28 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
 fn confirmed(input: &str, active: bool) -> bool {
     matches!(input.trim().to_ascii_lowercase().as_str(), "yes" | "y")
         || (!active && input.trim().is_empty())
+}
+
+// Only the CLI owns process signals. A stalled OS operation must not turn
+// the cooperative first interrupt into an unbounded wait.
+#[cfg(feature = "https")]
+fn install_interrupt() -> Result<()> {
+    use signal_hook::{consts::SIGINT, flag, iterator::Signals};
+    use std::time::Duration;
+    let cancelled = transfer_cancellation();
+    flag::register_conditional_shutdown(SIGINT, 130, cancelled.clone())
+        .map_err(|_| Fault::Storage)?;
+    flag::register(SIGINT, cancelled).map_err(|_| Fault::Storage)?;
+    let mut signals = Signals::new([SIGINT]).map_err(|_| Fault::Storage)?;
+    std::thread::Builder::new()
+        .spawn(move || {
+            if signals.forever().next().is_some() {
+                std::thread::sleep(Duration::from_millis(1500));
+                signal_hook::low_level::exit(130);
+            }
+        })
+        .map_err(|_| Fault::Storage)?;
+    Ok(())
 }
 
 #[cfg(test)]

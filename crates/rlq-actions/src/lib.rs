@@ -54,3 +54,13 @@ pub fn default_home() -> Result<std::path::PathBuf> {
 
 #[cfg(all(unix, feature = "https"))]
 mod remote;
+
+#[cfg(feature = "https")]
+pub fn transfer_cancellation() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    rlq_source::hub::cancellation()
+}
+
+/// Bind one credential source to an approval. Never fall back on invalid input.
+pub fn select_cached_token(allowed: bool) -> bool {
+    allowed && std::env::var_os("HF_TOKEN").is_none()
+}

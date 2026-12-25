@@ -190,15 +190,14 @@ impl FileSource {
                 .map_err(|_| Error::Unavailable)?,
         );
         let client = builder.build().map_err(|_| Error::Unavailable)?;
-        let head = runtime
-            .block_on(async {
-                client
-                    .head(url.clone())
-                    .header(h::ACCEPT_ENCODING, "identity")
-                    .send()
-                    .await
-            })
-            .map_err(|_| Error::Unavailable)?;
+        let head = super::wait_for(&runtime, async {
+            client
+                .head(url.clone())
+                .header(h::ACCEPT_ENCODING, "identity")
+                .send()
+                .await
+        })
+        .map_err(|_| Error::Unavailable)?;
         let (size, etag) = validate(&head)?;
         Ok(Self {
             client,
@@ -230,9 +229,7 @@ impl FileSource {
         if let Some(tag) = &self.etag {
             request = request.header(h::IF_MATCH, tag);
         }
-        let r = self
-            .runtime
-            .block_on(async { request.send().await })
+        let r = super::wait_for(&self.runtime, async { request.send().await })
             .map_err(|_| Error::Unavailable)?;
         if validate(&r)? != (self.size, self.etag) {
             return Err(Error::Replan);

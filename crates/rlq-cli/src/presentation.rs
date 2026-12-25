@@ -137,7 +137,19 @@ fn summary(p: &Plan) -> String {
         &size(p.free_bytes.saturating_sub(p.peak_bytes)),
     );
     if p.disclosure {
-        rows.push(t("token"));
+        rows.push(t(
+            if matches!(
+                p.input,
+                Input::Hub {
+                    cached_token: true,
+                    ..
+                }
+            ) {
+                "cached-token"
+            } else {
+                "token"
+            },
+        ));
     }
     rows.push(t("plan-details"));
     rows.join("\n")

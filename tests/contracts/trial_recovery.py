@@ -6,31 +6,30 @@ import subprocess
 from pathlib import Path
 from public_trial import CLI, HASH, SIZE, REV
 
-base = Path.cwd() / "target/public-trial"
-vault = base / "vault"
-backup = base / "backup"
-env = dict(PATH="/usr/bin:/bin", HOME=str(base), RELIQUARY_HOME=str(base / "records"),
-           RELIQUARY_OFFLINE="1")
+def run(base):
+    vault = base / "vault"
+    backup = base / "backup"
+    env = dict(PATH="/usr/bin:/bin", HOME=str(base), RELIQUARY_HOME=str(base / "records"),
+               RELIQUARY_OFFLINE="1")
 
 
-def cli(root, *args, expected=0):
-    result = subprocess.run([CLI, "--json", "--vault", root, *args],
-                            env=env, capture_output=True, timeout=900)
-    data = json.loads(result.stdout)
-    if result.returncode != expected:
-        raise RuntimeError((result.returncode, data.get("error", {}).get("code")))
-    return data.get("data")
+    def cli(root, *args, expected=0):
+        result = subprocess.run([CLI, "--json", "--vault", root, *args],
+                                env=env, capture_output=True, timeout=900)
+        data = json.loads(result.stdout)
+        if result.returncode != expected:
+            raise RuntimeError((result.returncode, data.get("error", {}).get("code")))
+        return data.get("data")
 
 
-def check(folder):
-    subprocess.run(["shasum", "-a", "256", "-c", "SHA256SUMS"],
-                   env=env, cwd=folder, check=True)
-    with (folder / "files/model.safetensors").open("rb") as f:
-        if hashlib.file_digest(f, "sha256").hexdigest() != HASH:
-            raise ValueError("unexpected weight digest")
+    def check(folder):
+        subprocess.run(["shasum", "-a", "256", "-c", "SHA256SUMS"],
+                       env=env, cwd=folder, check=True)
+        with (folder / "files/model.safetensors").open("rb") as f:
+            if hashlib.file_digest(f, "sha256").hexdigest() != HASH:
+                raise ValueError("unexpected weight digest")
 
 
-def run():
     if (base.resolve() != base or base.stat().st_mode & 0o077 or backup.exists()
             or shutil.disk_usage(base).free < 5 << 30):
         raise ValueError("requires fresh private trial and free capacity")
@@ -63,4 +62,4 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    run(Path.cwd() / "target/public-trial")

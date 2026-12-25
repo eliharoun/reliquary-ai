@@ -1,0 +1,149 @@
+"""R07. Interrupt live loopback waits, then replay only the failed suffix."""
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import signal
+import subprocess
+import tempfile
+import threading
+import time
+from https_gate import BIN, REPO, REV, tls
+
+
+def run(root):
+    vault = root/"vault"
+    ready = threading.Event()
+    done = threading.Event()
+    chunk = 8 << 20
+    payload = b"x" * chunk + b"y" * (1 << 20)
+    size = len(payload)
+    meta = json.dumps(dict(id=REPO, sha=REV, private=False, gated=False, siblings=[
+        dict(rfilename="model.bin", size=size,
+             lfs=dict(size=size, sha256=hashlib.sha256(payload).hexdigest()))])).encode()
+    requests = []
+    ranges = []
+    mode = "stall"
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if mode == "auth":
+                assert self.headers.get("Authorization") == "Bearer synthetic-sentinel"
+                requests.append(self.path)
+            else:
+                assert "Authorization" not in self.headers
+            if mode == "stall":
+                ready.set()
+                done.wait(8)
+                return
+            if mode == "throttle":
+                self.send_response(429)
+                self.send_header("Retry-After", "120")
+                self.end_headers()
+                ready.set()
+                return
+            if self.path.startswith("/api/"):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(meta)))
+                self.end_headers()
+                self.wfile.write(meta)
+                return
+            start = 0 if not ranges else chunk
+            assert self.headers["Range"] == f"bytes={start}-{size-1}"
+            ranges.append((start, time.monotonic()))
+            self.send_response(206)
+            self.send_header("Content-Length", str(size-start))
+            self.send_header("Content-Range", f"bytes {start}-{size-1}/{size}")
+            self.end_headers()
+            self.wfile.write(payload[start:chunk+1024 if not start else size])
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        server.socket = tls(root).wrap_socket(server.socket, server_side=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        env = dict(HOME=str(root), RELIQUARY_HOME=str(root/"home"),
+                   RLQ_FIXTURE_PORT=str(server.server_port), RLQ_FIXTURE_CA=(root/"ca.pem").read_text())
+        cli = [BIN, "--json", "--vault", vault]
+        args = [*cli, "save", REPO, "--revision", REV, "--yes"]
+        try:
+            subprocess.run([*cli, "vault", "create", "--yes"], env=env, check=True, capture_output=True)
+            for mode in ("stall", "throttle"):
+                ready.clear()
+                with subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                    try:
+                        assert ready.wait(5)
+                        time.sleep(0.2)
+                        start = time.monotonic()
+                        proc.send_signal(signal.SIGINT)
+                        out, _ = proc.communicate(timeout=2)
+                        elapsed = time.monotonic()-start
+                        assert proc.returncode == 130 and elapsed < 2, (proc.returncode, elapsed)
+                        assert json.loads(out)["error"]["code"] == "CANCELLED"
+                        print(mode, round(elapsed, 3), flush=True)
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+            done.set()
+            assert not ranges and not list((vault/"models").iterdir())
+            mode = "auth"
+            cache = root/".cache/huggingface"
+            cache.mkdir(parents=True, mode=0o700)
+            token = cache/"token"
+            token.write_text("synthetic-sentinel\n")
+            token.chmod(0o600)
+            preview = [*args[:-1], "--use-hf-token", "--allow-hf-token-file", "--dry-run"]
+
+            def check(command, status):
+                before = len(requests)
+                result = subprocess.run(command, env=env, capture_output=True, timeout=10)
+                assert b"synthetic-sentinel" not in result.stdout+result.stderr
+                answer = json.loads(result.stdout)
+                assert result.returncode == status, (result.returncode, answer.get("error"))
+                assert len(requests)-before == int(status == 0)
+                if status == 0:
+                    assert answer["data"]["disclosure"]
+                    return answer["data"]
+
+            check([*args[:-1], "--use-hf-token", "--dry-run"], 10)
+            check([*args[:-1], "--allow-hf-token-file", "--dry-run"], 2)
+            plan = check(preview, 0)
+            assert plan["input"]["cached_token"]
+            stored = root/"plan"
+            stored.write_text(json.dumps(plan))
+            token.chmod(0o644)
+            check(preview, 10)
+            token.rename(cache/"old")
+            token.symlink_to("old")
+            check(preview, 10)
+            token.unlink()
+            token.hardlink_to(cache/"old")
+            (cache/"old").chmod(0o600)
+            check(preview, 10)
+            env["HF_TOKEN"] = "synthetic-sentinel"
+            assert not check(preview, 0)["input"].get("cached_token")
+            check([*cli,"--apply-plan",stored,"--yes",*args[len(cli):-1],"--use-hf-token","--allow-hf-token-file"], 4)
+            env["HF_TOKEN"] = ""
+            check(preview, 10)
+            del env["HF_TOKEN"]
+            print("Private token opt-in, environment precedence, reapproval and link refusal OK")
+            mode = "cut"
+            r = subprocess.run(args, env=env, capture_output=True, timeout=30)
+            assert r.returncode == 0, (r.returncode, json.loads(r.stdout).get("error"))
+            assert [offset for offset, _ in ranges] == [0, chunk]
+            assert ranges[1][1]-ranges[0][1] >= 1
+            folder, = (vault/"models/input").iterdir()
+            assert (folder/"files/model.bin").read_bytes() == payload
+            print("Reopened at the durable 8 MiB boundary and verified the seal payload")
+        finally:
+            done.set()
+            server.shutdown()
+            thread.join()
+
+
+if __name__ == "__main__":
+    assert b"RLQ_FIXTURE_PORT" in BIN.read_bytes()
+    with tempfile.TemporaryDirectory() as tmp:
+        run(Path(tmp).resolve())

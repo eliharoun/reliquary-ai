@@ -392,6 +392,9 @@
             "const": "hub",
             "type": "string"
           },
+          "cached_token": {
+            "type": "boolean"
+          },
           "exclude": {
             "items": {
               "type": "string"
@@ -947,6 +950,9 @@
               "action": {
                 "const": "hub",
                 "type": "string"
+              },
+              "cached_token": {
+                "type": "boolean"
               },
               "exclude": {
                 "items": {
