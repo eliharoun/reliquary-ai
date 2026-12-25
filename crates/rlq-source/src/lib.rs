@@ -193,7 +193,17 @@ pub fn transfer(
     file: &RemoteFile,
     source: &mut impl RangeSource,
     sink: &mut impl Sink,
+    poll: impl FnMut() -> Result<()>,
+) -> Result<String> {
+    transfer_reporting(file, source, sink, poll, |_| {})
+}
+
+fn transfer_reporting(
+    file: &RemoteFile,
+    source: &mut impl RangeSource,
+    sink: &mut impl Sink,
     mut poll: impl FnMut() -> Result<()>,
+    mut report: impl FnMut(u64),
 ) -> Result<String> {
     file.request()?;
     let evidence = file.hash.as_ref().ok_or(Error::Restart)?;
@@ -230,6 +240,7 @@ pub fn transfer(
         }
         consume(bytes);
         start = part.end;
+        report(start);
     }
     while start < file.size {
         poll()?;
@@ -280,6 +291,7 @@ pub fn transfer(
             bytes,
         )?;
         source.committed();
+        report(end);
         start = end;
     }
     let digest = hex_digest(local.finalize().into());

@@ -335,6 +335,22 @@
   "event": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
+      "completed_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "file": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
       "message_key": {
         "type": "string"
       },
@@ -348,6 +364,14 @@
         "format": "uint64",
         "minimum": 0,
         "type": "integer"
+      },
+      "total_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
       }
     },
     "required": [

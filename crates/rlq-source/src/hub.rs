@@ -524,7 +524,18 @@ impl Snapshot {
         &self,
         parent: &rlq_vault::fsx::Directory,
         source: &mut impl RangeSource,
+        poll: impl FnMut() -> Result<()>,
+    ) -> Result<Staged> {
+        self.stage_reporting(parent, source, poll, |_, _, _| {})
+    }
+
+    /// Report one-based file number, aggregate durable high water and file verification.
+    pub fn stage_reporting(
+        &self,
+        parent: &rlq_vault::fsx::Directory,
+        source: &mut impl RangeSource,
         mut poll: impl FnMut() -> Result<()>,
+        mut progress: impl FnMut(u64, u64, bool),
     ) -> Result<Staged> {
         use super::Sink;
         use rlq_vault::fsx::{Directory, Failure};
@@ -548,7 +559,11 @@ impl Snapshot {
             digests: Default::default(),
             reused: 0,
         };
-        for file in &self.files {
+        let mut base = 0u64;
+        for (index, file) in self.files.iter().enumerate() {
+            let ordinal = index as u64 + 1;
+            let total = base.checked_add(file.size).ok_or(Error::Invalid)?;
+            let mut high = 0;
             poll()?;
             let key = records::digest(&serde_json::to_vec(file).map_err(|_| Error::Invalid)?);
             // Keep the original part intact. A retry has a separate durable
@@ -564,7 +579,15 @@ impl Snapshot {
                 let sub = folder(&result.directory, name)?;
                 let mut sink = sub.part().map_err(|_| Error::Storage)?;
                 let previous = sink.checkpoints()?.last().map_or(0, |p| p.end);
-                let digest = super::transfer(file, source, &mut sink, &mut poll)?;
+                let digest =
+                    super::transfer_reporting(file, source, &mut sink, &mut poll, |end| {
+                        if end > high
+                            && (high == 0 || end == file.size || end - high >= 64 * 1024 * 1024)
+                        {
+                            high = end;
+                            progress(ordinal, base + end, false);
+                        }
+                    })?;
                 Ok((previous, digest))
             };
             let (key, (previous, digest)) = if retry_exists {
@@ -585,6 +608,8 @@ impl Snapshot {
                 .mapping
                 .insert(file.path.clone(), format!("{key}/data.part"));
             result.digests.insert(file.path.clone(), digest);
+            base = total;
+            progress(ordinal, base, true);
         }
         Ok(result)
     }

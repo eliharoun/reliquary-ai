@@ -132,6 +132,15 @@ def run(root):
             mode = "cut"
             r = subprocess.run(args, env=env, capture_output=True, timeout=30)
             assert r.returncode == 0, (r.returncode, json.loads(r.stdout).get("error"))
+            events = [json.loads(line) for line in r.stderr.splitlines()]
+            assert [e["sequence"] for e in events] == list(range(1, len(events)+1))
+            assert {e["operation_id"] for e in events} == {json.loads(r.stdout)["data"]["operation_id"]}
+            assert [e["phase"] for e in events] == [
+                "started", "bytes_done", "bytes_done", "file_done", "checking", "finished"]
+            assert [e["completed_bytes"] for e in events] == [0, chunk] + [len(payload)] * 4
+            assert all(e["total_bytes"] == len(payload) for e in events)
+            assert all(e["file"] == 1 for e in events[1:4])
+            assert b"model.bin" not in r.stderr
             assert [offset for offset, _ in ranges] == [0, chunk]
             assert ranges[1][1]-ranges[0][1] >= 1
             folder, = (vault/"models/input").iterdir()

@@ -342,6 +342,12 @@ impl Approval {
 pub struct Event {
     pub operation_id: String,
     pub sequence: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_bytes: Option<u64>,
     pub phase: String,
     pub message_key: String,
 }

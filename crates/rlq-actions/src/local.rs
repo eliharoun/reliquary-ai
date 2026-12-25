@@ -617,13 +617,21 @@ impl Context {
             return Err(Fault::Expired);
         }
         local.put_new(&key, p.plan_hash.as_bytes())?;
-        let event = |seq, phase: &str| Event {
-            operation_id: p.plan_id.clone(),
-            sequence: seq,
-            phase: phase.into(),
-            message_key: phase.into(),
+        let total = p.download_bytes.max(p.copy_bytes);
+        let mut sequence = 0;
+        let mut emit = |phase: &str, file: Option<u64>, completed: u64| {
+            sequence += 1;
+            events(Event {
+                operation_id: p.plan_id.clone(),
+                sequence,
+                file,
+                completed_bytes: (total > 0).then_some(completed),
+                total_bytes: (total > 0).then_some(total),
+                phase: phase.into(),
+                message_key: phase.into(),
+            });
         };
-        events(event(1, "started"));
+        emit("started", None, 0);
         let mut catalogue = self.catalogue()?;
         let bound = |s: String| digest(&(s, &catalogue));
         #[cfg(feature = "https")]
@@ -675,6 +683,8 @@ impl Context {
                     .map_err(|e| storage.unwrap_or_else(|| crate::remote::fault(e)))?;
                 rlq_source::hub::poll().map_err(crate::remote::fault)?;
                 incoming.finish()?;
+                emit("bytes_done", Some(1), total);
+                emit("checking", None, total);
                 let inv = disk::Inventory::selected(
                     &stage,
                     "web",
@@ -684,6 +694,7 @@ impl Context {
                 if stamp.len != p.download_bytes || records::hex_digest(*observed) != hash {
                     return Err(Fault::Damage);
                 }
+                emit("file_done", Some(1), total);
                 tx.record(id, Phase::Completed, "download")?;
                 drop(tx);
                 let seal = disk::archive(&v, &local, host, &stage, &inv, name)?;
@@ -713,11 +724,23 @@ impl Context {
                 }
                 tx.record(id, Phase::Intent, "download")?;
                 let staged = snapshot
-                    .stage(&v.staging, &mut hub, || {
-                        rlq_source::hub::poll()?;
-                        tx.verify().map_err(|_| rlq_source::Error::Storage)
-                    })
+                    .stage_reporting(
+                        &v.staging,
+                        &mut hub,
+                        || {
+                            rlq_source::hub::poll()?;
+                            tx.verify().map_err(|_| rlq_source::Error::Storage)
+                        },
+                        |file, bytes, done| {
+                            emit(
+                                if done { "file_done" } else { "bytes_done" },
+                                Some(file),
+                                bytes,
+                            )
+                        },
+                    )
                     .map_err(crate::remote::fault)?;
+                emit("checking", None, total);
                 rlq_source::hub::poll().map_err(crate::remote::fault)?;
                 let inv =
                     disk::Inventory::selected(&staged.directory, "huggingface", staged.mapping)?;
@@ -922,7 +945,7 @@ impl Context {
                 prepare_move(&local, &mut catalogue, &item, id, &d, false)?;
                 tx.record(id, rlq_vault::fsx::Phase::Intent, "remove")?;
                 parent.promote(leaf, d.identity(), &v.trash, &name)?;
-                events(event(2, "promoted"));
+                emit("promoted", None, total);
                 catalogue.pending.remove(&item.vault);
                 catalogue.inverse.remove(&item.vault);
                 catalogue.trash.push(item);
@@ -966,7 +989,7 @@ impl Context {
                 prepare_move(&local, &mut catalogue, &item, id, &d, true)?;
                 tx.record(id, rlq_vault::fsx::Phase::Intent, "undo")?;
                 v.trash.promote(&item.leaf, d.identity(), &parent, leaf)?;
-                events(event(2, "promoted"));
+                emit("promoted", None, total);
                 catalogue.pending.remove(&item.vault);
                 catalogue.trash.remove(idx);
                 tx.record(id, rlq_vault::fsx::Phase::Completed, "undo")?;
@@ -989,9 +1012,13 @@ impl Context {
                 (v.id, None)
             }
             Input::Check { model } => {
+                emit("checking", None, 0);
                 let (v, dir, m, c) = self.scan(model)?;
                 if p.baseline != bound(format!("{}-{}", c.pin.record, c.observation))? {
                     return Err(Fault::Changed);
+                }
+                if !c.intact() {
+                    emit("repairing", None, 0);
                 }
                 disk::repair(&v, &local, host, &dir, &c)?;
                 (v.id, Some(m.id))
@@ -1006,14 +1033,7 @@ impl Context {
         let raw = serde_json::to_vec(&catalogue).map_err(|_| Fault::Invalid)?;
         records::parse(&raw).map_err(|_| Fault::Storage)?;
         local.save_catalogue(&raw)?;
-        events(event(
-            if matches!(effective, Input::Remove { .. } | Input::Undo) {
-                3
-            } else {
-                2
-            },
-            "finished",
-        ));
+        emit("finished", None, total);
         Ok(Output {
             reused_bytes,
             operation_id: p.plan_id.clone(),
