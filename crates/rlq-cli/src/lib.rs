@@ -87,7 +87,14 @@ enum Cmd {
         include: Vec<String>,
         #[arg(long)]
         exclude: Vec<String>,
-        folder: String,
+        #[arg(required_unless_present = "plan")]
+        folder: Option<String>,
+        #[arg(long,requires="uses",conflicts_with_all=["folder","name","variant","sha256","alternative_for","include","exclude","use_hf_token"])]
+        plan: Option<String>,
+        #[arg(long = "for", requires = "plan")]
+        uses: Option<String>,
+        #[arg(long, requires = "plan")]
+        broader: bool,
         #[arg(long)]
         name: Option<String>,
     },
@@ -244,6 +251,40 @@ fn show_checks(out: &mut String, data: &Value) {
 fn text(data: &Value) -> String {
     if let Some(s) = data.as_str() {
         return s.lines().map(safe).collect::<Vec<_>>().join("\n");
+    }
+    if let Some(rows) = data
+        .get("copies")
+        .and_then(Value::as_array)
+        .filter(|_| data.get("capacity_bytes").is_some())
+    {
+        let mut lines = vec![t("space-preview")];
+        for k in ["capacity_bytes", "reserve_bytes", "extra_device_bytes"] {
+            if let Some(v) = data.get(k).and_then(Value::as_u64) {
+                lines.push(format!("{} {:.2} GB", t(k), v as f64 / 1e9));
+            }
+        }
+        for row in rows {
+            lines.push(format!(
+                "{} {} {:.3} GB",
+                t(
+                    if row.get("proposed").and_then(Value::as_bool) == Some(true) {
+                        "space-consider"
+                    } else {
+                        "space-skip"
+                    }
+                ),
+                safe(
+                    row.get("content_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                ),
+                row.get("peak_bytes")
+                    .and_then(Value::as_u64)
+                    .unwrap_or_default() as f64
+                    / 1e9
+            ));
+        }
+        return lines.join("\n");
     }
     if let Some(rows) = data.get("outcomes").and_then(Value::as_array) {
         return rows

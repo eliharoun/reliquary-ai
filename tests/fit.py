@@ -50,6 +50,10 @@ def exercise(root):
         assert drill["offline"] and not drill["isolation_verified"] and not drill["capability_passes"]
         assert drill["outcomes"][0]["status"]=="archive_only" and str(root) not in result.stdout.decode()
         run(binary,"check","sample","--drill",status=2)
+        proposal=run(binary,"save","--plan","250GB","--for","code,writing")
+        assert proposal["uses"]==["coding","writing"] and proposal["refresh_required"]
+        assert proposal["copies"][0]["repair_bytes"]>0 and not proposal["destination_verified"]
+        run(binary,"save","--plan","0GB","--for","code",status=2)
         run(binary,"open",status=6)
         assert run(binary,"open","--dry-run")["estimates"]
         preview=run(binary,"run","sample","--no-history","--dry-run")

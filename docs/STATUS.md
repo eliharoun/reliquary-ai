@@ -8,7 +8,7 @@ Use planned, in progress, locally verified, pending evidence, accepted or blocke
 | --- | --- | --- | --- |
 | 1 | Safe vault | In progress | Native matrix, implementation gaps and hardware qualification |
 | 2 | Offline execution | In progress | Stable release qualification |
-| 3 | Simpler preservation | Planned | Ordered implementation, gates deferred |
+| 3 | Simpler preservation | In progress | Planner qualification and later tasks |
 | 4 | Agents | Planned | Ordered implementation, gates deferred |
 | 5 | Expansion | Planned | Gate 4 |
 
@@ -415,3 +415,7 @@ Packaging templates, English instructions, CLI, tests/launchers.py and tests/fit
 ### 2.9 Run a read-only offline collection drill
 
 Actions, schema, CLI, English and tests/fit.py. Format, policy, schema, Clippy, locked build, 104 workspace tests, deny and diff passed. Both aliases passed archive-only checks. Mixed payload damage and intact archive yielded distinct outcomes with no repairs, proof or fixture changes. Pending host change notices, sealed execution, capability evidence and approved report storage. Gate 2 deferred.
+
+### 3.1 Plan offline protection space for verified content
+
+Actions, schema, CLI, English and tests/fit.py. Format, policy, schema, workspace and offline Clippy, build, 105 workspace tests, deny, diff, both aliases and four offline cross-target checks passed. Bounds are 128 unique candidates and 4096 GB. Pending curated use rankings and pinned catalogue, engine costs, metadata allocation and destination verification before any apply.

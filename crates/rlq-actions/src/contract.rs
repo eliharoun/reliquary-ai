@@ -458,7 +458,7 @@ pub struct Unfinished {
     pub action: String,
 }
 pub fn schemas() -> serde_json::Value {
-    serde_json::json!({"drill":schemars::schema_for!(Drill),"run":schemars::schema_for!(RunCheck),"fit":schemars::schema_for!(FitReport),"checks":schemars::schema_for!(Vec<HistoricalCheck>),"unfinished":schemars::schema_for!(Vec<Unfinished>),"discovery":schemars::schema_for!(Discovery),"protection":schemars::schema_for!(Vec<Protection>),"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection":schemars::schema_for!(Inspection)})
+    serde_json::json!({"space_plan":schemars::schema_for!(SpacePlan),"drill":schemars::schema_for!(Drill),"run":schemars::schema_for!(RunCheck),"fit":schemars::schema_for!(FitReport),"checks":schemars::schema_for!(Vec<HistoricalCheck>),"unfinished":schemars::schema_for!(Vec<Unfinished>),"discovery":schemars::schema_for!(Discovery),"protection":schemars::schema_for!(Vec<Protection>),"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection":schemars::schema_for!(Inspection)})
 }
 
 use std::collections::BTreeMap;
@@ -642,4 +642,26 @@ pub struct Drill {
     pub isolation_verified: bool,
     pub capability_passes: u64,
     pub outcomes: Vec<RunCheck>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct SpacePlan {
+    pub capacity_bytes: u64,
+    pub reserve_bytes: u64,
+    pub uses: Vec<String>,
+    pub copies: Vec<CopyEstimate>,
+    pub extra_device_bytes: u64,
+    pub refresh_required: bool,
+    pub engine_bytes: Option<u64>,
+    pub destination_verified: bool,
+}
+#[derive(Serialize, JsonSchema)]
+pub struct CopyEstimate {
+    pub content_id: String,
+    pub high_priority: bool,
+    pub data_bytes: u64,
+    pub repair_bytes: u64,
+    pub temporary_bytes: u64,
+    pub peak_bytes: u64,
+    pub proposed: bool,
 }

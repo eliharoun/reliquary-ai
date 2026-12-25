@@ -2860,6 +2860,108 @@
     "title": "Search",
     "type": "object"
   },
+  "space_plan": {
+    "$defs": {
+      "CopyEstimate": {
+        "properties": {
+          "content_id": {
+            "type": "string"
+          },
+          "data_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "high_priority": {
+            "type": "boolean"
+          },
+          "peak_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "proposed": {
+            "type": "boolean"
+          },
+          "repair_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "temporary_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "content_id",
+          "high_priority",
+          "data_bytes",
+          "repair_bytes",
+          "temporary_bytes",
+          "peak_bytes",
+          "proposed"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "capacity_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "copies": {
+        "items": {
+          "$ref": "#/$defs/CopyEstimate"
+        },
+        "type": "array"
+      },
+      "destination_verified": {
+        "type": "boolean"
+      },
+      "engine_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "extra_device_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "refresh_required": {
+        "type": "boolean"
+      },
+      "reserve_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "uses": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "capacity_bytes",
+      "reserve_bytes",
+      "uses",
+      "copies",
+      "extra_device_bytes",
+      "refresh_required",
+      "destination_verified"
+    ],
+    "title": "SpacePlan",
+    "type": "object"
+  },
   "unfinished": {
     "$defs": {
       "Unfinished": {

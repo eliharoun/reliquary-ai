@@ -158,7 +158,10 @@ fn menu(o: &mut Options) -> Result<()> {
         6 => Some(Cmd::Save {
             sha256: None,
             alternative_for: None,
-            folder: line("choose-repo-name")?,
+            folder: Some(line("choose-repo-name")?),
+            plan: None,
+            uses: None,
+            broader: false,
             name: None,
             revision: "main".into(),
             variant: None,
@@ -239,7 +242,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }
     }
     #[cfg(feature = "https")]
-    if matches!(&o.command, Some(Cmd::Save{folder,..}) if !std::path::Path::new(folder).is_absolute())
+    if matches!(&o.command, Some(Cmd::Save{folder:Some(folder),..}) if !std::path::Path::new(folder).is_absolute())
         || stored.as_ref().is_some_and(|p| p.network)
     {
         install_interrupt()?;
@@ -570,11 +573,24 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             use_hf_token,
             allow_hf_token_file,
             folder,
+            plan,
+            uses,
+            broader,
             name,
             revision,
             include,
             exclude,
         }) => {
+            if let Some(size) = plan {
+                if revision != "main" {
+                    return Err(Fault::Invalid);
+                }
+                look!(
+                    "save.plan",
+                    json!(cx.space_plan(&size, &uses.ok_or(Fault::Invalid)?, broader)?)
+                )
+            }
+            let folder = folder.ok_or(Fault::Invalid)?;
             if folder.contains("://") {
                 if use_hf_token || allow_hf_token_file || variant.is_some() || !exclude.is_empty() {
                     return Err(Fault::Invalid);

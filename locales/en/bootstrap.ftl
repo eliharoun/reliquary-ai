@@ -2,6 +2,7 @@ help = Reliquary-ai · Local model archives
     Use reliquary or rlq with an absolute --vault path.
     Set RELIQUARY_HOME to a separate private directory for local records.
 
+    save --plan 250GB --for coding,writing    Estimate backup space offline.
     save NAME                  Find up to three public Hub candidates.
     save OWNER/MODEL           Archive public files at --revision REV.
                                --variant gguf, Q4_K_M, original or archive
@@ -272,3 +273,11 @@ chat-failure = Chat stopped. Open a new private link to try again.
 chat-clear = Clear this page
 open-unavailable = No verified runtime is available for chat. Review memory requirements below.
 drill-incomplete = Offline drill incomplete. No capability or isolation proof was earned.
+space-preview = Existing backups to consider on a separate drive. Allow more for
+    filesystem overhead. Refresh model ratings and engine sizes before saving.
+    No second drive has been verified. A projected copy offers no protection yet.
+capacity_bytes = Drive capacity
+reserve_bytes = Safety reserve
+extra_device_bytes = Minimum separate capacity for priority copies
+space-consider = Consider copying
+space-skip = Outside budget
