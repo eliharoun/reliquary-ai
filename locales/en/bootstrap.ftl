@@ -2,6 +2,9 @@ help = Reliquary-ai · Local model archives
     Use reliquary or rlq with an absolute --vault path.
     Set RELIQUARY_HOME to a separate private directory for local records.
 
+    pack export FILE           Export checked Hub selections to a new TOML file.
+    pack save FILE             Recheck and save one pinned entry. For collections,
+                               choose --index N, starting at 1. Use full paths.
     save --plan 250GB --for coding,writing    Estimate backup space offline.
     save --later OWNER/MODEL   Remember a repository locally.
     check --sources            Review public source changes with approval.
@@ -290,3 +293,5 @@ wish-local = Remember locally
 source-unknown = Source status uncertain. No removal inferred.
 source-change = Source changed.
 source-same = Public source observed.
+pack-description = Verified public repository selections and exact file hashes.
+pack-export = Export repository names, revisions and file hashes to

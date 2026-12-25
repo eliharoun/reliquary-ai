@@ -423,3 +423,7 @@ Actions, schema, CLI, English and tests/fit.py. Format, policy, schema, workspac
 ### 3.2 Save private wishes and check public source transitions
 
 Actions, CLI, schema, English and tests/wishes.py. Format, policy, schema, workspace Clippy, build, 106 workspace tests, deny and diff passed. After fixing settings visibility the local and live fixture, Clippy, schema and four offline target checks passed. Public anonymous openai-community/gpt2 metadata reported 607a30d783dfa663caf39e06633721c8d4cfcd7e and mit. No weights fetched. Pending once-daily opt-in checks and finer restricted versus unavailable evidence.
+
+### 3.3 Export verified TOML packs and enforce pinned entry hashes
+
+Actions including toml display, CLI, schema, English and tests/packs.py. Format, policy, schema, Clippy, locked build, 107 workspace tests, deny and diff passed. Anonymous public README round trip for the D84 commit reproduced identical bytes. Wrong SHA-256 returned DAMAGED before promotion. Pending whole-pack orchestration, non-reproducible entry guidance and broader platform qualification.

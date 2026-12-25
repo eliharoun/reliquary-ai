@@ -23,7 +23,7 @@ uuid = {version="1",features=["v7"]}
 directories = "6"
 
 [target.'cfg(unix)'.dependencies]
-toml = {version="1",default-features=false,features=["parse","serde","std"]}
+toml = {version="1",default-features=false,features=["parse","serde","std","display"]}
 
 [features]
 https = ["rlq-source/https"]

@@ -66,6 +66,9 @@ pub struct Alternative {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
+    PackExport {
+        to: String,
+    },
     Wish {
         repo: String,
     },
@@ -92,6 +95,8 @@ pub enum Input {
         sha256: Option<String>,
     },
     Hub {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        expected: Vec<PackFile>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         variant: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -150,6 +155,7 @@ pub enum Input {
 impl Input {
     pub fn id(&self) -> &'static str {
         match self {
+            Self::PackExport { .. } => "pack.export",
             Self::Wish { .. } => "save.later",
             Self::Sources { .. } => "check.sources",
             Self::Export { .. } => "recovery.export",
@@ -698,4 +704,12 @@ pub struct SourceNotice {
     pub pin_available: Option<bool>,
     pub uncertain: bool,
     pub changed: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PackFile {
+    pub path: String,
+    pub size: u64,
+    pub sha256: String,
 }

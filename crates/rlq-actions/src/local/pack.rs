@@ -1,0 +1,204 @@
+use super::*;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+const MAX: u64 = 4 << 20;
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pack {
+    format: u8,
+    name: String,
+    description: String,
+    models: Vec<Entry>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    source: String,
+    repo: String,
+    revision: String,
+    variant: String,
+    notes: Option<String>,
+    files: Vec<PackFile>,
+}
+fn label(x: &str) -> bool {
+    !x.is_empty() && x.len() <= 512 && !x.chars().any(char::is_control)
+}
+fn hex(x: &str, n: usize) -> bool {
+    x.len() == n
+        && x.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+impl Pack {
+    fn validate(&self) -> Result<u64> {
+        if self.format != 1
+            || !label(&self.name)
+            || !label(&self.description)
+            || self.models.is_empty()
+            || self.models.len() > 128
+        {
+            return Err(Fault::Invalid);
+        }
+        let mut keys = BTreeSet::new();
+        let mut bytes = 0u64;
+        for e in &self.models {
+            super::wishes::validate(&e.repo)?;
+            if e.source != "huggingface"
+                || !hex(&e.revision, 40)
+                || !label(&e.variant)
+                || rlq_vault::paths::slug(&e.variant) != e.variant
+                || e.notes.as_deref().is_some_and(|n| !label(n))
+                || !keys.insert((e.repo.to_ascii_lowercase(), &e.revision, &e.variant))
+                || e.files.is_empty()
+                || e.files.len() > 128
+                || !rlq_vault::paths::distinct(e.files.iter().map(|f| f.path.as_str()))
+            {
+                return Err(Fault::Invalid);
+            }
+            for f in &e.files {
+                if !rlq_vault::paths::valid(&f.path)
+                    || f.path.contains(['*', '?'])
+                    || !hex(&f.sha256, 64)
+                {
+                    return Err(Fault::Invalid);
+                }
+                bytes = bytes.checked_add(f.size).ok_or(Fault::Invalid)?;
+            }
+        }
+        Ok(bytes)
+    }
+}
+pub fn pack_input(path: &str, index: Option<usize>) -> Result<Input> {
+    let path = host_path(path.into())?;
+    let (dir, leaf) = parent(&path)?;
+    let mut raw = String::new();
+    dir.read(leaf)?
+        .take(MAX + 1)
+        .read_to_string(&mut raw)
+        .map_err(|_| Fault::Invalid)?;
+    if raw.len() as u64 > MAX {
+        return Err(Fault::Invalid);
+    }
+    let pack: Pack = toml::from_str(&raw).map_err(|_| Fault::Invalid)?;
+    pack.validate()?;
+    let i = match index {
+        Some(n) => n.checked_sub(1).ok_or(Fault::Invalid)?,
+        None if pack.models.len() == 1 => 0,
+        None => return Err(Fault::Invalid),
+    };
+    let e = pack.models.into_iter().nth(i).ok_or(Fault::Invalid)?;
+    let name = rlq_vault::paths::slug(e.repo.split_once('/').ok_or(Fault::Invalid)?.1);
+    Ok(Input::Hub {
+        expected: e.files.clone(),
+        variant: Some(e.variant),
+        repo: e.repo,
+        revision: e.revision,
+        name,
+        include: e.files.into_iter().map(|f| f.path).collect(),
+        exclude: vec![],
+        use_hf_token: false,
+        cached_token: false,
+    })
+}
+impl Context {
+    pub(super) fn pack_bytes(&self) -> Result<Vec<u8>> {
+        let mut pack = Pack {
+            format: 1,
+            name: "Reliquary-ai".into(),
+            description: crate::translate("pack-description").ok_or(Fault::Invalid)?,
+            models: vec![],
+        };
+        for model in self.list()? {
+            let (v, dir, m, check) = self.scan(&model.id)?;
+            if !check.intact() || !m.confirmed {
+                return Err(Fault::Damage);
+            }
+            let (r, _) = disk::metadata(&v, &dir)?;
+            if *r.pin() != check.pin {
+                return Err(Fault::Changed);
+            }
+            let doc = &r.manifest().data;
+            let field = |p| {
+                doc.pointer(p)
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned)
+                    .ok_or(Fault::Unsupported)
+            };
+            let mut files = vec![];
+            for f in doc
+                .get("files")
+                .and_then(|v| v.as_array())
+                .ok_or(Fault::Damage)?
+            {
+                files.push(PackFile {
+                    path: f
+                        .get("path")
+                        .and_then(|v| v.as_str())
+                        .and_then(|s| s.strip_prefix("files/"))
+                        .ok_or(Fault::Damage)?
+                        .into(),
+                    size: f
+                        .get("size")
+                        .and_then(|v| v.as_u64())
+                        .ok_or(Fault::Damage)?,
+                    sha256: f
+                        .get("sha256")
+                        .and_then(|v| v.as_str())
+                        .ok_or(Fault::Damage)?
+                        .into(),
+                });
+            }
+            pack.models.push(Entry {
+                source: field("/source/kind")?,
+                repo: field("/source/repo")?,
+                revision: field("/source/revision")?,
+                variant: field("/variant/label")?,
+                notes: None,
+                files,
+            });
+        }
+        pack.validate()?;
+        pack.models.sort_by(|a, b| {
+            (&a.repo, &a.revision, &a.variant).cmp(&(&b.repo, &b.revision, &b.variant))
+        });
+        let bytes = toml::to_string(&pack)
+            .map_err(|_| Fault::Invalid)?
+            .into_bytes();
+        if bytes.len() as u64 > MAX {
+            return Err(Fault::Invalid);
+        }
+        Ok(bytes)
+    }
+}
+#[test]
+fn f09_pack_validation() -> Result<()> {
+    let file = PackFile {
+        path: "weights.gguf".into(),
+        size: 90,
+        sha256: "c".repeat(64),
+    };
+    let p = Pack {
+        format: 1,
+        name: "sample".into(),
+        description: "test".into(),
+        models: vec![Entry {
+            repo: "maker/demo".into(),
+            source: "huggingface".into(),
+            revision: "a".repeat(40),
+            variant: "archive".into(),
+            notes: None,
+            files: vec![file.clone()],
+        }],
+    };
+    let raw = toml::to_string(&p).map_err(|_| Fault::Invalid)?;
+    let mut parsed: Pack = toml::from_str(&raw).map_err(|_| Fault::Invalid)?;
+    assert_eq!(parsed.validate()?, 90);
+    assert!(toml::from_str::<Pack>(&format!("shell='bad'\n{raw}")).is_err());
+    parsed
+        .models
+        .first_mut()
+        .ok_or(Fault::Invalid)?
+        .files
+        .push(file);
+    assert!(parsed.validate().is_err());
+    Ok(())
+}

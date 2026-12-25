@@ -924,6 +924,28 @@
         ],
         "type": "object"
       },
+      "PackFile": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "sha256"
+        ],
+        "type": "object"
+      },
       "SourceTarget": {
         "additionalProperties": false,
         "properties": {
@@ -945,6 +967,23 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "oneOf": [
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "pack_export",
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "to"
+        ],
+        "type": "object"
+      },
       {
         "additionalProperties": false,
         "properties": {
@@ -1093,6 +1132,12 @@
           "exclude": {
             "items": {
               "type": "string"
+            },
+            "type": "array"
+          },
+          "expected": {
+            "items": {
+              "$ref": "#/$defs/PackFile"
             },
             "type": "array"
           },
@@ -1796,6 +1841,23 @@
             "additionalProperties": false,
             "properties": {
               "action": {
+                "const": "pack_export",
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "to"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
                 "const": "wish",
                 "type": "string"
               },
@@ -1940,6 +2002,12 @@
               "exclude": {
                 "items": {
                   "type": "string"
+                },
+                "type": "array"
+              },
+              "expected": {
+                "items": {
+                  "$ref": "#/$defs/PackFile"
                 },
                 "type": "array"
               },
@@ -2411,6 +2479,28 @@
           "content_id",
           "total_bytes",
           "confirmed"
+        ],
+        "type": "object"
+      },
+      "PackFile": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "sha256"
         ],
         "type": "object"
       },

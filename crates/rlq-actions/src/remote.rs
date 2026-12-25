@@ -59,6 +59,7 @@ pub fn search(term: &str, offline: bool) -> Result<Search> {
 
 pub fn resolve(input: &Input, offline: bool) -> Result<(Hub, Snapshot, RemotePlan)> {
     let Input::Hub {
+        expected,
         variant,
         use_hf_token,
         cached_token,
@@ -92,6 +93,21 @@ pub fn resolve(input: &Input, offline: bool) -> Result<(Hub, Snapshot, RemotePla
         exclude,
         variant.as_deref().unwrap_or("archive"),
     )?;
+    if !expected.is_empty()
+        && (expected.len() != plan.selected.len()
+            || plan.revision != *revision
+            || Some(&plan.variant) != variant.as_ref()
+            || !rlq_vault::paths::distinct(expected.iter().map(|f| f.path.as_str()))
+            || expected.iter().any(|e| {
+                !plan.selected.iter().any(|f| {
+                    f.path == e.path
+                        && f.size == e.size
+                        && (f.algorithm != "sha256" || f.hash == e.sha256)
+                })
+            }))
+    {
+        return Err(Fault::Changed);
+    }
     Ok((hub, s, plan))
 }
 

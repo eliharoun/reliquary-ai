@@ -145,6 +145,7 @@ fn summary(p: &Plan) -> String {
                 )
             }
         }
+        Input::PackExport { to } => field(&mut rows, "pack-export", to),
         Input::Register => {}
         Input::Undo => match &p.inverse {
             Some(Inverse::Added { model, .. }) => {
@@ -248,7 +249,7 @@ fn summary(p: &Plan) -> String {
         "remaining-size",
         &size(p.free_bytes.saturating_sub(p.peak_bytes)),
     );
-    if p.disclosure {
+    if p.disclosure && matches!(p.input, Input::Hub { .. }) {
         rows.push(t(
             if matches!(
                 p.input,

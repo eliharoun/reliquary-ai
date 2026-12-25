@@ -1,5 +1,7 @@
 mod disposal;
 mod fit;
+mod pack;
+pub use pack::pack_input;
 mod planner;
 mod wishes;
 use crate::contract::*;
@@ -742,6 +744,24 @@ impl Context {
                     0,
                 )
             }
+            Input::PackExport { to } => {
+                let path = host_path(to.into())?;
+                separate(&path, &self.vault)?;
+                separate(&path, &self.home)?;
+                let (dir, leaf) = parent(&path)?;
+                dir.require_local_write()?;
+                if optional(dir.read(leaf))?.is_some() {
+                    return Err(Fault::Changed);
+                }
+                let bytes = self.pack_bytes()?;
+                copy_bytes = bytes.len() as u64;
+                (
+                    dir,
+                    Some(self.open()?.id.to_string()),
+                    records::digest(&bytes),
+                    copy_bytes,
+                )
+            }
             Input::Wish { repo } => {
                 wishes::validate(repo)?;
                 if catalogue.wishes.len() >= 1024 || catalogue.wishes.contains(repo) {
@@ -890,9 +910,10 @@ impl Context {
             caller: "cli".into(),
             private_context: digest(&(&self.home, &self.vault))?,
             destination: match &input {
-                Input::Export { to, .. } | Input::Copy { to, .. } | Input::CopyAll { to } => {
-                    to.clone()
-                }
+                Input::PackExport { to }
+                | Input::Export { to, .. }
+                | Input::Copy { to, .. }
+                | Input::CopyAll { to } => to.clone(),
                 _ => self.vault.to_str().ok_or(Fault::Invalid)?.into(),
             },
             vault_id,
@@ -1094,6 +1115,7 @@ impl Context {
             }
             #[cfg(feature = "https")]
             Input::Hub {
+                expected,
                 name,
                 repo,
                 revision,
@@ -1144,6 +1166,11 @@ impl Context {
                         return Err(Fault::Damage);
                     }
                 }
+                for f in expected {
+                    if staged.digests.get(&f.path) != Some(&f.sha256) {
+                        return Err(Fault::Damage);
+                    }
+                }
                 reused_bytes = Some(staged.reused);
                 let inv = inv.with_origin(disk::OriginInfo {
                     variant: details.variant,
@@ -1166,6 +1193,18 @@ impl Context {
             }
             Input::Wish { repo } => {
                 catalogue.wishes.insert(repo.clone());
+                (self.open()?.id, None)
+            }
+            Input::PackExport { to } => {
+                let bytes = self.pack_bytes()?;
+                let (dest, leaf) = parent(Path::new(to))?;
+                if bound(records::digest(&bytes))? != p.baseline
+                    || dest.identity().inode != p.directory
+                    || dest.identity().device != p.device
+                {
+                    return Err(Fault::Changed);
+                }
+                dest.put_new(leaf, &bytes)?;
                 (self.open()?.id, None)
             }
             Input::Sources { .. } | Input::Register => (self.open()?.id, None),

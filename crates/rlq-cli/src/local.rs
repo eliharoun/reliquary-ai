@@ -244,7 +244,12 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }
     }
     #[cfg(feature = "https")]
-    if matches!(&o.command, Some(Cmd::Save{folder:Some(folder),..}) if !std::path::Path::new(folder).is_absolute())
+    if matches!(
+        &o.command,
+        Some(Cmd::Pack {
+            action: PackCommand::Save { .. }
+        })
+    ) || matches!(&o.command, Some(Cmd::Save{folder:Some(folder),..}) if !std::path::Path::new(folder).is_absolute())
         || stored.as_ref().is_some_and(|p| p.network)
     {
         install_interrupt()?;
@@ -367,6 +372,12 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }};
     }
     let input = match o.command {
+        Some(Cmd::Pack {
+            action: PackCommand::Export { file },
+        }) => Input::PackExport { to: file },
+        Some(Cmd::Pack {
+            action: PackCommand::Save { file, index },
+        }) => pack_input(&file, index)?,
         Some(Cmd::Open) => {
             *action = "open";
             if stored.is_some() || o.yes {
@@ -436,6 +447,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     | Input::EmptyTrash { .. }
                     | Input::Undo
                     | Input::Priority { .. }
+                    | Input::PackExport { .. }
                     | Input::Wish { .. }
                     | Input::Sources { .. }
                     | Input::CopyGoal { .. }
@@ -648,6 +660,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                         look!("search", json!(cx.search(&folder)?))
                     }
                     Input::Hub {
+                        expected: vec![],
                         variant,
                         use_hf_token,
                         cached_token: select_cached_token(allow_hf_token_file),

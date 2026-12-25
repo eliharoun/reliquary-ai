@@ -44,7 +44,22 @@ struct Options {
     command: Option<Cmd>,
 }
 #[derive(Subcommand)]
+enum PackCommand {
+    Export {
+        file: String,
+    },
+    Save {
+        file: String,
+        #[arg(long)]
+        index: Option<usize>,
+    },
+}
+#[derive(Subcommand)]
 enum Cmd {
+    Pack {
+        #[command(subcommand)]
+        action: PackCommand,
+    },
     Open,
     Run {
         model: String,
