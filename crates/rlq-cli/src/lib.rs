@@ -45,6 +45,10 @@ struct Options {
 }
 #[derive(Subcommand)]
 enum Cmd {
+    Engines {
+        #[command(subcommand)]
+        action: EngineCmd,
+    },
     Recovery {
         #[command(subcommand)]
         action: Recovery,
@@ -120,6 +124,13 @@ enum Cmd {
     Settings {
         #[command(subcommand)]
         action: Option<Setting>,
+    },
+}
+#[derive(Subcommand)]
+enum EngineCmd {
+    List {
+        #[arg(long)]
+        check: bool,
     },
 }
 #[derive(Subcommand)]
@@ -224,6 +235,27 @@ fn text(data: &Value) -> String {
             None => "quick-unknown",
         };
         return t(status);
+    }
+    if let Some(rows) = data.get("engine_versions").and_then(Value::as_array) {
+        let mut out = t(if rows.is_empty() {
+            "engines-none"
+        } else {
+            "engines-unverified"
+        });
+        for row in rows {
+            if let Some(tag) = row.get("version").and_then(Value::as_str) {
+                out.push_str(&format!("\n{}", safe(tag)));
+            }
+        }
+        if let Some(tag) = data.pointer("/latest/tag").and_then(Value::as_str) {
+            let label = if data.pointer("/latest/standard/complete") == Some(&Value::Bool(true)) {
+                "engines-candidate"
+            } else {
+                "engines-incomplete"
+            };
+            out.push_str(&format!("\n{}  {}", safe(tag), t(label)));
+        }
+        return out;
     }
     if let Some(map) = data.get("drives").and_then(Value::as_object) {
         let mut out = String::new();

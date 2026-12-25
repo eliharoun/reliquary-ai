@@ -356,6 +356,9 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }};
     }
     let input = match o.command {
+        Some(Cmd::Engines {
+            action: EngineCmd::List { check },
+        }) => look!("engines.list", cx.engines(check)?),
         Some(Cmd::Recovery {
             action:
                 Recovery::Export {

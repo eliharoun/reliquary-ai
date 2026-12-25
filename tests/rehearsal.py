@@ -89,7 +89,7 @@ def prepare():
         shutil.copytree(ROOT/tree, SOURCE/tree, ignore=shutil.ignore_patterns("verify-windows.txt"))
     for file in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "LICENSE",
                  "README.md", "SECURITY.md", "CHANGELOG.md", "docs/REPAIR.md", "docs/VAULT-FORMAT.md",
-                 "docs/repair-vectors.json", "tests/contracts/hub-2026-12-24.jsonl"):
+                 "docs/repair-vectors.json", "tests/contracts/llama-2026-12-25.json", "tests/contracts/hub-2026-12-24.jsonl"):
         dst = SOURCE/file
         dst.parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(ROOT/file, dst)

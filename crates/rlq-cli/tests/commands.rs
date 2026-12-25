@@ -39,6 +39,22 @@ fn script_parity() -> Result<(), Box<dyn std::error::Error>> {
     let args = ["--apply-plan", path.to_str().ok_or("path")?, "--yes"];
     invoke(b, &args, 0)?;
     invoke(a, &args, 4)?;
+    let engines = invoke(a, &["engines", "list"], 0)?;
+    assert_eq!(
+        engines.pointer("/data/engine_versions"),
+        Some(&serde_json::json!([]))
+    );
+    invoke(b, &["engines", "list", "--check"], 5)?;
+    assert!(!vault.join("engines").exists());
+    let runtime = vault.join("engines/llama.cpp/v1.2.0/macos-arm64-metal");
+    fs::create_dir_all(&runtime)?;
+    fs::write(runtime.join("llama-server"), b"inert")?;
+    let unknown = invoke(b, &["engines", "list"], 0)?;
+    assert_eq!(
+        unknown.pointer("/data/engine_versions/0/verified"),
+        Some(&Value::Bool(false))
+    );
+    fs::remove_dir_all(vault.join("engines"))?;
     assert_eq!(invoke(a, &["list"], 0)?, invoke(b, &["list"], 0)?);
     fs::create_dir(root.join("original"))?;
     fs::write(root.join("original/note"), b"test")?;

@@ -1,0 +1,172 @@
+use serde::{Deserialize, Serialize};
+
+const BASE: &str = "https://github.com/ggml-org/llama.cpp/releases/download";
+pub const STANDARD: &[(&str, &str)] = &[
+    ("windows-x64-cpu", "win-cpu-x64.zip"),
+    ("windows-x64-vulkan", "win-vulkan-x64.zip"),
+    ("macos-arm64-metal", "macos-arm64.tar.gz"),
+    ("linux-x64-cpu", "ubuntu-x64.tar.gz"),
+    ("linux-x64-vulkan", "ubuntu-vulkan-x64.tar.gz"),
+];
+pub const EXTRA: &[(&str, &str)] = &[
+    ("linux-arm64-cpu", "ubuntu-arm64.tar.gz"),
+    ("linux-arm64-vulkan", "ubuntu-vulkan-arm64.tar.gz"),
+    ("windows-arm64-cpu", "win-cpu-arm64.zip"),
+    ("windows-arm64-vulkan", "win-vulkan-arm64.zip"),
+    ("linux-x64-cuda", "ubuntu-cuda-13.5-x64.tar.gz"),
+    ("linux-x64-cudart", "runtime:ubuntu-cuda-13.5-x64.tar.gz"),
+    ("windows-x64-cuda", "win-cuda-13.5-x64.zip"),
+    ("windows-x64-cudart", "runtime:win-cuda-13.5-x64.zip"),
+    ("linux-arm64-cuda", "ubuntu-cuda-13.5-arm64.tar.gz"),
+    (
+        "linux-arm64-cudart",
+        "runtime:ubuntu-cuda-13.5-arm64.tar.gz",
+    ),
+    ("windows-arm64-cuda", "win-cuda-13.5-arm64.zip"),
+    ("windows-arm64-cudart", "runtime:win-cuda-13.5-arm64.zip"),
+];
+
+fn asset_name(tag: &str, suffix: &str) -> String {
+    match suffix.strip_prefix("runtime:") {
+        Some(s) if s.starts_with("win-") => format!("cudart-llama-bin-{s}"),
+        Some(s) => format!("cudart-llama-{tag}-bin-{s}"),
+        None => format!("llama-{tag}-bin-{suffix}"),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Invalid,
+    Unstable,
+    Ambiguous,
+    Missing,
+}
+#[derive(Deserialize)]
+pub struct Release {
+    pub tag_name: String,
+    pub target_commitish: String,
+    pub draft: bool,
+    pub prerelease: bool,
+    pub assets: Vec<Asset>,
+}
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct Asset {
+    pub name: String,
+    pub size: u64,
+    pub digest: Option<String>,
+    pub browser_download_url: String,
+}
+fn hex(s: &str, len: usize) -> bool {
+    s.len() == len
+        && s.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+pub fn stable_tag(tag: &str) -> bool {
+    let Some(v) = tag.strip_prefix('v') else {
+        return false;
+    };
+    v.split('.').count() == 3
+        && v.split('.')
+            .all(|s| s.parse::<u32>().is_ok_and(|n| n.to_string() == s))
+}
+impl Release {
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() > 4 << 20 {
+            return Err(Error::Invalid);
+        }
+        let data = rlq_vault::records::parse(bytes).map_err(|_| Error::Invalid)?;
+        serde_json::from_value(data).map_err(|_| Error::Invalid)
+    }
+    /// Resolve a candidate from the official latest endpoint. These names
+    /// convey no executable trust or minimum OS proof.
+    pub fn plan(&self, all: bool) -> Result<Vec<(&'static str, &Asset)>, Error> {
+        if self.prerelease || self.draft || !stable_tag(&self.tag_name) {
+            return Err(Error::Unstable);
+        }
+        if !hex(&self.target_commitish, 40) || self.assets.len() > 512 {
+            return Err(Error::Invalid);
+        }
+        let mut result = Vec::new();
+        let mut names = std::collections::BTreeSet::new();
+        for a in &self.assets {
+            if !a.name.is_ascii() || !rlq_vault::paths::component(&a.name) {
+                return Err(Error::Invalid);
+            }
+            if !names.insert(a.name.to_ascii_lowercase()) {
+                return Err(Error::Ambiguous);
+            }
+        }
+        for &(target, suffix) in STANDARD.iter().chain(if all { EXTRA } else { &[] }) {
+            let name = asset_name(&self.tag_name, suffix);
+            let item = self
+                .assets
+                .iter()
+                .find(|a| a.name == name)
+                .ok_or(Error::Missing)?;
+            if item.size == 0
+                || item.size > 8 << 30
+                || item.browser_download_url != format!("{BASE}/{}/{name}", self.tag_name)
+                || item
+                    .digest
+                    .as_deref()
+                    .is_some_and(|d| !d.strip_prefix("sha256:").is_some_and(|h| hex(h, 64)))
+            {
+                return Err(Error::Invalid);
+            }
+            result.push((target, item));
+        }
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn f17_live_pointer_and_nightly_are_ineligible() -> Result<(), Error> {
+        let raw = include_bytes!("../../../tests/contracts/llama-2026-12-25.json");
+        let rows: Vec<Release> = serde_json::from_slice(raw).map_err(|_| Error::Invalid)?;
+        assert_eq!(rows.len(), 4);
+        for row in rows {
+            let expected = if row.prerelease {
+                Error::Unstable
+            } else {
+                Error::Missing
+            };
+            assert_eq!(row.plan(false), Err(expected));
+            assert_eq!(row.plan(true), Err(expected));
+        }
+        Ok(())
+    }
+    #[test]
+    fn f17_exact_sets_only() -> Result<(), Error> {
+        let mut r = Release {
+            tag_name: "v2.1.3".into(),
+            target_commitish: "a".repeat(40),
+            prerelease: false,
+            draft: false,
+            assets: vec![],
+        };
+        for (_, suffix) in STANDARD.iter().chain(EXTRA) {
+            let name = asset_name(&r.tag_name, suffix);
+            r.assets.push(Asset {
+                name: name.clone(),
+                size: 1024,
+                digest: Some(format!("sha256:{}", "f".repeat(64))),
+                browser_download_url: format!("{BASE}/{}/{name}", r.tag_name),
+            });
+        }
+        assert_eq!(r.plan(false)?.len(), 5);
+        assert_eq!(r.plan(true)?.len(), STANDARD.len() + EXTRA.len());
+        let a = r.assets.first().ok_or(Error::Invalid)?.clone();
+        r.assets.push(a);
+        assert_eq!(r.plan(false), Err(Error::Ambiguous));
+        r.assets.pop();
+        let a = r.assets.first_mut().ok_or(Error::Invalid)?;
+        a.browser_download_url.push_str("?token=secret");
+        assert_eq!(r.plan(false), Err(Error::Invalid));
+        r.tag_name = "v2.1.3-rc1".into();
+        assert_eq!(r.plan(false), Err(Error::Unstable));
+        Ok(())
+    }
+}

@@ -394,6 +394,50 @@ impl Context {
             })
             .collect())
     }
+    pub fn engines(&self, check: bool) -> Result<serde_json::Value> {
+        use rlq_engine::release;
+        use serde_json::json;
+        let v = self.open()?;
+        let mut stored = vec![];
+        if let Some(root) = optional(v.root.child("engines"))?
+            && let Some(engine) = optional(root.child("llama.cpp"))?
+        {
+            for (version, dir) in engine.entries()? {
+                if !dir || !release::stable_tag(&version) {
+                    return Err(Fault::Damage);
+                }
+                let targets = engine
+                    .child(&version)?
+                    .entries()?
+                    .into_iter()
+                    .filter_map(|(name, d)| d.then_some(name))
+                    .collect::<Vec<_>>();
+                stored.push(json!({"version":version,"directories":targets,"verified":false}));
+            }
+        }
+        let result = json!({"engine_versions":stored,"checked_online":check});
+        #[cfg(feature = "https")]
+        let mut result = result;
+        if check {
+            #[cfg(not(feature = "https"))]
+            return Err(Fault::Offline);
+            #[cfg(feature = "https")]
+            {
+                let bytes =
+                    rlq_source::hub::llama_release(self.offline).map_err(crate::remote::fault)?;
+                let r = release::Release::read(&bytes).map_err(|_| Fault::Damage)?;
+                let bundle = |all| match r.plan(all) {
+                    Ok(items) => Ok(json!({"complete":true,"candidates":items})),
+                    Err(release::Error::Missing) => Ok(json!({"complete":false})),
+                    Err(release::Error::Unstable) => Err(Fault::Unsupported),
+                    Err(_) => Err(Fault::Damage),
+                };
+                result.as_object_mut().ok_or(Fault::Invalid)?.insert("latest".into(),json!({"tag":r.tag_name,"commit":r.target_commitish,"standard":bundle(false)?,"extended":bundle(true)?}));
+            }
+        }
+        v.unchanged()?;
+        Ok(result)
+    }
     pub fn list(&self) -> Result<Vec<Model>> {
         let v = self.open()?;
         let local = self.local(false)?;

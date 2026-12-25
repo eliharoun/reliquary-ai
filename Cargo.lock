@@ -1461,6 +1461,7 @@ dependencies = [
  "directories",
  "fluent",
  "jiff",
+ "rlq-engine",
  "rlq-model",
  "rlq-source",
  "rlq-vault",
@@ -1480,6 +1481,16 @@ dependencies = [
  "rlq-actions",
  "serde_json",
  "signal-hook",
+]
+
+[[package]]
+name = "rlq-engine"
+version = "0.1.0"
+dependencies = [
+ "rlq-vault",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

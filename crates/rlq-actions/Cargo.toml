@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+rlq-engine = {path="../rlq-engine"}
 rlq-model = {path="../rlq-model"}
 fluent = "0.17"
 rlq-vault = {path="../rlq-vault"}

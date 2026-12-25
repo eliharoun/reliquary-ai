@@ -7,9 +7,9 @@ Use planned, in progress, locally verified, pending evidence, accepted or blocke
 | Stage | Scope | State | Required next evidence |
 | --- | --- | --- | --- |
 | 1 | Safe vault | In progress | Native matrix, implementation gaps and hardware qualification |
-| 2 | Offline execution | Planned | Gate 1 |
-| 3 | Simpler preservation | Planned | Gate 2 |
-| 4 | Agents | Planned | Gate 3 |
+| 2 | Offline execution | In progress | Stable release qualification |
+| 3 | Simpler preservation | Planned | Ordered implementation, gates deferred |
+| 4 | Agents | Planned | Ordered implementation, gates deferred |
 | 5 | Expansion | Planned | Gate 4 |
 
 ## Task ledger
@@ -255,7 +255,7 @@ The local subsets above do not qualify a release. The complete dependency probe 
 | Hosts | Provide isolated clean Windows 10 x64, macOS 13.3 Apple Silicon, Intel macOS, Linux x64 and ARM64 environments. Need native build and test tools, clean profiles, an installed LM Studio with lms, offline recovery without the main application and accessibility testing with native screen readers. |
 | Storage | Identify disposable source, destination and healthy rescue volumes on independent hardware. Supervise disconnection in a dedicated fixture run. Need filesystem, low-space, read-only, media-failure and platform trials. Never use a personal collection. |
 | Public trial | Repeated anonymous 1–2 GiB public qualification downloads approved. The Apple Silicon trial is recorded below. Repeat manually on each qualification host. Preserve source access controls regardless of licence label. |
-| Next | Stay in Stage 1. No production secrets, signing or publication requested. Stages 2–4 have no acceptance evidence. |
+| Next | Owner deferred Gate 1 through Gate 4 to final qualification. Stage 1 gaps remain open. No production secrets, signing or publication requested. |
 
 ### 1.6 after 0417dd2 • Interruptible transfers and public qualification
 
@@ -371,3 +371,13 @@ The local subsets above do not qualify a release. The complete dependency probe 
 - Updated tests/rehearsal.py and CONTRIBUTING.md. Both native aliases, standalone recovery, archive tests, kit installation and recovery setup now use a fresh frozen build of the vendored tree. Exercised disposable signatures, missing signatures, archive alteration with original and updated checksums, regular and symlink collisions and alias-only installation. No installed user paths changed.
 - Apple Silicon private rehearsal exited 0. The Cargo metadata inventory contained 269 packages. A separate SHA-256 pass confirmed all 18,021 source inventory entries and three executable output digests against the new provenance. Native tar SHA-256 473158cde436f888070f8bb5586e2ed607efa06ad96f0af3622c10a940f140fe. Kit SHA-256 4411acabb67e30bf867531de2be33e2a3ff99dfc3e315623ee8cee6e11b4afa3. Extracted recovery with independent evidence under network denial and signed kit installation passed.
 - Format, policy, schema comparison, workspace Clippy, locked build, all 90 workspace tests, cargo-deny and diff check exited 0. No release trust or clean-host qualification inferred. Gate 1 remains open. Next engineering priorities include secure Windows writes, physical device identification, partial unlink handling and package-manager collision qualification. No Stage 2 work started.
+
+## Deferred acceptance through Stage 4
+
+The owner postponed gate decisions to the end of Stage 4. Gates 1–4 remain pending. Continue work in numbered order where prerequisites are available. Publication, model execution safeguards and independent trust requirements remain unchanged.
+
+### 2.1 after 5120389 • Official engine release evidence
+
+- 2026-12-25, Darwin arm64. Anonymous curl GET requests to https://api.github.com/repos/ggml-org/llama.cpp/releases/latest and releases/tags/{v1.1.0,v1.0.0,b13368}, plus the release list and raw commit LICENSE. Retained metadata projections in tests/contracts/llama-2026-12-25.json. The latest tag v1.2.0 names 7b923e60af99239b876f33c192b736623ab573cf. Its MIT source licence was present. All three stable releases have only a pointer file. The linked b13368 at the same commit has 37 assets and is marked prerelease. Never used it as an eligible runtime.
+- Added rlq-engine, release selection and bounded entry and readback checks, read-only engine directory inventory via actions, CLI and English messages. The explicit metadata query returned both sets incomplete from a fresh temporary vault. No runtime download, installation or launch. Offline refusal and unverified directory tests passed. Pending compatible stable assets, OS and binary dependency checks, complete archive extraction, independent signing, storage, repair and cache verification.
+- Format, policy, schema comparison, workspace and offline Clippy, locked build, 94 workspace tests, cargo-deny and diff check exited 0. Type checks passed for offline CLI on Windows x64, Intel Mac and both Linux targets. No native execution on those hosts.

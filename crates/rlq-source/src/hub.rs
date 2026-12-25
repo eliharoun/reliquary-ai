@@ -882,6 +882,56 @@ impl Snapshot {
     }
 }
 
+/// An explicit release metadata probe. No credentials, redirects, proxy,
+/// executable downloads or fallback to a prerelease.
+pub fn llama_release(offline: bool) -> Result<Vec<u8>> {
+    if offline || std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1") {
+        return Err(Error::Unavailable);
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| Error::Unavailable)?;
+    let client = Client::builder()
+        .https_only(true)
+        .no_proxy()
+        .referer(false)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(30))
+        .user_agent("Reliquary-ai/0.1.0")
+        .build()
+        .map_err(|_| Error::Unavailable)?;
+    drive(&rt, async {
+        let mut r = client
+            .get("https://api.github.com/repos/ggml-org/llama.cpp/releases/latest")
+            .header(h::ACCEPT_ENCODING, "identity")
+            .send()
+            .await
+            .map_err(|_| Error::Unavailable)?;
+        match r.status().as_u16() {
+            200 => (),
+            301..=308 | 401 | 403 | 451 => return Err(Error::Restricted),
+            429 => return Err(Error::Throttled),
+            _ => return Err(Error::Unavailable),
+        }
+        if r.headers().contains_key(h::WWW_AUTHENTICATE)
+            || header(&r, h::CONTENT_TYPE)?
+                .is_none_or(|v| v.split(';').next() != Some("application/json"))
+        {
+            return Err(Error::Restricted);
+        }
+        const MAX: usize = 4 << 20;
+        let mut data = Vec::new();
+        while let Some(bytes) = r.chunk().await.map_err(|_| Error::Interrupted)? {
+            if bytes.len() > MAX.saturating_sub(data.len()) {
+                return Err(Error::Invalid);
+            }
+            data.extend_from_slice(&bytes);
+        }
+        Ok(data)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

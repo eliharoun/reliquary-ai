@@ -110,6 +110,15 @@ trusted utility, public verification key and model evidence off the vault.
 
 With Python 3.11 or newer, the Python cryptography package, OpenSSH signing tools and the product dependencies already cached, run `python3 tests/rehearsal.py` after the release build and workspace licence check. The script builds from a vendored tree with an empty Cargo home, tests a disposable signing key and writes to a unique directory under `target`. From a trusted rehearsal kit's `source` directory, run `cargo build --frozen --release -p rlq-cli --no-default-features --bin rlq-recover` with the pinned toolchain and native build tools already installed. The private test verifies the signed inventory again after unpacking, then uses the extracted executable to check, detect damage and restore a disposable sample with the original catalogue hidden. On macOS these recovery commands run with networking denied. The executable appears in `target/release`. The rehearsal key is disposable. There is no production release identity or certified installation package.
 
+## Stage 2 development
+
+Use `rlq engines list` to inspect engine folders without running anything.
+An existing directory is unverified. Add `--check` to contact the official
+GitHub release endpoint for metadata. The query sends no credentials and
+does not download binaries. A stable release that points to a nightly build
+cannot supply a qualified bundle. Engine installation and launch remain
+unavailable pending compatible stable assets and independent verification.
+
 ## Reading order
 
 1. [Agent operating rules](AGENTS.md)

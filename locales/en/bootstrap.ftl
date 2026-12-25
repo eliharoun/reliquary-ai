@@ -15,6 +15,8 @@ help = Reliquary-ai · Local model archives
     save FOLDER                Save a local folder as an archive.
     add --discover             List local provider candidates without copying.
     add FOLDER [--discover]    Preview or copy a local archive.
+    engines list               List local engine folders without running them.
+                               --check contacts GitHub for release metadata.
     list [MODEL]               Show sealed entries and last known drives.
     check MODEL --quick        Compare file details with the last full check.
     check MODEL --no-repair    Check all saved bytes without writing.
@@ -234,3 +236,7 @@ history-vault = Vault ID
 history-full = Last full check passed
 history-fault = Damage last recorded
 history-incomplete = The latest recorded scan did not finish.
+engines-none = No stored engine folders were found.
+engines-unverified = These engine folders have not been verified for execution.
+engines-incomplete = The stable release lacks the required runtime files.
+engines-candidate = Runtime files are listed. Verification is still required.

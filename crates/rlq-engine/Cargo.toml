@@ -1,0 +1,15 @@
+[package]
+name = "rlq-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rlq-vault = {path="../rlq-vault"}
+serde = {version="1",features=["derive"]}
+serde_json = "1"
+sha2 = "0.11"
