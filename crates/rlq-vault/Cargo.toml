@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+rlq-model = {path="../rlq-model"}
 getrandom = "0.4"
 base64 = "0.23"
 fluent = "0.17"

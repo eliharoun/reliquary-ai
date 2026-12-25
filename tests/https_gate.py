@@ -109,7 +109,7 @@ def acquire(root, vault, source, offline, sha):
 
         def save(*args, code=0, token=False):
             r = subprocess.run([BIN, "--json", "--vault", vault, *args, "save",
-                                REPO, "--revision", REV, *(["--use-hf-token"] if token else [])], env=env,
+                                REPO, "--revision", REV, "--variant", "original", *(["--use-hf-token"] if token else [])], env=env,
                                capture_output=True, timeout=900)
             assert b"synthetic-sentinel" not in r.stderr+r.stdout
             data = json.loads(r.stdout)
@@ -143,6 +143,11 @@ def acquire(root, vault, source, offline, sha):
                     assert not list((vault/"models").iterdir())
                     assert streams[-1] == (weights, 0)
                     print("Interrupted after", CUT+TAIL, flush=True)
+            assert result["reused_bytes"] == CUT + sum(
+                p.stat().st_size for n, p in files.items() if n != weights)
+            record = json.loads((vault / "models/input" / (REV[:12]+"-original") / "model.json").read_bytes())
+            assert record["variant"]["label"] == "original"
+            assert {f["role"] for f in record["files"]} == {"template", "licence", "weights"}
             assert streams == [(n, 0) for n in sorted(files)] + [(weights, CUT)]
             print("Validated and reused", CUT, "bytes without requesting companions again", flush=True)
             return result

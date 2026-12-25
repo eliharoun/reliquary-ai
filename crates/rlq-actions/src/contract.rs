@@ -69,6 +69,8 @@ pub enum Input {
         from: Vec<String>,
     },
     Hub {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        variant: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         use_hf_token: bool,
         repo: String,
@@ -143,6 +145,12 @@ pub struct Selection {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct RemotePlan {
+    pub variant: String,
+    pub recovery_bytes: u64,
+    pub index_bytes: u64,
+    pub protected_bytes: u64,
+    pub missing: Vec<String>,
+    pub source_url: String,
     pub retry_allowance_bytes: u64,
     pub revision: String,
     pub licence: Option<String>,
@@ -154,6 +162,7 @@ pub struct RemotePlan {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct RemoteItem {
+    pub role: String,
     pub path: String,
     pub size: u64,
     pub algorithm: String,
@@ -234,6 +243,8 @@ pub struct Event {
 }
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Output {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reused_bytes: Option<u64>,
     pub operation_id: String,
     pub vault_id: String,
     pub model_id: Option<String>,
@@ -266,8 +277,22 @@ pub struct QuickInspection {
     pub unchanged: Option<bool>,
     pub last_full: Option<i64>,
 }
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Search {
+    pub choices: Vec<Choice>,
+}
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Choice {
+    pub repo: String,
+    pub uploader: String,
+    pub creator: Option<String>,
+    pub licence: Option<String>,
+    pub bytes: Option<u64>,
+    pub revision: Option<String>,
+    pub restricted: bool,
+}
 pub fn schemas() -> serde_json::Value {
-    serde_json::json!({"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection":schemars::schema_for!(Inspection)})
+    serde_json::json!({"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection":schemars::schema_for!(Inspection)})
 }
 
 use std::collections::BTreeMap;

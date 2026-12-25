@@ -4,6 +4,8 @@ help = Reliquary-ai · Local model archives
 
     save NAME                  Find up to three public Hub candidates.
     save OWNER/MODEL           Archive public files at --revision REV.
+                               --variant gguf, Q4_K_M, original or archive
+                               --use-hf-token opts in even for a preview.
                                Use --include or --exclude with path patterns.
     save FOLDER                Save a local folder as an archive.
     add FOLDER [--discover]    Preview or copy a local archive.

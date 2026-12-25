@@ -333,6 +333,12 @@
           },
           "use_hf_token": {
             "type": "boolean"
+          },
+          "variant": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -657,6 +663,14 @@
       "operation_id": {
         "type": "string"
       },
+      "reused_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
       "vault_id": {
         "type": "string"
       }
@@ -767,6 +781,12 @@
               },
               "use_hf_token": {
                 "type": "boolean"
+              },
+              "variant": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -967,6 +987,9 @@
           "path": {
             "type": "string"
           },
+          "role": {
+            "type": "string"
+          },
           "size": {
             "format": "uint64",
             "minimum": 0,
@@ -974,6 +997,7 @@
           }
         },
         "required": [
+          "role",
           "path",
           "size",
           "algorithm",
@@ -1010,11 +1034,32 @@
             },
             "type": "array"
           },
+          "index_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "licence": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "protected_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "recovery_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
           },
           "retry_allowance_bytes": {
             "format": "uint64",
@@ -1030,11 +1075,23 @@
             },
             "type": "array"
           },
+          "source_url": {
+            "type": "string"
+          },
           "uploader": {
+            "type": "string"
+          },
+          "variant": {
             "type": "string"
           }
         },
         "required": [
+          "variant",
+          "recovery_bytes",
+          "index_bytes",
+          "protected_bytes",
+          "missing",
+          "source_url",
           "retry_allowance_bytes",
           "revision",
           "uploader",
@@ -1274,6 +1331,69 @@
       "complete"
     ],
     "title": "QuickInspection",
+    "type": "object"
+  },
+  "search": {
+    "$defs": {
+      "Choice": {
+        "properties": {
+          "bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "creator": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "licence": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repo": {
+            "type": "string"
+          },
+          "restricted": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "uploader": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "uploader",
+          "restricted"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "choices": {
+        "items": {
+          "$ref": "#/$defs/Choice"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "choices"
+    ],
+    "title": "Search",
     "type": "object"
   }
 }

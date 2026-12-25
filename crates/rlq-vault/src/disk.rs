@@ -87,6 +87,8 @@ fn walk(
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct OriginInfo {
+    pub variant: String,
+    pub missing: Vec<String>,
     pub repo: String,
     pub revision: String,
     pub requested: String,
@@ -423,6 +425,69 @@ fn archive_text() -> Result<String> {
     Ok(text.into_owned())
 }
 
+/// Validate inert payloads after copying and before signing. A generic
+/// archive makes no structural claims and can preserve unknown formats.
+fn verify_selection(payload: &Directory, plan: &Inventory, variant: &str) -> Result<()> {
+    use rlq_model::{Candidate, Role, role};
+    if variant == "archive" {
+        return Ok(());
+    }
+    let mut weights = plan.files.keys().filter(|p| role(p, None) == Role::Weights);
+    if variant == "original" {
+        let mut shards = BTreeMap::new();
+        let mut budget = 100usize << 20;
+        let mut count = 1_000_000usize;
+        for path in weights.by_ref().filter(|p| p.ends_with(".safetensors")) {
+            let names = rlq_model::safetensors(payload.read_path(path)?).map_err(|_| BAD)?;
+            ensure(!names.is_empty())?;
+            count = count.checked_sub(names.len()).ok_or(BAD)?;
+            for name in &names {
+                budget = budget.checked_sub(name.len()).ok_or(BAD)?;
+            }
+            shards.insert(path.as_str(), names);
+        }
+        ensure(!shards.is_empty())?;
+        let mut indices = plan
+            .files
+            .keys()
+            .filter(|p| p.ends_with(".safetensors.index.json"));
+        if let Some(index) = indices.next() {
+            ensure(indices.next().is_none())?;
+            let parent = index
+                .rsplit_once('/')
+                .map_or("", |(p, _)| index.get(..=p.len()).unwrap_or_default());
+            let relative = shards
+                .into_iter()
+                .map(|(p, names)| Ok((p.strip_prefix(parent).ok_or(BAD)?, names)))
+                .collect::<Result<BTreeMap<_, _>>>()?;
+            let bytes = limited(payload, index, 100 << 20)?.ok_or(BAD)?;
+            rlq_model::validate_index(&bytes, &relative).map_err(|_| BAD)?;
+        } else {
+            let name = shards.keys().next().ok_or(BAD)?;
+            ensure(shards.len() == 1 && !name.rsplit('/').next().ok_or(BAD)?.contains("-of-"))?;
+        }
+    } else {
+        let mut candidates = Vec::new();
+        for path in weights {
+            let facts = rlq_model::gguf(payload.read_path(path)?).map_err(|_| BAD)?;
+            ensure(role(path, Some(&facts)) == Role::Weights && facts.tensors > 0)?;
+            candidates.push(Candidate { path, facts });
+        }
+        let variants = rlq_model::variants(&candidates).map_err(|_| BAD)?;
+        ensure(
+            variants.len() == 1
+                && variants
+                    .first()
+                    .is_some_and(|v| v.paths.len() == candidates.len()),
+        )?;
+    }
+    Ok(())
+}
+
+pub fn protection(lengths: &[u64]) -> Result<(u64, u64)> {
+    let layout = rlq_repair::Layout::new(lengths).map_err(|_| BAD)?;
+    Ok((layout.recovery_bytes(), layout.index_bytes() * 2))
+}
 pub fn cost(plan: &Inventory, unit: u64, available: u64) -> Result<u64> {
     let sizes = plan.sizes();
     let layout = rlq_repair::Layout::new(&sizes).map_err(|_| BAD)?;
@@ -470,27 +535,51 @@ pub fn archive(
         sums.push_str(&format!("{}  files/{path}\n", hex_digest(*hash)));
     }
     let content = records::digest(sums.as_bytes());
-    let first = format!("{}-original", content.get(..12).ok_or(BAD)?);
-    if let Some(destination) = maybe(vault.models.child(name))?
-        && let Some(existing) = maybe(destination.child(&first))?
-    {
+    let variant = plan
+        .origin
+        .as_ref()
+        .map_or("original", |o| o.variant.as_str());
+    let version = plan
+        .origin
+        .as_ref()
+        .map_or(content.as_str(), |o| o.revision.as_str());
+    let candidates = crate::paths::locations(name, None, version, variant, &content).ok_or(BAD)?;
+    let mut available = None;
+    let parent = maybe(vault.models.child(name))?;
+    for candidate in &candidates {
+        let leaf = candidate.rsplit('/').next().ok_or(BAD)?;
+        let existing = match &parent {
+            Some(d) => maybe(d.child(leaf))?,
+            None => None,
+        };
+        let Some(existing) = existing else {
+            available.get_or_insert(leaf);
+            continue;
+        };
         let check = inspect(vault, local, &existing)?;
-        if check.pin.content == content {
-            ensure(check.intact())?;
-            if let Some(origin) = &plan.origin {
-                let raw = limited(&existing, "model.json", 16 << 20)?.ok_or(BAD)?;
-                let doc = records::parse(&raw).map_err(|_| BAD)?;
-                ensure(
-                    doc.pointer("/source/repo") == Some(&json!(origin.repo))
-                        && doc.pointer("/source/revision") == Some(&json!(origin.revision)),
-                )?;
-            }
-            return Ok(Sealed {
-                leaf: first,
-                pin: check.pin,
-            });
+        if check.pin.content != content {
+            continue;
         }
+        ensure(check.intact())?;
+        let raw = limited(&existing, "model.json", 16 << 20)?.ok_or(BAD)?;
+        ensure(records::digest(&raw) == check.pin.record)?;
+        let doc = records::parse(&raw).map_err(|_| BAD)?;
+        if doc.pointer("/source/kind") != Some(&json!(plan.kind)) {
+            continue;
+        }
+        if let Some(origin) = &plan.origin
+            && (doc.pointer("/source/repo") != Some(&json!(origin.repo))
+                || doc.pointer("/source/revision") != Some(&json!(origin.revision))
+                || doc.pointer("/variant/label") != Some(&json!(variant)))
+        {
+            continue;
+        }
+        return Ok(Sealed {
+            leaf: leaf.into(),
+            pin: check.pin,
+        });
     }
+    let leaf = available.ok_or(Failure(io::ErrorKind::AlreadyExists))?;
     let (job, stage) = tx.begin()?;
     let payload = stage.mkdir("files")?;
     let repair = stage.mkdir("repair")?;
@@ -510,8 +599,11 @@ pub fn archive(
             .as_ref()
             .and_then(|o| o.evidence.get(path))
             .map(|(algorithm, value)| json!({"algorithm":algorithm,"value":value}));
-        files.push(json!({"path":full,"size":stamp.len,"sha256":hex,"role":"optional","publisher_hash":evidence,"matched_publisher":evidence.is_some()}));
+        files.push(json!({"path":full,"size":stamp.len,"sha256":hex,"role":rlq_model::role(path,None).label(),"publisher_hash":evidence,"matched_publisher":evidence.is_some()}));
         incoming.push((full, stamp.len, *hash));
+    }
+    if let Some(origin) = &plan.origin {
+        verify_selection(&payload, plan, &origin.variant)?;
     }
     let expected = incoming
         .iter()
@@ -550,13 +642,16 @@ pub fn archive(
         })
         .map(|k| format!("files/{k}"));
     let mut missing = vec!["publisher"];
-    if licence.is_none() {
+    if let Some(o) = origin {
+        missing.extend(o.missing.iter().map(String::as_str));
+    }
+    if licence.is_none() && !missing.contains(&"licence") {
         missing.push("licence");
     }
     let record = json!({
     "format":1,"id":id,"name":name,"slug":name,"publisher":null,"original_publisher":null,
     "source":{"kind":plan.kind,"saved_at":jiff::Timestamp::now().to_string(),"repo":origin.map(|o|&o.repo),"revision":origin.map(|o|&o.revision),"requested":origin.map(|o|&o.requested)},
-    "variant":{"purpose":"archive","label":"original","entry":null,"projector":null},
+    "variant":{"purpose":"archive","label":variant,"entry":null,"projector":null},
     "licence":{"id":licence,"file":licence_file,"allows_sharing":false,"gated":false},
     "files":files,"total_bytes":plan.total()?,"model":{"format":"unknown"},
     "capabilities":{"chat":"unknown","vision":"unknown"},"missing":missing,
@@ -591,33 +686,20 @@ pub fn archive(
         None => vault.models.mkdir(name)?,
     };
     destination.controlled()?;
-    let candidates =
-        crate::paths::locations(name, None, &content, "original", &pin.record).ok_or(BAD)?;
-    for candidate in candidates {
-        let leaf = candidate.rsplit('/').next().ok_or(BAD)?;
-        if let Some(existing) = maybe(destination.child(leaf))? {
-            let existing = inspect(vault, local, &existing)?;
-            if existing.intact() && existing.pin.content == content {
-                return Err(Failure(io::ErrorKind::AlreadyExists));
-            }
-            continue;
-        }
-        tx.verify()?;
-        vault
-            .staging
-            .promote(&job.to_string(), stage.identity(), &destination, leaf)?;
-        tx.event(job, Phase::Promoted)?;
-        let verified = examine(vault, &destination.child(leaf)?, Some(&pin))?;
-        ensure(verified.intact())?;
-        local.remember(&pin)?;
-        verified.record_pass(local)?;
-        tx.event(job, Phase::Completed)?;
-        return Ok(Sealed {
-            leaf: leaf.into(),
-            pin,
-        });
-    }
-    Err(Failure(io::ErrorKind::AlreadyExists))
+    tx.verify()?;
+    vault
+        .staging
+        .promote(&job.to_string(), stage.identity(), &destination, leaf)?;
+    tx.event(job, Phase::Promoted)?;
+    let verified = examine(vault, &destination.child(leaf)?, Some(&pin))?;
+    ensure(verified.intact())?;
+    local.remember(&pin)?;
+    verified.record_pass(local)?;
+    tx.event(job, Phase::Completed)?;
+    Ok(Sealed {
+        leaf: leaf.into(),
+        pin,
+    })
 }
 
 fn bytes<const N: usize>(f: &mut File) -> Result<[u8; N]> {

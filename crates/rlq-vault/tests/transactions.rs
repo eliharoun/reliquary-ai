@@ -608,3 +608,58 @@ fn vector_two_disk_rescue() -> std::result::Result<(), Box<dyn std::error::Error
     assert_eq!(inspect(&b, &local, &donor)?, before);
     Ok(())
 }
+
+#[test]
+fn f05_f16_verify_selected_headers_and_revision_collisions() -> Test {
+    use rlq_vault::{disk::*, layout::Vault};
+    let (_tmp, root) = fixture();
+    let cfg = root.mkdir("local")?;
+    let vault = Vault::create(&root, "drive", "Test", &cfg.identity_key(true)?, b"fixture")?;
+    let host = cfg.local_id(true)?;
+    let src = root.mkdir("source")?;
+    fn string(data: &mut Vec<u8>, s: &str) {
+        data.extend((s.len() as u64).to_le_bytes());
+        data.extend(s.as_bytes());
+    }
+    let mut data = b"GGUF".to_vec();
+    data.extend(3u32.to_le_bytes());
+    data.extend(1u64.to_le_bytes());
+    data.extend(1u64.to_le_bytes());
+    string(&mut data, "general.architecture");
+    data.extend(8u32.to_le_bytes());
+    string(&mut data, "llama");
+    string(&mut data, "x");
+    data.extend(1u32.to_le_bytes());
+    data.extend(2u64.to_le_bytes());
+    data.extend(0u32.to_le_bytes());
+    data.extend(0u64.to_le_bytes());
+    data.resize(data.len().next_multiple_of(32) + 8, 0);
+    src.put_new("model", &data)?;
+    src.put_new("malformed", b"bad")?;
+    let save = |path: &str, physical: &str, hash: String| {
+        let inv =
+            Inventory::selected(&src, "huggingface", [(path.into(), physical.into())].into())?
+                .with_origin(OriginInfo {
+                    repo: "a/b".into(),
+                    revision: "c".repeat(40),
+                    requested: "main".into(),
+                    variant: "q4_k_m".into(),
+                    licence: None,
+                    missing: vec![],
+                    evidence: [(path.into(), ("sha256".into(), hash))].into(),
+                })?;
+        archive(&vault, &cfg, host, &src, &inv, "model")
+    };
+    assert!(save("bad.gguf", "malformed", digest(b"bad")).is_err());
+    assert!(vault.models.entries()?.is_empty());
+    let a = save("a.gguf", "model", digest(&data))?;
+    let b = save("b.gguf", "model", digest(&data))?;
+    assert_eq!(a.leaf, "cccccccccccc-q4_k_m");
+    assert_ne!(a.leaf, b.leaf);
+    assert_eq!(
+        save("b.gguf", "model", digest(&data))?.pin.model,
+        b.pin.model
+    );
+    assert_eq!(vault.models.child("model")?.entries()?.len(), 2);
+    Ok(())
+}

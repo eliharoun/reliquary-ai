@@ -530,6 +530,10 @@ impl Context {
         events(event(1, "started"));
         let mut catalogue = self.catalogue()?;
         let bound = |s: String| digest(&(s, &catalogue));
+        #[cfg(feature = "https")]
+        let mut reused_bytes = None;
+        #[cfg(not(feature = "https"))]
+        let reused_bytes = None;
         let (vault_id, model_id) = match input {
             #[cfg(not(feature = "https"))]
             Input::Hub { .. } => return Err(Fault::Offline),
@@ -571,7 +575,10 @@ impl Context {
                         return Err(Fault::Damage);
                     }
                 }
+                reused_bytes = Some(staged.reused);
                 let inv = inv.with_origin(disk::OriginInfo {
+                    variant: details.variant,
+                    missing: details.missing,
                     repo: repo.clone(),
                     revision: details.revision,
                     requested: revision.clone(),
@@ -761,6 +768,7 @@ impl Context {
             "finished",
         ));
         Ok(Output {
+            reused_bytes,
             operation_id: p.plan_id.clone(),
             vault_id: vault_id.to_string(),
             model_id,
@@ -1217,7 +1225,7 @@ fn prepare_move(
 }
 
 impl Context {
-    pub fn search(&self, term: &str) -> Result<serde_json::Value> {
+    pub fn search(&self, term: &str) -> Result<Search> {
         #[cfg(feature = "https")]
         {
             crate::remote::search(term, self.offline)

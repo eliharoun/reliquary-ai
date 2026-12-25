@@ -260,6 +260,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             from: vec![],
         },
         Some(Cmd::Save {
+            variant,
             use_hf_token,
             folder,
             name,
@@ -272,12 +273,18 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     return Err(Fault::Offline);
                 }
                 if !folder.contains('/') {
-                    if use_hf_token {
+                    if use_hf_token
+                        || variant.is_some()
+                        || revision != "main"
+                        || !include.is_empty()
+                        || !exclude.is_empty()
+                    {
                         return Err(Fault::Invalid);
                     }
-                    look!("search", json!({"choices":cx.search(&folder)?}))
+                    look!("search", json!(cx.search(&folder)?))
                 }
                 Input::Hub {
+                    variant,
                     use_hf_token,
                     name: name.unwrap_or(archive_name(&folder)?),
                     repo: folder,
@@ -286,7 +293,11 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     exclude,
                 }
             } else {
-                if use_hf_token || revision != "main" || !include.is_empty() || !exclude.is_empty()
+                if variant.is_some()
+                    || use_hf_token
+                    || revision != "main"
+                    || !include.is_empty()
+                    || !exclude.is_empty()
                 {
                     return Err(Fault::Invalid);
                 }

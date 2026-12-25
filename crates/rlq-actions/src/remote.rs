@@ -1,4 +1,5 @@
 use crate::contract::*;
+use rlq_model::{Role, role};
 use rlq_source::{
     Error, Evidence,
     hub::{Hub, Snapshot},
@@ -15,31 +16,42 @@ pub fn fault(e: Error) -> Fault {
         Error::Unavailable => Fault::Offline,
     }
 }
-pub fn search(term: &str, offline: bool) -> Result<serde_json::Value> {
+pub fn search(term: &str, offline: bool) -> Result<Search> {
     let hub = Hub::new(offline).map_err(fault)?;
-    let mut out = Vec::new();
+    let mut choices = Vec::new();
     for repo in hub.search(term).map_err(fault)? {
-        let uploader = repo.split_once('/').ok_or(Fault::Invalid)?.0;
-        match hub.resolve(&repo, "main") {
+        let uploader = repo.split_once('/').ok_or(Fault::Invalid)?.0.to_owned();
+        let mut choice = Choice {
+            repo,
+            uploader,
+            creator: None,
+            licence: None,
+            revision: None,
+            bytes: None,
+            restricted: false,
+        };
+        match hub.resolve(&choice.repo, "main") {
             Ok(s) => {
-                let bytes = s
-                    .files
-                    .iter()
-                    .try_fold(0u64, |n, f| n.checked_add(f.size))
-                    .ok_or(Fault::Invalid)?;
-                out.push(serde_json::json!({"repo":repo,"uploader":uploader,"creator":null,"licence":s.licence,"bytes":bytes,"revision":s.files.first().map(|f|&f.revision)}));
+                choice.bytes = Some(
+                    s.files
+                        .iter()
+                        .try_fold(0u64, |n, f| n.checked_add(f.size))
+                        .ok_or(Fault::Invalid)?,
+                );
+                choice.licence = s.licence;
+                choice.revision = s.files.first().map(|f| f.revision.clone());
             }
-            Err(Error::Restricted) => {
-                out.push(serde_json::json!({"repo":repo,"uploader":uploader,"restricted":true}))
-            }
+            Err(Error::Restricted) => choice.restricted = true,
             Err(e) => return Err(fault(e)),
         }
+        choices.push(choice);
     }
-    Ok(serde_json::json!(out))
+    Ok(Search { choices })
 }
 
 pub fn resolve(input: &Input, offline: bool) -> Result<(Hub, Snapshot, RemotePlan)> {
     let Input::Hub {
+        variant,
         use_hf_token,
         repo,
         revision,
@@ -60,7 +72,12 @@ pub fn resolve(input: &Input, offline: bool) -> Result<(Hub, Snapshot, RemotePla
         hub
     };
     let mut s = hub.resolve(repo, revision).map_err(fault)?;
-    let plan = select(&mut s, include, exclude)?;
+    let plan = select(
+        &mut s,
+        include,
+        exclude,
+        variant.as_deref().unwrap_or("archive"),
+    )?;
     Ok((hub, s, plan))
 }
 
@@ -125,9 +142,54 @@ fn glob(pattern: &str, path: &str, budget: &mut usize) -> Result<bool> {
     Ok(row.last() == Some(&true))
 }
 
-fn select(s: &mut Snapshot, include: &[String], exclude: &[String]) -> Result<RemotePlan> {
+fn select(
+    s: &mut Snapshot,
+    include: &[String],
+    exclude: &[String],
+    variant: &str,
+) -> Result<RemotePlan> {
     let first = s.files.first().ok_or(Fault::Invalid)?;
+    let gguf = !matches!(variant, "archive" | "original");
+    let primary = if gguf {
+        rlq_model::choose_gguf(s.files.iter().map(|f| f.path.as_str()), variant)
+            .map_err(|_| Fault::Invalid)?
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<std::collections::BTreeSet<_>>()
+    } else {
+        Default::default()
+    };
+    let has_safe = s
+        .files
+        .iter()
+        .any(|f| role(&f.path, None) == Role::Weights && f.path.ends_with(".safetensors"));
+    if variant == "original" && !has_safe {
+        return Err(Fault::Invalid);
+    }
     let mut plan = RemotePlan {
+        source_url: format!(
+            "https://huggingface.co/{}/tree/{}",
+            first.repo, first.revision
+        ),
+        variant: if gguf {
+            if variant.contains('/')
+                || variant.to_ascii_lowercase().ends_with(".gguf")
+                || matches!(
+                    rlq_vault::paths::slug(variant).as_str(),
+                    "original" | "archive"
+                )
+            {
+                "gguf".into()
+            } else {
+                rlq_vault::paths::slug(variant)
+            }
+        } else {
+            variant.into()
+        },
+        missing: vec![],
+        protected_bytes: 0,
+        index_bytes: 0,
+        recovery_bytes: 0,
         retry_allowance_bytes: 0,
         revision: first.revision.clone(),
         licence: s.licence.clone(),
@@ -143,14 +205,54 @@ fn select(s: &mut Snapshot, include: &[String], exclude: &[String]) -> Result<Re
     for f in s.files.drain(..) {
         let want = matches_any(&mut wanted, &f.path, &mut budget)?;
         let skip = matches_any(&mut skipped, &f.path, &mut budget)?;
-        if !skip && (include.is_empty() || want) {
-            selected.push(f);
+        let r = role(&f.path, None);
+        let chosen = primary.contains(&f.path);
+        let companion = matches!(
+            r,
+            Role::Licence | Role::Card | Role::Tokenizer | Role::Config | Role::Template
+        );
+        let reason = if variant == "archive" {
+            (!include.is_empty() && !want).then_some("unselected")
+        } else if gguf {
+            if chosen || companion {
+                None
+            } else {
+                Some("other_variant_or_optional")
+            }
+        } else if r == Role::Weights && f.path.ends_with(".safetensors")
+            || companion
+            || f.path.ends_with(".safetensors.index.json")
+        {
+            None
         } else {
+            match rlq_model::original(&f.path, true, false) {
+                rlq_model::Selection::Keep if r == Role::Optional => None,
+                rlq_model::Selection::Redundant => Some("redundant"),
+                _ => Some("other_variant_or_optional"),
+            }
+        };
+        if variant != "archive"
+            && skip
+            && (chosen || companion || reason.is_none() && matches!(r, Role::Weights | Role::Index))
+        {
+            return Err(Fault::Invalid);
+        }
+        if gguf && want && !skip && !chosen && r == Role::Weights {
+            return Err(Fault::Invalid);
+        }
+        if skip || (!want && reason.is_some()) {
             plan.excluded.push((
                 f.path,
                 f.size,
-                if skip { "excluded" } else { "unselected" }.into(),
+                if skip {
+                    "excluded"
+                } else {
+                    reason.ok_or(Fault::Invalid)?
+                }
+                .into(),
             ));
+        } else {
+            selected.push(f);
         }
     }
     s.files = selected;
@@ -165,12 +267,32 @@ fn select(s: &mut Snapshot, include: &[String], exclude: &[String]) -> Result<Re
         };
         plan.bytes = plan.bytes.checked_add(f.size).ok_or(Fault::Invalid)?;
         plan.selected.push(RemoteItem {
+            role: role(&f.path, None).label().into(),
             path: f.path.clone(),
             size: f.size,
             algorithm: algorithm.into(),
             hash: hash.clone(),
         });
     }
+    for r in [
+        Role::Weights,
+        Role::Licence,
+        Role::Card,
+        Role::Tokenizer,
+        Role::Config,
+        Role::Template,
+    ] {
+        if !plan.selected.iter().any(|f| f.role == r.label()) {
+            plan.missing.push(r.label().to_owned());
+        }
+    }
+    let sizes = plan.selected.iter().map(|f| f.size).collect::<Vec<_>>();
+    (plan.recovery_bytes, plan.index_bytes) = rlq_vault::disk::protection(&sizes)?;
+    plan.protected_bytes = plan
+        .bytes
+        .checked_add(plan.recovery_bytes)
+        .and_then(|n| n.checked_add(plan.index_bytes))
+        .ok_or(Fault::Invalid)?;
     plan.retry_allowance_bytes = plan.bytes;
     Ok(plan)
 }
@@ -205,13 +327,76 @@ mod tests {
                     })
                     .collect(),
             };
-            let p = select(&mut s, &["weights".into()], &[])?;
+            let p = select(&mut s, &["weights".into()], &[], "archive")?;
             assert_eq!(p.licence, licence);
             assert_eq!(p.bytes, 22);
             assert_eq!(s.files.len(), 1);
             assert_eq!(p.excluded, vec![("notes".into(), 22, "unselected".into())]);
-            assert_eq!(select(&mut s, &["typo".into()], &[]), Err(Fault::Invalid));
+            assert_eq!(
+                select(&mut s, &["typo".into()], &[], "archive"),
+                Err(Fault::Invalid)
+            );
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod variant_tests {
+    use super::*;
+    fn sample() -> Snapshot {
+        Snapshot {
+            licence: None,
+            files: [
+                "a-Q4_K_M-00001-of-00002.gguf",
+                "a-Q4_K_M-00002-of-00002.gguf",
+                "a-Q8.gguf",
+                "mmproj-F16.gguf",
+                "mtp.gguf",
+                "model.safetensors",
+                "pytorch_model.bin",
+                "config.json",
+                "tokenizer.model",
+                "LICENSE",
+                "README.md",
+                "chat_template.jinja",
+            ]
+            .into_iter()
+            .map(|p| rlq_source::RemoteFile {
+                repo: "a/b".into(),
+                revision: "a".repeat(40),
+                path: p.into(),
+                size: 11,
+                hash: Some(Evidence::Sha256("b".repeat(64))),
+            })
+            .collect(),
+        }
+    }
+    #[test]
+    fn f05_pinned_selection_keeps_roles_and_reports_omissions() -> Result<()> {
+        let p = select(&mut sample(), &[], &[], "gguf")?;
+        assert_eq!(p.selected.len(), 7);
+        assert_eq!(p.excluded.len(), 5);
+        assert_eq!(p.bytes, 77);
+        assert_eq!(p.selected.iter().filter(|f| f.role == "weights").count(), 2);
+        assert!(p.missing.is_empty());
+        assert_eq!(
+            p.protected_bytes,
+            p.bytes + p.recovery_bytes + p.index_bytes
+        );
+        assert!(select(&mut sample(), &[], &["*00002-of-*".into()], "gguf").is_err());
+        assert!(select(&mut sample(), &[], &["LICENSE".into()], "original").is_err());
+        let original = select(&mut sample(), &[], &[], "original")?;
+        assert_eq!(original.selected.len(), 6);
+        assert!(
+            original
+                .excluded
+                .contains(&("pytorch_model.bin".into(), 11, "redundant".into()))
+        );
+        assert_eq!(
+            select(&mut sample(), &[], &[], "archive")?.selected.len(),
+            12
+        );
         Ok(())
     }
 }

@@ -19,6 +19,26 @@ pub enum Role {
     Ambiguous,
 }
 
+impl Role {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Weights => "weights",
+            Self::Projector => "projector",
+            Self::Adapter => "adapter",
+            Self::Base => "base",
+            Self::Helper => "helper",
+            Self::Tokenizer => "tokenizer",
+            Self::Config => "config",
+            Self::Template => "template",
+            Self::Licence => "licence",
+            Self::Card => "card",
+            Self::Index => "index",
+            Self::Optional => "optional",
+            Self::Ambiguous => "ambiguous",
+        }
+    }
+}
+
 /// Filename evidence is provisional. Conflicting metadata needs review.
 pub fn role(path: &str, facts: Option<&Facts>) -> Role {
     use Role::*;

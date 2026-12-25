@@ -534,6 +534,7 @@ dependencies = [
  "fluent",
  "getrandom",
  "jiff",
+ "rlq-model",
  "rlq-repair",
  "rustix",
  "serde",

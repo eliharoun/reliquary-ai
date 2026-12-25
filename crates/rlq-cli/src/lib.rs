@@ -44,6 +44,8 @@ enum Cmd {
     },
     Save {
         #[arg(long)]
+        variant: Option<String>,
+        #[arg(long)]
         use_hf_token: bool,
         #[arg(long, default_value = "main")]
         revision: String,

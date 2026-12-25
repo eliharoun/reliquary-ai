@@ -204,3 +204,9 @@ The local subsets above do not qualify a release. The complete dependency probe 
 
 - The new F02 disk test initially observed just one weights request on mismatch. The revised implementation made exactly two on the same pin, reused the completed companion, stopped at the second mismatch and did not retry a restriction. Reopening a successful retry reused all eight fixture bytes without network requests. All five targeted Hub integration tests passed. Updated retry space, schema, CLI warning and README. A failed retry still requires review. No automatic permanent disposal.
 - Format, policy, schema, Clippy, locked build, 69 default tests and cargo-deny exited 0. Next is 1.7 role-aware planning and sealing.
+
+### 1.7 follow-up after 0ec3a2d • Typed choices, selection and staged checks
+
+- Wired --variant and typed search results through the CLI and actions. The model classifier supplies per-file roles. Plans enumerate missing standalone companion roles, excluded files, pinned reference, exact payload, recovery and both index byte counts. The vault checks copied GGUF headers or safetensors structure and the tensor map before signing selected variants. Raw archive mode remains available regardless of model licence. Unknown maker stays unknown.
+- Targeted action tests and staged disk test exited 0. Malformed GGUF stayed unpublished. Same-version different content was stored under distinct names. Repeating the second request returned its existing model ID. Workspace and fuzz cargo-deny and tests/licenses.py exited 0. Bundled family mappings, runtime-independent fit, exact incremental space and combined multi-variant plans remain open.
+- Format, policy, schema, Clippy, locked build, release binaries, fixture build and 71 workspace tests exited 0. The 1 GiB HTTPS run has checked original selection, exact reuse (including companions) and recorded file roles. Full recovery result follows separately. Next is 1.8 incremental copy and health evidence.
