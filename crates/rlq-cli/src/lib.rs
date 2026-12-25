@@ -87,7 +87,9 @@ enum Cmd {
         include: Vec<String>,
         #[arg(long)]
         exclude: Vec<String>,
-        #[arg(required_unless_present = "plan")]
+        #[arg(long,conflicts_with_all=["folder","plan","name","variant","sha256","alternative_for","include","exclude","use_hf_token"])]
+        later: Option<String>,
+        #[arg(required_unless_present_any=["plan","later"])]
         folder: Option<String>,
         #[arg(long,requires="uses",conflicts_with_all=["folder","name","variant","sha256","alternative_for","include","exclude","use_hf_token"])]
         plan: Option<String>,
@@ -102,7 +104,9 @@ enum Cmd {
         model: Option<String>,
     },
     Check {
-        #[arg(required_unless_present = "drill")]
+        #[arg(long,conflicts_with_all=["model","drill","quick","no_repair","from","restore_to"])]
+        sources: bool,
+        #[arg(required_unless_present_any=["drill","sources"])]
         model: Option<String>,
         #[arg(long,conflicts_with_all=["model","no_repair","quick","from","restore_to"])]
         drill: bool,
@@ -249,6 +253,39 @@ fn show_checks(out: &mut String, data: &Value) {
     }
 }
 fn text(data: &Value) -> String {
+    if let Some(rows) = data.get("observations").and_then(Value::as_array) {
+        return rows
+            .iter()
+            .map(|r| {
+                let flag = |key| r.get(key).and_then(Value::as_bool) == Some(true);
+                let key = if flag("uncertain") {
+                    "source-unknown"
+                } else if flag("restricted") {
+                    "restricted"
+                } else if flag("changed") {
+                    "source-change"
+                } else {
+                    "source-same"
+                };
+                format!(
+                    "{}  {}  {}  {}",
+                    safe(
+                        r.pointer("/target/repo")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                    ),
+                    t(key),
+                    safe(
+                        r.get("revision")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                    ),
+                    safe(r.get("licence").and_then(Value::as_str).unwrap_or_default())
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
     if let Some(s) = data.as_str() {
         return s.lines().map(safe).collect::<Vec<_>>().join("\n");
     }

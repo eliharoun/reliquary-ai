@@ -131,6 +131,20 @@ fn summary(p: &Plan) -> String {
         Input::Remove { model } | Input::Check { model } => field(&mut rows, "model-name", model),
         Input::Create { name } => field(&mut rows, "saved-as", name),
         Input::Forget { vault } => field(&mut rows, "vault-id", vault),
+        Input::Wish { repo } => field(&mut rows, "wish-local", repo),
+        Input::Sources { targets } => {
+            for target in targets {
+                field(
+                    &mut rows,
+                    "sources-query",
+                    &format!(
+                        "{} {}",
+                        target.repo,
+                        target.pin.as_deref().unwrap_or("main")
+                    ),
+                )
+            }
+        }
         Input::Register => {}
         Input::Undo => match &p.inverse {
             Some(Inverse::Added { model, .. }) => {

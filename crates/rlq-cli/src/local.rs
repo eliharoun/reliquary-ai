@@ -144,6 +144,7 @@ fn menu(o: &mut Options) -> Result<()> {
         2 => Some(Cmd::Check {
             model: Some(line("choose-model")?),
             drill: false,
+            sources: false,
             no_repair: false,
             quick: false,
             from: vec![],
@@ -160,6 +161,7 @@ fn menu(o: &mut Options) -> Result<()> {
             alternative_for: None,
             folder: Some(line("choose-repo-name")?),
             plan: None,
+            later: None,
             uses: None,
             broader: false,
             name: None,
@@ -306,7 +308,10 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     Some(Cmd::Log) => ("log", json!({"history":history(&home)?.history})),
                     Some(Cmd::Settings { .. }) => {
                         let c = history(&home)?;
-                        ("settings.get", json!({"high":c.high,"goals":c.goals}))
+                        (
+                            "settings.get",
+                            json!({"high":c.high,"goals":c.goals,"wishes":c.wishes,"notices":c.notices}),
+                        )
                     }
                     Some(Cmd::Recovery {
                         action: Recovery::Verify { folder },
@@ -431,6 +436,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     | Input::EmptyTrash { .. }
                     | Input::Undo
                     | Input::Priority { .. }
+                    | Input::Wish { .. }
+                    | Input::Sources { .. }
                     | Input::CopyGoal { .. }
             ) {
                 return Err(Fault::Invalid);
@@ -491,70 +498,77 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Some(Cmd::Check {
             model,
             drill,
+            sources,
             no_repair,
             quick,
             from,
             restore_to,
         }) => {
-            if drill {
-                *action = "check.drill";
-                if stored.is_some() || o.yes || o.dry_run {
-                    return Err(Fault::Invalid);
+            if sources {
+                Input::Sources {
+                    targets: cx.source_targets()?,
                 }
-                let report = cx.drill()?;
-                return Ok((
-                    6,
-                    json!({"schema":1,"action":"check.drill","ok":false,"error":{"code":"DRILL_INCOMPLETE","message":t("drill-incomplete"),"safe":t("safe"),"next":["rlq engines list"],"inspection":report},"warnings":[]}),
-                ));
-            }
-            let model = model.ok_or(Fault::Invalid)?;
-            *action = "check";
-            if quick {
-                if o.yes || o.dry_run || stored.is_some() {
-                    return Err(Fault::Invalid);
-                }
-                let q = cx.quick(&model)?;
-                if q.incomplete_scan || !q.complete || q.unchanged == Some(false) {
-                    let (code, mut e) = error("check", Fault::Storage);
-                    if let Some(obj) = e.get_mut("error").and_then(Value::as_object_mut) {
-                        obj.insert("inspection".into(), json!(q));
-                        obj.insert(
-                            "message".into(),
-                            json!(t(if q.incomplete_scan {
-                                "incomplete-scan"
-                            } else {
-                                "quick-change"
-                            })),
-                        );
-                    }
-                    return Ok((code, e));
-                }
-                look!("check", json!(q))
-            }
-            if let Some(to) = restore_to {
-                if no_repair {
-                    return Err(Fault::Invalid);
-                }
-                Input::Copy { model, to, from }
             } else {
-                if !from.is_empty() {
-                    return Err(Fault::Invalid);
+                if drill {
+                    *action = "check.drill";
+                    if stored.is_some() || o.yes || o.dry_run {
+                        return Err(Fault::Invalid);
+                    }
+                    let report = cx.drill()?;
+                    return Ok((
+                        6,
+                        json!({"schema":1,"action":"check.drill","ok":false,"error":{"code":"DRILL_INCOMPLETE","message":t("drill-incomplete"),"safe":t("safe"),"next":["rlq engines list"],"inspection":report},"warnings":[]}),
+                    ));
                 }
-                if no_repair {
+                let model = model.ok_or(Fault::Invalid)?;
+                *action = "check";
+                if quick {
                     if o.yes || o.dry_run || stored.is_some() {
                         return Err(Fault::Invalid);
                     }
-                    let scan = cx.inspect(&model)?;
-                    if !scan.intact {
-                        let (code, mut e) = error("check", Fault::Damage);
+                    let q = cx.quick(&model)?;
+                    if q.incomplete_scan || !q.complete || q.unchanged == Some(false) {
+                        let (code, mut e) = error("check", Fault::Storage);
                         if let Some(obj) = e.get_mut("error").and_then(Value::as_object_mut) {
-                            obj.insert("inspection".into(), json!(scan));
+                            obj.insert("inspection".into(), json!(q));
+                            obj.insert(
+                                "message".into(),
+                                json!(t(if q.incomplete_scan {
+                                    "incomplete-scan"
+                                } else {
+                                    "quick-change"
+                                })),
+                            );
                         }
                         return Ok((code, e));
                     }
-                    look!("check", json!(scan))
+                    look!("check", json!(q))
                 }
-                Input::Check { model }
+                if let Some(to) = restore_to {
+                    if no_repair {
+                        return Err(Fault::Invalid);
+                    }
+                    Input::Copy { model, to, from }
+                } else {
+                    if !from.is_empty() {
+                        return Err(Fault::Invalid);
+                    }
+                    if no_repair {
+                        if o.yes || o.dry_run || stored.is_some() {
+                            return Err(Fault::Invalid);
+                        }
+                        let scan = cx.inspect(&model)?;
+                        if !scan.intact {
+                            let (code, mut e) = error("check", Fault::Damage);
+                            if let Some(obj) = e.get_mut("error").and_then(Value::as_object_mut) {
+                                obj.insert("inspection".into(), json!(scan));
+                            }
+                            return Ok((code, e));
+                        }
+                        look!("check", json!(scan))
+                    }
+                    Input::Check { model }
+                }
             }
         }
         Some(Cmd::Copy { drive, model: None }) => Input::CopyAll { to: drive },
@@ -576,76 +590,88 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             plan,
             uses,
             broader,
+            later,
             name,
             revision,
             include,
             exclude,
         }) => {
-            if let Some(size) = plan {
+            if let Some(repo) = later {
                 if revision != "main" {
                     return Err(Fault::Invalid);
                 }
-                look!(
-                    "save.plan",
-                    json!(cx.space_plan(&size, &uses.ok_or(Fault::Invalid)?, broader)?)
-                )
-            }
-            let folder = folder.ok_or(Fault::Invalid)?;
-            if folder.contains("://") {
-                if use_hf_token || allow_hf_token_file || variant.is_some() || !exclude.is_empty() {
-                    return Err(Fault::Invalid);
+                Input::Wish { repo }
+            } else {
+                if let Some(size) = plan {
+                    if revision != "main" {
+                        return Err(Fault::Invalid);
+                    }
+                    look!(
+                        "save.plan",
+                        json!(cx.space_plan(&size, &uses.ok_or(Fault::Invalid)?, broader)?)
+                    )
                 }
-                let alternative = match (alternative_for, include.as_slice()) {
-                    (Some(repo), [path]) if sha256.is_some() => Some(Alternative {
-                        repo,
-                        revision,
-                        path: path.clone(),
-                    }),
-                    (None, []) if revision == "main" => None,
-                    _ => return Err(Fault::Invalid),
-                };
-                cx.web_input(folder, name, sha256, alternative)?
-            } else if sha256.is_some() || alternative_for.is_some() {
-                return Err(Fault::Invalid);
-            } else if !std::path::Path::new(&folder).is_absolute() {
-                if offline {
-                    return Err(Fault::Offline);
-                }
-                if !folder.contains('/') {
+                let folder = folder.ok_or(Fault::Invalid)?;
+                if folder.contains("://") {
                     if use_hf_token
+                        || allow_hf_token_file
                         || variant.is_some()
+                        || !exclude.is_empty()
+                    {
+                        return Err(Fault::Invalid);
+                    }
+                    let alternative = match (alternative_for, include.as_slice()) {
+                        (Some(repo), [path]) if sha256.is_some() => Some(Alternative {
+                            repo,
+                            revision,
+                            path: path.clone(),
+                        }),
+                        (None, []) if revision == "main" => None,
+                        _ => return Err(Fault::Invalid),
+                    };
+                    cx.web_input(folder, name, sha256, alternative)?
+                } else if sha256.is_some() || alternative_for.is_some() {
+                    return Err(Fault::Invalid);
+                } else if !std::path::Path::new(&folder).is_absolute() {
+                    if offline {
+                        return Err(Fault::Offline);
+                    }
+                    if !folder.contains('/') {
+                        if use_hf_token
+                            || variant.is_some()
+                            || revision != "main"
+                            || !include.is_empty()
+                            || !exclude.is_empty()
+                        {
+                            return Err(Fault::Invalid);
+                        }
+                        look!("search", json!(cx.search(&folder)?))
+                    }
+                    Input::Hub {
+                        variant,
+                        use_hf_token,
+                        cached_token: select_cached_token(allow_hf_token_file),
+                        name: name.unwrap_or(archive_name(&folder)?),
+                        repo: folder,
+                        revision,
+                        include,
+                        exclude,
+                    }
+                } else {
+                    if variant.is_some()
+                        || use_hf_token
                         || revision != "main"
                         || !include.is_empty()
                         || !exclude.is_empty()
                     {
                         return Err(Fault::Invalid);
                     }
-                    look!("search", json!(cx.search(&folder)?))
-                }
-                Input::Hub {
-                    variant,
-                    use_hf_token,
-                    cached_token: select_cached_token(allow_hf_token_file),
-                    name: name.unwrap_or(archive_name(&folder)?),
-                    repo: folder,
-                    revision,
-                    include,
-                    exclude,
-                }
-            } else {
-                if variant.is_some()
-                    || use_hf_token
-                    || revision != "main"
-                    || !include.is_empty()
-                    || !exclude.is_empty()
-                {
-                    return Err(Fault::Invalid);
-                }
-                Input::Add {
-                    name: name.unwrap_or(archive_name(&folder)?),
-                    source: folder,
-                    kind: "folder".into(),
-                    item: None,
+                    Input::Add {
+                        name: name.unwrap_or(archive_name(&folder)?),
+                        source: folder,
+                        kind: "folder".into(),
+                        item: None,
+                    }
                 }
             }
         }
@@ -702,7 +728,10 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         },
         Some(Cmd::Settings { .. }) => {
             let c = cx.catalogue()?;
-            look!("settings.get", json!({"high":c.high,"goals":c.goals}))
+            look!(
+                "settings.get",
+                json!({"high":c.high,"goals":c.goals,"wishes":c.wishes,"notices":c.notices})
+            )
         }
     };
     *action = input.id();
@@ -714,6 +743,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         return Err(Fault::Invalid);
     }
     let mut warnings = match &input {
+        Input::Sources { .. } => vec![t("sources-warning")],
         Input::Destroy { .. } | Input::EmptyTrash { .. } => vec![t("permanent-risk")],
         Input::Undo if matches!(p.inverse, Some(Inverse::Added { .. })) => vec![t("risk")],
         Input::Remove { .. } => vec![t("risk")],

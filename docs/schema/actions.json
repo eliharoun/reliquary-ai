@@ -280,6 +280,66 @@
           "observation"
         ],
         "type": "object"
+      },
+      "SourceNotice": {
+        "additionalProperties": false,
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          },
+          "licence": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pin_available": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "restricted": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target": {
+            "$ref": "#/$defs/SourceTarget"
+          },
+          "uncertain": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "target",
+          "restricted",
+          "uncertain",
+          "changed"
+        ],
+        "type": "object"
+      },
+      "SourceTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "pin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo"
+        ],
+        "type": "object"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -330,6 +390,12 @@
         },
         "type": "object"
       },
+      "notices": {
+        "items": {
+          "$ref": "#/$defs/SourceNotice"
+        },
+        "type": "array"
+      },
       "pending": {
         "additionalProperties": {
           "$ref": "#/$defs/PendingMove"
@@ -343,11 +409,24 @@
         },
         "type": "object"
       },
+      "source_state": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "type": "object"
+      },
       "trash": {
         "items": {
           "$ref": "#/$defs/Removed"
         },
         "type": "array"
+      },
+      "wishes": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array",
+        "uniqueItems": true
       }
     },
     "required": [
@@ -844,10 +923,65 @@
           "path"
         ],
         "type": "object"
+      },
+      "SourceTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "pin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo"
+        ],
+        "type": "object"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "oneOf": [
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "wish",
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "repo"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "sources",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/$defs/SourceTarget"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "action",
+          "targets"
+        ],
+        "type": "object"
+      },
       {
         "additionalProperties": false,
         "properties": {
@@ -1376,6 +1510,68 @@
     "type": "array"
   },
   "output": {
+    "$defs": {
+      "SourceNotice": {
+        "additionalProperties": false,
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          },
+          "licence": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pin_available": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "restricted": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target": {
+            "$ref": "#/$defs/SourceTarget"
+          },
+          "uncertain": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "target",
+          "restricted",
+          "uncertain",
+          "changed"
+        ],
+        "type": "object"
+      },
+      "SourceTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "pin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo"
+        ],
+        "type": "object"
+      }
+    },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
       "model_id": {
@@ -1383,6 +1579,12 @@
           "string",
           "null"
         ]
+      },
+      "observations": {
+        "items": {
+          "$ref": "#/$defs/SourceNotice"
+        },
+        "type": "array"
       },
       "operation_id": {
         "type": "string"
@@ -1590,6 +1792,43 @@
       },
       "Input": {
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "wish",
+                "type": "string"
+              },
+              "repo": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "repo"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "sources",
+                "type": "string"
+              },
+              "targets": {
+                "items": {
+                  "$ref": "#/$defs/SourceTarget"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "action",
+              "targets"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {
@@ -2379,6 +2618,24 @@
           "path",
           "size",
           "sha256"
+        ],
+        "type": "object"
+      },
+      "SourceTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "pin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo"
         ],
         "type": "object"
       }

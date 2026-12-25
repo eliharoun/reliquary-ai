@@ -1,6 +1,7 @@
 mod disposal;
 mod fit;
 mod planner;
+mod wishes;
 use crate::contract::*;
 use jiff::Timestamp;
 use rlq_vault::{
@@ -741,6 +742,24 @@ impl Context {
                     0,
                 )
             }
+            Input::Wish { repo } => {
+                wishes::validate(repo)?;
+                if catalogue.wishes.len() >= 1024 || catalogue.wishes.contains(repo) {
+                    return Err(Fault::Invalid);
+                }
+                let v = self.open()?;
+                (v.root, Some(v.id.to_string()), digest(&repo)?, 0)
+            }
+            Input::Sources { targets } => {
+                if self.offline || !cfg!(feature = "https") {
+                    return Err(Fault::Offline);
+                }
+                if *targets != self.source_targets()? {
+                    return Err(Fault::Changed);
+                }
+                let v = self.open()?;
+                (v.root, Some(v.id.to_string()), digest(targets)?, 0)
+            }
             Input::Register => {
                 self.remember(&mut catalogue)?;
                 let v = self.open()?;
@@ -882,15 +901,16 @@ impl Context {
             baseline: digest(&(baseline, self.catalogue()?))?,
             effect,
             offline: self.offline,
-            network: remote.is_some() || matches!(input, Input::Web { .. }),
+            network: remote.is_some() || matches!(input, Input::Web { .. } | Input::Sources { .. }),
             execution: false,
-            disclosure: matches!(
-                &input,
-                Input::Hub {
-                    use_hf_token: true,
-                    ..
-                }
-            ),
+            disclosure: matches!(input, Input::Sources { .. })
+                || matches!(
+                    &input,
+                    Input::Hub {
+                        use_hf_token: true,
+                        ..
+                    }
+                ),
             input,
 
             download_bytes: if direct {
@@ -966,13 +986,21 @@ impl Context {
         };
         emit("started", None, 0);
         let mut catalogue = self.catalogue()?;
-        let bound = |s: String| digest(&(s, &catalogue));
         #[cfg(feature = "https")]
         let mut reused_bytes = None;
         #[cfg(not(feature = "https"))]
         let reused_bytes = None;
         let inverse = p.inverse.as_ref().map(Inverse::input);
         let effective = inverse.as_ref().unwrap_or(input);
+        #[cfg(feature = "https")]
+        let observations = if let Input::Sources { targets } = input {
+            wishes::check(targets, &mut catalogue)?
+        } else {
+            vec![]
+        };
+        #[cfg(not(feature = "https"))]
+        let observations = vec![];
+        let bound = |s: String| digest(&(s, &catalogue));
         let setting_target = |model: &str| -> Result<(Vault, Model)> {
             let (v, d, m, c) = self.scan(model)?;
             if bound(digest(&(&m, &c.observation))?)? != p.baseline
@@ -1136,7 +1164,11 @@ impl Context {
                 let seal = disk::archive(&v, &local, host, &staged.directory, &inv, name)?;
                 (v.id, Some(seal.pin.model.to_string()))
             }
-            Input::Register => (self.open()?.id, None),
+            Input::Wish { repo } => {
+                catalogue.wishes.insert(repo.clone());
+                (self.open()?.id, None)
+            }
+            Input::Sources { .. } | Input::Register => (self.open()?.id, None),
             Input::Forget { vault } => {
                 catalogue.drives.remove(vault);
                 (records::id(vault).map_err(|_| Fault::Invalid)?, None)
@@ -1430,6 +1462,7 @@ impl Context {
         local.save_catalogue(&raw)?;
         emit("finished", None, total);
         Ok(Output {
+            observations,
             reused_bytes,
             operation_id: p.plan_id.clone(),
             vault_id: vault_id.to_string(),

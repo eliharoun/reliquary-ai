@@ -419,3 +419,7 @@ Actions, schema, CLI, English and tests/fit.py. Format, policy, schema, Clippy, 
 ### 3.1 Plan offline protection space for verified content
 
 Actions, schema, CLI, English and tests/fit.py. Format, policy, schema, workspace and offline Clippy, build, 105 workspace tests, deny, diff, both aliases and four offline cross-target checks passed. Bounds are 128 unique candidates and 4096 GB. Pending curated use rankings and pinned catalogue, engine costs, metadata allocation and destination verification before any apply.
+
+### 3.2 Save private wishes and check public source transitions
+
+Actions, CLI, schema, English and tests/wishes.py. Format, policy, schema, workspace Clippy, build, 106 workspace tests, deny and diff passed. After fixing settings visibility the local and live fixture, Clippy, schema and four offline target checks passed. Public anonymous openai-community/gpt2 metadata reported 607a30d783dfa663caf39e06633721c8d4cfcd7e and mit. No weights fetched. Pending once-daily opt-in checks and finer restricted versus unavailable evidence.

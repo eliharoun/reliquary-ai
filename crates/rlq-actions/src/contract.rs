@@ -66,6 +66,12 @@ pub struct Alternative {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
+    Wish {
+        repo: String,
+    },
+    Sources {
+        targets: Vec<SourceTarget>,
+    },
     Export {
         model: String,
         to: String,
@@ -144,6 +150,8 @@ pub enum Input {
 impl Input {
     pub fn id(&self) -> &'static str {
         match self {
+            Self::Wish { .. } => "save.later",
+            Self::Sources { .. } => "check.sources",
             Self::Export { .. } => "recovery.export",
             Self::Restore { .. } => "recovery.restore",
             Self::Web { .. } | Self::Hub { .. } => "save",
@@ -402,6 +410,8 @@ pub struct Event {
 }
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Output {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub observations: Vec<SourceNotice>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reused_bytes: Option<u64>,
     pub operation_id: String,
@@ -508,6 +518,12 @@ impl Inverse {
 #[derive(Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Catalogue {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub wishes: std::collections::BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub source_state: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<SourceNotice>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub retiring: BTreeMap<String, PendingDisposal>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -664,4 +680,22 @@ pub struct CopyEstimate {
     pub temporary_bytes: u64,
     pub peak_bytes: u64,
     pub proposed: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+pub struct SourceTarget {
+    pub repo: String,
+    pub pin: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SourceNotice {
+    pub target: SourceTarget,
+    pub revision: Option<String>,
+    pub licence: Option<String>,
+    pub restricted: bool,
+    pub pin_available: Option<bool>,
+    pub uncertain: bool,
+    pub changed: bool,
 }

@@ -3,6 +3,8 @@ help = Reliquary-ai · Local model archives
     Set RELIQUARY_HOME to a separate private directory for local records.
 
     save --plan 250GB --for coding,writing    Estimate backup space offline.
+    save --later OWNER/MODEL   Remember a repository locally.
+    check --sources            Review public source changes with approval.
     save NAME                  Find up to three public Hub candidates.
     save OWNER/MODEL           Archive public files at --revision REV.
                                --variant gguf, Q4_K_M, original or archive
@@ -281,3 +283,10 @@ reserve_bytes = Safety reserve
 extra_device_bytes = Minimum separate capacity for priority copies
 space-consider = Consider copying
 space-skip = Outside budget
+sources-warning = Sends listed repository names and revisions to Hugging Face.
+    Only public metadata will be checked. No weights will be downloaded.
+sources-query = Check public source
+wish-local = Remember locally
+source-unknown = Source status uncertain. No removal inferred.
+source-change = Source changed.
+source-same = Public source observed.
