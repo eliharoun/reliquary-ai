@@ -83,7 +83,7 @@ pub fn unfinished(vault: &Vault, local: &Directory) -> Result<Vec<(Uuid, String)
 
 // The record signatures cover payload and protection. The generated guide
 // and surrounding directory entries also have to match before promotion.
-fn shape(dir: &Directory) -> Result<()> {
+pub(super) fn shape(dir: &Directory) -> Result<()> {
     let expected = |items: &[(&str, bool)]| {
         items
             .iter()

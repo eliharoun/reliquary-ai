@@ -809,3 +809,88 @@ impl Incoming<'_> {
         self.dir.finish("data.part", self.file)
     }
 }
+
+/// A private tree must contain only the exact authenticated files and
+/// directories leading to them. No recursive path deletion or link following.
+impl Directory {
+    pub(crate) fn checked_tree(
+        &self,
+        files: &std::collections::BTreeMap<String, Stamp>,
+    ) -> Result<()> {
+        let mut dirs = std::collections::BTreeSet::new();
+        for path in files.keys() {
+            let mut part = path.as_str();
+            while let Some((prefix, _)) = part.rsplit_once('/') {
+                dirs.insert(prefix);
+                part = prefix;
+            }
+        }
+        fn check(
+            dir: &Directory,
+            prefix: &str,
+            files: &std::collections::BTreeMap<String, Stamp>,
+            dirs: &std::collections::BTreeSet<&str>,
+        ) -> Result<usize> {
+            dir.controlled()?;
+            let mut seen = 0;
+            for (name, folder) in dir.entries()? {
+                let path = format!("{prefix}{name}");
+                if folder {
+                    ensure(dirs.contains(path.as_str()))?;
+                    seen += check(&dir.child(&name)?, &format!("{path}/"), files, dirs)?;
+                } else {
+                    let file = dir.read(&name)?;
+                    let meta = file.metadata()?;
+                    ensure(
+                        meta.uid() == rustix::process::geteuid().as_raw()
+                            && meta.mode() & 0o077 == 0,
+                    )?;
+                    ensure(files.get(&path) == Some(&Stamp::read(&file)?))?;
+                    seen += 1;
+                }
+            }
+            Ok(seen)
+        }
+        ensure(!files.is_empty() && check(self, "", files, &dirs)? == files.len())
+    }
+
+    pub(crate) fn unlink_checked(
+        &self,
+        files: &std::collections::BTreeMap<String, Stamp>,
+        verify: impl Fn() -> Result<()>,
+    ) -> Result<()> {
+        self.checked_tree(files)?;
+        let mut dirs = std::collections::BTreeSet::new();
+        for (path, stamp) in files {
+            let (parent, name) = self.parent_of(path, false)?;
+            let file = parent.read(name)?;
+            parent.controlled()?;
+            verify()?;
+            ensure(Stamp::read(&file)? == *stamp)?;
+            parent.same(name, &file)?;
+            fs::unlinkat(&parent.file, name, AtFlags::empty())?;
+            parent.file.sync_all()?;
+            let mut part = path.as_str();
+            while let Some((prefix, _)) = part.rsplit_once('/') {
+                dirs.insert(prefix);
+                part = prefix;
+            }
+        }
+        for path in dirs.into_iter().rev() {
+            verify()?;
+            self.relative(path, false)?.unlink_empty()?;
+        }
+        verify()?;
+        self.unlink_empty()
+    }
+    fn unlink_empty(&self) -> Result<()> {
+        let (parent, name) = self.parent.as_ref().ok_or(INVALID)?;
+        parent.controlled()?;
+        self.controlled()?;
+        ensure(self.entries()?.is_empty())?;
+        parent.same(name, &self.file)?;
+        fs::unlinkat(&parent.file, name.as_str(), AtFlags::REMOVEDIR)?;
+        parent.file.sync_all()?;
+        Ok(())
+    }
+}

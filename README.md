@@ -1,6 +1,6 @@
 # Reliquary-ai
 
-This development build saves local folders, checks signed archives and repairs recoverable damage offline. Stage 1 qualification is incomplete. Keep your originals and use disposable copies for testing. Native Windows writes, permanent deletion and model execution are unavailable. See [the test ledger](docs/STATUS.md) before relying on this build.
+This development build saves local folders, checks signed archives and repairs recoverable damage offline. Stage 1 qualification is incomplete. Keep your originals and use disposable copies for testing. Native Windows writes and model execution are unavailable. See [the test ledger](docs/STATUS.md) before relying on this build.
 
 ## Try a local archive
 
@@ -162,3 +162,20 @@ Incomplete temporary data can still occupy space. Never move it into
 A check interrupted after writing progress leaves a private scan record.
 Repeat the check. Without an immutable snapshot it rereads the full model.
 Quick checks and read-only checks do not update progress.
+
+### Permanent deletion
+
+Use ordinary `remove MODEL` to retain the ability to undo. To preview
+permanent removal use `remove MODEL --now --dry-run`. Preview an exact trash
+entry with `trash empty --model ID --dry-run`. Omitting the model selects all
+catalogued trash on the selected vault. Review each ID, size and last check.
+A historical copy may be stale or offline.
+
+Interactive deletion requires typing the displayed model ID for one item
+or the vault ID for a batch. In a script both `--yes` and `--permanently`
+are required, including when applying an approved plan. Only intact,
+authenticated entries with private, unlinked contents are eligible.
+Permanent deletion cannot be undone. It makes no guarantee of secure
+erasure or space reclaimed. A device failure can leave an incomplete batch
+or residual files in private staging. Stop and inspect the drive before
+attempting further changes.

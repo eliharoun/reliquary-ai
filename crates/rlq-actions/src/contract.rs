@@ -103,6 +103,12 @@ pub enum Input {
         model: String,
         high: bool,
     },
+    Destroy {
+        model: String,
+    },
+    EmptyTrash {
+        model: Option<String>,
+    },
     Remove {
         model: String,
     },
@@ -129,6 +135,8 @@ impl Input {
             Self::Register => "vault.register",
             Self::Forget { .. } => "vault.forget",
             Self::Priority { .. } => "settings.priority",
+            Self::Destroy { .. } => "remove.now",
+            Self::EmptyTrash { .. } => "trash.empty",
             Self::Remove { .. } => "remove",
             Self::Undo => "undo",
             Self::Copy { .. } => "copy",
@@ -225,7 +233,20 @@ pub enum Health {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct Deletion {
+    pub status: Health,
+    pub model: Model,
+    pub bytes: u64,
+    pub observation: String,
+    pub remembered_vaults: Vec<String>,
+    pub last_full: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Plan {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deletions: Vec<Deletion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removal: Option<Protection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -259,6 +280,13 @@ pub struct Plan {
     pub plan_hash: String,
 }
 impl Plan {
+    pub fn confirmation(&self) -> Result<&str> {
+        match self.deletions.as_slice() {
+            [] => Err(Fault::Invalid),
+            [one] => Ok(&one.model.id),
+            _ => self.vault_id.as_deref().ok_or(Fault::Invalid),
+        }
+    }
     pub fn digest(&self) -> Result<String> {
         let mut value = serde_json::to_value(self).map_err(|_| Fault::Invalid)?;
         let map = value.as_object_mut().ok_or(Fault::Invalid)?;
@@ -280,15 +308,30 @@ impl Plan {
 }
 
 pub struct Approval {
+    permanent: bool,
     pub(crate) hash: String,
 }
 impl Approval {
     pub fn matches(&self, p: &Plan) -> bool {
-        self.hash == p.plan_hash
+        self.hash == p.plan_hash && self.permanent == p.permanent
+    }
+    pub fn permanent(plan: &Plan, typed: &str) -> Result<Self> {
+        if !plan.permanent
+            || plan.effect != Effect::Permanent
+            || plan.deletions.is_empty()
+            || typed != plan.confirmation()?
+        {
+            return Err(Fault::Invalid);
+        }
+        Ok(Self {
+            permanent: true,
+            hash: plan.plan_hash.clone(),
+        })
     }
     /// Only the trusted script front end may call this after an explicit --yes.
     pub fn script(plan: &Plan) -> Self {
         Self {
+            permanent: false,
             hash: plan.plan_hash.clone(),
         }
     }
@@ -308,7 +351,7 @@ pub struct Output {
     pub vault_id: String,
     pub model_id: Option<String>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct Model {
     pub id: String,
     pub name: String,

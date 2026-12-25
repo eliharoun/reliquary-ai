@@ -26,6 +26,8 @@ struct Options {
     vault: Option<PathBuf>,
     #[arg(long, global = true, conflicts_with = "dry_run")]
     yes: bool,
+    #[arg(long, global = true, conflicts_with = "dry_run")]
+    permanently: bool,
     #[arg(long, global = true)]
     dry_run: bool,
     #[arg(long, requires = "yes")]
@@ -93,13 +95,17 @@ enum Cmd {
         discover: bool,
     },
     Remove {
+        #[arg(long)]
+        now: bool,
         model: String,
     },
     Undo,
     Log,
     Trash {
-        #[arg(value_parser=["list"])]
+        #[arg(value_parser=["list","empty"])]
         action: String,
+        #[arg(long)]
+        model: Option<String>,
     },
     Vault {
         #[command(subcommand)]

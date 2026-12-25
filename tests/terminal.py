@@ -1,4 +1,5 @@
 """F36. Isolated interactive plain-mode tests, with an actual PTY."""
+import json
 import os
 from pathlib import Path
 import pty
@@ -36,6 +37,41 @@ def run(root, binary, selection, expected, response):
             os.close(slave)
 
 
+def deletion(root, binary):
+    env = dict(RELIQUARY_HOME=str(root/"local"), RELIQUARY_VAULT=str(root/"vault"),
+               RELIQUARY_OFFLINE="1", HOME=str(root), NO_COLOR="1", TERM="dumb")
+    def invoke(*args):
+        result = subprocess.run([binary,"--json",*args], env=env, check=True, capture_output=True)
+        return json.loads(result.stdout)["data"]
+
+    source=root/"original"
+    source.mkdir()
+    (source/"content").write_bytes(b"preserve")
+    invoke("vault","create","--yes")
+    model=invoke("add",source,"--yes")["model_id"]
+    for response,code in (("",130),("yes",130),("other",130),(model,0)):
+        master, slave = pty.openpty()
+        with subprocess.Popen([binary,"--plain","remove",model,"--now","--yes","--permanently"],
+                              env=env,stdin=slave,stdout=slave,stderr=slave) as child:
+            try:
+                output=bytearray()
+                deadline=time.monotonic()+15
+                while b"Type the displayed confirmation ID" not in output:
+                    assert time.monotonic()<deadline and child.poll() is None, output
+                    if select.select([master],[],[],.2)[0]:
+                        output.extend(os.read(master,4096))
+                assert model.encode() in output and b"cannot be undone" in output
+                os.write(master,response.encode()+b"\n")
+                assert child.wait(timeout=15)==code
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                os.close(master)
+                os.close(slave)
+        assert len(invoke("list")["models"])==int(code!=0)
+        assert (source/"content").read_bytes()==b"preserve"
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as d:
         for name in ("rlq", "reliquary"):
@@ -44,3 +80,6 @@ if __name__ == "__main__":
             run(Path(d).resolve(), binary, b"6", 0, b"--dry-run")
             run(Path(d).resolve(), binary, b"8", 0, b"No candidates")
     print("Both aliases passed plain terminal help, discovery and cancellation")
+    with tempfile.TemporaryDirectory() as d:
+        deletion(Path(d).resolve(),Path("target/debug/rlq"))
+    print("Typed deletion refused blank, yes and wrong ID before exact confirmation")

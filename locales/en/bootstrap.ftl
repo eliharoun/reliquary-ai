@@ -24,7 +24,9 @@ help = Reliquary-ai · Local model archives
     vault list | register PATH | forget ID
     check MODEL --from DRIVE --restore-to DRIVE
     settings set priority MODEL high|normal
-    remove MODEL | trash list | undo | log | settings get
+    remove MODEL [--now] | trash list | trash empty [--model ID]
+    Permanent scripts require --yes and --permanently.
+    undo | log | settings get
     recovery export MODEL --to FOLDER [--with-index] | recovery verify FOLDER
 
     Use --details for full records and exact byte counts.
@@ -172,3 +174,13 @@ reference = Expected SHA-256
 cached-token = This request sends the private cached token only to the official Hugging Face origin.
 resume-save = Unfinished save. Preview and approve the same source and selection to recheck staged files.
 resume-copy = Unfinished copy. Preview and approve the same model and destination to recheck staged files.
+plan-remove-now = Permanently delete a model
+plan-trash-empty = Permanently delete items from this vault’s trash
+permanent-risk = This may be the last checked copy. Remembered drives may be offline or out of date. Permanent deletion cannot be undone and does not guarantee secure erasure.
+permanent-approval = Review every target. Scripts require both --yes and --permanently.
+delete-id = Model ID
+delete-size = Selected archive bytes
+last-check-unix = Last full check in Unix seconds
+confirmation-id = Confirmation ID
+type-target = Type the displayed confirmation ID to delete permanently. Press Enter to cancel.
+deletion-stale = The recorded full check is stale, missing or no longer matches this copy.

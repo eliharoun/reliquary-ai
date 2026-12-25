@@ -16,7 +16,11 @@ If a directory sync or a bookkeeping update fails, check the physical result
 before retrying. Do not discard staging or overwrite an existing seal.
 Retrying an approved save or copy checks private operation records and
 revalidates the physical directory and signed bytes. Journal text cannot
-authorise a write. Permanent operations remain unavailable.
+authorise a write. Permanent deletion validates
+the exact list, vault, file identities and observations under lock. Each entry
+moves to a private staging name before descriptor-relative removal. The
+operation can be partially complete on interruption. Never infer successful
+erasure from the lack of a visible model.
 Native Windows mutations remain disabled. Online saves send explicit searches,
 repository names, revisions and requested file paths to the Hub or approved
 delivery hosts. Only explicit save --use-hf-token requests use HF_TOKEN.

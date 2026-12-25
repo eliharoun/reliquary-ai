@@ -522,6 +522,42 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "destroy",
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "model"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "empty_trash",
+            "type": "string"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "remove",
             "type": "string"
           },
@@ -836,6 +872,46 @@
         ],
         "type": "string"
       },
+      "Deletion": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "last_full": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "model": {
+            "$ref": "#/$defs/Model"
+          },
+          "observation": {
+            "type": "string"
+          },
+          "remembered_vaults": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/$defs/Health"
+          }
+        },
+        "required": [
+          "status",
+          "model",
+          "bytes",
+          "observation",
+          "remembered_vaults"
+        ],
+        "type": "object"
+      },
       "Effect": {
         "enum": [
           "change",
@@ -1081,6 +1157,42 @@
             "additionalProperties": false,
             "properties": {
               "action": {
+                "const": "destroy",
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "model"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "empty_trash",
+                "type": "string"
+              },
+              "model": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
                 "const": "remove",
                 "type": "string"
               },
@@ -1170,6 +1282,39 @@
             "type": "object"
           }
         ]
+      },
+      "Model": {
+        "properties": {
+          "confirmed": {
+            "type": "boolean"
+          },
+          "content_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "location",
+          "content_id",
+          "total_bytes",
+          "confirmed"
+        ],
+        "type": "object"
       },
       "Protection": {
         "additionalProperties": false,
@@ -1398,6 +1543,12 @@
       "created_at": {
         "format": "int64",
         "type": "integer"
+      },
+      "deletions": {
+        "items": {
+          "$ref": "#/$defs/Deletion"
+        },
+        "type": "array"
       },
       "destination": {
         "type": "string"

@@ -62,6 +62,28 @@ fn summary(p: &Plan) -> String {
                 rows.push(t("include-index"));
             }
         }
+        Input::Destroy { .. } | Input::EmptyTrash { .. } => {
+            rows.push(t("permanent-risk"));
+            for target in &p.deletions {
+                field(&mut rows, "model-name", &target.model.name);
+                field(&mut rows, "delete-id", &target.model.id);
+                field(&mut rows, "delete-size", &size(target.bytes));
+                field(
+                    &mut rows,
+                    "historical-count",
+                    &target.remembered_vaults.len().to_string(),
+                );
+                if target.status != Health::Recent {
+                    rows.push(t("deletion-stale"));
+                }
+                if let Some(when) = target.last_full {
+                    field(&mut rows, "last-check-unix", &when.to_string());
+                }
+            }
+            if let Ok(id) = p.confirmation() {
+                field(&mut rows, "confirmation-id", id);
+            }
+        }
         Input::Remove { model } | Input::Check { model } => field(&mut rows, "model-name", model),
         Input::Create { name } => field(&mut rows, "saved-as", name),
         Input::Forget { vault } => field(&mut rows, "vault-id", vault),

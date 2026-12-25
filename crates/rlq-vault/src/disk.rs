@@ -1577,3 +1577,68 @@ pub fn refresh_replica(
     repair_locked(dst, local, &dir, &current.0, &tx)?;
     Ok(())
 }
+
+/// Locate one authenticated archive below models or this vault's trash.
+/// Callers must bind the observation and model to the permanent approval.
+pub struct Disposal {
+    pub check: Check,
+    pub bytes: u64,
+    files: BTreeMap<String, Stamp>,
+    dir: Directory,
+    group: Option<String>,
+    leaf: String,
+}
+impl Disposal {
+    pub fn inspect(v: &Vault, local: &Directory, group: Option<&str>, leaf: &str) -> Result<Self> {
+        let dir = match group {
+            Some(g) => v.models.child(g)?.child(leaf)?,
+            None => v.trash.child(leaf)?,
+        };
+        let check = inspect(v, local, &dir)?;
+        ensure(check.intact())?;
+        publish::shape(&dir)?;
+        let mut files = BTreeMap::new();
+        walk(&dir, "", &mut files, 0)?;
+        dir.checked_tree(&files)?;
+        let bytes = files
+            .values()
+            .try_fold(0u64, |n, s| n.checked_add(s.len).ok_or(BAD))?;
+        Ok(Self {
+            check,
+            bytes,
+            files,
+            dir,
+            group: group.map(String::from),
+            leaf: leaf.into(),
+        })
+    }
+
+    pub fn apply(
+        self,
+        v: &Vault,
+        local: &Directory,
+        tx: &crate::layout::Transaction<'_>,
+        job: Uuid,
+    ) -> Result<()> {
+        tx.verify()?;
+        ensure(self.check.pin.vault == v.id && inspect(v, local, &self.dir)? == self.check)?;
+        let group;
+        let parent = if let Some(name) = self.group {
+            group = v.models.child(&name)?;
+            &group
+        } else {
+            &v.trash
+        };
+        parent.controlled()?;
+        v.staging.controlled()?;
+        self.dir.checked_tree(&self.files)?;
+        let name = format!("delete-{job}-{}", self.check.pin.model);
+        tx.verify()?;
+        parent.promote(&self.leaf, self.dir.identity(), &v.staging, &name)?;
+        let moved = v.staging.child(&name)?;
+        ensure(
+            moved.identity() == self.dir.identity() && inspect(v, local, &moved)? == self.check,
+        )?;
+        moved.unlink_checked(&self.files, || tx.verify())
+    }
+}

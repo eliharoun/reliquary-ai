@@ -254,6 +254,7 @@ impl Context {
         let mut copy_bytes = 0u64;
         let mut backup = None;
         let mut removal = None;
+        let mut deletions = vec![];
         let mut files = vec![];
         let mut effect = Effect::Change;
         #[cfg(feature = "https")]
@@ -414,6 +415,15 @@ impl Context {
                     0,
                 )
             }
+            Input::Destroy { .. } | Input::EmptyTrash { .. } => {
+                let v = self.open()?;
+                let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
+                let (selected, _) = self.deletion_set(&v, &local, &catalogue, &input)?;
+                deletions = selected;
+                effect = Effect::Permanent;
+                let baseline = digest(&(&deletions, v.descriptor_digest()))?;
+                (v.root, Some(v.id.to_string()), baseline, 0)
+            }
             Input::Priority { model, .. } | Input::Remove { model } => {
                 let (v, d, m, c) = self.scan(model)?;
                 if !c.intact() {
@@ -488,6 +498,8 @@ impl Context {
         }
         let direct = matches!(input, Input::Web { .. });
         let mut p = Plan {
+            permanent: effect == Effect::Permanent,
+            deletions,
             version: 1,
             plan_id: id.to_string(),
             created_at: now,
@@ -515,7 +527,6 @@ impl Context {
             ),
             input,
             trust_change: false,
-            permanent: false,
             download_bytes: if direct {
                 copy_bytes
             } else {
@@ -544,7 +555,7 @@ impl Context {
         if p.expires_at <= now || p.created_at > now {
             return Err(Fault::Expired);
         }
-        if p.input != *input || p.plan_hash != p.digest()? || approval.hash != p.plan_hash {
+        if p.input != *input || p.plan_hash != p.digest()? || !approval.matches(p) {
             return Err(Fault::Changed);
         }
         let id = records::id(&p.plan_id).map_err(|_| Fault::Invalid)?;
@@ -774,6 +785,37 @@ impl Context {
                 }
                 self.other(to)?.remember(&mut catalogue)?;
                 (b.dst.id, Some(b.m.id))
+            }
+            Input::Destroy { .. } | Input::EmptyTrash { .. } => {
+                let v = self.open()?;
+                let tx = v.writer(host)?;
+                let (selected, targets) = self.deletion_set(&v, &local, &catalogue, input)?;
+                if selected != p.deletions
+                    || !p.permanent
+                    || p.effect != Effect::Permanent
+                    || bound(digest(&(&selected, v.descriptor_digest()))?)? != p.baseline
+                    || p.directory != v.root.identity().inode
+                    || p.device != v.root.identity().device
+                {
+                    return Err(Fault::Changed);
+                }
+                if Timestamp::now().as_second() >= p.expires_at {
+                    return Err(Fault::Expired);
+                }
+                tx.record(id, rlq_vault::fsx::Phase::Intent, "delete")?;
+                for (target, entry) in targets.into_iter().zip(&selected) {
+                    target.apply(&v, &local, &tx, id)?;
+                    if matches!(input, Input::EmptyTrash { .. }) {
+                        catalogue.trash.retain(|r| {
+                            r.vault != v.id.to_string() || r.original.id != entry.model.id
+                        });
+                        local.save_catalogue(
+                            &serde_json::to_vec(&catalogue).map_err(|_| Fault::Storage)?,
+                        )?;
+                    }
+                }
+                tx.record(id, rlq_vault::fsx::Phase::Completed, "delete")?;
+                (v.id, None)
             }
             Input::Remove { model } => {
                 let (v, d, m, c) = self.scan(model)?;
@@ -1262,6 +1304,7 @@ impl Emergency {
         .map_err(|_| Fault::InsufficientSpace)?
             - (2 << 30);
         let mut plan = Plan {
+            deletions: vec![],
             version: 1,
             plan_id: id.to_string(),
             created_at: time,
@@ -1622,6 +1665,95 @@ pub fn discover_providers(
         }
     }
     Ok(result)
+}
+
+impl Context {
+    fn deletion_set(
+        &self,
+        v: &Vault,
+        local: &Directory,
+        catalogue: &Catalogue,
+        input: &Input,
+    ) -> Result<(Vec<Deletion>, Vec<disk::Disposal>)> {
+        let mut targets = vec![];
+        let mut selected = vec![];
+        let mut seen = std::collections::BTreeSet::new();
+        let mut add =
+            |model: Model, group: Option<&str>, leaf: &str, expected: Option<&str>| -> Result<()> {
+                if !model.confirmed || !seen.insert(model.id.clone()) {
+                    return Err(Fault::Changed);
+                }
+                let target = disk::Disposal::inspect(v, local, group, leaf)?;
+                if target.check.pin.model.to_string() != model.id
+                    || target.check.pin.content != model.content_id
+                    || expected.is_some_and(|observation| observation != target.check.observation)
+                {
+                    return Err(Fault::Changed);
+                }
+                let dir = match group {
+                    Some(name) => v.models.child(name)?.child(leaf)?,
+                    None => v.trash.child(leaf)?,
+                };
+                if info(&dir, v, Some(local), model.location.clone())? != model {
+                    return Err(Fault::Changed);
+                }
+                let q = disk::quick(v, Some(local), &dir, target.check.pin.model)?;
+                let remembered_vaults = catalogue
+                    .drives
+                    .iter()
+                    .filter(|(key, drive)| {
+                        **key != v.id.to_string()
+                            && drive
+                                .models
+                                .iter()
+                                .any(|other| other.content_id == model.content_id)
+                    })
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                selected.push(Deletion {
+                    status: health(model.confirmed, &q, Timestamp::now().as_second()),
+                    model,
+                    bytes: target.bytes,
+                    observation: target.check.observation.clone(),
+                    remembered_vaults,
+                    last_full: q.last_full,
+                });
+                targets.push(target);
+                Ok(())
+            };
+        match input {
+            Input::Destroy { model } => {
+                let (vault, _, m) = self.resolve(model)?;
+                if vault.root.identity() != v.root.identity() {
+                    return Err(Fault::Changed);
+                }
+                let (group, leaf) = m.location.split_once('/').ok_or(Fault::Invalid)?;
+                add(m.clone(), Some(group), leaf, None)?;
+            }
+            Input::EmptyTrash { model } => {
+                if let Some(id) = model {
+                    records::id(id).map_err(|_| Fault::Invalid)?;
+                }
+                for item in &catalogue.trash {
+                    if item.vault == v.id.to_string()
+                        && model.as_ref().is_none_or(|id| *id == item.original.id)
+                    {
+                        add(
+                            item.original.clone(),
+                            None,
+                            &item.leaf,
+                            Some(&item.observation),
+                        )?;
+                    }
+                }
+            }
+            _ => return Err(Fault::Invalid),
+        }
+        if selected.is_empty() {
+            return Err(Fault::Missing);
+        }
+        Ok((selected, targets))
+    }
 }
 
 #[cfg(test)]

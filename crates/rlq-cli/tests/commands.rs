@@ -265,3 +265,130 @@ fn f06_scoped_provider_discovery() -> Result<(), Box<dyn std::error::Error>> {
     fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn permanent_requires_exact_approval() -> Result<(), Box<dyn std::error::Error>> {
+    let root = std::env::temp_dir()
+        .canonicalize()?
+        .join(format!("rlq-delete-{}", std::process::id()));
+    fs::create_dir(&root)?;
+    let source = root.join("source");
+    fs::create_dir(&source)?;
+    fs::write(source.join("original"), b"untouched")?;
+    let vault = root.join("vault");
+    let cli = |args: &[&str], code: i32| -> Result<Value, Box<dyn std::error::Error>> {
+        let out = Command::new(env!("CARGO_BIN_EXE_rlq"))
+            .args(["--offline", "--json", "--vault"])
+            .arg(&vault)
+            .args(args)
+            .env("RELIQUARY_HOME", root.join("local"))
+            .output()?;
+        let value: Value = serde_json::from_slice(&out.stdout)?;
+        assert_eq!(out.status.code(), Some(code), "{value}");
+        Ok(value)
+    };
+    cli(&["vault", "create", "--yes"], 0)?;
+    let mut ids = Vec::new();
+    for name in ["one", "two", "three"] {
+        let output = cli(
+            &[
+                "add",
+                source.to_str().ok_or("path")?,
+                "--name",
+                name,
+                "--yes",
+            ],
+            0,
+        )?;
+        ids.push(
+            output
+                .pointer("/data/model_id")
+                .and_then(Value::as_str)
+                .ok_or("id")?
+                .to_owned(),
+        );
+    }
+    let first = ids.first().ok_or("model")?;
+    let preview = cli(&["remove", first, "--now", "--dry-run"], 0)?;
+    assert_eq!(preview.pointer("/data/permanent"), Some(&Value::Bool(true)));
+    let path = root.join("plan");
+    fs::write(&path, preview.to_string())?;
+    let path = path.to_str().ok_or("path")?;
+    cli(&["remove", first, "--now", "--yes"], 4)?;
+    cli(&["--apply-plan", path, "--yes"], 4)?;
+    cli(&["remove", first, "--now", "--permanently"], 4)?;
+    cli(
+        &[
+            "--apply-plan",
+            path,
+            "--yes",
+            "--permanently",
+            "remove",
+            "two",
+            "--now",
+        ],
+        4,
+    )?;
+    cli(&["--apply-plan", path, "--yes", "--permanently"], 0)?;
+    cli(&["--apply-plan", path, "--yes", "--permanently"], 4)?;
+    cli(&["list", "one"], 3)?;
+    cli(&["remove", "two", "--yes"], 0)?;
+    let old = cli(&["trash", "empty", "--dry-run"], 0)?;
+    fs::write(path, old.to_string())?;
+    cli(&["remove", "three", "--yes"], 0)?;
+    cli(&["--apply-plan", path, "--yes", "--permanently"], 4)?;
+    cli(&["trash", "empty", "--yes"], 4)?;
+    cli(
+        &["trash", "empty", "--model", "two", "--yes", "--permanently"],
+        2,
+    )?;
+    let second = ids.get(1).ok_or("second")?;
+    cli(
+        &[
+            "trash",
+            "empty",
+            "--model",
+            second,
+            "--yes",
+            "--permanently",
+        ],
+        0,
+    )?;
+    assert_eq!(fs::read_dir(vault.join(".reliquary/trash"))?.count(), 1);
+    cli(&["undo", "--yes"], 0)?;
+    cli(&["check", "three", "--no-repair"], 0)?;
+    let group = vault.join("models/three");
+    let dir = fs::read_dir(group)?.next().ok_or("sealed")??.path();
+    std::os::unix::fs::symlink(source.join("original"), dir.join("link"))?;
+    cli(&["remove", "three", "--now", "--yes", "--permanently"], 6)?;
+    assert!(dir.join("model.json").exists());
+    fs::remove_file(dir.join("link"))?;
+    cli(&["remove", "three", "--yes"], 0)?;
+    cli(
+        &[
+            "add",
+            source.to_str().ok_or("path")?,
+            "--name",
+            "four",
+            "--yes",
+        ],
+        0,
+    )?;
+    cli(&["remove", "four", "--yes"], 0)?;
+    let batch = cli(&["trash", "empty", "--dry-run"], 0)?;
+    assert_eq!(
+        batch
+            .pointer("/data/deletions")
+            .and_then(Value::as_array)
+            .ok_or("targets")?
+            .len(),
+        2
+    );
+    fs::write(path, batch.to_string())?;
+    cli(&["--apply-plan", path, "--yes", "--permanently"], 0)?;
+    assert_eq!(fs::read_dir(vault.join(".reliquary/trash"))?.count(), 0);
+    cli(&["undo", "--yes"], 3)?;
+    assert_eq!(fs::read(source.join("original"))?, b"untouched");
+    fs::remove_dir_all(root)?;
+    Ok(())
+}

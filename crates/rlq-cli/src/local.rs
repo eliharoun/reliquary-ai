@@ -225,6 +225,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 Input::Create { .. }
                     | Input::Check { .. }
                     | Input::Remove { .. }
+                    | Input::Destroy { .. }
+                    | Input::EmptyTrash { .. }
                     | Input::Undo
                     | Input::Priority { .. }
             ) {
@@ -424,9 +426,12 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 item,
             }
         }
-        Some(Cmd::Remove { model }) => Input::Remove { model },
+        Some(Cmd::Remove { model, now: true }) => Input::Destroy { model },
+        Some(Cmd::Remove { model, now: false }) => Input::Remove { model },
         Some(Cmd::Undo) => Input::Undo,
         Some(Cmd::Log) => look!("log", json!({"history":cx.catalogue()?.history})),
+        Some(Cmd::Trash { action, model }) if action == "empty" => Input::EmptyTrash { model },
+        Some(Cmd::Trash { model: Some(_), .. }) => return Err(Fault::Invalid),
         Some(Cmd::Trash { .. }) => look!("trash.list", json!({"trash":cx.catalogue()?.trash})),
         Some(Cmd::Settings {
             action: Some(Setting::Set { model, value, .. }),
@@ -441,7 +446,11 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Some(p) => p,
         None => cx.plan(input.clone())?,
     };
+    if o.permanently && !p.permanent {
+        return Err(Fault::Invalid);
+    }
     let warnings = match &input {
+        Input::Destroy { .. } | Input::EmptyTrash { .. } => vec![t("permanent-risk")],
         Input::Remove { .. } => vec![t("risk")],
         Input::Copy { .. } => {
             let mut w = vec![t("independence")];
@@ -476,7 +485,16 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     if o.dry_run {
         return Ok((0, success(action, json!(p), &warnings)));
     }
-    let approved = if o.yes {
+    let approved = if p.permanent && interactive {
+        emit(true, &presentation::render(&json!(p), o.details))?;
+        let typed = line("type-target")?;
+        if typed.is_empty() || typed != p.confirmation()? {
+            return Err(Fault::Cancelled);
+        }
+        true
+    } else if p.permanent {
+        o.yes && o.permanently
+    } else if o.yes {
         true
     } else if interactive {
         for w in &warnings {
@@ -499,10 +517,15 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     if !approved {
         return Ok((
             4,
-            json!({"schema":1,"action":action,"ok":false,"error":{"code":"NEEDS_APPROVAL","message":t("approval"),"safe":t("approval"),"plan":p,"next":["reliquary --help"]},"warnings":warnings}),
+            json!({"schema":1,"action":action,"ok":false,"error":{"code":"NEEDS_APPROVAL","message":t(if p.permanent{"permanent-approval"}else{"approval"}),"safe":t(if p.permanent{"permanent-risk"}else{"approval"}),"plan":p,"next":["reliquary --help"]},"warnings":warnings}),
         ));
     }
-    let result = cx.apply(&input, &p, Approval::script(&p), |event| {
+    let grant = if p.permanent {
+        Approval::permanent(&p, p.confirmation()?)?
+    } else {
+        Approval::script(&p)
+    };
+    let result = cx.apply(&input, &p, grant, |event| {
         if o.json {
             let _ = emit(true, &json!(event).to_string());
         }
