@@ -3,6 +3,8 @@
 use super::{Error, RangeSource, RemoteFile, Response, Result, records, resolve, validate, web};
 use reqwest::{Client, Url, header as h};
 use std::{
+    cell::RefCell,
+    collections::VecDeque,
     io::{self, Read},
     ops::Range,
     time::{Duration, SystemTime},
@@ -28,6 +30,12 @@ pub fn poll() -> Result<()> {
 }
 
 fn wait_for<T>(runtime: &Runtime, task: impl Future<Output = reqwest::Result<T>>) -> Result<T> {
+    drive(runtime, async {
+        task.await.map_err(|_| Error::Unavailable)
+    })
+}
+
+fn drive<T>(runtime: &Runtime, task: impl Future<Output = Result<T>>) -> Result<T> {
     runtime.block_on(async {
         let mut task = std::pin::pin!(task);
         loop {
@@ -35,7 +43,7 @@ fn wait_for<T>(runtime: &Runtime, task: impl Future<Output = reqwest::Result<T>>
             // Keep polling the same future. No duplicate HTTP requests.
             if let Ok(value) = tokio::time::timeout(Duration::from_millis(100), &mut task).await {
                 poll()?;
-                return value.map_err(|_| Error::Unavailable);
+                return value;
             }
         }
     })
@@ -149,7 +157,10 @@ fn authorised_origin(url: &Url, hops: u8) -> bool {
     hops == 0 && target(url).is_ok() && url.host_str() == Some(HOST)
 }
 pub struct Hub {
-    attempts: web::Attempts,
+    attempts: RefCell<web::Attempts>,
+    batch: VecDeque<(Range<u64>, Vec<u8>)>,
+    batched_file: Option<RemoteFile>,
+    serial: Option<String>,
     authorization: Option<h::HeaderValue>,
     runtime: std::sync::Arc<Runtime>,
     client: Client,
@@ -248,13 +259,16 @@ impl Hub {
             client,
             stream: None,
             attempts: Default::default(),
+            batch: VecDeque::new(),
+            batched_file: None,
+            serial: None,
         })
     }
-    fn fetch(
+    async fn fetch(
         &self,
         path: &str,
         range: Option<Range<u64>>,
-        attempts: &mut web::Attempts,
+        attempts: &RefCell<web::Attempts>,
     ) -> Result<reqwest::Response> {
         if !path.starts_with('/') || path.starts_with("//") {
             return Err(Error::Invalid);
@@ -292,7 +306,7 @@ impl Hub {
                 }
                 request = request.header(h::RANGE, format!("bytes={}-{}", r.start, r.end - 1));
             }
-            let response = wait_for(&self.runtime, async { request.send().await });
+            let response = request.send().await;
             poll()?;
             let (code, restricted, retry) = match &response {
                 Ok(r) => {
@@ -340,7 +354,10 @@ impl Hub {
                 }
                 Err(_) => (0, false, None),
             };
-            match attempts.decide(code, restricted, false, retry, jitter()) {
+            let decision = attempts
+                .borrow_mut()
+                .decide(code, restricted, false, retry, jitter());
+            match decision {
                 web::Decision::Stream => {
                     let r = response.map_err(|_| Error::Unavailable)?;
                     if header(&r, h::CONTENT_ENCODING)?
@@ -354,7 +371,7 @@ impl Hub {
                 }
                 web::Decision::WaitMillis(ms) => {
                     drop(response);
-                    backoff(ms)?;
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
                 }
                 web::Decision::Pause => return Err(Error::Throttled),
                 web::Decision::Denied => return Err(Error::Restricted),
@@ -369,6 +386,128 @@ impl Hub {
             }
         }
     }
+    async fn section(&self, path: &str, range: Range<u64>, size: u64) -> Result<Vec<u8>> {
+        let mut r = self
+            .fetch(path, Some(range.clone()), &self.attempts)
+            .await?;
+        let length = range.end - range.start;
+        validate(
+            &Response {
+                status: r.status().as_u16(),
+                encoding: None,
+                range: header(&r, h::CONTENT_RANGE)?,
+                restriction: false,
+                body: Box::new(io::empty()),
+            },
+            range,
+            size,
+        )?;
+        if r.content_length().is_some_and(|n| n != length) {
+            return Err(Error::Invalid);
+        }
+        let mut data = Vec::with_capacity(length as usize);
+        while let Some(chunk) = r.chunk().await.map_err(|_| Error::Interrupted)? {
+            poll()?;
+            if chunk.len() > (length as usize).saturating_sub(data.len()) {
+                return Err(Error::Invalid);
+            }
+            data.extend_from_slice(&chunk);
+        }
+        if data.len() != length as usize {
+            return Err(Error::Interrupted);
+        }
+        Ok(data)
+    }
+
+    // The runtime owns at most four requests for the one active file. Dropping
+    // the future cancels every sibling. Only the caller can write checkpoints.
+    fn parallel(
+        &mut self,
+        file: &RemoteFile,
+        path: String,
+        range: Range<u64>,
+    ) -> Result<Response<'_>> {
+        if self.batched_file.as_ref() != Some(file)
+            || self.batch.front().is_none_or(|(r, _)| r != &range)
+        {
+            self.batch.clear();
+            self.batched_file = Some(file.clone());
+            let ranges = (range.start..file.size)
+                .step_by(super::CHUNK as usize)
+                .take(4)
+                .map(|n| n..n.saturating_add(super::CHUNK).min(file.size));
+            let result = {
+                let mut jobs = ranges
+                    .map(|r| {
+                        let job = Box::pin(self.section(&path, r.clone(), file.size));
+                        (r, job, None)
+                    })
+                    .collect::<Vec<_>>();
+                drive(
+                    &self.runtime,
+                    std::future::poll_fn(|cx| {
+                        use std::task::Poll;
+                        let mut waiting = false;
+                        for (_, job, out) in &mut jobs {
+                            if out.is_some() {
+                                continue;
+                            }
+                            match job.as_mut().poll(cx) {
+                                Poll::Pending => waiting = true,
+                                Poll::Ready(Err(e))
+                                    if matches!(e, Error::Restricted | Error::Cancelled) =>
+                                {
+                                    return Poll::Ready(Err(e));
+                                }
+                                Poll::Ready(value) => *out = Some(value),
+                            }
+                        }
+                        if waiting {
+                            return Poll::Pending;
+                        }
+                        // No transient retry or serial restart may mask a denial,
+                        // changed representation, malformed header or exhausted budget.
+                        for e in [
+                            Error::Invalid,
+                            Error::Replan,
+                            Error::Throttled,
+                            Error::Unavailable,
+                            Error::Restart,
+                            Error::Interrupted,
+                        ] {
+                            if jobs
+                                .iter()
+                                .any(|(_, _, out)| matches!(out,Some(Err(actual)) if *actual==e))
+                            {
+                                return Poll::Ready(Err(e));
+                            }
+                        }
+                        Poll::Ready(
+                            jobs.iter_mut()
+                                .map(|(r, _, out)| {
+                                    Ok((r.clone(), out.take().ok_or(Error::Invalid)??))
+                                })
+                                .collect::<Result<VecDeque<_>>>(),
+                        )
+                    }),
+                )
+            };
+            self.batch = result?;
+        }
+        let (_, data) = self.batch.pop_front().ok_or(Error::Invalid)?;
+        Ok(Response {
+            status: 206,
+            restriction: false,
+            encoding: None,
+            range: Some(format!(
+                "bytes {}-{}/{}",
+                range.start,
+                range.end - 1,
+                file.size
+            )),
+            body: Box::new(io::Cursor::new(data)),
+        })
+    }
     fn body(&self, response: reqwest::Response) -> Body {
         Body {
             runtime: self.runtime.clone(),
@@ -377,7 +516,7 @@ impl Hub {
         }
     }
     fn json(&self, path: &str) -> Result<Vec<u8>> {
-        let r = self.fetch(path, None, &mut web::Attempts::default())?;
+        let r = drive(&self.runtime, self.fetch(path, None, &RefCell::default()))?;
         if r.status().as_u16() != 200 || r.content_length().is_some_and(|n| n > LIMIT) {
             return Err(Error::Invalid);
         }
@@ -431,16 +570,33 @@ impl Hub {
     }
 }
 impl RangeSource for Hub {
+    fn isolated_retry(&mut self, file: &RemoteFile) -> Result<()> {
+        self.stream = None;
+        self.batch.clear();
+        self.serial = Some(file.request()?);
+        Ok(())
+    }
+    fn revalidate(&mut self, file: &RemoteFile) -> Result<()> {
+        let version = self.resolve(&file.repo, &file.revision)?;
+        if !version.files.contains(file) {
+            return Err(Error::Replan);
+        }
+        Ok(())
+    }
     fn interrupted(&mut self) -> Result<()> {
         self.stream = None;
         poll()?;
-        match self.attempts.decide(0, false, false, None, jitter()) {
+        match self
+            .attempts
+            .borrow_mut()
+            .decide(0, false, false, None, jitter())
+        {
             web::Decision::WaitMillis(ms) => backoff(ms),
             _ => Err(Error::Interrupted),
         }
     }
     fn committed(&mut self) {
-        self.attempts.progress();
+        self.attempts.borrow_mut().progress();
     }
 
     fn open(&mut self, file: &RemoteFile, range: Range<u64>) -> Result<Response<'_>> {
@@ -448,6 +604,16 @@ impl RangeSource for Hub {
             return Err(Error::Invalid);
         }
         let path = file.request()?;
+        if file.size > 256 << 20
+            && file.hash.is_some()
+            && self.serial.as_ref() != Some(&path)
+            && range.start.is_multiple_of(super::CHUNK)
+            && range.end == range.start.saturating_add(super::CHUNK).min(file.size)
+        {
+            self.stream = None;
+            return self.parallel(file, path, range);
+        }
+        self.batch.clear();
         // One bounded HTTP stream per contiguous suffix. The transfer engine
         // independently validates and commits each 8 MiB section in order.
         if !self
@@ -457,10 +623,10 @@ impl RangeSource for Hub {
         {
             self.stream = None;
             let whole = range.start..file.size;
-            let mut attempts = std::mem::take(&mut self.attempts);
-            let result = self.fetch(&path, Some(whole.clone()), &mut attempts);
-            self.attempts = attempts;
-            let r = result?;
+            let r = drive(
+                &self.runtime,
+                self.fetch(&path, Some(whole.clone()), &self.attempts),
+            )?;
             let code = r.status().as_u16();
             let actual = header(&r, h::CONTENT_RANGE)?;
             if code == 200 && range.start == 0 && actual.is_none() {
@@ -576,6 +742,9 @@ impl Snapshot {
             };
             let mut attempt = |name: &str| -> Result<(u64, String)> {
                 poll()?;
+                if name == retry {
+                    source.isolated_retry(file)?;
+                }
                 let sub = folder(&result.directory, name)?;
                 let mut sink = sub.part().map_err(|_| Error::Storage)?;
                 let previous = sink.checkpoints()?.last().map_or(0, |p| p.end);

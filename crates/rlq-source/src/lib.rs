@@ -143,6 +143,14 @@ pub trait RangeSource {
         Err(Error::Interrupted)
     }
     fn committed(&mut self) {}
+    /// A retry directory may have been created by a server ignoring ranges.
+    fn isolated_retry(&mut self, _file: &RemoteFile) -> Result<()> {
+        Ok(())
+    }
+    /// Only recheck the exact approved revision. Never follow a moving branch.
+    fn revalidate(&mut self, _file: &RemoteFile) -> Result<()> {
+        Ok(())
+    }
     fn open(&mut self, file: &RemoteFile, range: Range<u64>) -> Result<Response<'_>>;
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -270,6 +278,11 @@ fn transfer_reporting(
                 Ok(())
             })();
             match outcome {
+                Err(Error::Replan) => {
+                    poll()?;
+                    source.revalidate(file)?;
+                    return Err(Error::Replan);
+                }
                 Err(Error::Interrupted) => {
                     poll()?;
                     source.interrupted()?;

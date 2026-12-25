@@ -61,6 +61,9 @@ def acquire(root, vault, source, offline, sha):
     authenticated = False
     requests = []
     streams = []
+    chunk = 8 << 20
+    overlap = threading.Barrier(4, timeout=15)
+    draining = threading.Barrier(4, timeout=15)
     cut = threading.Event()
     release = threading.Event()
 
@@ -86,14 +89,18 @@ def acquire(root, vault, source, offline, sha):
             name = self.path.removeprefix(prefix)
             path = files[name]
             size = path.stat().st_size
-            start = CUT if (weights, 0) in streams and name == weights else 0
-            assert self.headers["Range"] == f"bytes={start}-{size-1}"
+            first, last = self.headers["Range"].removeprefix("bytes=").split("-")
+            start, end = int(first), int(last)+1
+            assert start % chunk == 0 and end == min(start+chunk, size)
             streams.append((name, start))
+            if name == weights and start < 4 * chunk:
+                overlap.wait()
             self.send_response(206)
-            self.send_header("Content-Range", f"bytes {start}-{size-1}/{size}")
-            self.send_header("Content-Length", str(size-start))
+            self.send_header("Content-Range", f"bytes {start}-{end-1}/{size}")
+            self.send_header("Content-Length", str(end-start))
             self.end_headers()
-            count = CUT+TAIL if name == weights and start == 0 else size-start
+            interrupt = name == weights and start == CUT and not release.is_set()
+            count = TAIL if interrupt else end-start
             with path.open("rb") as src:
                 src.seek(start)
                 while count:
@@ -102,7 +109,9 @@ def acquire(root, vault, source, offline, sha):
                     self.wfile.write(data)
                     count -= len(data)
             self.close_connection = True
-            if name == weights and start == 0:
+            if name == weights and CUT <= start < CUT + 4*chunk and not release.is_set():
+                draining.wait()
+            if interrupt:
                 cut.set()
                 release.wait(30)
 
@@ -172,14 +181,16 @@ def acquire(root, vault, source, offline, sha):
                 result = save("--apply-plan", preview, "--yes", code=0 if attempt else 130)
                 if not attempt:
                     assert not list((vault/"models").iterdir())
-                    assert streams[-1] == (weights, 0)
+                    assert sorted(offset for name, offset in streams if name == weights) == list(range(0, CUT+4*chunk, chunk))
+                    prior = len(streams)
                     print("Interrupted after", CUT+TAIL, flush=True)
             assert result["reused_bytes"] == CUT + sum(
                 p.stat().st_size for n, p in files.items() if n != weights)
             record = json.loads((vault / "models/input" / (REV[:12]+"-original") / "model.json").read_bytes())
             assert record["variant"]["label"] == "original"
             assert {f["role"] for f in record["files"]} == {"template", "licence", "weights"}
-            assert streams == [(n, 0) for n in sorted(files)] + [(weights, CUT)]
+            assert [pair for pair in streams if pair[0] != weights] == [(n, 0) for n in sorted(files) if n != weights]
+            assert sorted(streams[prior:]) == [(weights, n) for n in range(CUT, files[weights].stat().st_size, chunk)]
             print("Validated and reused", CUT, "bytes without requesting companions again", flush=True)
             return result
         finally:
