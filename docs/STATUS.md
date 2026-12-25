@@ -443,3 +443,7 @@ Model, fit, actions, schema, CLI, English and tests/fit.py. Format, policy, sche
 ### 3.7 Exercise Fluent fallback and pseudo-localisation
 
 Actions locale module, English and pseudo resources, CLI and tests/language.py. Format, policy, schema, Clippy, locked build, 113 workspace tests, deny and diff passed. Verified plurals, UTC date rollover, invalid date rejection, 80-column English help and error ID stability on both aliases. Asked for owner language. Translation, config persistence, human and screen-reader qualification pending.
+
+### 3.8 Rehearse save, check, backup and repair with disposable data
+
+English help, docs/USABILITY.md and tests/walkthrough.py. Format, policy, schema, Clippy, build, 113 workspace tests, deny, diff, language and plain CLI rehearsal passed. Repaired a changed byte and compared both copies. Same host and disk only. Five consented unaided sessions and independent devices pending. Gate 3 deferred.

@@ -2,12 +2,10 @@ help = Reliquary-ai · Local model archives
     Use reliquary or rlq with an absolute --vault path.
     Set RELIQUARY_HOME to a separate private directory for local records.
 
-    pack export FILE           Export checked Hub selections to a new TOML file.
-    pack save FILE             Recheck and save one pinned entry. For collections,
-                               choose --index N, starting at 1. Use full paths.
-    save --plan 250GB --for coding,writing    Estimate backup space offline.
-    save --later OWNER/MODEL   Remember a repository locally.
-    check --sources            Review public source changes with approval.
+    First time? Choose an empty location on a healthy drive. For example,
+    rlq vault create "/path/to/new-vault"
+    Then use --vault "/path/to/new-vault" with each command below.
+
     save NAME                  Find up to three public Hub candidates.
     save OWNER/MODEL           Archive public files at --revision REV.
                                --limit 5MB/s --between 22:00-07:00 (local time)
@@ -19,9 +17,22 @@ help = Reliquary-ai · Local model archives
     save HTTPS_URL             Save one public binary file [--sha256 DIGEST].
                                --alternative-for OWNER/REPO requires --sha256,
                                --revision COMMIT and one exact --include PATH.
-    save FOLDER                Save a local folder as an archive.
+    save FOLDER                Save a local folder. Use its full path.
     add --discover             List local provider candidates without copying.
     add FOLDER [--discover]    Preview or copy a local archive.
+    list [MODEL]               Find saved models, their IDs and last checks.
+    check MODEL --quick        Compare file details with the last full check.
+    check MODEL --no-repair    Check all saved bytes without writing.
+    check MODEL                Review repairs before choosing to apply them.
+    copy DRIVE [--model ID]    Back up all sealed models or one selected model.
+
+    More commands
+    pack export FILE           Export checked Hub selections to a new TOML file.
+    pack save FILE             Recheck and save one pinned entry. For collections,
+                               choose --index N, starting at 1. Use full paths.
+    save --plan 250GB --for coding,writing    Estimate backup space offline.
+    save --later OWNER/MODEL   Remember a repository locally.
+    check --sources            Review public source changes with approval.
     check --drill              Verify every model offline and report gaps.
     open                       Show local requirements if chat cannot start.
     shrink MODEL --dry-run     Inspect the precision of the stored weights.
@@ -30,16 +41,10 @@ help = Reliquary-ai · Local model archives
                                --context sets the number of tokens.
     engines list               List local engine folders without running them.
                                --check contacts GitHub for release metadata.
-    list [MODEL]               Show sealed entries and last known drives.
-    check MODEL --quick        Compare file details with the last full check.
-    check MODEL --no-repair    Check all saved bytes without writing.
-    check MODEL                Preview verified repairs.
-    copy DRIVE [--model ID]    Back up all sealed models or one selected model.
-
-    More commands
     vault create PATH [--name LABEL]     Set up a new vault.
     vault list | register PATH | forget ID
     check MODEL --from DRIVE --restore-to DRIVE
+                               Read a backup and recover onto another drive.
     settings set priority MODEL high|normal
     settings set copies MODEL NUMBER|default
     remove MODEL [--now] | trash list | trash empty [--model ID]
@@ -52,7 +57,8 @@ help = Reliquary-ai · Local model archives
     Use --dry-run for a preview. Scripts need --yes to apply changes.
     Use --json for scripts or --plain for text.
     Hub search and save require network access.
-    This development build leaves drive independence unconfirmed.
+    Two folders on one disk can both be lost if that disk fails.
+    This build cannot confirm that your copies are on independent drives.
 invalid = Reliquary-ai does not recognise this command. Your files are unchanged.
     Run reliquary --help to see the available options.
 version = Reliquary-ai { $version }
