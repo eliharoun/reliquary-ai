@@ -113,19 +113,61 @@ pub struct Variant<'a> {
     pub rank: u8,
 }
 
+fn labels(stem: &str) -> impl Iterator<Item = &str> {
+    stem.rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+}
+
 fn rank(stem: &str) -> u8 {
-    let upper = stem.to_ascii_uppercase();
-    if upper.contains("Q4_K_M") {
-        0
-    } else if upper.contains("Q4") {
-        1
-    } else if upper.contains("Q5") {
-        2
-    } else if upper.contains("Q8") {
-        3
-    } else {
-        4
+    labels(stem)
+        .map(|token| match token.to_ascii_uppercase().as_str() {
+            "Q4_K_M" => 0,
+            "Q4" | "Q4_0" | "Q4_1" | "Q4_K" | "Q4_K_S" | "IQ4_NL" | "IQ4_XS" => 1,
+            "Q5" | "Q5_0" | "Q5_1" | "Q5_K" | "Q5_K_S" | "Q5_K_M" => 2,
+            "Q8" | "Q8_0" | "Q8_1" | "Q8_K" => 3,
+            _ => 4,
+        })
+        .min()
+        .unwrap_or(4)
+}
+
+/// Choose a provisional primary from a pinned inventory. The caller must
+/// validate the downloaded headers with variants before sealing this choice.
+pub fn choose_gguf<'a>(
+    paths: impl IntoIterator<Item = &'a str>,
+    label: &str,
+) -> Result<Vec<&'a str>> {
+    check(!label.is_empty())?;
+    let mut groups = BTreeMap::new();
+    for path in paths {
+        let Some((stem, ext)) = path.rsplit_once('.') else {
+            continue;
+        };
+        if !ext.eq_ignore_ascii_case("gguf") || role(path, None) != Role::Weights {
+            continue;
+        }
+        let (prefix, i, n) = parse_shard(stem)?;
+        let (total, parts) = groups.entry(prefix).or_insert_with(|| (n, BTreeMap::new()));
+        check(*total == n && parts.insert(i, path).is_none())?;
     }
+    let mut options = Vec::new();
+    for (prefix, (total, parts)) in groups {
+        let auto = label.eq_ignore_ascii_case("gguf");
+        if !auto
+            && !parts.values().any(|p| *p == label)
+            && !labels(prefix).any(|s| s.eq_ignore_ascii_case(label))
+        {
+            continue;
+        }
+        check(parts.len() as u64 == total)?;
+        options.push(Variant {
+            paths: parts.into_values().collect(),
+            rank: if auto { rank(prefix) } else { 0 },
+        });
+    }
+    Ok(preferred(&options)?.paths.clone())
 }
 
 fn parse_shard(stem: &str) -> Result<(&str, u64, u64)> {

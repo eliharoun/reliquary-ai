@@ -124,3 +124,24 @@ fn f05_conflicting_evidence() {
     assert_eq!(role("README.gguf", None), Role::Weights);
     assert!(variants(&[file("group-of-models/x.GGUF", None)]).is_ok_and(|v| v.len() == 1));
 }
+
+#[test]
+fn f05_provisional_families_do_not_mix_or_substitute() {
+    let a = "weights/m-Q4_K_M-00001-of-00002.gguf";
+    let b = "weights/m-Q4_K_M-00002-of-00002.gguf";
+    let q8 = "m-Q8_0.gguf";
+    let paths = [b, q8, "mmproj-Q4_K_M.gguf", "draft-Q4_K_M.gguf", a];
+    for label in ["gguf", "q4_k_m", a] {
+        assert_eq!(choose_gguf(paths, label), Ok(vec![a, b]));
+    }
+    assert_eq!(choose_gguf(paths, "Q8_0"), Ok(vec![q8]));
+    for label in ["Q4", "missing", "draft-Q4_K_M.gguf", "mmproj-Q4_K_M.gguf"] {
+        assert!(choose_gguf(paths, label).is_err());
+    }
+    assert!(choose_gguf([a, q8], "gguf").is_err());
+    assert!(choose_gguf([a, b, a], "gguf").is_err());
+    assert!(choose_gguf([a, b, "other-Q4_K_M.gguf"], "gguf").is_err());
+    assert!(choose_gguf([a, "other/m-Q4_K_M-00002-of-00002.gguf"], "q4_k_m").is_err());
+    assert!(choose_gguf(["a-Q4_K_More.gguf"], "q4_k_m").is_err());
+    assert_eq!(choose_gguf(["a-Q4_K_More.gguf", q8], "gguf"), Ok(vec![q8]));
+}
