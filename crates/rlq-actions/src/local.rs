@@ -112,6 +112,81 @@ fn separate(a: &Path, b: &Path) -> Result<()> {
     }
     Ok(())
 }
+impl Plan {
+    /// Both front ends accept redirected stdin or a single-link regular file.
+    pub fn read_path(path: &Path) -> Result<Self> {
+        let absolute = if path.is_absolute() {
+            path.to_owned()
+        } else {
+            std::env::current_dir()
+                .map_err(|_| Fault::Storage)?
+                .join(path)
+        };
+        let absolute = host_path(absolute)?;
+        let (folder, leaf) = parent(&absolute).map_err(|_| Fault::Invalid)?;
+        let file = folder.read(leaf).map_err(|_| Fault::Invalid)?;
+        let mut bytes = Vec::new();
+        file.take((16 << 20) + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| Fault::Invalid)?;
+        Self::parse(&bytes)
+    }
+}
+
+pub enum VaultChoice {
+    None,
+    Known(PathBuf),
+    Ambiguous(Vec<String>),
+}
+/// Read local history without probing historical drive paths or creating state.
+pub fn history(home: &Path) -> Result<Catalogue> {
+    let Some(local) = optional(Directory::absolute(&host_path(home.to_owned())?))? else {
+        return Ok(Catalogue::default());
+    };
+    local.require_local_write()?;
+    read_catalogue(&local)
+}
+/// Only an already registered, matching descriptor may supply an implicit vault.
+/// An occupied but invalid path is a conflict, never a reason to choose another.
+pub fn select_vault(home: &Path, executable: &Path, historical: bool) -> Result<VaultChoice> {
+    let known = history(home)?;
+    let mut connected = Vec::new();
+    let containing = known
+        .drives
+        .iter()
+        .filter(|(_, drive)| executable.starts_with(&drive.path))
+        .max_by_key(|(_, drive)| drive.path.len())
+        .map(|(id, _)| id);
+    for (id, drive) in &known.drives {
+        if containing.is_some_and(|root| root != id) {
+            continue;
+        }
+        let path = host_path(PathBuf::from(&drive.path))?;
+        let Some(root) = optional(Directory::absolute(&path))? else {
+            continue;
+        };
+        let v = Vault::open(root).map_err(|_| Fault::Damage)?;
+        if v.id.to_string() != *id
+            || v.public_key != drive.key
+            || drive.descriptor.as_deref() != Some(v.descriptor_digest())
+        {
+            return Err(Fault::Damage);
+        }
+        if v.needs_upgrade() {
+            return Err(Fault::Unsupported);
+        }
+        connected.push((id, path));
+    }
+    Ok(match connected.as_slice() {
+        [(_, path)] => VaultChoice::Known(path.clone()),
+        [] if historical && known.drives.len() == 1 => VaultChoice::Known(PathBuf::from(
+            &known.drives.values().next().ok_or(Fault::Missing)?.path,
+        )),
+        [] => VaultChoice::None,
+        _ => VaultChoice::Ambiguous(connected.into_iter().map(|(id, _)| id.clone()).collect()),
+    })
+}
+
 impl Context {
     pub fn new(home: PathBuf, vault: PathBuf, offline: bool) -> Result<Self> {
         let home = host_path(home)?;
@@ -157,6 +232,9 @@ impl Context {
             }
         }
         Ok(v)
+    }
+    pub fn free_space(&self) -> Result<u64> {
+        Ok(self.open()?.root.available()?.1)
     }
     pub fn unfinished(&self) -> Result<Vec<Unfinished>> {
         let Some(local) = self.local(false)? else {

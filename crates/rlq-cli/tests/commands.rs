@@ -392,3 +392,92 @@ fn permanent_requires_exact_approval() -> Result<(), Box<dyn std::error::Error>>
     fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn guarded_plan_paths_and_vault_selection() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::symlink;
+    let base = std::env::temp_dir()
+        .canonicalize()?
+        .join(format!("selection-{}", std::process::id()));
+    fs::create_dir(&base)?;
+    let run = |args: &[&str],
+               env: Option<&str>,
+               status: i32|
+     -> Result<Value, Box<dyn std::error::Error>> {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rlq"));
+        cmd.env_clear()
+            .env("RELIQUARY_HOME", base.join("home"))
+            .current_dir(&base)
+            .args(["--offline", "--json"])
+            .args(args);
+        if let Some(v) = env {
+            cmd.env("RELIQUARY_VAULT", v);
+        }
+        let r = cmd.output()?;
+        let v: Value = serde_json::from_slice(&r.stdout)?;
+        assert_eq!(r.status.code(), Some(status), "{v}");
+        Ok(v)
+    };
+    let first = base.join("first");
+    let second = base.join("second");
+    let a = first.to_str().ok_or("first")?;
+    let b = second.to_str().ok_or("second")?;
+    run(&["vault", "list"], None, 0)?;
+    assert!(!base.join("home").exists());
+    let plan = run(&["vault", "create", a, "--dry-run"], None, 0)?;
+    fs::create_dir(base.join("plans"))?;
+    let file = base.join("plans/valid");
+    fs::write(&file, plan.to_string())?;
+    let apply =
+        |path: &str, status| run(&["--vault", a, "--apply-plan", path, "--yes"], None, status);
+    symlink("plans", base.join("linked"))?;
+    symlink("plans/valid", base.join("alias"))?;
+    apply("linked/valid", 2)?;
+    apply("alias", 2)?;
+    fs::hard_link(&file, base.join("hard"))?;
+    apply("plans/valid", 2)?;
+    fs::remove_file(base.join("hard"))?;
+    assert!(!first.exists());
+    apply("plans/valid", 0)?;
+    fs::create_dir(base.join("payload"))?;
+    fs::write(base.join("payload/file"), b"example")?;
+    run(
+        &[
+            "add",
+            base.join("payload").to_str().ok_or("payload")?,
+            "--yes",
+        ],
+        None,
+        0,
+    )?;
+    run(&["list"], None, 0)?;
+    run(&["vault", "create", b, "--yes"], None, 0)?;
+    let before = fs::read(base.join("home/drives.json"))?;
+    let ambiguous = run(&["list"], None, 4)?;
+    assert_eq!(
+        ambiguous.pointer("/error/code").and_then(Value::as_str),
+        Some("VAULT_AMBIGUOUS")
+    );
+    assert_eq!(
+        ambiguous
+            .pointer("/error/vault_ids")
+            .and_then(Value::as_array)
+            .map(Vec::len),
+        Some(2)
+    );
+    let selected = run(&["--vault", a, "list"], Some(b), 0)?;
+    assert_eq!(selected, run(&["list"], Some(a), 0)?);
+    assert_ne!(selected, run(&["list"], Some(b), 0)?);
+    assert!(
+        matches!(rlq_actions::select_vault(&base.join("home"), &first.join("reliquary/rlq"),false),Ok(rlq_actions::VaultChoice::Known(v)) if v==first)
+    );
+    run(&["vault", "list"], None, 0)?;
+    fs::rename(&second, base.join("gone"))?;
+    assert_eq!(selected, run(&["list"], None, 0)?);
+    symlink(&first, &second)?;
+    let fault = run(&["list"], None, 6)?;
+    assert_eq!(fault.get("ok"), Some(&Value::Bool(false)));
+    assert_eq!(fs::read(base.join("home/drives.json"))?, before);
+    fs::remove_dir_all(base)?;
+    Ok(())
+}

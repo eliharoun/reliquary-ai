@@ -9,10 +9,14 @@ import tempfile
 import time
 
 
-def run(root, binary, selection, expected, response):
+def run(root, binary, selection, expected, response, known=False):
     master, slave = pty.openpty()
     env = dict(RELIQUARY_HOME=str(root/"private"), RELIQUARY_VAULT=str(root/"vault"),
                RELIQUARY_OFFLINE="1", HOME=str(root), NO_COLOR="1", TERM="dumb")
+    if known:
+        del env["RELIQUARY_VAULT"]
+        env["RELIQUARY_HOME"] = str(root/"local")
+        before = (root/"local/drives.json").read_bytes()
     with subprocess.Popen([binary, "--plain"], env=env, stdin=slave, stdout=slave,
                           stderr=slave, close_fds=True) as child:
         try:
@@ -29,7 +33,12 @@ def run(root, binary, selection, expected, response):
                     break
             assert child.poll() == expected, bytes(data)
             assert response in data and b"\x1b" not in data
-            assert not (root/"private").exists()
+            if known:
+                assert b"Available space" in data and b"rlq check" in data
+                assert data.index(b"Available space") < data.index(b"Choose an action")
+                assert before == (root/"local/drives.json").read_bytes()
+            else:
+                assert not (root/"private").exists()
         finally:
             if child.poll() is None:
                 child.kill()
@@ -49,6 +58,7 @@ def deletion(root, binary):
     (source/"content").write_bytes(b"preserve")
     invoke("vault","create","--yes")
     model=invoke("add",source,"--yes")["model_id"]
+    run(root, binary, b"9", 130, model.encode(), known=True)
     for response,code in (("",130),("yes",130),("other",130),(model,0)):
         master, slave = pty.openpty()
         with subprocess.Popen([binary,"--plain","remove",model,"--now","--yes","--permanently"],

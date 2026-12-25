@@ -18,7 +18,74 @@ fn line(prompt: &str) -> Result<String> {
     Ok(s.trim().to_owned())
 }
 use std::io::BufRead;
+fn home_path() -> Result<PathBuf> {
+    match std::env::var_os("RELIQUARY_HOME") {
+        Some(h) => Ok(PathBuf::from(h)),
+        None => default_home(),
+    }
+}
+fn dashboard(path: PathBuf) -> Result<()> {
+    let cx = Context::new(home_path()?, path, true)?;
+    let free = match cx.free_space() {
+        Ok(n) => n,
+        Err(Fault::Missing) => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if free < 2 << 30 {
+        emit(true, &t("low-space"))?;
+    }
+    emit(
+        true,
+        &format!("{}  {:.2} GB", t("available"), free as f64 / 1e9),
+    )?;
+    let models = cx.list()?;
+    let c = cx.catalogue()?;
+    let groups = cx.protection(&models, &c)?;
+    let mut names = std::collections::BTreeMap::new();
+    for m in &models {
+        names.insert(m.id.as_str(), m.name.as_str());
+    }
+    if !cx.unfinished()?.is_empty() {
+        emit(true, &t("unfinished-hint"))?;
+    }
+    if groups.is_empty() {
+        return emit(true, &t("empty"));
+    }
+    emit(true, &t("independence"))?;
+    for group in groups.iter().take(5) {
+        let entry = group
+            .current_models
+            .iter()
+            .min_by_key(|e| &e.status)
+            .ok_or(Fault::Damage)?;
+        let name = names.get(entry.model_id.as_str()).ok_or(Fault::Damage)?;
+        emit(true, &safe(name))?;
+        if group.high_priority {
+            emit(true, &t("high-priority"))?;
+        }
+        let key = serde_json::to_value(&entry.status).map_err(|_| Fault::Invalid)?;
+        emit(
+            true,
+            &t(&format!("health-{}", key.as_str().ok_or(Fault::Invalid)?)),
+        )?;
+        emit(
+            true,
+            &format!("rlq check {} --no-repair", safe(&entry.model_id)),
+        )?;
+    }
+    if groups.len() > 5 {
+        emit(true, &t("more-models"))?;
+    }
+    Ok(())
+}
 fn menu(o: &mut Options) -> Result<()> {
+    if let Some(path) = o
+        .vault
+        .clone()
+        .or_else(|| std::env::var_os("RELIQUARY_VAULT").map(PathBuf::from))
+    {
+        dashboard(path)?;
+    }
     let options = [
         "save-local",
         "models",
@@ -97,16 +164,11 @@ fn menu(o: &mut Options) -> Result<()> {
 }
 pub(super) fn load(path: &str) -> Result<Plan> {
     let mut bytes = Vec::new();
-    let mut file: Box<dyn Read> = if path == "-" {
-        Box::new(io::stdin())
-    } else {
-        let p = std::path::Path::new(path);
-        if !p.symlink_metadata().is_ok_and(|m| m.is_file()) {
-            return Err(Fault::Invalid);
-        }
-        Box::new(std::fs::File::open(p).map_err(|_| Fault::Missing)?)
-    };
-    file.by_ref()
+    if path != "-" {
+        return Plan::read_path(std::path::Path::new(path));
+    }
+    io::stdin()
+        .lock()
         .take((16 << 20) + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| Fault::Invalid)?;
@@ -118,7 +180,15 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     if o.command.is_none() && stored.is_none() {
         if interactive && !o.yes && !o.dry_run {
             if o.vault.is_none() && std::env::var_os("RELIQUARY_VAULT").is_none() {
-                let path = PathBuf::from(line("choose-path")?);
+                let exe = std::env::current_exe().map_err(|_| Fault::Storage)?;
+                let path = match select_vault(&home_path()?, &exe, false)? {
+                    VaultChoice::Known(path) => path,
+                    VaultChoice::Ambiguous(_) => {
+                        emit(true, &t("multiple-vaults"))?;
+                        PathBuf::from(line("choose-path")?)
+                    }
+                    VaultChoice::None => PathBuf::from(line("choose-path")?),
+                };
                 if !path.try_exists().map_err(|_| Fault::Storage)? {
                     o.command = Some(Cmd::Vault {
                         action: Drive::Create {
@@ -144,10 +214,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     {
         install_interrupt()?;
     }
-    let home = match std::env::var_os("RELIQUARY_HOME") {
-        Some(h) => PathBuf::from(h),
-        None => default_home()?,
-    };
+    let home = home_path()?;
     let explicit = match &o.command {
         Some(Cmd::Vault {
             action: Drive::Create { path, .. },
@@ -186,6 +253,59 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             0,
             success(action, json!(discovery), &[t("unverified-candidates")]),
         ));
+    }
+    if vault.is_none() {
+        match &o.command {
+            Some(Cmd::Vault {
+                action: Drive::List,
+            })
+            | Some(Cmd::Log)
+            | Some(Cmd::Settings {
+                action: None | Some(Setting::Get),
+            })
+            | Some(Cmd::Recovery {
+                action: Recovery::Verify { .. },
+            }) => {
+                if o.yes || o.dry_run || stored.is_some() || o.permanently {
+                    return Err(Fault::Invalid);
+                }
+                let (id, data) = match &o.command {
+                    Some(Cmd::Log) => ("log", json!({"history":history(&home)?.history})),
+                    Some(Cmd::Settings { .. }) => {
+                        ("settings.get", json!({"high":history(&home)?.high}))
+                    }
+                    Some(Cmd::Recovery {
+                        action: Recovery::Verify { folder },
+                    }) => ("recovery.verify", verify_evidence(folder)?),
+                    _ => ("vault.list", json!({"drives":history(&home)?.drives})),
+                };
+                return Ok((0, success(id, data, &[])));
+            }
+            Some(Cmd::Vault {
+                action: Drive::Forget { id },
+            }) => {
+                let c = history(&home)?;
+                vault = Some(PathBuf::from(&c.drives.get(id).ok_or(Fault::Missing)?.path));
+            }
+            Some(Cmd::Vault {
+                action: Drive::Create { .. },
+            }) => {}
+            _ => {
+                let exe = std::env::current_exe().map_err(|_| Fault::Storage)?;
+                match select_vault(&home, &exe, matches!(o.command, Some(Cmd::List { .. })))? {
+                    VaultChoice::Known(path) => vault = Some(path),
+                    VaultChoice::Ambiguous(ids) if !interactive || stored.is_some() => {
+                        return Ok((
+                            4,
+                            json!({"schema":1,"action":"vault.select","ok":false,"warnings":[],"error":{
+                            "code":"VAULT_AMBIGUOUS","message":t("multiple-vaults"),"safe":t("safe"),"vault_ids":ids,"next":["rlq vault list"]}}),
+                        ));
+                    }
+                    VaultChoice::Ambiguous(_) => emit(true, &t("multiple-vaults"))?,
+                    VaultChoice::None => {}
+                }
+            }
+        }
     }
     if vault.is_none() && interactive && stored.is_none() {
         vault = Some(line("choose-path")?.into());

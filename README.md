@@ -2,6 +2,14 @@
 
 This development build saves local folders, checks signed archives and repairs recoverable damage offline. Stage 1 qualification is incomplete. Keep your originals and use disposable copies for testing. Native Windows writes and model execution are unavailable. See [the test ledger](docs/STATUS.md) before relying on this build.
 
+Use `rlq vault list` to see remembered locations without selecting a vault.
+On Unix, `--vault` takes precedence over `RELIQUARY_VAULT`. With neither set,
+the CLI looks for a registered vault containing the executable or a single
+connected registration matching the original ID, key and descriptor. When
+several match, specify a path. An unavailable location can still have a
+historical inventory. Use physical paths without links for saved plans or
+pass the JSON on standard input with `--apply-plan -`.
+
 ## Try a local archive
 
 Build with the pinned Rust toolchain from the workspace root. The commands below use a Unix shell and an existing private directory on a supported local filesystem. Set the example paths to physical absolute paths without links. Keep local records, input and vault separate. The parent of each new folder must exist. macOS tests used APFS. At least 2 GiB of free space must remain after the operation.
