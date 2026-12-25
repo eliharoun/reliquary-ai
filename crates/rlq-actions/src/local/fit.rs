@@ -129,3 +129,64 @@ impl Context {
         })
     }
 }
+
+impl Context {
+    /// This inspection cannot authorise a subsequent launch.
+    pub fn run_check(&self, selector: &str, context: Option<u64>) -> Result<RunCheck> {
+        if context == Some(0) {
+            return Err(Fault::Invalid);
+        }
+        let (vault, dir, model, check) = self.scan(selector)?;
+        if !model.confirmed {
+            return Err(Fault::UnknownIdentity);
+        }
+        if !check.intact() {
+            return Err(Fault::Damage);
+        }
+        let (reference, _) = disk::metadata(&vault, &dir)?;
+        if *reference.pin() != check.pin {
+            return Err(Fault::Changed);
+        }
+        let field = |key: &str| {
+            reference
+                .manifest()
+                .data
+                .pointer(key)
+                .and_then(|x| x.as_str())
+        };
+        let status = if field("/variant/purpose") != Some("ready") {
+            RunStatus::ArchiveOnly
+        } else if field("/capabilities/chat") == Some("incomplete") {
+            RunStatus::Incomplete
+        } else {
+            let entry = field("/variant/entry")
+                .and_then(|p| p.strip_prefix("files/"))
+                .ok_or(Fault::Damage)?;
+            let facts =
+                rlq_model::gguf(&dir.read_path(field("/variant/entry").ok_or(Fault::Damage)?)?)
+                    .map_err(|_| Fault::Unsupported)?;
+            if !facts.tokenizer || !facts.template {
+                RunStatus::Incomplete
+            } else {
+                let fit = self.fit(Some(&model.id), None, context)?;
+                let row = fit
+                    .estimates
+                    .iter()
+                    .find(|row| row.variant.as_deref() == Some(entry))
+                    .and_then(|r| r.estimate.as_ref())
+                    .ok_or(Fault::Unsupported)?;
+                match row.rating {
+                    rlq_fit::Rating::TooLarge => RunStatus::TooLarge,
+                    _ if row.qualified => RunStatus::Unsupported,
+                    _ => RunStatus::MissingRuntime,
+                }
+            }
+        };
+        Ok(RunCheck {
+            model_id: model.id,
+            status,
+            execution: false,
+            history: false,
+        })
+    }
+}

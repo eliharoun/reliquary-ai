@@ -43,6 +43,10 @@ def exercise(root):
         return {p:p.stat().st_mtime_ns for p in root.rglob("*")}
     before=snapshot()
     for binary in ["rlq","reliquary"]:
+        preview=run(binary,"run","sample","--no-history","--dry-run")
+        assert preview["status"]=="archive_only" and not preview["execution"]
+        run(binary,"run","sample","--yes",status=6)
+        run(binary,"run","sample","--engine","../malicious",status=2)
         report=run(binary,"fit","--on","16GB Mac")
         assert not report["measured"] and report["hardware"]["unified"]
         row,=report["estimates"]

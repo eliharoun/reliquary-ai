@@ -251,3 +251,6 @@ fit-memory = Estimated working memory
 fit-context = Context in tokens
 fit-qualified = Rough estimate from file sizes. Actual memory use may be higher.
 fit-shorter = A shorter context may fit. Try --context
+run-archive = This copy is for preservation. Select a verified GGUF variant to run.
+run-incomplete = This model lacks an embedded tokenizer or chat template.
+run-runtime = No compatible runtime has been verified. Check the engine inventory.

@@ -658,6 +658,23 @@ fn f05_f16_verify_selected_headers_and_revision_collisions() -> Test {
     assert!(vault.models.entries()?.is_empty());
     let a = save("a.gguf", "model", digest(&data))?;
     let b = save("b.gguf", "model", digest(&data))?;
+    let d = vault.models.child("model")?.child(&a.leaf)?;
+    let (reference, _) = metadata(&vault, &d)?;
+    let record = &reference.manifest().data;
+    assert_eq!(
+        record.pointer("/variant/purpose").and_then(|v| v.as_str()),
+        Some("ready")
+    );
+    assert_eq!(
+        record.pointer("/variant/entry").and_then(|v| v.as_str()),
+        Some("files/a.gguf")
+    );
+    assert_eq!(
+        record
+            .pointer("/capabilities/chat")
+            .and_then(|v| v.as_str()),
+        Some("incomplete")
+    );
     assert_eq!(a.leaf, "cccccccccccc-q4_k_m");
     assert_ne!(a.leaf, b.leaf);
     assert_eq!(

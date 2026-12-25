@@ -472,10 +472,19 @@ fn archive_text() -> Result<String> {
 
 /// Validate inert payloads after copying and before signing. A generic
 /// archive makes no structural claims and can preserve unknown formats.
-fn verify_selection(payload: &Directory, plan: &Inventory, variant: &str) -> Result<()> {
+struct Selected {
+    entry: String,
+    tokenizer: bool,
+    template: bool,
+}
+fn verify_selection(
+    payload: &Directory,
+    plan: &Inventory,
+    variant: &str,
+) -> Result<Option<Selected>> {
     use rlq_model::{Candidate, Role, role};
     if variant == "archive" {
-        return Ok(());
+        return Ok(None);
     }
     let mut weights = plan.files.keys().filter(|p| role(p, None) == Role::Weights);
     if variant == "original" {
@@ -525,8 +534,15 @@ fn verify_selection(payload: &Directory, plan: &Inventory, variant: &str) -> Res
                     .first()
                     .is_some_and(|v| v.paths.len() == candidates.len()),
         )?;
+        let path = variants.first().and_then(|v| v.paths.first()).ok_or(BAD)?;
+        let primary = candidates.iter().find(|c| c.path == *path).ok_or(BAD)?;
+        return Ok(Some(Selected {
+            entry: format!("files/{path}"),
+            tokenizer: primary.facts.tokenizer,
+            template: primary.facts.template,
+        }));
     }
-    Ok(())
+    Ok(None)
 }
 
 pub fn protection(lengths: &[u64]) -> Result<(u64, u64)> {
@@ -685,9 +701,10 @@ pub fn archive(
     if plan.kind == "lmstudio" {
         plan.validate_provider(&payload)?;
     }
-    if let Some(origin) = &plan.origin {
-        verify_selection(&payload, plan, &origin.variant)?;
-    }
+    let selected = match &plan.origin {
+        Some(o) => verify_selection(&payload, plan, &o.variant)?,
+        None => None,
+    };
     let expected = incoming
         .iter()
         .map(|(path, len, hash)| scan::Incoming {
@@ -735,13 +752,38 @@ pub fn archive(
     if licence.is_none() && !missing.contains(&"licence") {
         missing.push("licence");
     }
+    let (purpose, entry, chat) = if let Some(selected) = selected {
+        // A runtime-oriented selection does not confer compatibility.
+        // External tokenizer or template execution is never inferred.
+        for (key, present) in [
+            ("tokenizer", selected.tokenizer),
+            ("template", selected.template),
+        ] {
+            if present {
+                missing.retain(|s| *s != key);
+            }
+        }
+        (
+            "ready",
+            Some(selected.entry),
+            if selected.tokenizer && selected.template {
+                "unknown"
+            } else {
+                "incomplete"
+            },
+        )
+    } else if origin.is_some() && variant == "original" {
+        ("original", None, "unknown")
+    } else {
+        ("archive", None, "unknown")
+    };
     let record = json!({
     "format":1,"id":id,"name":name,"slug":name,"publisher":null,"original_publisher":null,
     "source":{"kind":plan.kind,"saved_at":jiff::Timestamp::now().to_string(),"repo":origin.map(|o|&o.repo),"revision":origin.map(|o|&o.revision),"requested":origin.map(|o|&o.requested)},
-    "variant":{"purpose":"archive","label":variant,"entry":null,"projector":null},
+    "variant":{"purpose":purpose,"label":variant,"entry":entry,"projector":null},
     "licence":{"id":licence,"file":licence_file,"allows_sharing":false,"gated":false},
     "files":files,"total_bytes":plan.total()?,"model":{"format":"unknown"},
-    "capabilities":{"chat":"unknown","vision":"unknown"},"missing":missing,
+    "capabilities":{"chat":chat,"vision":"unknown"},"missing":missing,
     "repair":{"format":"rlq-rs-1","index_sha256":index_hash,"recovery_sha256":hex_digest(seal.recovery_hash)},
     "content_id":content,"made_by":"Reliquary-ai 0.1.0"
     });

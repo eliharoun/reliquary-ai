@@ -2693,6 +2693,43 @@
     "title": "QuickInspection",
     "type": "object"
   },
+  "run": {
+    "$defs": {
+      "RunStatus": {
+        "enum": [
+          "archive_only",
+          "incomplete",
+          "too_large",
+          "unsupported",
+          "missing_runtime"
+        ],
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "execution": {
+        "type": "boolean"
+      },
+      "history": {
+        "type": "boolean"
+      },
+      "model_id": {
+        "type": "string"
+      },
+      "status": {
+        "$ref": "#/$defs/RunStatus"
+      }
+    },
+    "required": [
+      "model_id",
+      "status",
+      "execution",
+      "history"
+    ],
+    "title": "RunCheck",
+    "type": "object"
+  },
   "search": {
     "$defs": {
       "Choice": {

@@ -356,6 +356,28 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }};
     }
     let input = match o.command {
+        Some(Cmd::Run {
+            model,
+            engine,
+            context,
+            no_history: _,
+        }) => {
+            *action = "run";
+            if stored.is_some()
+                || (o.yes && o.dry_run)
+                || engine.as_deref().is_some_and(|e| e != "llama.cpp")
+            {
+                return Err(Fault::Invalid);
+            }
+            let report = json!(cx.run_check(&model, context)?);
+            if o.dry_run {
+                return Ok((0, success("run", report, &[])));
+            }
+            return Ok((
+                6,
+                json!({"schema":1,"action":"run","ok":false,"error":{"code":"RUN_UNAVAILABLE","message":text(&report),"inspection":report,"safe":t("safe"),"next":["rlq fit","rlq engines list"]},"warnings":[]}),
+            ));
+        }
         Some(Cmd::Fit { model, on, context }) => look!(
             "fit",
             json!(cx.fit(model.as_deref(), on.as_deref(), context)?)

@@ -45,6 +45,15 @@ struct Options {
 }
 #[derive(Subcommand)]
 enum Cmd {
+    Run {
+        model: String,
+        #[arg(long)]
+        engine: Option<String>,
+        #[arg(long)]
+        context: Option<u64>,
+        #[arg(long)]
+        no_history: bool,
+    },
     Fit {
         model: Option<String>,
         #[arg(long)]
@@ -231,6 +240,15 @@ fn show_checks(out: &mut String, data: &Value) {
 fn text(data: &Value) -> String {
     if let Some(s) = data.as_str() {
         return s.lines().map(safe).collect::<Vec<_>>().join("\n");
+    }
+    if data.get("execution") == Some(&Value::Bool(false)) {
+        return t(match data.get("status").and_then(Value::as_str) {
+            Some("archive_only") => "run-archive",
+            Some("incomplete") => "run-incomplete",
+            Some("too_large") => "fit-large",
+            Some("missing_runtime") => "run-runtime",
+            _ => "unsupported",
+        });
     }
     if data.get("quick") == Some(&Value::Bool(true)) {
         if data.get("incomplete_scan") == Some(&Value::Bool(true)) {
