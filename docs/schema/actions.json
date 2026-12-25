@@ -505,6 +505,72 @@
     "title": "Discovery",
     "type": "object"
   },
+  "drill": {
+    "$defs": {
+      "RunCheck": {
+        "properties": {
+          "execution": {
+            "type": "boolean"
+          },
+          "history": {
+            "type": "boolean"
+          },
+          "model_id": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/$defs/RunStatus"
+          }
+        },
+        "required": [
+          "model_id",
+          "status",
+          "execution",
+          "history"
+        ],
+        "type": "object"
+      },
+      "RunStatus": {
+        "enum": [
+          "failed_verification",
+          "archive_only",
+          "incomplete",
+          "too_large",
+          "unsupported",
+          "missing_runtime"
+        ],
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "capability_passes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "isolation_verified": {
+        "type": "boolean"
+      },
+      "offline": {
+        "type": "boolean"
+      },
+      "outcomes": {
+        "items": {
+          "$ref": "#/$defs/RunCheck"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "offline",
+      "isolation_verified",
+      "capability_passes",
+      "outcomes"
+    ],
+    "title": "Drill",
+    "type": "object"
+  },
   "error": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "enum": [
@@ -2697,6 +2763,7 @@
     "$defs": {
       "RunStatus": {
         "enum": [
+          "failed_verification",
           "archive_only",
           "incomplete",
           "too_large",

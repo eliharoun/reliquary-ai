@@ -411,3 +411,7 @@ Engine provider and archive code plus tests/contracts/ollama.py. Format, policy,
 ### 2.8 Add portable launcher templates and offline open inspection
 
 Packaging templates, English instructions, CLI, tests/launchers.py and tests/fit.py. Format, policy, schema, Clippy, locked build, 104 workspace tests, deny and diff passed. Native Mac argument boundaries and missing-target failure passed. Both aliases preserved fixture state. Signed bundle installation, Windows and Linux execution, proven selection and clean-host browser launch remain pending.
+
+### 2.9 Run a read-only offline collection drill
+
+Actions, schema, CLI, English and tests/fit.py. Format, policy, schema, Clippy, locked build, 104 workspace tests, deny and diff passed. Both aliases passed archive-only checks. Mixed payload damage and intact archive yielded distinct outcomes with no repairs, proof or fixture changes. Pending host change notices, sealed execution, capability evidence and approved report storage. Gate 2 deferred.

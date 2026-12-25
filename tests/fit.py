@@ -43,6 +43,13 @@ def exercise(root):
         return {p:p.stat().st_mtime_ns for p in root.rglob("*")}
     before=snapshot()
     for binary in ["rlq","reliquary"]:
+        result=subprocess.run([Path("target/debug")/binary,"--vault",vault,"--json","check","--drill"],
+            env={"RELIQUARY_HOME":env["RELIQUARY_HOME"]},capture_output=True,timeout=45)
+        assert result.returncode==6, result
+        drill=json.loads(result.stdout)["error"]["inspection"]
+        assert drill["offline"] and not drill["isolation_verified"] and not drill["capability_passes"]
+        assert drill["outcomes"][0]["status"]=="archive_only" and str(root) not in result.stdout.decode()
+        run(binary,"check","sample","--drill",status=2)
         run(binary,"open",status=6)
         assert run(binary,"open","--dry-run")["estimates"]
         preview=run(binary,"run","sample","--no-history","--dry-run")
@@ -60,6 +67,20 @@ def exercise(root):
         run(binary,"fit","--context","4097",status=2)
         run(binary,"fit","--on","unspecified",status=2)
     assert before==snapshot()
+    other=root/"other"
+    other.mkdir()
+    (other/"note.txt").write_text("inert")
+    run("rlq","add",other,"--yes")
+    saved,=(vault/"models").glob("*/*/files/note.txt")
+    saved.write_text("wrong")
+    before=snapshot()
+    damaged=subprocess.run(["target/debug/rlq","--vault",vault,"--json","check","--drill"],
+                           env=env,capture_output=True,timeout=45)
+    assert damaged.returncode==6
+    rows=json.loads(damaged.stdout)["error"]["inspection"]["outcomes"]
+    assert sorted(r["status"] for r in rows)==["archive_only","failed_verification"],rows
+    assert before==snapshot()
+    print("F18 mixed drill passed without writing repairs or earning proof")
     print("F21 offline fit passed for both aliases, two shards and zero writes")
 
 

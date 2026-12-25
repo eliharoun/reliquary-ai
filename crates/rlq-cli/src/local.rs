@@ -142,7 +142,8 @@ fn menu(o: &mut Options) -> Result<()> {
         }),
         1 => Some(Cmd::List { model: None }),
         2 => Some(Cmd::Check {
-            model: line("choose-model")?,
+            model: Some(line("choose-model")?),
+            drill: false,
             no_repair: false,
             quick: false,
             from: vec![],
@@ -341,7 +342,9 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         vault = Some(line("choose-path")?.into());
     }
     let vault = vault.ok_or(Fault::Invalid)?;
-    let offline = o.offline || std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1");
+    let offline = matches!(&o.command, Some(Cmd::Check { drill: true, .. }))
+        || o.offline
+        || std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1");
     let mut cx = Context::new(home, vault.clone(), offline)?;
     if let Some(path) = o.kit {
         cx.select_kit(path, o.kit_key.ok_or(Fault::Invalid)?)?;
@@ -484,11 +487,24 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }
         Some(Cmd::Check {
             model,
+            drill,
             no_repair,
             quick,
             from,
             restore_to,
         }) => {
+            if drill {
+                *action = "check.drill";
+                if stored.is_some() || o.yes || o.dry_run {
+                    return Err(Fault::Invalid);
+                }
+                let report = cx.drill()?;
+                return Ok((
+                    6,
+                    json!({"schema":1,"action":"check.drill","ok":false,"error":{"code":"DRILL_INCOMPLETE","message":t("drill-incomplete"),"safe":t("safe"),"next":["rlq engines list"],"inspection":report},"warnings":[]}),
+                ));
+            }
+            let model = model.ok_or(Fault::Invalid)?;
             *action = "check";
             if quick {
                 if o.yes || o.dry_run || stored.is_some() {

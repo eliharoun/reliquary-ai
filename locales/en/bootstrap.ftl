@@ -15,6 +15,7 @@ help = Reliquary-ai · Local model archives
     save FOLDER                Save a local folder as an archive.
     add --discover             List local provider candidates without copying.
     add FOLDER [--discover]    Preview or copy a local archive.
+    check --drill              Verify every model offline and report gaps.
     open                       Show local requirements if chat cannot start.
     run MODEL --dry-run        Verify the model and inspect launch eligibility.
     fit [MODEL]                Estimate memory. Try --on "32GB Mac".
@@ -270,3 +271,4 @@ chat-input = Your message
 chat-failure = Chat stopped. Open a new private link to try again.
 chat-clear = Clear this page
 open-unavailable = No verified runtime is available for chat. Review memory requirements below.
+drill-incomplete = Offline drill incomplete. No capability or isolation proof was earned.

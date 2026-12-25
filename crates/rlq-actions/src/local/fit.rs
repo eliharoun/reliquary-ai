@@ -137,13 +137,23 @@ impl Context {
             return Err(Fault::Invalid);
         }
         let (vault, dir, model, check) = self.scan(selector)?;
+        self.assess(&vault, &dir, model, check, context)
+    }
+    fn assess(
+        &self,
+        vault: &Vault,
+        dir: &Directory,
+        model: Model,
+        check: Check,
+        context: Option<u64>,
+    ) -> Result<RunCheck> {
         if !model.confirmed {
             return Err(Fault::UnknownIdentity);
         }
         if !check.intact() {
             return Err(Fault::Damage);
         }
-        let (reference, _) = disk::metadata(&vault, &dir)?;
+        let (reference, _) = disk::metadata(vault, dir)?;
         if *reference.pin() != check.pin {
             return Err(Fault::Changed);
         }
@@ -187,6 +197,67 @@ impl Context {
             status,
             execution: false,
             history: false,
+        })
+    }
+}
+
+impl Context {
+    pub fn drill(&self) -> Result<Drill> {
+        if !self.offline {
+            return Err(Fault::Invalid);
+        }
+        let v = self.open()?;
+        let local = self.local(false)?;
+        let mut outcomes = vec![];
+        let failed = |id: String| RunCheck {
+            model_id: id,
+            status: RunStatus::FailedVerification,
+            execution: false,
+            history: false,
+        };
+        for (name, is_dir) in v.models.entries()? {
+            if !is_dir {
+                outcomes.push(failed(String::new()));
+                continue;
+            }
+            let group = v.models.child(&name)?;
+            for (leaf, is_dir) in group.entries()? {
+                let mut id = String::new();
+                let inspect = || -> Result<RunCheck> {
+                    if !is_dir {
+                        return Err(Fault::Damage);
+                    }
+                    let dir = group.child(&leaf)?;
+                    let model = info(&dir, &v, local.as_ref(), format!("{name}/{leaf}"))?;
+                    id.clone_from(&model.id);
+                    let check =
+                        disk::inspect(&v, local.as_ref().ok_or(Fault::UnknownIdentity)?, &dir)?;
+                    if check.pin.model.to_string() != model.id
+                        || check.pin.content != model.content_id
+                    {
+                        return Err(Fault::Changed);
+                    }
+                    self.assess(&v, &dir, model, check, None)
+                };
+                let mut inspect = inspect;
+                let result = match inspect() {
+                    Ok(ok) => ok,
+                    Err(Fault::Unsupported) => RunCheck {
+                        status: RunStatus::Unsupported,
+                        ..failed(id)
+                    },
+                    Err(_) => failed(id),
+                };
+                outcomes.push(result)
+            }
+        }
+        v.unchanged()?;
+        outcomes.sort_by(|a, b| a.model_id.cmp(&b.model_id));
+        Ok(Drill {
+            offline: true,
+            isolation_verified: false,
+            capability_passes: 0,
+            outcomes,
         })
     }
 }

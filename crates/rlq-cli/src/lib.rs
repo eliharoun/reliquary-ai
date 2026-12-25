@@ -95,7 +95,10 @@ enum Cmd {
         model: Option<String>,
     },
     Check {
-        model: String,
+        #[arg(required_unless_present = "drill")]
+        model: Option<String>,
+        #[arg(long,conflicts_with_all=["model","no_repair","quick","from","restore_to"])]
+        drill: bool,
         #[arg(long)]
         no_repair: bool,
         #[arg(long,conflicts_with_all=["from","restore_to","no_repair"])]
@@ -242,8 +245,26 @@ fn text(data: &Value) -> String {
     if let Some(s) = data.as_str() {
         return s.lines().map(safe).collect::<Vec<_>>().join("\n");
     }
+    if let Some(rows) = data.get("outcomes").and_then(Value::as_array) {
+        return rows
+            .iter()
+            .map(|r| {
+                format!(
+                    "{}  {}",
+                    safe(
+                        r.get("model_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                    ),
+                    text(r)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
     if data.get("execution") == Some(&Value::Bool(false)) {
         return t(match data.get("status").and_then(Value::as_str) {
+            Some("failed_verification") => "damaged",
             Some("archive_only") => "run-archive",
             Some("incomplete") => "run-incomplete",
             Some("too_large") => "fit-large",
