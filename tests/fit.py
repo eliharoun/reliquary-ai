@@ -56,6 +56,11 @@ def exercise(root):
         run(binary,"save","--plan","0GB","--for","code",status=2)
         run(binary,"open",status=6)
         assert run(binary,"open","--dry-run")["estimates"]
+        for client in ("codex","claude-code"):
+            view=run(binary,"serve","sample","--for",client,"--port","18777","--dry-run")
+            assert "127.0.0.1:18777" in json.dumps(view["routing"])
+            assert view["routing"]["context_warning"] and not view["routing"]["execution"]
+            run(binary,"serve","sample","--for",client,"--yes",status=6)
         shrink=run(binary,"shrink","sample","--dry-run")
         assert not shrink["eligible_precision"] and not shrink["execution"]
         run(binary,"shrink","sample","--yes",status=6)

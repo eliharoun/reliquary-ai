@@ -28,6 +28,7 @@ help = Reliquary-ai · Local model archives
 
     More commands
     mcp --install CLIENT --dry-run   Review a client registration.
+    serve MODEL --for CLIENT --dry-run   Review local routing.
     mcp --vault PATH           Offline inspection over standard input and output.
                                Add --allow-inventory only for a trusted client.
     pack export FILE           Export checked Hub selections to a new TOML file.
@@ -324,3 +325,6 @@ agent-plan = Estimate aggregate backup space. Never writes or downloads.
 agent-invalid = This tool or request is unavailable within the authorised scope.
 client-review = Preview only. User settings would include the program and vault
     paths. Check the client version first. Nothing has been installed.
+serve-preview = No client or server started. Local routing is unverified.
+    Other client traffic may still use the network.
+serve-short = Less than 64,000 tokens. Longer requests may not fit.

@@ -455,3 +455,7 @@ Actions, CLI, lockfile, English, fsx and tests/mcp.py. Format, policy, schema, C
 ### 4.2 Preview client registration and qualify disposable Codex configuration
 
 Actions and CLI adapters, English and tests/contracts/clients.py. Format, policy, schema, Clippy, build, 116 workspace tests, deny, diff and MCP smoke passed. Codex CLI 0.138.0 add help and isolated add, parsed configuration and removal passed. The managed Claude wrapper could not provide usable help in isolation. Pending approved product installation workflow, Claude qualification and end-to-end client jobs.
+
+### 4.3 Preview local client routing and test Codex request delivery
+
+Actions, CLI, English, tests/fit.py and tests/contracts/route.py. Format, policy, schema, Clippy, build, 117 workspace tests, deny and diff passed. Both aliases refused execution. Codex 0.138.0 delivered /v1/responses with the fixture model and synthetic credential to a disposable listener under an outbound sandbox. The listener returned 400. No generation, tool streaming, fallback or Claude proof. Live serving pending.

@@ -71,6 +71,15 @@ enum Cmd {
         #[command(subcommand)]
         action: PackCommand,
     },
+    Serve {
+        model: String,
+        #[arg(long = "for")]
+        client: String,
+        #[arg(long, default_value_t = 8642)]
+        port: u16,
+        #[arg(long)]
+        context: Option<u64>,
+    },
     Shrink {
         model: String,
     },
@@ -350,6 +359,17 @@ fn text(data: &Value) -> String {
         } else {
             "shrink-format"
         });
+    }
+    if let Some(route) = data.get("routing") {
+        let mut lines = vec![t("serve-preview")];
+        if route.get("context_warning").and_then(Value::as_bool) == Some(true) {
+            lines.push(t("serve-short"));
+        }
+        if let Some(check) = data.get("inspection") {
+            lines.push(text(check));
+        }
+        lines.push(safe_json(route));
+        return lines.join("\n");
     }
     if data.get("installed").is_some() {
         let mut lines = vec![safe(
