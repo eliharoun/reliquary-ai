@@ -184,3 +184,5 @@ last-check-unix = Last full check in Unix seconds
 confirmation-id = Confirmation ID
 type-target = Type the displayed confirmation ID to delete permanently. Press Enter to cancel.
 deletion-stale = The recorded full check is stale, missing or no longer matches this copy.
+undo-added = Undo an import by moving only the new vault entry to trash. The original files stay in place.
+undo-priority = Restore the previous backup priority.

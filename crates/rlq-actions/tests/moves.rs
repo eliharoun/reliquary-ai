@@ -100,3 +100,61 @@ fn c19_c20_move_recovery() -> Result<()> {
     );
     fs::remove_dir_all(root).map_err(io)
 }
+
+#[test]
+fn undo_add_and_priority_once() -> Result<()> {
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|_| Fault::Storage)?
+        .join(uuid::Uuid::now_v7().to_string());
+    let io = |_: std::io::Error| Fault::Storage;
+    fs::create_dir(&root).map_err(io)?;
+    let src = root.join("input");
+    fs::create_dir(&src).map_err(io)?;
+    fs::write(src.join("content"), b"original").map_err(io)?;
+    let cx = context(&root)?;
+    apply(
+        &cx,
+        Input::Create {
+            name: "vault".into(),
+        },
+    )?;
+    let add = Input::Add {
+        source: src.to_string_lossy().into(),
+        kind: "folder".into(),
+        item: None,
+        name: "first".into(),
+    };
+    let id = apply(&cx, add.clone())?.model_id.ok_or(Fault::Missing)?;
+    let plan = cx.plan(Input::Undo)?;
+    assert!(plan.removal.is_some());
+    assert!(cx.inspect(&id)?.intact);
+    apply(&cx, Input::Undo)?;
+    assert!(cx.list()?.is_empty());
+    assert!(cx.plan(Input::Undo).is_err());
+    assert_eq!(cx.catalogue()?.trash.len(), 1);
+    let second = apply(&cx, add.clone())?.model_id.ok_or(Fault::Missing)?;
+    assert_ne!(id, second);
+    let stale = cx.plan(Input::Undo)?;
+    let content = cx.inspect(&second)?.model.content_id;
+    apply(
+        &cx,
+        Input::Priority {
+            model: second.clone(),
+            high: true,
+        },
+    )?;
+    assert_eq!(cx.catalogue()?.high.get(&content), Some(&true));
+    assert!(
+        cx.apply(&Input::Undo, &stale, Approval::script(&stale), |_| {})
+            .is_err()
+    );
+    apply(&cx, Input::Undo)?;
+    assert!(!cx.catalogue()?.high.contains_key(&content));
+    assert!(cx.plan(Input::Undo).is_err());
+    assert_eq!(apply(&cx, add)?.model_id, Some(second.clone()));
+    assert!(cx.plan(Input::Undo).is_err());
+    assert!(cx.inspect(&second)?.intact);
+    assert_eq!(fs::read(src.join("content")).map_err(io)?, b"original");
+    fs::remove_dir_all(root).map_err(io)
+}

@@ -1,6 +1,62 @@
 {
   "catalogue": {
     "$defs": {
+      "Inverse": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "added",
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "record": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "model",
+              "record"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "content": {
+                "type": "string"
+              },
+              "current": {
+                "type": "boolean"
+              },
+              "kind": {
+                "const": "priority",
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "previous": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "model",
+              "content",
+              "current"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Model": {
         "properties": {
           "confirmed": {
@@ -116,6 +172,9 @@
       "Removed": {
         "additionalProperties": false,
         "properties": {
+          "from_add": {
+            "type": "boolean"
+          },
           "leaf": {
             "type": "string"
           },
@@ -171,6 +230,12 @@
           "type": "array"
         },
         "type": "array"
+      },
+      "inverse": {
+        "additionalProperties": {
+          "$ref": "#/$defs/Inverse"
+        },
+        "type": "object"
       },
       "pending": {
         "additionalProperties": {
@@ -1283,6 +1348,62 @@
           }
         ]
       },
+      "Inverse": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "added",
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "record": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "model",
+              "record"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "content": {
+                "type": "string"
+              },
+              "current": {
+                "type": "boolean"
+              },
+              "kind": {
+                "const": "priority",
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "previous": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "model",
+              "content",
+              "current"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Model": {
         "properties": {
           "confirmed": {
@@ -1594,6 +1715,16 @@
       },
       "input": {
         "$ref": "#/$defs/Input"
+      },
+      "inverse": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Inverse"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "network": {
         "type": "boolean"

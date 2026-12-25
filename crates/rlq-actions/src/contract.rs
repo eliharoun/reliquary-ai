@@ -245,6 +245,8 @@ pub struct Deletion {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inverse: Option<Inverse>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deletions: Vec<Deletion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -403,9 +405,42 @@ pub fn schemas() -> serde_json::Value {
 }
 
 use std::collections::BTreeMap;
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Inverse {
+    Added {
+        model: String,
+        record: String,
+    },
+    Priority {
+        model: String,
+        content: String,
+        current: bool,
+        previous: Option<bool>,
+    },
+}
+#[cfg(unix)]
+impl Inverse {
+    pub(crate) fn input(&self) -> Input {
+        match self {
+            Self::Added { model, .. } => Input::Remove {
+                model: model.clone(),
+            },
+            Self::Priority {
+                model, previous, ..
+            } => Input::Priority {
+                model: model.clone(),
+                high: previous.unwrap_or(false),
+            },
+        }
+    }
+}
+
 #[derive(Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Catalogue {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub inverse: BTreeMap<String, Inverse>,
     #[serde(default)]
     pub pending: BTreeMap<String, PendingMove>,
     pub drives: BTreeMap<String, Remembered>,
@@ -428,6 +463,8 @@ pub struct Remembered {
 #[derive(Serialize, Deserialize, JsonSchema, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Removed {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_add: bool,
     pub vault: String,
     pub original: Model,
     pub leaf: String,

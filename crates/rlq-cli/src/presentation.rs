@@ -13,7 +13,11 @@ fn field(rows: &mut Vec<String>, label: &str, value: &str) {
     rows.push(format!("{}  {}", t(label), safe(value)));
 }
 fn summary(p: &Plan) -> String {
-    let mut rows = vec![t(&format!("plan-{}", p.input.id().replace('.', "-")))];
+    let mut rows = vec![match &p.inverse {
+        Some(Inverse::Added { .. }) => t("undo-added"),
+        Some(Inverse::Priority { .. }) => t("undo-priority"),
+        None => t(&format!("plan-{}", p.input.id().replace('.', "-"))),
+    }];
     field(&mut rows, "destination", &p.destination);
     match &p.input {
         Input::Add {
@@ -87,7 +91,24 @@ fn summary(p: &Plan) -> String {
         Input::Remove { model } | Input::Check { model } => field(&mut rows, "model-name", model),
         Input::Create { name } => field(&mut rows, "saved-as", name),
         Input::Forget { vault } => field(&mut rows, "vault-id", vault),
-        Input::Register | Input::Undo => {}
+        Input::Register => {}
+        Input::Undo => match &p.inverse {
+            Some(Inverse::Added { model, .. }) => {
+                field(&mut rows, "model-name", model);
+                rows.push(t("risk"));
+            }
+            Some(Inverse::Priority {
+                model, previous, ..
+            }) => {
+                field(&mut rows, "model-name", model);
+                rows.push(t(if previous == &Some(true) {
+                    "high-priority"
+                } else {
+                    "normal-priority"
+                }));
+            }
+            None => {}
+        },
     }
     if let Some(remote) = &p.remote {
         field(&mut rows, "pinned-revision", &remote.revision);

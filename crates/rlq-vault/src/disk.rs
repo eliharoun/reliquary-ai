@@ -444,6 +444,7 @@ pub fn inspect(vault: &Vault, local: &Directory, dir: &Directory) -> Result<Chec
 }
 
 pub struct Sealed {
+    pub created: bool,
     pub leaf: String,
     pub pin: Pin,
 }
@@ -608,6 +609,7 @@ pub fn archive(
             ensure(state.pin.content == content)?;
             publication.finish(parent.as_ref().ok_or(BAD)?, &state, true)?;
             return Ok(Sealed {
+                created: false,
                 leaf: leaf.into(),
                 pin: state.pin,
             });
@@ -639,6 +641,7 @@ pub fn archive(
             continue;
         }
         return Ok(Sealed {
+            created: false,
             leaf: leaf.into(),
             pin: check.pin,
         });
@@ -771,6 +774,7 @@ pub fn archive(
     destination.controlled()?;
     target(leaf)?.publish(&destination, &stage, job, &pin)?;
     Ok(Sealed {
+        created: true,
         leaf: leaf.into(),
         pin,
     })

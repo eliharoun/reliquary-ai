@@ -262,6 +262,39 @@ impl Context {
         #[cfg(not(feature = "https"))]
         let remote: Option<RemotePlan> = None;
         let mut catalogue = self.catalogue()?;
+        if matches!(input, Input::Undo) {
+            let vault = self.open()?;
+            if let Some(inverse) = catalogue.inverse.get(&vault.id.to_string()) {
+                let action = inverse.input();
+                match inverse {
+                    Inverse::Added { model, record } => {
+                        let (_, _, m, check) = self.scan(model)?;
+                        if m.id != *model || check.pin.record != *record {
+                            return Err(Fault::Changed);
+                        }
+                    }
+                    Inverse::Priority {
+                        model,
+                        content,
+                        current,
+                        ..
+                    } => {
+                        let (_, _, m) = self.resolve(model)?;
+                        if m.id != *model
+                            || m.content_id != *content
+                            || catalogue.high.get(content) != Some(current)
+                        {
+                            return Err(Fault::Changed);
+                        }
+                    }
+                }
+                let mut plan = self.build(action, id, now)?;
+                plan.input = input;
+                plan.inverse = Some(inverse.clone());
+                plan.plan_hash = plan.digest()?;
+                return Ok(plan);
+            }
+        }
         let (root, vault_id, baseline, peak) = match &input {
             Input::Restore { .. } => return Err(Fault::Invalid),
             Input::Export { model, to, index } => {
@@ -448,8 +481,9 @@ impl Context {
                 let v = self.open()?;
                 let item = catalogue
                     .trash
-                    .last()
-                    .filter(|x| x.vault == v.id.to_string())
+                    .iter()
+                    .rev()
+                    .find(|x| !x.from_add && x.vault == v.id.to_string())
                     .ok_or(Fault::Missing)?;
                 let (group, leaf) = item
                     .original
@@ -498,6 +532,7 @@ impl Context {
         }
         let direct = matches!(input, Input::Web { .. });
         let mut p = Plan {
+            inverse: None,
             permanent: effect == Effect::Permanent,
             deletions,
             version: 1,
@@ -595,7 +630,9 @@ impl Context {
         let mut reused_bytes = None;
         #[cfg(not(feature = "https"))]
         let reused_bytes = None;
-        let (vault_id, model_id) = match input {
+        let inverse = p.inverse.as_ref().map(Inverse::input);
+        let effective = inverse.as_ref().unwrap_or(input);
+        let (vault_id, model_id) = match effective {
             #[cfg(not(feature = "https"))]
             Input::Web { .. } | Input::Hub { .. } => return Err(Fault::Offline),
             #[cfg(feature = "https")]
@@ -719,7 +756,31 @@ impl Context {
             }
             Input::Priority { model, high } => {
                 let (v, _, m) = self.resolve(model)?;
-                catalogue.high.insert(m.content_id, *high);
+                let key = v.id.to_string();
+                if let Some(Inverse::Priority { previous, .. }) = &p.inverse {
+                    match previous {
+                        Some(value) => {
+                            catalogue.high.insert(m.content_id, *value);
+                        }
+                        None => {
+                            catalogue.high.remove(&m.content_id);
+                        }
+                    }
+                    catalogue.inverse.remove(&key);
+                } else {
+                    let previous = catalogue.high.insert(m.content_id.clone(), *high);
+                    if previous != Some(*high) {
+                        catalogue.inverse.insert(
+                            key,
+                            Inverse::Priority {
+                                model: m.id.clone(),
+                                content: m.content_id,
+                                current: *high,
+                                previous,
+                            },
+                        );
+                    }
+                }
                 (v.id, Some(m.id))
             }
             Input::Restore { .. } => return Err(Fault::Invalid),
@@ -751,6 +812,15 @@ impl Context {
                     return Err(Fault::Changed);
                 }
                 let seal = disk::archive(&v, &local, host, &dir, &inv, name)?;
+                if seal.created {
+                    catalogue.inverse.insert(
+                        v.id.to_string(),
+                        Inverse::Added {
+                            model: seal.pin.model.to_string(),
+                            record: seal.pin.record.clone(),
+                        },
+                    );
+                }
                 (v.id, Some(seal.pin.model.to_string()))
             }
             Input::Copy { model, to, from } => {
@@ -805,6 +875,17 @@ impl Context {
                 tx.record(id, rlq_vault::fsx::Phase::Intent, "delete")?;
                 for (target, entry) in targets.into_iter().zip(&selected) {
                     target.apply(&v, &local, &tx, id)?;
+                    if catalogue
+                        .inverse
+                        .get(&v.id.to_string())
+                        .is_some_and(|step| match step {
+                            Inverse::Added { model, .. } | Inverse::Priority { model, .. } => {
+                                model == &entry.model.id
+                            }
+                        })
+                    {
+                        catalogue.inverse.remove(&v.id.to_string());
+                    }
                     if matches!(input, Input::EmptyTrash { .. }) {
                         catalogue.trash.retain(|r| {
                             r.vault != v.id.to_string() || r.original.id != entry.model.id
@@ -832,6 +913,7 @@ impl Context {
                 v.trash.require_local_write()?;
                 let name = format!("{}-{}-{}", now, m.name, id);
                 let item = Removed {
+                    from_add: p.inverse.is_some(),
                     vault: v.id.to_string(),
                     original: m.clone(),
                     leaf: name.clone(),
@@ -842,6 +924,7 @@ impl Context {
                 parent.promote(leaf, d.identity(), &v.trash, &name)?;
                 events(event(2, "promoted"));
                 catalogue.pending.remove(&item.vault);
+                catalogue.inverse.remove(&item.vault);
                 catalogue.trash.push(item);
                 tx.record(id, rlq_vault::fsx::Phase::Completed, "remove")?;
                 (v.id, Some(m.id))
@@ -849,7 +932,12 @@ impl Context {
             Input::Undo => {
                 let v = self.open()?;
                 let tx = v.writer(host)?;
-                let item = catalogue.trash.last().cloned().ok_or(Fault::Missing)?;
+                let idx = catalogue
+                    .trash
+                    .iter()
+                    .rposition(|item| !item.from_add && item.vault == v.id.to_string())
+                    .ok_or(Fault::Missing)?;
+                let item = catalogue.trash.get(idx).cloned().ok_or(Fault::Missing)?;
                 let (group, leaf) = item
                     .original
                     .location
@@ -880,7 +968,7 @@ impl Context {
                 v.trash.promote(&item.leaf, d.identity(), &parent, leaf)?;
                 events(event(2, "promoted"));
                 catalogue.pending.remove(&item.vault);
-                catalogue.trash.pop();
+                catalogue.trash.remove(idx);
                 tx.record(id, rlq_vault::fsx::Phase::Completed, "undo")?;
                 (v.id, Some(item.original.id))
             }
@@ -919,7 +1007,7 @@ impl Context {
         records::parse(&raw).map_err(|_| Fault::Storage)?;
         local.save_catalogue(&raw)?;
         events(event(
-            if matches!(input, Input::Remove { .. } | Input::Undo) {
+            if matches!(effective, Input::Remove { .. } | Input::Undo) {
                 3
             } else {
                 2
@@ -1001,23 +1089,32 @@ impl Context {
         {
             return Err(Fault::Damage);
         }
+        let undo_add = item.from_add;
         if p.undo == restored {
             if restored {
-                if c.trash
-                    .last()
-                    .is_none_or(|t| t.leaf != item.leaf || t.vault != key)
-                {
+                let idx = c
+                    .trash
+                    .iter()
+                    .rposition(|t| !t.from_add && t.vault == key)
+                    .ok_or(Fault::Changed)?;
+                if c.trash.get(idx).is_none_or(|t| t.leaf != item.leaf) {
                     return Err(Fault::Changed);
                 }
-                c.trash.pop();
+                c.trash.remove(idx);
                 known.models.push(item.original);
             } else {
                 known.models.retain(|m| m.id != item.original.id);
+                c.inverse.remove(&key);
                 c.trash.push(item);
             }
             c.history.push((
                 op.to_string(),
-                if restored { "undo" } else { "remove" }.into(),
+                if restored || undo_add {
+                    "undo"
+                } else {
+                    "remove"
+                }
+                .into(),
                 key,
             ));
         }
@@ -1304,6 +1401,7 @@ impl Emergency {
         .map_err(|_| Fault::InsufficientSpace)?
             - (2 << 30);
         let mut plan = Plan {
+            inverse: None,
             deletions: vec![],
             version: 1,
             plan_id: id.to_string(),

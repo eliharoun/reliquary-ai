@@ -451,6 +451,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     }
     let warnings = match &input {
         Input::Destroy { .. } | Input::EmptyTrash { .. } => vec![t("permanent-risk")],
+        Input::Undo if matches!(p.inverse, Some(Inverse::Added { .. })) => vec![t("risk")],
         Input::Remove { .. } => vec![t("risk")],
         Input::Copy { .. } => {
             let mut w = vec![t("independence")];
