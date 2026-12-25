@@ -1556,6 +1556,62 @@
           }
         ]
       },
+      "KitPlan": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "device": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "directory": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "present": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "key",
+          "id",
+          "targets",
+          "missing",
+          "bytes",
+          "present",
+          "device",
+          "directory"
+        ],
+        "type": "object"
+      },
       "Model": {
         "properties": {
           "confirmed": {
@@ -1878,6 +1934,16 @@
         "anyOf": [
           {
             "$ref": "#/$defs/Inverse"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "kit": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/KitPlan"
           },
           {
             "type": "null"

@@ -13,6 +13,7 @@ use std::{
 use uuid::Uuid;
 
 pub struct Context {
+    kit: Option<(PathBuf, String)>,
     #[cfg(feature = "https")]
     web: Option<String>,
     pub(crate) home: PathBuf,
@@ -195,10 +196,59 @@ impl Context {
         Ok(Self {
             #[cfg(feature = "https")]
             web: None,
+            kit: None,
             home,
             vault,
             offline,
         })
+    }
+    /// Key comes only from the invocation, never the supplied archive or plan.
+    pub fn select_kit(&mut self, source: PathBuf, key: String) -> Result<()> {
+        let source = host_path(source)?;
+        separate(&self.vault, &source)?;
+        separate(&self.home, &source)?;
+        self.kit = Some((source, key));
+        Ok(())
+    }
+    fn media(&self) -> Result<(rlq_vault::kit::Media, KitPlan)> {
+        let (source, key) = self.kit.as_ref().ok_or(Fault::Invalid)?;
+        let dir = Directory::absolute(source).map_err(|_| Fault::UnknownIdentity)?;
+        let obj = dir.identity();
+        let media = rlq_vault::kit::Media::verify(dir, key).map_err(|_| Fault::UnknownIdentity)?;
+        let targets = media.targets().to_vec();
+        let missing = rlq_vault::kit::TARGETS
+            .into_iter()
+            .map(String::from)
+            .filter(|s| !targets.contains(s))
+            .collect();
+        let plan = KitPlan {
+            source: source.to_str().ok_or(Fault::Invalid)?.into(),
+            key: key.clone(),
+            id: media.id(),
+            targets,
+            missing,
+            bytes: media.bytes(),
+            present: false,
+            device: obj.device,
+            directory: obj.inode,
+        };
+        Ok((media, plan))
+    }
+    fn install_kit(&self, v: &Vault, p: &Plan, host: Uuid) -> Result<()> {
+        if let Some(expected) = &p.kit {
+            let (media, mut observed) = self.media()?;
+            observed.present = media
+                .present(&v.recovery)
+                .map_err(|_| Fault::UnknownIdentity)?;
+            if observed != *expected {
+                return Err(Fault::Changed);
+            }
+            if Timestamp::now().as_second() >= p.expires_at {
+                return Err(Fault::Expired);
+            }
+            media.install(v, host, observed.present)?;
+        }
+        Ok(())
     }
     fn local(&self, create: bool) -> Result<Option<Directory>> {
         let local = match optional(Directory::absolute(&self.home))? {
@@ -329,6 +379,14 @@ impl Context {
         self.build(input, Uuid::now_v7(), Timestamp::now().as_second())
     }
     fn build(&self, input: Input, id: Uuid, now: i64) -> Result<Plan> {
+        if self.kit.is_some()
+            && !matches!(
+                input,
+                Input::Create { .. } | Input::Copy { .. } | Input::CopyAll { .. }
+            )
+        {
+            return Err(Fault::Invalid);
+        }
         let mut copy_bytes = 0u64;
         #[cfg(feature = "https")]
         let mut web_retry_bytes = None;
@@ -614,12 +672,33 @@ impl Context {
                 )
             }
         };
-        let (_, free) = root.available()?;
+        let (unit, free) = root.available()?;
+        let mut peak = peak;
+        let mut kit = None;
+        if self.kit.is_some() {
+            let (media, mut detail) = self.media()?;
+            if let Input::Copy { to, .. } | Input::CopyAll { to } = &input {
+                separate(Path::new(to), Path::new(&detail.source))?;
+                detail.present = media
+                    .present(&root.child("recovery")?)
+                    .map_err(|_| Fault::UnknownIdentity)?;
+            }
+            if !detail.present {
+                peak = peak
+                    .checked_add(media.cost(unit, free)?)
+                    .ok_or(Fault::Invalid)?;
+                copy_bytes = copy_bytes.checked_add(detail.bytes).ok_or(Fault::Invalid)?;
+            }
+            effect = Effect::Costly;
+            kit = Some(detail);
+        }
         if peak.saturating_add(2u64 << 30) > free {
             return Err(Fault::InsufficientSpace);
         }
         let direct = matches!(input, Input::Web { .. });
         let mut p = Plan {
+            trust_change: kit.is_some(),
+            kit,
             inverse: None,
             permanent: effect == Effect::Permanent,
             deletions,
@@ -651,7 +730,7 @@ impl Context {
                 }
             ),
             input,
-            trust_change: false,
+
             download_bytes: if direct {
                 copy_bytes
             } else {
@@ -981,6 +1060,7 @@ impl Context {
                     copied = copied.checked_add(item.copy_bytes).ok_or(Fault::Invalid)?;
                     emit("model_done", None, copied);
                 }
+                self.install_kit(&dst, p, host)?;
                 dst.unchanged()?;
                 destination.remember(&mut catalogue)?;
                 (dst.id, None)
@@ -995,6 +1075,7 @@ impl Context {
                     return Err(Fault::Changed);
                 }
                 b.execute(&local, host)?;
+                self.install_kit(&b.dst, p, host)?;
                 self.other(to)?.remember(&mut catalogue)?;
                 (b.dst.id, Some(b.m.id))
             }
@@ -1128,6 +1209,7 @@ impl Context {
                 }
                 let text = crate::english(crate::Message::Start).ok_or(Fault::Invalid)?;
                 let v = Vault::create(&parent, leaf, name, &identity, text.as_bytes())?;
+                self.install_kit(&v, p, host)?;
                 (v.id, None)
             }
             Input::Check { model } => {
@@ -1648,6 +1730,7 @@ impl Emergency {
         .map_err(|_| Fault::InsufficientSpace)?
             - (2 << 30);
         let mut plan = Plan {
+            kit: None,
             inverse: None,
             deletions: vec![],
             version: 1,

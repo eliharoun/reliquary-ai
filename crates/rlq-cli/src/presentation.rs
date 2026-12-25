@@ -202,6 +202,18 @@ fn summary(p: &Plan) -> String {
             &r.independent_backups_confirmed.to_string(),
         );
     }
+    if let Some(kit) = &p.kit {
+        field(&mut rows, "kit-source", &kit.source);
+        field(&mut rows, "kit-key", &kit.key);
+        field(&mut rows, "kit-bytes", &size(kit.bytes));
+        field(&mut rows, "kit-targets", &kit.targets.join(", "));
+        if !kit.missing.is_empty() {
+            field(&mut rows, "kit-missing", &kit.missing.join(", "));
+        }
+        if kit.present {
+            rows.push(t("kit-present"));
+        }
+    }
     field(&mut rows, "peak-size", &size(p.peak_bytes));
     field(
         &mut rows,

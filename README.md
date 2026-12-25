@@ -69,9 +69,34 @@ rlq-recover restore /path/to/sealed-folder --evidence /other/private/evidence --
 
 After recovery, run `shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS` on Linux from inside the verified result. The payload is under `files`. Avoid executing scripts or trusting model code. A checksum comparison checks bytes against the supplied list. Independently protected evidence is needed to authenticate that list.
 
+## Store a signed offline recovery kit
+
+Use an independently obtained **public** verification key. Never use a key
+just because it came with the archive. The CLI expects an absolute directory
+containing `kit.json`, `kit.sig` and `kit.tar.gz`. Keep it outside the vault
+and private state. No production key or official kit has been distributed.
+
+```sh
+rlq vault create /path/to/new-vault --kit /path/to/media --kit-key "$PUBLIC_KEY" --dry-run
+rlq copy /path/to/backup --kit /path/to/media --kit-key "$PUBLIC_KEY" --dry-run
+```
+
+Review the signing key, platforms, missing builds, archive size and total
+space. Repeat the complete command with `--yes` instead of `--dry-run` to
+approve. The program checks the signature and checksum before copying and
+again before and after publishing a new directory under `recovery/`. An
+identical verified kit uses no additional archive space. Existing conflicting
+files stop installation. An interrupted operation can leave a new vault,
+verified model copies or unpublished staging behind. Inspect the outcome
+before approving another copy.
+
+The kit stays compressed. Platform names describe the signer's inventory.
+Independently verify and test the utility on each recovery computer. Keep a
+trusted utility, public verification key and model evidence off the vault.
+
 ## Private rehearsal
 
-With the product dependencies already cached, run `python3 tests/rehearsal.py` after the release build and workspace licence check. The script builds from a vendored tree with an empty Cargo home, tests a disposable signing key and writes to a unique directory under `target`. From a trusted rehearsal kit's `source` directory, run `cargo build --frozen --release -p rlq-cli --no-default-features --bin rlq-recover` with the pinned toolchain and native build tools already installed. The private test verifies the signed inventory again after unpacking, then uses the extracted executable to check, detect damage and restore a disposable sample with the original catalogue hidden. On macOS these recovery commands run with networking denied. The executable appears in `target/release`. The rehearsal key is disposable. There is no production release identity or certified installation package.
+With Python 3.11 or newer, the Python cryptography package, OpenSSH signing tools and the product dependencies already cached, run `python3 tests/rehearsal.py` after the release build and workspace licence check. The script builds from a vendored tree with an empty Cargo home, tests a disposable signing key and writes to a unique directory under `target`. From a trusted rehearsal kit's `source` directory, run `cargo build --frozen --release -p rlq-cli --no-default-features --bin rlq-recover` with the pinned toolchain and native build tools already installed. The private test verifies the signed inventory again after unpacking, then uses the extracted executable to check, detect damage and restore a disposable sample with the original catalogue hidden. On macOS these recovery commands run with networking denied. The executable appears in `target/release`. The rehearsal key is disposable. There is no production release identity or certified installation package.
 
 ## Reading order
 

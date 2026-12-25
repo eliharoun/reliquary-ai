@@ -8,3 +8,6 @@ pub mod disk;
 pub mod inspect;
 #[cfg(unix)]
 pub mod layout;
+
+#[cfg(unix)]
+pub mod kit;

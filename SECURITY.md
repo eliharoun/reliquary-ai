@@ -51,3 +51,15 @@ Redirects, ambiguous errors and access challenges stop this workflow.
 The storage identity remains a separate web archive. A checksum mismatch
 allows one isolated retry within the planned allowance. Access checks run
 again before contacting the alternate host.
+
+Offline kit media uses a separate public Ed25519 key supplied on each
+invocation. Do not rely on a nearby key file or a key from a saved plan.
+The key is encoded as ed25519: followed by standard padded base64.
+The detached kit.sig is standard padded base64 without a newline. Verify it
+over the ASCII domain string `Reliquary-ai recovery kit v1`, a single LF,
+then the exact kit.json bytes. The bounded JSON object contains version 1,
+a nonempty list of unique supported target triples in targets, the positive
+archive size in bytes in size, and its lowercase SHA-256 digest in sha256.
+The kit ID is the SHA-256 of kit.json. The CLI never extracts the archive.
+A valid signature verifies the supplier's statement under the selected key.
+It cannot establish that the software is safe or operational.

@@ -14,6 +14,10 @@ use std::{
 #[derive(Parser, Default)]
 #[command(disable_help_flag = true, disable_help_subcommand = true)]
 struct Options {
+    #[arg(long, global = true, requires = "kit_key")]
+    kit: Option<PathBuf>,
+    #[arg(long, global = true, requires = "kit")]
+    kit_key: Option<String>,
     #[arg(long, global = true)]
     json: bool,
     #[arg(long, global = true)]

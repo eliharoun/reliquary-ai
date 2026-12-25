@@ -177,6 +177,19 @@ pub(super) fn load(path: &str) -> Result<Plan> {
 }
 pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8, Value)> {
     let interactive = !o.json && io::stdin().is_terminal() && io::stderr().is_terminal();
+    if o.kit.is_some()
+        && !matches!(
+            o.command,
+            Some(
+                Cmd::Copy { .. }
+                    | Cmd::Vault {
+                        action: Drive::Create { .. }
+                    }
+            )
+        )
+    {
+        return Err(Fault::Invalid);
+    }
     let stored = o.apply_plan.as_deref().map(load).transpose()?;
     if o.command.is_none() && stored.is_none() {
         if interactive && !o.yes && !o.dry_run {
@@ -314,6 +327,9 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     let vault = vault.ok_or(Fault::Invalid)?;
     let offline = o.offline || std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1");
     let mut cx = Context::new(home, vault.clone(), offline)?;
+    if let Some(path) = o.kit {
+        cx.select_kit(path, o.kit_key.ok_or(Fault::Invalid)?)?;
+    }
     macro_rules! look {
         ($id:literal,$data:expr) => {{
             *action = $id;
@@ -579,7 +595,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     if o.permanently && !p.permanent {
         return Err(Fault::Invalid);
     }
-    let warnings = match &input {
+    let mut warnings = match &input {
         Input::Destroy { .. } | Input::EmptyTrash { .. } => vec![t("permanent-risk")],
         Input::Undo if matches!(p.inverse, Some(Inverse::Added { .. })) => vec![t("risk")],
         Input::Remove { .. } => vec![t("risk")],
@@ -624,6 +640,16 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Input::Add { .. } => vec![t("unknown")],
         _ => vec![],
     };
+    if matches!(
+        input,
+        Input::Create { .. } | Input::Copy { .. } | Input::CopyAll { .. }
+    ) {
+        warnings.push(t(if p.kit.is_some() {
+            "kit-trust"
+        } else {
+            "kit-offer"
+        }));
+    }
     if o.dry_run {
         return Ok((0, success(action, json!(p), &warnings)));
     }

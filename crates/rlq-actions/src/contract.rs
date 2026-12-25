@@ -265,7 +265,22 @@ pub struct Deletion {
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct KitPlan {
+    pub source: String,
+    pub key: String,
+    pub id: String,
+    pub targets: Vec<String>,
+    pub missing: Vec<String>,
+    pub bytes: u64,
+    pub present: bool,
+    pub device: u64,
+    pub directory: u64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Plan {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kit: Option<KitPlan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inverse: Option<Inverse>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

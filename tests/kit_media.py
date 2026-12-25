@@ -1,0 +1,102 @@
+"""Offline distribution fixture. No persistent secret or release signer."""
+import base64
+import hashlib
+import io
+import json
+from pathlib import Path
+import subprocess
+import tarfile
+import tempfile
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+
+def sign(media, target):
+    archive = media/"kit.tar.gz"
+    key = Ed25519PrivateKey.generate()
+    public = "ed25519:" + base64.b64encode(key.public_key().public_bytes_raw()).decode()
+    with archive.open("rb") as stream:
+        digest = hashlib.file_digest(stream,"sha256").hexdigest()
+    raw = json.dumps(dict(version=1, targets=[target], size=archive.stat().st_size,
+                          sha256=digest), sort_keys=True).encode()
+    (media/"kit.json").write_bytes(raw)
+    (media/"kit.sig").write_bytes(base64.b64encode(key.sign(b"Reliquary-ai recovery kit v1\n"+raw)))
+    return public
+
+
+def exercise(binary, media, key, root, target):
+    vault=root/"vault"
+    env=dict(RELIQUARY_OFFLINE="1", HOME=str(root), RELIQUARY_HOME=str(root/"state"))
+
+    def invoke(*args,status=0):
+        r=subprocess.run([binary,"--vault",vault,"--json",*args],env=env,
+                         capture_output=True,timeout=90)
+        result=json.loads(r.stdout)
+        assert r.returncode==status,(r.returncode,result.get("error"))
+        return result.get("data")
+
+    flags=["--kit",media,"--kit-key",key]
+    create=["vault","create",*flags]
+    invoke(*create,"--dry-run",status=0)
+    invoke(*create[:-1],"ed25519:"+base64.b64encode(bytes(32)).decode(),"--yes",status=4)
+    plan=invoke(*create,"--dry-run")
+    assert plan["kit"]["targets"]==[target] and len(plan["kit"]["missing"])==4
+    assert plan["kit"]["bytes"]==sum(f.stat().st_size for f in media.iterdir())
+    assert plan["peak_bytes"]>plan["kit"]["bytes"]
+    assert not vault.exists() and not (root/"state").exists()
+    preview=root/"plan"
+    preview.write_text(json.dumps(plan))
+    run=["--apply-plan",preview,"--yes"]
+    invoke(*run,"vault","create",status=4)
+    old=(media/"kit.json").read_bytes()
+    (media/"kit.json").write_bytes(old+b" ")
+    invoke(*run,*create,status=4)
+    (media/"kit.json").write_bytes(old)
+    assert not vault.exists()
+    invoke(*run,*create)
+    installed,=(vault/"recovery").glob("kit-*")
+    assert {p.name for p in installed.iterdir()}=={"kit.json","kit.sig","kit.tar.gz"}
+    assert not (installed/"kit.tar.gz").stat().st_mode & 0o111
+    for path in installed.iterdir():
+        with path.open("rb") as copy, (media/path.name).open("rb") as original:
+            assert hashlib.file_digest(copy,"sha256").digest()==hashlib.file_digest(original,"sha256").digest()
+    return invoke
+
+
+def test(root,binary):
+    media=root/"media"
+    media.mkdir()
+    archive=media/"kit.tar.gz"
+    with tarfile.open(archive,"x:gz") as tar:
+        # The installer must never unpack or execute supplied material.
+        info=tarfile.TarInfo("../outside")
+        info.size=3
+        tar.addfile(info,io.BytesIO(b"bad"))
+    target="aarch64-apple-darwin"
+    key=sign(media,target)
+    invoke=exercise(binary,media,key,root,target)
+    assert not (root/"outside").exists()
+    model=root/"model"
+    model.mkdir()
+    (model/"data").write_bytes(b"sample")
+    invoke("add",model,"--yes")
+    dest=root/"second"
+    invoke("--offline","vault","list")
+    env=dict(RELIQUARY_OFFLINE="1", HOME=str(root),RELIQUARY_HOME=str(root/"state"))
+    subprocess.run([binary,"--json","--vault",dest,"vault","create","--yes"],env=env,check=True,capture_output=True)
+    args=["copy",dest,"--kit",media,"--kit-key",key]
+    invoke(*args,"--yes")
+    assert invoke(*args,"--dry-run")["kit"]["present"]
+    stored,=(dest/"recovery").glob("kit-*")
+    (stored/"kit.tar.gz").write_bytes(b"altered")
+    invoke(*args,"--yes",status=4)
+    assert (stored/"kit.tar.gz").read_bytes()==b"altered"
+    archive.rename(root/"old")
+    archive.symlink_to(root/"old")
+    invoke(*args,"--dry-run",status=4)
+    print("Kit trust, selection, cost, no extraction, copy, reuse and substitution refusal OK")
+
+
+if __name__=="__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        test(Path(tmp).resolve(),Path("target/debug/rlq").resolve())

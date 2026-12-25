@@ -31,6 +31,7 @@ help = Reliquary-ai · Local model archives
     undo | log | settings get
     recovery export MODEL --to FOLDER [--with-index] | recovery verify FOLDER
 
+    For an offline kit on creation or copy, add --kit PATH --kit-key KEY.
     Use --details for full records and exact byte counts.
     Use --dry-run for a preview. Scripts need --yes to apply changes.
     Use --json for scripts or --plain for text.
@@ -207,3 +208,12 @@ alternative-risk = This separate web archive must match the missing public Hub f
     Check that you trust the alternate website before approving.
 revision = Pinned revision
 warning = The checksum differed. Rechecking access before one fresh download.
+kit-trust = Verify the kit public key independently. The archive stays unopened.
+    Check that recovery works on your computer before relying on it.
+kit-offer = No recovery kit selected. Add --kit PATH and --kit-key KEY to include one.
+kit-source = Recovery media
+kit-key = Expected signing key
+kit-bytes = Recovery kit size
+kit-targets = Platforms listed by the signer
+kit-missing = Missing platforms
+kit-present = The same signed archive is present. No extra kit space is needed.

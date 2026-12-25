@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 import tarfile
 import platform
+import tomllib
+import kit_media
 
 ROOT = Path.cwd()
 OUT = Path(tempfile.mkdtemp(prefix="rehearsal-", dir=ROOT/"target"))
@@ -35,6 +37,47 @@ def digest(file):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def evidence(packages):
+    """Bind the offline source inventory to registry checksums and the toolchain."""
+    locked = tomllib.loads((SOURCE/"Cargo.lock").read_text())["package"]
+    sums = {(p["name"],p["version"]):p["checksum"] for p in locked if "checksum" in p}
+    inventory = []
+    notices = KIT/"THIRD-PARTY-NOTICES.txt"
+    with notices.open("xb") as output:
+        for p in sorted(packages,key=lambda p:(p["name"],p["version"])):
+            name,version = p["name"],p["version"]
+            checksum = sums.get((name,version))
+            inventory.append((name,version,p["license"],checksum))
+            if not p["source"]:
+                continue
+            assert checksum and len(checksum)==64
+            directory = Path(p["manifest_path"]).parent.resolve()
+            assert directory.parent == SOURCE/"vendor"
+            index = json.loads((directory/".cargo-checksum.json").read_bytes())
+            assert index["package"] == checksum
+            output.write(f"\n{name} {version}  {p['license']}\n".encode())
+            # Preserve upstream notice files byte for byte, including nested
+            # attributions for bundled components.
+            for rel, expected in sorted(index["files"].items()):
+                file = directory/rel
+                if not file.name.lower().startswith(("license","licence","notice","copying","copyright")):
+                    continue
+                assert file.resolve().is_relative_to(directory) and not file.is_symlink()
+                assert digest(file)==expected
+                output.write(f"\n{rel}\n".encode()+file.read_bytes()+b"\n")
+    (KIT/"dependencies.json").write_text(json.dumps(inventory,indent=2))
+    rustc = run("rustc","-vV",stdout=subprocess.PIPE,text=True).stdout
+    build = dict(kind="private-rehearsal",rustc=rustc,
+                 cargo=run(CARGO,"--version",stdout=subprocess.PIPE,text=True).stdout.strip(),
+                 lock_sha256=digest(SOURCE/"Cargo.lock"),
+                 inventory_sha256=digest(KIT/"dependencies.json"),
+                 recovery_build="cargo build --frozen --release -p rlq-cli --no-default-features --bin rlq-recover",
+                 target=next(line[6:] for line in rustc.splitlines() if line.startswith("host: ")))
+    (KIT/"provenance.json").write_text(json.dumps(build,indent=2))
+    assert all(str(ROOT) not in (KIT/file).read_text() for file in ("dependencies.json","provenance.json"))
+    return build["target"]
+
+
 def prepare():
     for tree in ("crates", "locales", "fuzz/seeds"):
         shutil.copytree(ROOT/tree, SOURCE/tree)
@@ -54,9 +97,7 @@ def prepare():
     meta = run(CARGO, "metadata", "--frozen", "--format-version", "1",
                cwd=SOURCE, env=env, stdout=subprocess.PIPE)
     packages = json.loads(meta.stdout)["packages"]
-    inventory = sorted((p["name"], p["version"], p["license"], p["checksum"]
-                        if "checksum" in p else None) for p in packages)
-    (KIT/"dependencies.json").write_text(json.dumps(inventory, indent=2))
+    target = evidence(packages)
     tree = run(CARGO, "tree", "--frozen", "--no-default-features", "-p",
                "rlq-cli", "-e", "normal", cwd=SOURCE, env=env,
                stdout=subprocess.PIPE).stdout
@@ -67,9 +108,10 @@ def prepare():
     assert b"RLQ_FIXTURE_" not in (KIT/"rlq-recover").read_bytes()
     run(KIT/"rlq-recover", "--version", env={})
     print("Vendored packages", len(packages), flush=True)
+    return target
 
 
-def sign_test():
+def sign_test(target):
     manifest = OUT/"artifacts.json"
     manifest.write_text(json.dumps({str(p.relative_to(OUT)): digest(p)
                                    for p in sorted(KIT.rglob("*")) if p.is_file()},
@@ -131,6 +173,15 @@ def sign_test():
             run("ssh-keygen", "-Y", "verify", "-f", allowed, "-I", "fixture",
                 "-n", "rlq-rehearsal", "-s", root/"artifacts.json.sig", stdin=stream)
         recovery_test(root)
+    if target in {"aarch64-apple-darwin","x86_64-apple-darwin","x86_64-unknown-linux-musl","aarch64-unknown-linux-musl"}:
+        media=OUT/"offline-media"
+        media.mkdir()
+        copy_new(OUT/"local-kit.tar.gz",media/"kit.tar.gz")
+        key=kit_media.sign(media,target)
+        (OUT/"independent-kit-key.txt").write_text(key+"\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            kit_media.exercise(ROOT/"target/release/rlq",media,key,Path(tmp).resolve(),target)
+        print("Signed offline media verified on vault creation",target,flush=True)
     print("Private kit", OUT.name, digest(OUT/"local-kit.tar.gz"), flush=True)
 
 
@@ -187,7 +238,8 @@ def native_package(key, allowed):
     package = OUT/f"private-{platform.system()}-{platform.machine()}.tar.gz"
     tools = {name: ROOT/"target/release"/name for name in names}
     tools.update({name: ROOT/name for name in ("README.md", "LICENSE", "SECURITY.md")})
-    tools["dependencies.json"] = KIT/"dependencies.json"
+    for label in ("dependencies.json","provenance.json","THIRD-PARTY-NOTICES.txt"):
+        tools[label] = KIT/label
     with tarfile.open(package, "x:gz") as tar:
         for name, path in tools.items():
             assert path.is_file() and not path.is_symlink()
@@ -239,6 +291,6 @@ def collisions():
 
 
 if __name__ == "__main__":
-    prepare()
+    host = prepare()
     collisions()
-    sign_test()
+    sign_test(host)
