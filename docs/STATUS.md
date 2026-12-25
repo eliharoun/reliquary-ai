@@ -391,3 +391,7 @@ The owner postponed gate decisions to the end of Stage 4. Gates 1–4 remain pen
 ### 2.3 Verify selected GGUF inputs and track child health
 
 Vault, actions, schema, CLI, English and tests/fit.py now distinguish archive-only inputs and refuse execution even with --yes. Both aliases passed fixture checks. Format, policy, schema, Clippy, locked build, 97 workspace tests, diff and deny passed. After adding the engine health monitor, format, policy, workspace Clippy and all five engine tests passed including synthetic timeout, identity and cancellation. No verified runtime yet for process supervision, cache staging, actual health, cleanup or generation history.
+
+### 2.4 Authenticate and bound gateway requests and streaming
+
+Engine gateway and lockfile updated. Format, policy, schema, Clippy, build, 99 workspace tests, deny and diff passed. After adding the relay, all seven engine tests and workspace Clippy passed. Synthetic 16 KiB cancellation verified. HTTP framing, private scoped persistence, per-route adapter compatibility, transport deadlines and live forwarding remain pending.
