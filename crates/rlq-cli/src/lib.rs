@@ -85,36 +85,7 @@ enum Cmd {
         #[command(subcommand)]
         action: Recovery,
     },
-    Save {
-        #[arg(long)]
-        sha256: Option<String>,
-        #[arg(long)]
-        alternative_for: Option<String>,
-        #[arg(long)]
-        variant: Option<String>,
-        #[arg(long)]
-        use_hf_token: bool,
-        #[arg(long, requires = "use_hf_token")]
-        allow_hf_token_file: bool,
-        #[arg(long, default_value = "main")]
-        revision: String,
-        #[arg(long)]
-        include: Vec<String>,
-        #[arg(long)]
-        exclude: Vec<String>,
-        #[arg(long,conflicts_with_all=["folder","plan","name","variant","sha256","alternative_for","include","exclude","use_hf_token"])]
-        later: Option<String>,
-        #[arg(required_unless_present_any=["plan","later"])]
-        folder: Option<String>,
-        #[arg(long,requires="uses",conflicts_with_all=["folder","name","variant","sha256","alternative_for","include","exclude","use_hf_token"])]
-        plan: Option<String>,
-        #[arg(long = "for", requires = "plan")]
-        uses: Option<String>,
-        #[arg(long, requires = "plan")]
-        broader: bool,
-        #[arg(long)]
-        name: Option<String>,
-    },
+    Save(Box<SaveArgs>),
     List {
         model: Option<String>,
     },
@@ -748,4 +719,40 @@ pub fn recover() -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::from(code)
+}
+
+#[derive(clap::Args)]
+struct SaveArgs {
+    #[arg(long, requires = "folder")]
+    limit: Option<String>,
+    #[arg(long, requires = "folder")]
+    between: Option<String>,
+    #[arg(long)]
+    sha256: Option<String>,
+    #[arg(long)]
+    alternative_for: Option<String>,
+    #[arg(long)]
+    variant: Option<String>,
+    #[arg(long)]
+    use_hf_token: bool,
+    #[arg(long, requires = "use_hf_token")]
+    allow_hf_token_file: bool,
+    #[arg(long, default_value = "main")]
+    revision: String,
+    #[arg(long)]
+    include: Vec<String>,
+    #[arg(long)]
+    exclude: Vec<String>,
+    #[arg(long,conflicts_with_all=["folder","plan","name","variant","sha256","alternative_for","include","exclude","use_hf_token"])]
+    later: Option<String>,
+    #[arg(required_unless_present_any=["plan","later"])]
+    folder: Option<String>,
+    #[arg(long,requires="uses",conflicts_with_all=["folder","name","variant","sha256","alternative_for","include","exclude","use_hf_token"])]
+    plan: Option<String>,
+    #[arg(long = "for", requires = "plan")]
+    uses: Option<String>,
+    #[arg(long, requires = "plan")]
+    broader: bool,
+    #[arg(long)]
+    name: Option<String>,
 }

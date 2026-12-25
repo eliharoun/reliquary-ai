@@ -88,6 +88,8 @@ pub fn pack_input(path: &str, index: Option<usize>) -> Result<Input> {
     let e = pack.models.into_iter().nth(i).ok_or(Fault::Invalid)?;
     let name = rlq_vault::paths::slug(e.repo.split_once('/').ok_or(Fault::Invalid)?.1);
     Ok(Input::Hub {
+        limit: None,
+        between: None,
         expected: e.files.clone(),
         variant: Some(e.variant),
         repo: e.repo,

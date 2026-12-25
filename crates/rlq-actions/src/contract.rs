@@ -95,6 +95,10 @@ pub enum Input {
         sha256: Option<String>,
     },
     Hub {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        between: Option<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         expected: Vec<PackFile>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

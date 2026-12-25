@@ -235,6 +235,7 @@ impl FileSource {
             return Err(Error::Replan);
         }
         let body = Body {
+            traffic: None,
             runtime: self.runtime,
             response: r,
             pending: Default::default(),

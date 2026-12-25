@@ -62,7 +62,19 @@ fn summary(p: &Plan) -> String {
                 field(&mut rows, "reference", hash);
             }
         }
-        Input::Hub { repo, name, .. } => {
+        Input::Hub {
+            repo,
+            name,
+            limit,
+            between,
+            ..
+        } => {
+            if let Some(n) = limit {
+                field(&mut rows, "rate-limit", n)
+            }
+            if let Some(n) = between {
+                field(&mut rows, "rate-window", n)
+            }
             field(&mut rows, "source", repo);
             field(&mut rows, "saved-as", name);
         }

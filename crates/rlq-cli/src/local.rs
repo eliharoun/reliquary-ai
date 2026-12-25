@@ -156,7 +156,9 @@ fn menu(o: &mut Options) -> Result<()> {
         }),
         4 => Some(Cmd::Settings { action: None }),
         5 => None,
-        6 => Some(Cmd::Save {
+        6 => Some(Cmd::Save(Box::new(SaveArgs {
+            limit: None,
+            between: None,
             sha256: None,
             alternative_for: None,
             folder: Some(line("choose-repo-name")?),
@@ -171,7 +173,7 @@ fn menu(o: &mut Options) -> Result<()> {
             exclude: vec![],
             use_hf_token: false,
             allow_hf_token_file: false,
-        }),
+        }))),
         7 => Some(Cmd::Add {
             folder: None,
             name: None,
@@ -249,7 +251,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Some(Cmd::Pack {
             action: PackCommand::Save { .. }
         })
-    ) || matches!(&o.command, Some(Cmd::Save{folder:Some(folder),..}) if !std::path::Path::new(folder).is_absolute())
+    ) || matches!(&o.command, Some(Cmd::Save(args)) if args.folder.as_ref().is_some_and(|f|!std::path::Path::new(f).is_absolute()))
         || stored.as_ref().is_some_and(|p| p.network)
     {
         install_interrupt()?;
@@ -592,22 +594,25 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             to: drive,
             from: vec![],
         },
-        Some(Cmd::Save {
-            sha256,
-            alternative_for,
-            variant,
-            use_hf_token,
-            allow_hf_token_file,
-            folder,
-            plan,
-            uses,
-            broader,
-            later,
-            name,
-            revision,
-            include,
-            exclude,
-        }) => {
+        Some(Cmd::Save(args)) => {
+            let SaveArgs {
+                limit,
+                between,
+                sha256,
+                alternative_for,
+                variant,
+                use_hf_token,
+                allow_hf_token_file,
+                folder,
+                plan,
+                uses,
+                broader,
+                later,
+                name,
+                revision,
+                include,
+                exclude,
+            } = *args;
             if let Some(repo) = later {
                 if revision != "main" {
                     return Err(Fault::Invalid);
@@ -624,6 +629,13 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     )
                 }
                 let folder = folder.ok_or(Fault::Invalid)?;
+                if (limit.is_some() || between.is_some())
+                    && (folder.contains("://")
+                        || !folder.contains('/')
+                        || std::path::Path::new(&folder).is_absolute())
+                {
+                    return Err(Fault::Invalid);
+                }
                 if folder.contains("://") {
                     if use_hf_token
                         || allow_hf_token_file
@@ -660,6 +672,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                         look!("search", json!(cx.search(&folder)?))
                     }
                     Input::Hub {
+                        limit,
+                        between,
                         expected: vec![],
                         variant,
                         use_hf_token,

@@ -427,3 +427,7 @@ Actions, CLI, schema, English and tests/wishes.py. Format, policy, schema, works
 ### 3.3 Export verified TOML packs and enforce pinned entry hashes
 
 Actions including toml display, CLI, schema, English and tests/packs.py. Format, policy, schema, Clippy, locked build, 107 workspace tests, deny and diff passed. Anonymous public README round trip for the D84 commit reproduced identical bytes. Wrong SHA-256 returned DAMAGED before promotion. Pending whole-pack orchestration, non-reproducible entry guidance and broader platform qualification.
+
+### 3.4 Budget Hub transfers by rate and local time
+
+Source, actions, CLI, schema, English, lockfile and tests/packs.py. Format, policy, schema, Clippy, build, 108 workspace tests, deny and diff passed. Two alternating consumers shared 5 MB in 1.00 s. Local midnight boundaries and scheduled public README round trip passed. Direct URL flags refused. Pending sustained network, sleep, zone and DST transitions, long pause and resume qualification.

@@ -10,6 +10,7 @@ help = Reliquary-ai · Local model archives
     check --sources            Review public source changes with approval.
     save NAME                  Find up to three public Hub candidates.
     save OWNER/MODEL           Archive public files at --revision REV.
+                               --limit 5MB/s --between 22:00-07:00 (local time)
                                --variant gguf, Q4_K_M, original or archive
                                --use-hf-token opts in even for a preview.
                                Add --allow-hf-token-file to allow a private
@@ -295,3 +296,5 @@ source-change = Source changed.
 source-same = Public source observed.
 pack-description = Verified public repository selections and exact file hashes.
 pack-export = Export repository names, revisions and file hashes to
+rate-limit = Aggregate download limit
+rate-window = Local download hours

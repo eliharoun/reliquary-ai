@@ -1,6 +1,7 @@
 """F09. Anonymous public README only. Never request a model weight."""
 from pathlib import Path
 import tempfile
+from datetime import datetime, timedelta
 import json
 import subprocess
 import tomllib
@@ -16,7 +17,12 @@ def exercise(root):
         run(vault,"vault","create","--yes")
     repo="openai-community/gpt2"
     rev="607a30d783dfa663caf39e06633721c8d4cfcd7e"
-    run("one","save",repo,"--revision",rev,"--include","README.md","--yes")
+    now=datetime.now()
+    window=f"{now-timedelta(minutes=45):%H:%M}-{now+timedelta(minutes=45):%H:%M}"
+    save=["save",repo,"--revision",rev,"--include","README.md","--limit","5MB/s","--between",window]
+    preview=run("one",*save,"--dry-run")["data"]
+    assert preview["input"]["between"]==window and preview["input"]["limit"]=="5MB/s"
+    run("one",*save,"--yes")
     run("one","pack","export",pack,"--dry-run")
     assert not pack.exists()
     run("one","pack","export",pack,"--yes")
@@ -33,7 +39,7 @@ def exercise(root):
     assert content("one")==content("two")
     pack.write_text(raw.replace(file["sha256"],"a"*64))
     result=run("bad","pack","save",pack,"--yes",fail=True)
-    assert not list((root/"bad/models").glob("*/*"))
+    assert result["error"]["code"]=="DAMAGED" and not list((root/"bad/models").glob("*/*"))
     print("F09 README round trip, unchanged destination and refusal",result["error"]["code"])
 
 with tempfile.TemporaryDirectory() as tmp:

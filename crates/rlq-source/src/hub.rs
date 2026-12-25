@@ -114,7 +114,9 @@ fn header(r: &reqwest::Response, name: h::HeaderName) -> Result<Option<String>> 
     }
     Ok(first)
 }
+mod traffic;
 struct Body {
+    traffic: Option<traffic::Traffic>,
     runtime: std::sync::Arc<Runtime>,
     response: reqwest::Response,
     pending: bytes::Bytes,
@@ -124,6 +126,9 @@ impl Read for Body {
         if out.is_empty() {
             return Ok(0);
         }
+        if let Some(t) = &self.traffic {
+            t.charge(0).map_err(|_| io::ErrorKind::ConnectionAborted)?;
+        }
         while self.pending.is_empty() {
             let Some(chunk) = wait_for(&self.runtime, self.response.chunk())
                 .map_err(|_| io::ErrorKind::ConnectionAborted)?
@@ -132,7 +137,11 @@ impl Read for Body {
             };
             self.pending = chunk;
         }
-        let n = out.len().min(self.pending.len());
+        let n = out.len().min(self.pending.len()).min(65536);
+        if let Some(t) = &self.traffic {
+            t.charge(n as u64)
+                .map_err(|_| io::ErrorKind::ConnectionAborted)?;
+        }
         out.get_mut(..n)
             .ok_or(io::ErrorKind::InvalidData)?
             .copy_from_slice(&self.pending.split_to(n));
@@ -158,6 +167,7 @@ fn authorised_origin(url: &Url, hops: u8) -> bool {
     hops == 0 && target(url).is_ok() && url.host_str() == Some(HOST)
 }
 pub struct Hub {
+    traffic: Option<traffic::Traffic>,
     refreshed: std::collections::BTreeSet<String>,
     attempts: RefCell<web::Attempts>,
     batch: VecDeque<(Range<u64>, Vec<u8>)>,
@@ -196,6 +206,10 @@ pub fn snapshot(repo: &str, revision: &str, raw: &[u8]) -> Result<Snapshot> {
 }
 impl Hub {
     /// Only called for an explicit CLI opt-in, after offline and endpoint checks.
+    pub fn set_schedule(&mut self, limit: Option<&str>, between: Option<&str>) -> Result<()> {
+        self.traffic = traffic::Traffic::new(limit, between)?;
+        Ok(())
+    }
     pub fn with_env_token(self) -> Result<Self> {
         let value = std::env::var("HF_TOKEN").map_err(|_| Error::Restricted)?;
         self.authorize(&value)
@@ -262,6 +276,7 @@ impl Hub {
             stream: None,
             attempts: Default::default(),
             refreshed: Default::default(),
+            traffic: None,
             batch: VecDeque::new(),
             batched_file: None,
             serial: None,
@@ -602,6 +617,7 @@ impl Hub {
     }
     fn body(&self, response: reqwest::Response) -> Body {
         Body {
+            traffic: None,
             runtime: self.runtime.clone(),
             response,
             pending: bytes::Bytes::new(),
@@ -697,7 +713,14 @@ impl RangeSource for Hub {
             return Err(Error::Invalid);
         }
         let path = file.request()?;
-        if file.size > 256 << 20
+        if let Some(traffic) = &self.traffic
+            && traffic.wait()?
+        {
+            self.stream = None;
+            self.revalidate(file)?;
+        }
+        if self.traffic.is_none()
+            && file.size > 256 << 20
             && file.hash.is_some()
             && self.serial.as_ref() != Some(&path)
             && range.start.is_multiple_of(super::CHUNK)
@@ -749,7 +772,9 @@ impl RangeSource for Hub {
             {
                 return Err(Error::Invalid);
             }
-            self.stream = Some((path, range.start, self.body(r)));
+            let mut body = self.body(r);
+            body.traffic = self.traffic.clone();
+            self.stream = Some((path, range.start, body));
         }
         let (_, next, body) = self.stream.as_mut().ok_or(Error::Invalid)?;
         *next = range.end;

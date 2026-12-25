@@ -1126,6 +1126,12 @@
             "const": "hub",
             "type": "string"
           },
+          "between": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "cached_token": {
             "type": "boolean"
           },
@@ -1146,6 +1152,12 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "limit": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "name": {
             "type": "string"
@@ -1996,6 +2008,12 @@
                 "const": "hub",
                 "type": "string"
               },
+              "between": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "cached_token": {
                 "type": "boolean"
               },
@@ -2016,6 +2034,12 @@
                   "type": "string"
                 },
                 "type": "array"
+              },
+              "limit": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "name": {
                 "type": "string"

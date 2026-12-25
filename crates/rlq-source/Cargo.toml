@@ -24,3 +24,8 @@ bytes = {version="1",optional=true}
 [features]
 https = ["dep:reqwest","dep:tokio","dep:bytes","dep:percent-encoding"]
 fixture-hub = ["https"]
+
+[dependencies.jiff]
+version="1"
+default-features=false
+features=["std","tz-system","tzdb-zoneinfo"]

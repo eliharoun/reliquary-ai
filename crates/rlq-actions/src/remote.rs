@@ -59,6 +59,8 @@ pub fn search(term: &str, offline: bool) -> Result<Search> {
 
 pub fn resolve(input: &Input, offline: bool) -> Result<(Hub, Snapshot, RemotePlan)> {
     let Input::Hub {
+        limit,
+        between,
         expected,
         variant,
         use_hf_token,
@@ -86,6 +88,9 @@ pub fn resolve(input: &Input, offline: bool) -> Result<(Hub, Snapshot, RemotePla
     } else {
         hub
     };
+    let mut hub = hub;
+    hub.set_schedule(limit.as_deref(), between.as_deref())
+        .map_err(fault)?;
     let mut s = hub.resolve(repo, revision).map_err(fault)?;
     let plan = select(
         &mut s,
