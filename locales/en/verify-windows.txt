@@ -1,0 +1,100 @@
+WINDOWS CHECKSUM GUIDE - QUALIFICATION DRAFT
+
+This draft still needs testing on Windows 10 with Windows PowerShell 5.1.
+Use a private, stationary, read-only test copy on a local drive. Keep other
+programs from changing it. Do not run commands supplied by a model.
+Use instructions you verified independently of the drive under test.
+
+Open Windows PowerShell in the folder containing SHA256SUMS. To check one
+file, replace the example name and digest with your own trusted values.
+
+    $expected = 'REPLACE WITH THE EXPECTED SHA256'
+    $actual = Get-FileHash -Algorithm SHA256 -LiteralPath '.\files\model one.gguf'
+    if ($actual.Hash -ne $expected) { throw 'The file does not match.' }
+
+To check every payload file, open a fresh PowerShell window in that folder.
+The block below closes that window with exit code 0 on success or 6 on
+failure. If it fails, retain the originals and use independent recovery
+evidence. A match alone cannot prove who supplied a file. These commands
+do not verify the signed model record or repair data.
+
+BEGIN CHECK
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+function Assert-PlainItem($item) {
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+        $item.LinkType -or ($item.Attributes -band [IO.FileAttributes]::Device) -ne 0) {
+        throw 'Unexpected link or device.'
+    }
+}
+try {
+    $here = Get-Location
+    if ($here.Provider.Name -ne 'FileSystem' -or $here.ProviderPath -cnotmatch '^[a-zA-Z]:\\') {
+        throw 'Choose a local directory.'
+    }
+    $root = Get-Item -Force -LiteralPath $here.ProviderPath
+    for ($node = $root; $null -ne $node; $node = $node.Parent) {
+        Assert-PlainItem (Get-Item -Force -LiteralPath $node.FullName)
+    }
+    $manifest = Get-Item -Force -LiteralPath (Join-Path $root.FullName 'SHA256SUMS')
+    Assert-PlainItem $manifest
+    if ($manifest.PSIsContainer -or $manifest.Length -lt 1 -or $manifest.Length -gt 16MB) {
+        throw 'Invalid checksum list size.'
+    }
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+    $text = $utf8.GetString([IO.File]::ReadAllBytes($manifest.FullName))
+    if (-not $text.EndsWith("`n") -or $text.Contains("`r")) {
+        throw 'Invalid line endings.'
+    }
+    $expected = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    $previous = ''
+    foreach ($line in $text.Substring(0, $text.Length - 1).Split([char]10)) {
+        if (-not ($line -cmatch '\A([0-9a-f]{64})  (files/[^\x00-\x1f\x7f\\:]+)\z')) {
+            throw 'Invalid checksum entry.'
+        }
+        $name = $Matches[2]
+        $hash = $Matches[1]
+        foreach ($part in $name.Split([char]47)) {
+            if ($part.Length -eq 0 -or $part.EndsWith('.') -or $part.EndsWith(' ')) {
+                throw 'Invalid filename.'
+            }
+        }
+        $order = [BitConverter]::ToString($utf8.GetBytes($name))
+        if ([string]::CompareOrdinal($previous, $order) -ge 0) {
+            throw 'Duplicate or unsorted entry.'
+        }
+        $previous = $order
+        $expected.Add($name, $hash)
+    }
+    $data = Get-Item -LiteralPath (Join-Path $root.FullName 'files') -Force
+    Assert-PlainItem $data
+    if (-not $data.PSIsContainer -or $data.Name -cne 'files') { throw 'Missing files folder.' }
+    $prefix = $data.FullName + '\'
+    $pending = [Collections.Generic.Stack[object]]::new()
+    $pending.Push($data)
+    while ($pending.Count -gt 0) {
+        $dir = $pending.Pop()
+        foreach ($item in (Get-ChildItem -LiteralPath $dir.FullName -Force)) {
+            Assert-PlainItem $item
+            if (-not $item.FullName.StartsWith($prefix, [StringComparison]::Ordinal)) {
+                throw 'Outside the files folder.'
+            }
+            if ($item.PSIsContainer) {
+                $pending.Push($item)
+                continue
+            }
+            $relative = 'files/' + $item.FullName.Substring($prefix.Length).Replace('\', '/')
+            if (-not $expected.ContainsKey($relative)) { throw 'Unexpected file.' }
+            $result = Get-FileHash -Algorithm SHA256 -LiteralPath $item.FullName
+            if ($result.Hash -ne $expected[$relative]) { throw 'Checksum mismatch.' }
+            [void]$expected.Remove($relative)
+        }
+    }
+    if ($expected.Count -ne 0) { throw 'A listed file is missing.' }
+    Write-Output 'All listed files match.'
+    exit 0
+} catch {
+    [Console]::Error.WriteLine('Verification failed. Keep the originals and check your evidence.')
+    exit 6
+}
+END CHECK

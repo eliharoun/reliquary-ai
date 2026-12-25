@@ -80,7 +80,8 @@ def evidence(packages):
 
 def prepare():
     for tree in ("crates", "locales", "fuzz/seeds"):
-        shutil.copytree(ROOT/tree, SOURCE/tree)
+        # Keep the unqualified Windows instructions out of distributed media.
+        shutil.copytree(ROOT/tree, SOURCE/tree, ignore=shutil.ignore_patterns("verify-windows.txt"))
     for file in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "LICENSE",
                  "README.md", "SECURITY.md", "CHANGELOG.md", "docs/REPAIR.md", "docs/VAULT-FORMAT.md",
                  "docs/repair-vectors.json", "tests/contracts/hub-2026-12-24.jsonl"):

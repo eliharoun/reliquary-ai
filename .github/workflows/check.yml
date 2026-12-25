@@ -23,6 +23,9 @@ jobs:
       - run: cargo clippy --offline --workspace --locked --all-targets -- -D warnings
       - run: cargo build --workspace --offline --locked
       - run: cargo test --workspace --offline --locked
+      - name: Qualify the draft checksum instructions under Windows PowerShell
+        if: runner.os == 'Windows'
+        run: python tests/windows_checksums.py
       - name: Test offline CLI and isolated HTTPS fixtures
         if: runner.os != 'Windows'
         shell: bash

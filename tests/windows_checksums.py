@@ -1,0 +1,98 @@
+"""Native qualification of the exact Windows guide. No installed model files."""
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+guide = (Path(__file__).resolve().parents[1]/"locales/en/verify-windows.txt").read_text()
+_, script = guide.split("BEGIN CHECK\n")
+script, tail = script.split("\nEND CHECK")
+assert not tail.strip() and "Get-FileHash -Algorithm SHA256 -LiteralPath $item.FullName" in script
+assert "Invoke-Expression" not in script
+assert "exit 6" in script and "exit 0" in script
+assert script.isascii()
+
+
+def fixtures(root, invoke):
+    files = root/"files"
+    folder = files/"space and [brackets]"
+    folder.mkdir(parents=True)
+    outside = root/"outside"
+    outside.write_bytes(b"keep")
+    empty = files/"a"
+    empty.write_bytes(b"")
+    model = folder/"café 模型 $(exit 13).bin"
+    model.write_bytes(b"keep")
+    sums = root/"SHA256SUMS"
+
+    def entry(file):
+        return (hashlib.sha256(file.read_bytes()).hexdigest()+"  "+file.relative_to(root).as_posix()+"\n").encode()
+    first, last = entry(empty), entry(model)
+    valid = first+last
+    for case, content in [
+        ("valid", valid), ("empty",b""), ("bom",b"\xef\xbb\xbf"+valid),
+        ("unordered", last+first), ("duplicate", first+valid), ("missing", first),
+        ("missing-lf",valid[:-1]), ("crlf",valid.replace(b"\n",b"\r\n")),
+        ("invalid-utf8",valid.replace(b"caf",b"\xff")), ("bad-hash",b"g"+valid[1:]),
+        ("unlisted",last), ("traversal",first+last[:66]+b"files/../outside\n"),
+        ("stream",valid[:-1]+b":data\n"), ("extra-space",valid.replace(b"  files/",b"   files/")),
+    ]:
+        sums.write_bytes(content)
+        invoke(case,0 if case=="valid" else 6)
+    sums.write_bytes(valid)
+    model.write_bytes(b"evil")
+    invoke("mismatch",6)
+    model.unlink()
+    invoke("absent",6)
+    model.hardlink_to(outside)
+    invoke("hardlink",6)
+    model.unlink()
+    model.write_bytes(b"keep")
+    alias = root/"alias"
+    alias.hardlink_to(sums)
+    invoke("linked manifest",6)
+    alias.unlink()
+    assert outside.read_bytes()==b"keep"
+    return files
+
+
+def main():
+    if os.name != "nt":
+        with tempfile.TemporaryDirectory() as tmp:
+            cases=[]
+            fixtures(Path(tmp),lambda label,status:cases.append((label,status)))
+            assert len(cases)==18
+        print("Guide extraction and fixture construction only. Windows execution pending.")
+        return
+    shell = Path(os.environ["SystemRoot"])/"System32/WindowsPowerShell/v1.0/powershell.exe"
+    assert shell.is_file()
+    with tempfile.TemporaryDirectory() as tmp:
+        root=Path(tmp).resolve()
+
+        def ps(code):
+            return subprocess.run([shell,"-NoProfile","-NonInteractive","-Command",code],
+                                  cwd=root, capture_output=True, timeout=30)
+        assert ps("if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {exit 9}").returncode==0
+
+        def invoke(label,expected):
+            result=ps(script)
+            assert result.returncode==expected,(label,result.returncode,result.stderr[:400])
+            if expected:
+                assert b"Verification failed" in result.stderr
+            else:
+                assert b"All listed files match" in result.stdout
+
+        files=fixtures(root,invoke)
+        (root/"other").mkdir()
+        assert ps("New-Item -ItemType Junction -Path files/junction -Target (Resolve-Path other).Path -ErrorAction Stop").returncode==0
+        try:
+            invoke("junction",6)
+        finally:
+            (files/"junction").rmdir()
+        invoke("restored",0)
+    print("Windows PowerShell 5.1 checksum guide passed")
+
+
+if __name__=="__main__":
+    main()
