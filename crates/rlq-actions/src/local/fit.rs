@@ -1,0 +1,131 @@
+use super::*;
+use rlq_fit::{Hardware, estimate};
+use rlq_model::{Candidate, Role};
+use std::collections::BTreeMap;
+
+impl Context {
+    pub fn fit(
+        &self,
+        selector: Option<&str>,
+        on: Option<&str>,
+        context: Option<u64>,
+    ) -> Result<FitReport> {
+        let host = match on {
+            Some(s) => Hardware::parse(s).map_err(|_| Fault::Invalid)?,
+            None => Hardware::detect().map_err(|_| Fault::Unsupported)?,
+        };
+        if context == Some(0) {
+            return Err(Fault::Invalid);
+        }
+        let models = if let Some(s) = selector {
+            vec![self.resolve(s)?.2]
+        } else {
+            self.list()?
+        };
+        let v = self.open()?;
+        let mut estimates = vec![];
+        for model in models {
+            let (group, leaf) = model.location.split_once('/').ok_or(Fault::Damage)?;
+            let dir = v.models.child(group)?.child(leaf)?;
+            let (reference, _) = disk::metadata(&v, &dir)?;
+            if reference.pin().model.to_string() != model.id
+                || reference.pin().content != model.content_id
+            {
+                return Err(Fault::Changed);
+            }
+            let files = reference
+                .manifest()
+                .data
+                .get("files")
+                .and_then(|a| a.as_array())
+                .ok_or(Fault::Damage)?;
+            let mut sizes = BTreeMap::new();
+            let mut aux = 0u64;
+            let mut candidates = Vec::new();
+            let mut other = 0u64;
+            for item in files {
+                let path = item
+                    .get("path")
+                    .and_then(|p| p.as_str())
+                    .ok_or(Fault::Damage)?;
+                let len = item
+                    .get("size")
+                    .and_then(|v| v.as_u64())
+                    .ok_or(Fault::Damage)?;
+                let relative = path.strip_prefix("files/").ok_or(Fault::Damage)?;
+                let facts = if relative.to_ascii_lowercase().ends_with(".gguf") {
+                    let file = dir.read_path(path)?;
+                    let stamp = rlq_vault::fsx::Stamp::read(&file)?;
+                    let facts = rlq_model::gguf(&file).map_err(|_| Fault::Unsupported)?;
+                    if stamp.len != len || rlq_vault::fsx::Stamp::read(&file)? != stamp {
+                        return Err(Fault::Changed);
+                    }
+                    Some(facts)
+                } else {
+                    None
+                };
+                match rlq_model::role(relative, facts.as_ref()) {
+                    Role::Weights => {
+                        if let Some(facts) = facts {
+                            sizes.insert(relative, len);
+                            candidates.push(Candidate {
+                                path: relative,
+                                facts,
+                            });
+                        } else {
+                            other = other.checked_add(len).ok_or(Fault::Invalid)?;
+                        }
+                    }
+                    Role::Projector | Role::Helper | Role::Adapter | Role::Base => {
+                        aux = aux.checked_add(len).ok_or(Fault::Invalid)?
+                    }
+                    Role::Ambiguous => return Err(Fault::Invalid),
+                    _ => (),
+                }
+            }
+            let variants = rlq_model::variants(&candidates).map_err(|_| Fault::Damage)?;
+            for variant in variants {
+                let bytes = variant
+                    .paths
+                    .iter()
+                    .try_fold(0u64, |sum, path| sum.checked_add(*sizes.get(path)?))
+                    .ok_or(Fault::Invalid)?;
+                let primary = variant.paths.first().ok_or(Fault::Invalid)?;
+                let facts = &candidates
+                    .iter()
+                    .find(|f| f.path == *primary)
+                    .ok_or(Fault::Damage)?
+                    .facts;
+                let result = estimate(bytes, aux, Some(facts), context, &host)
+                    .map_err(|_| Fault::Invalid)?;
+                estimates.push(FitRow {
+                    model_id: model.id.clone(),
+                    name: model.name.clone(),
+                    variant: Some((*primary).into()),
+                    estimate: Some(result),
+                });
+            }
+            if other > 0 || candidates.is_empty() {
+                let result = if other == 0 {
+                    None
+                } else {
+                    Some(estimate(other, aux, None, context, &host).map_err(|_| Fault::Invalid)?)
+                };
+                estimates.push(FitRow {
+                    model_id: model.id,
+                    name: model.name,
+                    variant: None,
+                    estimate: result,
+                });
+            }
+            dir.verify()?;
+        }
+        v.unchanged()?;
+        Ok(FitReport {
+            hardware: host,
+            estimates,
+            hypothetical: on.is_some(),
+            measured: false,
+        })
+    }
+}

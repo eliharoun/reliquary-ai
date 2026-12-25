@@ -1,0 +1,15 @@
+[package]
+name = "rlq-fit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rlq-model = {path="../rlq-model"}
+serde = {version="1", features=["derive"]}
+schemars = "1"
+sysinfo = {version="0.40", default-features=false, features=["system"]}

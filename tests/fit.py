@@ -1,0 +1,62 @@
+"""F21. Inert two-shard GGUF headers, private vault, no engine calls."""
+import json
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+
+
+def text(s):
+    return struct.pack("<Q",len(s))+s.encode()
+
+
+def shard(index):
+    ints = {"llama.block_count": 2, "llama.embedding_length":4096,
+            "llama.attention.head_count":32,"llama.attention.head_count_kv":8,
+            "llama.context_length":4096}
+    data = struct.pack("<4sIQQ",b"GGUF",3,1,len(ints)+3)
+    data += text("general.architecture")+struct.pack("<I",8)+text("llama")
+    for key,value in ints.items():
+        data += text(key)+struct.pack("<II",4,value)
+    for key,value in [("split.no",index),("split.count",2)]:
+        data += text(key)+struct.pack("<IH",2,value)
+    data += text("tensor"+str(index))+struct.pack("<IQIQ",1,1,0,0)
+    return data + bytes(-len(data)%32+4)
+
+
+def exercise(root):
+    env = dict(RELIQUARY_HOME=str(root/"home"),RELIQUARY_OFFLINE="1")
+    vault = root/"vault"
+    src = root/"sample"
+    src.mkdir()
+    for index in (0,1):
+        (src/f"model-0000{index+1}-of-00002.gguf").write_bytes(shard(index))
+    (src/"LICENSE").write_text("inert")
+    def run(binary,*args,status=0):
+        cmd = Path("target/debug")/binary
+        r = subprocess.run([cmd,"--json","--vault",vault,*args],env=env,capture_output=True,timeout=45)
+        assert r.returncode==status, (args,r.returncode,r.stdout)
+        return json.loads(r.stdout).get("data")
+    run("rlq","vault","create","--yes")
+    run("rlq","add",src,"--yes")
+    def snapshot():
+        return {p:p.stat().st_mtime_ns for p in root.rglob("*")}
+    before=snapshot()
+    for binary in ["rlq","reliquary"]:
+        report=run(binary,"fit","--on","16GB Mac")
+        assert not report["measured"] and report["hardware"]["unified"]
+        row,=report["estimates"]
+        assert row["estimate"]["weights_bytes"]==sum(len(shard(i)) for i in (0,1))
+        assert row["estimate"]["kv_bytes"]==2*8*128*4*4096
+        local=run(binary,"fit","sample","--context","512")
+        assert local["estimates"][0]["estimate"]["context"]==512
+        assert local["hardware"]["total_bytes"]>0
+        run(binary,"fit","--context","4097",status=2)
+        run(binary,"fit","--on","unspecified",status=2)
+    assert before==snapshot()
+    print("F21 offline fit passed for both aliases, two shards and zero writes")
+
+
+if __name__=="__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        exercise(Path(tmp).resolve())

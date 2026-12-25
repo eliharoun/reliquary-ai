@@ -1,4 +1,5 @@
 mod disposal;
+mod fit;
 use crate::contract::*;
 use jiff::Timestamp;
 use rlq_vault::{

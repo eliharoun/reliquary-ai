@@ -288,6 +288,7 @@ impl<R: Read + Seek> Header<R> {
 
 #[derive(Default, Debug)]
 pub struct Facts {
+    pub nonstandard_attention: bool,
     pub architecture: Option<String>,
     pub template: bool,
     pub tokenizer: bool,
@@ -350,6 +351,7 @@ pub fn gguf(reader: impl Read + Seek) -> Result<Facts> {
         "attention.head_count",
         "attention.head_count_kv",
         "attention.key_length",
+        "attention.value_length",
         "embedding_length",
     ];
     for _ in 0..pairs {
@@ -369,6 +371,18 @@ pub fn gguf(reader: impl Read + Seek) -> Result<Facts> {
         ..Facts::default()
     };
     if let Some(arch) = &facts.architecture {
+        facts.nonstandard_attention = meta.keys().any(|k| {
+            k.starts_with(&format!("{arch}."))
+                && [
+                    "sliding_window",
+                    "kv_lora_rank",
+                    "recurrent",
+                    "attention.mla",
+                    "ssm.",
+                ]
+                .iter()
+                .any(|flag| k.contains(flag))
+        });
         facts.layers = number(&meta, &format!("{arch}.block_count"))?;
         facts.context = number(&meta, &format!("{arch}.context_length"))?;
         check(facts.layers != Some(0) && facts.context != Some(0))?;

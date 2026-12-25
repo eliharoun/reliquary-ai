@@ -578,6 +578,185 @@
     "title": "Event",
     "type": "object"
   },
+  "fit": {
+    "$defs": {
+      "Estimate": {
+        "properties": {
+          "auxiliary_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "context": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kv_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "minimum_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "qualified": {
+            "type": "boolean"
+          },
+          "rating": {
+            "$ref": "#/$defs/Rating"
+          },
+          "shorter_context": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "shortfall_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "usable_graphics_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "usable_system_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "weights_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "weights_bytes",
+          "auxiliary_bytes",
+          "context",
+          "minimum_bytes",
+          "usable_system_bytes",
+          "usable_graphics_bytes",
+          "qualified",
+          "rating",
+          "shortfall_bytes"
+        ],
+        "type": "object"
+      },
+      "FitRow": {
+        "properties": {
+          "estimate": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Estimate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "variant": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "model_id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "Hardware": {
+        "properties": {
+          "available_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "graphics_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "table_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unified": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "total_bytes",
+          "graphics_bytes",
+          "unified",
+          "table_version"
+        ],
+        "type": "object"
+      },
+      "Rating": {
+        "enum": [
+          "graphics",
+          "system",
+          "too_large"
+        ],
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "estimates": {
+        "items": {
+          "$ref": "#/$defs/FitRow"
+        },
+        "type": "array"
+      },
+      "hardware": {
+        "$ref": "#/$defs/Hardware"
+      },
+      "hypothetical": {
+        "type": "boolean"
+      },
+      "measured": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "hardware",
+      "estimates",
+      "hypothetical",
+      "measured"
+    ],
+    "title": "FitReport",
+    "type": "object"
+  },
   "input": {
     "$defs": {
       "Alternative": {

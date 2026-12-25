@@ -1,0 +1,61 @@
+use super::*;
+fn example() -> Facts {
+    let mut f = Facts {
+        architecture: Some("llama".into()),
+        layers: Some(2),
+        context: Some(4096),
+        ..Default::default()
+    };
+    f.dimensions.insert("embedding_length".into(), vec![4096]);
+    f.dimensions.insert("attention.head_count".into(), vec![32]);
+    f.dimensions
+        .insert("attention.head_count_kv".into(), vec![8, 4]);
+    f
+}
+#[test]
+fn f21_cache_and_context() -> Result<(), Error> {
+    let mut f = example();
+    let host = Hardware::parse("32GB Mac")?;
+    let e = estimate(GIB, 0, Some(&f), None, &host)?;
+    assert_eq!(e.context, 4096);
+    assert_eq!(e.kv_bytes, Some(12 * 128 * 4 * 4096));
+    assert_eq!(e.minimum_bytes, 2 * GIB + 12 * 128 * 4 * 4096);
+    assert_eq!(e.rating, Rating::Graphics);
+    assert!(estimate(GIB, 0, Some(&f), Some(4097), &host).is_err());
+    f.dimensions
+        .insert("attention.value_length".into(), vec![96]);
+    assert!(estimate(GIB, 0, Some(&f), None, &host)?.qualified);
+    f.dimensions.remove("attention.value_length");
+    f.dimensions.insert("embedding_length".into(), vec![4095]);
+    assert!(estimate(GIB, 0, Some(&f), None, &host).is_err());
+    Ok(())
+}
+#[test]
+fn f21_single_budget() -> Result<(), Error> {
+    let mac = Hardware::parse("16GB Mac")?;
+    let e = estimate(20 * GIB, 0, None, None, &mac)?;
+    assert_eq!(e.minimum_bytes, 24 * GIB);
+    assert_eq!(e.rating, Rating::TooLarge);
+    assert!(e.qualified);
+    assert_eq!(estimate(1, 2, None, None, &mac)?.minimum_bytes, 4);
+    assert!(estimate(u64::MAX, 1, None, None, &mac).is_err());
+    let pc = Hardware::parse("RTX 4090 + 64GB")?;
+    assert_eq!(pc.graphics_bytes, 24 * GIB);
+    assert_eq!(
+        estimate(26 * GIB, 0, None, None, &pc)?.rating,
+        Rating::System
+    );
+    assert!(Hardware::parse("RTX 4090 + 16GB Mac").is_err());
+    assert!(Hardware::parse("unknown").is_err());
+    Ok(())
+}
+#[test]
+fn device_rows_are_bounded() -> Result<(), Error> {
+    assert_eq!(
+        device_memory("Vulkan0: AMD Radeon (16368 MiB, 15900 MiB free)")?,
+        (16368 << 20, 15900 << 20)
+    );
+    assert!(device_memory("CUDA0: fake (1 MiB, 2 MiB free)").is_err());
+    assert!(device_memory("Vulkan2: bad (18446744073709551615 MiB, 0 MiB free)").is_err());
+    Ok(())
+}

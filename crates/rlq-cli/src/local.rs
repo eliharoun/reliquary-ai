@@ -356,6 +356,10 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }};
     }
     let input = match o.command {
+        Some(Cmd::Fit { model, on, context }) => look!(
+            "fit",
+            json!(cx.fit(model.as_deref(), on.as_deref(), context)?)
+        ),
         Some(Cmd::Engines {
             action: EngineCmd::List { check },
         }) => look!("engines.list", cx.engines(check)?),

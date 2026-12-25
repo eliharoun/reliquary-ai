@@ -45,6 +45,13 @@ struct Options {
 }
 #[derive(Subcommand)]
 enum Cmd {
+    Fit {
+        model: Option<String>,
+        #[arg(long)]
+        on: Option<String>,
+        #[arg(long)]
+        context: Option<u64>,
+    },
     Engines {
         #[command(subcommand)]
         action: EngineCmd,
@@ -235,6 +242,46 @@ fn text(data: &Value) -> String {
             None => "quick-unknown",
         };
         return t(status);
+    }
+    if let Some(rows) = data.get("estimates").and_then(Value::as_array) {
+        let mut out = t("fit-estimate");
+        if rows.is_empty() {
+            out.push_str(&format!("\n{}", t("empty")));
+        }
+        for row in rows {
+            for field in ["name", "variant"] {
+                if let Some(value) = row.get(field).and_then(Value::as_str) {
+                    out.push_str(&format!("\n{}", safe(value)));
+                }
+            }
+            let Some(e) = row.get("estimate").filter(|v| v.is_object()) else {
+                out.push_str(&format!("\n{}", t("fit-unknown")));
+                continue;
+            };
+            let key = match e.get("rating").and_then(Value::as_str) {
+                Some("graphics") => "fit-graphics",
+                Some("system") => "fit-system",
+                Some("too_large") => "fit-large",
+                _ => "fit-unknown",
+            };
+            out.push_str(&format!("\n{}", t(key)));
+            if let Some(n) = e.get("minimum_bytes").and_then(Value::as_u64) {
+                out.push_str(&format!(
+                    "\n{}  {:.2} GiB",
+                    t("fit-memory"),
+                    n as f64 / 1073741824.0
+                ));
+            }
+            if e.get("qualified") == Some(&Value::Bool(true)) {
+                out.push_str(&format!("\n{}", t("fit-qualified")));
+            } else if let Some(n) = e.get("context").and_then(Value::as_u64) {
+                out.push_str(&format!("\n{}  {n}", t("fit-context")));
+            }
+            if let Some(n) = e.get("shorter_context").and_then(Value::as_u64) {
+                out.push_str(&format!("\n{}  {n}", t("fit-shorter")));
+            }
+        }
+        return out;
     }
     if let Some(rows) = data.get("engine_versions").and_then(Value::as_array) {
         let mut out = t(if rows.is_empty() {

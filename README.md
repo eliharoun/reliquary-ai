@@ -119,6 +119,19 @@ does not download binaries. A stable release that points to a nightly build
 cannot supply a qualified bundle. Engine installation and launch remain
 unavailable pending compatible stable assets and independent verification.
 
+### Estimate memory without starting a model
+
+Run `rlq fit` to review this vault or `rlq fit MODEL --context 4096` for a
+specific model. Use `--on "32GB Mac"`, `--on "16GB laptop"` or
+`--on "RTX 4090 + 64GB"` for a hypothetical computer. These memory labels
+use binary capacities. Mac here means Apple Silicon. Other hosts use
+available system memory until a dedicated graphics allocation is known.
+
+The default context is at most 8,192 tokens. A rough estimate omits unknown
+cache costs and may be too low. Auxiliary weights count towards memory.
+A fit estimate cannot establish model integrity, compatibility or speed.
+The command makes no temporary model copy and runs no external programs.
+
 ## Reading order
 
 1. [Agent operating rules](AGENTS.md)

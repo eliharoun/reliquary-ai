@@ -458,7 +458,7 @@ pub struct Unfinished {
     pub action: String,
 }
 pub fn schemas() -> serde_json::Value {
-    serde_json::json!({"checks":schemars::schema_for!(Vec<HistoricalCheck>),"unfinished":schemars::schema_for!(Vec<Unfinished>),"discovery":schemars::schema_for!(Discovery),"protection":schemars::schema_for!(Vec<Protection>),"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection":schemars::schema_for!(Inspection)})
+    serde_json::json!({"fit":schemars::schema_for!(FitReport),"checks":schemars::schema_for!(Vec<HistoricalCheck>),"unfinished":schemars::schema_for!(Vec<Unfinished>),"discovery":schemars::schema_for!(Discovery),"protection":schemars::schema_for!(Vec<Protection>),"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection":schemars::schema_for!(Inspection)})
 }
 
 use std::collections::BTreeMap;
@@ -601,4 +601,19 @@ pub struct HistoricalFault {
     pub metadata_changed: bool,
     pub extra: bool,
     pub recovery_length_changed: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct FitReport {
+    pub hardware: rlq_fit::Hardware,
+    pub estimates: Vec<FitRow>,
+    pub hypothetical: bool,
+    pub measured: bool,
+}
+#[derive(Serialize, JsonSchema)]
+pub struct FitRow {
+    pub model_id: String,
+    pub name: String,
+    pub variant: Option<String>,
+    pub estimate: Option<rlq_fit::Estimate>,
 }

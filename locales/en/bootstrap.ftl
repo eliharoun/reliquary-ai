@@ -15,6 +15,8 @@ help = Reliquary-ai · Local model archives
     save FOLDER                Save a local folder as an archive.
     add --discover             List local provider candidates without copying.
     add FOLDER [--discover]    Preview or copy a local archive.
+    fit [MODEL]                Estimate memory. Try --on "32GB Mac".
+                               --context sets the number of tokens.
     engines list               List local engine folders without running them.
                                --check contacts GitHub for release metadata.
     list [MODEL]               Show sealed entries and last known drives.
@@ -240,3 +242,12 @@ engines-none = No stored engine folders were found.
 engines-unverified = These engine folders have not been verified for execution.
 engines-incomplete = The stable release lacks the required runtime files.
 engines-candidate = Runtime files are listed. Verification is still required.
+fit-estimate = Memory estimates only. No model was run or timed.
+fit-graphics = Expected to fit in graphics memory.
+fit-system = Expected to fit in system memory. It may run slowly.
+fit-large = Too large for this memory budget. Try a smaller model.
+fit-unknown = No supported weights were identified.
+fit-memory = Estimated working memory
+fit-context = Context in tokens
+fit-qualified = Rough estimate from file sizes. Actual memory use may be higher.
+fit-shorter = A shorter context may fit. Try --context
