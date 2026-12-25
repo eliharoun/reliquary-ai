@@ -414,6 +414,20 @@ impl Context {
                             return Err(Fault::Changed);
                         }
                     }
+                    Inverse::CopyGoal {
+                        model,
+                        content,
+                        current,
+                        ..
+                    } => {
+                        let (_, _, m) = self.resolve(model)?;
+                        if m.id != *model
+                            || m.content_id != *content
+                            || catalogue.goals.get(content).copied() != *current
+                        {
+                            return Err(Fault::Changed);
+                        }
+                    }
                     Inverse::Priority {
                         model,
                         content,
@@ -603,7 +617,12 @@ impl Context {
                 let baseline = digest(&(&deletions, v.descriptor_digest()))?;
                 (v.root, Some(v.id.to_string()), baseline, 0)
             }
-            Input::Priority { model, .. } | Input::Remove { model } => {
+            Input::CopyGoal {
+                copies: Some(0), ..
+            } => return Err(Fault::Invalid),
+            Input::CopyGoal { model, .. }
+            | Input::Priority { model, .. }
+            | Input::Remove { model } => {
                 let (v, d, m, c) = self.scan(model)?;
                 if !c.intact() {
                     return Err(Fault::Damage);
@@ -811,6 +830,21 @@ impl Context {
         let reused_bytes = None;
         let inverse = p.inverse.as_ref().map(Inverse::input);
         let effective = inverse.as_ref().unwrap_or(input);
+        let setting_target = |model: &str| -> Result<(Vault, Model)> {
+            let (v, d, m, c) = self.scan(model)?;
+            if bound(digest(&(&m, &c.observation))?)? != p.baseline
+                || !c.intact()
+                || d.identity().device != p.device
+                || d.identity().inode != p.directory
+                || p.vault_id != Some(v.id.to_string())
+            {
+                return Err(Fault::Changed);
+            }
+            if Timestamp::now().as_second() >= p.expires_at {
+                return Err(Fault::Expired);
+            }
+            Ok((v, m))
+        };
         let (vault_id, model_id) = match effective {
             #[cfg(not(feature = "https"))]
             Input::Web { .. } | Input::Hub { .. } => return Err(Fault::Offline),
@@ -964,8 +998,30 @@ impl Context {
                 catalogue.drives.remove(vault);
                 (records::id(vault).map_err(|_| Fault::Invalid)?, None)
             }
+            Input::CopyGoal { model, copies } => {
+                let (v, m) = setting_target(model)?;
+                let key = v.id.to_string();
+                let previous = match copies {
+                    Some(n) => catalogue.goals.insert(m.content_id.clone(), *n),
+                    None => catalogue.goals.remove(&m.content_id),
+                };
+                if p.inverse.is_some() {
+                    catalogue.inverse.remove(&key);
+                } else if previous != *copies {
+                    catalogue.inverse.insert(
+                        key,
+                        Inverse::CopyGoal {
+                            model: m.id.clone(),
+                            content: m.content_id,
+                            current: *copies,
+                            previous,
+                        },
+                    );
+                }
+                (v.id, Some(m.id))
+            }
             Input::Priority { model, high } => {
-                let (v, _, m) = self.resolve(model)?;
+                let (v, m) = setting_target(model)?;
                 let key = v.id.to_string();
                 if let Some(Inverse::Priority { previous, .. }) = &p.inverse {
                     match previous {
@@ -1102,9 +1158,9 @@ impl Context {
                         .inverse
                         .get(&v.id.to_string())
                         .is_some_and(|step| match step {
-                            Inverse::Added { model, .. } | Inverse::Priority { model, .. } => {
-                                model == &entry.model.id
-                            }
+                            Inverse::Added { model, .. }
+                            | Inverse::CopyGoal { model, .. }
+                            | Inverse::Priority { model, .. } => model == &entry.model.id,
                         })
                     {
                         catalogue.inverse.remove(&v.id.to_string());
@@ -2009,6 +2065,7 @@ impl Context {
                     current_models: vec![],
                     remembered_vaults: vec![],
                     same_volume_history: vec![],
+                    copy_goal: catalogue.goals.get(&m.content_id).copied(),
                     high_priority: catalogue.high.get(&m.content_id) == Some(&true),
                     at_risk: true,
                     independent_backups_confirmed: 0,

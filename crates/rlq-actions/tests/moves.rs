@@ -154,6 +154,34 @@ fn undo_add_and_priority_once() -> Result<()> {
     assert!(cx.plan(Input::Undo).is_err());
     assert_eq!(apply(&cx, add)?.model_id, Some(second.clone()));
     assert!(cx.plan(Input::Undo).is_err());
+    let goal = |copies| Input::CopyGoal {
+        model: second.clone(),
+        copies,
+    };
+    assert_eq!(cx.plan(goal(Some(0))).err(), Some(Fault::Invalid));
+    let old = cx.plan(goal(Some(3)))?;
+    apply(&cx, goal(Some(1)))?;
+    let c = cx.catalogue()?;
+    assert_eq!(c.goals.get(&content), Some(&1));
+    let protection = cx.protection(&cx.list()?, &c)?;
+    let group = protection.first().ok_or(Fault::Missing)?;
+    assert_eq!(group.copy_goal, Some(1));
+    assert!(group.at_risk);
+    assert_eq!(group.independent_backups_confirmed, 0);
+    assert_eq!(
+        cx.apply(&goal(Some(3)), &old, Approval::script(&old), |_| {})
+            .err(),
+        Some(Fault::Changed)
+    );
+    apply(&cx, goal(Some(1)))?;
+    apply(&cx, Input::Undo)?;
+    assert!(!cx.catalogue()?.goals.contains_key(&content));
+    assert!(cx.plan(Input::Undo).is_err());
+    apply(&cx, goal(Some(3)))?;
+    apply(&cx, goal(None))?;
+    assert!(cx.catalogue()?.goals.is_empty());
+    apply(&cx, Input::Undo)?;
+    assert_eq!(cx.catalogue()?.goals.get(&content), Some(&3));
     assert!(cx.inspect(&second)?.intact);
     assert_eq!(fs::read(src.join("content")).map_err(io)?, b"original");
     fs::remove_dir_all(root).map_err(io)

@@ -6,6 +6,43 @@
           {
             "additionalProperties": false,
             "properties": {
+              "content": {
+                "type": "string"
+              },
+              "current": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "copy_goal",
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "previous": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "model",
+              "content"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
               "kind": {
                 "const": "added",
                 "type": "string"
@@ -203,6 +240,14 @@
       "drives": {
         "additionalProperties": {
           "$ref": "#/$defs/Remembered"
+        },
+        "type": "object"
+      },
+      "goals": {
+        "additionalProperties": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
         },
         "type": "object"
       },
@@ -615,6 +660,31 @@
         "required": [
           "action",
           "vault"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "copy_goal",
+            "type": "string"
+          },
+          "copies": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "model"
         ],
         "type": "object"
       },
@@ -1336,6 +1406,31 @@
             "additionalProperties": false,
             "properties": {
               "action": {
+                "const": "copy_goal",
+                "type": "string"
+              },
+              "copies": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "model": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "model"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
                 "const": "priority",
                 "type": "string"
               },
@@ -1505,6 +1600,43 @@
           {
             "additionalProperties": false,
             "properties": {
+              "content": {
+                "type": "string"
+              },
+              "current": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "copy_goal",
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "previous": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "model",
+              "content"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
               "kind": {
                 "const": "added",
                 "type": "string"
@@ -1653,6 +1785,14 @@
           },
           "content_id": {
             "type": "string"
+          },
+          "copy_goal": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "current_models": {
             "items": {
@@ -2087,6 +2227,14 @@
           },
           "content_id": {
             "type": "string"
+          },
+          "copy_goal": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "current_models": {
             "items": {

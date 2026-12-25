@@ -12,9 +12,19 @@ fn size(bytes: u64) -> String {
 fn field(rows: &mut Vec<String>, label: &str, value: &str) {
     rows.push(format!("{}  {}", t(label), safe(value)));
 }
+fn goal(rows: &mut Vec<String>, model: &str, count: Option<u32>) {
+    field(rows, "model-name", model);
+    if let Some(n) = count {
+        field(rows, "copy-goal", &n.to_string());
+    } else {
+        rows.push(t("clear-goal"));
+    }
+    rows.push(t("goal-risk"));
+}
 fn summary(p: &Plan) -> String {
     let mut rows = vec![match &p.inverse {
         Some(Inverse::Added { .. }) => t("undo-added"),
+        Some(Inverse::CopyGoal { .. }) => t("undo-goal"),
         Some(Inverse::Priority { .. }) => t("undo-priority"),
         None => t(&format!("plan-{}", p.input.id().replace('.', "-"))),
     }];
@@ -56,6 +66,7 @@ fn summary(p: &Plan) -> String {
             field(&mut rows, "source", repo);
             field(&mut rows, "saved-as", name);
         }
+        Input::CopyGoal { model, copies } => goal(&mut rows, model, *copies),
         Input::Priority { model, high } => {
             field(&mut rows, "model-name", model);
             rows.push(t(if *high {
@@ -126,6 +137,9 @@ fn summary(p: &Plan) -> String {
                 field(&mut rows, "model-name", model);
                 rows.push(t("risk"));
             }
+            Some(Inverse::CopyGoal {
+                model, previous, ..
+            }) => goal(&mut rows, model, *previous),
             Some(Inverse::Priority {
                 model, previous, ..
             }) => {

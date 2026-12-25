@@ -141,10 +141,9 @@ enum Drive {
 enum Setting {
     Get,
     Set {
-        #[arg(value_parser=["priority"])]
+        #[arg(value_parser=["priority","copies"])]
         field: String,
         model: String,
-        #[arg(value_parser=["high","normal"])]
         value: String,
     },
 }
@@ -208,7 +207,7 @@ fn text(data: &Value) -> String {
                             e.get("model_id").and_then(Value::as_str),
                             e.get("status").and_then(Value::as_str),
                         ) {
-                            states.insert(id, status);
+                            states.insert(id, (status, g.get("copy_goal").and_then(Value::as_u64)));
                         }
                     }
                 }
@@ -226,7 +225,10 @@ fn text(data: &Value) -> String {
                     size as f64 / 1e6,
                     safe(id)
                 ));
-                if let Some(status) = states.get(id) {
+                if let Some((status, goal)) = states.get(id) {
+                    if let Some(count) = goal {
+                        out.push_str(&format!("\n  {}  {count}", t("copy-goal")));
+                    }
                     out.push_str(&format!("\n  {}", t(&format!("health-{status}"))));
                 }
             }

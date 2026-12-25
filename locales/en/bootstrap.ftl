@@ -26,6 +26,7 @@ help = Reliquary-ai · Local model archives
     vault list | register PATH | forget ID
     check MODEL --from DRIVE --restore-to DRIVE
     settings set priority MODEL high|normal
+    settings set copies MODEL NUMBER|default
     remove MODEL [--now] | trash list | trash empty [--model ID]
     Permanent scripts require --yes and --permanently.
     undo | log | settings get
@@ -217,3 +218,8 @@ kit-bytes = Recovery kit size
 kit-targets = Platforms listed by the signer
 kit-missing = Missing platforms
 kit-present = The same signed archive is present. No extra kit space is needed.
+plan-settings-copies = Change the local copy goal
+copy-goal = Independent copy goal
+undo-goal = Restore the previous copy goal.
+clear-goal = Clear the custom copy goal.
+goal-risk = This setting does not create backups or change safety warnings.

@@ -108,6 +108,10 @@ pub enum Input {
     Forget {
         vault: String,
     },
+    CopyGoal {
+        model: String,
+        copies: Option<u32>,
+    },
     Priority {
         model: String,
         high: bool,
@@ -147,6 +151,7 @@ impl Input {
             Self::Register => "vault.register",
             Self::Forget { .. } => "vault.forget",
             Self::Priority { .. } => "settings.priority",
+            Self::CopyGoal { .. } => "settings.copies",
             Self::Destroy { .. } => "remove.now",
             Self::EmptyTrash { .. } => "trash.empty",
             Self::Remove { .. } => "remove",
@@ -233,6 +238,8 @@ pub struct Protection {
     pub current_models: Vec<CopyEvidence>,
     pub remembered_vaults: Vec<String>,
     pub same_volume_history: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_goal: Option<u32>,
     pub high_priority: bool,
     pub at_risk: bool,
     pub independent_backups_confirmed: u32,
@@ -454,6 +461,12 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Inverse {
+    CopyGoal {
+        model: String,
+        content: String,
+        current: Option<u32>,
+        previous: Option<u32>,
+    },
     Added {
         model: String,
         record: String,
@@ -469,6 +482,12 @@ pub enum Inverse {
 impl Inverse {
     pub(crate) fn input(&self) -> Input {
         match self {
+            Self::CopyGoal {
+                model, previous, ..
+            } => Input::CopyGoal {
+                model: model.clone(),
+                copies: *previous,
+            },
             Self::Added { model, .. } => Input::Remove {
                 model: model.clone(),
             },
@@ -490,6 +509,8 @@ pub struct Catalogue {
     #[serde(default)]
     pub pending: BTreeMap<String, PendingMove>,
     pub drives: BTreeMap<String, Remembered>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub goals: BTreeMap<String, u32>,
     pub high: BTreeMap<String, bool>,
     pub trash: Vec<Removed>,
     pub history: Vec<(String, String, String)>,

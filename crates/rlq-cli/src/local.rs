@@ -60,6 +60,9 @@ fn dashboard(path: PathBuf) -> Result<()> {
             .ok_or(Fault::Damage)?;
         let name = names.get(entry.model_id.as_str()).ok_or(Fault::Damage)?;
         emit(true, &safe(name))?;
+        if let Some(n) = group.copy_goal {
+            emit(true, &format!("{}  {n}", t("copy-goal")))?;
+        }
         if group.high_priority {
             emit(true, &t("high-priority"))?;
         }
@@ -286,7 +289,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 let (id, data) = match &o.command {
                     Some(Cmd::Log) => ("log", json!({"history":history(&home)?.history})),
                     Some(Cmd::Settings { .. }) => {
-                        ("settings.get", json!({"high":history(&home)?.high}))
+                        let c = history(&home)?;
+                        ("settings.get", json!({"high":c.high,"goals":c.goals}))
                     }
                     Some(Cmd::Recovery {
                         action: Recovery::Verify { folder },
@@ -366,6 +370,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     | Input::EmptyTrash { .. }
                     | Input::Undo
                     | Input::Priority { .. }
+                    | Input::CopyGoal { .. }
             ) {
                 return Err(Fault::Invalid);
             }
@@ -580,12 +585,31 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Some(Cmd::Trash { model: Some(_), .. }) => return Err(Fault::Invalid),
         Some(Cmd::Trash { .. }) => look!("trash.list", json!({"trash":cx.catalogue()?.trash})),
         Some(Cmd::Settings {
-            action: Some(Setting::Set { model, value, .. }),
-        }) => Input::Priority {
-            model,
-            high: value == "high",
+            action:
+                Some(Setting::Set {
+                    field,
+                    model,
+                    value,
+                }),
+        }) => match (field.as_str(), value.as_str()) {
+            ("priority", "high" | "normal") => Input::Priority {
+                model,
+                high: value == "high",
+            },
+            ("copies", "default") => Input::CopyGoal {
+                model,
+                copies: None,
+            },
+            ("copies", n) => Input::CopyGoal {
+                model,
+                copies: Some(n.parse().map_err(|_| Fault::Invalid)?),
+            },
+            _ => return Err(Fault::Invalid),
         },
-        Some(Cmd::Settings { .. }) => look!("settings.get", json!({"high":cx.catalogue()?.high})),
+        Some(Cmd::Settings { .. }) => {
+            let c = cx.catalogue()?;
+            look!("settings.get", json!({"high":c.high,"goals":c.goals}))
+        }
     };
     *action = input.id();
     let p = match stored {

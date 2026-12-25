@@ -27,6 +27,15 @@ def run(root):
         origin.mkdir()
         (origin/"content").write_text(name)
         cli(source,"add",origin,"--yes")
+    goals=["settings","set","copies","one"]
+    cli(source,*goals,"0","--yes",status=2)
+    cli(source,*goals,"high","--yes",status=2)
+    cli(source,"settings","set","priority","one","3","--yes",status=2)
+    cli(source,*goals,"3","--yes")
+    assert list(cli(source,"settings","get")["goals"].values())==[3]
+    assert "Independent copy goal" in cli(source,"list",human=True)
+    cli(source,"undo","--yes")
+    assert not cli(source,"settings","get")["goals"]
     copy = ["copy", destination]
     assert cli(source,*copy,status=4)["code"] == "NEEDS_APPROVAL"
     plan = cli(source,*copy,"--dry-run")

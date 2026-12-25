@@ -139,6 +139,14 @@ the list shows its last inventory and marks it offline. Another folder on the
 same volume does not protect against drive failure. Physical independence is
 still unconfirmed in this build.
 
+### Local copy goals
+
+Use `rlq settings set copies MODEL 3 --dry-run` to preview a goal of three
+independent copies. Use a positive whole number or `default` to clear it.
+Approve with `--yes`. The goal follows the content ID across local vaults.
+`rlq settings get` shows the settings. `rlq undo` can reverse the latest
+eligible change once. Goals never create copies or suppress risk warnings.
+
 ## Discover existing models
 
 `rlq add --discover` reads the configured Ollama and Hugging Face cache
