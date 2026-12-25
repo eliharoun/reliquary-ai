@@ -493,7 +493,53 @@ fn guarded_plan_paths_and_vault_selection() -> Result<(), Box<dyn std::error::Er
         matches!(rlq_actions::select_vault(&base.join("home"), &first.join("reliquary/rlq"),false),Ok(rlq_actions::VaultChoice::Known(v)) if v==first)
     );
     run(&["vault", "list"], None, 0)?;
+    use std::os::unix::fs::PermissionsExt;
+    let config = base.join("home/config.toml");
+    let known = rlq_actions::history(&base.join("home")).map_err(|_| "history")?;
+    let id = known
+        .drives
+        .iter()
+        .find(|(_, d)| d.path == b)
+        .ok_or("second id")?
+        .0;
+    let setting = format!("default_vault = '{id}'\n");
+    fs::write(&config, &setting)?;
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o600))?;
+    assert_eq!(run(&["list"], None, 0)?, run(&["list"], Some(b), 0)?);
+    assert_eq!(selected, run(&["list"], Some(a), 0)?);
+    assert!(
+        matches!(rlq_actions::select_vault(&base.join("home"), &first.join("bin/rlq"),false),Ok(rlq_actions::VaultChoice::Known(v)) if v==first)
+    );
+    for invalid in [
+        setting.repeat(2),
+        "default_vault = '00000000-0000-7000-8000-000000000001'".into(),
+        "default_vault = '/tmp'".into(),
+        "offline = false".into(),
+        "#".repeat(4097),
+    ] {
+        fs::write(&config, invalid)?;
+        assert!(rlq_actions::select_vault(&base.join("home"), &base, false).is_err());
+    }
+    fs::write(&config, &setting)?;
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o644))?;
+    assert!(rlq_actions::select_vault(&base.join("home"), &base, false).is_err());
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o600))?;
+    fs::hard_link(&config, base.join("other"))?;
+    assert!(rlq_actions::select_vault(&base.join("home"), &base, false).is_err());
+    fs::remove_file(&config)?;
+    symlink("../other", &config)?;
+    assert!(rlq_actions::select_vault(&base.join("home"), &base, false).is_err());
+    fs::remove_file(&config)?;
+    fs::rename(base.join("other"), &config)?;
     fs::rename(&second, base.join("gone"))?;
+    assert!(rlq_actions::select_vault(&base.join("home"), &base, false).is_err());
+    assert!(
+        matches!(rlq_actions::select_vault(&base.join("home"), &base,true),Ok(rlq_actions::VaultChoice::Known(v)) if v==second)
+    );
+    fs::rename(&first, &second)?;
+    run(&["list"], None, 6)?;
+    fs::rename(&second, &first)?;
+    fs::remove_file(&config)?;
     assert_eq!(selected, run(&["list"], None, 0)?);
     symlink(&first, &second)?;
     let fault = run(&["list"], None, 6)?;

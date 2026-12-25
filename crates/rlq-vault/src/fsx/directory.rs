@@ -281,6 +281,27 @@ impl Directory {
         ensure(value.len() as u64 == file.metadata()?.len())?;
         Ok(value)
     }
+    pub fn local_config(&self) -> Result<Option<String>> {
+        self.controlled()?;
+        let name = "config.toml";
+        let file = match self.read(name) {
+            Err(Failure(io::ErrorKind::NotFound)) => return Ok(None),
+            result => result?,
+        };
+        let before = Stamp::read(&file)?;
+        let meta = file.metadata()?;
+        ensure(
+            before.len <= 4096
+                && meta.uid() == rustix::process::geteuid().as_raw()
+                && meta.mode() & 0o077 == 0,
+        )?;
+        let mut text = String::new();
+        (&file).take(4097).read_to_string(&mut text)?;
+        self.same(name, &file)?;
+        self.controlled()?;
+        ensure(text.len() as u64 == before.len && Stamp::read(&file)? == before)?;
+        Ok(Some(text))
+    }
     pub fn local_id(&self, create: bool) -> Result<uuid::Uuid> {
         self.private()?;
         let file = match self.read("host.id") {

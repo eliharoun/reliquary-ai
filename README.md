@@ -4,11 +4,18 @@ This development build saves local folders, checks signed archives and repairs r
 
 Use `rlq vault list` to see remembered locations without selecting a vault.
 On Unix, `--vault` takes precedence over `RELIQUARY_VAULT`. With neither set,
-the CLI looks for a registered vault containing the executable or a single
-connected registration matching the original ID, key and descriptor. When
-several match, specify a path. An unavailable location can still have a
+the CLI first checks for a registered vault containing the executable,
+then a configured default, then a single connected registration. It checks
+the original ID, key and descriptor. When several match, specify a path. An unavailable location can still have a
 historical inventory. Use physical paths without links for saved plans or
 pass the JSON on standard input with `--apply-plan -`.
+
+To set a default on Unix, put `default_vault = "VAULT-ID"` in the private
+`config.toml` beside `identity.key`. Replace VAULT-ID with the registered ID
+from `rlq vault list`. Use a regular file owned by you with mode 0600 and
+no links. This is the only supported key. Remove the setting to clear it.
+If the default is disconnected, `list` can show its history. Other operations
+requiring that vault stop until you reconnect it or specify another vault.
 
 ## Try a local archive
 

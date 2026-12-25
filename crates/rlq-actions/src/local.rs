@@ -150,7 +150,11 @@ pub fn history(home: &Path) -> Result<Catalogue> {
 /// Only an already registered, matching descriptor may supply an implicit vault.
 /// An occupied but invalid path is a conflict, never a reason to choose another.
 pub fn select_vault(home: &Path, executable: &Path, historical: bool) -> Result<VaultChoice> {
-    let known = history(home)?;
+    let Some(local) = optional(Directory::absolute(&host_path(home.to_owned())?))? else {
+        return Ok(VaultChoice::None);
+    };
+    local.require_local_write()?;
+    let known = read_catalogue(&local)?;
     let mut connected = Vec::new();
     let containing = known
         .drives
@@ -158,12 +162,40 @@ pub fn select_vault(home: &Path, executable: &Path, historical: bool) -> Result<
         .filter(|(_, drive)| executable.starts_with(&drive.path))
         .max_by_key(|(_, drive)| drive.path.len())
         .map(|(id, _)| id);
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Preferences {
+        default_vault: Option<String>,
+    }
+    let configured = if containing.is_none() {
+        local
+            .local_config()?
+            .map(|text| toml::from_str::<Preferences>(&text).map_err(|_| Fault::Invalid))
+            .transpose()?
+            .and_then(|p| p.default_vault)
+    } else {
+        None
+    };
+    let preferred = containing.or(configured.as_ref());
+    if let Some(id) = preferred {
+        records::id(id).map_err(|_| Fault::Invalid)?;
+        if !known.drives.contains_key(id) {
+            return Err(Fault::Missing);
+        }
+    }
     for (id, drive) in &known.drives {
-        if containing.is_some_and(|root| root != id) {
+        if preferred.is_some_and(|root| root != id) {
             continue;
         }
         let path = host_path(PathBuf::from(&drive.path))?;
         let Some(root) = optional(Directory::absolute(&path))? else {
+            if preferred.is_some() {
+                return if historical {
+                    Ok(VaultChoice::Known(path))
+                } else {
+                    Err(Fault::Missing)
+                };
+            }
             continue;
         };
         let v = Vault::open(root).map_err(|_| Fault::Damage)?;
