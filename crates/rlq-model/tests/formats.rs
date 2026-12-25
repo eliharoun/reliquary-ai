@@ -168,3 +168,33 @@ fn r06_duplicate_and_nested() {
         assert!(safetensors(Cursor::new(safe(bad, 2))).is_err());
     }
 }
+
+#[test]
+fn f26_precision_from_tensor_descriptors() -> Result<(), Error> {
+    for (tag, n, eligible) in [
+        (0u32, 128, false),
+        (1, 64, true),
+        (30, 64, true),
+        (8, 34, true),
+        (2, 18, false),
+        (6, 22, false),
+        (14, 210, false),
+    ] {
+        let mut raw = b"GGUF".to_vec();
+        raw.extend(3u32.to_le_bytes());
+        raw.extend(1u64.to_le_bytes());
+        raw.extend(1u64.to_le_bytes());
+        string(&mut raw, "general.quantization_version");
+        raw.extend(4u32.to_le_bytes());
+        raw.extend(2u32.to_le_bytes());
+        string(&mut raw, "blk.0.weight");
+        raw.extend(2u32.to_le_bytes());
+        raw.extend((if tag == 14 { 256u64 } else { 32u64 }).to_le_bytes());
+        raw.extend(1u64.to_le_bytes());
+        raw.extend(tag.to_le_bytes());
+        raw.extend(0u64.to_le_bytes());
+        raw.resize(raw.len().next_multiple_of(32) + n, 0);
+        assert_eq!(gguf(Cursor::new(raw))?.shrinkable(), eligible);
+    }
+    Ok(())
+}

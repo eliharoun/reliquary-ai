@@ -59,3 +59,33 @@ fn device_rows_are_bounded() -> Result<(), Error> {
     assert!(device_memory("Vulkan2: bad (18446744073709551615 MiB, 0 MiB free)").is_err());
     Ok(())
 }
+#[test]
+fn f26_largest_proven_then_largest_fit() -> Result<(), Error> {
+    let host = Hardware::parse("32GB Mac")?;
+    let option = |n, measured_well| -> Result<ShrinkCandidate, Error> {
+        Ok(ShrinkCandidate {
+            estimate: estimate(n, 0, Some(&example()), None, &host)?,
+            measured_well,
+            workspace_bytes: GIB,
+            repair_bytes: GIB,
+        })
+    };
+    let mut rows = [
+        option(5 * GIB, false)?,
+        option(2 * GIB, true)?,
+        option(3 * GIB, true)?,
+    ];
+    assert_eq!(
+        choose_shrink(&rows, 6 * GIB, 10 * GIB).map(|x| x.estimate.weights_bytes),
+        Some(3 * GIB)
+    );
+    assert!(choose_shrink(&rows, 6 * GIB, 5 * GIB).is_none());
+    for r in &mut rows {
+        r.measured_well = false;
+    }
+    assert_eq!(
+        choose_shrink(&rows, 6 * GIB, 10 * GIB).map(|x| x.estimate.weights_bytes),
+        Some(5 * GIB)
+    );
+    Ok(())
+}

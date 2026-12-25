@@ -435,3 +435,7 @@ Source, actions, CLI, schema, English, lockfile and tests/packs.py. Format, poli
 ### 3.5 Schedule authorised runtime leases under memory pressure
 
 Engine pool, format, policy, schema, Clippy, build, 109 workspace tests, deny and diff passed. Added retry response and SSE comment constants plus a second test. Both scheduling tests and workspace Clippy passed. Pending supervisor and gateway integration, live two-client switching and transport cancellation.
+
+### 3.6 Check shrink eligibility without executing an unverified converter
+
+Model, fit, actions, schema, CLI, English and tests/fit.py. Format, policy, schema, Clippy, build, 111 workspace tests, deny and diff passed. Added candidate ranking then passed both F26 tests and Clippy. Both aliases refused conversion and preserved fixtures. No verified quantizer or standalone offline Python kit. Tool execution, conversion, output measurement and derived seals pending.

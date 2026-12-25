@@ -380,6 +380,20 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Some(Cmd::Pack {
             action: PackCommand::Save { file, index },
         }) => pack_input(&file, index)?,
+        Some(Cmd::Shrink { model }) => {
+            *action = "shrink";
+            if stored.is_some() || o.yes && o.dry_run {
+                return Err(Fault::Invalid);
+            }
+            let report = json!(cx.shrink_check(&model)?);
+            if o.dry_run {
+                return Ok((0, success("shrink", report, &[])));
+            }
+            return Ok((
+                6,
+                json!({"schema":1,"action":"shrink","ok":false,"error":{"code":"SHRINK_UNAVAILABLE","message":text(&report),"safe":t("safe"),"next":["rlq fit"]},"warnings":[]}),
+            ));
+        }
         Some(Cmd::Open) => {
             *action = "open";
             if stored.is_some() || o.yes {

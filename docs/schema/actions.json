@@ -3231,6 +3231,53 @@
     "title": "Search",
     "type": "object"
   },
+  "shrink": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "eligible_precision": {
+        "type": "boolean"
+      },
+      "execution": {
+        "type": "boolean"
+      },
+      "model_id": {
+        "type": "string"
+      },
+      "original_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "output_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "quantizer_verified": {
+        "type": "boolean"
+      },
+      "workspace_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "model_id",
+      "original_bytes",
+      "eligible_precision",
+      "quantizer_verified",
+      "execution"
+    ],
+    "title": "ShrinkCheck",
+    "type": "object"
+  },
   "space_plan": {
     "$defs": {
       "CopyEstimate": {

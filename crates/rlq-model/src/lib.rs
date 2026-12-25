@@ -288,6 +288,7 @@ impl<R: Read + Seek> Header<R> {
 
 #[derive(Default, Debug)]
 pub struct Facts {
+    pub matrix_types: u32,
     pub nonstandard_attention: bool,
     pub architecture: Option<String>,
     pub template: bool,
@@ -418,6 +419,9 @@ pub fn gguf(reader: impl Read + Seek) -> Result<Facts> {
         check(rows > 0)?;
         let tag = h.u32()?;
         let size = tensor_bytes(tag, width, rows)?;
+        if dims >= 2 || !matches!(tag, 0 | 1 | 30) {
+            facts.matrix_types |= 1u32.checked_shl(tag).ok_or(Error::Unsupported)?;
+        }
         if matches!(tag, 2 | 3 | 6..=15) {
             check(number(&meta, "general.quantization_version")?.is_some_and(|v| v > 0))?;
         }
@@ -443,4 +447,13 @@ pub fn gguf(reader: impl Read + Seek) -> Result<Facts> {
         last = b;
     }
     Ok(facts)
+}
+
+impl Facts {
+    /// Ignore only full-precision scalar/vector auxiliaries. Never infer
+    /// quantisation eligibility from repository labels or filenames.
+    pub fn shrinkable(&self) -> bool {
+        self.matrix_types != 0
+            && self.matrix_types & !((1u32 << 1) | (1u32 << 30) | (1u32 << 8)) == 0
+    }
 }

@@ -261,3 +261,53 @@ impl Context {
         })
     }
 }
+impl Context {
+    pub fn shrink_check(&self, selector: &str) -> Result<ShrinkCheck> {
+        let (v, dir, m, c) = self.scan(selector)?;
+        if !m.confirmed {
+            return Err(Fault::UnknownIdentity);
+        }
+        if !c.intact() {
+            return Err(Fault::Damage);
+        }
+        let (r, _) = disk::metadata(&v, &dir)?;
+        if *r.pin() != c.pin {
+            return Err(Fault::Changed);
+        }
+        let mut candidates = vec![];
+        let mut precision = true;
+        for item in r
+            .manifest()
+            .data
+            .get("files")
+            .and_then(|v| v.as_array())
+            .ok_or(Fault::Damage)?
+        {
+            let path = item
+                .get("path")
+                .and_then(|v| v.as_str())
+                .ok_or(Fault::Damage)?;
+            if !path.to_ascii_lowercase().ends_with(".gguf") {
+                continue;
+            }
+            let rel = path.strip_prefix("files/").ok_or(Fault::Damage)?;
+            let facts = rlq_model::gguf(dir.read_path(path)?).map_err(|_| Fault::Unsupported)?;
+            if rlq_model::role(rel, Some(&facts)) != Role::Weights {
+                return Err(Fault::Unsupported);
+            }
+            precision &= facts.shrinkable();
+            candidates.push(Candidate { path: rel, facts });
+        }
+        let eligible_precision =
+            precision && rlq_model::variants(&candidates).is_ok_and(|v| v.len() == 1);
+        Ok(ShrinkCheck {
+            model_id: m.id,
+            original_bytes: m.total_bytes,
+            eligible_precision,
+            quantizer_verified: false,
+            output_bytes: None,
+            workspace_bytes: None,
+            execution: false,
+        })
+    }
+}

@@ -24,6 +24,7 @@ help = Reliquary-ai · Local model archives
     add FOLDER [--discover]    Preview or copy a local archive.
     check --drill              Verify every model offline and report gaps.
     open                       Show local requirements if chat cannot start.
+    shrink MODEL --dry-run     Inspect the precision of the stored weights.
     run MODEL --dry-run        Verify the model and inspect launch eligibility.
     fit [MODEL]                Estimate memory. Try --on "32GB Mac".
                                --context sets the number of tokens.
@@ -298,3 +299,7 @@ pack-description = Verified public repository selections and exact file hashes.
 pack-export = Export repository names, revisions and file hashes to
 rate-limit = Aggregate download limit
 rate-window = Local download hours
+shrink-tool = No verified quantizer is available. Compression can reduce quality.
+    Keep room for both copies and temporary files. The original is unchanged.
+shrink-format = Only one complete F16, BF16 or Q8 GGUF set can be considered.
+    The original is unchanged.

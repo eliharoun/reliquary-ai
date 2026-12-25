@@ -246,3 +246,34 @@ pub fn estimate(
         shorter_context,
     })
 }
+
+/// Only compare outputs of the same verified tool, parent, host and settings.
+/// A speed tier is separately measured, never inferred from a filename.
+pub struct ShrinkCandidate {
+    pub estimate: Estimate,
+    pub measured_well: bool,
+    pub workspace_bytes: u64,
+    pub repair_bytes: u64,
+}
+pub fn choose_shrink(
+    items: &[ShrinkCandidate],
+    parent_bytes: u64,
+    available: u64,
+) -> Option<&ShrinkCandidate> {
+    items
+        .iter()
+        .filter(|item| {
+            let estimate = &item.estimate;
+            let weights = estimate.weights_bytes;
+            weights > 0
+                && weights < parent_bytes
+                && !estimate.qualified
+                && !matches!(estimate.rating, Rating::TooLarge)
+                && weights
+                    .checked_add(item.workspace_bytes)
+                    .and_then(|n| n.checked_add(item.repair_bytes))
+                    .and_then(|n| n.checked_add(2 << 30))
+                    .is_some_and(|peak| peak <= available)
+        })
+        .max_by_key(|item| (item.measured_well, item.estimate.weights_bytes))
+}

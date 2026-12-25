@@ -56,6 +56,9 @@ def exercise(root):
         run(binary,"save","--plan","0GB","--for","code",status=2)
         run(binary,"open",status=6)
         assert run(binary,"open","--dry-run")["estimates"]
+        shrink=run(binary,"shrink","sample","--dry-run")
+        assert not shrink["eligible_precision"] and not shrink["execution"]
+        run(binary,"shrink","sample","--yes",status=6)
         preview=run(binary,"run","sample","--no-history","--dry-run")
         assert preview["status"]=="archive_only" and not preview["execution"]
         run(binary,"run","sample","--yes",status=6)

@@ -60,6 +60,9 @@ enum Cmd {
         #[command(subcommand)]
         action: PackCommand,
     },
+    Shrink {
+        model: String,
+    },
     Open,
     Run {
         model: String,
@@ -325,6 +328,13 @@ fn text(data: &Value) -> String {
             })
             .collect::<Vec<_>>()
             .join("\n");
+    }
+    if let Some(eligible) = data.get("eligible_precision").and_then(Value::as_bool) {
+        return t(if eligible {
+            "shrink-tool"
+        } else {
+            "shrink-format"
+        });
     }
     if data.get("execution") == Some(&Value::Bool(false)) {
         return t(match data.get("status").and_then(Value::as_str) {
