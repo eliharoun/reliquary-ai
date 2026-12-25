@@ -70,3 +70,42 @@ pub fn display_time(seconds: i64) -> Option<String> {
         .ok()
         .map(|stamp| stamp.to_string())
 }
+
+/// Fixed route map for the private chat transport. No file lookup.
+pub fn chat_asset(route: &str) -> Option<(&'static str, String)> {
+    match route {
+        "/chat.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_str!("../chat/chat.js").into(),
+        )),
+        "/chat.css" => Some((
+            "text/css; charset=utf-8",
+            include_str!("../chat/chat.css").into(),
+        )),
+        "/" => {
+            let mut page = include_str!("../chat/index.html").to_owned();
+            for key in [
+                "chat-title",
+                "chat-input",
+                "chat-send",
+                "chat-clear",
+                "chat-failure",
+            ] {
+                let escaped = translate(key)?
+                    .replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;");
+                page = page.replace(&format!("{{{{{key}}}}}"), &escaped);
+            }
+            Some(("text/html; charset=utf-8", page))
+        }
+        _ => None,
+    }
+}
+#[test]
+fn f24_fixed_assets() {
+    assert!(
+        chat_asset("/").is_some_and(|(_, html)| !html.contains("{{") && !html.contains("https:"))
+    );
+    assert!(chat_asset("/../chat.js").is_none());
+}

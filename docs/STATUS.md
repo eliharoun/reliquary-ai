@@ -399,3 +399,7 @@ Engine gateway and lockfile updated. Format, policy, schema, Clippy, build, 99 w
 ### 2.5 Separate network probe evidence from offline mode
 
 Engine isolation classification and tests/isolation.py added. Format, policy, schema, Clippy, locked build, 101 workspace tests, deny and diff passed. On this Mac the initial nc probe was inconclusive. Isolated Python reported PermissionError on all four local controls under one sandbox-exec profile with functional Unix IPC. No DNS, inherited-handle, actual session or other OS enforcement proof.
+
+### 2.6 Protect private chat links and render generated text safely
+
+Engine session and terminal controls passed format, policy, schema, workspace Clippy, build, 102 workspace tests, deny and diff. Embedded action assets and English messages then passed both actions unit tests, workspace Clippy, format, policy, diff and Node simulated DOM tests. Live terminal and HTTP sessions, browser qualification and private history persistence and erasure remain pending.

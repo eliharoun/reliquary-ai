@@ -17,7 +17,7 @@ pub struct Gateway {
     upstream: String,
     model: String,
 }
-fn secret() -> Result<String, Denied> {
+pub(crate) fn secret() -> Result<String, Denied> {
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes).map_err(|_| Entropy)?;
     Ok(rlq_vault::records::digest(&bytes))

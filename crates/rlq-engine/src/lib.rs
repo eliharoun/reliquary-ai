@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Runtime inventory is evidence only. No entry grants execution.
 pub mod archive;
+pub mod chat;
 pub mod gateway;
 pub mod health;
 pub mod isolation;

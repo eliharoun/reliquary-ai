@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>{{chat-title}}</title>
+<link rel="stylesheet" href="/chat.css">
+<script src="/chat.js" defer></script>
+<main>
+<h1>{{chat-title}}</h1>
+<section id="messages" role="log"></section>
+<p id="failure" role="alert" hidden>{{chat-failure}}</p>
+<form autocomplete="off">
+<label for="prompt">{{chat-input}}</label>
+<textarea id="prompt" maxlength="16384" required disabled spellcheck="false"></textarea>
+<button id="send" disabled>{{chat-send}}</button>
+<button id="clear" type="button">{{chat-clear}}</button>
+</form>
+</main></html>

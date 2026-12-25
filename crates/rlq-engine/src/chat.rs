@@ -1,0 +1,130 @@
+//! Ephemeral browser session. Never serialise a ticket or transcript.
+use crate::gateway::{Denied, secret};
+use std::time::{Duration, Instant};
+use subtle::ConstantTimeEq;
+
+pub const HEADERS: [(&str, &str); 4] = [
+    (
+        "Content-Security-Policy",
+        "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'none'",
+    ),
+    ("Referrer-Policy", "no-referrer"),
+    ("Cache-Control", "no-store"),
+    ("X-Content-Type-Options", "nosniff"),
+];
+pub struct Session {
+    origin: String,
+    ticket: Option<String>,
+    cookie: Option<String>,
+    created: Instant,
+}
+impl Session {
+    pub fn new(port: u16, now: Instant) -> Result<Self, Denied> {
+        if port == 0 {
+            return Err(Denied::BadRequest);
+        }
+        Ok(Self {
+            origin: format!("http://127.0.0.1:{port}"),
+            ticket: Some(secret()?),
+            cookie: None,
+            created: now,
+        })
+    }
+    pub fn private_link(&self) -> Option<String> {
+        Some(format!("{}/#{}", self.origin, self.ticket.as_ref()?))
+    }
+    pub fn exchange(&mut self, origin: &str, token: &str, now: Instant) -> Result<String, Denied> {
+        if origin != self.origin
+            || now
+                .checked_duration_since(self.created)
+                .is_none_or(|age| age >= Duration::from_secs(60))
+            || !bool::from(
+                self.ticket
+                    .as_ref()
+                    .ok_or(Denied::Forbidden)?
+                    .as_bytes()
+                    .ct_eq(token.as_bytes()),
+            )
+        {
+            return Err(Denied::Forbidden);
+        }
+        self.ticket = None;
+        let key = secret()?;
+        let header = format!("rlq={key}; HttpOnly; SameSite=Strict; Path=/chat");
+        self.cookie = Some(key);
+        Ok(header)
+    }
+    pub fn allows(&self, origin: &str, cookie: &str) -> bool {
+        origin == self.origin
+            && self
+                .cookie
+                .as_ref()
+                .is_some_and(|key| bool::from(key.as_bytes().ct_eq(cookie.as_bytes())))
+    }
+    pub fn close(&mut self) {
+        self.cookie = None;
+        self.ticket = None
+    }
+}
+#[derive(Debug, PartialEq, Eq)]
+pub enum Input<'a> {
+    Help,
+    New,
+    Save,
+    Quit,
+    HistoryDisabled,
+    Prompt(&'a str),
+}
+pub fn terminal(line: &str, history: bool) -> Input<'_> {
+    match line.trim() {
+        "/help" => Input::Help,
+        "/new" => Input::New,
+        "/save" if history => Input::Save,
+        "/save" => Input::HistoryDisabled,
+        "/quit" => Input::Quit,
+        _ => Input::Prompt(line),
+    }
+}
+pub fn visible_delta(event: &serde_json::Value) -> Option<String> {
+    let text = event.pointer("/choices/0/delta/content")?.as_str()?;
+    Some(
+        text.chars()
+            .map(|c| {
+                if (c.is_control() && c != '\n')
+                    || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+                {
+                    '�'
+                } else {
+                    c
+                }
+            })
+            .collect(),
+    )
+}
+#[test]
+fn f24_private_session() -> Result<(), Denied> {
+    let now = Instant::now();
+    let mut session = Session::new(8642, now)?;
+    let origin = "http://127.0.0.1:8642";
+    let link = session.private_link().ok_or(Denied::Forbidden)?;
+    let token = link.split_once('#').ok_or(Denied::Forbidden)?.1;
+    assert!(session.exchange("null", token, now).is_err());
+    let header = session.exchange(origin, token, now)?;
+    assert!(header.ends_with("; HttpOnly; SameSite=Strict; Path=/chat"));
+    assert!(session.exchange(origin, token, now).is_err());
+    let key = session.cookie.clone().ok_or(Denied::Forbidden)?;
+    assert!(session.allows(origin, &key));
+    assert!(!session.allows("null", &key));
+    session.close();
+    assert!(!session.allows(origin, &key));
+    let mut s = Session::new(8642, now)?;
+    let ticket = s.ticket.clone().ok_or(Denied::Forbidden)?;
+    assert!(
+        s.exchange(origin, &ticket, now + Duration::from_secs(60))
+            .is_err()
+    );
+    assert_eq!(terminal("/save", false), Input::HistoryDisabled);
+    let e = serde_json::json!({"choices":[{"delta":{"reasoning_content":"private","content":"\u{1b}hello"}}]});
+    assert_eq!(visible_delta(&e).as_deref(), Some("�hello"));
+    Ok(())
+}
