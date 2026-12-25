@@ -303,3 +303,8 @@ shrink-tool = No verified quantizer is available. Compression can reduce quality
     Keep room for both copies and temporary files. The original is unchanged.
 shrink-format = Only one complete F16, BF16 or Q8 GGUF set can be considered.
     The original is unchanged.
+model-count = { $count ->
+    [one] One model
+   *[other] { $count } models
+    }
+history-utc = { $date } UTC

@@ -235,7 +235,11 @@ fn show_checks(out: &mut String, data: &Value) {
                 ("/last_fault/time", "history-fault"),
             ] {
                 if let Some(time) = row.pointer(path).and_then(Value::as_str) {
-                    out.push_str(&format!("\n  {}  {}", t(label), safe(time)));
+                    out.push_str(&format!(
+                        "\n  {}  {}",
+                        t(label),
+                        history_date(time).unwrap_or_else(|| safe(time))
+                    ));
                 }
             }
         }
@@ -432,6 +436,9 @@ fn text(data: &Value) -> String {
         } else {
             t("independence")
         };
+        if let Some(count) = model_count(models.len()) {
+            out.push_str(&format!("\n{count}"));
+        }
         if let Some(jobs) = data.get("unfinished").and_then(Value::as_array) {
             for job in jobs {
                 let label = match job.get("action").and_then(Value::as_str) {

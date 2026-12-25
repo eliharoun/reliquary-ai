@@ -106,7 +106,7 @@ impl Context {
         let mut pack = Pack {
             format: 1,
             name: "Reliquary-ai".into(),
-            description: crate::translate("pack-description").ok_or(Fault::Invalid)?,
+            description: crate::locale::fixed_english("pack-description").ok_or(Fault::Invalid)?,
             models: vec![],
         };
         for model in self.list()? {

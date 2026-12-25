@@ -439,3 +439,7 @@ Engine pool, format, policy, schema, Clippy, build, 109 workspace tests, deny an
 ### 3.6 Check shrink eligibility without executing an unverified converter
 
 Model, fit, actions, schema, CLI, English and tests/fit.py. Format, policy, schema, Clippy, build, 111 workspace tests, deny and diff passed. Added candidate ranking then passed both F26 tests and Clippy. Both aliases refused conversion and preserved fixtures. No verified quantizer or standalone offline Python kit. Tool execution, conversion, output measurement and derived seals pending.
+
+### 3.7 Exercise Fluent fallback and pseudo-localisation
+
+Actions locale module, English and pseudo resources, CLI and tests/language.py. Format, policy, schema, Clippy, locked build, 113 workspace tests, deny and diff passed. Verified plurals, UTC date rollover, invalid date rejection, 80-column English help and error ID stability on both aliases. Asked for owner language. Translation, config persistence, human and screen-reader qualification pending.
