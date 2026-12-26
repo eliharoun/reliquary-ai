@@ -999,3 +999,7 @@ Two workspace runs during gateway development failed respectively after dropping
 ### 2.4 Keep supervised gateway responsive with one generation permit
 
 The earlier listener timed out behind an idle peer. After d590de6 the full suite passed 175 tests with 21 ignored. Seven opt-in loopback tests passed including a stalled client, active stream, HTTP 503 with retry, concurrent authenticated inventory and access removal. Formatting, policy, schema, Clippy, locked build, deny, three Unix gateway type checks and diff passed. The child is synthetic and no live runtime qualification is implied.
+
+### 2.4 Return bounded localised gateway errors without echoing requests
+
+Loopback JSON parsing initially failed on an empty refusal. All six error classes and seven opt-in loopback tests passed. Three workspace cases refused writes below the space reserve. After cleaning only generated debug builds, the unchanged suite passed 176 tests and ignored 21. Language, formatting, policy, schemas, Clippy, locked build, deny, three Unix gateway type checks and diff passed. No installed client or real inference was tested.

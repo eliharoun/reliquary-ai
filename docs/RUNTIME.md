@@ -93,6 +93,8 @@ The current read-only drill accepts an optional independent `--verify-key` and, 
 
 ### Development transport qualification
 
+Gateway refusals before a response starts return a JSON object with a stable `error.code` and a fixed English `error.message`. Unsupported routes or options return HTTP 501 with `unsupported_operation`. A busy or unavailable runtime returns HTTP 503 with `service_unavailable` and a five-second Retry-After header. Messages omit client data and upstream diagnostics. A failed stream closes without a fabricated completion event. HTTP framing failures may close the connection before the gateway receives a request.
+
 With the gateway-http feature, Listener::bind uses IPv4 loopback exclusively. The caller must own the authorised session and supply an independently verified route list and backend. Each serve_one accepts one HTTP/1 connection, handles one request and closes the connection. The header deadline is five seconds, the body deadline ten seconds and the connection deadline five minutes. Dropping the future drops the connection. A backend must tie its work to the response stream and cancel on drop. Its only input is the validated dispatch with the private engine credential. It must never log credentials or client content.
 
 The current text subset accepts a prompt string for completions, an input string for embeddings and responses, and plain role/content messages for chat, messages and token counting. Reject unrecognised fields and nested media or tool inputs. The socket fixture exercises synthetic JSON and event-stream responses. Run it on an isolated host with loopback enabled.

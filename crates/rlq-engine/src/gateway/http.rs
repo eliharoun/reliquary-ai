@@ -9,6 +9,7 @@ use hyper_util::rt::TokioIo;
 use std::{convert::Infallible, net::Ipv4Addr, time::Duration};
 use tokio::{net::TcpListener, time::timeout};
 
+mod errors;
 pub mod scheduled;
 
 pub enum Reply {
@@ -90,17 +91,7 @@ impl Listener {
             let (status, mime, body) = match result {
                 Ok(Reply::Json(b)) => (StatusCode::OK, "application/json", b),
                 Ok(Reply::Events(b)) => (StatusCode::OK, "text/event-stream", b),
-                Err(error) => {
-                    let code = match error {
-                        Denied::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
-                        Denied::Forbidden => StatusCode::FORBIDDEN,
-                        Denied::Limit => StatusCode::PAYLOAD_TOO_LARGE,
-                        Denied::Unsupported => StatusCode::NOT_IMPLEMENTED,
-                        Denied::Entropy => StatusCode::INTERNAL_SERVER_ERROR,
-                        Denied::BadRequest => StatusCode::BAD_REQUEST,
-                    };
-                    (code, "application/json", Body::empty())
-                }
+                Err(error) => errors::response(error),
             };
             let mut response = Response::new(body);
             *response.status_mut() = status;
@@ -286,6 +277,20 @@ mod tests {
                     assert!(out.starts_with(&format!("HTTP/1.1 {status} ")));
                     assert!(!out.contains(&key) && !out.contains("access-control-allow-origin"));
                     assert_eq!(out.ends_with("[]"), status == 200);
+                    if status != 200 {
+                        let body = out.split_once("\r\n\r\n").ok_or(std::io::ErrorKind::InvalidData)?.1;
+                        let json: serde_json::Value = serde_json::from_str(body)?;
+                        let code = match status {
+                            501 => "unsupported_operation",
+                            403 => "access_denied",
+                            _ => "invalid_request",
+                        };
+                        let error = json.get("error").ok_or(std::io::ErrorKind::InvalidData)?;
+                        assert_eq!(error.get("code").and_then(|c| c.as_str()),Some(code));
+                        assert!(error.get("message").and_then(|m| m.as_str()).is_some_and(|m|m.len()>20));
+                        assert!(!body.contains(path) && !body.contains("Bearer"));
+                        assert!(out.contains("cache-control: no-store"));
+                    }
                 }
                 Ok(())
             })

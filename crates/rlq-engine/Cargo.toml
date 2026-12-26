@@ -22,7 +22,11 @@ zeroize = "1"
 schemars = "1"
 
 [features]
-gateway-http = ["dep:futures-util", "dep:axum", "dep:hyper", "dep:hyper-util", "dep:tokio"]
+gateway-http = ["dep:fluent", "dep:futures-util", "dep:axum", "dep:hyper", "dep:hyper-util", "dep:tokio"]
+
+[dependencies.fluent]
+version = "0.17"
+optional = true
 
 [dependencies.axum]
 version = "0.8"
