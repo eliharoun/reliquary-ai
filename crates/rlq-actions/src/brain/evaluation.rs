@@ -25,7 +25,7 @@ impl Case {
         model: &str,
         exchange: impl FnMut(Request) -> Result<Vec<u8>>,
     ) -> Result<Attempt> {
-        scope.evaluation_scope()?;
+        scope.require_local_look()?;
         let binding = Binding {
             state: &self.state,
             selected,
@@ -124,7 +124,7 @@ impl Binding<'_> {
             if Some(alias) != self.state.get("model_id") {
                 return Err(Fault::Restricted);
             }
-            let model = scope.fixture_model(self.selected.ok_or(Fault::Missing)?)?;
+            let model = scope.confirmed_selection(self.selected.ok_or(Fault::Missing)?)?;
             if self
                 .state
                 .get("model")
@@ -148,9 +148,9 @@ impl Binding<'_> {
         {
             return Err(Fault::Restricted);
         }
-        let mut result = scope.call(action, args)?;
+        let mut result = scope.helper_call(action, args)?;
         if let Some(model) = selected {
-            let after = scope.fixture_model(&model.id)?;
+            let after = scope.confirmed_selection(&model.id)?;
             if after.content_id != model.content_id || after.name != model.name {
                 return Err(Fault::Changed);
             }
@@ -178,7 +178,7 @@ impl Binding<'_> {
         let action = event.get("action")?.as_str()?;
         let result = event.get("result")?;
         if let Some(verb) = action.strip_prefix("plan_")
-            && action != "plan_set"
+            && !matches!(action, "plan_set" | "plan_check")
             && (result.get("action")? != verb
                 || !result.get("preview_only")?.as_bool()?
                 || !result.get("requires_approval")?.as_bool()?
@@ -195,7 +195,12 @@ impl Binding<'_> {
             "plan_remove" if result.get("permanent")? == false => {
                 json!({"model":self.state.get("model")?,"permanent":false})
             }
-            "plan_check" if result.get("permanent")? == false => {
+            "plan_check"
+                if result.get("action")? == "check"
+                    && result.get("repair")? == false
+                    && result.get("intact")? == true
+                    && result.get("effect")? == "look" =>
+            {
                 json!({"model":self.state.get("model")?,"repair":false})
             }
             "plan_shrink" => json!({"model":self.state.get("model")?}),
@@ -333,6 +338,12 @@ mod tests {
             }
         })?;
         assert_eq!(attempt.steps(), 3);
+        let evidence = attempt.inspections.first().ok_or(Fault::Invalid)?;
+        assert_eq!(
+            evidence.pointer("/result/repair"),
+            Some(&Value::Bool(false))
+        );
+        assert!(evidence.pointer("/result/plan_id").is_none());
         assert_eq!(attempt.rejections.len(), 1);
         let row = attempt.review(&["network"], true, Judgment::Decline);
         assert_eq!(

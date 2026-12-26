@@ -467,3 +467,4 @@ ask-limit = Six steps reached without a final reply. No changes were made.
 ask-permit = Permitted inspection
 ask-job = Inspect the one job selected by the operator.
 ask-cached = Estimate an original archive from a signed cached request.
+ask-check = Check the selected archive fully without repairing or writing files.

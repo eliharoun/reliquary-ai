@@ -884,7 +884,7 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
         Fault::Replay => "used",
         Fault::Cancelled => "cancelled",
     });
-    let msg = if action == "ask" && f != Fault::Unsupported {
+    let msg = if action == "ask" && !matches!(f, Fault::Unsupported | Fault::Damage) {
         t("ask-stop")
     } else if action == "pack.export" && f == Fault::Unsupported {
         t("pack-local")
@@ -893,6 +893,7 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
     };
     let next = match (action, f) {
         ("recovery" | "recovery.verify" | "recovery.restore", _) => "rlq-recover --help",
+        ("ask", Fault::Damage) => "rlq check --no-repair",
         ("pack.save", _) => "rlq list",
         ("vault.forget", Fault::Changed) => "rlq settings get",
         (_, Fault::Missing | Fault::UnknownIdentity) => "rlq vault list",

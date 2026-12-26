@@ -60,6 +60,8 @@ def trial(root,provider,port,inventory,chat):
                 reply={"action":"list_models","input":{}}
             if mode in ("job","foreign") and not any("result" in item for item in ctx["observations"]):
                 reply={"action":"get_job","input":{"job":"current" if mode=="job" else "all"}}
+            if mode=="check" and not ctx["observations"]:
+                reply={"action":"plan_check","input":{"model_id":saved["model_id"]}}
             if mode=="limit":
                 reply={"action":"list_models","input":{}}
             if mode=="previews":
@@ -87,6 +89,8 @@ def trial(root,provider,port,inventory,chat):
             p=subprocess.run([*cmd,*args],env=env,capture_output=True,timeout=15)
             assert p.returncode==code,(p.returncode,p.stdout[:400],p.stderr[:180])
             assert b"sentinel" not in p.stdout+p.stderr
+            if mode=="check" and code==6:
+                assert json.loads(p.stdout)["error"]["code"]=="DAMAGED"
             return json.loads(p.stdout).get("data")
         assert not run("--dry-run")["disclosed"] and not requests
         run("--offline",code=5)
@@ -133,6 +137,22 @@ def trial(root,provider,port,inventory,chat):
         assert ticket not in str(requests) and job["job_id"] not in str(requests)
         mode="foreign"
         run(*flags,code=2)
+        mode="check"
+        checked=run("--allow-inventory")["inspections"][0]["result"]
+        assert checked["intact"] and not checked["repair"] and "plan_id" not in checked
+        assert "private-folder" not in str(requests) and "private-file" not in str(requests)
+        payload,=(root/"vault"/"models").glob("*/*/files/private-file")
+        prior=payload.read_bytes()
+        previous=payload.stat()
+        try:
+            payload.write_bytes(b"x"*len(prior))
+            run("--allow-inventory",code=6)
+            assert payload.read_bytes()==b"x"*len(prior)
+            assert len(requests)==2
+        finally:
+            payload.write_bytes(prior)
+            import os
+            os.utime(payload,ns=(previous.st_atime_ns,previous.st_mtime_ns))
         mode="limit"
         limited=run("--allow-inventory")
         assert limited["step_limit"] and limited["reply"] is None and limited["next"]

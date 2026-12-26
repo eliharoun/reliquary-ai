@@ -238,7 +238,7 @@ impl Look {
     fn full(&self) -> bool {
         self.plans.is_some() && self.context.caller.starts_with("mcp.full.")
     }
-    pub(crate) fn evaluation_scope(&self) -> Result<()> {
+    pub(crate) fn require_local_look(&self) -> Result<()> {
         if !self.inventory
             || self.plans.is_some()
             || self.search.is_some()
@@ -250,7 +250,7 @@ impl Look {
         }
         Ok(())
     }
-    pub(crate) fn fixture_model(&self, id: &str) -> Result<Model> {
+    pub(crate) fn confirmed_selection(&self, id: &str) -> Result<Model> {
         let model = self.context.resolve(id)?.2;
         if model.id != id || !model.confirmed {
             return Err(Fault::Restricted);
@@ -268,6 +268,30 @@ impl Look {
             .label
             .ok_or(Fault::Restricted)
     }
+    pub(crate) fn helper_call(&self, name: &str, args: Value) -> Result<Value> {
+        if name != "plan_check" {
+            return self.call(name, args);
+        }
+        // A plain request to check a model must not propose a repair.
+        self.require_local_look()?;
+        let Selected { model_id } = serde_json::from_value(args).map_err(|_| Fault::Invalid)?;
+        records::id(&model_id).map_err(|_| Fault::Invalid)?;
+        let before = self.confirmed_selection(&model_id)?;
+        let scan = self.context.inspect(&model_id)?;
+        if !scan.intact {
+            return Err(Fault::Damage);
+        }
+        if scan.model.id != model_id
+            || !scan.model.confirmed
+            || before.content_id != scan.model.content_id
+            || self.context.scope()? != self.identity
+        {
+            return Err(Fault::Changed);
+        }
+        Ok(
+            json!({"action":"check","model_id":model_id,"repair":false,"effect":"look","intact":true}),
+        )
+    }
     pub(crate) fn helper_specs(&self) -> Vec<ToolSpec> {
         self.tools()
             .into_iter()
@@ -275,6 +299,12 @@ impl Look {
                 crate::helper_tool(spec.name)
                     && (spec.name != "plan_save" || self.cached_save.is_some())
                     && (spec.name != "get_job" || self.selected_job.is_some())
+            })
+            .map(|mut spec| {
+                if spec.name == "plan_check" {
+                    spec.description = "ask-check"
+                }
+                spec
             })
             .collect()
     }

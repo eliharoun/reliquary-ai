@@ -178,7 +178,7 @@ fn run(
                     let raw = Value::Object(input);
                     let mut value = match &trace.fixture {
                         Some(binding) => binding.inspect(scope, &action, &raw)?,
-                        None => scope.call(&action, raw.clone())?,
+                        None => scope.helper_call(&action, raw.clone())?,
                     };
                     trace.inputs.push(raw);
                     trace
@@ -197,7 +197,7 @@ fn run(
         match result {
             Ok(Some(reply)) => return Ok(Some(reply)),
             Ok(None) => (),
-            Err(e) if !retried => {
+            Err(e @ (Fault::Invalid | Fault::Restricted)) if !retried => {
                 trace.rejections.push(e);
                 retried = true;
                 observations.push(json!({"error":"INVALID_RESPONSE"}));

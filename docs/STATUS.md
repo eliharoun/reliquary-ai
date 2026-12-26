@@ -726,3 +726,7 @@ Updated actions, CLI, locale, docs, CI and disposable TLS tests. Both archive es
 ### 4.5 Collect independent helper traces and reject invalid histories
 
 Actions, scorer, selection, tests, CI and evaluation guide updated. Synthetic replies exercised all 100 prompt boundaries and real disposable inventory, planning and preview calls, with rejection, timeout-path transport failure, ambiguous, privileged, unverified-summary and step-limit controls. The scorer initially accepted 99 successes plus a seven-step case. Regression now rejects it. Local Ollama and LM Studio fixtures, ask, language, terminal, MCP, scorer, format, policy, schema, Clippy, build, 138 default tests by summary, deny, offline CLI Clippy, four target checks and diff exited 0. Ten opt-in tests excluded. No candidate inference, independent monitoring, authenticated CPU run history or qualification.
+
+### 4.5 Require an actual read-only inspection for the no-repair intent
+
+Actions, CLI, locale and local provider tests updated. Both isolated protocols inspected an intact fixture and returned DAMAGED with exit 6 for altered bytes. Neither performed a repair or sent a follow-up on damage. The corrected host case, MCP, ask, terminal, language, synthetic scorer, format, policy, schema, Clippy, build, 138 default tests, deny, offline CLI Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. Real helper qualification still requires verified inference and independent observation.
