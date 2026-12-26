@@ -48,6 +48,26 @@
   },
   "catalogue": {
     "$defs": {
+      "Capacity": {
+        "additionalProperties": false,
+        "properties": {
+          "eligible": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "fingerprint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "eligible"
+        ],
+        "type": "object"
+      },
       "Inverse": {
         "oneOf": [
           {
@@ -461,6 +481,12 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "properties": {
+      "capacity": {
+        "additionalProperties": {
+          "$ref": "#/$defs/Capacity"
+        },
+        "type": "object"
+      },
       "drives": {
         "additionalProperties": {
           "$ref": "#/$defs/Remembered"
@@ -1233,6 +1259,19 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "remember_fit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "default_vault",
             "type": "string"
           },
@@ -1924,6 +1963,15 @@
           "null"
         ]
       },
+      "newly_fitting": {
+        "items": {
+          "type": "string"
+        },
+        "type": [
+          "array",
+          "null"
+        ]
+      },
       "observations": {
         "items": {
           "$ref": "#/$defs/SourceNotice"
@@ -2136,6 +2184,19 @@
       },
       "Input": {
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "remember_fit",
+                "type": "string"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {

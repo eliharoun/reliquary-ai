@@ -114,6 +114,8 @@ enum Cmd {
         no_history: bool,
     },
     Fit {
+        #[arg(long,conflicts_with_all=["model","context","on"])]
+        remember: bool,
         model: Option<String>,
         #[arg(long)]
         on: Option<String>,

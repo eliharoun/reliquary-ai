@@ -171,6 +171,7 @@ fn summary(p: &Plan) -> String {
         }
         Input::PackExport { to } => field(&mut rows, "pack-export", to),
         Input::DefaultVault { vault } => show_default(&mut rows, vault),
+        Input::RememberFit => rows.push(t("fit-local")),
         Input::Register => {}
         Input::Undo => match &p.inverse {
             Some(Inverse::DefaultVault { previous, .. }) => show_default(&mut rows, previous),
@@ -351,6 +352,14 @@ pub(super) fn render(data: &Value, details: bool) -> String {
         rows.join("\n")
     } else if data.get("operation_id").is_some() {
         let mut rows = vec![t("done")];
+        if let Some(items) = data.get("newly_fitting").and_then(Value::as_array) {
+            rows.push(t(if items.is_empty() {
+                "fit-no-change"
+            } else {
+                "fit-new"
+            }));
+            rows.extend(items.iter().filter_map(Value::as_str).map(safe));
+        }
         if let Some(model) = data.get("model_id").and_then(Value::as_str) {
             field(&mut rows, "model-name", model)
         }

@@ -43,6 +43,7 @@ help = Reliquary-ai · Local model archives
     open                       Show local requirements if chat cannot start.
     shrink MODEL --dry-run     Inspect the precision of the stored weights.
     run MODEL --dry-run        Verify the model and inspect launch eligibility.
+    fit --remember             Compare and remember this computer locally.
     fit [MODEL]                Estimate memory. Try --on "32GB Mac".
                                --context sets the number of tokens.
     engines list               List local engine folders without running them.
@@ -394,3 +395,8 @@ evidence-ready = Selected for local use. Check requirements with rlq fit.
 evidence-chat = Chat components are missing. Review the selection before running.
 evidence-missing = Missing items recorded at save time
 try-command = Try
+
+plan-fit-remember = Remember estimated capacity for this vault
+fit-local = Store a hardware fingerprint and fitting model IDs on this computer only.
+fit-no-change = No newly fitting chat models were found.
+fit-new = These chat models now appear to fit the installed memory. Check current free memory with rlq fit before starting.

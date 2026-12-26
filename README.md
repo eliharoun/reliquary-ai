@@ -205,6 +205,17 @@ specific model. Use `--on "32GB Mac"`, `--on "16GB laptop"` or
 use binary capacities. Mac here means Apple Silicon. Other hosts use
 available system memory until a dedicated graphics allocation is known.
 
+On a registered vault, `rlq fit --remember --dry-run` previews a local
+capacity comparison. Approve it with `rlq fit --remember --yes`. The first
+update lists eligible chat models that fit installed memory. Later updates
+compare against the previous capacity fingerprint and report newly fitting
+models once after a hardware change. Only the local catalogue stores that
+fingerprint and the eligible IDs. Forgetting the vault removes its comparison
+state. The comparison excludes temporary memory pressure, hypothetical
+hosts, archive-only selections and rough estimates. It checks newly reported
+models for damage and never launches them. Use ordinary `fit` for current
+free memory without updating the catalogue.
+
 The default context is at most 8,192 tokens. A rough estimate omits unknown
 cache costs and may be too low. Auxiliary weights count towards memory.
 Each row distinguishes archive-only or incomplete chat inputs from a declared

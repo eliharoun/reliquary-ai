@@ -66,6 +66,7 @@ pub struct Alternative {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
+    RememberFit,
     DefaultVault {
         vault: Option<String>,
     },
@@ -164,6 +165,7 @@ pub enum Input {
 impl Input {
     pub fn id(&self) -> &'static str {
         match self {
+            Self::RememberFit => "fit.remember",
             Self::PackExport { .. } => "pack.export",
             Self::Wish { .. } => "save.later",
             Self::Sources { .. } => "check.sources",
@@ -426,6 +428,8 @@ pub struct Event {
 }
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Output {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub newly_fitting: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub observations: Vec<SourceNotice>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -561,6 +565,8 @@ pub struct PendingDefault {
 #[derive(Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Catalogue {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) capacity: BTreeMap<String, Capacity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) pending_default: Option<PendingDefault>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -788,4 +794,11 @@ pub struct ShrinkCheck {
     pub output_bytes: Option<u64>,
     pub workspace_bytes: Option<u64>,
     pub execution: bool,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Capacity {
+    pub fingerprint: String,
+    pub eligible: std::collections::BTreeSet<String>,
 }

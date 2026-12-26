@@ -122,6 +122,32 @@ def trial(root):
     review("ollama",*flags,code=6)
     run("run","sample","--engine","ollama","--yes",code=6)
     assert next((vault/"models").rglob(NAME)).read_bytes()==DATA
+    # Fit alerts are a separate approved change, never part of a plain look.
+    def media():
+        return {p:p.lstat().st_mtime_ns for p in vault.rglob("*")}
+    before=media()
+    prior=snapshot()
+    run("fit","--remember","--on","32GB Mac","--yes",code=2)
+    run("fit","sample","--remember","--yes",code=2)
+    run("fit","--remember","--context","256","--yes",code=2)
+    run("fit","--remember",code=4)
+    preview=run("fit","--remember","--dry-run")
+    assert not preview["network"] and not preview["execution"] and prior==snapshot()
+    plan=root/"private-plan"
+    plan.write_text(json.dumps(preview))
+    result=run("--apply-plan",plan,"--yes")
+    assert result["newly_fitting"]==["sample"]
+    run("--apply-plan",plan,"--yes",code=4)
+    assert run("fit","--remember","--yes")["newly_fitting"]==[]
+    private=root/"state/drives.json"
+    state=json.loads(private.read_bytes())
+    entry,=state["capacity"].values()
+    assert len(entry["fingerprint"])==64 and len(entry["eligible"])==1
+    assert entry["fingerprint"] not in json.dumps(result)
+    assert entry["fingerprint"] not in json.dumps(run("vault","list"))
+    assert entry["fingerprint"] not in json.dumps(run("log"))
+    assert before==media()
+    print("Approved local fit baseline, one-time notice, no portable writes and replay refusal passed")
     print("Provider checks, same-name mismatch, config-only match refusal and no mutation passed")
 
 if __name__=="__main__":

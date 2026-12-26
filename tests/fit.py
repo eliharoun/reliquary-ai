@@ -99,6 +99,10 @@ def exercise(root):
         run(binary,"fit","--context","4097",status=2)
         run(binary,"fit","--on","unspecified",status=2)
     assert before==snapshot()
+    assert run("rlq","fit","--remember","--yes")["newly_fitting"]==[]
+    plain=subprocess.run(["target/debug/reliquary","--vault",vault,"fit","--remember","--yes"],
+                         env=env,capture_output=True,timeout=45)
+    assert plain.returncode==0 and b"No newly fitting chat models" in plain.stdout
     other=root/"other"
     other.mkdir()
     (other/"note.txt").write_text("inert")

@@ -572,7 +572,13 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 json!({"schema":1,"action":"run","ok":false,"error":{"code":"RUN_UNAVAILABLE","message":text(&report),"inspection":report,"safe":t("safe"),"next":["rlq fit","rlq engines list"]},"warnings":[]}),
             ));
         }
-        Some(Cmd::Fit { model, on, context }) => look!(
+        Some(Cmd::Fit { remember: true, .. }) => Input::RememberFit,
+        Some(Cmd::Fit {
+            model,
+            on,
+            context,
+            remember: false,
+        }) => look!(
             "fit",
             json!(cx.fit(model.as_deref(), on.as_deref(), context)?)
         ),
@@ -607,6 +613,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     | Input::DefaultVault { .. }
                     | Input::Priority { .. }
                     | Input::PackExport { .. }
+                    | Input::RememberFit
                     | Input::Wish { .. }
                     | Input::Sources { .. }
                     | Input::CopyGoal { .. }

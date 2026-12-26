@@ -852,6 +852,15 @@ impl Context {
                     copy_bytes,
                 )
             }
+            Input::RememberFit => {
+                let snapshot = self.capacity(&catalogue)?;
+                (
+                    self.local(false)?.ok_or(Fault::Missing)?,
+                    Some(snapshot.vault.to_string()),
+                    snapshot.baseline,
+                    0,
+                )
+            }
             Input::Wish { repo } => {
                 wishes::validate(repo)?;
                 if catalogue.wishes.len() >= 1024 || catalogue.wishes.contains(repo) {
@@ -1000,6 +1009,7 @@ impl Context {
             caller: "cli".into(),
             private_context: digest(&(&self.home, &self.vault))?,
             destination: match &input {
+                Input::RememberFit => self.home.to_str().ok_or(Fault::Invalid)?.into(),
                 Input::PackExport { to }
                 | Input::Export { to, .. }
                 | Input::Copy { to, .. }
@@ -1127,6 +1137,7 @@ impl Context {
             }
             Ok((v, m))
         };
+        let mut newly_fitting = None;
         let (vault_id, model_id) = match effective {
             #[cfg(not(feature = "https"))]
             Input::Web { .. } | Input::Hub { .. } => return Err(Fault::Offline),
@@ -1326,6 +1337,34 @@ impl Context {
                 let seal = disk::archive(&v, &local, host, &staged.directory, &inv, name)?;
                 (v.id, Some(seal.pin.model.to_string()))
             }
+            Input::RememberFit => {
+                let snapshot = self.capacity(&catalogue)?;
+                if bound(snapshot.baseline)? != p.baseline
+                    || p.directory != local.identity().inode
+                    || p.device != local.identity().device
+                    || p.vault_id != Some(snapshot.vault.to_string())
+                {
+                    return Err(Fault::Changed);
+                }
+                let mut names = Vec::new();
+                for (id, name) in snapshot.notices {
+                    let (v, dir, model, check) = self.scan(&id)?;
+                    if v.id != snapshot.vault || model.name != name || !check.intact() {
+                        return Err(Fault::Changed);
+                    }
+                    let status = self.assess(&v, &dir, model, check, None)?.status;
+                    if matches!(status, RunStatus::MissingRuntime | RunStatus::TooLarge) {
+                        names.push(name);
+                    } else {
+                        return Err(Fault::Changed);
+                    }
+                }
+                newly_fitting = Some(names);
+                catalogue
+                    .capacity
+                    .insert(snapshot.vault.to_string(), snapshot.state);
+                (snapshot.vault, None)
+            }
             Input::Wish { repo } => {
                 catalogue.wishes.insert(repo.clone());
                 (self.open()?.id, None)
@@ -1349,6 +1388,7 @@ impl Context {
             }
             Input::Forget { vault } => {
                 catalogue.drives.remove(vault);
+                catalogue.capacity.remove(vault);
                 catalogue.inverse.retain(|k,i| !matches!(i,Inverse::DefaultVault{previous,..} if k==vault || previous.as_ref()==Some(vault)));
                 (records::id(vault).map_err(|_| Fault::Invalid)?, None)
             }
@@ -1631,7 +1671,7 @@ impl Context {
             }
         };
         if !matches!(effective, Input::DefaultVault { .. }) {
-            if !matches!(input, Input::Forget { .. }) {
+            if !matches!(input, Input::Forget { .. } | Input::RememberFit) {
                 self.remember(&mut catalogue)?;
             }
             catalogue
@@ -1643,6 +1683,7 @@ impl Context {
         local.save_catalogue(&raw)?;
         emit("finished", None, total);
         Ok(Output {
+            newly_fitting,
             observations,
             reused_bytes,
             operation_id: p.plan_id.clone(),

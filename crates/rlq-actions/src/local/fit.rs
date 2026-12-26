@@ -14,6 +14,15 @@ impl Context {
             Some(s) => Hardware::parse(s).map_err(|_| Fault::Invalid)?,
             None => Hardware::detect().map_err(|_| Fault::Unsupported)?,
         };
+        self.fit_on(selector, context, host, on.is_some())
+    }
+    fn fit_on(
+        &self,
+        selector: Option<&str>,
+        context: Option<u64>,
+        host: Hardware,
+        hypothetical: bool,
+    ) -> Result<FitReport> {
         if context == Some(0) {
             return Err(Fault::Invalid);
         }
@@ -155,7 +164,7 @@ impl Context {
         Ok(FitReport {
             hardware: host,
             estimates,
-            hypothetical: on.is_some(),
+            hypothetical,
             measured: false,
         })
     }
@@ -170,7 +179,7 @@ impl Context {
         let (vault, dir, model, check) = self.scan(selector)?;
         self.assess(&vault, &dir, model, check, context)
     }
-    fn assess(
+    pub(super) fn assess(
         &self,
         vault: &Vault,
         dir: &Directory,
@@ -458,4 +467,83 @@ impl Context {
             }),
         })
     }
+}
+
+pub(super) struct Snapshot {
+    pub vault: Uuid,
+    pub baseline: String,
+    pub state: Capacity,
+    pub notices: BTreeMap<String, String>,
+}
+fn changes(previous: Option<&Capacity>, current: &Capacity) -> Vec<String> {
+    if previous.is_some_and(|p| p.fingerprint == current.fingerprint) {
+        return vec![];
+    }
+    current
+        .eligible
+        .iter()
+        .filter(|id| !previous.is_some_and(|p| p.eligible.contains(*id)))
+        .cloned()
+        .collect()
+}
+impl Context {
+    pub(super) fn capacity(&self, catalogue: &Catalogue) -> Result<Snapshot> {
+        let v = self.open()?;
+        let id = v.id.to_string();
+        let registered = catalogue.drives.get(&id).ok_or(Fault::UnknownIdentity)?;
+        if registered.key != v.public_key
+            || Path::new(&registered.path) != self.vault
+            || registered.descriptor.as_deref() != Some(v.descriptor_digest())
+        {
+            return Err(Fault::Changed);
+        }
+        // Memory pressure varies even between a plan and its application.
+        // Only installed capacity belongs in the host comparison.
+        let mut host = Hardware::detect().map_err(|_| Fault::Unsupported)?;
+        host.available_bytes = None;
+        let fingerprint = digest(&(std::env::consts::OS, std::env::consts::ARCH, &host))?;
+        let report = self.fit_on(None, None, host, false)?;
+        let eligible = report
+            .estimates
+            .iter()
+            .filter(|row| {
+                matches!(row.chat_input, ChatInput::Declared)
+                    && row
+                        .estimate
+                        .as_ref()
+                        .is_some_and(|e| !e.qualified && e.rating != rlq_fit::Rating::TooLarge)
+            })
+            .map(|row| (row.model_id.clone(), row.name.clone()))
+            .collect::<BTreeMap<_, _>>();
+        let state = Capacity {
+            fingerprint,
+            eligible: eligible.keys().cloned().collect(),
+        };
+        let notices = changes(catalogue.capacity.get(&id), &state)
+            .into_iter()
+            .map(|id| Ok((id.clone(), eligible.get(&id).ok_or(Fault::Changed)?.clone())))
+            .collect::<Result<_>>()?;
+        let baseline = digest(&(v.descriptor_digest(), &state, &report))?;
+        v.unchanged()?;
+        Ok(Snapshot {
+            vault: v.id,
+            baseline,
+            state,
+            notices,
+        })
+    }
+}
+#[test]
+fn hardware_notices_require_a_transition() {
+    let state = |n: &str, items: &[&str]| Capacity {
+        fingerprint: n.into(),
+        eligible: items.iter().map(|s| s.to_string()).collect(),
+    };
+    let small = state("small", &["a"]);
+    let large = state("large", &["a", "b"]);
+    assert_eq!(changes(None, &small), ["a"]);
+    assert_eq!(changes(Some(&small), &large), ["b"]);
+    assert!(changes(Some(&large), &large).is_empty());
+    assert!(changes(Some(&large), &small).is_empty());
+    assert!(changes(Some(&small), &state("small", &["a", "c"])).is_empty());
 }

@@ -599,3 +599,7 @@ Updated source, actions, CLI, schema, English, README, CI and TLS fixture. The d
 ### 2.8 Refuse linked launcher directories and narrow the Unix startup environment
 
 Updated macOS and Linux templates, README, tests and CI. The prior macOS template executed the inert fixture through a linked target directory. The revised template passed link refusal, argument, working-directory, offline mode and environment tests. Both Unix scripts passed shell syntax checks. Format, policy, schemas, Clippy, locked build, 132 default tests, cargo deny and diff exited 0. Nine opt-in tests excluded. Native Linux and Windows launch checks, independent signing and clean-host startup remain pending.
+
+### 2.9 Compare installed capacity and notify once on approved local updates
+
+Actions, CLI, schema, English, README, fit and provider tests updated. The disposable TLS model trial passed no-write preview, first notice, replay refusal, suppression, privacy and unchanged portable media checks. Synthetic capacity transitions, both CLI aliases, default vault, drill, language, format, policy, schema regeneration and comparison, Clippy, locked build, 133 default tests, cargo deny, offline CLI Clippy, four cross-target checks and diff exited 0. Nine opt-in tests excluded. Cross-host device trials and actual capability proof remain pending.
