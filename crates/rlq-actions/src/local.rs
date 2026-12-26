@@ -546,14 +546,29 @@ impl Context {
                     return Err(Fault::Damage);
                 }
                 let dir = engine.child(&version)?;
-                let targets = dir
-                    .entries()?
-                    .into_iter()
-                    .filter_map(|(name, d)| d.then_some(name))
-                    .collect::<Vec<_>>();
+                let entries = dir.entries()?;
+                let mut targets = Vec::new();
+                let mut source_present = false;
+                for (name, folder) in &entries {
+                    match (name.as_str(), folder) {
+                        ("repair", true)
+                        | (
+                            "source.json" | "source.json.sig" | "source.tar.gz" | "SHA256SUMS",
+                            false,
+                        ) => source_present = true,
+                        (_, true) => targets.push(name.clone()),
+                        _ => return Err(Fault::Damage),
+                    }
+                }
                 let mut inventories = Vec::new();
+                let mut source = None;
                 if let Some(key) = verify_key {
-                    use rlq_engine::archive::stored::{CachePlan, verify};
+                    use rlq_engine::archive::stored::{CachePlan, verify, verify_source};
+                    if source_present {
+                        source =
+                            Some(verify_source(&dir, &version, key).map_err(engine_cache::fault)?);
+                    }
+                    let mut commit = source.as_ref().map(|s| s.commit.clone());
                     let home = self.local(false)?;
                     for name in &targets {
                         let target = dir.child(name)?;
@@ -562,11 +577,23 @@ impl Context {
                                 .map(|p| json!(p)),
                             None => verify(&target, &version, name, key).map(|e| json!(e)),
                         };
-                        inventories.push(inspected.map_err(engine_cache::fault)?);
+                        let item = inspected.map_err(engine_cache::fault)?;
+                        let id = item
+                            .get("commit")
+                            .and_then(|v| v.as_str())
+                            .ok_or(Fault::Damage)?;
+                        if commit.as_ref().is_some_and(|expected| expected != id) {
+                            return Err(Fault::Damage);
+                        }
+                        commit = Some(id.to_owned());
+                        inventories.push(item);
+                    }
+                    if dir.entries()? != entries {
+                        return Err(Fault::Damage);
                     }
                     dir.verify()?;
                 }
-                stored.push(json!({"version":version,"directories":targets,"verified":false,"inventories":inventories}));
+                stored.push(json!({"version":version,"directories":targets,"verified":false,"inventories":inventories,"source_present":source_present,"source":source}));
             }
         }
         let result = json!({"engine_versions":stored,"checked_online":check});

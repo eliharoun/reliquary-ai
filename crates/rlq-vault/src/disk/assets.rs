@@ -4,6 +4,7 @@ use super::*;
 use rlq_repair::{Layout, Seal};
 
 pub struct Assets {
+    source: bool,
     files: BTreeMap<String, (u64, String)>,
     layout: Layout,
     sums: String,
@@ -15,6 +16,17 @@ pub struct AssetProof {
 impl Assets {
     /// Supply names relative to the signed payload root.
     pub fn new(files: BTreeMap<String, (u64, String)>) -> Result<Self> {
+        Self::build(files, false)
+    }
+    /// Only the named version-level archive participates in this set.
+    pub fn source_archive(size: u64, hash: String) -> Result<Self> {
+        Self::build(
+            BTreeMap::from([("source.tar.gz".to_owned(), (size, hash))]),
+            true,
+        )
+    }
+    fn build(files: BTreeMap<String, (u64, String)>, source: bool) -> Result<Self> {
+        let prefix = if source { "" } else { "payload/" };
         ensure(
             !files.is_empty()
                 && files.len() <= 4096
@@ -30,12 +42,13 @@ impl Assets {
                     && hash.len() == 64
                     && hash.bytes().all(|v| matches!(v,b'0'..=b'9'|b'a'..=b'f')),
             )?;
-            sums.push_str(&format!("{hash}  payload/{path}\n"));
+            sums.push_str(&format!("{hash}  {prefix}{path}\n"));
             sizes.push(*size);
         }
         let layout = Layout::new(&sizes).map_err(|_| BAD)?;
         Ok(Self {
             files,
+            source,
             layout,
             sums,
         })
@@ -60,8 +73,12 @@ impl Assets {
         hashes
             .try_reserve_exact(usize::try_from(bytes).map_err(|_| BAD)?)
             .map_err(|_| BAD)?;
-        let payload = root.child("payload")?;
-        let snapshot = self.snapshot(&payload)?;
+        let payload = if self.source {
+            None
+        } else {
+            Some(root.child("payload")?)
+        };
+        let snapshot = self.snapshot(payload.as_ref().unwrap_or(root))?;
         let proof = self.encode(
             snapshot,
             &mut io::sink(),
@@ -71,9 +88,20 @@ impl Assets {
         proof.verify(root)?;
         Ok(proof)
     }
-    fn snapshot<'a>(&self, payload: &'a Directory) -> Result<Tree<'a>> {
+    fn inventory(dir: &Directory, source: bool) -> Result<BTreeMap<String, Stamp>> {
         let mut files = BTreeMap::new();
-        walk(payload, "", &mut files, 0)?;
+        if source {
+            files.insert(
+                "source.tar.gz".into(),
+                Stamp::read(&dir.read("source.tar.gz")?)?,
+            );
+        } else {
+            walk(dir, "", &mut files, 0)?;
+        }
+        Ok(files)
+    }
+    fn snapshot<'a>(&self, payload: &'a Directory) -> Result<Tree<'a>> {
+        let files = Self::inventory(payload, self.source)?;
         ensure(
             files.len() == self.files.len()
                 && self
@@ -121,8 +149,7 @@ impl Assets {
             spool,
         )
         .map_err(scan::Error::from)?;
-        let mut after = BTreeMap::new();
-        walk(snapshot.dir, "", &mut after, 0)?;
+        let after = Self::inventory(snapshot.dir, self.source)?;
         ensure(snapshot.files == after)?;
         Ok(AssetProof {
             sums: self.sums,
@@ -134,8 +161,12 @@ impl Assets {
         let (unit, free) = root.available()?;
         crate::fsx::space(self.sizes().into_iter().chain([unit]), unit, free, false)
             .map_err(|_| Failure(io::ErrorKind::StorageFull))?;
-        let payload = root.child("payload")?;
-        let snapshot = self.snapshot(&payload)?;
+        let payload = if self.source {
+            None
+        } else {
+            Some(root.child("payload")?)
+        };
+        let snapshot = self.snapshot(payload.as_ref().unwrap_or(root))?;
         let repair = root.mkdir("repair")?;
         let mut recovery = repair.fresh("recovery.bin")?;
         let mut index = repair.fresh("index.bin")?;

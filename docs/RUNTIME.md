@@ -172,3 +172,11 @@ The tar and ZIP fixtures under archive/stored/stage use an ephemeral test signer
 ### Staged target recovery
 
 The asset root is the target directory. SHA256SUMS lists the exact signed payload entries with the payload/ prefix in byte order. The model manifest and its files/ rules are unchanged. Each file starts on a fresh block. Stage planning charges for the list, two indexes, recovery bytes, the scratch spool and the reserve. Encoding checks every input digest and retains file identity across reads. After sync the process verifies both indexes, the recovery file and the list against its retained encoder result. A later process cannot use those writable files as a trust root. Independent manifest authentication remains required. On reopening, the verifier encodes the authenticated payload again into discard sinks with a bounded in-memory hash spool. Both index copies, the recovery bytes and the canonical list must match. No files are written by this check. Bare inventories and private caches report recovery_verified as false.
+
+### Signed runtime source archive
+
+The development source set at version level contains source.json, source.json.sig, source.tar.gz, SHA256SUMS and repair/. Its sole protected data file is source.tar.gz. Source authentication uses the independently confirmed runtime inventory signer and the existing runtime signature domain. The separate source schema accepts version 1, release, full commit, asset (source.tar.gz), asset_bytes, asset_sha256, optional publisher_sha256 and files. Each file has path, size and sha256. The target and source schemas reject each other's manifests.
+
+The current archive reader accepts a bounded strict tar subset under llama.cpp-<full commit>/. It checks every member and requires a nonempty LICENSE and convert_hf_to_gguf.py there. No archive paths are extracted and no code is executed. The synthetic source fixture contains only a notice and comments. Its detached signatures also cover the two inert target fixtures through a separate disposable signer. No claim of compatibility with a current official source tarball follows from these checks.
+
+With an independent key, engines list verifies any present source set and compares its commit to every signed target's commit. Partial source material fails verification. Legacy target-only directories report no source coverage.

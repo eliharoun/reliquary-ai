@@ -293,8 +293,10 @@ test identity. Neither the example key nor its files are release material.
 For protected runtime targets the verifier regenerates the expected repair
 hashes from the authenticated payload and reports `recovery_verified`.
 A payload with neither repair data nor checksums reports false. Partial or
-inconsistent coverage fails inspection. This check does not establish OS
-loader behaviour, source archive coverage or host compatibility.
+inconsistent coverage fails inspection. Version-level source archives have
+separate signature and recovery checks. The signed source and targets must
+agree on the commit. These checks do not establish OS loader behaviour or
+host compatibility.
 
 ### Compare a provider weight without importing it
 

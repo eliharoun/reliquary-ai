@@ -55,6 +55,13 @@ def exercise(root):
             return result
         unchecked=run(binary,"engines","list")["engine_versions"][0]
         assert not unchecked["verified"] and not unchecked.get("inventories")
+        assert not unchecked["source_present"] and unchecked["source"] is None
+        incomplete=target.parent/"repair"
+        incomplete.mkdir(mode=0o700)
+        item=run(binary,"engines","list")["engine_versions"][0]
+        assert item["source_present"] and item["directories"]==["macos-arm64-metal"]
+        check(4)  # Source inventory and detached signature are absent.
+        incomplete.rmdir()
         item,=check()["engine_versions"][0]["inventories"]
         assert item["manifest_sha256"]==sha(raw) and item["files"]==3
         assert item["static_dependencies"]=="unresolved"

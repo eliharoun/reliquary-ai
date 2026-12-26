@@ -879,3 +879,7 @@ Updated vault asset encoding, stage planning, runtime notes and tests. Recovered
 ### 2.1 Recompute recovery evidence when reopening signed runtime targets
 
 Updated asset codec integration, stored target inspection, README, runtime notes, signed fixtures and CLI checks. A regression initially created a repair folder before refusing extra payload files. Restored preflight and verified refusal before writes. Incorrect but internally consistent replacement parity, missing index and changed backup failed revalidation. Format, policy, schema, Clippy, build, deny, diff, offline CLI Clippy, four target checks, inventory and cache tests across five target formats, terminal, language and workspace tests exited 0 (157 passed by suite totals, 18 ignored). Version-level source protection, installation and live qualification remain open.
+
+### 2.1 Authenticate and protect version-level runtime source archives
+
+Updated vault recovery, runtime source verification, actions inventory, docs, CLI and paired signed fixtures. Read-only review, tamper refusal, source preservation and recovery checks passed with synthetic source and two targets. Corrected the CLI fixture to expect identity confirmation for absent source signatures. Format, policy, schema, Clippy, build, deny, diff, offline CLI Clippy, four cross-target checks, inventory and cache tests for five target formats, terminal, language and workspace tests exited 0 (159 passed, 18 ignored). Official archive compatibility, installation and real release qualification remain open.

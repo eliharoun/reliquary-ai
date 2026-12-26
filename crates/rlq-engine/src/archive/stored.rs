@@ -2,7 +2,9 @@
 //! reusable launch token or evidence of which libraries the OS will load.
 use super::*;
 mod cache;
+mod source;
 mod stage;
+pub use source::{SourceEvidence, SourcePlan, verify_source};
 pub use stage::{StagePlan, Staged};
 mod imports;
 mod macho;
