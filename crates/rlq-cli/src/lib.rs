@@ -232,6 +232,13 @@ enum Cmd {
 }
 #[derive(Subcommand)]
 enum EngineCmd {
+    Remove {
+        version: String,
+        #[arg(long)]
+        verify_key: String,
+        #[arg(long)]
+        release_retention: bool,
+    },
     ExportRecovery {
         version: String,
         #[arg(long)]
@@ -995,6 +1002,7 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
         }
         Fault::Invalid => "invalid",
         Fault::Changed => "changed",
+        Fault::EngineRetained => "engine-retained",
         Fault::Expired => "expired",
         Fault::Busy => "busy",
         Fault::Storage => "failed",

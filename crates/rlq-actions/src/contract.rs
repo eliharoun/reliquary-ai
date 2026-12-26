@@ -32,7 +32,7 @@ macro_rules! faults {
 }
 faults! {
     Invalid, Changed, Expired, Busy, Storage, Missing, InsufficientSpace, Damage,
-    UnknownIdentity, Offline, Restricted, Paused, Unsupported, Replay, Cancelled,
+    UnknownIdentity, Offline, Restricted, Paused, Unsupported, Replay, Cancelled, EngineRetained,
 }
 #[test]
 fn ambiguous_fault_keeps_ids_local() {
@@ -50,6 +50,7 @@ impl Fault {
         match self {
             Self::ModelAmbiguous(_) => (4, "MODEL_AMBIGUOUS"),
             Self::Invalid => (2, "INVALID_INPUT"),
+            Self::EngineRetained => (4, "ENGINE_RETAINED"),
             Self::Changed => (4, "PLAN_CHANGED"),
             Self::Expired => (4, "PLAN_EXPIRED"),
             Self::Busy => (9, "VAULT_BUSY"),
@@ -90,6 +91,11 @@ pub struct Alternative {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
+    RemoveEngine {
+        version: String,
+        signer: String,
+        release_retention: bool,
+    },
     ExportEngineRecovery {
         version: String,
         signer: String,
@@ -239,6 +245,7 @@ impl Input {
     pub fn id(&self) -> &'static str {
         match self {
             Self::ExportEngineRecovery { .. } => "engines.export-recovery",
+            Self::RemoveEngine { .. } => "engines.remove",
             Self::RepairEngine { .. } => "engines.repair",
             Self::AddEngine { .. } => "engines.add",
             Self::CacheEngine { clear: true, .. } => "engines.clear-cache",
@@ -467,6 +474,16 @@ pub struct Plan {
 }
 impl Plan {
     pub fn confirmation(&self) -> Result<&str> {
+        if let Input::RemoveEngine { version, .. } = &self.input {
+            if self.caller != "cli"
+                || !self.deletions.is_empty()
+                || self.files.is_empty()
+                || !rlq_engine::release::stable_tag(version)
+            {
+                return Err(Fault::Invalid);
+            }
+            return Ok(version);
+        }
         if matches!(
             self.input,
             Input::ClearHistory | Input::CacheEngine { clear: true, .. }
@@ -517,7 +534,9 @@ impl Approval {
             || (plan.deletions.is_empty()
                 && !matches!(
                     plan.input,
-                    Input::ClearHistory | Input::CacheEngine { clear: true, .. }
+                    Input::ClearHistory
+                        | Input::RemoveEngine { .. }
+                        | Input::CacheEngine { clear: true, .. }
                 ))
             || typed != plan.confirmation()?
         {

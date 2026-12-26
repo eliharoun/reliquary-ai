@@ -1,6 +1,7 @@
 mod engine_add;
 mod engine_cache;
 mod engine_evidence;
+mod engine_remove;
 mod engine_repair;
 mod journal;
 mod resume;
@@ -814,6 +815,17 @@ impl Context {
             }
         }
         let (root, vault_id, baseline, peak) = match &input {
+            Input::RemoveEngine { .. } => {
+                let review = self.runtime_removal(&input, &mut catalogue, None)?;
+                effect = Effect::Permanent;
+                files = review.files;
+                (
+                    review.root,
+                    Some(review.vault.to_string()),
+                    review.baseline,
+                    0,
+                )
+            }
             Input::ExportEngineRecovery { .. } => {
                 let export = self.runtime_export(&input, &catalogue, None)?;
                 copy_bytes = export.file.size;
@@ -1262,7 +1274,9 @@ impl Context {
             caller: self.caller.clone(),
             private_context: digest(&(&self.home, &self.vault))?,
             destination: match &input {
-                Input::RepairEngine { version, .. } | Input::AddEngine { version, .. } => {
+                Input::RemoveEngine { version, .. }
+                | Input::RepairEngine { version, .. }
+                | Input::AddEngine { version, .. } => {
                     format!("VAULT/engines/llama.cpp/{version}")
                 }
                 Input::CacheEngine { .. } => cache_destination.ok_or(Fault::Invalid)?,
@@ -1454,6 +1468,12 @@ impl Context {
         let model_ids = Vec::new();
         let mut newly_fitting = None;
         let (vault_id, model_id) = match effective {
+            Input::RemoveEngine { .. } => {
+                let review =
+                    self.runtime_removal(effective, &mut catalogue, Some((p, host, id, &local)))?;
+                emit("delete-finished", None, 0);
+                (review.vault, None)
+            }
             Input::ExportEngineRecovery { .. } => {
                 let export = self.runtime_export(effective, &catalogue, Some(p))?;
                 (export.vault, None)
@@ -2224,6 +2244,7 @@ impl Context {
                 Input::InstallClient { .. }
                     | Input::CacheEngine { .. }
                     | Input::ExportEngineRecovery { .. }
+                    | Input::RemoveEngine { .. }
                     | Input::SaveComparison { .. }
                     | Input::Forget { .. }
                     | Input::RememberFit

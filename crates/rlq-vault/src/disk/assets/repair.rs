@@ -12,6 +12,9 @@ pub struct AssetCheck {
     stamps: BTreeMap<String, Stamp>,
 }
 impl AssetCheck {
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.stamps.keys().map(String::as_str)
+    }
     pub fn repairable(&self) -> bool {
         let r = &self.report;
         r.identity_confirmed

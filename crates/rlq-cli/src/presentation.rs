@@ -40,6 +40,23 @@ fn summary(p: &Plan) -> String {
     }];
     field(&mut rows, "destination", &p.destination);
     match &p.input {
+        Input::RemoveEngine {
+            version,
+            signer,
+            release_retention,
+        } => {
+            field(&mut rows, "engine-release", version);
+            field(&mut rows, "engine-signer", signer);
+            field(&mut rows, "selected-files", &p.files.len().to_string());
+            if let Some(bytes) = p.files.iter().try_fold(0u64, |n, f| n.checked_add(f.size)) {
+                field(&mut rows, "engine-remove-size", &size(bytes));
+            }
+            rows.push(t("engine-remove-risk"));
+            if *release_retention {
+                rows.push(t("engine-release-risk"));
+            }
+            field(&mut rows, "confirmation-id", version);
+        }
         Input::ExportEngineRecovery {
             version, signer, ..
         } => {

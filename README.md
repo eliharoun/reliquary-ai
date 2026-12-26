@@ -372,6 +372,17 @@ separate signature and recovery checks. The signed source and targets must
 agree on the commit. These checks do not establish OS loader behaviour or
 host compatibility.
 
+### Remove an installed runtime
+
+Use the installation profile and independently verified signer. Review the exact version, source, targets and recovery files before permanent deletion.
+
+```sh
+rlq --offline --json engines remove VERSION --verify-key KEY --dry-run > removal.json
+rlq --offline --apply-plan removal.json --yes --permanently engines remove VERSION --verify-key KEY
+```
+
+If saved state blocks removal, first check that affected models will still have an offline runtime. Only add `--release-retention` to both commands if you accept losing that capability. Interactive removal requires typing the version. Model data, state and host cache copies remain separate.
+
 ### Compare a provider weight without importing it
 
 For a confirmed, intact single-file chat GGUF that fits this host, preview

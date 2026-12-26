@@ -14,6 +14,7 @@ pub(super) struct Review {
     pub peak: u64,
     pub baseline: String,
     pub damage: Vec<EngineDamage>,
+    pub protected: std::collections::BTreeSet<String>,
 }
 struct Component {
     target: String,
@@ -124,6 +125,7 @@ impl Context {
         members(&dir, receipts)?;
         let mut parts = vec![];
         let mut damage = vec![];
+        let mut protected = std::collections::BTreeSet::new();
         let mut peak = 0u64;
         let mut commit = None;
         for (name, receipt) in receipts {
@@ -178,6 +180,16 @@ impl Context {
                 recovery_length_changed: r.recovery_length_changed,
                 manifest_sha256: part.inventory.manifest_sha256.clone(),
             });
+            if part.check.intact() {
+                let (prefix, manifest) = if name == "source" {
+                    (String::new(), "source.json")
+                } else {
+                    (format!("{name}/"), "engine.json")
+                };
+                protected.insert(format!("{prefix}{manifest}"));
+                protected.insert(format!("{prefix}{manifest}.sig"));
+                protected.extend(part.check.paths().map(|p| format!("{prefix}{p}")));
+            }
             parts.push(part);
         }
         if damage.iter().any(|d| !d.repairable) {
@@ -250,6 +262,7 @@ impl Context {
             tx.record(id, Phase::Completed, "engines_repair")?;
         }
         Ok(Review {
+            protected,
             root: dir,
             vault: v.id,
             peak,

@@ -9,6 +9,34 @@ KEY = "ed25519:rpiELS7o7vDCYbcic0caIWZD51vd/p6rpl64r3lPjjc="
 FIX = Path("crates/rlq-engine/src/archive/stored")
 
 
+def confirm_removal(env, vault, args, response, expected):
+    import os
+    import pty
+    import select
+    import time
+    master, slave = pty.openpty()
+    try:
+        with subprocess.Popen(["target/debug/rlq", "--vault", vault, "--plain", *args,
+                               "--yes", "--permanently"], env=env, stdin=slave,
+                              stdout=slave, stderr=slave) as child:
+            try:
+                output = bytearray()
+                end = time.monotonic()+45
+                while b"Type the displayed confirmation ID" not in output:
+                    assert child.poll() is None and time.monotonic() < end, output[:500]
+                    if select.select([master], [], [], .2)[0]:
+                        output.extend(os.read(master, 4096))
+                assert b"v1.2.3" in output and b"last offline copy" in output
+                os.write(master, response+b"\n")
+                assert child.wait(timeout=45) == expected
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
 def exercise(root):
     vault = root / "vault"
     source = root / "external"
@@ -163,6 +191,43 @@ def exercise(root):
     assert "engine_recovery" not in json.loads((foreign/"drives.json").read_bytes())
     call(*repair, "--dry-run", status=4)
     env["RELIQUARY_HOME"] = str(root/"state")
+    remove = ["engines", "remove", version, "--verify-key", KEY]
+    before = snapshot()
+    call(*remove, "--yes", status=4)
+    call(*remove[:-1], OTHER, "--yes", "--permanently", status=4)
+    for response in (b"", b"yes", b"v1.2.4"):
+        confirm_removal(env, vault, remove, response, 130)
+    removal = call(*remove, "--dry-run")
+    assert removal["permanent"] and removal["effect"] == "permanent"
+    expected = {str(p.relative_to(installed)): hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in installed.rglob("*") if p.is_file()}
+    assert expected == {e["path"]: e["sha256"] for e in removal["files"]}
+    assert before == snapshot()
+    saved.write_text(json.dumps(removal))
+    state = vault/".reliquary/state/00000000-0000-4000-8000-000000000001.json"
+    state.write_text(json.dumps({"runtime": version, "outcome": "generated text"}))
+    before = snapshot()
+    call(*replay, "--permanently", *remove, status=4)
+    call(*remove, "--yes", "--permanently", status=4)
+    assert before == snapshot()
+    remove.append("--release-retention")
+    saved.write_text(json.dumps(call(*remove, "--dry-run")))
+    unrelated = installed/target/"payload/foreign"
+    unrelated.write_bytes(b"keep this")
+    before = snapshot()
+    call(*replay, "--permanently", *remove, status=6)
+    assert before == snapshot()
+    unrelated.unlink()
+    sibling = installed.parent/"v1.2.4"
+    sibling.mkdir(mode=0o700)
+    (sibling/"marker").write_bytes(b"unrelated")
+    saved.write_text(json.dumps(call(*remove, "--dry-run")))
+    call(*replay, "--permanently", *remove)
+    assert not installed.exists() and state.exists()
+    assert (sibling/"marker").read_bytes() == b"unrelated"
+    assert evidence.read_bytes() == raw_evidence and (folder/"engine.json").read_bytes() == manifest
+    assert "engine_recovery" not in json.loads(store.read_bytes())
+    call(*replay, "--permanently", *remove, status=4)
     call("vault", "forget", vault_id, "--yes")
     call(*repair, "--dry-run", status=4)
     assert "engine_recovery" not in json.loads((root/"state/drives.json").read_bytes())
@@ -287,8 +352,16 @@ def matrix(root):
         cli(*repair, "--yes")
         assert library.read_bytes() == reference
         assert broken.read_bytes() == broken.with_name("index.copy.bin").read_bytes()
+        remove = ["engines", "remove", "v1.2.3", "--verify-key", public]
+        if mode:
+            cli(*remove, "--yes", "--permanently")
+        else:
+            confirm_removal(env, vault, remove, b"v1.2.3", 0)
+        assert not version.exists()
         logs = list((vault/".reliquary/journal").glob("*.jsonl"))
         events = [json.loads(line) for log in sorted(logs) for line in log.read_text().splitlines()]
+        assert [e["phase"] for e in events if e["action"] == "engines_remove"] == [
+            "intent", "promoted", "completed"]
         assert [e["phase"] for e in events if e["action"] == "engines_repair"] == ["intent", "completed"]
         assert [e["phase"] for e in events if e["action"] == "engines_add"] == [
             "intent", "prepared", "promoted", "completed"]

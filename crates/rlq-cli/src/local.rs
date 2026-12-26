@@ -914,6 +914,14 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         ),
         Some(Cmd::Engines {
             action:
+                EngineCmd::Remove {
+                    version,
+                    verify_key,
+                    release_retention,
+                },
+        }) => cx.select_engine_removal(version, verify_key, release_retention)?,
+        Some(Cmd::Engines {
+            action:
                 EngineCmd::ExportRecovery {
                     version,
                     verify_key,
@@ -1353,6 +1361,15 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         return Err(Fault::Invalid);
     }
     let mut warnings = match &input {
+        Input::RemoveEngine {
+            release_retention, ..
+        } => {
+            let mut warnings = vec![t("engine-remove-risk")];
+            if *release_retention {
+                warnings.push(t("engine-release-risk"));
+            }
+            warnings
+        }
         Input::ExportEngineRecovery { .. } => vec![t("engine-export-risk")],
         Input::RepairEngine {
             recovery_sha256: Some(_),
