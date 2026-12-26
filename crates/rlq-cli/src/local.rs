@@ -228,11 +228,80 @@ fn menu(o: &mut Options) -> Result<()> {
         "save-hub",
         "save-discover",
         "cancel",
+        "menu-chat",
+        "menu-ask",
     ]
     .map(t);
     let index = choice(o, &options)?;
-    o.command = menu_command(o, index)?;
+    o.command = match index {
+        9 => {
+            o.dry_run = true;
+            Some(Cmd::Open)
+        }
+        10 => Some(ask_menu(o)?),
+        _ => menu_command(o, index)?,
+    };
     Ok(())
+}
+#[cfg(feature = "https")]
+fn review_ask(preview: &Value) -> Result<()> {
+    let target = preview
+        .get("recipient")
+        .and_then(Value::as_str)
+        .ok_or(Fault::Invalid)?;
+    emit(true, &text(preview))?;
+    if line("ask-confirm")? != target {
+        return Err(Fault::Cancelled);
+    }
+    Ok(())
+}
+fn ask_menu(o: &mut Options) -> Result<Cmd> {
+    let choices = ["ask-local-preview", "ask-ollama", "ask-lmstudio", "cancel"].map(t);
+    let provider = match choice_named(o, &choices, "ask-select")? {
+        0 => None,
+        1 => Some(("ollama", "127.0.0.1:11434")),
+        2 => Some(("lmstudio", "127.0.0.1:1234")),
+        _ => return Err(Fault::Cancelled),
+    };
+    let (local_model, allow_inventory) = if provider.is_some() {
+        if !cfg!(feature = "https") {
+            return Err(Fault::Unsupported);
+        }
+        if offline_mode(o.offline) {
+            emit(true, &t("ask-offline"))?;
+            o.dry_run = true;
+        }
+        let model = line("ask-model")?;
+        if model.is_empty() {
+            return Err(Fault::Cancelled);
+        }
+        let permissions = ["ask-question-only", "ask-allow", "cancel"].map(t);
+        let inventory = match choice_named(o, &permissions, "ask-choose-scope")? {
+            0 => false,
+            1 => true,
+            _ => return Err(Fault::Cancelled),
+        };
+        (Some(model), inventory)
+    } else {
+        o.dry_run = true;
+        (None, false)
+    };
+    let prompt = line("ask-prompt")?;
+    if prompt.is_empty() {
+        return Err(Fault::Cancelled);
+    }
+    Ok(Cmd::Ask {
+        prompt,
+        provider: provider.map(|(name, _)| name.into()),
+        local_model,
+        disclose_to: provider.map(|(_, target)| target.into()),
+        allow_inventory,
+        allow_log: false,
+        add_from: None,
+        copy_to: None,
+        allow_job: None,
+        cached_save: None,
+    })
 }
 fn menu_command(o: &Options, index: usize) -> Result<Option<Cmd>> {
     Ok(match index {
@@ -415,7 +484,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     }
     let stored = o.apply_plan.as_deref().map(load).transpose()?;
     let mut first_use = false;
-    if o.command.is_none() && stored.is_none() {
+    let from_menu = o.command.is_none() && stored.is_none();
+    if from_menu {
         if interactive && !o.yes && !o.dry_run {
             if o.vault.is_none() && std::env::var_os("RELIQUARY_VAULT").is_none() {
                 let exe = std::env::current_exe().map_err(|_| Fault::Storage)?;
@@ -661,7 +731,13 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                                 destination: copy_to.as_deref(),
                             },
                             &prompt,
-                            o.dry_run,
+                            if o.dry_run {
+                                AskConsent::Preview
+                            } else if from_menu {
+                                AskConsent::Review(&review_ask)
+                            } else {
+                                AskConsent::ExplicitTarget
+                            },
                         )?,
                         &[],
                     ),

@@ -3,6 +3,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
 import json
+import os
+import pty
+import select
 import subprocess
 import tempfile
 import time
@@ -92,6 +95,57 @@ def trial(root,provider,port,inventory,chat):
             if mode=="check" and code==6:
                 assert json.loads(p.stdout)["error"]["code"]=="DAMAGED"
             return json.loads(p.stdout).get("data")
+        def menu(answer, code, scope="1", swap=False):
+            requests.clear()
+            master, slave = pty.openpty()
+            try:
+                with subprocess.Popen(["target/debug/reliquary", "--plain", "--vault", root/"vault"],
+                                      stdin=slave, stdout=slave, stderr=slave, env=env) as child:
+                    try:
+                        output=bytearray()
+                        end=time.monotonic()+12
+                        def wait_for(prompt):
+                            while prompt not in output:
+                                assert child.poll() is None and time.monotonic()<end,output
+                                if select.select([master],[],[],.2)[0]:
+                                    output.extend(os.read(master,8192))
+                        wait_for(b"Choose an action")
+                        assert b"Chat" in output and b"Ask" in output
+                        choice="2" if provider=="ollama" else "3"
+                        os.write(master,f"11\n{choice}\n{model}\n{scope}\nsentinel\n".encode())
+                        wait_for(b"Type the displayed address")
+                        assert b"keep or forward" in output and endpoint.encode() in output
+                        assert (b"list_models" in output)==(scope=="2")
+                        assert not requests
+                        if swap:
+                            (root/"vault").rename(root/"away")
+                            (root/"backup").rename(root/"vault")
+                        os.write(master,answer.encode()+b"\n")
+                        if code==0:
+                            wait_for(b"Generated text")
+                        actual=child.wait(timeout=12)
+                        assert actual==code,(actual,len(requests),output[-160:])
+                        assert b"\x1b" not in output
+                    finally:
+                        if child.poll() is None:
+                            child.kill()
+                        if swap and (root/"away").exists():
+                            (root/"vault").rename(root/"backup")
+                            (root/"away").rename(root/"vault")
+            finally:
+                os.close(master)
+                os.close(slave)
+        for refused in ("","yes","127.0.0.1:1"):
+            menu(refused,130)
+            assert not requests
+        menu(endpoint,6,"2",True)
+        assert not requests
+        menu(endpoint,0)
+        assert len(requests)==2 and not requests[1][1]["permitted"]
+        mode="inventory"
+        menu(endpoint,0,"2")
+        assert requests[-1][1]["observations"][0]["action"]=="list_models"
+        mode="answer"
         assert not run("--dry-run")["disclosed"] and not requests
         run("--offline",code=5)
         assert not requests
@@ -151,7 +205,6 @@ def trial(root,provider,port,inventory,chat):
             assert len(requests)==2
         finally:
             payload.write_bytes(prior)
-            import os
             os.utime(payload,ns=(previous.st_atime_ns,previous.st_mtime_ns))
         mode="limit"
         limited=run("--allow-inventory")

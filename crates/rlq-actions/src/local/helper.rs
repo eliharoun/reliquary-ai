@@ -65,6 +65,12 @@ impl Context {
 }
 
 #[cfg(feature = "https")]
+pub enum AskConsent<'a> {
+    Preview,
+    ExplicitTarget,
+    Review(&'a dyn Fn(&Value) -> Result<()>),
+}
+#[cfg(feature = "https")]
 pub struct AskScope<'a> {
     pub inventory: bool,
     pub log: bool,
@@ -92,7 +98,7 @@ impl Context {
         recipient: &str,
         permissions: AskScope<'_>,
         prompt: &str,
-        preview: bool,
+        consent: AskConsent<'_>,
     ) -> Result<Value> {
         use crate::brain::{Provider, dialogue};
         use rlq_source::local_chat::exchange;
@@ -115,11 +121,15 @@ impl Context {
             .map(|spec| spec.name)
             .collect::<Vec<_>>();
         let mut out = json!({"permitted":permitted,"provider":provider,"model":model,"recipient":recipient,"inventory":inventory,"disclosed":false,"execution":false,"qualified":false,"untrusted":true});
-        if preview {
+        if matches!(consent, AskConsent::Preview) {
             return Ok(out);
         }
         if self.offline {
             return Err(Fault::Offline);
+        }
+        if let AskConsent::Review(review) = consent {
+            review(&out)?;
+            scope.verify_scope()?;
         }
         let mut inspections = vec![];
         let mut identity = None;

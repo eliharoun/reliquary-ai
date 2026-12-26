@@ -292,6 +292,13 @@ impl Look {
             json!({"action":"check","model_id":model_id,"repair":false,"effect":"look","intact":true}),
         )
     }
+    #[cfg(feature = "https")]
+    pub(super) fn verify_scope(&self) -> Result<()> {
+        if self.context.scope()? != self.identity {
+            return Err(Fault::Changed);
+        }
+        Ok(())
+    }
     pub(crate) fn helper_specs(&self) -> Vec<ToolSpec> {
         self.tools()
             .into_iter()

@@ -8,7 +8,7 @@ mod clients;
 mod helper;
 pub use clients::Client;
 #[cfg(feature = "https")]
-pub use helper::AskScope;
+pub use helper::{AskConsent, AskScope};
 mod agent;
 pub use agent::{Look, Reservation, Review, ToolSpec};
 mod disposal;

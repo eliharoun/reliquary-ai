@@ -59,6 +59,10 @@ def deletion(root, binary):
     invoke("vault","create","--yes")
     model=invoke("add",source,"--yes")["model_id"]
     run(root, binary, b"9", 130, model.encode(), known=True)
+    run(root, binary, b"10", 0, b"No verified runtime", known=True)
+    run(root, binary, b"11\n1\nWhat fits?", 0, b"No qualified helper", known=True)
+    run(root, binary, b"11\n4", 130, b"Cancelled", known=True)
+    run(root, binary, b"11\n2\ndemo:latest\n1\nsentinel", 0, b"Offline mode is on", known=True)
     run(root, binary, b"5\n1", 0, b"No default vault", known=True)
     run(root, binary, b"5\n2\nn", 130, b"Change the default vault", known=True)
     run(root, binary, b"5\n7", 130, b"Cancelled", known=True)

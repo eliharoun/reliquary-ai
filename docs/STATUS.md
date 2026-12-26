@@ -750,3 +750,7 @@ Updated actions, CLI, locale, README, CI and onboarding tests. Initial PTY test 
 ### 1.10 Refuse ambiguous model names and protect exact selections
 
 Updated actions, schema, CLI, locale, README, CI and model choice test. Reproduced a generic invalid input result before the fix. Both aliases passed ambiguous write refusal without changes, offline history, exact ID selection, same-name shadowing and missing ID refusal. Onboarding, picker, terminal, language, default vault, ask, MCP, both simulated providers, format, policy, schema, Clippy, build, 141 default tests, deny, offline CLI Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. Native terminal and assistive technology qualification remain pending.
+
+### 1.10 Expose Chat readiness and reviewed Ask requests in the terminal menu
+
+Actions, CLI, README, locale and PTY tests updated. Initial terminal test reproduced the missing option. Both simulated providers passed question-only and inventory requests. Blank, yes, wrong address and registered drive substitution sent no requests. The last returned damage exit 6. Offline preview, chat readiness, terminal, onboarding, picker, model choice, ask, MCP, fit, language, format, policy, schema, Clippy, build, 141 default tests, deny, offline CLI Clippy, four target checks and diff exited 0. Ten opt-in tests excluded. Real chat and helper qualification remain pending.

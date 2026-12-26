@@ -549,6 +549,15 @@ fn text(data: &Value) -> String {
     {
         let mut lines = vec![
             format!("{}  {}", t("ask-target"), safe(recipient)),
+            format!(
+                "{}  {}",
+                t("ask-selected"),
+                safe(
+                    data.get("model")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                )
+            ),
             t("ask-trust"),
         ];
         if data.get("inventory").and_then(Value::as_bool) == Some(true) {
@@ -897,13 +906,14 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
         Fault::Replay => "used",
         Fault::Cancelled => "cancelled",
     });
-    let msg = if action == "ask" && !matches!(f, Fault::Unsupported | Fault::Damage) {
-        t("ask-stop")
-    } else if action == "pack.export" && f == Fault::Unsupported {
-        t("pack-local")
-    } else {
-        msg
-    };
+    let msg =
+        if action == "ask" && !matches!(f, Fault::Unsupported | Fault::Damage | Fault::Cancelled) {
+            t("ask-stop")
+        } else if action == "pack.export" && f == Fault::Unsupported {
+            t("pack-local")
+        } else {
+            msg
+        };
     let next = match (action, f) {
         ("recovery" | "recovery.verify" | "recovery.restore", _) => "rlq-recover --help",
         ("ask", Fault::Damage) => "rlq check --no-repair",
