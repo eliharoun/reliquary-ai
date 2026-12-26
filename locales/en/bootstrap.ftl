@@ -33,6 +33,7 @@ help = Reliquary-ai · Local model archives
     compare FILE --model A --model B --dry-run    Review local YAML tasks.
     ask REQUEST --dry-run      Check helper availability without sending text.
     serve MODEL --for CLIENT --dry-run   Review local routing.
+    job PLAN_ID                Check a private agent job after disconnecting.
     approve PLAN_ID            Review one agent request in a separate terminal.
     mcp --vault PATH           Offline inspection over standard input and output.
                                Add --allow-inventory only for a trusted client.

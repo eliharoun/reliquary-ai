@@ -960,6 +960,11 @@ pub enum AgentRecord {
     Request,
     Approved,
     Claimed,
+    Started,
+    Decision,
+    Outcome,
+    Checking,
+    Repairing,
 }
 impl AgentRecord {
     fn name(self, id: uuid::Uuid) -> String {
@@ -967,6 +972,11 @@ impl AgentRecord {
             Self::Request => "request",
             Self::Approved => "approved",
             Self::Claimed => "claimed",
+            Self::Started => "started",
+            Self::Decision => "decision",
+            Self::Outcome => "outcome",
+            Self::Checking => "checking",
+            Self::Repairing => "repairing",
         };
         format!("agent-{id}.{kind}")
     }
@@ -1025,4 +1035,65 @@ impl Directory {
             .map_err(|_| INVALID)?;
         Ok(body)
     }
+}
+
+// Only the private pipe carries this proof. A copy of any combination
+// of persisted orchestration records cannot substitute for it.
+impl Directory {
+    fn launch_message(&self, id: uuid::Uuid) -> Result<Vec<u8>> {
+        let claim = self.agent_read(id, AgentRecord::Claimed)?;
+        Ok([b"rlq-agent-launch-v1\0".as_slice(), id.as_bytes(), &claim].concat())
+    }
+    pub fn launch_proof(&self, id: uuid::Uuid) -> Result<[u8; 64]> {
+        use ed25519_dalek::Signer;
+        Ok(self
+            .agent_key(false)?
+            .sign(&self.launch_message(id)?)
+            .to_bytes())
+    }
+    pub fn worker_lease(&self, id: uuid::Uuid, proof: [u8; 64]) -> Result<File> {
+        self.agent_key(false)?
+            .verifying_key()
+            .verify_strict(
+                &self.launch_message(id)?,
+                &ed25519_dalek::Signature::from_bytes(&proof),
+            )
+            .map_err(|_| INVALID)?;
+        let name = AgentRecord::Claimed.name(id);
+        let f = self.read(&name)?;
+        f.try_lock()
+            .map_err(|e| Failure::from(io::Error::from(e)))?;
+        self.same(&name, &f)?;
+        self.agent_put(id, AgentRecord::Started, b"started")?;
+        Ok(f)
+    }
+    pub fn worker_running(&self, id: uuid::Uuid) -> Result<bool> {
+        let name = AgentRecord::Claimed.name(id);
+        let f = self.read(&name)?;
+        let running = match f.try_lock() {
+            Ok(()) => false,
+            Err(std::fs::TryLockError::WouldBlock) => true,
+            Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
+        };
+        self.same(&name, &f)?;
+        Ok(running)
+    }
+}
+#[cfg(target_os = "macos")]
+pub fn trusted_worker_path() -> Result<std::path::PathBuf> {
+    let path = std::env::current_exe()?;
+    let me = rustix::process::geteuid().as_raw();
+    for entry in path.ancestors() {
+        let meta = entry.symlink_metadata()?;
+        ensure(
+            (meta.uid() == 0 || meta.uid() == me)
+                && meta.mode() & 0o022 == 0
+                && if entry == path {
+                    meta.is_file()
+                } else {
+                    meta.is_dir()
+                },
+        )?;
+    }
+    Ok(path)
 }

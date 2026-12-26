@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import pty
 import select
+import signal
 import subprocess
 import tempfile
 import time
@@ -35,6 +36,7 @@ def client(env,drive,*flags):
                 r=send("tools/call",dict(name=name,arguments=args))
                 assert ("error" in r)==fail,r
                 return None if fail else r["result"]["structuredContent"]
+            call.process=p
             yield call,{t["name"]:t for t in send("tools/list",{})["result"]["tools"]}
         finally:
             p.terminate()
@@ -184,6 +186,34 @@ def trial(root):
             assert not (home/(pid+".receipt")).exists()
             assert json.loads(ledger.read_text())==usage
             assert len(cli("list")["models"])==2
+    with client(env,drive,"--level","save","--add-from",large) as (call,_):
+        pid=authorised()
+        job=call("apply_plan",dict(plan_id=pid))
+        start=time.monotonic()
+        call.process.send_signal(signal.SIGINT)
+        call.process.wait(timeout=.4)
+        assert time.monotonic()-start<.4
+        assert not call.process.stdout.read()
+    def inspect():
+        result=subprocess.run([BIN,"job",pid,"--json"],env=env,capture_output=True,timeout=5,check=True)
+        assert str(root).encode() not in result.stdout and b"sentinel" not in result.stdout
+        status=json.loads(result.stdout)["data"]
+        assert status["job_id"]==job["job_id"]
+        return status["state"]
+    deadline=time.monotonic()+30
+    while time.monotonic()<deadline and inspect() in ("preflight","applying"):
+        time.sleep(.05)
+    assert inspect()=="succeeded"
+    assert len(cli("list")["models"])==3
+    assert json.loads(ledger.read_text())["spent"]==7+(8<<20)+5
+    for raw in [b"",pid.encode()+bytes(64), (home/f"agent-{pid}.claimed").read_bytes(),bytes(4097)]:
+        r=subprocess.run([BIN,"--agent-worker"],input=raw,env=env,capture_output=True,timeout=5)
+        assert r.returncode!=0 and not r.stdout and not r.stderr
+    assert inspect()=="succeeded"
+    outcome=home/f"agent-{pid}.outcome"
+    outcome.write_bytes((home/f"agent-{pid}.claimed").read_bytes())
+    assert subprocess.run([BIN,"job",pid,"--json"],env=env,capture_output=True).returncode!=0
+    print("Detached transfer, private status, forged worker input and interrupt passed")
     print("Approval, replay, scoped jobs, quota, cancellation and stale input passed")
 
 if __name__=="__main__":

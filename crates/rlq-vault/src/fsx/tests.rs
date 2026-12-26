@@ -87,3 +87,43 @@ fn c02_c03_c04() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn one_worker_per_claim_and_one_commit_decision() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::DirBuilderExt;
+    let root = std::env::temp_dir().join(temporary()?);
+    fs::DirBuilder::new().mode(0o700).create(&root)?;
+    let dir = Directory::trusted(File::open(&root)?)?;
+    let id = uuid::Uuid::now_v7();
+    let other = uuid::Uuid::now_v7();
+    dir.agent_put(id, AgentRecord::Request, b"request")?;
+    for key in [id, other] {
+        dir.agent_put(key, AgentRecord::Claimed, b"claim")?;
+    }
+    let proof = dir.launch_proof(id)?;
+    assert!(dir.worker_lease(other, proof).is_err());
+    assert!(dir.worker_lease(id, [0; 64]).is_err());
+    let lease = dir.worker_lease(id, proof)?;
+    assert!(dir.worker_running(id)?);
+    assert!(dir.worker_lease(id, proof).is_err());
+    drop(lease);
+    assert!(!dir.worker_running(id)?);
+    assert!(dir.worker_lease(id, proof).is_err());
+    let race = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let decide = |bytes: &[u8]| {
+            race.wait();
+            dir.agent_put(id, AgentRecord::Decision, bytes).is_ok()
+        };
+        let a = scope.spawn(move || decide(b"cancelled"));
+        let b = decide(b"applying");
+        assert!(a.join().is_ok_and(|x| x != b));
+    });
+    assert!(matches!(
+        dir.agent_read(id, AgentRecord::Decision)?.as_slice(),
+        b"cancelled" | b"applying"
+    ));
+    fs::remove_dir_all(root)?;
+    Ok(())
+}

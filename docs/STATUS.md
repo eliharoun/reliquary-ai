@@ -665,3 +665,7 @@ Vault, actions, CLI, locale, README, CI and delegation tests updated. Real PTY c
 ### 4.1 Execute single-use offline jobs within the approving session
 
 Actions, vault, CLI, locale, README and delegation tests updated. Real stdio and PTY trials passed check and import, seven-byte settlement, changed input, exhausted budget, preflight cancellation, approval substitution, session isolation and replay refusal. MCP, ask, language, format, policy, schemas, Clippy, build, 136 default tests, cargo deny, offline Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. Jobs require an open session. Detached recovery, cancellation during transfers, actual partial-byte reconciliation, over-budget review, network and permanent actions remain pending.
+
+### 4.1 Detach approved offline transfers and inspect authenticated job outcomes
+
+Vault, actions, CLI, locale, README and tests updated. The first disconnect fixture reused a changed source and was refused. With a fresh scope, the initial job lookup failed before implementation. After correcting a Rust test closure, race, replay, forged pipe, tamper, status after sub-400 ms interrupt and exact detached import checks passed. MCP, terminal, language, ask, format, schemas, policy, Clippy, locked build, 136 default tests, cargo deny, offline Clippy, four target checks and diff exited 0. Ten opt-in tests excluded. Active transfer cancellation, partial and duplicate byte accounting and interrupted reservation reconciliation remain pending.

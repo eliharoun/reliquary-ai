@@ -37,6 +37,11 @@ impl Review {
         &self.request.vault
     }
     pub fn load(home: PathBuf, id: &str) -> Result<Self> {
+        let review = Self::read_request(home, id)?;
+        review.validate()?;
+        Ok(review)
+    }
+    fn read_request(home: PathBuf, id: &str) -> Result<Self> {
         let id = records::id(id).map_err(|_| Fault::Invalid)?;
         let local = Directory::absolute(&host_path(home.clone())?)?;
         let raw = local.agent_read(id, AgentRecord::Request)?;
@@ -53,7 +58,6 @@ impl Review {
             context,
             id,
         };
-        review.validate()?;
         Ok(review)
     }
     fn validate(&self) -> Result<()> {
@@ -164,54 +168,6 @@ impl Look {
     }
 }
 
-use std::sync::Arc;
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(super) struct JobId {
-    job_id: String,
-}
-
-#[derive(Default)]
-pub(super) struct Jobs(Mutex<BTreeMap<String, Arc<Mutex<Progress>>>>);
-struct Progress {
-    state: &'static str,
-    phase: Option<String>,
-    completed: Option<u64>,
-    total: u64,
-}
-impl Progress {
-    fn cancel(&mut self) -> Result<()> {
-        if self.state != "preflight" {
-            return Err(Fault::Restricted);
-        }
-        self.state = "cancelled";
-        Ok(())
-    }
-    fn committing(&mut self) -> Result<()> {
-        if self.state != "preflight" {
-            return Err(Fault::Cancelled);
-        }
-        self.state = "applying";
-        Ok(())
-    }
-}
-impl Jobs {
-    pub(super) fn status(&self, args: JobId, cancel: bool) -> Result<Value> {
-        let jobs = self.0.lock().map_err(|_| Fault::Busy)?;
-        let mut j = jobs
-            .get(&args.job_id)
-            .ok_or(Fault::Restricted)?
-            .lock()
-            .map_err(|_| Fault::Busy)?;
-        if cancel {
-            j.cancel()?;
-        }
-        Ok(
-            json!({"job_id":args.job_id,"state":j.state,"phase":j.phase,"completed_bytes":j.completed,"total_bytes":j.total}),
-        )
-    }
-}
-
 impl Review {
     fn authorised(&self, local: &Directory) -> Result<()> {
         let plan = self.plan();
@@ -228,12 +184,154 @@ impl Review {
         }
         Ok(())
     }
-    fn run_job(&self, job: &Mutex<Progress>, ticket: &[u8]) -> Result<()> {
-        self.validate()?;
-        let p = self.plan();
-        if job.lock().map_err(|_| Fault::Busy)?.state != "preflight" {
-            return Err(Fault::Cancelled);
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct JobId {
+    job_id: String,
+}
+
+#[derive(serde::Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Claim {
+    job_id: String,
+    caller: String,
+    hash: String,
+    total: u64,
+    launch_by: i64,
+}
+impl Claim {
+    fn read(local: &Directory, id: Uuid) -> Result<Self> {
+        let data = local.agent_read(id, AgentRecord::Claimed)?;
+        serde_json::from_slice(&data).map_err(|_| Fault::Damage)
+    }
+    fn check(&self, review: &Review) -> Result<()> {
+        let p = review.plan();
+        if self.hash != p.plan_hash
+            || self.caller != p.caller
+            || self.total != p.copy_bytes
+            || self.launch_by > p.expires_at
+        {
+            return Err(Fault::Changed);
         }
+        Ok(())
+    }
+    fn snapshot(&self, local: &Directory, id: Uuid, cancel: bool) -> Result<Value> {
+        use AgentRecord::*;
+        if *self != Self::read(local, id)? {
+            return Err(Fault::Changed);
+        }
+        // The first writer wins the same exclusive name, including when
+        // cancellation races the last preflight before the operation receipt.
+        if cancel {
+            local.agent_put(id, Decision, b"cancelled")?;
+        }
+        let read = |kind| optional(local.agent_read(id, kind));
+        // Read the irreversible decision after checking liveness, so a
+        // worker that exited during observation cannot mask its outcome.
+        let started = read(Started)?.is_some();
+        let late = Timestamp::now().as_second() > self.launch_by;
+        let interrupted = (started || late) && !local.worker_running(id)?;
+        let decision = read(Decision)?;
+        let (state, phase) = match decision.as_deref() {
+            Some(b"cancelled") => ("cancelled", None),
+            Some(b"failed") => ("failed", None),
+            Some(b"applying") => {
+                let running = local.worker_running(id)?;
+                match read(Outcome)?.as_deref() {
+                    Some(b"succeeded") => ("succeeded", Some("finished")),
+                    Some(b"needs_review") => ("needs_review", None),
+                    None if !running => ("needs_review", None),
+                    None => {
+                        let phase = if read(Repairing)?.is_some() {
+                            "repairing"
+                        } else if read(Checking)?.is_some() {
+                            "checking"
+                        } else {
+                            "started"
+                        };
+                        ("applying", Some(phase))
+                    }
+                    _ => return Err(Fault::Damage),
+                }
+            }
+            None if interrupted => ("needs_review", None),
+            None => ("preflight", None),
+            _ => return Err(Fault::Damage),
+        };
+        Ok(json!({"job_id":self.job_id,"state":state,"phase":phase,
+            "completed_bytes":(state=="succeeded").then_some(self.total),"total_bytes":self.total}))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Jobs(Mutex<BTreeMap<String, (Uuid, Claim)>>);
+impl Jobs {
+    pub(super) fn status(&self, context: &Context, args: JobId, cancel: bool) -> Result<Value> {
+        let jobs = self.0.lock().map_err(|_| Fault::Busy)?;
+        let (id, claim) = jobs.get(&args.job_id).ok_or(Fault::Restricted)?;
+        if claim.caller != context.caller {
+            return Err(Fault::Restricted);
+        }
+        claim.snapshot(&context.local(false)?.ok_or(Fault::Missing)?, *id, cancel)
+    }
+}
+
+impl Review {
+    pub fn inspect_job(home: PathBuf, id: &str) -> Result<Value> {
+        let id = records::id(id).map_err(|_| Fault::Invalid)?;
+        let local = Directory::absolute(&host_path(home)?)?;
+        Claim::read(&local, id)?.snapshot(&local, id, false)
+    }
+    pub fn worker(home: PathBuf, input: impl Read) -> Result<()> {
+        let mut input = input.take(101);
+        let mut id = [0; 36];
+        let mut proof = [0; 64];
+        input.read_exact(&mut id).map_err(|_| Fault::Invalid)?;
+        input.read_exact(&mut proof).map_err(|_| Fault::Invalid)?;
+        if input.read(&mut [0]).map_err(|_| Fault::Invalid)? != 0 {
+            return Err(Fault::Invalid);
+        }
+        let key = std::str::from_utf8(&id).map_err(|_| Fault::Invalid)?;
+        let id = records::id(key).map_err(|_| Fault::Invalid)?;
+        let local = Directory::absolute(&host_path(home.clone())?)?;
+        let _lease = local.worker_lease(id, proof)?;
+        let mut committing = false;
+        let result = (|| {
+            let claim = Claim::read(&local, id)?;
+            if Timestamp::now().as_second() > claim.launch_by {
+                return Err(Fault::Expired);
+            }
+            let review = Self::read_request(home, key)?;
+            claim.check(&review)?;
+            review.run_job(&local, &claim, &mut committing)
+        })();
+        if committing {
+            let state: &[u8] = if result.is_ok() {
+                b"succeeded"
+            } else {
+                b"needs_review"
+            };
+            local.agent_put(id, AgentRecord::Outcome, state)?;
+        } else if optional(local.agent_read(id, AgentRecord::Decision))?.is_none() {
+            local.agent_put(id, AgentRecord::Decision, b"failed")?;
+        }
+        result
+    }
+    fn run_job(&self, local: &Directory, claim: &Claim, committing: &mut bool) -> Result<()> {
+        use AgentRecord::*;
+        let active = || -> Result<()> {
+            if optional(local.agent_read(self.id, Decision))?.is_some() {
+                return Err(Fault::Cancelled);
+            }
+            Ok(())
+        };
+        active()?;
+        self.authorised(local)?;
+        self.validate()?;
+        active()?;
+        let p = self.plan();
         let reservation = (p.copy_bytes > 0)
             .then(|| self.context.reserve_transfer(p.copy_bytes))
             .transpose()?;
@@ -242,27 +340,31 @@ impl Review {
             p,
             Approval::delegated(p)?,
             |e| {
-                if let Ok(mut j) = job.lock() {
-                    j.phase = Some(e.phase);
-                    j.completed = e.completed_bytes;
-                }
+                let record = match e.phase.as_str() {
+                    "checking" => Checking,
+                    "repairing" => Repairing,
+                    _ => return,
+                };
+                // Progress is advisory. Never abort a write to publish a phase.
+                let _ = local.agent_put(self.id, record, e.phase.as_bytes());
             },
-            |local| {
-                self.authorised(local)?;
-                if local.agent_read(self.id, AgentRecord::Claimed)? != ticket
+            |current| {
+                self.authorised(current)?;
+                if current.identity() != local.identity()
+                    || Claim::read(current, self.id)? != *claim
                     || self.context.scope()? != self.request.scope
                 {
                     return Err(Fault::Changed);
                 }
-                job.lock().map_err(|_| Fault::Busy)?.committing()
+                current.agent_put(self.id, Decision, b"applying")?;
+                *committing = true;
+                Ok(())
             },
         );
         if let Some(r) = reservation {
-            // A write failure can mean partial transfer. Keep the full
-            // reservation if the number of bytes cannot be established.
             if result.is_ok() {
                 r.settle(p.copy_bytes)?
-            } else if job.lock().map_err(|_| Fault::Busy)?.state != "applying" {
+            } else if !*committing {
                 r.settle(0)?
             }
         }
@@ -270,8 +372,26 @@ impl Review {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn executable() -> Result<PathBuf> {
+    Ok("/proc/self/exe".into())
+}
+#[cfg(target_os = "macos")]
+fn executable() -> Result<PathBuf> {
+    Ok(rlq_vault::fsx::trusted_worker_path()?)
+}
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn executable() -> Result<PathBuf> {
+    Err(Fault::Unsupported)
+}
+
 impl Look {
     pub(super) fn submit(&self, args: PlanId) -> Result<Value> {
+        use std::{
+            io::Write,
+            os::unix::process::CommandExt,
+            process::{Command, Stdio},
+        };
         let store = self.plans.as_ref().ok_or(Fault::Restricted)?;
         let id = records::id(&args.plan_id).map_err(|_| Fault::Invalid)?;
         let mut plans = store.0.lock().map_err(|_| Fault::Busy)?;
@@ -284,14 +404,13 @@ impl Look {
             Context::new(self.context.home.clone(), self.context.vault.clone(), true)?;
         context.caller = self.context.caller.clone();
         let job_id = Uuid::now_v7().to_string();
-        let ticket = serde_json::to_vec(&(&job_id, &plan.caller, &plan.plan_hash))
-            .map_err(|_| Fault::Invalid)?;
-        let job = Arc::new(Mutex::new(Progress {
-            state: "preflight",
-            phase: None,
-            completed: None,
+        let claim = Claim {
+            job_id: job_id.clone(),
+            caller: plan.caller.clone(),
+            hash: plan.plan_hash.clone(),
             total: plan.copy_bytes,
-        }));
+            launch_by: (Timestamp::now().as_second() + 30).min(plan.expires_at),
+        };
         let review = Review {
             id,
             request: Ticket {
@@ -301,45 +420,42 @@ impl Look {
             },
             context,
         };
-        {
-            let local = self.context.local(false)?.ok_or(Fault::Missing)?;
+        let exe = executable()?;
+        let local = self.context.local(false)?.ok_or(Fault::Missing)?;
+        let proof = {
             let _lock = local.lock(local.local_id(false)?)?;
             review.authorised(&local)?;
-            local.agent_put(id, AgentRecord::Claimed, &ticket)?;
-        }
+            local.agent_put(
+                id,
+                AgentRecord::Claimed,
+                &serde_json::to_vec(&claim).map_err(|_| Fault::Invalid)?,
+            )?;
+            local.launch_proof(id)?
+        };
         plans.remove(&args.plan_id);
-        let worker = job.clone();
+        let mut child = Command::new(exe)
+            .arg("--agent-worker")
+            .env_clear()
+            .env("RELIQUARY_HOME", &self.context.home)
+            .env("RELIQUARY_OFFLINE", "1")
+            .current_dir("/")
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| Fault::Storage)?;
+        let mut pipe = child.stdin.take().ok_or(Fault::Storage)?;
         std::thread::Builder::new()
             .spawn(move || {
-                let result = review.run_job(&worker, &ticket);
-                if let Ok(mut j) = worker.lock() {
-                    j.state = match (j.state, result) {
-                        ("cancelled", _) => "cancelled",
-                        (_, Ok(())) => "succeeded",
-                        ("applying", Err(_)) => "needs_review",
-                        _ => "failed",
-                    };
-                }
+                let _ = child.wait();
             })
             .map_err(|_| Fault::Busy)?;
-        jobs.insert(job_id.clone(), job);
+        pipe.write_all(args.plan_id.as_bytes())
+            .and_then(|()| pipe.write_all(&proof))
+            .map_err(|_| Fault::Storage)?;
+        drop(pipe);
+        jobs.insert(job_id.clone(), (id, claim));
         Ok(json!({"job_id":job_id}))
     }
-}
-
-#[test]
-fn cancellation_and_commit_are_mutually_exclusive() -> Result<()> {
-    let new = || Progress {
-        state: "preflight",
-        phase: None,
-        completed: None,
-        total: 0,
-    };
-    let mut a = new();
-    a.cancel()?;
-    assert!(a.committing().is_err());
-    let mut b = new();
-    b.committing()?;
-    assert!(b.cancel().is_err());
-    Ok(())
 }

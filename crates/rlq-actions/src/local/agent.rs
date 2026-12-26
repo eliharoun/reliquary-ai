@@ -388,6 +388,7 @@ impl Look {
                 self.submit(serde_json::from_value(args).map_err(|_| Fault::Invalid)?)?
             }
             "get_job" | "cancel_job" => self.jobs.status(
+                &self.context,
                 serde_json::from_value(args).map_err(|_| Fault::Invalid)?,
                 name == "cancel_job",
             )?,

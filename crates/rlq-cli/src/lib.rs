@@ -59,6 +59,10 @@ enum PackCommand {
 #[derive(Subcommand)]
 enum Cmd {
     #[cfg(all(unix, feature = "mcp"))]
+    Job {
+        plan_id: String,
+    },
+    #[cfg(all(unix, feature = "mcp"))]
     Approve {
         plan_id: String,
     },
@@ -356,6 +360,12 @@ fn memory_size(n: u64) -> String {
     }
 }
 fn text(data: &Value) -> String {
+    if let (Some(id), Some(state)) = (
+        data.get("job_id").and_then(Value::as_str),
+        data.get("state").and_then(Value::as_str),
+    ) {
+        return format!("{}  {}", safe(id), safe(state));
+    }
     if let Some(rows) = data.get("observations").and_then(Value::as_array) {
         return rows
             .iter()
@@ -862,6 +872,16 @@ fn output(value: &Value, json: bool, details: bool) -> String {
     }
 }
 pub fn main() -> ExitCode {
+    #[cfg(all(unix, feature = "mcp"))]
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from("--agent-worker")])
+    {
+        return match local::home_path().and_then(|home| Review::worker(home, io::stdin().lock())) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(f) => ExitCode::from(f.status().0),
+        };
+    }
     let json = std::env::args_os().any(|a| a == "--json");
     #[cfg(unix)]
     let mut action = "cli";

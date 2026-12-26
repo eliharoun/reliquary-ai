@@ -289,6 +289,17 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         return Err(Fault::Invalid);
     }
     #[cfg(feature = "mcp")]
+    if let Some(Cmd::Job { plan_id }) = &o.command {
+        *action = "job";
+        if o.yes || o.permanently || o.dry_run || o.apply_plan.is_some() || o.vault.is_some() {
+            return Err(Fault::Invalid);
+        }
+        return Ok((
+            0,
+            success("job", Review::inspect_job(home_path()?, plan_id)?, &[]),
+        ));
+    }
+    #[cfg(feature = "mcp")]
     if let Some(Cmd::Approve { plan_id }) = &o.command {
         *action = "approve";
         if !interactive
@@ -497,7 +508,9 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             ));
         }
         #[cfg(feature = "mcp")]
-        Some(Cmd::Mcp { .. } | Cmd::Approve { .. }) => return Err(Fault::Restricted),
+        Some(Cmd::Mcp { .. } | Cmd::Job { .. } | Cmd::Approve { .. }) => {
+            return Err(Fault::Restricted);
+        }
         Some(Cmd::Pack {
             action: PackCommand::Export { file },
         }) => Input::PackExport { to: file },
