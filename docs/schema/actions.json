@@ -1384,6 +1384,25 @@
         ],
         "type": "string"
       },
+      "ContextExceeded": {
+        "properties": {
+          "maximum": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "requested": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "requested",
+          "maximum"
+        ],
+        "type": "object"
+      },
       "Estimate": {
         "properties": {
           "auxiliary_bytes": {
@@ -1459,8 +1478,23 @@
       },
       "FitRow": {
         "properties": {
+          "auxiliary_files": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
           "chat_input": {
             "$ref": "#/$defs/ChatInput"
+          },
+          "context_exceeded": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ContextExceeded"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "estimate": {
             "anyOf": [
@@ -1483,9 +1517,16 @@
               "string",
               "null"
             ]
+          },
+          "weight_files": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
+          "weight_files",
+          "auxiliary_files",
           "chat_input",
           "model_id",
           "name"

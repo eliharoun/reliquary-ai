@@ -1186,6 +1186,24 @@ fn text(data: &Value) -> String {
                 _ => "fit-unconfirmed",
             };
             out.push_str(&format!("\n{}", t(state)));
+            for (field, label) in [
+                ("weight_files", "fit-weight-files"),
+                ("auxiliary_files", "fit-aux-files"),
+            ] {
+                if let Some(n) = row.get(field).and_then(Value::as_u64).filter(|n| *n > 0) {
+                    out.push_str(&format!("\n{}  {n}", t(label)));
+                }
+            }
+            if let Some(limit) = row.get("context_exceeded") {
+                out.push_str(&format!(
+                    "\n{} {}\n{} {}",
+                    t("fit-requested"),
+                    limit["requested"],
+                    t("fit-maximum"),
+                    limit["maximum"]
+                ));
+                continue;
+            }
             let Some(e) = row.get("estimate").filter(|v| v.is_object()) else {
                 out.push_str(&format!("\n{}", t("fit-unknown")));
                 continue;
@@ -1227,7 +1245,8 @@ fn text(data: &Value) -> String {
             }
             if e.get("qualified") == Some(&Value::Bool(true)) {
                 out.push_str(&format!("\n{}", t("fit-qualified")));
-            } else if let Some(n) = e.get("context").and_then(Value::as_u64) {
+            }
+            if let Some(n) = e.get("context").and_then(Value::as_u64) {
                 out.push_str(&format!("\n{}  {n}", t("fit-context")));
             }
             if let Some(n) = e.get("shorter_context").and_then(Value::as_u64) {
@@ -1434,6 +1453,19 @@ fn success(action: &str, data: Value, warnings: &[String]) -> Value {
 fn error(action: &str, f: Fault) -> (u8, Value) {
     let (status, code) = f.status();
     let msg = t(match f {
+        Fault::ContextExceeded(detail) => {
+            let message = format!(
+                "{} {}\n{} {}",
+                t("fit-requested"),
+                detail.requested,
+                t("fit-maximum"),
+                detail.maximum
+            );
+            return (
+                status,
+                json!({"schema":1,"action":action,"ok":false,"error":{"code":code,"message":message,"safe":t("safe"),"requested":detail.requested,"maximum":detail.maximum,"next":["rlq fit"]},"warnings":[]}),
+            );
+        }
         Fault::ModelAmbiguous(ids) => {
             let next = ids
                 .iter()

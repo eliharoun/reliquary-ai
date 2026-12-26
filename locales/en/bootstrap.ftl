@@ -699,3 +699,7 @@ fit-integrated-card = Integrated graphics and system memory share one pool.
 fit-explicit-card = Using the dedicated memory you specified.
 fit-card-size = Dedicated graphics memory
 fit-card-free = Free graphics memory before the reserve
+fit-requested = Context exceeds the supported limit. Requested tokens
+fit-maximum = Maximum supported tokens
+fit-weight-files = Weight files in this set
+fit-aux-files = Companion files included

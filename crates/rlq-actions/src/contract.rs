@@ -13,6 +13,7 @@ macro_rules! faults {
         pub enum Fault {
             $($name,)+
             ModelAmbiguous(Vec<String>),
+            ContextExceeded(ContextExceeded),
             WriterBusy(rlq_vault::fsx::WriterInfo),
         }
         #[derive(Serialize, JsonSchema)]
@@ -25,6 +26,7 @@ macro_rules! faults {
             fn from(value:Fault)->Self {
                 match value{
                     $(Fault::$name=>Self::$name,)+
+                    Fault::ContextExceeded(_)=>Self::Invalid,
                     Fault::WriterBusy(_)=>Self::Busy,
                     Fault::ModelAmbiguous(_)=>Self::ModelAmbiguous,
                 }
@@ -61,7 +63,9 @@ impl Fault {
     pub fn status(&self) -> (u8, &'static str) {
         match self {
             Self::ModelAmbiguous(_) => (4, "MODEL_AMBIGUOUS"),
-            Self::Invalid | Self::HardwareDescription => (2, "INVALID_INPUT"),
+            Self::Invalid | Self::ContextExceeded(_) | Self::HardwareDescription => {
+                (2, "INVALID_INPUT")
+            }
             Self::EngineConflict => (6, "ALTERED"),
             Self::EngineRetained => (4, "ENGINE_RETAINED"),
             Self::Changed => (4, "PLAN_CHANGED"),
@@ -973,8 +977,17 @@ pub enum ChatInput {
     Incomplete,
     Declared,
 }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct ContextExceeded {
+    pub requested: u64,
+    pub maximum: u64,
+}
 #[derive(Serialize, JsonSchema)]
 pub struct FitRow {
+    pub weight_files: usize,
+    pub auxiliary_files: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_exceeded: Option<ContextExceeded>,
     pub chat_input: ChatInput,
     pub model_id: String,
     pub name: String,

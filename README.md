@@ -565,6 +565,12 @@ share system memory. The estimate never adds several GPUs together.
 These profiles describe hypothetical hardware. They do not probe devices
 or establish that the selected engine supports acceleration.
 
+Use `rlq fit --context 4096` to compare sets at the same token count.
+Each result shows how many weight and companion files it includes.
+When a set cannot support that context, its limit appears alongside
+the other results. If every estimate exceeds its limit, the command
+returns exit code 2 and reports the largest supported context.
+
 On a registered vault, `rlq fit --remember --dry-run` previews a local
 capacity comparison. Approve it with `rlq fit --remember --yes`. The first
 update lists eligible chat models that fit installed memory. Later updates

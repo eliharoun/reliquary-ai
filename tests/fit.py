@@ -10,15 +10,17 @@ def text(s):
     return struct.pack("<Q",len(s))+s.encode()
 
 
-def shard(index):
+def shard(index, limit=4096, unusual=False, parts=2):
     ints = {"llama.block_count": 2, "llama.embedding_length":4096,
             "llama.attention.head_count":32,"llama.attention.head_count_kv":8,
-            "llama.context_length":4096}
+            "llama.context_length":limit}
+    if unusual:
+        ints["llama.attention.sliding_window"]=128
     data = struct.pack("<4sIQQ",b"GGUF",3,1,len(ints)+3)
     data += text("general.architecture")+struct.pack("<I",8)+text("llama")
     for key,value in ints.items():
         data += text(key)+struct.pack("<II",4,value)
-    for key,value in [("split.no",index),("split.count",2)]:
+    for key,value in [("split.no",index),("split.count",parts)]:
         data += text(key)+struct.pack("<IH",2,value)
     data += text("tensor"+str(index))+struct.pack("<IQIQ",1,1,0,0)
     return data + bytes(-len(data)%32+4)
@@ -150,6 +152,50 @@ def exercise(root):
     print("F21 offline fit passed for both aliases, two shards and zero writes")
 
 
+def mixed(root):
+    env=dict(RELIQUARY_HOME=str(root/"state"),RELIQUARY_OFFLINE="1")
+    vault=root/"vault"
+    def invoke(*args,status=0,human=False):
+        command=["target/debug/rlq","--vault",vault,"--plain" if human else "--json",*args]
+        p=subprocess.run(command,capture_output=True,env=env,timeout=45)
+        assert p.returncode==status,(args,p.returncode,p.stdout[:500])
+        if human:
+            return p.stdout.decode()
+        return json.loads(p.stdout)["error" if status else "data"]
+    invoke("vault","create","--yes")
+    folder=root/"mixed"
+    folder.mkdir()
+    for name,limit in [("short",2048),("long",8192)]:
+        for i in (0,1):
+            (folder/f"{name}-0000{i+1}-of-00002.gguf").write_bytes(shard(i,limit,name=="long" and i==1))
+    (folder/"mmproj.gguf").write_bytes(shard(0,parts=1))
+    invoke("add",folder,"--yes")
+    before={p:p.stat().st_mtime_ns for p in root.rglob("*")}
+    def rows(*args):
+        return {r["variant"].split("-")[0]:r for r in invoke("fit",*args)["estimates"]}
+    variants=rows()
+    assert variants["long"]["estimate"]["qualified"],variants["long"]
+    assert variants["long"]["estimate"]["kv_bytes"] is None
+    assert variants["short"]["estimate"]["kv_bytes"]==2*8*128*4*2048
+    for r in variants.values():
+        assert r["weight_files"]==2 and r["auxiliary_files"]==1
+        assert r["estimate"]["auxiliary_bytes"]==len(shard(0,parts=1))
+    for selection in [[],["mixed"]]:
+        report=rows(*selection,"--context","4096")
+        assert report["short"]["estimate"] is None
+        assert report["short"]["context_exceeded"]=={"requested":4096,"maximum":2048}
+        assert report["long"]["estimate"]["context"]==4096
+        assert "context_exceeded" not in report["long"]
+    message=invoke("fit","mixed","--context","4096",human=True)
+    assert "2048" in message and "4096" in message and "Rough estimate" in message
+    error=invoke("fit","mixed","--context","8193",status=2)
+    assert error["maximum"]==8192 and error["requested"]==8193
+    assert before=={p:p.stat().st_mtime_ns for p in root.rglob("*")}
+    print("F21 mixed contexts, secondary attention flags and projector accounting passed")
+
+
 if __name__=="__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        mixed(Path(tmp).resolve())
     with tempfile.TemporaryDirectory() as tmp:
         exercise(Path(tmp).resolve())

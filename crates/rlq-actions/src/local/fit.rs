@@ -78,6 +78,8 @@ impl Context {
                 ChatInput::Declared
             };
             let mut sizes = BTreeMap::new();
+            let mut auxiliary_files = 0;
+            let mut other_files = 0;
             let mut aux = 0u64;
             let mut candidates = Vec::new();
             let mut other = 0u64;
@@ -105,16 +107,21 @@ impl Context {
                 match rlq_model::role(relative, facts.as_ref()) {
                     Role::Weights => {
                         if let Some(facts) = facts {
-                            sizes.insert(relative, len);
+                            sizes.insert(
+                                relative,
+                                (len, candidates.len(), facts.nonstandard_attention),
+                            );
                             candidates.push(Candidate {
                                 path: relative,
                                 facts,
                             });
                         } else {
+                            other_files += 1;
                             other = other.checked_add(len).ok_or(Fault::Invalid)?;
                         }
                     }
                     Role::Projector | Role::Helper | Role::Adapter | Role::Base => {
+                        auxiliary_files += 1;
                         aux = aux.checked_add(len).ok_or(Fault::Invalid)?
                     }
                     Role::Ambiguous => return Err(Fault::Invalid),
@@ -123,25 +130,39 @@ impl Context {
             }
             let variants = rlq_model::variants(&candidates).map_err(|_| Fault::Damage)?;
             for variant in variants {
-                let bytes = variant
+                let (bytes, nonstandard) = variant
                     .paths
                     .iter()
-                    .try_fold(0u64, |sum, path| sum.checked_add(*sizes.get(path)?))
+                    .try_fold((0u64, false), |(sum, flag), path| {
+                        let (len, _, unusual) = sizes.get(path)?;
+                        Some((sum.checked_add(*len)?, flag || *unusual))
+                    })
                     .ok_or(Fault::Invalid)?;
                 let primary = variant.paths.first().ok_or(Fault::Invalid)?;
-                let facts = &candidates
-                    .iter()
-                    .find(|f| f.path == *primary)
-                    .ok_or(Fault::Damage)?
-                    .facts;
-                let result = estimate(bytes, aux, Some(facts), context, &host)
-                    .map_err(|_| Fault::Invalid)?;
+                let index = sizes.get(primary).ok_or(Fault::Damage)?.1;
+                let facts = &mut candidates.get_mut(index).ok_or(Fault::Damage)?.facts;
+                facts.nonstandard_attention |= nonstandard;
+                let context_exceeded = context
+                    .zip(facts.context)
+                    .filter(|(requested, maximum)| requested > maximum)
+                    .map(|(requested, maximum)| ContextExceeded { requested, maximum });
+                let result = if context_exceeded.is_some() {
+                    None
+                } else {
+                    Some(
+                        estimate(bytes, aux, Some(facts), context, &host)
+                            .map_err(|_| Fault::Invalid)?,
+                    )
+                };
                 estimates.push(FitRow {
+                    context_exceeded,
+                    weight_files: variant.paths.len(),
+                    auxiliary_files,
                     chat_input: chat_input(Some((primary, facts))),
                     model_id: model.id.clone(),
                     name: model.name.clone(),
                     variant: Some((*primary).into()),
-                    estimate: Some(result),
+                    estimate: result,
                 });
             }
             if other > 0 || candidates.is_empty() {
@@ -151,6 +172,9 @@ impl Context {
                     Some(estimate(other, aux, None, context, &host).map_err(|_| Fault::Invalid)?)
                 };
                 estimates.push(FitRow {
+                    weight_files: other_files,
+                    auxiliary_files,
+                    context_exceeded: None,
                     chat_input: chat_input(None),
                     model_id: model.id,
                     name: model.name,
@@ -161,6 +185,14 @@ impl Context {
             dir.verify()?;
         }
         v.unchanged()?;
+        if estimates.iter().all(|r| r.estimate.is_none())
+            && let Some(limit) = estimates
+                .iter()
+                .filter_map(|r| r.context_exceeded.as_ref())
+                .max_by_key(|r| r.maximum)
+        {
+            return Err(Fault::ContextExceeded(limit.clone()));
+        }
         Ok(FitReport {
             hardware: host,
             estimates,
@@ -305,8 +337,11 @@ impl Context {
                     .estimates
                     .iter()
                     .find(|row| row.variant.as_deref() == Some(entry))
-                    .and_then(|r| r.estimate.as_ref())
                     .ok_or(Fault::Unsupported)?;
+                if let Some(limit) = &row.context_exceeded {
+                    return Err(Fault::ContextExceeded(limit.clone()));
+                }
+                let row = row.estimate.as_ref().ok_or(Fault::Unsupported)?;
                 match row.rating {
                     rlq_fit::Rating::TooLarge => RunStatus::TooLarge,
                     _ if row.qualified => RunStatus::Unsupported,
