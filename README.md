@@ -537,7 +537,9 @@ the list shows its last inventory and marks it offline. Another folder on the
 same volume does not protect against drive failure.
 
 Copy previews and the space planner also check for shared storage across
-volumes. On macOS the check uses local APFS store and partition information.
+volumes. On macOS it traces mounted snapshots, APFS volumes and ordinary
+partitions back to their parent disks. For example, an exFAT partition
+and an APFS volume can share a single external drive.
 On Linux it follows block devices, partitions and stacked device mappings
 in sysfs. A detected overlap excludes the destination from proposed
 independent backups. You can still explicitly copy there. In JSON,

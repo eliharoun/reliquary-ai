@@ -38,42 +38,102 @@ mod apple {
             .filter(|name| valid(name))
     }
 
+    fn child_of(id: &str, parent: &str) -> bool {
+        id.strip_prefix(parent)
+            .and_then(|suffix| suffix.strip_prefix('s'))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    }
+
+    const MAX_DEVICES: usize = 1024;
+
     fn parse(doc: &Value) -> Option<BTreeMap<&str, BTreeSet<&str>>> {
         let rows = doc.get("AllDisksAndPartitions")?.as_array()?;
         let mut disks = BTreeMap::new();
-        let mut volumes = BTreeMap::new();
+        let mut containers = BTreeSet::new();
         for row in rows {
             let whole = device(row)?;
-            if disks.insert(whole, whole).is_some() {
+            if whole.strip_prefix("disk")?.contains('s')
+                || disks.len() >= MAX_DEVICES
+                || disks.insert(whole, whole).is_some()
+            {
                 return None;
+            }
+            if row.get("APFSVolumes").is_some() {
+                containers.insert(whole);
             }
             if let Some(parts) = row.get("Partitions") {
                 for partition in parts.as_array()? {
-                    if disks.insert(device(partition)?, whole).is_some() {
+                    let id = device(partition)?;
+                    if disks.len() >= MAX_DEVICES
+                        || !child_of(id, whole)
+                        || disks.insert(id, whole).is_some()
+                    {
                         return None;
                     }
                 }
+            }
+        }
+        // Keep conventional partitions and unpartitioned media in the same
+        // namespace as APFS stores. A synthesized container is not a disk.
+        let mut volumes = BTreeMap::new();
+        for (&id, &whole) in &disks {
+            if !containers.contains(whole) {
+                volumes.insert(id, BTreeSet::from([whole]));
             }
         }
         for row in rows {
             let Some(items) = row.get("APFSVolumes") else {
                 continue;
             };
+            let container = device(row)?;
             let mut roots = BTreeSet::new();
             for store in row.get("APFSPhysicalStores")?.as_array()? {
-                roots.insert(*disks.get(device(store)?)?);
+                let whole = *disks.get(device(store)?)?;
+                if containers.contains(whole) {
+                    return None;
+                }
+                roots.insert(whole);
             }
             if roots.is_empty() || roots.len() > 32 {
                 return None;
             }
-            for item in items.as_array()? {
-                let id = device(item)?;
-                if volumes.len() >= 1024
+            let mut add = |id, parent| {
+                if volumes.len() >= MAX_DEVICES
+                    || !child_of(id, parent)
                     || disks.contains_key(id)
                     || volumes.insert(id, roots.clone()).is_some()
                 {
                     return None;
                 }
+                Some(())
+            };
+            // diskutil can list a mounted snapshot both as a sibling
+            // and under its parent, in either order. Require the parent
+            // declaration for every such sibling.
+            let mut siblings = BTreeSet::new();
+            let mut declared = BTreeSet::new();
+            for item in items.as_array()? {
+                let id = device(item)?;
+                if !child_of(id, container) {
+                    if siblings.len() >= MAX_DEVICES
+                        || !siblings.insert(id)
+                        || item.get("MountedSnapshots").is_some()
+                    {
+                        return None;
+                    }
+                    continue;
+                }
+                add(id, container)?;
+                if let Some(snapshots) = item.get("MountedSnapshots") {
+                    for snapshot in snapshots.as_array()? {
+                        let alias = snapshot.get("SnapshotBSD")?.as_str().filter(|s| valid(s))?;
+                        add(alias, id)?;
+                        declared.insert(alias);
+                    }
+                }
+            }
+            if !siblings.is_subset(&declared) {
+                return None;
             }
         }
         Some(volumes)
@@ -166,6 +226,74 @@ mod apple {
         use std::os::unix::fs::MetadataExt;
         let dev = std::fs::metadata(".")?.dev();
         assert_eq!(shared(dev, dev), Some(true));
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires a sealed system snapshot and Data on the same APFS disk"]
+    fn local_snapshot_and_data() -> std::io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        // stat("/") and stat("/System/Volumes/Data") can report the same
+        // device on a unified volume group. Exercise distinct BSD nodes.
+        let bad = std::io::ErrorKind::InvalidData;
+        let doc = inventory().ok_or(bad)?;
+        let rows = doc
+            .get("AllDisksAndPartitions")
+            .and_then(Value::as_array)
+            .ok_or(bad)?;
+        let lookup = |path: &str| -> std::io::Result<u64> {
+            let mut items = rows
+                .iter()
+                .filter_map(|row| row.get("APFSVolumes")?.as_array())
+                .flatten()
+                .filter(|item| item.get("MountPoint").and_then(Value::as_str) == Some(path));
+            let id = device(items.next().ok_or(bad)?).ok_or(bad)?;
+            assert!(items.next().is_none());
+            Ok(std::fs::symlink_metadata(format!("/dev/{id}"))?.rdev())
+        };
+        let system = lookup("/")?;
+        let data = lookup("/System/Volumes/Data")?;
+        assert!(system != data);
+        assert_eq!(shared(system, data), Some(true));
+        Ok(())
+    }
+
+    #[test]
+    fn mixed_partitions_snapshots_and_whole_disks() -> std::io::Result<()> {
+        use serde_json::json;
+        let mut doc = json!({"AllDisksAndPartitions":[
+            {"DeviceIdentifier":"disk4","Partitions":[
+                {"DeviceIdentifier":"disk4s1","Content":"Microsoft Basic Data"},
+                {"DeviceIdentifier":"disk4s2","Content":"Apple_APFS"},
+                {"DeviceIdentifier":"disk4s3","Content":"Apple_HFS"}]},
+            {"DeviceIdentifier":"disk7","Partitions":[],
+             "APFSPhysicalStores":[{"DeviceIdentifier":"disk4s2"}],
+             "APFSVolumes":[{"DeviceIdentifier":"disk7s1s1"},{"DeviceIdentifier":"disk7s1","MountedSnapshots":[
+                 {"SnapshotBSD":"disk7s1s1"}]}]},
+            {"DeviceIdentifier":"disk8","Partitions":[]}
+        ]});
+        let bad = std::io::ErrorKind::InvalidData;
+        let map = parse(&doc).ok_or(bad)?;
+        let volume = map.get("disk7s1").ok_or(bad)?;
+        for alias in ["disk4", "disk4s1", "disk4s2", "disk4s3", "disk7s1s1"] {
+            assert_eq!(map.get(alias), Some(volume), "{alias}");
+        }
+        assert!(map.get("disk8").ok_or(bad)?.is_disjoint(volume));
+        for value in [
+            "disk4s1",
+            "disk7s1",
+            "disk7s1s1/../foo",
+            "disk9s2s1",
+            "disk7s1s2",
+            "disk7s1s",
+        ] {
+            *doc.pointer_mut(
+                "/AllDisksAndPartitions/1/APFSVolumes/1/MountedSnapshots/0/SnapshotBSD",
+            )
+            .ok_or(bad)? = json!(value);
+            assert!(parse(&doc).is_none());
+        }
         Ok(())
     }
 
