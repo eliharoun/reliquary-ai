@@ -991,3 +991,7 @@ The regression initially failed to compile because the router lacked a continuou
 ### 2.4 Enforce gateway revocation independently of idle shutdown
 
 The new loopback regression initially timed out. Removing the access file during a stalled stop now ends serving within one second and permits a confirmed stop retry. Seven opt-in loopback cases, format, policy, schema, Clippy, locked build, cargo deny, three Unix gateway type checks and diff passed. The workspace suite passed 174 tests and ignored 21. The shutdown test uses a synthetic supervisor and does not qualify live runtime isolation.
+
+### 1.4 Release Unix vault locks explicitly across inherited file descriptions
+
+Two workspace runs during gateway development failed respectively after dropping a worker lease and reopening a checkpoint. Retaining duplicate descriptions reproduced both conditions together before the fix. Twenty parallel rounds of the three affected cases passed after it. Delegation PTY, format, schema, policy, workspace and offline CLI Clippy, four CLI cross-target checks, locked build, deny, diff and 175 default tests passed with 21 ignored. Tests used disposable storage and do not establish filesystem support on other hosts.

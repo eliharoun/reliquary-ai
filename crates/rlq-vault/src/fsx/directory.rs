@@ -218,27 +218,28 @@ impl Directory {
         Ok(Identity(ed25519_dalek::SigningKey::from_bytes(&secret)))
     }
     pub fn lock(&self, host: uuid::Uuid) -> Result<Writer<'_>> {
-        let mut handle = self.open("lock", OFlags::RDWR | OFlags::CREATE)?;
-        handle
-            .try_lock()
-            .map_err(|err| Failure::from(io::Error::from(err)))?;
-        self.same("lock", &handle)?;
+        let mut locked = ExclusiveFile::acquire(self.open("lock", OFlags::RDWR | OFlags::CREATE)?)?;
+        let handle = &mut locked.0;
+        self.same("lock", handle)?;
         let owner = serde_json::json!({"pid":std::process::id(),"host":host,"instance":uuid::Uuid::now_v7(),"started_at":jiff::Timestamp::now().to_string()});
         handle.set_len(0)?;
         handle.write_all(owner.to_string().as_bytes())?;
         handle.sync_all()?;
         self.file.sync_all()?;
-        Ok(Writer { handle, dir: self })
+        Ok(Writer {
+            handle: locked,
+            dir: self,
+        })
     }
 }
 pub struct Writer<'a> {
-    handle: File,
+    handle: ExclusiveFile,
     dir: &'a Directory,
 }
 impl Writer<'_> {
     pub fn verify(&self) -> Result<()> {
         self.dir.verify()?;
-        self.dir.same("lock", &self.handle)
+        self.dir.same("lock", &self.handle.0)
     }
     pub fn append(&self, journal: &Directory, event: &super::Event) -> Result<()> {
         self.verify()?;
@@ -372,22 +373,24 @@ impl Directory {
 
 // Explicit unlock also releases a description temporarily inherited across
 // a concurrent fork before the child's close-on-exec descriptors disappear.
-pub(crate) struct CreationLock(File);
-impl Drop for CreationLock {
+#[must_use]
+pub struct ExclusiveFile(File);
+impl ExclusiveFile {
+    fn acquire(file: File) -> Result<Self> {
+        file.try_lock()
+            .map_err(|e| Failure::from(io::Error::from(e)))?;
+        Ok(Self(file))
+    }
+}
+impl Drop for ExclusiveFile {
     fn drop(&mut self) {
         let _ = self.0.unlock();
     }
 }
-impl Drop for Writer<'_> {
-    fn drop(&mut self) {
-        let _ = self.handle.unlock();
-    }
-}
-
 impl Directory {
     /// Acquire an independent open description so closing the guard releases
     /// this lock even when the caller retains its parent handle.
-    pub(crate) fn creation_lock(&self) -> Result<CreationLock> {
+    pub(crate) fn creation_lock(&self) -> Result<ExclusiveFile> {
         self.verify()?;
         let lock = File::from(fs::openat(
             &self.file,
@@ -396,9 +399,7 @@ impl Directory {
             Mode::empty(),
         )?);
         ensure(object(&lock)? == self.identity)?;
-        lock.try_lock()
-            .map_err(|err| Failure::from(io::Error::from(err)))?;
-        Ok(CreationLock(lock))
+        ExclusiveFile::acquire(lock)
     }
 }
 
@@ -599,17 +600,17 @@ impl Directory {
             }
             None => p.fresh(name)?,
         };
-        f.try_lock()
-            .map_err(|e| Failure::from(io::Error::from(e)))?;
+        let locked = ExclusiveFile::acquire(f)?;
+        let f = &locked.0;
         let m = f.metadata()?;
         ensure(m.uid() == rustix::process::geteuid().as_raw() && m.mode() & 0o077 == 0)?;
         p.verify()?;
-        p.same(name, &f)?;
+        p.same(name, f)?;
         f.write_all_at(bytes, offset)?;
         f.sync_all()?;
-        p.same(name, &f)?;
+        p.same(name, f)?;
         p.file.sync_all()?;
-        Stamp::read(&f)
+        Stamp::read(f)
     }
 }
 
@@ -666,21 +667,20 @@ impl Directory {
 /// serialises sidecar replacement. Never open a path supplied by the sidecar.
 pub struct Part<'a> {
     dir: &'a Directory,
-    file: File,
+    file: ExclusiveFile,
 }
 impl Directory {
     pub fn part(&self) -> Result<Part<'_>> {
         self.controlled()?;
         let file = self.open("data.part", OFlags::RDWR | OFlags::CREATE)?;
-        file.try_lock()
-            .map_err(|e| Failure::from(io::Error::from(e)))?;
+        let file = ExclusiveFile::acquire(file)?;
         self.file.sync_all()?;
         Ok(Part { dir: self, file })
     }
 }
 impl Part<'_> {
     pub fn sidecar(&self) -> Result<Option<Vec<u8>>> {
-        self.dir.same("data.part", &self.file)?;
+        self.dir.same("data.part", &self.file.0)?;
         let file = match self.dir.read("data.part.json") {
             Err(Failure(io::ErrorKind::NotFound)) => return Ok(None),
             r => r?,
@@ -692,14 +692,14 @@ impl Part<'_> {
     }
     pub fn read(&self, offset: u64, buf: &mut [u8]) -> Result<()> {
         use std::os::unix::fs::FileExt;
-        self.dir.same("data.part", &self.file)?;
-        self.file.read_exact_at(buf, offset)?;
+        self.dir.same("data.part", &self.file.0)?;
+        self.file.0.read_exact_at(buf, offset)?;
         Ok(())
     }
     pub fn commit(&mut self, offset: u64, bytes: &[u8], checkpoint: &[u8]) -> Result<()> {
         use std::os::unix::fs::FileExt;
         self.dir.controlled()?;
-        self.dir.same("data.part", &self.file)?;
+        self.dir.same("data.part", &self.file.0)?;
         ensure(bytes.len() <= 8 << 20 && checkpoint.len() <= 16 << 20)?;
         let (unit, free) = self.dir.available()?;
         super::space(
@@ -710,13 +710,13 @@ impl Part<'_> {
         )
         .map_err(|_| Failure(io::ErrorKind::StorageFull))?;
         let replace = self.sidecar()?.is_some();
-        self.file.write_all_at(bytes, offset)?;
+        self.file.0.write_all_at(bytes, offset)?;
         #[cfg(test)]
         part_crash("written");
-        self.file.sync_all()?;
+        self.file.0.sync_all()?;
         #[cfg(test)]
         part_crash("synced");
-        self.dir.same("data.part", &self.file)?;
+        self.dir.same("data.part", &self.file.0)?;
         install_named(
             &self.dir.file,
             "data.part.json",
@@ -1170,7 +1170,7 @@ impl Directory {
             .sign(&self.launch_message(id)?)
             .to_bytes())
     }
-    pub fn worker_lease(&self, id: uuid::Uuid, proof: [u8; 64]) -> Result<File> {
+    pub fn worker_lease(&self, id: uuid::Uuid, proof: [u8; 64]) -> Result<ExclusiveFile> {
         self.agent_key(false)?
             .verifying_key()
             .verify_strict(
@@ -1180,22 +1180,26 @@ impl Directory {
             .map_err(|_| INVALID)?;
         let name = AgentRecord::Claimed.name(id);
         let f = self.read(&name)?;
-        f.try_lock()
-            .map_err(|e| Failure::from(io::Error::from(e)))?;
-        self.same(&name, &f)?;
+        let f = ExclusiveFile::acquire(f)?;
+        self.same(&name, &f.0)?;
         self.agent_put(id, AgentRecord::Started, b"started")?;
         Ok(f)
     }
     pub fn worker_running(&self, id: uuid::Uuid) -> Result<bool> {
         let name = AgentRecord::Claimed.name(id);
         let f = self.read(&name)?;
-        let running = match f.try_lock() {
-            Ok(()) => false,
-            Err(std::fs::TryLockError::WouldBlock) => true,
-            Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
-        };
-        self.same(&name, &f)?;
-        Ok(running)
+        match f.try_lock() {
+            Ok(()) => {
+                let lock = ExclusiveFile(f);
+                self.same(&name, &lock.0)?;
+                Ok(false)
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                self.same(&name, &f)?;
+                Ok(true)
+            }
+            Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
+        }
     }
 }
 pub fn trusted_worker_path() -> Result<std::path::PathBuf> {
@@ -1238,9 +1242,7 @@ impl Directory {
         ensure(text.len() <= 1 << 20 && text.starts_with(expected.unwrap_or_default()))?;
         let previous = if expected.is_some() {
             let file = self.read(name)?;
-            file.try_lock()
-                .map_err(|e| Failure::from(io::Error::from(e)))?;
-            Some(file)
+            Some(ExclusiveFile::acquire(file)?)
         } else {
             None
         };
@@ -1249,7 +1251,7 @@ impl Directory {
                 && self.client_config()?.as_deref() == expected,
         )?;
         if let Some(old) = &previous {
-            self.same(name, old)?
+            self.same(name, &old.0)?
         }
         install_named(
             &self.file,
@@ -1385,3 +1387,33 @@ pub use probe::ProbeSocket;
 
 mod engine_socket;
 pub use engine_socket::EngineSocket;
+
+#[test]
+fn inherited_descriptions_do_not_extend_locks()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::DirBuilderExt;
+    let root = std::env::temp_dir().join(super::temporary()?);
+    std::fs::DirBuilder::new().mode(0o700).create(&root)?;
+    let dir = Directory::trusted(File::open(&root)?)?;
+    let id = uuid::Uuid::now_v7();
+    dir.agent_put(id, AgentRecord::Request, b"request")?;
+    dir.agent_put(id, AgentRecord::Claimed, b"claim")?;
+    let proof = dir.launch_proof(id)?;
+    let worker = dir.worker_lease(id, proof)?;
+    let inherited_worker = worker.0.try_clone()?;
+    let part = dir.part()?;
+    let inherited_part = part.file.0.try_clone()?;
+    assert!(dir.worker_running(id)?);
+    assert!(matches!(
+        dir.part(),
+        Err(Failure(io::ErrorKind::WouldBlock))
+    ));
+    drop(worker);
+    drop(part);
+    let running = dir.worker_running(id)?;
+    let reopened = dir.part();
+    drop((inherited_worker, inherited_part));
+    std::fs::remove_dir_all(root)?;
+    assert_eq!((running, reopened.is_ok()), (false, true));
+    Ok(())
+}
