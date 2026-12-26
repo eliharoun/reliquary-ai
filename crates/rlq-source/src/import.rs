@@ -12,7 +12,7 @@ type Result<T> = std::result::Result<T, Failure>;
 fn ensure(b: bool) -> Result<()> {
     if b { Ok(()) } else { Err(BAD) }
 }
-fn ollama(root: &Directory, item: &str) -> Result<Inventory> {
+fn ollama(root: &Directory, item: &str) -> Result<(Inventory, Vec<String>)> {
     ensure(item.starts_with("manifests/") || item.starts_with("manifests-v2/"))?;
     let mut raw = Vec::new();
     root.read_path(item)?
@@ -23,7 +23,7 @@ fn ollama(root: &Directory, item: &str) -> Result<Inventory> {
     ensure(doc.get("schemaVersion").and_then(|v| v.as_u64()) == Some(2))?;
     let layers = doc.get("layers").and_then(|v| v.as_array()).ok_or(BAD)?;
     ensure(layers.len() <= 4096)?;
-    let mut model = false;
+    let mut models = Vec::new();
     let mut mapping = BTreeMap::from([("manifest.json".to_string(), item.to_owned())]);
     let mut expected = vec![];
     for (i, layer) in std::iter::once(doc.get("config").ok_or(BAD)?)
@@ -31,7 +31,7 @@ fn ollama(root: &Directory, item: &str) -> Result<Inventory> {
         .enumerate()
     {
         let media = layer.get("mediaType").and_then(|v| v.as_str()).ok_or(BAD)?;
-        model |= i > 0 && media == "application/vnd.ollama.image.model";
+
         let hash = layer
             .get("digest")
             .and_then(|v| v.as_str())
@@ -43,6 +43,9 @@ fn ollama(root: &Directory, item: &str) -> Result<Inventory> {
                     .bytes()
                     .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
         )?;
+        if i > 0 && media == "application/vnd.ollama.image.model" {
+            models.push(hash.to_owned());
+        }
         let name = format!("blobs/sha256-{hash}");
         mapping.insert(name.clone(), name.clone());
         expected.push((
@@ -51,7 +54,7 @@ fn ollama(root: &Directory, item: &str) -> Result<Inventory> {
             layer.get("size").and_then(|v| v.as_u64()).ok_or(BAD)?,
         ));
     }
-    ensure(model)?;
+    ensure(!models.is_empty())?;
     let inv = Inventory::selected(root, "ollama", mapping)?;
     ensure(
         records::hex_digest(inv.files.get("manifest.json").ok_or(BAD)?.1) == records::digest(&raw),
@@ -60,7 +63,34 @@ fn ollama(root: &Directory, item: &str) -> Result<Inventory> {
         let (stamp, digest) = inv.files.get(&name).ok_or(BAD)?;
         ensure(stamp.len == len && records::hex_digest(*digest) == hash)?;
     }
-    Ok(inv)
+    Ok((inv, models))
+}
+/// Match exactly one model weight. An Ollama config or adapter blob can
+/// never substitute for the model, even if its checksum happens to match.
+pub fn weight_match(
+    root: &Directory,
+    kind: &str,
+    item: Option<&str>,
+    digest: &str,
+) -> Result<bool> {
+    match (kind, item) {
+        ("ollama", Some(item)) => {
+            let (_, models) = ollama(root, item)?;
+            Ok(matches!(models.as_slice(),[one] if one==digest))
+        }
+        ("lmstudio", None) => {
+            let inv = inventory(root, kind, None)?;
+            let mut files = inv
+                .files
+                .iter()
+                .filter(|(path, _)| rlq_model::role(path, None) == rlq_model::Role::Weights);
+            let matched = files.next().is_some_and(|(path, (_, sum))| {
+                path.to_ascii_lowercase().ends_with(".gguf") && records::hex_digest(*sum) == digest
+            });
+            Ok(matched && files.next().is_none())
+        }
+        _ => Err(BAD),
+    }
 }
 pub fn inventory(root: &Directory, kind: &str, item: Option<&str>) -> Result<Inventory> {
     match (kind, item) {
@@ -76,7 +106,7 @@ pub fn inventory(root: &Directory, kind: &str, item: Option<&str>) -> Result<Inv
             ensure(inv.files == selected.files)?;
             Ok(selected)
         }
-        ("ollama", Some(name)) => ollama(root, name),
+        ("ollama", Some(name)) => ollama(root, name).map(|(inv, _)| inv),
         ("hf_cache", Some(commit)) => {
             use sha1::{Digest, Sha1};
             let map = root.snapshot_objects(commit)?;

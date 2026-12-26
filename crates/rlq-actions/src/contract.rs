@@ -492,7 +492,7 @@ pub struct Unfinished {
     pub action: String,
 }
 pub fn schemas() -> serde_json::Value {
-    serde_json::json!({"evidence":schemars::schema_for!(BTreeMap<String,FileEvidence>),"ask_reply":crate::reply_schema(),"shrink":schemars::schema_for!(ShrinkCheck),"space_plan":schemars::schema_for!(SpacePlan),"drill":schemars::schema_for!(Drill),"run":schemars::schema_for!(RunCheck),"fit":schemars::schema_for!(FitReport),"checks":schemars::schema_for!(Vec<HistoricalCheck>),"unfinished":schemars::schema_for!(Vec<Unfinished>),"discovery":schemars::schema_for!(Discovery),"protection":schemars::schema_for!(Vec<Protection>),"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection":schemars::schema_for!(Inspection)})
+    serde_json::json!({"evidence":schemars::schema_for!(BTreeMap<String,FileEvidence>),"ask_reply":crate::reply_schema(),"shrink":schemars::schema_for!(ShrinkCheck),"space_plan":schemars::schema_for!(SpacePlan),"drill":schemars::schema_for!(Drill),"provider_review":schemars::schema_for!(ProviderReview),"run":schemars::schema_for!(RunCheck),"fit":schemars::schema_for!(FitReport),"checks":schemars::schema_for!(Vec<HistoricalCheck>),"unfinished":schemars::schema_for!(Vec<Unfinished>),"discovery":schemars::schema_for!(Discovery),"protection":schemars::schema_for!(Vec<Protection>),"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection":schemars::schema_for!(Inspection)})
 }
 
 use std::collections::BTreeMap;
@@ -688,6 +688,21 @@ pub struct FitRow {
     pub estimate: Option<rlq_fit::Estimate>,
 }
 
+#[derive(Serialize, JsonSchema)]
+pub struct ProviderReview {
+    #[serde(flatten)]
+    pub run: RunCheck,
+    pub provider: Option<ProviderCost>,
+}
+#[derive(Serialize, JsonSchema)]
+pub struct ProviderCost {
+    pub engine: String,
+    pub weight_match: Option<bool>,
+    pub weight_copy_bytes: u64,
+    pub requires_drive: bool,
+    pub installation_checked: bool,
+    pub import_approved: bool,
+}
 #[derive(Serialize, JsonSchema)]
 pub struct RunCheck {
     pub model_id: String,

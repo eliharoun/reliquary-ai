@@ -102,6 +102,12 @@ enum Cmd {
         model: String,
         #[arg(long)]
         engine: Option<String>,
+        #[arg(long, requires = "engine")]
+        provider_folder: Option<PathBuf>,
+        #[arg(long, requires = "provider_folder")]
+        provider_item: Option<String>,
+        #[arg(long, requires = "engine")]
+        connected_drive: bool,
         #[arg(long)]
         context: Option<u64>,
         #[arg(long)]
@@ -479,6 +485,22 @@ fn text(data: &Value) -> String {
             lines.extend(args.iter().filter_map(Value::as_str).map(safe));
         }
         return lines.join(" ");
+    }
+    if let Some(provider) = data.get("provider").filter(|v| v.is_object()) {
+        let matched = provider.get("weight_match").and_then(Value::as_bool);
+        let mut rows = vec![t(match matched {
+            Some(true) => "provider-match",
+            Some(false) => "provider-mismatch",
+            None => "provider-unchecked",
+        })];
+        if provider.get("requires_drive") == Some(&Value::Bool(true)) {
+            rows.push(t("provider-link"));
+        }
+        if let Some(n) = provider.get("weight_copy_bytes").and_then(Value::as_u64) {
+            rows.push(format!("{}  {}", t("provider-cost"), memory_size(n)));
+        }
+        rows.push(t("provider-preview"));
+        return rows.join("\n");
     }
     if data.get("execution") == Some(&Value::Bool(false)) {
         return t(match data.get("status").and_then(Value::as_str) {

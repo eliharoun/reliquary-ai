@@ -591,3 +591,7 @@ Updated engine, actions, dependency declarations, lockfile, browser tests and RU
 ### 2.6 Keep bounded multi-turn context in the private page and cancel on clear
 
 Updated browser assets, engine, gateway, English, RUNTIME.md and tests. Headless Chrome verified exact second-turn context and a clean first request after clearing. Node tested cancellation, no late failure and turn limits. Both socket tests passed independently. Formatting, policy, schemas, Clippy, locked build, 132 default tests, cargo deny, offline CLI Clippy, four cross-target checks and diff exited 0. Nine opt-in tests excluded by default. Model-specific context budgets, real generation, terminal sessions and opt-in history remain pending.
+
+### 2.7 Compare explicit provider weights and preview external import costs
+
+Updated source, actions, CLI, schema, English, README, CI and TLS fixture. The disposable Hub, Ollama and LM Studio layout trial passed exact match, same-name mismatch, incorrect layer, damaged provider, copy and link costs, path privacy, overlap rejection and no-write checks. Both aliases exercised. Fit, drill, language, format, policy, schema regeneration and comparison, Clippy, locked build, 132 default tests, cargo deny, offline CLI Clippy, four cross-target checks and diff exited 0. Nine opt-in tests excluded. Installed imports, multi-shard providers, destination verification, actual generation and post-import checks remain pending.

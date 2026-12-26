@@ -346,3 +346,116 @@ impl Context {
         })
     }
 }
+
+impl Context {
+    /// An explicit provider inspection is read-only. Do not select an
+    /// external model, import, start a daemon or reveal local paths.
+    pub fn provider_review(
+        &self,
+        selector: &str,
+        context: Option<u64>,
+        engine: &str,
+        connected: bool,
+        folder: Option<&Path>,
+        item: Option<&str>,
+    ) -> Result<ProviderReview> {
+        use rlq_engine::provider::{Mode, Preview};
+        let mode = match (engine, connected) {
+            ("ollama", false) if folder.is_some() == item.is_some() => Mode::Ollama,
+            ("lmstudio", false) if item.is_none() => Mode::LmCopy,
+            ("lmstudio", true) if item.is_none() => Mode::LmConnected,
+            _ => return Err(Fault::Invalid),
+        };
+        let provider = folder
+            .map(|path| -> Result<_> {
+                let path = host_path(path.to_owned())?;
+                separate(&path, &self.home)?;
+                separate(&path, &self.vault)?;
+                if path.parent().is_none()
+                    || directories::BaseDirs::new().is_some_and(|d| d.home_dir() == path)
+                {
+                    return Err(Fault::Invalid);
+                }
+                Ok(Directory::absolute(&path)?)
+            })
+            .transpose()?;
+        let (v, dir, m, check) = self.scan(selector)?;
+        let run = self.assess(&v, &dir, m.clone(), check, context)?;
+        if !matches!(run.status, RunStatus::MissingRuntime) {
+            return Ok(ProviderReview {
+                run,
+                provider: None,
+            });
+        }
+        let (record, _) = disk::metadata(&v, &dir)?;
+        if record.pin().model.to_string() != m.id || record.pin().content != m.content_id {
+            return Err(Fault::Changed);
+        }
+        let meta = &record.manifest().data;
+        let entry = meta
+            .pointer("/variant/entry")
+            .and_then(|v| v.as_str())
+            .ok_or(Fault::Damage)?;
+        let mut files = meta
+            .get("files")
+            .and_then(|v| v.as_array())
+            .ok_or(Fault::Damage)?
+            .iter()
+            .filter(|f| {
+                f.get("path").and_then(|p| p.as_str()).is_some_and(|p| {
+                    matches!(
+                        rlq_model::role(p, None),
+                        Role::Weights
+                            | Role::Projector
+                            | Role::Helper
+                            | Role::Adapter
+                            | Role::Base
+                            | Role::Ambiguous
+                    )
+                })
+            });
+        let file = files.next().ok_or(Fault::Damage)?;
+        if files.next().is_some() || file.get("path").and_then(|v| v.as_str()) != Some(entry) {
+            return Err(Fault::Unsupported);
+        }
+        let size = file
+            .get("size")
+            .and_then(|v| v.as_u64())
+            .ok_or(Fault::Damage)?;
+        let digest = file
+            .get("sha256")
+            .and_then(|v| v.as_str())
+            .ok_or(Fault::Damage)?;
+        let path = self.vault.join("models").join(&m.location).join(entry);
+        let plan = Preview::new(
+            mode,
+            path.to_str().ok_or(Fault::Invalid)?,
+            "reliquary",
+            &m.id,
+            size,
+            digest,
+        )
+        .ok_or(Fault::Unsupported)?;
+        let weight_match = provider
+            .as_ref()
+            .map(|root| rlq_source::import::weight_match(root, engine, item, digest))
+            .transpose()?;
+        if !plan.matches(dir.read_path(entry)?) {
+            return Err(Fault::Damage);
+        }
+        dir.verify()?;
+        v.unchanged()?;
+        let existing = weight_match == Some(true);
+        Ok(ProviderReview {
+            run,
+            provider: Some(ProviderCost {
+                engine: engine.into(),
+                weight_match,
+                weight_copy_bytes: if existing { 0 } else { plan.weight_copy_bytes },
+                requires_drive: !existing && plan.requires_drive,
+                installation_checked: false,
+                import_approved: false,
+            }),
+        })
+    }
+}

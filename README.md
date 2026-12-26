@@ -171,6 +171,26 @@ test identity. Neither the example key nor its files are release material.
 This inspection excludes repair coverage, OS loader behaviour and source
 archives. It cannot establish compatibility with the current host.
 
+### Compare a provider weight without importing it
+
+For a confirmed, intact single-file chat GGUF that fits this host, preview
+the weight storage required by a provider. With no folder specified,
+Reliquary skips the provider scan. To compare bytes, choose the exact
+external model folder for LM Studio or the models root and relative
+manifest for Ollama.
+
+```sh
+rlq run MODEL --dry-run --engine lmstudio --provider-folder /path/to/model
+rlq run MODEL --dry-run --engine ollama --provider-folder /path/to/models --provider-item manifests/registry.example/user/model/latest
+```
+
+The check reads model bytes and compares SHA-256. A matching weight does
+not qualify the provider, template or settings. LM Studio defaults to a
+copy estimate. Add `--connected-drive` to preview an external link that
+requires the drive to remain attached. The estimate covers weight bytes
+only. No provider starts, import runs or links are created. Execution
+stays unavailable pending independent installed-version checks.
+
 ### Estimate memory without starting a model
 
 Run `rlq fit` to review this vault or `rlq fit MODEL --context 4096` for a

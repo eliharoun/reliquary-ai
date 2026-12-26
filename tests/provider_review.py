@@ -1,0 +1,129 @@
+"""Private provider comparison with a TLS Hub and inert single-file GGUF."""
+from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import json
+import struct
+import subprocess
+import tempfile
+import threading
+
+from https_gate import BIN,REPO,REV,tls
+from fit import text
+
+def gguf():
+    ints={"llama.block_count":2,"llama.embedding_length":4096,"llama.attention.head_count":32,
+          "llama.attention.head_count_kv":8,"llama.context_length":4096}
+    strings={"general.architecture":"llama","tokenizer.ggml.model":"fixture",
+             "tokenizer.chat_template":"inert"}
+    b=struct.pack("<4sIQQ",b"GGUF",3,1,len(ints)+len(strings))
+    for k,v in strings.items():
+        b+=text(k)+struct.pack("<I",8)+text(v)
+    for k,v in ints.items():
+        b+=text(k)+struct.pack("<II",4,v)
+    b+=text("tensor")+struct.pack("<IQIQ",1,1,0,0)
+    return b+bytes(-len(b)%32+4)
+
+NAME="sample-Q4_K_M.gguf"
+DATA=gguf()
+HASH=sha256(DATA).hexdigest()
+class Origin(BaseHTTPRequestHandler):
+    def log_message(self,*args):
+        pass
+    def do_GET(self):
+        assert "Authorization" not in self.headers
+        if self.path==f"/api/models/{REPO}/revision/{REV}?blobs=true":
+            data=json.dumps(dict(id=REPO,sha=REV,private=False,gated=False,siblings=[
+                dict(rfilename=NAME,size=len(DATA),lfs=dict(size=len(DATA),sha256=HASH))])).encode()
+            self.send_response(200)
+        else:
+            assert self.path==f"/{REPO}/resolve/{REV}/{NAME}"
+            assert self.headers["Range"]==f"bytes=0-{len(DATA)-1}"
+            data=DATA
+            self.send_response(206)
+            self.send_header("Content-Range",f"bytes 0-{len(DATA)-1}/{len(DATA)}")
+        self.send_header("Content-Length",str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+def trial(root):
+    vault=root/"vault"
+    env=dict(HOME=str(root),RELIQUARY_HOME=str(root/"state"))
+    def run(*args,code=0,binary=BIN):
+        r=subprocess.run([binary,"--json","--vault",vault,*args],env=env,
+                         capture_output=True,timeout=60)
+        assert r.returncode==code,(args,r.returncode,r.stdout[:480],r.stderr[:200])
+        if "run" in args:
+            assert str(root).encode() not in r.stdout+r.stderr
+        return json.loads(r.stdout).get("data")
+    run("vault","create","--yes")
+    with ThreadingHTTPServer(("127.0.0.1",0),Origin) as server:
+        server.socket=tls(root).wrap_socket(server.socket,server_side=True)
+        env.update(RLQ_FIXTURE_PORT=str(server.server_port),RLQ_FIXTURE_CA=(root/"ca.pem").read_text())
+        thread=threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        try:
+            run("save",REPO,"--name","sample","--revision",REV,"--variant","gguf","--yes")
+        finally:
+            server.shutdown()
+            thread.join()
+    env["RELIQUARY_OFFLINE"]="1"
+    assert run("run","sample","--dry-run")["status"]=="missing_runtime"
+    lm=root/"external"
+    lm.mkdir()
+    file=lm/NAME
+    file.write_bytes(DATA)
+    ollama=root/"ollama"
+    item="manifests/registry.example/user/sample/latest"
+    manifest=ollama/item
+    manifest.parent.mkdir(parents=True)
+    (ollama/"blobs").mkdir()
+    def blob(media,data):
+        key=sha256(data).hexdigest()
+        (ollama/"blobs"/("sha256-"+key)).write_bytes(data)
+        return dict(mediaType=media,digest="sha256:"+key,size=len(data))
+    model="application/vnd.ollama.image.model"
+    config=blob("application/vnd.oci.image.config.v1+json",b"{}")
+    layer=blob(model,DATA)
+    def set_manifest(config,layer):
+        manifest.write_text(json.dumps(dict(schemaVersion=2,config=config,layers=[layer])))
+    set_manifest(config,layer)
+    def snapshot():
+        return {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+    def review(engine,*flags,code=0):
+        before=snapshot()
+        data=run("run","sample","--dry-run","--engine",engine,*flags,code=code)
+        assert before==snapshot()
+        if code==0:
+            assert not data["execution"] and not data["history"]
+            return data["provider"]
+    assert review("lmstudio")["weight_copy_bytes"]==len(DATA)
+    linked=review("lmstudio","--connected-drive")
+    assert linked["requires_drive"] and linked["weight_copy_bytes"]==0
+    review("ollama","--connected-drive",code=2)
+    review("lmstudio","--provider-folder",vault,code=2)
+    opts=["--provider-folder",lm]
+    assert review("lmstudio",*opts)["weight_match"] is True
+    alias=Path("target/debug/reliquary")
+    human=subprocess.run([alias,"--vault",vault,"run","sample","--engine","lmstudio",*opts,"--dry-run"],
+                         env=env,capture_output=True,timeout=60)
+    assert human.returncode==0 and b"matches the saved SHA-256" in human.stdout
+    assert str(root).encode() not in human.stdout
+    file.write_bytes(DATA[:-1]+b"x")
+    assert review("lmstudio",*opts)["weight_match"] is False
+    assert review("lmstudio",*opts)["weight_copy_bytes"]==len(DATA)
+    flags=["--provider-folder",ollama,"--provider-item",item]
+    assert review("ollama",*flags)["weight_match"] is True
+    assert review("ollama",*flags)["weight_copy_bytes"]==0
+    set_manifest(layer,blob(model,b"other"))
+    assert review("ollama",*flags)["weight_match"] is False
+    set_manifest(config,layer)
+    (ollama/"blobs"/("sha256-"+HASH)).write_bytes(b"fake")
+    review("ollama",*flags,code=6)
+    run("run","sample","--engine","ollama","--yes",code=6)
+    assert next((vault/"models").rglob(NAME)).read_bytes()==DATA
+    print("Provider checks, same-name mismatch, config-only match refusal and no mutation passed")
+
+if __name__=="__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        trial(Path(tmp).resolve())

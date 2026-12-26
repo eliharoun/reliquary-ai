@@ -540,15 +540,30 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             engine,
             context,
             no_history: _,
+            connected_drive,
+            provider_folder,
+            provider_item,
         }) => {
             *action = "run";
-            if stored.is_some()
-                || (o.yes && o.dry_run)
-                || engine.as_deref().is_some_and(|e| e != "llama.cpp")
-            {
+            if stored.is_some() || (o.yes && o.dry_run) {
                 return Err(Fault::Invalid);
             }
-            let report = json!(cx.run_check(&model, context)?);
+            let report = match engine.as_deref() {
+                Some(e @ ("ollama" | "lmstudio")) => json!(cx.provider_review(
+                    &model,
+                    context,
+                    e,
+                    connected_drive,
+                    provider_folder.as_deref(),
+                    provider_item.as_deref()
+                )?),
+                None | Some("llama.cpp")
+                    if !connected_drive && provider_folder.is_none() && provider_item.is_none() =>
+                {
+                    json!(cx.run_check(&model, context)?)
+                }
+                _ => return Err(Fault::Invalid),
+            };
             if o.dry_run {
                 return Ok((0, success("run", report, &[])));
             }

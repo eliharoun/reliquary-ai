@@ -3395,6 +3395,89 @@
     "title": "Array_of_Protection",
     "type": "array"
   },
+  "provider_review": {
+    "$defs": {
+      "ProviderCost": {
+        "properties": {
+          "engine": {
+            "type": "string"
+          },
+          "import_approved": {
+            "type": "boolean"
+          },
+          "installation_checked": {
+            "type": "boolean"
+          },
+          "requires_drive": {
+            "type": "boolean"
+          },
+          "weight_copy_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "weight_match": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "engine",
+          "weight_copy_bytes",
+          "requires_drive",
+          "installation_checked",
+          "import_approved"
+        ],
+        "type": "object"
+      },
+      "RunStatus": {
+        "enum": [
+          "failed_verification",
+          "archive_only",
+          "incomplete",
+          "too_large",
+          "unsupported",
+          "missing_runtime"
+        ],
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "execution": {
+        "type": "boolean"
+      },
+      "history": {
+        "type": "boolean"
+      },
+      "model_id": {
+        "type": "string"
+      },
+      "provider": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ProviderCost"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "status": {
+        "$ref": "#/$defs/RunStatus"
+      }
+    },
+    "required": [
+      "model_id",
+      "status",
+      "execution",
+      "history"
+    ],
+    "title": "ProviderReview",
+    "type": "object"
+  },
   "quick": {
     "$defs": {
       "Model": {

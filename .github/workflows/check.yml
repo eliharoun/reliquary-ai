@@ -42,6 +42,7 @@ jobs:
           cargo build --locked --offline --profile test -p rlq-cli -p rlq-source --features rlq-source/fixture-hub --bin rlq
           cp target/debug/rlq target/fixture-rlq
           python3 -B tests/delivery.py
+          python3 -B tests/provider_review.py
           python3 -B tests/parallel_faults.py
           python3 -B tests/transfer_control.py
           python3 -B tests/https_file.py
