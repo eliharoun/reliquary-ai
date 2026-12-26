@@ -151,6 +151,7 @@ impl Job {
                     State::Loading => (),
                     State::Stop(reason) => return Err(reason),
                     State::Ready => {
+                        self.evidence.private_ipc = true;
                         self.ready = true;
                         return Ok(self);
                     }

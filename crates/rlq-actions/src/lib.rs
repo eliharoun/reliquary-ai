@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+#[cfg(target_os = "macos")]
+pub use rlq_engine::supervision::network_probe_exit;
 mod locale;
 pub use locale::{history_date, model_count, translate};
 pub enum Message {

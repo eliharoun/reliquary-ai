@@ -102,6 +102,7 @@ fn watcher() -> Test {
     let cwd = env::current_dir()?.join("private");
     let expected = Directory::absolute(&cwd)?.identity();
     let mut spec = Launch {
+        application_offline: true,
         #[cfg(feature = "gateway-http")]
         scope: Scope {
             model: "demo".into(),
@@ -152,6 +153,18 @@ fn watcher() -> Test {
         return Ok(());
     }
     let mut job = watcher.spawn(spec)?;
+    #[cfg(target_os = "macos")]
+    {
+        use crate::isolation::{Coverage, Method, Protection};
+        let observed = job.isolation();
+        assert_eq!(observed.method, Method::MacSandbox);
+        assert!(observed.application_offline);
+        for path in [observed.tcp4, observed.tcp6, observed.udp4, observed.udp6] {
+            assert_eq!(path, Coverage::Blocked);
+        }
+        assert_eq!(observed.dns, Coverage::Untested);
+        assert_eq!(observed.protection(), Protection::Missing);
+    }
     #[cfg(feature = "gateway-http")]
     for mode in ["health", "redirect", "impostor", "stalled", "session"] {
         if Path::new(mode).exists() {
@@ -454,6 +467,11 @@ fn check_health(job: Job, mode: &str) -> Test {
             tokio::time::timeout(Duration::from_secs(3), forward::session(job)).await
         })??,
         ("health", Ok(job)) => {
+            #[cfg(target_os = "macos")]
+            assert_eq!(
+                job.isolation().protection(),
+                crate::isolation::Protection::Partial
+            );
             assert!(Path::new("private/loading").exists() && Path::new("private/ready").exists());
             rt.block_on(async {
                 tokio::time::timeout(Duration::from_secs(3), forward::exercise(job)).await
@@ -526,4 +544,13 @@ fn check_restrictions() {
     assert!(
         matches!(UnixListener::bind("sibling.sock"),Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "private subprocess for sandbox comparisons"]
+fn network_probe() {
+    if Path::new("../watch-fixture").is_file() {
+        std::process::exit(i32::from(network_probe_exit()));
+    }
 }

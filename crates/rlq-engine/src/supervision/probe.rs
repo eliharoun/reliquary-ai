@@ -1,0 +1,209 @@
+//! Per-launch loopback controls. The worker accepts only four ephemeral
+//! loopback ports over the watcher's short-lived pipe. No host or payload
+//! is supplied by the caller. Only an explicit kernel denial is evidence.
+use super::*;
+use crate::isolation::{Coverage, Evidence, Method};
+use rustix::net::{AddressFamily, SocketType, socket};
+use std::{
+    io::{Read, Write},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
+    path::Path,
+};
+
+const HOSTS: [IpAddr; 2] = [
+    IpAddr::V4(Ipv4Addr::LOCALHOST),
+    IpAddr::V6(Ipv6Addr::LOCALHOST),
+];
+const LIMIT: Duration = Duration::from_millis(500);
+const DENIED: u8 = 73;
+fn refuse<T>() -> io::Result<T> {
+    Err(io::ErrorKind::PermissionDenied.into())
+}
+fn blocked<T>(attempt: io::Result<T>) -> bool {
+    matches!(attempt,Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
+}
+
+fn send_udp(endpoint: SocketAddr) -> io::Result<UdpSocket> {
+    // Use the same unbound socket in both processes. Testing bind alone
+    // would miss a policy allowing outbound datagrams.
+    let family = if endpoint.is_ipv4() {
+        AddressFamily::INET
+    } else {
+        AddressFamily::INET6
+    };
+    let client = UdpSocket::from(socket(family, SocketType::DGRAM, None)?);
+    client.set_write_timeout(Some(LIMIT))?;
+    if client.send_to(b"rlq", endpoint)? != 3 {
+        return Err(io::ErrorKind::WriteZero.into());
+    }
+    Ok(client)
+}
+
+fn restricted() -> io::Result<()> {
+    if !std::fs::metadata("/dev/fd/0")?.file_type().is_fifo()
+        || !blocked(TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))
+    {
+        return refuse();
+    }
+    let mut bytes = [0; 8];
+    let mut pipe = io::stdin().lock();
+    pipe.read_exact(&mut bytes)?;
+    if pipe.read(&mut [0])? != 0 {
+        return refuse();
+    }
+    let [a, b, c, d, e, f, g, h] = bytes;
+    let ports = [[a, b], [c, d], [e, f], [g, h]].map(u16::from_be_bytes);
+    if ports.iter().any(|&p| p < 49152) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let [tcp4, udp4, tcp6, udp6] = ports;
+    for (host, (tcp, udp)) in HOSTS.into_iter().zip([(tcp4, udp4), (tcp6, udp6)]) {
+        let tcp = SocketAddr::new(host, tcp);
+        let udp = SocketAddr::new(host, udp);
+        if !blocked(TcpStream::connect_timeout(&tcp, LIMIT)) || !blocked(send_udp(udp)) {
+            return refuse();
+        }
+    }
+    Ok(())
+}
+
+#[doc(hidden)]
+pub fn network_probe_exit() -> u8 {
+    if restricted().is_ok() { DENIED } else { 1 }
+}
+
+struct Control {
+    stream: TcpListener,
+    datagram: UdpSocket,
+}
+impl Control {
+    fn bind(host: IpAddr) -> io::Result<Self> {
+        let stream = TcpListener::bind((host, 0))?;
+        let datagram = UdpSocket::bind((host, 0))?;
+        stream.set_nonblocking(true)?;
+        datagram.set_read_timeout(Some(LIMIT))?;
+        let client = TcpStream::connect_timeout(&stream.local_addr()?, LIMIT)?;
+        let mut fds = [PollFd::new(&stream, PollFlags::IN)];
+        if poll(
+            &mut fds,
+            Some(&Timespec {
+                tv_sec: 0,
+                tv_nsec: 500_000_000,
+            }),
+        )? != 1
+        {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let (_peer, source) = stream.accept()?;
+        if source != client.local_addr()? {
+            return refuse();
+        }
+        let sender = send_udp(datagram.local_addr()?)?;
+        let mut data = [0; 4];
+        let (count, source) = datagram.recv_from(&mut data)?;
+        if source.ip() != host
+            || source.port() != sender.local_addr()?.port()
+            || count != 3
+            || data.get(..3) != Some(b"rlq")
+        {
+            return refuse();
+        }
+        datagram.set_nonblocking(true)?;
+        let control = Self { stream, datagram };
+        control.quiet()?;
+        Ok(control)
+    }
+    fn quiet(&self) -> io::Result<()> {
+        if !matches!(self.stream.accept(),Err(e) if e.kind()==io::ErrorKind::WouldBlock)
+            || !matches!(self.datagram.recv_from(&mut [0;4]),Err(e) if e.kind()==io::ErrorKind::WouldBlock)
+        {
+            return refuse();
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<Evidence> {
+    let worker =
+        rlq_vault::fsx::trusted_worker_path().map_err(|_| io::ErrorKind::PermissionDenied)?;
+    let mut cmd = mac_server(spec, key, &worker)?;
+    #[cfg(test)]
+    cmd.args([
+        "--ignored",
+        "--exact",
+        "supervision::tests::network_probe",
+        "--nocapture",
+    ]);
+    #[cfg(not(test))]
+    cmd.arg("--runtime-network-probe");
+    let mut controls = Vec::new();
+    let mut request = Vec::new();
+    for host in HOSTS {
+        watcher.check()?;
+        let control = Control::bind(host)?;
+        for address in [control.stream.local_addr()?, control.datagram.local_addr()?] {
+            if address.port() < 49152 {
+                return refuse();
+            }
+            request.extend_from_slice(&address.port().to_be_bytes());
+        }
+        controls.push(control);
+    }
+    let mut child = cmd
+        .current_dir(&spec.cwd)
+        .env_clear()
+        .env("LC_ALL", "C")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let start = Instant::now();
+    let status: io::Result<_> = (|| {
+        child
+            .stdin
+            .take()
+            .ok_or(io::ErrorKind::BrokenPipe)?
+            .write_all(&request)?;
+        loop {
+            watcher.check()?;
+            if let Some(status) = child.try_wait()? {
+                return Ok(status);
+            }
+            if start.elapsed() >= Duration::from_secs(2) {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    })();
+    if status.is_err() {
+        let _ = child.kill();
+        child.wait()?;
+    }
+    if status?.code() != Some(i32::from(DENIED)) {
+        return refuse();
+    }
+    for control in controls {
+        control.quiet()?;
+    }
+    Ok(Evidence {
+        method: Method::MacSandbox,
+        tcp4: Coverage::Blocked,
+        tcp6: Coverage::Blocked,
+        udp4: Coverage::Blocked,
+        udp6: Coverage::Blocked,
+        ..Evidence::untested(spec.application_offline)
+    })
+}
+
+#[test]
+fn uncertain_results_do_not_establish_denial() {
+    assert!(!blocked(Ok(())));
+    for kind in [
+        io::ErrorKind::TimedOut,
+        io::ErrorKind::ConnectionRefused,
+        io::ErrorKind::NetworkUnreachable,
+    ] {
+        assert!(!blocked::<()>(Err(kind.into())));
+    }
+    assert!(blocked::<()>(refuse()));
+}

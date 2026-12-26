@@ -32,7 +32,13 @@ struct Scope {
     routes: Vec<String>,
 }
 
+#[cfg(target_os = "macos")]
+mod probe;
+#[cfg(target_os = "macos")]
+pub use probe::network_probe_exit;
+
 pub struct Launch {
+    application_offline: bool,
     #[cfg(feature = "gateway-http")]
     scope: Scope,
     #[cfg(target_os = "macos")]
@@ -79,7 +85,11 @@ pub struct Watcher {
 // Keep the socket name out of profile syntax and never fall back to a bare
 // launch if the system sandbox tool or profile is unavailable.
 #[cfg(target_os = "macos")]
-fn mac_server(spec: &Launch, key: &std::path::Path) -> io::Result<Command> {
+fn mac_server(
+    spec: &Launch,
+    key: &std::path::Path,
+    executable: &std::path::Path,
+) -> io::Result<Command> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let program = spec.program.symlink_metadata()?;
     if !program.is_file() || program.permissions().mode() & 0o111 == 0 {
@@ -94,7 +104,7 @@ fn mac_server(spec: &Launch, key: &std::path::Path) -> io::Result<Command> {
     };
     param("RLQ_SOCKET", &spec.cwd.join("engine.sock"));
     param("RLQ_WORK", &spec.cwd);
-    param("RLQ_PROGRAM", &spec.program);
+    param("RLQ_PROGRAM", executable);
     param("RLQ_KEY", key);
     let mut profile = String::from(include_str!("supervision/macos.sb"));
     // Only internal numeric identifiers enter the policy. File names,
@@ -129,7 +139,7 @@ fn mac_server(spec: &Launch, key: &std::path::Path) -> io::Result<Command> {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
     }
-    cmd.arg("-p").arg(profile).arg(&spec.program);
+    cmd.arg("-p").arg(profile).arg(executable);
     Ok(cmd)
 }
 
@@ -289,7 +299,13 @@ impl Watcher {
         credential.verify()?;
         self.check()?;
         #[cfg(target_os = "macos")]
-        let mut command = mac_server(&spec, &path)?;
+        let evidence = probe::check(&self, &spec, &path)?;
+        #[cfg(not(target_os = "macos"))]
+        let evidence = crate::isolation::Evidence::untested(spec.application_offline);
+        credential.verify()?;
+        self.check()?;
+        #[cfg(target_os = "macos")]
+        let mut command = mac_server(&spec, &path, &spec.program)?;
         #[cfg(not(target_os = "macos"))]
         let mut command = Command::new(&spec.program);
         let child = command
@@ -306,6 +322,7 @@ impl Watcher {
             .spawn()?;
         let group = Pid::from_child(&child);
         let job = Job {
+            evidence,
             #[cfg(feature = "gateway-http")]
             scope: spec.scope,
             #[cfg(feature = "gateway-http")]
@@ -350,6 +367,7 @@ impl Credential {
     }
 }
 pub struct Job {
+    evidence: crate::isolation::Evidence,
     #[cfg(feature = "gateway-http")]
     scope: Scope,
     #[cfg(feature = "gateway-http")]
@@ -374,6 +392,9 @@ fn group_gone(probe: Result<(), Errno>, elapsed: Duration) -> io::Result<bool> {
     }
 }
 impl Job {
+    pub fn isolation(&self) -> &crate::isolation::Evidence {
+        &self.evidence
+    }
     fn verify_key(&self) -> io::Result<()> {
         self.credential
             .as_ref()

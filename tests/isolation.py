@@ -217,7 +217,39 @@ def loopback(profile):
     assert all(report[f.name+"."+k.name]=="blocked"
                for f in (socket.AF_INET,socket.AF_INET6) for k in (socket.SOCK_STREAM,socket.SOCK_DGRAM))
 
+def worker():
+    from contextlib import ExitStack
+    binary = str(Path("target/debug/rlq").resolve(strict=True))
+    profile = Path("crates/rlq-engine/src/supervision/macos.sb").read_text()
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as work, ExitStack() as stack:
+        controls = []
+        request = bytearray()
+        for family,host in [(socket.AF_INET,"127.0.0.1"), (socket.AF_INET6,"::1")]:
+            for kind in [socket.SOCK_STREAM,socket.SOCK_DGRAM]:
+                listener = stack.enter_context(socket.socket(family,kind))
+                listener.bind((host,0))
+                if kind==socket.SOCK_STREAM:
+                    listener.listen()
+                port = listener.getsockname()[1]
+                assert port >= 49152
+                controls.append(listener)
+                request.extend(port.to_bytes(2,"big"))
+        restricted = ["/usr/bin/sandbox-exec", "-D", "RLQ_SOCKET="+work+"/engine.sock",
+                      "-D", "RLQ_WORK="+work, "-D", "RLQ_PROGRAM="+binary,
+                      "-D", "RLQ_KEY="+work+"/unused", "-p", profile]
+        for prefix,data,expected in [(restricted,request,73),([],request,1),
+                                     (restricted,request[:-1],1),(restricted,request+b"x",1),
+                                     (restricted,bytes(8),1)]:
+            result = subprocess.run(prefix+[binary,"--runtime-network-probe"],env={"LC_ALL":"C"},
+                                    cwd=work, input=data, capture_output=True,timeout=4)
+            assert result.returncode==expected and not result.stdout and not result.stderr, result
+            assert not select.select(controls,[],[],0.05)[0]
+        assert not list(Path(work).iterdir())
+    print("Private CLI worker verified four denials and refused unrestricted and malformed requests")
+
+
 if __name__=="__main__":
     assert sys.platform=="darwin"
     private_ipc()
     server_ipc()
+    worker()
