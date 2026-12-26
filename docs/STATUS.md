@@ -563,3 +563,7 @@ Actions, CLI, schema, locale and PTY tests updated. Both aliases passed menu set
 ### 1.11 Resume verified direct HTTPS ranges and recheck failed preconditions
 
 Source, actions, README, CI and disposable TLS tests updated. Four loopback suites passed including 8 MiB reuse, checkpoint corruption, changed validators, 416 reprobe, range refusal, retry delay and gate precedence. Formatting, policy, schema comparison, Clippy, locked build, 125 workspace tests, cargo deny, offline CLI Clippy, four cross-target checks and diff checks exited 0. Seven opt-in tests excluded. Live transport and hardware qualification remain pending.
+
+### 2.1 Audit runtime tar.gz and ZIP streams against an external inventory
+
+Updated engine archive checks, tests, dependencies and lockfile. Tested strict ustar/GNU headers and a Python zipfile fixture including forged role, link, CRC, size, offset, header, padding, trailing member and digest cases. Formatting, policy, schema comparison, workspace and offline CLI Clippy, locked build, 127 workspace tests, cargo deny, four offline cross-target checks and diff checks exited 0. Seven opt-in tests excluded. Live archive compatibility, signed inventory provisioning, staging and installation remain open.

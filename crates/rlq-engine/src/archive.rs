@@ -19,10 +19,16 @@ pub enum Error {
     Limit,
     Content,
 }
+mod bundle;
+pub use bundle::Report;
 #[derive(Default)]
 pub struct Inventory {
     files: BTreeMap<String, u64>,
     total: u64,
+    hashes: BTreeMap<String, String>,
+    programs: std::collections::BTreeSet<String>,
+    directories: BTreeMap<String, String>,
+    folded: std::collections::BTreeSet<String>,
 }
 impl Inventory {
     pub fn add(&mut self, path: &str, kind: Kind, bytes: u64) -> Result<(), Error> {
@@ -67,8 +73,30 @@ impl Inventory {
         {
             return Err(Error::Unsafe);
         }
-        if !paths::distinct(self.files.keys().map(String::as_str).chain([path])) {
+        // ASCII-only names permit incremental collision checks without
+        // rebuilding the entire tree for every untrusted member.
+        let key = path.to_ascii_lowercase();
+        if self.folded.contains(&key) || self.directories.contains_key(&key) {
             return Err(Error::Unsafe);
+        }
+        let mut parents = Vec::new();
+        for (i, _) in path.match_indices('/') {
+            let parent = path.get(..i).ok_or(Error::Unsafe)?;
+            let lower = parent.to_ascii_lowercase();
+            if self.folded.contains(&lower)
+                || self
+                    .directories
+                    .get(&lower)
+                    .is_some_and(|name| name != parent)
+            {
+                return Err(Error::Unsafe);
+            }
+            parents.push((lower, parent.to_owned()));
+        }
+        self.directories.extend(parents);
+        self.folded.insert(key);
+        if program {
+            self.programs.insert(path.to_owned());
         }
         self.files.insert(path.to_owned(), bytes);
         self.total = total;
@@ -161,3 +189,6 @@ mod tests {
         assert!(files.add("data", Kind::File, u64::MAX).is_err());
     }
 }
+
+#[cfg(test)]
+mod bundle_tests;
