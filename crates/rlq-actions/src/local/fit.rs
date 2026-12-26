@@ -1,3 +1,4 @@
+mod generation;
 use super::*;
 use rlq_fit::{Hardware, estimate};
 use rlq_model::{Candidate, Role};
@@ -341,7 +342,9 @@ impl Context {
         if !matches!(report.status, RunStatus::MissingRuntime) {
             return Ok(report);
         }
-        if let Some(candidate) = self.native_candidate(&v, key, pin)? {
+        if let Some(candidate) =
+            generation::Reviews::default().choose(self, &v, key, pin, &report)?
+        {
             if let Some(read) = report.drive_read.as_mut() {
                 let free = self
                     .local(false)?
@@ -542,26 +545,22 @@ impl Context {
                 outcomes.push(result)
             }
         }
-        // One read-only inventory review for this host and backend. Never
-        // promote an ineligible model or treat static evidence as a launch.
+        // Reuse verified candidates within this drill only. Each model has
+        // its own input binding and may prefer a different release.
         if let Some((key, pin)) = review {
-            let mut eligible = outcomes
+            let mut reviews = generation::Reviews::default();
+            for row in outcomes
                 .iter_mut()
                 .filter(|r| matches!(r.status, RunStatus::MissingRuntime))
-                .peekable();
-            if eligible.peek().is_some() {
-                match self.native_candidate(&v, key, pin) {
+            {
+                match reviews.choose(self, &v, key, pin, row) {
                     Ok(Some(candidate)) => {
-                        for row in eligible {
-                            row.runtime = Some(candidate.clone());
-                            row.status = RunStatus::RuntimeChecksPending;
-                        }
+                        row.runtime = Some(candidate);
+                        row.status = RunStatus::RuntimeChecksPending;
                     }
                     Ok(None) => (),
                     Err(Fault::Damage | Fault::UnknownIdentity) => {
-                        for row in eligible {
-                            row.status = RunStatus::RuntimeVerificationFailed;
-                        }
+                        row.status = RunStatus::RuntimeVerificationFailed;
                     }
                     Err(fault) => return Err(fault),
                 }

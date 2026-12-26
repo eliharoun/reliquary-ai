@@ -1135,6 +1135,12 @@ fn text(data: &Value) -> String {
                 safe(hash)
             ));
         }
+        if let Some(hash) = data
+            .pointer("/inputs/template_sha256")
+            .and_then(Value::as_str)
+        {
+            message.push_str(&format!("\n{}\n{}", t("run-template-digest"), safe(hash)));
+        }
         if let Some(context) = data.pointer("/inputs/context").and_then(Value::as_u64) {
             message.push_str(&format!("\n{}  {context}", t("fit-context")));
         }
@@ -1160,6 +1166,9 @@ fn text(data: &Value) -> String {
                 .and_then(Value::as_u64)
             {
                 message.push_str(&format!("\n{}  {required}", t("run-required-libraries")));
+            }
+            if runtime.get("generated_text") == Some(&Value::Bool(true)) {
+                message.push_str(&format!("\n{}", t("run-generated-text")));
             }
             cache_summary(&mut message, runtime, "cache_verified");
         }

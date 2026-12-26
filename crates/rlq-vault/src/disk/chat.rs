@@ -4,6 +4,7 @@ use super::*;
 pub struct ChatInputs {
     pub weights: Vec<(String, u64, String)>,
     pub slug: String,
+    pub template_sha256: String,
     pub context_limit: Option<u64>,
 }
 
@@ -64,6 +65,7 @@ impl Check {
         vault.unchanged()?;
         Ok(ChatInputs {
             weights: files,
+            template_sha256: selected.template_sha256.ok_or(BAD)?,
             slug: data
                 .get("slug")
                 .and_then(|v| v.as_str())
@@ -72,4 +74,44 @@ impl Check {
             context_limit: selected.context_limit,
         })
     }
+}
+
+/// Optional ranking evidence only. A mutable state file cannot introduce a
+/// trust root. Prefer the key fingerprint independently pinned for this seal.
+pub fn generations(v: &Vault, local: &Directory, model: Uuid) -> Result<Vec<serde_json::Value>> {
+    let Some(bytes) = limited(&v.state, &format!("{model}.json"), 1 << 20)? else {
+        return Ok(vec![]);
+    };
+    let Some(state) = records::parse(&bytes).ok() else {
+        return Ok(vec![]);
+    };
+    let Some(rows) = state
+        .get("generations")
+        .and_then(|r| r.as_array())
+        .filter(|a| a.len() <= 256)
+    else {
+        return Ok(vec![]);
+    };
+    let pin = local.pin(v.id, model)?.ok_or(BAD)?;
+    let public = records::public(&v.public_key).map_err(|_| BAD)?;
+    if records::digest(public.as_bytes()) != pin.fingerprint {
+        return Ok(vec![]);
+    }
+    let expected = json!(pin);
+    let verified = rows
+        .iter()
+        .rev()
+        .filter_map(|row| {
+            let record = row.get("record")?.as_str()?;
+            if record.len() > 4096 {
+                return None;
+            }
+            let signature = row.get("signature")?.as_str()?;
+            let proof =
+                records::generation(&v.public_key, record.as_bytes(), signature.as_bytes()).ok()?;
+            (proof.get("pin") == Some(&expected)).then_some(proof)
+        })
+        .collect();
+    v.state.verify()?;
+    Ok(verified)
 }

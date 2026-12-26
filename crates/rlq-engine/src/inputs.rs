@@ -5,6 +5,7 @@ pub struct InputSummary {
     pub weight_files: usize,
     pub weight_bytes: u64,
     pub inputs_sha256: String,
+    pub template_sha256: String,
 }
 
 #[cfg(unix)]
@@ -83,6 +84,7 @@ mod unix {
             generation.verify()?;
             let summary = InputSummary {
                 context: context.get(),
+                template_sha256: selection.template_sha256,
                 weight_files: files.len(),
                 weight_bytes: files
                     .iter()

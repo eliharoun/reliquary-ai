@@ -716,3 +716,5 @@ fit-listing-invalid = Supply a complete device listing on standard input.
     Specify the memory type with --on "dedicated + 32GB" or
     --on "integrated + 32GB". For Metal use --on "32GB Mac".
 fit-hypothetical = Using the supplied hardware description. No device was probed.
+run-template-digest = Embedded chat template SHA-256
+run-generated-text = Previous run generated text with these inputs and settings. Capability and isolation checks remain separate.

@@ -129,6 +129,7 @@ pub(crate) fn select_files(
                 manifest_sha256: info.manifest_sha256.clone(),
                 source_manifest_sha256: source.manifest_sha256,
                 pinned: pin.is_some(),
+                generated_text: false,
                 loader_verified: false,
                 launch_authorized: false,
             },

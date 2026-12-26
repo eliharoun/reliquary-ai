@@ -94,6 +94,7 @@ def trial(root):
     assert report["status"]=="missing_runtime"
     expected=[["files/"+name,len(data),sha256(data).hexdigest()] for name,data in sorted(FILES.items())]
     assert report["inputs"]==dict(context=4096,weight_files=len(expected),weight_bytes=sum(len(v) for v in FILES.values()),
+                                  template_sha256=sha256(b"inert").hexdigest(),
                                   inputs_sha256=sha256(json.dumps(expected,separators=(",",":")).encode()).hexdigest())
     assert not any(name in json.dumps(report) for name in FILES)
     if SPLIT:
@@ -104,6 +105,7 @@ def trial(root):
         human=subprocess.run(["target/debug/reliquary","--vault",vault,"run","sample","--dry-run"],
                              env=env,capture_output=True,check=True,timeout=30)
         assert report["inputs"]["inputs_sha256"].encode() in human.stdout
+        assert report["inputs"]["template_sha256"].encode() in human.stdout
         assert b"Context in tokens  4096" in human.stdout
         assert b"Verified weight files  2" in human.stdout and str(root).encode() not in human.stdout
         assert before=={p:p.lstat().st_mtime_ns for p in root.rglob("*")}

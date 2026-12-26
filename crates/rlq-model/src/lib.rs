@@ -346,6 +346,15 @@ pub fn gguf(reader: impl Read + Seek) -> Result<Facts> {
 }
 /// Share the validated tensor names with callers checking a full shard set.
 pub fn gguf_named(reader: impl Read + Seek) -> Result<(Facts, std::collections::BTreeSet<String>)> {
+    gguf_observe_template(reader, |_| {})
+}
+
+/// Observe only the exact embedded UTF-8 bytes after validating the file.
+/// Do not retain, render or interpret template source.
+pub fn gguf_observe_template(
+    reader: impl Read + Seek,
+    observe: impl FnOnce(&[u8]),
+) -> Result<(Facts, std::collections::BTreeSet<String>)> {
     let mut h = Header::new(reader)?;
     check(h.number::<4>()? == *b"GGUF" && matches!(h.u32()?, 2 | 3))?;
     let tensors = h.u64()?;
@@ -449,6 +458,11 @@ pub fn gguf_named(reader: impl Read + Seek) -> Result<(Facts, std::collections::
     for (a, b) in spans {
         check(a >= last && start.checked_add(b).is_some_and(|end| end <= h.len))?;
         last = b;
+    }
+    if let Some(Value::Text(value)) = meta.get("tokenizer.chat_template")
+        && !value.is_empty()
+    {
+        observe(value.as_bytes());
     }
     Ok((facts, names))
 }

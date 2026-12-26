@@ -116,6 +116,8 @@ def exercise(root, vault, run, *, budget=False):
     assert chosen["code_bytes"]==sum(len(data[name]) for name,role in roles.items() if role in ("server","library"))
     assert ".dylib" not in json.dumps(chosen)
     pin = check("--engine-version", "v1.9.0")["runtime"]
+    from generation_history import exercise as history_trial
+    history_trial(root,vault,auto,pin,check,drill)
     # A matching runtime cannot stand in for the missing evaluated weights.
     from helper_evidence import candidate, catalogue, domain, key as observer, public as observer_key
     evaluation = root/"evaluation"

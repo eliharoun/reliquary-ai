@@ -17,7 +17,7 @@ use std::{
 use uuid::Uuid;
 pub mod assets;
 mod chat;
-pub use chat::ChatInputs;
+pub use chat::{ChatInputs, generations};
 mod rate;
 pub use rate::{RunReads, SAMPLE_BYTES, inspect_run};
 mod runtime_removal;
@@ -517,6 +517,7 @@ struct Selected {
     weights: Vec<String>,
     tokenizer: bool,
     template: bool,
+    template_sha256: Option<String>,
 }
 /// Validate the complete inert weight set supplied by an authenticated
 /// inventory. This is structural evidence only, never execution approval.
@@ -580,8 +581,12 @@ fn select_gguf<'a>(payload: &Directory, files: impl Iterator<Item = &'a str>) ->
     use rlq_model::{Candidate, Role, role};
     let weights = files.filter(|path| role(path, None) == Role::Weights);
     let mut candidates = Vec::new();
+    let mut templates = BTreeMap::new();
     for path in weights {
-        let facts = rlq_model::gguf(payload.read_path(path)?).map_err(|_| BAD)?;
+        let (facts, _) = rlq_model::gguf_observe_template(payload.read_path(path)?, |bytes| {
+            templates.insert(path, records::digest(bytes));
+        })
+        .map_err(|_| BAD)?;
         ensure(role(path, Some(&facts)) == Role::Weights && facts.tensors > 0)?;
         candidates.push(Candidate { path, facts });
     }
@@ -605,6 +610,7 @@ fn select_gguf<'a>(payload: &Directory, files: impl Iterator<Item = &'a str>) ->
             .collect(),
         tokenizer: primary.facts.tokenizer,
         template: primary.facts.template,
+        template_sha256: templates.remove(primary.path),
     })
 }
 

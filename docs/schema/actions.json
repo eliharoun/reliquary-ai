@@ -933,6 +933,9 @@
           "commit": {
             "type": "string"
           },
+          "generated_text": {
+            "type": "boolean"
+          },
           "launch_authorized": {
             "type": "boolean"
           },
@@ -997,6 +1000,7 @@
           "manifest_sha256",
           "source_manifest_sha256",
           "pinned",
+          "generated_text",
           "cache_verified",
           "cache_copy_bytes",
           "cache_peak_bytes",
@@ -1138,6 +1142,9 @@
           "inputs_sha256": {
             "type": "string"
           },
+          "template_sha256": {
+            "type": "string"
+          },
           "weight_bytes": {
             "format": "uint64",
             "minimum": 0,
@@ -1153,7 +1160,8 @@
           "context",
           "weight_files",
           "weight_bytes",
-          "inputs_sha256"
+          "inputs_sha256",
+          "template_sha256"
         ],
         "type": "object"
       },
@@ -5301,6 +5309,9 @@
           "commit": {
             "type": "string"
           },
+          "generated_text": {
+            "type": "boolean"
+          },
           "launch_authorized": {
             "type": "boolean"
           },
@@ -5365,6 +5376,7 @@
           "manifest_sha256",
           "source_manifest_sha256",
           "pinned",
+          "generated_text",
           "cache_verified",
           "cache_copy_bytes",
           "cache_peak_bytes",
@@ -5447,6 +5459,9 @@
           "inputs_sha256": {
             "type": "string"
           },
+          "template_sha256": {
+            "type": "string"
+          },
           "weight_bytes": {
             "format": "uint64",
             "minimum": 0,
@@ -5462,7 +5477,8 @@
           "context",
           "weight_files",
           "weight_bytes",
-          "inputs_sha256"
+          "inputs_sha256",
+          "template_sha256"
         ],
         "type": "object"
       },
@@ -5680,6 +5696,9 @@
           "commit": {
             "type": "string"
           },
+          "generated_text": {
+            "type": "boolean"
+          },
           "launch_authorized": {
             "type": "boolean"
           },
@@ -5744,6 +5763,7 @@
           "manifest_sha256",
           "source_manifest_sha256",
           "pinned",
+          "generated_text",
           "cache_verified",
           "cache_copy_bytes",
           "cache_peak_bytes",
@@ -5826,6 +5846,9 @@
           "inputs_sha256": {
             "type": "string"
           },
+          "template_sha256": {
+            "type": "string"
+          },
           "weight_bytes": {
             "format": "uint64",
             "minimum": 0,
@@ -5841,7 +5864,8 @@
           "context",
           "weight_files",
           "weight_bytes",
-          "inputs_sha256"
+          "inputs_sha256",
+          "template_sha256"
         ],
         "type": "object"
       },

@@ -390,6 +390,13 @@ pub fn authenticate_runtime(key: &str, raw: &[u8], signature: &[u8]) -> Result<(
     verify_detached(b"Reliquary-ai runtime inventory v1\n", key, raw, signature)
 }
 
+pub(crate) fn generation(key: &str, raw: &[u8], signature: &[u8]) -> Result<Value> {
+    verify_detached(b"Reliquary-ai generated text v1\n", key, raw, signature)?;
+    let value = parse(raw)?;
+    time(string(&value, "date")?)?;
+    Ok(value)
+}
+
 /// Host evaluation records cannot substitute for runtime inventories.
 pub fn authenticate_evaluation(key: &str, raw: &[u8], signature: &[u8]) -> Result<()> {
     verify_detached(b"Reliquary-ai helper evaluation v1\n", key, raw, signature)
