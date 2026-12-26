@@ -2,6 +2,7 @@
 #[cfg(unix)]
 mod access;
 mod claude;
+mod codex;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use subtle::ConstantTimeEq;
 
@@ -24,6 +25,7 @@ struct Authorized<'a> {
     claude_text: bool,
 }
 pub struct Gateway {
+    codex_text: bool,
     #[cfg(unix)]
     access: Option<access::Access>,
     port: u16,
@@ -67,6 +69,7 @@ impl Gateway {
             upstream.insert(model.to_owned(), private);
         }
         Ok(Self {
+            codex_text: false,
             #[cfg(unix)]
             access: None,
             port,
@@ -172,7 +175,7 @@ impl Gateway {
         .into_iter()
         .find(|p| *p == path)
         .ok_or(Unsupported)?;
-        if !supported.contains(&route) {
+        if (self.codex_text && route != "/v1/responses") || !supported.contains(&route) {
             return Err(Unsupported);
         }
         let length = length
@@ -227,7 +230,11 @@ impl<'a> Authorized<'a> {
             if self.claude_text {
                 claude::normalize(&mut data)?;
             }
-            validate_text(route, &data)?;
+            if self.gateway.codex_text {
+                codex::normalize(&mut data)?;
+            } else {
+                validate_plain_text(route, &data)?;
+            }
             (Some(data), private.as_str())
         };
         Ok(Dispatch {
@@ -348,7 +355,18 @@ pub mod http;
 
 // Only the text subset has a defined mapping. In particular, never pass
 // engine-specific file readers, media fetches or tool definitions through.
+#[cfg(all(
+    feature = "gateway-http",
+    any(target_os = "macos", target_os = "linux")
+))]
 pub(crate) fn validate_text(route: &str, data: &serde_json::Value) -> Result<(), Denied> {
+    if route == "/v1/responses" && data.get("input").is_some_and(serde_json::Value::is_array) {
+        return codex::validate(data);
+    }
+    validate_plain_text(route, data)
+}
+
+fn validate_plain_text(route: &str, data: &serde_json::Value) -> Result<(), Denied> {
     let field = match route {
         "/v1/completions" => "prompt",
         "/v1/embeddings" | "/v1/responses" => "input",

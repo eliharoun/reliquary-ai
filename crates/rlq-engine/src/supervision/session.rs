@@ -46,6 +46,13 @@ impl Session {
             file,
         ))
     }
+    /// Restrict this session to one protocol. A missing Responses route
+    /// still fails authorization against the verified job scope.
+    pub fn codex_text(mut self) -> Self {
+        self.listener = self.listener.codex_text();
+        self
+    }
+
     pub fn address(&self) -> SocketAddrV4 {
         self.listener.gateway.bind_address()
     }

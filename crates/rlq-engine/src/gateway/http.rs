@@ -9,6 +9,7 @@ use hyper_util::rt::TokioIo;
 use std::{convert::Infallible, net::Ipv4Addr, time::Duration};
 use tokio::{net::TcpListener, time::timeout};
 
+mod codex_stream;
 mod errors;
 pub mod scheduled;
 
@@ -48,6 +49,11 @@ pub struct Listener {
     pub gateway: Gateway,
 }
 impl Listener {
+    /// Restrict this listener to the pinned Codex text protocol in both directions.
+    pub fn codex_text(mut self) -> Self {
+        self.gateway.codex_text = true;
+        self
+    }
     pub async fn bind(port: u16, model: &str) -> std::io::Result<Self> {
         Self::bind_scoped(port, &[model]).await
     }
@@ -84,6 +90,9 @@ impl Listener {
         let service = service_fn(|request: Request<Incoming>| async {
             let result =
                 match timeout(Duration::from_secs(10), decode(gateway, request, supported)).await {
+                    Ok(Ok(dispatch)) if gateway.codex_text => {
+                        backend(dispatch).await.and_then(codex_stream::filter)
+                    }
                     Ok(Ok(dispatch)) => backend(dispatch).await,
                     Ok(Err(error)) => Err(error),
                     Err(_) => Err(Denied::Limit),

@@ -8,12 +8,27 @@ use std::{
 #[test]
 #[ignore = "requires disposable signed Claude Code client"]
 fn claude() -> io::Result<()> {
+    exercise("/v1/messages")
+}
+
+#[test]
+#[ignore = "requires disposable signed Codex client"]
+fn codex() -> io::Result<()> {
+    exercise("/v1/responses")
+}
+
+fn exercise(route: &'static str) -> io::Result<()> {
     let path = std::env::var_os("RLQ_TEST_CHANNEL").ok_or(io::ErrorKind::InvalidInput)?;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
         .block_on(async {
             let listener = Listener::bind(0, "sample").await?;
+            let listener = if route == "/v1/responses" {
+                listener.codex_text()
+            } else {
+                listener
+            };
             let key = listener
                 .gateway
                 .private_key()
@@ -29,12 +44,23 @@ fn claude() -> io::Result<()> {
             timeout(Duration::from_secs(25), async {
                 for _ in 0..4 {
                     listener
-                        .serve_one(&["/v1/messages"], async |call| {
+                        .serve_one(&[route], async |call| {
                             let doc = call.body.ok_or(Denied::BadRequest)?;
-                            assert!(call.route == "/v1/messages" && call.upstream_key != key);
+                            assert!(call.route == route && call.upstream_key != key);
                             assert!(doc.get("metadata").is_none() && doc.get("tools").is_none());
                             assert!(doc.get("model").is_some_and(|v| v == "sample"));
                             assert!(doc.get("stream").is_some_and(|v| v == true));
+                            if route == "/v1/responses" {
+                                assert!(doc.get("client_metadata").is_none());
+                                assert!(doc.get("prompt_cache_key").is_none());
+                                assert!(
+                                    doc.pointer("/input/2/content/0/text")
+                                        .and_then(|v| v.as_str())
+                                        .is_some_and(|v| v.ends_with("Return the fixture marker."))
+                                );
+                                called.set(true);
+                                return Ok(Reply::Events(Body::from(RESPONSES)));
+                            }
                             assert!(doc.get("max_tokens").is_some_and(|v| v == 2048));
                             assert!(doc.get("system").is_some_and(|v| v.is_string()));
                             assert!(
@@ -76,5 +102,22 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":
 
 event: message_stop
 data: {"type":"message_stop"}
+
+"#;
+
+pub(super) const RESPONSES: &str = r#"event: response.created
+data: {"type":"response.created","response":{"id":"resp_fixture","status":"in_progress","output":[]}}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"msg_fixture","role":"assistant","content":[]}}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","output_index":0,"content_index":0,"item_id":"msg_fixture","delta":"synthetic-route-ok"}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"msg_fixture","role":"assistant","content":[{"type":"output_text","text":"synthetic-route-ok"}]}}
+
+event: response.completed
+data: {"type":"response.completed","response":{"id":"resp_fixture","status":"completed","output":[{"type":"message","id":"msg_fixture","role":"assistant","content":[{"type":"output_text","text":"synthetic-route-ok"}]}]}}
 
 "#;

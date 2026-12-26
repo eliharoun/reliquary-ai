@@ -110,6 +110,8 @@ codex -m <slug>
   -c model_providers.reliquary.env_key="RELIQUARY_API_KEY"
 ```
 
+The current Codex preview adds strict configuration checks, disabled web search and explicit feature exclusions for the text adapter. Run `python3 -B tests/contracts/codex_route.py` on an isolated Apple Silicon host with the signed Homebrew Codex 0.138.0 CLI and a locked workspace build. The test runs an ephemeral read-only exec session inside a second macOS sandbox. That sandbox permits only the chosen loopback port and blocks other executables. A private Unix socket supplies a temporary gateway credential to the harness. The test verifies receipt of a synthetic assistant message, with no model execution or tools. It cannot establish what the client would do without the outer sandbox.
+
 Warn below 64,000 usable tokens. Verify that requests actually reach the selected local model, streaming and tool calls work, and no remote fallback occurs. Distinguish third-party client network behaviour from the engine's isolation. If an installed version is unsupported, explain and stop.
 
 ### 4.4–4.6 Plain requests

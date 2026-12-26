@@ -94,6 +94,28 @@ impl Client {
                 ] {
                     args.extend(["-c".into(), setting]);
                 }
+                args.extend([
+                    "--strict-config".into(),
+                    "-c".into(),
+                    "web_search=disabled".into(),
+                ]);
+                for feature in [
+                    "shell_tool",
+                    "unified_exec",
+                    "multi_agent",
+                    "apps",
+                    "plugins",
+                    "hooks",
+                    "plugin_hooks",
+                    "browser_use",
+                    "computer_use",
+                    "image_generation",
+                    "tool_suggest",
+                    "shell_snapshot",
+                    "goals",
+                ] {
+                    args.extend(["--disable".into(), feature.to_owned()]);
+                }
                 ("codex", args, json!({}), "RELIQUARY_API_KEY")
             }
             Self::ClaudeCode => (
