@@ -12,6 +12,15 @@ pub use set::{BundlePlan, PendingVersion, StoredSelection, review_installed};
 mod stage;
 pub use source::{SourceEvidence, SourcePlan, verify_source};
 pub use stage::{StagePlan, Staged};
+pub(crate) const ELF_SYSTEM: &[&str] = &[
+    "libc.so.6",
+    "libpthread.so.0",
+    "libm.so.6",
+    "libdl.so.2",
+    "librt.so.1",
+    "libgcc_s.so.1",
+    "libstdc++.so.6",
+];
 mod imports;
 mod macho;
 pub use cache::CachePlan;

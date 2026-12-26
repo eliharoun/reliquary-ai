@@ -5,7 +5,9 @@ use rlq_vault::fsx::Stamp;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fs::File, io::Read, os::unix::fs::MetadataExt};
 
-#[cfg(all(target_os = "macos", feature = "gateway-http"))]
+#[cfg(all(feature = "gateway-http", any(target_os = "linux", test)))]
+mod linux;
+#[cfg(all(feature = "gateway-http", target_os = "macos"))]
 mod mappings;
 
 type Stage = Option<(rlq_vault::fsx::SessionTree, PathBuf)>;
@@ -14,6 +16,8 @@ struct Held {
     path: PathBuf,
     file: File,
     stamp: Stamp,
+    #[cfg(all(feature = "gateway-http", target_os = "linux"))]
+    code: bool,
 }
 
 const DENY: io::ErrorKind = io::ErrorKind::PermissionDenied;
@@ -35,7 +39,7 @@ impl Held {
 pub(super) struct Assets {
     files: Vec<Held>,
     stage: Stage,
-    #[cfg(all(target_os = "macos", feature = "gateway-http"))]
+    #[cfg(feature = "gateway-http")]
     rejected: std::sync::OnceLock<()>,
     pub(super) generation: rlq_vault::layout::Generation,
 }
@@ -92,13 +96,15 @@ impl Assets {
                 return Err(DENY.into());
             }
             files.push(Held {
+                #[cfg(all(feature = "gateway-http", target_os = "linux"))]
+                code: i == 0 || i > spec.inputs.files().len(),
                 path: path.clone(),
                 file,
                 stamp,
             });
         }
         let assets = Self {
-            #[cfg(all(target_os = "macos", feature = "gateway-http"))]
+            #[cfg(feature = "gateway-http")]
             rejected: std::sync::OnceLock::new(),
             stage,
             files,
@@ -115,7 +121,7 @@ impl Assets {
         Ok(())
     }
     pub(super) fn check(&self) -> io::Result<()> {
-        #[cfg(all(target_os = "macos", feature = "gateway-http"))]
+        #[cfg(feature = "gateway-http")]
         if self.rejected.get().is_some() {
             return Err(DENY.into());
         }
@@ -124,5 +130,26 @@ impl Assets {
         }
         self.files.iter().try_for_each(Held::check)?;
         self.generation.verify().map_err(|_| DENY.into())
+    }
+}
+
+#[cfg(feature = "gateway-http")]
+use crate::health::Reason;
+#[cfg(feature = "gateway-http")]
+impl Job {
+    pub(in crate::supervision) async fn check_mappings(&self) -> Result<(), Reason> {
+        let result = self.inspect_images().await;
+        if result == Err(Reason::Identity) {
+            let _ = self.assets.rejected.set(());
+        }
+        result
+    }
+    #[cfg(test)]
+    pub(in crate::supervision) async fn reject_wrong_program(&mut self) {
+        assert_eq!(self.check_mappings().await, Ok(()));
+        self.assets.files.reverse();
+        assert_eq!(self.check_mappings().await, Err(Reason::Identity));
+        self.assets.files.reverse();
+        assert_eq!(self.alive(), Err(Reason::Identity));
     }
 }

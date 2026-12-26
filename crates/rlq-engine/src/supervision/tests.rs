@@ -243,7 +243,7 @@ fn watcher() -> Test {
             return Ok(());
         }
     }
-    #[cfg(all(target_os = "macos", feature = "gateway-http"))]
+    #[cfg(feature = "gateway-http")]
     if Path::new("mapping").exists() {
         until(|| Path::new("private/descendant").exists())?;
         tokio::runtime::Builder::new_current_thread()
@@ -369,7 +369,7 @@ fn f25_orphan_prevention() -> Test {
         ("model", "Refused"),
         ("swap", "Refused"),
         ("writer", "Refused"),
-        #[cfg(all(target_os = "macos", feature = "gateway-http"))]
+        #[cfg(feature = "gateway-http")]
         ("mapping", "Refused"),
         ("extra", "Refused"),
         ("missing", "Refused"),

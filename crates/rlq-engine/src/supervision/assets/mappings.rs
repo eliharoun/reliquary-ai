@@ -167,23 +167,7 @@ async fn observe(pid: u32, live: impl Fn() -> Result<(), Reason>) -> Result<Vec<
 }
 
 impl Job {
-    pub(in crate::supervision) async fn check_mappings(&self) -> Result<(), Reason> {
-        let result = self.inspect_images().await;
-        if result == Err(Reason::Identity) {
-            let _ = self.assets.rejected.set(());
-        }
-        result
-    }
-    #[cfg(test)]
-    pub(in crate::supervision) async fn reject_wrong_program(&mut self) {
-        assert_eq!(self.check_mappings().await, Ok(()));
-        self.assets.files.reverse();
-        assert_eq!(self.check_mappings().await, Err(Reason::Identity));
-        self.assets.files.reverse();
-        assert_eq!(self.alive(), Err(Reason::Identity));
-    }
-
-    async fn inspect_images(&self) -> Result<(), Reason> {
+    pub(super) async fn inspect_images(&self) -> Result<(), Reason> {
         let files = &self.assets.files;
         let program = files.first().ok_or(Reason::Identity)?;
         let allowed = files

@@ -182,16 +182,7 @@ impl Imports<'_> {
                     | "msvcrt.dll"
             )
         } else {
-            matches!(
-                leaf,
-                "libc.so.6"
-                    | "libpthread.so.0"
-                    | "libm.so.6"
-                    | "libdl.so.2"
-                    | "librt.so.1"
-                    | "libgcc_s.so.1"
-                    | "libstdc++.so.6"
-            )
+            super::ELF_SYSTEM.contains(&leaf)
         }
     }
 
