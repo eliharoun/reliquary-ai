@@ -464,6 +464,25 @@ struct Ledger {
     spent: u64,
     outstanding: std::collections::BTreeMap<String, u64>,
 }
+#[derive(serde::Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Excess {
+    day: i64,
+    total: u64,
+    requested: u64,
+    ledger: String,
+}
+impl Excess {
+    pub fn total(&self) -> u64 {
+        self.total
+    }
+    pub fn limit(&self) -> u64 {
+        DAILY
+    }
+    pub fn requested(&self) -> u64 {
+        self.requested
+    }
+}
 impl Ledger {
     fn advance(&mut self, day: i64) -> Result<()> {
         if day < self.day {
@@ -475,17 +494,28 @@ impl Ledger {
         }
         Ok(())
     }
-    fn reserve(&mut self, id: &str, n: u64) -> Result<()> {
-        if n == 0 || self.outstanding.len() >= 4096 || self.outstanding.contains_key(id) {
-            return Err(Fault::Invalid);
-        }
+    fn excess(&self, n: u64) -> Result<Option<Excess>> {
         let total = self
             .outstanding
             .values()
             .try_fold(self.spent, |a, b| a.checked_add(*b))
             .and_then(|a| a.checked_add(n))
             .ok_or(Fault::Restricted)?;
-        if total > DAILY {
+        if total <= DAILY || n == 0 {
+            return Ok(None);
+        }
+        Ok(Some(Excess {
+            day: self.day,
+            total,
+            requested: n,
+            ledger: digest(self)?,
+        }))
+    }
+    fn reserve(&mut self, id: &str, n: u64, permit: Option<&Excess>) -> Result<()> {
+        if n == 0 || self.outstanding.len() >= 4096 || self.outstanding.contains_key(id) {
+            return Err(Fault::Invalid);
+        }
+        if self.excess(n)?.as_ref() != permit {
             return Err(Fault::Restricted);
         }
         self.outstanding.insert(id.into(), n);
@@ -507,10 +537,7 @@ pub struct Reservation {
     home: PathBuf,
     id: String,
 }
-fn accounting(home: &Path, op: impl FnOnce(&mut Ledger) -> Result<()>) -> Result<()> {
-    let local = Directory::absolute(home)?;
-    local.require_local_write()?;
-    let lock = local.lock(local.local_id(true)?)?;
+fn read_ledger(local: &Directory) -> Result<(Ledger, bool)> {
     let mut ledger: Ledger = if let Some(file) = optional(local.read("usage.json"))? {
         let mut data = Vec::new();
         file.take(1_048_577)
@@ -536,7 +563,7 @@ fn accounting(home: &Path, op: impl FnOnce(&mut Ledger) -> Result<()>) -> Result
             }
             if !local.worker_running(id)? {
                 let actual = approval::interrupted_charge(
-                    &local,
+                    local,
                     id,
                     *ledger.outstanding.get(&key).ok_or(Fault::Damage)?,
                 )?;
@@ -544,9 +571,17 @@ fn accounting(home: &Path, op: impl FnOnce(&mut Ledger) -> Result<()>) -> Result
             }
         }
     }
+    let recovered = ledger.outstanding.len() != outstanding;
+    Ok((ledger, recovered))
+}
+fn accounting(home: &Path, op: impl FnOnce(&mut Ledger) -> Result<()>) -> Result<()> {
+    let local = Directory::absolute(home)?;
+    local.require_local_write()?;
+    let lock = local.lock(local.local_id(true)?)?;
+    let (mut ledger, recovered) = read_ledger(&local)?;
     // Persist the recovery independently of the next reservation. Otherwise
     // a refused new request could keep charging a dead job on later days.
-    if ledger.outstanding.len() != outstanding {
+    if recovered {
         lock.save_usage(&serde_json::to_vec(&ledger).map_err(|_| Fault::Storage)?)?;
     }
     op(&mut ledger)?;
@@ -555,11 +590,16 @@ fn accounting(home: &Path, op: impl FnOnce(&mut Ledger) -> Result<()>) -> Result
 }
 impl Context {
     pub fn reserve_transfer(&self, max_bytes: u64) -> Result<Reservation> {
-        self.reserve_with_id(Uuid::now_v7(), max_bytes)
+        self.reserve_with_id(Uuid::now_v7(), max_bytes, None)
     }
-    fn reserve_with_id(&self, id: Uuid, max_bytes: u64) -> Result<Reservation> {
+    fn reserve_with_id(
+        &self,
+        id: Uuid,
+        max_bytes: u64,
+        permit: Option<&Excess>,
+    ) -> Result<Reservation> {
         let id = id.to_string();
-        accounting(&self.home, |ledger| ledger.reserve(&id, max_bytes))?;
+        accounting(&self.home, |ledger| ledger.reserve(&id, max_bytes, permit))?;
         Ok(Reservation {
             home: self.home.clone(),
             id,
@@ -575,14 +615,33 @@ impl Reservation {
 fn quota_midnight_and_replay() -> Result<()> {
     let mut ledger = Ledger::default();
     ledger.advance(1)?;
-    ledger.reserve("a", DAILY - 1)?;
-    assert!(ledger.reserve("b", 2).is_err());
+    ledger.reserve("a", DAILY - 1, None)?;
+    assert!(ledger.reserve("b", 2, None).is_err());
     ledger.advance(2)?;
-    assert!(ledger.reserve("b", 2).is_err());
+    assert!(ledger.reserve("b", 2, None).is_err());
     ledger.settle("a", 10)?;
     assert!(ledger.settle("a", 0).is_err());
     assert!(ledger.advance(1).is_err());
-    ledger.reserve("b", DAILY - 10)?;
-    assert!(ledger.reserve("c", 1).is_err());
+    ledger.reserve("b", DAILY - 10, None)?;
+    assert!(ledger.reserve("c", 1, None).is_err());
+    Ok(())
+}
+
+#[test]
+fn exact_overage_invalidated_by_rollover_and_other_claims() -> Result<()> {
+    let mut ledger = Ledger::default();
+    ledger.advance(7)?;
+    ledger.reserve("a", DAILY, None)?;
+    let permit = ledger.excess(4)?.ok_or(Fault::Invalid)?;
+    assert!(ledger.reserve("b", 5, Some(&permit)).is_err());
+    ledger.advance(8)?;
+    assert!(ledger.reserve("b", 4, Some(&permit)).is_err());
+    let today = ledger.excess(4)?.ok_or(Fault::Invalid)?;
+    ledger.settle("a", DAILY)?;
+    assert!(ledger.reserve("b", 4, Some(&today)).is_err());
+    let fresh = ledger.excess(4)?.ok_or(Fault::Invalid)?;
+    ledger.reserve("b", 4, Some(&fresh))?;
+    assert!(ledger.reserve("c", 4, Some(&fresh)).is_err());
+    assert!(ledger.excess(u64::MAX).is_err());
     Ok(())
 }

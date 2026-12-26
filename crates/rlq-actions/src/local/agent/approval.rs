@@ -17,6 +17,12 @@ struct Ticket {
     vault: PathBuf,
     scope: String,
 }
+#[derive(serde::Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Grant {
+    hash: String,
+    excess: Option<Excess>,
+}
 pub struct Review {
     request: Ticket,
     context: Context,
@@ -86,7 +92,27 @@ impl Review {
         }
         Ok(())
     }
-    pub fn approve(self, typed: &str) -> Result<()> {
+    fn budget_at(&self, local: &Directory) -> Result<Option<Excess>> {
+        if self.plan().copy_bytes == 0 {
+            return Ok(None);
+        }
+        read_ledger(local)?.0.excess(self.plan().copy_bytes)
+    }
+    pub fn budget(&self) -> Result<Option<Excess>> {
+        let local = self.context.local(false)?.ok_or(Fault::Missing)?;
+        let _lock = local.lock(local.local_id(false)?)?;
+        self.budget_at(&local)
+    }
+    pub fn approve(
+        self,
+        typed: &str,
+        excess: Option<Excess>,
+        confirmation: Option<&str>,
+    ) -> Result<()> {
+        if excess.as_ref().map(|x| x.total.to_string()).as_deref() != confirmation {
+            return Err(Fault::Cancelled);
+        }
+
         if typed != self.plan().plan_id {
             return Err(Fault::Cancelled);
         }
@@ -105,10 +131,17 @@ impl Review {
         if Timestamp::now().as_second() >= self.plan().expires_at {
             return Err(Fault::Expired);
         }
+        if self.budget_at(&local)? != excess {
+            return Err(Fault::Changed);
+        }
+        let grant = Grant {
+            hash: self.plan().plan_hash.clone(),
+            excess,
+        };
         local.agent_put(
             self.id,
             AgentRecord::Approved,
-            self.plan().plan_hash.as_bytes(),
+            &serde_json::to_vec(&grant).map_err(|_| Fault::Invalid)?,
         )?;
         Ok(())
     }
@@ -169,20 +202,22 @@ impl Look {
 }
 
 impl Review {
-    fn authorised(&self, local: &Directory) -> Result<()> {
+    fn authorised(&self, local: &Directory) -> Result<Grant> {
         let plan = self.plan();
         let now = Timestamp::now().as_second();
         if now < plan.created_at || now >= plan.expires_at {
             return Err(Fault::Expired);
         }
-        if local.agent_read(self.id, AgentRecord::Approved)? != plan.plan_hash.as_bytes()
+        let raw = local.agent_read(self.id, AgentRecord::Approved)?;
+        let grant: Grant = serde_json::from_slice(&raw).map_err(|_| Fault::Damage)?;
+        if grant.hash != plan.plan_hash
             || local.agent_read(self.id, AgentRecord::Request)?
                 != serde_json::to_vec(&self.request).map_err(|_| Fault::Damage)?
             || optional(local.read(&format!("{}.receipt", self.id)))?.is_some()
         {
             return Err(Fault::Restricted);
         }
-        Ok(())
+        Ok(grant)
     }
 }
 
@@ -357,12 +392,15 @@ impl Review {
             Ok(())
         };
         active()?;
-        self.authorised(local)?;
+        let grant = self.authorised(local)?;
         self.validate()?;
         active()?;
         let p = self.plan();
         let reservation = (p.copy_bytes > 0)
-            .then(|| self.context.reserve_with_id(self.id, p.copy_bytes))
+            .then(|| {
+                self.context
+                    .reserve_with_id(self.id, p.copy_bytes, grant.excess.as_ref())
+            })
             .transpose()?;
         let meter = Meter {
             local,
@@ -385,7 +423,9 @@ impl Review {
                 let _ = local.agent_put(self.id, record, e.phase.as_bytes());
             },
             |current| {
-                self.authorised(current)?;
+                if self.authorised(current)? != grant {
+                    return Err(Fault::Changed);
+                }
                 if current.identity() != local.identity()
                     || Claim::read(current, self.id)? != *claim
                     || self.context.scope()? != self.request.scope

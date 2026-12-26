@@ -673,3 +673,7 @@ Vault, actions, CLI, locale, README and tests updated. The first disconnect fixt
 ### 4.1 Meter actual payloads and stop delegated copies before sealing
 
 Vault, actions, locale, README and delegation tests updated. Reproduced the duplicate overcharge before the fix. Stdio and PTY tests passed zero-byte duplicate reuse, eight-byte backup, simulated interrupted settlement, active 32 MiB cancellation, exact charge and no new model on cancellation. Backup, MCP, ask, language, policy, schemas, format, Clippy, build, 136 default tests, cargo deny, offline Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. Abrupt loss without signed final evidence charges the full reservation. Over-budget review, network jobs and permanent controls remain pending.
+
+### 4.1 Require separate exact human consent for daily transfer exceptions
+
+Actions, CLI, locale, README and delegation tests updated. Initially the existing plan prompt recorded approval without a distinct exception prompt. The revised disposable ledger and PTY tests passed a one-byte overage, blank and incorrect refusal, replay, changed ledger and budget injection. Unit tests cover rollover, identical totals with different reservations and overflow. MCP, terminal, ask, language, policy, schemas, format, Clippy, build, 137 default tests, cargo deny, offline Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. Network delegation and permanent actions remain pending.

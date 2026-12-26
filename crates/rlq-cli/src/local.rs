@@ -329,7 +329,22 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         emit(true, &format!("{}  {}", t("agent-expiry"), plan.expires_at))?;
         emit(true, &format!("{}  {}", t("confirmation-id"), plan_id))?;
         let answer = line("agent-type")?;
-        review.approve(&answer)?;
+        if &answer != plan_id {
+            return Err(Fault::Cancelled);
+        }
+        let budget = review.budget()?;
+        let confirmation = if let Some(quote) = &budget {
+            emit(true, &format!("{}  {}", t("agent-limit"), quote.limit()))?;
+            emit(
+                true,
+                &format!("{}  {}", t("agent-requested"), quote.requested()),
+            )?;
+            emit(true, &format!("{}  {}", t("agent-combined"), quote.total()))?;
+            Some(line("agent-overage")?)
+        } else {
+            None
+        };
+        review.approve(&answer, budget, confirmation.as_deref())?;
         return Ok((0, success("approve", json!(t("agent-approved")), &[])));
     }
     let stored = o.apply_plan.as_deref().map(load).transpose()?;

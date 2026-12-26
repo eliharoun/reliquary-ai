@@ -441,3 +441,7 @@ agent-approved = Approval recorded. No vault changes have been made.
 agent-apply = Start the approved offline action once. It can change the vault.
 agent-job = Read progress for this session’s job.
 agent-cancel = Stop during preflight or payload copying. Sealing cannot be stopped.
+agent-limit = This transfer exceeds the daily limit in bytes (UTC)
+agent-requested = Additional bytes requested
+agent-combined = Combined byte total including active reservations
+agent-overage = Type the combined byte total to allow this exception once. Enter cancels.

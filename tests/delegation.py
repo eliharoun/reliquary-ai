@@ -42,7 +42,7 @@ def client(env,drive,*flags):
             p.terminate()
             p.wait(timeout=3)
 
-def approve(env,plan,answer,expected):
+def approve(env,plan,answer,expected,budget=None):
     m,s=pty.openpty()
     try:
         with subprocess.Popen([BIN,"approve",plan],env=env,stdin=s,stdout=s,stderr=s) as p:
@@ -50,6 +50,7 @@ def approve(env,plan,answer,expected):
                 data=bytearray()
                 deadline=time.monotonic()+10
                 sent=False
+                confirmed=False
                 while time.monotonic()<deadline:
                     if select.select([m],[],[],.1)[0]:
                         data.extend(os.read(m,4096))
@@ -57,9 +58,14 @@ def approve(env,plan,answer,expected):
                             assert plan.encode() in data and b"mcp.save." in data
                             os.write(m,answer.encode()+b"\n")
                             sent=True
+                        if not confirmed and b"Type the combined byte total" in data:
+                            assert b"50000000000" in data and budget is not None,data
+                            os.write(m,budget.encode()+b"\n")
+                            confirmed=True
                     elif p.poll() is not None:
                         break
                 assert p.poll()==expected,bytes(data)
+                assert confirmed==(budget is not None),data
                 return bytes(data)
             finally:
                 if p.poll() is None:p.kill()
@@ -177,14 +183,24 @@ def trial(root):
         assert call("get_job",job)["state"]=="cancelled"
         assert not (home/(pid+".receipt")).exists()
         ledger=home/"usage.json"
-        usage["spent"]=50_000_000_000
-        ledger.write_text(json.dumps(usage))
-        for change in (False,True):
-            pid=authorised()
-            if change:
+        for change in ("crossed","quote_changed","source_changed"):
+            if change=="quote_changed":
+                pid=call("plan_add",{})["plan_id"]
+                call("request_approval",dict(plan_id=pid))
+                for wrong in ("","yes","50000000000"):
+                    approve(env,pid,pid,130,wrong)
+                call("apply_plan",dict(plan_id=pid),True)
+                approve(env,pid,pid,0,str(50_000_000_000+(8<<20)))
+                usage["spent"]+=1
+            else:
                 usage["spent"]=7
                 ledger.write_text(json.dumps(usage))
-                (large/"new").write_text("stale")
+                pid=authorised()
+                if change=="source_changed":
+                    (large/"new").write_text("stale")
+                else:
+                    usage["spent"]=50_000_000_000
+            ledger.write_text(json.dumps(usage))
             job=call("apply_plan",dict(plan_id=pid))
             deadline=time.monotonic()+10
             while time.monotonic()<deadline and call("get_job",job)["state"]=="preflight":
@@ -261,6 +277,22 @@ def trial(root):
         assert after["spent"]==spent["spent"]+state["completed_bytes"] and not after["outstanding"]
         assert len(cli("list")["models"])==3
         call("apply_plan",dict(plan_id=partial),True)
+    # A real one-shot overage on a tiny disposable transfer.
+    over=root/"over"
+    over.mkdir()
+    (over/"one").write_bytes(b"x")
+    after["spent"]=50_000_000_000
+    ledger.write_text(json.dumps(after))
+    with client(env,drive,"--level","save","--add-from",over) as (call,_):
+        pid=call("plan_add",{})["plan_id"]
+        call("request_approval",dict(plan_id=pid))
+        call("apply_plan",dict(plan_id=pid,budget=50_000_000_001),True)
+        approve(env,pid,pid,0,"50000000001")
+        job=call("apply_plan",dict(plan_id=pid))
+        finish(job)
+        call("apply_plan",dict(plan_id=pid),True)
+        assert json.loads(ledger.read_text())["spent"]==50_000_000_001
+    print("Terminal overage, ledger races and one-use budget passed")
     print("Duplicate reuse, resumed accounting, backup and active cancellation passed")
     print("Detached transfer, private status, forged worker input and interrupt passed")
     print("Approval, replay, scoped jobs, quota, cancellation and stale input passed")
