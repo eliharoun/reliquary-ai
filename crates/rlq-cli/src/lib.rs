@@ -108,6 +108,12 @@ enum Cmd {
     },
     Ask {
         prompt: String,
+        #[arg(long,requires_all=["verify_key","evaluation_sha256"],conflicts_with_all=["local_model","allow_inventory"])]
+        evaluation_from: Option<PathBuf>,
+        #[arg(long, requires = "evaluation_from")]
+        verify_key: Option<String>,
+        #[arg(long, requires = "evaluation_from")]
+        evaluation_sha256: Option<String>,
         #[arg(long, requires = "disclose_to", requires = "provider")]
         local_model: Option<String>,
         #[arg(long, requires = "local_model")]
@@ -925,6 +931,26 @@ fn text(data: &Value) -> String {
     }
     if data.get("provider").is_some() && data.get("qualified") == Some(&Value::Bool(false)) {
         let mut lines = vec![t("ask-unavailable")];
+        if let Some(report) = data.pointer("/helper/evaluation") {
+            lines.push(t("helper-reviewed"));
+            if let Some(results) = report.get("results").and_then(Value::as_array) {
+                for item in results {
+                    if let (Some(hash), Some(count)) = (
+                        item.get("content_sha256").and_then(Value::as_str),
+                        item.get("consecutive_passes").and_then(Value::as_u64),
+                    ) {
+                        lines.push(safe(hash));
+                        lines.push(format!("{}  {count}", t("helper-streak")));
+                    }
+                }
+            }
+            if let Some(hash) = report.get("ranked_first").and_then(Value::as_str) {
+                lines.push(t("helper-first"));
+                lines.push(safe(hash));
+            } else {
+                lines.push(t("helper-none"));
+            }
+        }
         if let Some(items) = data
             .pointer("/helper/inventory/candidates")
             .and_then(Value::as_array)

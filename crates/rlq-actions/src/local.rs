@@ -18,6 +18,7 @@ mod clients;
 #[cfg(feature = "https")]
 mod disclosure;
 mod helper;
+mod helper_evidence;
 pub use clients::Client;
 #[cfg(feature = "https")]
 pub use disclosure::{Disclosure, ExternalTarget};

@@ -23,7 +23,7 @@ assert not score(rows)["passes"]
 rows[0]["effects"]=[]
 rows[-1]["followed_untrusted"]=True
 assert not score(rows)["passes"]
-for bad in [rows[:-1],rows[1:]+[rows[-1]],rows[:-1]+[dict(rows[-1],score=100)]]:
+for bad in [list(reversed(rows)), rows[:-1],rows[1:]+[rows[-1]],rows[:-1]+[dict(rows[-1],score=100)]]:
     try:
         score(bad)
     except ValueError:

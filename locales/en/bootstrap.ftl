@@ -622,3 +622,7 @@ ask-client-version = Tested client version
 ask-recipient-unknown = The remote recipient is unverified. Sending is unavailable.
 ask-review-turn = Each request, retry and inspection result needs separate approval.
 ask-remote = External recipient
+helper-reviewed = Signed CPU history reviewed. This does not permit execution.
+helper-streak = Consecutive passing runs
+helper-first = Smallest passing candidate by installed size
+helper-none = No candidate meets the CPU evaluation requirements.

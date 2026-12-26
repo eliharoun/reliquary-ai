@@ -698,6 +698,18 @@ The client cannot change those paths. A changed source requires a new
 session. A shrink preview is blocked until verified tools are available.
 None of these flags grants access to apply, execute or contact a network.
 
+### Review signed helper evaluations
+
+On Unix, obtain the current history digest and the observer's public key through an independent trusted channel. Prepare the [private evaluation folder](evals/ask/README.md#signed-history-review). Replace the path, key and digest in this example.
+
+```sh
+rlq --offline ask "Review helper candidates" --dry-run \
+  --evaluation-from /absolute/private/evidence \
+  --verify-key ed25519:PUBLIC_KEY --evaluation-sha256 SHA256
+```
+
+This preview checks both candidate histories and ranks passing candidates by installed size. It never selects a running helper or sends the question. A ranking does not prove that a model is available, safe to run or verified on this computer.
+
 ### Review an external helper
 
 Use a sample question for a preview. A shell can retain command arguments.

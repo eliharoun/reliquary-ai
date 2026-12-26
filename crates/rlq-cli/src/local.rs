@@ -300,6 +300,9 @@ fn ask_menu(o: &mut Options) -> Result<Cmd> {
     }
     Ok(Cmd::Ask {
         prompt,
+        evaluation_from: None,
+        verify_key: None,
+        evaluation_sha256: None,
         provider: provider.map(|(name, _)| name.into()),
         local_model,
         disclose_to: provider.map(|(_, target)| target.into()),
@@ -739,6 +742,9 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }
         Some(Cmd::Ask {
             prompt,
+            evaluation_from,
+            verify_key,
+            evaluation_sha256,
             provider,
             local_model,
             disclose_to,
@@ -754,6 +760,11 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 return Err(Fault::Invalid);
             }
             let mut view = ask_status(&prompt, provider.as_deref())?;
+            if evaluation_from.is_some()
+                && (!o.dry_run || provider.as_deref().unwrap_or("vault") != "vault")
+            {
+                return Err(Fault::Invalid);
+            }
             if let (Some(model), Some(target)) = (local_model, disclose_to) {
                 #[cfg(feature = "https")]
                 return Ok((
@@ -826,9 +837,21 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 return Err(Fault::Invalid);
             }
             if o.dry_run && provider.as_deref().unwrap_or("vault") == "vault" {
+                let mut helper = cx.helper_preview()?;
+                if let Some(dir) = evaluation_from {
+                    let report = cx.helper_evidence(
+                        &dir,
+                        verify_key.as_deref().ok_or(Fault::Invalid)?,
+                        evaluation_sha256.as_deref().ok_or(Fault::Invalid)?,
+                    )?;
+                    helper
+                        .as_object_mut()
+                        .ok_or(Fault::Invalid)?
+                        .insert("evaluation".into(), report);
+                }
                 view.as_object_mut()
                     .ok_or(Fault::Invalid)?
-                    .insert("helper".into(), cx.helper_preview()?);
+                    .insert("helper".into(), helper);
             }
             if o.dry_run {
                 return Ok((0, success("ask", view, &[])));
