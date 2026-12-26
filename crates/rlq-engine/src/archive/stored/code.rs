@@ -17,12 +17,17 @@ enum Location {
     Fixture,
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) struct Review {
+    pub(super) runtime: crate::release::Candidate,
+    pub(super) key: String,
+    pub(super) os: String,
+    pub(super) versions: rlq_vault::fsx::Object,
+}
+
 pub(crate) struct SelectedCode {
-    #[cfg(all(
-        feature = "gateway-http",
-        any(target_os = "linux", target_os = "macos")
-    ))]
-    pub(crate) review: Option<(crate::release::Candidate, String, String)>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(super) review: Option<Review>,
     location: Location,
     server: Asset,
     libraries: Vec<Asset>,
@@ -65,10 +70,7 @@ impl SelectedCode {
         }
         Ok(Self {
             required,
-            #[cfg(all(
-                feature = "gateway-http",
-                any(target_os = "linux", target_os = "macos")
-            ))]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             review: None,
             location: Location::Missing,
             server: server.ok_or(Payload)?,
@@ -93,6 +95,80 @@ impl SelectedCode {
             #[cfg(test)]
             Location::Fixture => Ok(()),
         }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn recheck_launch(
+        &self,
+        generation: &rlq_vault::layout::Generation,
+        payload: &Path,
+    ) -> std::io::Result<()> {
+        use std::io::ErrorKind::PermissionDenied as Deny;
+        #[cfg(test)]
+        if matches!(self.location, Location::Fixture) {
+            return Ok(());
+        }
+        let versions = generation.runtime_versions().map_err(|_| Deny)?;
+        let base = payload.parent().and_then(Path::parent).ok_or(Deny)?;
+        let home = Directory::absolute(base).map_err(|_| Deny)?;
+        self.recheck_selection(&versions, &home, payload)?;
+        generation.verify().map_err(|_| Deny.into())
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn recheck_selection(
+        &self,
+        versions: &Directory,
+        home: &Directory,
+        payload: &Path,
+    ) -> std::io::Result<crate::release::Candidate> {
+        use std::io::ErrorKind::PermissionDenied as Deny;
+        let review = self.review.as_ref().ok_or(Deny)?;
+        let old = &review.runtime;
+        let Location::Cache(snapshot) = &self.location else {
+            return Err(Deny.into());
+        };
+        if !old.cache_verified
+            || review.versions != versions.identity()
+            || old.server_sha256 != self.server.digest
+        {
+            return Err(Deny.into());
+        }
+        self.verify_cache(payload)?;
+        snapshot.check_home(home).map_err(|_| Deny)?;
+        let current = select(
+            versions,
+            home,
+            &old.target,
+            &review.os,
+            &review.key,
+            Some(&old.version),
+        )
+        .map_err(|_| Deny)?
+        .ok_or(Deny)?;
+        if !current.cache_verified
+            || current.version != old.version
+            || current.target != old.target
+            || current.signer != old.signer
+            || current.server_sha256 != old.server_sha256
+            || current.manifest_sha256 != old.manifest_sha256
+            || current.source_manifest_sha256 != old.source_manifest_sha256
+        {
+            return Err(Deny.into());
+        }
+        versions.verify().map_err(|_| Deny)?;
+        self.verify_cache(payload)?;
+        Ok(current)
+    }
+
+    #[cfg(all(
+        feature = "gateway-http",
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    pub(crate) fn recordable(&self) -> bool {
+        self.review.as_ref().is_some_and(|r| {
+            r.runtime.cache_verified && r.runtime.server_sha256 == self.server.digest
+        })
     }
 
     pub(crate) fn program(&self) -> &Asset {
@@ -223,10 +299,7 @@ impl SelectedCode {
             server,
             libraries,
             required: BTreeSet::new(),
-            #[cfg(all(
-                feature = "gateway-http",
-                any(target_os = "linux", target_os = "macos")
-            ))]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             review: None,
             location: Location::Fixture,
         }

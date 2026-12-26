@@ -207,6 +207,43 @@ print(key,cache)
             measured,
         })
     };
+    // No execution. The reviewed private cache stays intact throughout.
+    let reviewed = prepare()?;
+    let preflight = || {
+        reviewed
+            .recording
+            .code
+            .recheck_launch(&reviewed.generation, &payload)
+    };
+    preflight()?;
+    let release = path.join("engines/llama.cpp/v1.10.0");
+    for item in [
+        "source.json.sig",
+        "macos-arm64-metal/engine.json.sig",
+        "macos-arm64-metal/payload/leaf.dylib",
+    ] {
+        let file = release.join(item);
+        let original = fs::read(&file)?;
+        let mut changed = original.clone();
+        *changed.first_mut().ok_or("empty file")? ^= 1;
+        fs::write(&file, &changed)?;
+        reviewed.recording.code.verify_cache(&payload)?;
+        assert!(preflight().is_err(), "{item}");
+        fs::write(&file, original)?;
+        preflight()?;
+    }
+    let old = path.join("engines/llama.cpp");
+    let moved = path.join("engines/other");
+    fs::rename(&old, &moved)?;
+    fs::create_dir(&old)?;
+    fs::rename(moved.join("v1.10.0"), &release)?;
+    assert!(preflight().is_err());
+    fs::rename(&release, moved.join("v1.10.0"))?;
+    fs::remove_dir(&old)?;
+    fs::rename(&moved, &old)?;
+    preflight()?;
+    drop(vault.writer(home.local_id(false)?)?);
+    assert!(preflight().is_err());
     let stale = prepare()?;
     drop(vault.writer(home.local_id(false)?)?);
     assert!(stale.save(&vault, &path, &home, 16 << 30).is_err());

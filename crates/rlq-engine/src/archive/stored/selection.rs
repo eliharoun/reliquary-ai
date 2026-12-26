@@ -134,14 +134,16 @@ pub(crate) fn select_files(
             launch_authorized: false,
         };
         let code = code.with_cache(cache);
-        #[cfg(all(
-            feature = "gateway-http",
-            any(target_os = "linux", target_os = "macos")
-        ))]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let code = {
             let mut bound = code;
             if candidate.cache_verified {
-                bound.review = Some((candidate.clone(), key.to_owned(), os.to_owned()));
+                bound.review = Some(code::Review {
+                    runtime: candidate.clone(),
+                    key: key.to_owned(),
+                    os: os.to_owned(),
+                    versions: versions.identity(),
+                });
             }
             bound
         };

@@ -88,6 +88,18 @@ impl Generation {
         }
         self.verify()
     }
+    /// Open only the runtime tree of the originally observed vault.
+    pub fn runtime_versions(&self) -> Result<Directory> {
+        self.verify()?;
+        let root = Directory::absolute(&self.path)?;
+        if root.identity() != self.root {
+            return Err(INVALID);
+        }
+        let versions = root.child("engines")?.child("llama.cpp")?;
+        versions.verify()?;
+        self.verify()?;
+        Ok(versions)
+    }
     pub fn verify(&self) -> Result<()> {
         let root = Directory::absolute(&self.path)?;
         let control = root.child(".reliquary")?;

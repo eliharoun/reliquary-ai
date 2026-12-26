@@ -404,6 +404,9 @@ impl Watcher {
             .generation
             .verify()
             .map_err(|_| io::ErrorKind::PermissionDenied)?;
+        spec.code
+            .recheck_launch(&spec.inputs.generation, &spec.payload)?;
+        self.check()?;
         let stage = spec.code.stage(&spec.payload, || self.check().is_err())?;
         #[cfg(target_os = "macos")]
         if let Some((tree, root)) = &stage {

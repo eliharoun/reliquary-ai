@@ -150,30 +150,23 @@ impl Job {
 pub(super) struct Recording {
     binding: rlq_vault::disk::GenerationBinding,
     model: PathBuf,
-    runtime: crate::release::Candidate,
     code: SelectedCode,
     payload: PathBuf,
-    key: String,
-    os: String,
     context: u32,
 }
 impl Recording {
     pub(super) fn take(
         mut inputs: SelectedInputs,
-        mut code: SelectedCode,
+        code: SelectedCode,
         payload: PathBuf,
     ) -> Option<Self> {
         let (binding, model) = inputs.binding.take()?;
-        let (runtime, key, os) = code.review.take()?;
-        if !runtime.cache_verified || runtime.server_sha256 != code.program().digest {
+        if !code.recordable() {
             return None;
         }
         Some(Self {
             binding,
             model,
-            runtime,
-            key,
-            os,
             context: inputs.context(),
             code,
             payload,
@@ -247,29 +240,7 @@ impl PendingChat {
             .child("engines")
             .and_then(|d| d.child("llama.cpp"))
             .map_err(|_| Deny)?;
-        r.code.verify_cache(&r.payload)?;
-        let old = r.runtime;
-        let current = crate::archive::stored::select(
-            &versions,
-            local,
-            &old.target,
-            &r.os,
-            &r.key,
-            Some(&old.version),
-        )
-        .map_err(|_| Deny)?
-        .ok_or(Deny)?;
-        if !current.cache_verified
-            || current.version != old.version
-            || current.target != old.target
-            || current.signer != old.signer
-            || current.server_sha256 != old.server_sha256
-            || current.manifest_sha256 != old.manifest_sha256
-            || current.source_manifest_sha256 != old.source_manifest_sha256
-        {
-            return Err(Deny.into());
-        }
-        r.code.verify_cache(&r.payload)?;
+        let current = r.code.recheck_selection(&versions, local, &r.payload)?;
         r.binding
             .record(
                 &tx,
