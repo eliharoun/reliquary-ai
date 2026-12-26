@@ -107,7 +107,16 @@ fn watcher() -> Test {
         #[cfg(feature = "gateway-http")]
         scope: Scope {
             model: "demo".into(),
-            routes: vec!["/v1/completions".into()],
+            routes: [
+                "/v1/completions",
+                "/v1/chat/completions",
+                "/v1/messages",
+                "/v1/messages/count_tokens",
+                "/v1/responses",
+                "/v1/embeddings",
+            ]
+            .map(String::from)
+            .into(),
         },
         #[cfg(target_os = "macos")]
         inputs: vec![env::current_dir()?.join("watch-fixture")],

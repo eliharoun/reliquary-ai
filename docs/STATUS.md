@@ -1003,3 +1003,7 @@ The earlier listener timed out behind an idle peer. After d590de6 the full suite
 ### 2.4 Return bounded localised gateway errors without echoing requests
 
 Loopback JSON parsing initially failed on an empty refusal. All six error classes and seven opt-in loopback tests passed. Three workspace cases refused writes below the space reserve. After cleaning only generated debug builds, the unchanged suite passed 176 tests and ignored 21. Language, formatting, policy, schemas, Clippy, locked build, deny, three Unix gateway type checks and diff passed. No installed client or real inference was tested.
+
+### 2.4 Detect interrupted typed streams across the supervised gateway
+
+After decoding HTTP chunks the new test reproduced premature success on a Messages delta. The supervised fixture now exercises all seven routes including exact stream content, truncated Messages and Responses, stripped client headers, error and incomplete events. All seven socket tests and the orphan prevention trial exited 0. Workspace tests passed 177 with 21 ignored. Formatting, policy, schema comparison, Clippy, locked build, deny, three Unix transport type checks and diff passed. These are synthetic wire tests and actual runtime support still requires independent qualification.

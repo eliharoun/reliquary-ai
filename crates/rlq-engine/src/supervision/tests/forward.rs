@@ -4,6 +4,9 @@ use axum::body::to_bytes;
 use std::{io::Read, os::unix::net::UnixListener, sync::Arc};
 
 pub(super) fn serve(socket: UnixListener, key: &str) -> Test {
+    if Path::new("../session").exists() {
+        routes::upstream(&socket, key)?;
+    }
     for mode in [
         "plain",
         "echo",
@@ -157,6 +160,7 @@ pub(super) async fn session(job: Job) -> Test {
     let client = async {
         // An unauthenticated peer has connected but never sent headers.
         let _stalled = TcpStream::connect(address).await?;
+        routes::client(address, &key, &engine_key).await?;
         for (mode, status) in [
             ("bad", 403),
             ("list", 200),
@@ -246,3 +250,5 @@ pub(super) async fn session(job: Job) -> Test {
     assert!(profile.identity_key(false)?.public_key() == identity.public_key());
     Ok(())
 }
+
+mod routes;

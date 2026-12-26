@@ -67,7 +67,7 @@ impl Job {
             check_json(&body, key)?;
             return Ok(Reply::Json(Body::from(body)));
         }
-        let needs_done = matches!(call.route, "/v1/chat/completions" | "/v1/completions");
+        let route = call.route;
         let state = (
             self.clone(),
             reply.into_body().into_data_stream(),
@@ -89,7 +89,7 @@ impl Job {
                             .await
                             .map_err(|_| invalid())?
                         else {
-                            return if event.is_empty() && (!needs_done || done) {
+                            return if event.is_empty() && done {
                                 Ok(None)
                             } else {
                                 Err(invalid())
@@ -118,7 +118,7 @@ impl Job {
                     if event.ends_with(b"\n\n") || event.ends_with(b"\r\n\r\n") {
                         job.alive().map_err(|_| invalid())?;
                         let key = &job.credential.as_ref().ok_or_else(invalid)?.key;
-                        let done = check_event(&event, key)?;
+                        let done = check_event(&event, key, route)?;
                         return Ok(Some((
                             Bytes::from(event),
                             (job, stream, chunk, total, done),
@@ -149,38 +149,78 @@ impl Job {
 fn invalid() -> io::Error {
     io::ErrorKind::InvalidData.into()
 }
-fn check_json(bytes: &[u8], key: &str) -> Result<(), Denied> {
+fn check_json(bytes: &[u8], key: &str) -> Result<serde_json::Value, Denied> {
     let data = rlq_vault::records::parse(bytes).map_err(|_| Denied::Unavailable)?;
     if data.to_string().contains(key) {
         return Err(Denied::Unavailable);
     }
-    Ok(())
+    Ok(data)
 }
-fn check_event(bytes: &[u8], key: &str) -> io::Result<bool> {
+fn check_event(bytes: &[u8], key: &str, route: &str) -> io::Result<bool> {
     let text = std::str::from_utf8(bytes).map_err(|_| invalid())?;
     if text.contains(key) {
         return Err(invalid());
     }
-    let mut seen = false;
-    let mut done = false;
+    let mut event = None;
+    let mut data = None;
     for line in text.lines() {
         if line.contains(['\r', '\0']) {
             return Err(invalid());
         }
-        if line.is_empty() || line.starts_with(':') || line.starts_with("event:") {
+        if line.is_empty() || line.starts_with(':') {
             continue;
         }
-        let value = line.strip_prefix("data:").ok_or_else(invalid)?.trim();
-        if seen {
-            return Err(invalid());
-        }
-        seen = true;
-        done = value == "[DONE]";
-        if !done {
-            check_json(value.as_bytes(), key).map_err(|_| invalid())?
+        if let Some(name) = line.strip_prefix("event:") {
+            let name = name.strip_prefix(' ').unwrap_or(name);
+            if name.is_empty() || event.replace(name).is_some() {
+                return Err(invalid());
+            }
+        } else {
+            let value = line.strip_prefix("data:").ok_or_else(invalid)?;
+            if data
+                .replace(value.strip_prefix(' ').unwrap_or(value))
+                .is_some()
+            {
+                return Err(invalid());
+            }
         }
     }
-    Ok(done)
+    let Some(value) = data else {
+        return if event.is_none() {
+            Ok(false)
+        } else {
+            Err(invalid())
+        };
+    };
+    let completions = matches!(route, "/v1/chat/completions" | "/v1/completions");
+    if value == "[DONE]" {
+        return if completions && event.is_none() {
+            Ok(true)
+        } else {
+            Err(invalid())
+        };
+    }
+    let json = check_json(value.as_bytes(), key).map_err(|_| invalid())?;
+    if completions {
+        return Ok(false);
+    }
+    let kind = json
+        .get("type")
+        .and_then(|v| v.as_str())
+        .ok_or_else(invalid)?;
+    if kind.is_empty() || event.is_some_and(|name| name != kind) {
+        return Err(invalid());
+    }
+    // A terminal error ends the wire stream but remains an error for the
+    // caller. Forward its original bytes without appending a success marker.
+    match route {
+        "/v1/messages" if event.is_some() => Ok(matches!(kind, "message_stop" | "error")),
+        "/v1/responses" => Ok(matches!(
+            kind,
+            "response.completed" | "response.failed" | "response.incomplete" | "error"
+        )),
+        _ => Err(invalid()),
+    }
 }
 
 #[test]
@@ -194,8 +234,40 @@ fn reject_invalid_or_reflected_event_data() {
         b"data: {\r}",
         b"data: \xff",
     ] {
-        assert!(check_event(frame, key).is_err());
+        assert!(check_event(frame, key, "/v1/completions").is_err());
     }
-    assert!(matches!(check_event(b": heartbeat\n\n", key), Ok(false)));
-    assert!(matches!(check_event(b"data: [DONE]\n\n", key), Ok(true)));
+    assert!(matches!(
+        check_event(b": heartbeat\n\n", key, "/v1/completions"),
+        Ok(false)
+    ));
+    assert!(matches!(
+        check_event(b"data: [DONE]\n\n", key, "/v1/completions"),
+        Ok(true)
+    ));
+}
+
+#[test]
+fn typed_stream_endings_are_route_specific() {
+    let check = |frame: &str, route| check_event(frame.as_bytes(), "private", route);
+    for kind in [
+        "response.completed",
+        "response.failed",
+        "response.incomplete",
+        "error",
+    ] {
+        let frame = format!("data: {{\"type\":\"{kind}\"}}\n\n");
+        assert!(matches!(check(&frame, "/v1/responses"), Ok(true)));
+    }
+    let stop = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+    assert!(matches!(check(stop, "/v1/messages"), Ok(true)));
+    assert!(matches!(check(stop, "/v1/responses"), Ok(false)));
+    for frame in [
+        "data: [DONE]\n\n",
+        "event: message_stop\n\n",
+        "event: message_stop\ndata: {\"type\":\"message_delta\"}\n\n",
+        "event: message_stop\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+    ] {
+        assert!(check(frame, "/v1/messages").is_err());
+        assert!(check(frame, "/v1/responses").is_err());
+    }
 }
