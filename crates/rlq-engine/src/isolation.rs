@@ -41,6 +41,7 @@ pub struct Evidence {
     pub udp4: Coverage,
     pub udp6: Coverage,
     pub dns: Coverage,
+    pub resolver_socket: Coverage,
     pub inherited: Coverage,
     pub unrelated_ipc: Coverage,
 }
@@ -57,6 +58,7 @@ impl Evidence {
             udp6: Coverage::Untested,
             inherited: Coverage::Untested,
             dns: Coverage::Untested,
+            resolver_socket: Coverage::Untested,
             unrelated_ipc: Coverage::Untested,
         }
     }
@@ -73,7 +75,12 @@ impl Evidence {
         if self.method == Method::None || !self.private_ipc || !tests.contains(&Coverage::Blocked) {
             return Protection::Missing;
         }
-        if self.method != Method::LandlockTcp && tests.iter().all(|t| *t == Coverage::Blocked) {
+        let resolver_checked =
+            self.method != Method::MacSandbox || self.resolver_socket == Coverage::Blocked;
+        if resolver_checked
+            && self.method != Method::LandlockTcp
+            && tests.iter().all(|t| *t == Coverage::Blocked)
+        {
             Protection::Enforced
         } else {
             Protection::Partial
@@ -93,6 +100,7 @@ fn f18_disconnected_is_not_isolated() {
         udp4: Blocked,
         udp6: Blocked,
         dns: Untested,
+        resolver_socket: Untested,
         inherited: Untested,
         unrelated_ipc: Untested,
     };
@@ -105,6 +113,11 @@ fn f18_disconnected_is_not_isolated() {
     e.unrelated_ipc = Reachable;
     assert_eq!(e.protection(), Protection::Partial);
     e.unrelated_ipc = Blocked;
+    assert_eq!(e.protection(), Protection::Partial);
+    e.resolver_socket = Blocked;
+    e.dns = Untested;
+    assert_eq!(e.protection(), Protection::Partial);
+    e.dns = Blocked;
     assert_eq!(e.protection(), Protection::Enforced);
     e.method = Method::LandlockTcp;
     assert_eq!(e.protection(), Protection::Partial);

@@ -1026,6 +1026,9 @@
           "private_ipc": {
             "type": "boolean"
           },
+          "resolver_socket": {
+            "$ref": "#/$defs/Coverage"
+          },
           "tcp4": {
             "$ref": "#/$defs/Coverage"
           },
@@ -1051,6 +1054,7 @@
           "udp4",
           "udp6",
           "dns",
+          "resolver_socket",
           "inherited",
           "unrelated_ipc"
         ],

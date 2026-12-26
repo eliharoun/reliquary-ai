@@ -1,4 +1,4 @@
-"""macOS qualification experiment. No public endpoints, DNS or model processes."""
+"""macOS qualification experiment. No public endpoints, DNS queries or model processes."""
 import socket
 import select
 import subprocess
@@ -217,6 +217,38 @@ def loopback(profile):
     assert all(report[f.name+"."+k.name]=="blocked"
                for f in (socket.AF_INET,socket.AF_INET6) for k in (socket.SOCK_STREAM,socket.SOCK_DGRAM))
 
+def resolver_api():
+    """Exercise the native DNS-SD connection API without a lookup or registration."""
+    profile = Path("crates/rlq-engine/src/supervision/macos.sb").read_text()
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as root:
+        work = Path(root)/"work"
+        work.mkdir(mode=0o700)
+        binary = Path(root)/"probe"
+        subprocess.run(["/usr/bin/clang","-Wall","-Werror","-x","c","-","-o",binary],
+                       check=True,timeout=30,input=b"""
+#include <dns_sd.h>
+#include <stdio.h>
+int main(void) {
+    DNSServiceRef ref;
+    DNSServiceErrorType result = DNSServiceCreateConnection(&ref);
+    if (result == kDNSServiceErr_NoError) DNSServiceRefDeallocate(ref);
+    printf("%d\\n", (int)result);
+    return 0;
+}
+""")
+        restricted = ["/usr/bin/sandbox-exec","-D","RLQ_SOCKET="+str(work/"engine.sock"),
+                      "-D","RLQ_WORK="+str(work),"-D","RLQ_PROGRAM="+str(binary),
+                      "-D","RLQ_KEY="+str(work/"unused"),"-p",profile]
+        def call(prefix):
+            return int(subprocess.run(prefix+[binary],env={"LC_ALL":"C"},cwd=work,
+                                      check=True,capture_output=True,timeout=8).stdout)
+        assert call([])==0
+        result = call(restricted)
+        assert call([])==0
+        assert result!=0, result
+        print("DNS-SD connection failed under the server profile between successful controls",result)
+
+
 def worker():
     from contextlib import ExitStack
     binary = str(Path("target/debug/rlq").resolve(strict=True))
@@ -248,6 +280,16 @@ def worker():
                                     cwd=work, input=data, capture_output=True,timeout=4)
             assert result.returncode==expected and not result.stdout and not result.stderr, result
             assert not select.select(controls,[],[],0.05)[0]
+        # Connect and close without issuing any resolver request. A profile
+        # allowing this system socket must fail even if the sibling is denied.
+        resolver="/private/var/run/mDNSResponder"
+        with socket.socket(socket.AF_UNIX) as control:
+            control.settimeout(1)
+            control.connect(resolver)
+        exposed = restricted[:-1]+[profile+'\n(allow network-outbound (remote unix-socket (literal "'+resolver+'")))']
+        result = subprocess.run(exposed+[binary,"--runtime-network-probe"],env={"LC_ALL":"C"},
+                                cwd=work,input=request,capture_output=True,timeout=4)
+        assert result.returncode==1 and not result.stderr, result
         # Reproduce an accidental inherited channel without changing the profile.
         with ExitStack() as pair:
             inherited_fd, peer = map(pair.enter_context, socket.socketpair())
@@ -271,11 +313,12 @@ def worker():
         assert result.returncode==1 and not result.stderr, result
         assert select.select(controls,[],[],0.5)[0]==[other]
         assert list(Path(work).iterdir())==[Path(work)/"other.sock"]
-    print("Private CLI worker verified five denials and refused inherited sockets, unrestricted and malformed requests")
+    print("Private CLI worker verified six denials and refused inherited sockets, unrestricted and malformed requests")
 
 
 if __name__=="__main__":
     assert sys.platform=="darwin"
     private_ipc()
     server_ipc()
+    resolver_api()
     worker()

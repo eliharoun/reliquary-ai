@@ -174,6 +174,7 @@ fn watcher() -> Test {
         }
         assert_eq!(observed.unrelated_ipc, Coverage::Blocked);
         assert_eq!(observed.inherited, Coverage::Blocked);
+        assert_eq!(observed.resolver_socket, Coverage::Blocked);
         assert_eq!(observed.dns, Coverage::Untested);
         assert_eq!(observed.protection(), Protection::Missing);
     }

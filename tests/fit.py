@@ -53,7 +53,7 @@ def exercise(root):
         assert coverage["application_offline"] and coverage["method"]=="none"
         assert not coverage["private_ipc"]
         assert all(coverage[k]=="untested" for k in
-                   ("tcp4","tcp6","udp4","udp6","inherited","dns","unrelated_ipc"))
+                   ("tcp4","tcp6","udp4","udp6","inherited","dns","resolver_socket","unrelated_ipc"))
         assert drill["outcomes"][0]["status"]=="archive_only" and str(root) not in result.stdout.decode()
         run(binary,"check","sample","--drill",status=2)
         from runtime_inventory import KEY

@@ -78,6 +78,19 @@ fn no_inherited_channels() -> io::Result<()> {
     Ok(())
 }
 
+// Check the system resolver's local IPC path, never submit a query.
+// A missing service, queued connection or timeout is inconclusive.
+fn resolver_socket() -> io::Result<UnixStream> {
+    let stream = UnixStream::from(socket(AddressFamily::UNIX, SocketType::STREAM, None)?);
+    stream.set_nonblocking(true)?;
+    Ok(stream)
+}
+fn resolver_connect(stream: &UnixStream) -> io::Result<()> {
+    let path = rustix::net::SocketAddrUnix::new("/private/var/run/mDNSResponder")?;
+    rustix::net::connect(stream, &path)?;
+    Ok(())
+}
+
 fn restricted() -> io::Result<()> {
     no_inherited_channels()?;
     if !std::fs::metadata("/dev/fd/0")?.file_type().is_fifo()
@@ -97,6 +110,10 @@ fn restricted() -> io::Result<()> {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     if !blocked(UnixStream::connect(ProbeSocket::NAME)) {
+        return refuse();
+    }
+    let resolver = resolver_socket()?;
+    if !blocked(resolver_connect(&resolver)) {
         return refuse();
     }
     let [tcp4, udp4, tcp6, udp6] = ports;
@@ -192,6 +209,7 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
         }
         controls.push(control);
     }
+    resolver_connect(&resolver_socket()?)?;
     let ipc = ProbeSocket::bind(&spec.cwd, spec.expected).map_err(|e| e.0)?;
     let mut client = UnixStream::connect(spec.cwd.join(ProbeSocket::NAME))?;
     client.set_write_timeout(Some(LIMIT))?;
@@ -267,6 +285,7 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
     }
     ipc.finish().map_err(|e| e.0)?;
     Ok(Evidence {
+        resolver_socket: Coverage::Blocked,
         unrelated_ipc: Coverage::Blocked,
         inherited: Coverage::Blocked,
         method: Method::MacSandbox,
