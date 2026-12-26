@@ -392,16 +392,31 @@ fn text(data: &Value) -> String {
                 lines.push(format!("{} {:.2} GB", t(k), v as f64 / 1e9));
             }
         }
+        let same = data.pointer("/volume/same_volume").and_then(Value::as_bool) == Some(true);
+        if let Some(volume) = data.get("volume").filter(|v| v.is_object()) {
+            lines.push(t(if same { "same-volume" } else { "independence" }));
+            for (key, label) in [
+                ("available_bytes", "space-available"),
+                ("budget_bytes", "space-budget"),
+                ("proposed_bytes", "space-proposed"),
+            ] {
+                if let Some(n) = volume.get(key).and_then(Value::as_u64) {
+                    lines.push(format!("{}  {}", t(label), memory_size(n)));
+                }
+            }
+        }
         for row in rows {
+            let action = match row.get("target_mode").and_then(Value::as_str) {
+                Some("verified") => "space-present",
+                Some("repair") => "space-repair",
+                Some("reconcile") => "space-reconcile",
+                _ if same => "space-same",
+                _ if row.get("proposed").and_then(Value::as_bool) == Some(true) => "space-consider",
+                _ => "space-skip",
+            };
             lines.push(format!(
                 "{} {} {:.3} GB",
-                t(
-                    if row.get("proposed").and_then(Value::as_bool) == Some(true) {
-                        "space-consider"
-                    } else {
-                        "space-skip"
-                    }
-                ),
+                t(action),
                 safe(
                     row.get("content_id")
                         .and_then(Value::as_str)
@@ -412,6 +427,13 @@ fn text(data: &Value) -> String {
                     .unwrap_or_default() as f64
                     / 1e9
             ));
+            if let Some(loss) = row.get("volume_loss").and_then(Value::as_str) {
+                lines.push(t(match loss {
+                    "shared_volume" => "space-shared-loss",
+                    "either_volume" => "space-either-loss",
+                    _ => "space-source-loss",
+                }));
+            }
         }
         return lines.join("\n");
     }
@@ -1002,6 +1024,8 @@ struct SaveArgs {
     uses: Option<String>,
     #[arg(long, requires = "plan")]
     broader: bool,
+    #[arg(long, requires = "plan")]
+    to: Option<String>,
     #[arg(long)]
     name: Option<String>,
 }

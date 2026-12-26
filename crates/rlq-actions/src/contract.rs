@@ -738,7 +738,17 @@ pub struct Drill {
 }
 
 #[derive(Serialize, JsonSchema)]
+pub struct VolumeBudget {
+    pub vault_id: String,
+    pub same_volume: bool,
+    pub allocation_unit: u64,
+    pub available_bytes: u64,
+    pub budget_bytes: u64,
+    pub proposed_bytes: u64,
+}
+#[derive(Serialize, JsonSchema)]
 pub struct SpacePlan {
+    pub volume: Option<VolumeBudget>,
     pub capacity_bytes: u64,
     pub reserve_bytes: u64,
     pub uses: Vec<String>,
@@ -749,7 +759,17 @@ pub struct SpacePlan {
     pub destination_verified: bool,
 }
 #[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VolumeLoss {
+    SharedVolume,
+    SourceOnly,
+    EitherVolume,
+}
+#[derive(Serialize, JsonSchema)]
 pub struct CopyEstimate {
+    pub volume_loss: Option<VolumeLoss>,
+    pub target_mode: Option<CopyMode>,
+    pub allocated_bytes: Option<u64>,
     pub content_id: String,
     pub high_priority: bool,
     pub data_bytes: u64,

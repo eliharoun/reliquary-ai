@@ -400,3 +400,14 @@ plan-fit-remember = Remember estimated capacity for this vault
 fit-local = Store a hardware fingerprint and fitting model IDs on this computer only.
 fit-no-change = No newly fitting chat models were found.
 fit-new = These chat models now appear to fit the installed memory. Check current free memory with rlq fit before starting.
+
+space-available = Free on the selected volume
+space-budget = Usable after the safety reserve
+space-proposed = Peak space for proposed copies
+space-present = Already checked at the destination
+space-repair = Destination needs a separate repair review
+space-reconcile = Destination receipt needs review
+space-same = Skipped on the same volume
+space-shared-loss = Losing this volume would lose both locations.
+space-either-loss = A checked copy would remain after loss of either volume alone. The physical disks may still be shared.
+space-source-loss = Only the source has a confirmed copy. Losing its volume risks this model.

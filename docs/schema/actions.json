@@ -3763,6 +3763,14 @@
     "$defs": {
       "CopyEstimate": {
         "properties": {
+          "allocated_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "content_id": {
             "type": "string"
           },
@@ -3787,10 +3795,30 @@
             "minimum": 0,
             "type": "integer"
           },
+          "target_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/CopyMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "temporary_bytes": {
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "volume_loss": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VolumeLoss"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3803,6 +3831,62 @@
           "proposed"
         ],
         "type": "object"
+      },
+      "CopyMode": {
+        "enum": [
+          "create",
+          "verified",
+          "repair",
+          "reconcile"
+        ],
+        "type": "string"
+      },
+      "VolumeBudget": {
+        "properties": {
+          "allocation_unit": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "available_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "budget_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "proposed_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "same_volume": {
+            "type": "boolean"
+          },
+          "vault_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "vault_id",
+          "same_volume",
+          "allocation_unit",
+          "available_bytes",
+          "budget_bytes",
+          "proposed_bytes"
+        ],
+        "type": "object"
+      },
+      "VolumeLoss": {
+        "enum": [
+          "shared_volume",
+          "source_only",
+          "either_volume"
+        ],
+        "type": "string"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3847,6 +3931,16 @@
           "type": "string"
         },
         "type": "array"
+      },
+      "volume": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/VolumeBudget"
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "required": [

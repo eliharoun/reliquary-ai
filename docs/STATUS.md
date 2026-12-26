@@ -603,3 +603,20 @@ Updated macOS and Linux templates, README, tests and CI. The prior macOS templat
 ### 2.9 Compare installed capacity and notify once on approved local updates
 
 Actions, CLI, schema, English, README, fit and provider tests updated. The disposable TLS model trial passed no-write preview, first notice, replay refusal, suppression, privacy and unchanged portable media checks. Synthetic capacity transitions, both CLI aliases, default vault, drill, language, format, policy, schema regeneration and comparison, Clippy, locked build, 133 default tests, cargo deny, offline CLI Clippy, four cross-target checks and diff exited 0. Nine opt-in tests excluded. Cross-host device trials and actual capability proof remain pending.
+
+## Remaining work across Stages 1–4 after 1d24ea7
+
+All four acceptance gates are deferred. The following separates missing implementation from final qualification. The Stage 1 host and storage matrix and the pending owner inputs above still apply.
+
+| Stage | Engineering still open | Qualification still open |
+| --- | --- | --- |
+| 1 | Secure Windows writes, physical device identification, interrupted write cleanup, broader transport and source failures, settings and accessibility gaps, native installers and refreshed release rehearsal. | Clean native installs, independent media, supervised failures, manual model recovery, installed imports and fresh-host trust. |
+| 2 | Eligible official runtime assets, authenticated installation, cache and library verification, supervised inference, live gateway and terminal chat, optional history and provider imports. | Independent trust, isolation and cross-host offline generation. The browser tests used synthetic responses. |
+| 3 | Versioned ratings and model selection, daily opt-in source checks, full-pack application, direct HTTPS scheduling, live switching and conversion. | Independent device trials, sustained transfer, sleep and civil time changes, screen readers and five consented usability sessions. English only. |
+| 4 | Remaining scoped tools, durable approvals and job execution with enforced quotas, cancellation and recovery, installed client integration, live helper and comparison workflows. | Isolated Codex and Claude Code trials, three consecutive qualifying CPU runs on the complete evaluation set and measured comparison reports. |
+
+No additional owner permission is needed for the next local implementation steps. The runtime requires qualifying upstream assets. Do not substitute prereleases or treat a successful download as permission to execute a model.
+
+### 3.1 Budget proposed backups against a registered destination volume
+
+Updated actions, CLI, schema, English, README and backup tests. Both aliases passed backup, drill, fit and language checks. Format, policy, schema generation and comparison, Clippy, locked build, 133 default tests, cargo deny, offline CLI Clippy, four cross-target checks and diff exited 0. Nine opt-in tests excluded. Physical independence, curated ratings and model recommendations remain pending.

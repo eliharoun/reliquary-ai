@@ -36,6 +36,19 @@ def run(root):
     assert "Independent copy goal" in cli(source,"list",human=True)
     cli(source,"undo","--yes")
     assert not cli(source,"settings","get")["goals"]
+    target=["save","--plan","250GB","--for","code,writing","--to",destination]
+    before={p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+    proposal=cli(source,*target)
+    volume=proposal["volume"]
+    assert volume["same_volume"] and not proposal["destination_verified"]
+    assert volume["available_bytes"]>0 and volume["allocation_unit"]>0
+    assert volume["budget_bytes"]==max(0,min(250000000000,volume["available_bytes"])-(2<<30))
+    assert volume["proposed_bytes"]==0 and all(not c["proposed"] for c in proposal["copies"])
+    assert all(c["target_mode"]=="create" and c["allocated_bytes"]>c["data_bytes"]+c["repair_bytes"]
+               and c["allocated_bytes"]%volume["allocation_unit"]==0 for c in proposal["copies"])
+    assert "same volume" in cli(source,*target,human=True).lower()
+    cli(source,*target[:-1],source,status=2)
+    assert before=={p:p.lstat().st_mtime_ns for p in root.rglob("*")}
     copy = ["copy", destination]
     assert cli(source,*copy,status=4)["code"] == "NEEDS_APPROVAL"
     plan = cli(source,*copy,"--dry-run")
@@ -54,6 +67,14 @@ def run(root):
     refresh = cli(source,*copy,"--dry-run")
     assert refresh["copy_bytes"] == 0
     assert [e["backup"]["mode"] for e in refresh["batch"]] == ["verified","verified"]
+    before={p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+    verified=cli(source,*target,binary="reliquary")
+    assert len(verified["copies"])==2
+    assert all(c["target_mode"]=="verified" and c["peak_bytes"]==0 and not c["proposed"]
+               for c in verified["copies"])
+    assert all(c["volume_loss"]=="shared_volume" for c in verified["copies"])
+    assert not verified["destination_verified"]
+    assert before=={p:p.lstat().st_mtime_ns for p in root.rglob("*")}
     print("Both CLI names, whole-vault approval, selection mismatch, replay and verified skips OK")
 
 

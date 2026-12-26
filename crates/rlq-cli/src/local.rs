@@ -211,6 +211,7 @@ fn menu(o: &mut Options) -> Result<()> {
         4 => Some(settings_menu(o)?),
         5 => None,
         6 => Some(Cmd::Save(Box::new(SaveArgs {
+            to: None,
             limit: None,
             between: None,
             sha256: None,
@@ -775,6 +776,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 plan,
                 uses,
                 broader,
+                to,
                 later,
                 name,
                 revision,
@@ -793,7 +795,12 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     }
                     look!(
                         "save.plan",
-                        json!(cx.space_plan(&size, &uses.ok_or(Fault::Invalid)?, broader)?)
+                        json!(cx.space_plan_for(
+                            &size,
+                            &uses.ok_or(Fault::Invalid)?,
+                            broader,
+                            to.as_deref()
+                        )?)
                     )
                 }
                 let folder = folder.ok_or(Fault::Invalid)?;
