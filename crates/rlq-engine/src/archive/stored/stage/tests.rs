@@ -48,7 +48,18 @@ fn signed_archive_roundtrip() -> Result<(), Failure> {
         assert_eq!(pending.identity(), staging.child(&name)?.identity());
         assert!(!proof.execution && proof.files == 2 && proof.bytes == 79812);
         assert_eq!(proof.publisher_digest, target.starts_with("windows"));
-        assert!(verify(&pending, "v1.2.3", target, key).is_ok());
+        drop(protection);
+        let reopen = || verify(&staging.child(&name)?, "v1.2.3", target, key);
+        assert!(reopen()?.recovery_verified);
+        let repair = path.join(target).join("pending").join(&name).join("repair");
+        let index = repair.join("index.copy.bin");
+        let original = std::fs::read(&index).map_err(|_| Payload)?;
+        std::fs::write(&index, b"changed").map_err(|_| Payload)?;
+        assert!(reopen().is_err());
+        std::fs::write(&index, original).map_err(|_| Payload)?;
+        assert!(reopen()?.recovery_verified);
+        std::fs::remove_file(&index).map_err(|_| Payload)?;
+        assert!(reopen().is_err());
         let bin = pending.child("payload")?.child("bin")?;
         bin.require_private_data(if target.starts_with("windows") {
             "llama-server.exe"

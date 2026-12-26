@@ -875,3 +875,7 @@ Updated archive parsers, signed staging, fsx one-shot writer, runtime notes and 
 ### 2.1 Generate and verify recovery data for staged engine payloads
 
 Updated vault asset encoding, stage planning, runtime notes and tests. Recovered two missing blocks including a three-byte tail using the backup index, rejected an extra file and a same-length changed payload and detected tampering with all four generated artifacts. Tar and ZIP stage tests passed. Format, policy, schema, Clippy, build, deny, diff, offline CLI Clippy, four target checks and workspace tests exited 0 (157 passed by suite totals, 18 ignored). Reopening recovery data after process exit needs independent revalidation, and installation, source coverage and live qualification remain open.
+
+### 2.1 Recompute recovery evidence when reopening signed runtime targets
+
+Updated asset codec integration, stored target inspection, README, runtime notes, signed fixtures and CLI checks. A regression initially created a repair folder before refusing extra payload files. Restored preflight and verified refusal before writes. Incorrect but internally consistent replacement parity, missing index and changed backup failed revalidation. Format, policy, schema, Clippy, build, deny, diff, offline CLI Clippy, four target checks, inventory and cache tests across five target formats, terminal, language and workspace tests exited 0 (157 passed by suite totals, 18 ignored). Version-level source protection, installation and live qualification remain open.

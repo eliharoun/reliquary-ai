@@ -59,6 +59,11 @@ def exercise(root):
         assert item["manifest_sha256"]==sha(raw) and item["files"]==3
         assert item["static_dependencies"]=="unresolved"
         assert not item["publisher_digest"] and not item["execution"]
+        assert item["recovery_verified"] is False
+        partial=target/"repair"
+        partial.mkdir(mode=0o700)
+        check(6)
+        partial.rmdir()
         assert item["cache_present"] is False and item["cache_peak_bytes"] > len(raw)
         before=stamps()
         run(binary,"engines","cache","v1.2.3","macos-arm64-metal","--verify-key",KEY,"--yes",status=2)

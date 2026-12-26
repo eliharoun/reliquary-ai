@@ -51,14 +51,29 @@ impl Assets {
             index,
         ]
     }
-    pub fn protect(self, root: &Directory) -> Result<AssetProof> {
-        root.require_local_write()?;
-        let (unit, free) = root.available()?;
-        crate::fsx::space(self.sizes().into_iter().chain([unit]), unit, free, false)
-            .map_err(|_| Failure(io::ErrorKind::StorageFull))?;
+    /// Regenerate trusted expectations from the signed inputs without
+    /// writing to the vault. Only the recovery shard hashes are buffered.
+    pub fn recheck(self, root: &Directory) -> Result<AssetProof> {
+        let n = self.layout.recovery_bytes() / rlq_repair::BLOCK as u64;
+        let bytes = n.checked_mul(32).filter(|v| *v <= 16 << 20).ok_or(BAD)?;
+        let mut hashes = Vec::new();
+        hashes
+            .try_reserve_exact(usize::try_from(bytes).map_err(|_| BAD)?)
+            .map_err(|_| BAD)?;
         let payload = root.child("payload")?;
+        let snapshot = self.snapshot(&payload)?;
+        let proof = self.encode(
+            snapshot,
+            &mut io::sink(),
+            &mut io::sink(),
+            &mut io::Cursor::new(hashes),
+        )?;
+        proof.verify(root)?;
+        Ok(proof)
+    }
+    fn snapshot<'a>(&self, payload: &'a Directory) -> Result<Tree<'a>> {
         let mut files = BTreeMap::new();
-        walk(&payload, "", &mut files, 0)?;
+        walk(payload, "", &mut files, 0)?;
         ensure(
             files.len() == self.files.len()
                 && self
@@ -66,16 +81,21 @@ impl Assets {
                     .iter()
                     .all(|(name, (n, _))| files.get(name).is_some_and(|s| s.len == *n)),
         )?;
-        let snapshot = Tree {
-            dir: &payload,
+        Ok(Tree {
+            dir: payload,
             files,
             current: RefCell::new(None),
-        };
+        })
+    }
+    fn encode(
+        self,
+        snapshot: Tree<'_>,
+        recovery: &mut impl io::Write,
+        index: &mut impl io::Write,
+        spool: &mut (impl io::Write + io::Read + io::Seek),
+    ) -> Result<AssetProof> {
         let entries = self.files.into_iter().collect::<Vec<_>>();
         let lengths = entries.iter().map(|(_, (n, _))| *n).collect::<Vec<_>>();
-        let repair = root.mkdir("repair")?;
-        let mut recovery = repair.fresh("recovery.bin")?;
-        let mut index = repair.fresh("index.bin")?;
         let mut sha = Sha256::new();
         let seal = rlq_repair::encode(
             &lengths,
@@ -96,26 +116,38 @@ impl Assets {
                 }
                 Ok(())
             },
-            &mut recovery,
-            &mut index,
-            &mut repair.scratch()?,
+            recovery,
+            index,
+            spool,
         )
         .map_err(scan::Error::from)?;
         let mut after = BTreeMap::new();
-        walk(&payload, "", &mut after, 0)?;
+        walk(snapshot.dir, "", &mut after, 0)?;
         ensure(snapshot.files == after)?;
+        Ok(AssetProof {
+            sums: self.sums,
+            seal,
+        })
+    }
+    pub fn protect(self, root: &Directory) -> Result<AssetProof> {
+        root.require_local_write()?;
+        let (unit, free) = root.available()?;
+        crate::fsx::space(self.sizes().into_iter().chain([unit]), unit, free, false)
+            .map_err(|_| Failure(io::ErrorKind::StorageFull))?;
+        let payload = root.child("payload")?;
+        let snapshot = self.snapshot(&payload)?;
+        let repair = root.mkdir("repair")?;
+        let mut recovery = repair.fresh("recovery.bin")?;
+        let mut index = repair.fresh("index.bin")?;
+        let proof = self.encode(snapshot, &mut recovery, &mut index, &mut repair.scratch()?)?;
         repair.finish("recovery.bin", recovery)?;
         repair.finish("index.bin", index)?;
         repair.copy_verified(
             "index.copy.bin",
             repair.read("index.bin")?,
-            &hex_digest(seal.index_hash),
+            &hex_digest(proof.seal.index_hash),
         )?;
-        root.put_new("SHA256SUMS", self.sums.as_bytes())?;
-        let proof = AssetProof {
-            sums: self.sums,
-            seal,
-        };
+        root.put_new("SHA256SUMS", proof.sums.as_bytes())?;
         proof.verify(root)?;
         Ok(proof)
     }

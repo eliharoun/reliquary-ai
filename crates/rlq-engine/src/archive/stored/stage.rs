@@ -2,7 +2,7 @@
 //! signer. A staged directory is never an installed or executable target.
 use super::*;
 use crate::release::Asset;
-use rlq_vault::disk::assets::{AssetProof, Assets};
+use rlq_vault::disk::assets::AssetProof;
 use rlq_vault::fsx::{Incoming, space};
 
 pub struct Staged {
@@ -60,15 +60,6 @@ impl<'a> StagePlan<'a> {
         plan.scan(|_, _| Ok(()))?;
         Ok(plan)
     }
-    fn assets(&self) -> Result<Assets, Failure> {
-        Ok(Assets::new(
-            self.manifest
-                .files
-                .iter()
-                .map(|f| (f.path.clone(), (f.size, f.sha256.clone())))
-                .collect(),
-        )?)
-    }
     fn space(&self) -> Result<u64, Failure> {
         let (unit, free) = self.staging.available()?;
         let dirs = unit
@@ -79,7 +70,13 @@ impl<'a> StagePlan<'a> {
             self.sig.len() as u64,
             dirs,
         ]);
-        space(sizes.chain(self.assets()?.sizes()), unit, free, false).map_err(|_| Failure::Space)
+        space(
+            sizes.chain(self.manifest.assets()?.sizes()),
+            unit,
+            free,
+            false,
+        )
+        .map_err(|_| Failure::Space)
     }
     pub fn required_with_reserve(&self) -> u64 {
         self.peak
@@ -155,7 +152,7 @@ impl<'a> StagePlan<'a> {
         }
         scan?;
         sink.finish()?;
-        let protection = self.assets()?.protect(&root)?;
+        let protection = self.manifest.assets()?.protect(&root)?;
         let verified = checked(
             &root,
             &self.manifest.release,

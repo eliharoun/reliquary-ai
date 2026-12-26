@@ -70,6 +70,24 @@ fn asset_recovery_matches_signed_order() -> Result<()> {
         std::fs::write(&path, original)?;
         proof.verify(&root)?;
     }
+    let fresh = assets()?.recheck(&root)?;
+    assert_eq!(fresh.content_id(), proof.content_id());
+    assert_eq!(fresh.index_sha256(), proof.index_sha256());
+    assert_eq!(fresh.recovery_sha256(), proof.recovery_sha256());
+    // A self-consistent repair set for different bytes of identical size must fail.
+    let other = root.mkdir("other")?;
+    let changed = vec![8u8; library.len()];
+    let alternate = other.mkdir("payload")?;
+    alternate.put_new("LICENSE", license)?;
+    alternate.put_new("lib.bin", &changed)?;
+    let mut different = assets()?;
+    different.files.get_mut("lib.bin").ok_or(BAD)?.1 = records::digest(&changed);
+    Assets::new(different.files)?.protect(&other)?;
+    for item in [INDEX, COPY, scan::RECOVERY] {
+        let base = tmp.join(&name);
+        std::fs::copy(base.join("other").join(item), base.join(item))?;
+    }
+    assert!(assets()?.recheck(&root).is_err());
     let bad = root.mkdir("bad")?;
     let bad_payload = bad.mkdir("payload")?;
     bad_payload.put_new("LICENSE", license)?;

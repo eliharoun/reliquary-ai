@@ -53,6 +53,7 @@ pub struct Evidence {
     files: usize,
     bytes: u64,
     execution: bool,
+    recovery_verified: bool,
     static_dependencies: DependencyStatus,
 }
 #[derive(Serialize, PartialEq)]
@@ -116,6 +117,14 @@ fn closure(d: &Directory, prefix: &str, inv: &Inventory, private: bool) -> Resul
     Ok(count)
 }
 impl Manifest {
+    fn assets(&self) -> Result<rlq_vault::disk::assets::Assets, Failure> {
+        Ok(rlq_vault::disk::assets::Assets::new(
+            self.files
+                .iter()
+                .map(|f| (f.path.clone(), (f.size, f.sha256.clone())))
+                .collect(),
+        )?)
+    }
     fn inventory(&self, version: &str, target: &str) -> Result<Inventory, Failure> {
         if self.version != 1
             || self.release != version
@@ -229,6 +238,18 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
     let m: Manifest =
         serde_json::from_value(records::parse(&raw).map_err(|_| Payload)?).map_err(|_| Payload)?;
     let inv = m.inventory(version, target)?;
+    let entries = root.entries()?;
+    let recovery_verified = match entries.len() {
+        3 => false,
+        5 if entries.iter().any(|(name, dir)| name == "repair" && *dir)
+            && entries
+                .iter()
+                .any(|(name, dir)| name == "SHA256SUMS" && !*dir) =>
+        {
+            true
+        }
+        _ => return Err(Payload),
+    };
     let payload = root.child("payload")?;
     if closure(&payload, "", &inv, false)? != inv.files.len() {
         return Err(Payload);
@@ -255,6 +276,24 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
             return Err(Payload);
         }
         stamps.insert(format!("payload/{path}"), stamp);
+    }
+    if recovery_verified {
+        let artifacts = [
+            "SHA256SUMS",
+            "repair/index.bin",
+            "repair/index.copy.bin",
+            "repair/recovery.bin",
+        ];
+        let before = artifacts.map(|path| root.read_path(path).and_then(|file| Stamp::read(&file)));
+        m.assets()?.recheck(root)?;
+        for (path, stamp) in artifacts.into_iter().zip(before) {
+            if stamp? != Stamp::read(&root.read_path(path)?)? {
+                return Err(Payload);
+            }
+        }
+    }
+    if root.entries()? != entries {
+        return Err(Payload);
     }
     for (path, stamp) in &stamps {
         if Stamp::read(&root.read_path(path)?)? != *stamp {
@@ -292,6 +331,7 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
             files: inv.files.len(),
             bytes: inv.total,
             execution: false,
+            recovery_verified,
             static_dependencies,
         },
         inv,

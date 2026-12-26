@@ -290,8 +290,11 @@ count, SHA-256, optional publisher SHA-256 and a complete list of payload
 paths, roles, sizes and SHA-256 values. The inert example in
 [tests/runtime_inventory.py](tests/runtime_inventory.py) uses a disposable
 test identity. Neither the example key nor its files are release material.
-This inspection excludes repair coverage, OS loader behaviour and source
-archives. It cannot establish compatibility with the current host.
+For protected runtime targets the verifier regenerates the expected repair
+hashes from the authenticated payload and reports `recovery_verified`.
+A payload with neither repair data nor checksums reports false. Partial or
+inconsistent coverage fails inspection. This check does not establish OS
+loader behaviour, source archive coverage or host compatibility.
 
 ### Compare a provider weight without importing it
 
