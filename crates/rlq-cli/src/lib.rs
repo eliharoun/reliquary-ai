@@ -681,6 +681,16 @@ fn cache_summary(out: &mut String, item: &Value, flag: &str) {
             out.push_str(&format!("\n{}", t("cache-shortfall")));
         }
     }
+    if let Some(peak) = item.get("session_peak_bytes").and_then(Value::as_u64) {
+        out.push_str(&format!(
+            "\n{}  {:.2} MB",
+            t("session-space"),
+            (peak as f64 / 10_000.0).ceil() / 100.0
+        ));
+        if item.get("local_space_sufficient") == Some(&Value::Bool(false)) {
+            out.push_str(&format!("\n{}", t("session-shortfall")));
+        }
+    }
 }
 
 fn text(data: &Value) -> String {

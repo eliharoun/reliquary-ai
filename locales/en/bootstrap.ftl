@@ -645,3 +645,5 @@ run-weight-size = Weight bytes
 run-input-digest = Ordered weight list SHA-256
 busy-owner = Reported writer
 busy-start = Reported start time
+session-space = Additional temporary space per session
+session-shortfall = The cache and temporary files together would leave less than 2 GiB free.

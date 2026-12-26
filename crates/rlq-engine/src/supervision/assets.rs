@@ -5,6 +5,8 @@ use rlq_vault::fsx::Stamp;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fs::File, io::Read, os::unix::fs::MetadataExt};
 
+type Stage = Option<(rlq_vault::fsx::SessionTree, PathBuf)>;
+
 struct Held {
     path: PathBuf,
     file: File,
@@ -29,10 +31,11 @@ impl Held {
 
 pub(super) struct Assets {
     files: Vec<Held>,
+    stage: Stage,
     pub(super) generation: rlq_vault::layout::Generation,
 }
 impl Assets {
-    pub(super) fn verify(watcher: &Watcher, spec: &Launch) -> io::Result<Self> {
+    pub(super) fn verify(watcher: &Watcher, spec: &Launch, stage: Stage) -> io::Result<Self> {
         spec.inputs.generation.verify().map_err(|_| DENY)?;
         if spec.inputs.files().is_empty() {
             return Err(DENY.into());
@@ -90,13 +93,24 @@ impl Assets {
             });
         }
         let assets = Self {
+            stage,
             files,
             generation: spec.inputs.generation.clone(),
         };
         assets.check()?;
         Ok(assets)
     }
+    pub(super) fn cleanup(&mut self) -> io::Result<()> {
+        if let Some((stage, _)) = &mut self.stage {
+            stage.remove().map_err(|_| DENY)?;
+            self.stage = None;
+        }
+        Ok(())
+    }
     pub(super) fn check(&self) -> io::Result<()> {
+        if let Some((stage, path)) = &self.stage {
+            stage.verify(path).map_err(|_| DENY)?;
+        }
         self.files.iter().try_for_each(Held::check)?;
         self.generation.verify().map_err(|_| DENY.into())
     }

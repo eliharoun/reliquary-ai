@@ -9,7 +9,7 @@ pub(super) struct Snapshot {
     name: String,
     folder: Object,
     payload: Object,
-    stamps: BTreeMap<String, Stamp>,
+    pub(super) stamps: BTreeMap<String, Stamp>,
     inventory: Inventory,
 }
 
@@ -399,6 +399,39 @@ fn private_copy_and_revalidation() -> Result<(), Failure> {
     let cache_path = tmp.join(&name).join("local").join(&name_in_cache);
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
+        let code = || {
+            SelectedCode::fixture(
+                Asset {
+                    path: "bin/llama-server".into(),
+                    digest: records::digest(b"inert fixture"),
+                    size: 13,
+                },
+                vec![Asset {
+                    path: "lib/libggml.dylib".into(),
+                    digest: records::digest(b"inert library"),
+                    size: 13,
+                }],
+            )
+        };
+        let input = cache_path.join("payload");
+        let mut selected = code().with_cache(review()?);
+        selected.bind(&input).map_err(|_| Payload)?;
+        let baseline = home.entries()?;
+        assert!(selected.stage(&input, || true).is_err());
+        assert_eq!(home.entries()?, baseline);
+        let (stage, path) = selected
+            .stage(&input, || false)
+            .map_err(|_| Payload)?
+            .ok_or(Payload)?;
+        stage.verify(&path)?;
+        assert_eq!(selected.program().path, path.join("bin/llama-server"));
+        assert!(
+            matches!(selected.libraries(), [lib] if lib.path == path.join("lib/libggml.dylib"))
+        );
+        assert!(!path.join("LICENSE").exists());
+        assert!(!path.starts_with(&cache_path));
+        drop(stage);
+        assert_eq!(home.entries()?, baseline);
         let snapshot = before.snapshot.as_ref().ok_or(Payload)?;
         snapshot.check_path(&cache_path.join("payload"))?;
         assert!(

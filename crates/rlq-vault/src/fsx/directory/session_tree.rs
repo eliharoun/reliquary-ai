@@ -1,0 +1,200 @@
+//! A disposable, private copy. Never grant execute permission here.
+use super::*;
+use std::collections::BTreeMap;
+
+pub struct SessionTree {
+    root: Directory,
+    name: String,
+    files: BTreeMap<String, Stamp>,
+    dirs: BTreeMap<String, Object>,
+    removed: bool,
+    incomplete: bool,
+}
+
+impl SessionTree {
+    pub fn new(home: &Directory) -> Result<Self> {
+        home.controlled()?;
+        let name = format!("session-{}", crate::fsx::temporary()?);
+        let root = home.mkdir(&name)?;
+        Ok(Self {
+            root,
+            name,
+            files: BTreeMap::new(),
+            dirs: BTreeMap::new(),
+            removed: false,
+            incomplete: false,
+        })
+    }
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn copy(
+        &mut self,
+        path: &str,
+        source: File,
+        expected: Stamp,
+        digest: &str,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<()> {
+        ensure(!self.incomplete && !self.removed)?;
+        self.incomplete = true;
+        ensure(
+            paths::valid(path)
+                && path.split('/').count() <= 12
+                && !self.files.contains_key(path)
+                && self.files.len() < 4096
+                && expected.len > 0
+                && Stamp::read(&source)? == expected,
+        )?;
+        self.root.controlled()?;
+        let mut parent = self.root.copy_handle()?;
+        let mut prefix = String::new();
+        let mut parts = path.split('/').peekable();
+        let leaf = loop {
+            let part = parts.next().ok_or(INVALID)?;
+            if parts.peek().is_none() {
+                break part;
+            }
+            if !prefix.is_empty() {
+                prefix.push('/');
+            }
+            prefix.push_str(part);
+            parent = if let Some(id) = self.dirs.get(&prefix) {
+                let dir = parent.child(part)?;
+                ensure(dir.identity() == *id)?;
+                dir
+            } else {
+                let dir = parent.mkdir(part)?;
+                self.dirs.insert(prefix.clone(), dir.identity());
+                dir
+            };
+            parent.controlled()?;
+        };
+        let mut dst = parent.fresh(leaf)?;
+        let mut remaining = expected.len;
+        let mut budget = 0u64;
+        let copied = Directory::copy_into(source, &mut dst, expected, digest, |bytes| {
+            if cancelled() {
+                return Err(Failure::io(io::ErrorKind::Interrupted));
+            }
+            if budget < bytes {
+                if parent.available()?.1 < remaining.saturating_add(2 << 30) {
+                    return Err(Failure::io(io::ErrorKind::StorageFull));
+                }
+                budget = 8 << 20;
+            }
+            remaining = remaining.checked_sub(bytes).ok_or(INVALID)?;
+            budget = budget.checked_sub(bytes).ok_or(INVALID)?;
+            Ok(())
+        });
+        // Track the exact open file even when the transfer was interrupted.
+        let stamp = Stamp::read(&dst)?;
+        self.files.insert(path.to_owned(), stamp);
+        copied?;
+        parent.finish(leaf, dst)?;
+        parent.require_private_data(leaf)?;
+        ensure(stamp == Stamp::read(&parent.read(leaf)?)? && stamp.len == expected.len)?;
+        self.incomplete = false;
+        Ok(())
+    }
+
+    pub fn verify(&self, path: &std::path::Path) -> Result<()> {
+        ensure(
+            !self.removed
+                && !self.incomplete
+                && Directory::absolute(path)?.identity() == self.root.identity(),
+        )?;
+        for (name, id) in &self.dirs {
+            ensure(self.root.relative(name, false)?.identity() == *id)?;
+        }
+        self.root.checked_tree(&self.files)
+    }
+
+    pub fn remove(&mut self) -> Result<()> {
+        if self.removed {
+            return Ok(());
+        }
+        self.root.controlled()?;
+        for (name, id) in &self.dirs {
+            ensure(self.root.relative(name, false)?.identity() == *id)?;
+        }
+        if !self.files.is_empty() {
+            self.root.checked_tree(&self.files)?;
+        }
+        self.root
+            .unlink_reviewed(&self.files, &self.dirs, |_| self.root.verify())?;
+        self.removed = true;
+        Ok(())
+    }
+}
+impl Drop for SessionTree {
+    fn drop(&mut self) {
+        let _ = self.remove();
+    }
+}
+
+#[test]
+fn staged_copy_cleanup() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::MetadataExt;
+    let tmp = std::env::temp_dir().canonicalize()?;
+    let name = crate::fsx::temporary()?;
+    let home = Directory::absolute(&tmp)?.mkdir(&name)?;
+    let path = tmp.join(&name);
+    let bytes = vec![42; 150000];
+    home.put_new("data", &bytes)?;
+    let stamp = Stamp::read(&home.read("data")?)?;
+    let sha = crate::records::digest(&bytes);
+    for mode in ["normal", "cancel", "digest", "swap", "extra"] {
+        let mut stage = SessionTree::new(&home)?;
+        let root = path.join(stage.name());
+        let mut n = 0;
+        let result = stage.copy(
+            "bin/server",
+            home.read("data")?,
+            stamp,
+            if mode == "digest" { "bad" } else { &sha },
+            || {
+                n += 1;
+                mode == "cancel" && n > 1
+            },
+        );
+        if matches!(mode, "cancel" | "digest") {
+            assert!(result.is_err());
+            assert!(stage.verify(&root).is_err());
+            drop(stage);
+            assert!(!root.exists());
+            continue;
+        }
+        result?;
+        stage.copy("bin/library", home.read("data")?, stamp, &sha, || false)?;
+        stage.verify(&root)?;
+        let server = root.join("bin/server");
+        assert_eq!(server.metadata()?.mode() & 0o7777, 0o600);
+        assert_ne!(server.metadata()?.ino(), stamp.inode);
+        if mode == "normal" {
+            stage.remove()?;
+            assert!(!root.exists());
+        } else {
+            if mode == "swap" {
+                std::fs::rename(&server, path.join("old"))?;
+                std::fs::write(&server, &bytes)?;
+            } else {
+                std::fs::write(root.join("external"), b"keep")?;
+            }
+            assert!(stage.verify(&root).is_err());
+            assert!(stage.remove().is_err());
+            drop(stage);
+            assert!(root.exists());
+            if mode == "extra" {
+                assert_eq!(std::fs::read(server)?, bytes);
+                assert_eq!(std::fs::read(root.join("external"))?, b"keep");
+            } else {
+                assert_eq!(std::fs::read(server)?, bytes);
+            }
+        }
+    }
+    assert_eq!(Stamp::read(&home.read("data")?)?, stamp);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}

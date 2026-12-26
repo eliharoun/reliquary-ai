@@ -2,10 +2,12 @@
 //! authorised directory. Do not use on media without reliable exclusion.
 mod access;
 mod contention;
+mod session_tree;
 use super::{Failure, install_named};
 use crate::{paths, records::Identity};
 pub use access::AccessFile;
 use rustix::fs::{self, AtFlags, FileType, Mode, OFlags, RenameFlags};
+pub use session_tree::SessionTree;
 use std::{
     fs::File,
     io::{self, Read, Write},
@@ -573,14 +575,24 @@ impl Directory {
     pub(crate) fn copy_tracked(
         &self,
         path: &str,
+        source: File,
+        expected: &str,
+        transferred: impl FnMut(u64) -> Result<()>,
+    ) -> Result<()> {
+        let (p, name) = self.parent_of(path, true)?;
+        let stamp = Stamp::read(&source)?;
+        let mut dst = p.fresh(name)?;
+        Self::copy_into(source, &mut dst, stamp, expected, transferred)?;
+        p.finish(name, dst)
+    }
+    fn copy_into(
         mut source: File,
+        dst: &mut File,
+        stamp: Stamp,
         expected: &str,
         mut transferred: impl FnMut(u64) -> Result<()>,
     ) -> Result<()> {
         use sha2::{Digest, Sha256};
-        let (p, name) = self.parent_of(path, true)?;
-        let stamp = Stamp::read(&source)?;
-        let mut dst = p.fresh(name)?;
         let mut sha = Sha256::new();
         let mut buf = [0u8; 65536];
         let mut left = stamp.len;
@@ -596,8 +608,7 @@ impl Directory {
         ensure(
             Stamp::read(&source)? == stamp
                 && crate::records::hex_digest(sha.finalize().into()) == expected,
-        )?;
-        p.finish(name, dst)
+        )
     }
     pub(crate) fn patch(
         &self,

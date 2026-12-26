@@ -328,7 +328,12 @@ impl Watcher {
         {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        let assets = Assets::verify(&self, &spec)?;
+        spec.inputs
+            .generation
+            .verify()
+            .map_err(|_| io::ErrorKind::PermissionDenied)?;
+        let stage = spec.code.stage(&spec.payload, || self.check().is_err())?;
+        let assets = Assets::verify(&self, &spec, stage)?;
         let directory = spec.cwd.with_file_name("keys");
         let keys = Directory::absolute(&directory).map_err(|_| io::ErrorKind::PermissionDenied)?;
         if keys.identity() != spec.keys || keys.identity() == cwd.identity() {
@@ -544,6 +549,7 @@ impl Job {
                         .map_err(|_| io::ErrorKind::PermissionDenied)?;
                     self.socket.take();
                 }
+                self.assets.cleanup()?;
                 return Ok(());
             }
             std::thread::sleep(Duration::from_millis(10));

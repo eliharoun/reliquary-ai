@@ -102,15 +102,24 @@ pub(crate) fn select_files(
         };
         dir.verify()?;
         root.verify()?;
+        let (unit, free) = home.available()?;
+        let session_peak_bytes = code.stage_peak(unit, std::path::Path::new(""))?;
+        let local_space_sufficient = cache
+            .peak_bytes()
+            .checked_add(session_peak_bytes)
+            .and_then(|n| n.checked_add(2 << 30))
+            .is_some_and(|n| n <= free);
         result = Some((
             Candidate {
                 server_sha256: code.program().digest.clone(),
                 library_count: code.libraries().len(),
                 code_bytes: code.size()?,
+                session_peak_bytes,
+                local_space_sufficient,
                 cache_verified: cache.present(),
                 cache_copy_bytes,
                 cache_peak_bytes: cache.peak_bytes(),
-                cache_space_sufficient: cache.space_sufficient(home.available()?.1),
+                cache_space_sufficient: cache.space_sufficient(free),
                 version: version.clone(),
                 commit: info.commit.clone(),
                 target: info.target.clone(),

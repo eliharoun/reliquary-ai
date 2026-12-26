@@ -928,6 +928,9 @@
           "loader_verified": {
             "type": "boolean"
           },
+          "local_space_sufficient": {
+            "type": "boolean"
+          },
           "manifest_sha256": {
             "type": "string"
           },
@@ -939,6 +942,11 @@
           },
           "server_sha256": {
             "type": "string"
+          },
+          "session_peak_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
           },
           "signer": {
             "type": "string"
@@ -957,6 +965,8 @@
           "server_sha256",
           "library_count",
           "code_bytes",
+          "session_peak_bytes",
+          "local_space_sufficient",
           "version",
           "commit",
           "target",
@@ -4881,6 +4891,9 @@
           "loader_verified": {
             "type": "boolean"
           },
+          "local_space_sufficient": {
+            "type": "boolean"
+          },
           "manifest_sha256": {
             "type": "string"
           },
@@ -4892,6 +4905,11 @@
           },
           "server_sha256": {
             "type": "string"
+          },
+          "session_peak_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
           },
           "signer": {
             "type": "string"
@@ -4910,6 +4928,8 @@
           "server_sha256",
           "library_count",
           "code_bytes",
+          "session_peak_bytes",
+          "local_space_sufficient",
           "version",
           "commit",
           "target",
@@ -5224,6 +5244,9 @@
           "loader_verified": {
             "type": "boolean"
           },
+          "local_space_sufficient": {
+            "type": "boolean"
+          },
           "manifest_sha256": {
             "type": "string"
           },
@@ -5235,6 +5258,11 @@
           },
           "server_sha256": {
             "type": "string"
+          },
+          "session_peak_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
           },
           "signer": {
             "type": "string"
@@ -5253,6 +5281,8 @@
           "server_sha256",
           "library_count",
           "code_bytes",
+          "session_peak_bytes",
+          "local_space_sufficient",
           "version",
           "commit",
           "target",

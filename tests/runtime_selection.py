@@ -135,6 +135,7 @@ def exercise(root, vault, run):
     plan = run(*cache_args, "--dry-run")
     assert not chosen["cache_verified"] and chosen["cache_space_sufficient"]
     assert chosen["cache_peak_bytes"] == plan["peak_bytes"] > 0
+    assert chosen["session_peak_bytes"] > chosen["code_bytes"] and chosen["local_space_sufficient"]
     assert chosen["cache_copy_bytes"] == plan["copy_bytes"] > 0
     def human_cache(message):
         reply=subprocess.run(["target/debug/reliquary","--offline","--vault",vault,"run","sample",
@@ -142,6 +143,7 @@ def exercise(root, vault, run):
                              env=dict(HOME=str(root),RELIQUARY_HOME=str(root/"state")))
         assert reply.returncode==0 and message in reply.stdout,reply.returncode
         assert chosen["server_sha256"].encode() in reply.stdout and b"leaf.dylib" not in reply.stdout
+        assert b"Additional temporary space per session" in reply.stdout
         assert b"Signed libraries  1" in reply.stdout and str(chosen["code_bytes"]).encode() in reply.stdout
         assert public.encode() not in reply.stdout+reply.stderr and str(root).encode() not in reply.stdout
     human_cache(b"Estimated space for a private cache copy")

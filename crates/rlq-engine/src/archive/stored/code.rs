@@ -108,6 +108,87 @@ impl SelectedCode {
         Ok(())
     }
 
+    // Budget one allocation unit per distinct directory, including the
+    // session root. Only the signed server and its libraries are copied.
+    pub(super) fn stage_peak(&self, unit: u64, root: &Path) -> Result<u64, Failure> {
+        if unit == 0 {
+            return Err(Payload);
+        }
+        let mut dirs = std::collections::BTreeSet::new();
+        let mut units = 0u64;
+        for asset in std::iter::once(&self.server).chain(&self.libraries) {
+            let relative = asset.path.strip_prefix(root).map_err(|_| Payload)?;
+            if relative.is_absolute() {
+                return Err(Payload);
+            }
+            dirs.extend(relative.ancestors().skip(1));
+            units = units
+                .checked_add(asset.size.div_ceil(unit))
+                .ok_or(Payload)?;
+        }
+        units
+            .checked_add(dirs.len() as u64)
+            .and_then(|v| v.checked_mul(unit))
+            .ok_or(Payload)
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) fn stage(
+        &mut self,
+        root: &Path,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> std::io::Result<Option<(rlq_vault::fsx::SessionTree, PathBuf)>> {
+        use std::io::ErrorKind::{PermissionDenied as Denied, StorageFull};
+        let snapshot = match &self.location {
+            Location::Missing => return Err(Denied.into()),
+            Location::Cache(s) => s,
+            #[cfg(test)]
+            Location::Fixture => return Ok(None),
+        };
+        self.verify_cache(root)?;
+        let base = root.parent().and_then(Path::parent).ok_or(Denied)?;
+        let home = Directory::absolute(base).map_err(|_| Denied)?;
+        snapshot.check_home(&home).map_err(|_| Denied)?;
+        let (unit, free) = home.available().map_err(|_| Denied)?;
+        let source = Directory::absolute(root).map_err(|_| Denied)?;
+        let peak = self.stage_peak(unit, root).map_err(|_| Denied)?;
+        if peak.checked_add(2 << 30).is_none_or(|n| n > free) {
+            return Err(StorageFull.into());
+        }
+        let mut stage = rlq_vault::fsx::SessionTree::new(&home).map_err(|e| e.0)?;
+        let path = base.join(stage.name());
+        for asset in std::iter::once(&self.server).chain(&self.libraries) {
+            let relative = asset
+                .path
+                .strip_prefix(root)
+                .map_err(|_| Denied)?
+                .to_str()
+                .ok_or(Denied)?;
+            let stamp = snapshot
+                .stamps
+                .get(&format!("payload/{relative}"))
+                .ok_or(Denied)?;
+            if stamp.len != asset.size {
+                return Err(Denied.into());
+            }
+            stage
+                .copy(
+                    relative,
+                    source.read_path(relative).map_err(|_| Denied)?,
+                    *stamp,
+                    &asset.digest,
+                    &mut cancelled,
+                )
+                .map_err(|e| e.0)?;
+        }
+        self.verify_cache(root)?;
+        stage.verify(&path).map_err(|_| Denied)?;
+        for asset in std::iter::once(&mut self.server).chain(&mut self.libraries) {
+            asset.path = path.join(asset.path.strip_prefix(root).map_err(|_| Denied)?);
+        }
+        Ok(Some((stage, path)))
+    }
+
     #[cfg(test)]
     pub(crate) fn fixture(server: Asset, libraries: Vec<Asset>) -> Self {
         Self {
@@ -135,6 +216,9 @@ fn code_paths_are_relative_and_bound_once() -> std::io::Result<()> {
     missing.location = Location::Missing;
     assert!(missing.bind(&root).is_err());
     let mut set = code("lib/leaf.dylib");
+    assert_eq!(set.stage_peak(4096, Path::new("")).ok(), Some(5 * 4096));
+    assert!(set.stage_peak(0, Path::new("")).is_err());
+    assert!(set.stage_peak(u64::MAX, Path::new("")).is_err());
     set.bind(&root)?;
     assert_eq!(set.program().path, root.join("bin/llama-server"));
     assert!(matches!(set.libraries(),[lib] if lib.path==root.join("lib/leaf.dylib")));
