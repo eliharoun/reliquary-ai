@@ -24,6 +24,11 @@ mod unix {
 
     pub struct SelectedInputs {
         pub(crate) generation: Generation,
+        #[cfg(all(
+            feature = "gateway-http",
+            any(target_os = "linux", target_os = "macos")
+        ))]
+        pub(crate) binding: Option<(rlq_vault::disk::GenerationBinding, std::path::PathBuf)>,
         files: Vec<Asset>,
         alias: String,
         context: std::num::NonZeroU32,
@@ -103,6 +108,11 @@ mod unix {
             Ok((
                 Self {
                     generation,
+                    #[cfg(all(
+                        feature = "gateway-http",
+                        any(target_os = "linux", target_os = "macos")
+                    ))]
+                    binding: Some((selection.binding, root.to_owned())),
                     files: assets,
                     alias: selection.slug,
                     context,
@@ -124,6 +134,11 @@ mod unix {
             Self {
                 generation,
                 files,
+                #[cfg(all(
+                    feature = "gateway-http",
+                    any(target_os = "linux", target_os = "macos")
+                ))]
+                binding: None,
                 alias: "demo".into(),
                 context: std::num::NonZeroU32::new(2048).unwrap_or(std::num::NonZeroU32::MIN),
             }

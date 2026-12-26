@@ -66,6 +66,17 @@ impl Vault {
     }
 }
 impl Generation {
+    /// Acquiring our own writer replaces its marker. Check every other
+    /// observation again after the lock and before accepting any evidence.
+    pub fn claim<'a>(&self, vault: &'a Vault, path: &Path, host: Uuid) -> Result<Transaction<'a>> {
+        self.verify_vault(vault, path)?;
+        let tx = vault.writer(host)?;
+        let mut held = self.clone();
+        held.writer = writer(&vault.control)?;
+        held.verify_vault(vault, path)?;
+        tx.verify()?;
+        Ok(tx)
+    }
     pub fn verify_vault(&self, vault: &Vault, path: &Path) -> Result<()> {
         if self.path.as_os_str() != path.as_os_str()
             || vault.root.identity() != self.root

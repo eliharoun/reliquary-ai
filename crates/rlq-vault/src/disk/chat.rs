@@ -2,6 +2,7 @@
 use super::*;
 
 pub struct ChatInputs {
+    pub binding: GenerationBinding,
     pub weights: Vec<(String, u64, String)>,
     pub slug: String,
     pub template_sha256: String,
@@ -63,9 +64,16 @@ impl Check {
         )?;
         dir.verify()?;
         vault.unchanged()?;
+        let template_sha256 = selected.template_sha256.ok_or(BAD)?;
         Ok(ChatInputs {
+            binding: GenerationBinding::new(
+                self,
+                &files,
+                &template_sha256,
+                selected.context_limit,
+            )?,
             weights: files,
-            template_sha256: selected.template_sha256.ok_or(BAD)?,
+            template_sha256,
             slug: data
                 .get("slug")
                 .and_then(|v| v.as_str())

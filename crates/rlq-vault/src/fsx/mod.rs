@@ -90,7 +90,18 @@ fn install_named(
     name: &str,
     data: &[u8],
     replace: bool,
+    observe: impl FnMut(Step),
+) -> Result<(), Failure> {
+    install_guarded(parent, name, data, replace, observe, || Ok(()))
+}
+#[cfg(unix)]
+fn install_guarded(
+    parent: &File,
+    name: &str,
+    data: &[u8],
+    replace: bool,
     mut observe: impl FnMut(Step),
+    verify: impl FnOnce() -> Result<(), Failure>,
 ) -> Result<(), Failure> {
     use io::Write;
     use rustix::fs::{self, AtFlags, FileType, Mode, OFlags, RenameFlags};
@@ -109,6 +120,7 @@ fn install_named(
         observe(Step::Flushed);
         file.sync_all()?;
         observe(Step::Synced);
+        verify()?;
         let opened = fs::fstat(&file)?;
         let current = fs::statat(parent, &tmp, AtFlags::SYMLINK_NOFOLLOW)?;
         if opened.st_dev != current.st_dev

@@ -109,32 +109,42 @@ pub(crate) fn select_files(
             .checked_add(session_peak_bytes)
             .and_then(|n| n.checked_add(2 << 30))
             .is_some_and(|n| n <= free);
-        result = Some((
-            Candidate {
-                server_sha256: code.program().digest.clone(),
-                library_count: code.libraries().len(),
-                required_library_count: code.required_libraries().count(),
-                code_bytes: code.size()?,
-                session_peak_bytes,
-                local_space_sufficient,
-                cache_verified: cache.present(),
-                cache_copy_bytes,
-                cache_peak_bytes: cache.peak_bytes(),
-                cache_space_sufficient: cache.space_sufficient(free),
-                version: version.clone(),
-                commit: info.commit.clone(),
-                target: info.target.clone(),
-                minimum_os: info.minimum_os.clone(),
-                signer,
-                manifest_sha256: info.manifest_sha256.clone(),
-                source_manifest_sha256: source.manifest_sha256,
-                pinned: pin.is_some(),
-                generated_text: false,
-                loader_verified: false,
-                launch_authorized: false,
-            },
-            code.with_cache(cache),
-        ));
+        let candidate = Candidate {
+            server_sha256: code.program().digest.clone(),
+            library_count: code.libraries().len(),
+            required_library_count: code.required_libraries().count(),
+            code_bytes: code.size()?,
+            session_peak_bytes,
+            local_space_sufficient,
+            cache_verified: cache.present(),
+            cache_copy_bytes,
+            cache_peak_bytes: cache.peak_bytes(),
+            cache_space_sufficient: cache.space_sufficient(free),
+            version: version.clone(),
+            commit: info.commit.clone(),
+            target: info.target.clone(),
+            minimum_os: info.minimum_os.clone(),
+            signer,
+            manifest_sha256: info.manifest_sha256.clone(),
+            source_manifest_sha256: source.manifest_sha256,
+            pinned: pin.is_some(),
+            generated_text: false,
+            loader_verified: false,
+            launch_authorized: false,
+        };
+        let code = code.with_cache(cache);
+        #[cfg(all(
+            feature = "gateway-http",
+            any(target_os = "linux", target_os = "macos")
+        ))]
+        let code = {
+            let mut bound = code;
+            if candidate.cache_verified {
+                bound.review = Some((candidate.clone(), key.to_owned(), os.to_owned()));
+            }
+            bound
+        };
+        result = Some((candidate, code));
         break;
     }
     if entries != versions.entries()? {

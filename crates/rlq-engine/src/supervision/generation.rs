@@ -146,3 +146,150 @@ impl Job {
         }
     }
 }
+
+pub(super) struct Recording {
+    binding: rlq_vault::disk::GenerationBinding,
+    model: PathBuf,
+    runtime: crate::release::Candidate,
+    code: SelectedCode,
+    payload: PathBuf,
+    key: String,
+    os: String,
+    context: u32,
+}
+impl Recording {
+    pub(super) fn take(
+        mut inputs: SelectedInputs,
+        mut code: SelectedCode,
+        payload: PathBuf,
+    ) -> Option<Self> {
+        let (binding, model) = inputs.binding.take()?;
+        let (runtime, key, os) = code.review.take()?;
+        if !runtime.cache_verified || runtime.server_sha256 != code.program().digest {
+            return None;
+        }
+        Some(Self {
+            binding,
+            model,
+            runtime,
+            key,
+            os,
+            context: inputs.context(),
+            code,
+            payload,
+        })
+    }
+}
+
+/// One-shot proof handoff, issued only after stopping the measured child.
+/// No prompt, generated text, credential or caller-supplied reply is retained.
+pub struct PendingChat {
+    recording: Recording,
+    generation: rlq_vault::layout::Generation,
+    measured: ChatMeasurement,
+}
+
+impl Job {
+    pub async fn finish_chat(mut self) -> Result<PendingChat, Denied> {
+        let recording = self.scope.recording.take().ok_or(Denied::Unavailable)?;
+        recording
+            .code
+            .verify_cache(&recording.payload)
+            .map_err(|_| Denied::Unavailable)?;
+        let measured = self.measure_chat().await?;
+        recording
+            .code
+            .verify_cache(&recording.payload)
+            .map_err(|_| Denied::Unavailable)?;
+        self.alive().map_err(|_| Denied::Unavailable)?;
+        self.stop().map_err(|_| Denied::Unavailable)?;
+        self.watch.check().map_err(|_| Denied::Unavailable)?;
+        let generation = self.assets.generation.clone();
+        generation.verify().map_err(|_| Denied::Unavailable)?;
+        Ok(PendingChat {
+            recording,
+            generation,
+            measured,
+        })
+    }
+}
+
+impl PendingChat {
+    /// Blocking finalization for a previously approved run. Repeat the
+    /// signed runtime and private cache review under the vault writer.
+    pub fn save(
+        self,
+        v: &rlq_vault::layout::Vault,
+        path: &std::path::Path,
+        local: &Directory,
+        total_memory: u64,
+    ) -> io::Result<ChatMeasurement> {
+        use io::ErrorKind::PermissionDenied as Deny;
+        let r = self.recording;
+        let relative = r
+            .model
+            .strip_prefix(path.join("models"))
+            .map_err(|_| Deny)?
+            .to_str()
+            .ok_or(Deny)?;
+        let (group, leaf) = relative.split_once('/').ok_or(Deny)?;
+        let model = v
+            .models
+            .child(group)
+            .and_then(|d| d.child(leaf))
+            .map_err(|_| Deny)?;
+        let tx = self
+            .generation
+            .claim(v, path, local.local_id(false).map_err(|_| Deny)?)
+            .map_err(|_| Deny)?;
+        let versions = v
+            .root
+            .child("engines")
+            .and_then(|d| d.child("llama.cpp"))
+            .map_err(|_| Deny)?;
+        r.code.verify_cache(&r.payload)?;
+        let old = r.runtime;
+        let current = crate::archive::stored::select(
+            &versions,
+            local,
+            &old.target,
+            &r.os,
+            &r.key,
+            Some(&old.version),
+        )
+        .map_err(|_| Deny)?
+        .ok_or(Deny)?;
+        if !current.cache_verified
+            || current.version != old.version
+            || current.target != old.target
+            || current.signer != old.signer
+            || current.server_sha256 != old.server_sha256
+            || current.manifest_sha256 != old.manifest_sha256
+            || current.source_manifest_sha256 != old.source_manifest_sha256
+        {
+            return Err(Deny.into());
+        }
+        r.code.verify_cache(&r.payload)?;
+        r.binding
+            .record(
+                &tx,
+                local,
+                &model,
+                rlq_vault::disk::MeasuredRun {
+                    version: &current.version,
+                    target: &current.target,
+                    signer: &current.signer,
+                    server: &current.server_sha256,
+                    manifest: &current.manifest_sha256,
+                    source: &current.source_manifest_sha256,
+                    context: r.context,
+                    total_memory,
+                    visible: self.measured.visible,
+                    speed: self.measured.speed,
+                    correct: self.measured.correct,
+                },
+            )
+            .map_err(|e| e.0)?;
+        Ok(self.measured)
+    }
+}

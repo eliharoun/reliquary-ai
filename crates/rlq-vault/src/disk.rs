@@ -19,7 +19,9 @@ pub mod assets;
 mod chat;
 pub use chat::ChatInputs;
 mod generation_copy;
-pub use generation_copy::{GenerationCopy, GenerationEvidence, generations};
+pub use generation_copy::{
+    GenerationBinding, GenerationCopy, GenerationEvidence, MeasuredRun, generations,
+};
 mod rate;
 pub use rate::{RunReads, SAMPLE_BYTES, inspect_run};
 mod runtime_removal;

@@ -144,6 +144,9 @@ pub struct Transaction<'a> {
 }
 
 impl Transaction<'_> {
+    pub(crate) fn vault(&self) -> &Vault {
+        self.vault
+    }
     pub(crate) fn staging_identity(&self) -> crate::fsx::Object {
         self.vault.staging.identity()
     }

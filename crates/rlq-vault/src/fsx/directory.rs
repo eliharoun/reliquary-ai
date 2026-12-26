@@ -157,6 +157,33 @@ impl Directory {
                 == crate::records::digest(bytes),
         )
     }
+    pub(crate) fn save_run(
+        &self,
+        model: uuid::Uuid,
+        old: Option<Stamp>,
+        bytes: &[u8],
+        verify: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        self.controlled()?;
+        let name = format!("{model}.json");
+        super::install_guarded(
+            &self.file,
+            &name,
+            bytes,
+            old.is_some(),
+            |_| {},
+            || {
+                verify()?;
+                self.controlled()?;
+                self.check_alias(&name)?;
+                if let Some(expected) = old {
+                    ensure(Stamp::read(&self.read(&name)?)? == expected)?;
+                }
+                Ok(())
+            },
+        )?;
+        self.verify()
+    }
     pub fn put_new(&self, name: &str, bytes: &[u8]) -> Result<()> {
         ensure(paths::component(name))?;
         self.verify()?;

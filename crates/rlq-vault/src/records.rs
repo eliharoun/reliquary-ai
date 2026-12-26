@@ -390,8 +390,11 @@ pub fn authenticate_runtime(key: &str, raw: &[u8], signature: &[u8]) -> Result<(
     verify_detached(b"Reliquary-ai runtime inventory v1\n", key, raw, signature)
 }
 
+#[cfg(unix)]
+pub(crate) const GENERATION_DOMAIN: &[u8] = b"Reliquary-ai generated text v1\n";
+#[cfg(unix)]
 pub(crate) fn generation(key: &str, raw: &[u8], signature: &[u8]) -> Result<Value> {
-    verify_detached(b"Reliquary-ai generated text v1\n", key, raw, signature)?;
+    verify_detached(GENERATION_DOMAIN, key, raw, signature)?;
     let value = parse(raw)?;
     time(string(&value, "date")?)?;
     Ok(value)

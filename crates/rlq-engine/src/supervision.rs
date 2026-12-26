@@ -23,7 +23,7 @@ mod forward;
 #[cfg(feature = "gateway-http")]
 mod generation;
 #[cfg(feature = "gateway-http")]
-pub use generation::ChatMeasurement;
+pub use generation::{ChatMeasurement, PendingChat};
 #[cfg(feature = "gateway-http")]
 mod session;
 #[cfg(feature = "gateway-http")]
@@ -32,6 +32,7 @@ pub use session::{Session, SessionEnd};
 mod readiness;
 #[cfg(feature = "gateway-http")]
 struct Scope {
+    recording: Option<generation::Recording>,
     model: String,
     routes: Vec<String>,
 }
@@ -474,6 +475,7 @@ impl Watcher {
             #[cfg(feature = "gateway-http")]
             scope: Scope {
                 model: spec.inputs.alias().to_owned(),
+                recording: None,
                 routes: spec.routes,
             },
             #[cfg(feature = "gateway-http")]
@@ -503,6 +505,13 @@ impl Watcher {
         if process::getpgid(Some(group))? != group {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
+        #[cfg(feature = "gateway-http")]
+        let job = {
+            let mut ready_to_poll = job;
+            ready_to_poll.scope.recording =
+                generation::Recording::take(spec.inputs, spec.code, spec.payload);
+            ready_to_poll
+        };
         Ok(job)
     }
 }

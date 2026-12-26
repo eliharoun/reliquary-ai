@@ -60,7 +60,7 @@ class Origin(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-def trial(root):
+def trial(root, *, generation=False):
     vault=root/"vault"
     env=dict(HOME=str(root),RELIQUARY_HOME=str(root/"state"))
     def run(*args,code=0,binary=BIN,where=vault):
@@ -156,6 +156,9 @@ def trial(root):
         print("One 256 MiB sample across models, checked copy budget and rejection of damaged samples passed")
         return
     assert "drive_read" not in report
+    if generation:
+        from runtime_selection import exercise
+        return exercise(root, vault, run, generation=True)
     if sys.argv[1:] == ["--runtime-selection"]:
         from runtime_selection import exercise
         exercise(root, vault, run)

@@ -84,6 +84,7 @@ pub(super) fn serve(socket: UnixListener, key: &str) -> Test {
 }
 pub(super) async fn exercise(mut job: Job) -> Test {
     use futures_util::StreamExt;
+    assert!(job.scope.recording.is_none());
     let routes = std::mem::take(&mut job.scope.routes);
     assert!(matches!(job.measure_chat().await, Err(Denied::Unsupported)));
     job.scope.routes = routes;

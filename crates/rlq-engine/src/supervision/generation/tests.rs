@@ -122,3 +122,109 @@ fn no_credit_for_ambiguous_or_incomplete_tokens() {
         );
     }
 }
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+#[ignore = "requires disposable TLS Hub, fixture CLI, Python cryptography and clang"]
+fn signed_generation_handoff() -> Result<(), Box<dyn std::error::Error>> {
+    use rlq_vault::{disk, layout::Vault};
+    use std::{fs, path::Path};
+    let tmp = std::env::temp_dir().canonicalize()?;
+    let name = format!(
+        "rlq-generation-{}",
+        crate::gateway::secret().map_err(|_| "nonce")?
+    );
+    let base = Directory::absolute(&tmp)?.mkdir(&name)?;
+    let root = tmp.join(name);
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()?;
+    let result = Command::new("python3")
+        .current_dir(repo)
+        .args([
+            "-B",
+            "-c",
+            r#"
+import sys
+from pathlib import Path
+sys.path.insert(0,"tests")
+from provider_review import trial
+key,cache=trial(Path(sys.argv[1]),generation=True)
+print(key,cache)
+"#,
+        ])
+        .arg(&root)
+        .output()?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let output = String::from_utf8(result.stdout)?;
+    let (key, cache) = output.trim().split_once(' ').ok_or("metadata")?;
+    assert!(rlq_vault::paths::component(cache));
+    let payload = root.join("state").join(cache).join("payload");
+    let home = base.child("state")?;
+    let path = root.join("vault");
+    let vault = Vault::open(base.child("vault")?)?;
+    let group = vault.models.child("sample")?;
+    let entries = group.entries()?;
+    let [(leaf, true)] = entries.as_slice() else {
+        return Err("model".into());
+    };
+    let model = group.child(leaf)?;
+    let checked = disk::inspect(&vault, &home, &model)?;
+    let versions = vault.root.child("engines")?.child("llama.cpp")?;
+    let prepare = || -> Result<PendingChat, Box<dyn std::error::Error>> {
+        let (inputs, _) = SelectedInputs::review(
+            &checked,
+            &vault,
+            &home,
+            &model,
+            &path.join("models/sample").join(leaf),
+            4096,
+            &path,
+        )?;
+        let (_, mut code) = crate::archive::stored::selection::select_files(
+            &versions,
+            &home,
+            "macos-arm64-metal",
+            "14.0",
+            key,
+            None,
+        )
+        .map_err(|_| "review")?
+        .ok_or("runtime")?;
+        code.bind(&payload)?;
+        let generation = inputs.generation.clone();
+        let recording = Recording::take(inputs, code, payload.clone()).ok_or("binding")?;
+        let mut reply = fixture();
+        set(&mut reply, "", "model", json!("sample"));
+        let measured = assess(&reply, "sample", Duration::from_secs(2)).ok_or("measurement")?;
+        Ok(PendingChat {
+            recording,
+            generation,
+            measured,
+        })
+    };
+    let stale = prepare()?;
+    drop(vault.writer(home.local_id(false)?)?);
+    assert!(stale.save(&vault, &path, &home, 16 << 30).is_err());
+    let cache_change = prepare()?;
+    let lib = payload.join("leaf.dylib");
+    let bytes = fs::read(&lib)?;
+    fs::write(&lib, &bytes)?;
+    assert!(cache_change.save(&vault, &path, &home, 16 << 30).is_err());
+    assert!(disk::generations(&vault, &home, checked.pin.model)?.is_empty());
+    assert!(prepare()?.save(&vault, &path, &home, 16 << 30)?.passed());
+    let rows = disk::generations(&vault, &home, checked.pin.model)?;
+    let [row] = rows.as_slice() else {
+        return Err("missing history".into());
+    };
+    assert_eq!(row.chat_passed, Some(true));
+    assert_eq!(row.version, "v1.10.0");
+    assert_eq!(row.template_sha256, rlq_vault::records::digest(b"inert"));
+    assert_eq!(row.memory_class_gib, 16);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}

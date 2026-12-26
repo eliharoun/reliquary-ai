@@ -4,7 +4,11 @@ use super::*;
 use serde_json::Value;
 
 const LIMIT: u64 = 1 << 20;
-#[derive(serde::Deserialize)]
+mod record;
+#[cfg(test)]
+mod tests;
+pub use record::{GenerationBinding, MeasuredRun};
+#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct GenerationEvidence {
     pin: Pin,
@@ -18,6 +22,8 @@ pub struct GenerationEvidence {
     pub context: u32,
     test: String,
     outcome: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat_passed: Option<bool>,
     visible_tokens: u32,
     measured_millitokens_per_second: u64,
     pub server_sha256: String,

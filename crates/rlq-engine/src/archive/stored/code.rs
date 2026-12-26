@@ -18,6 +18,11 @@ enum Location {
 }
 
 pub(crate) struct SelectedCode {
+    #[cfg(all(
+        feature = "gateway-http",
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    pub(crate) review: Option<(crate::release::Candidate, String, String)>,
     location: Location,
     server: Asset,
     libraries: Vec<Asset>,
@@ -60,6 +65,11 @@ impl SelectedCode {
         }
         Ok(Self {
             required,
+            #[cfg(all(
+                feature = "gateway-http",
+                any(target_os = "linux", target_os = "macos")
+            ))]
+            review: None,
             location: Location::Missing,
             server: server.ok_or(Payload)?,
             libraries,
@@ -213,6 +223,11 @@ impl SelectedCode {
             server,
             libraries,
             required: BTreeSet::new(),
+            #[cfg(all(
+                feature = "gateway-http",
+                any(target_os = "linux", target_os = "macos")
+            ))]
+            review: None,
             location: Location::Fixture,
         }
     }

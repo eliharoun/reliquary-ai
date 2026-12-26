@@ -9,7 +9,7 @@ import subprocess
 import tarfile
 
 
-def exercise(root, vault, run, *, budget=False):
+def exercise(root, vault, run, *, budget=False, generation=False):
     key = Ed25519PrivateKey.generate()
     public = "ed25519:" + b64encode(key.public_key().public_bytes_raw()).decode()
     def build(name, source, *imports):
@@ -79,6 +79,13 @@ def exercise(root, vault, run, *, budget=False):
         assert not row["execution"] and not row["history"]
         return row
 
+    if generation:
+        install("v1.10.0","13.3")
+        args=["engines","cache","v1.10.0",target,"--verify-key",public]
+        cache=run(*args,"--dry-run")["destination"].split("/")[-1]
+        run(*args,"--yes")
+        assert check()["runtime"]["cache_verified"]
+        return public,cache
     if budget:
         install("v1.10.0","13.3")
         def verify_cost(row,cached):
