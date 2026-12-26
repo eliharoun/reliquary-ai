@@ -531,3 +531,23 @@ Qwen 1,280,835,840 bytes passed in 32.19 s and Gemma 2,841,481,184 bytes passed 
 ### 4.7 Separate blind judging from locked measurements and render per-task HTML
 
 Synthetic comparison tests and CLI privacy checks passed. Formatting, policy, schema, Clippy, locked build, 125 default tests, cargo deny, diff, offline Clippy and four cross-target type checks exited 0. Both terminal aliases, typed confirmation, backup, fit, walkthrough, wishes, chat, launcher, language, MCP, ask and scorer checks passed. Literal screening can refuse coincidental matches and cannot prevent inferred identities. Live measurements and report delivery remain pending.
+
+## Deferred qualification after 11b75f3
+
+The pass from 9d2cd94 added eight implementation commits. All four stages remain in progress. The owner deferred acceptance and hardware tests. English only. No release or publication.
+
+- Locked workspace test summaries reported 125 passed and seven ignored. The promotion test's output was interleaved, so counting individual lines undercounts the suite. Formatting, Clippy with warnings denied, policy, schema comparison, locked build, cargo deny and diff checks passed.
+- All seven opt-in tests passed separately during this pass. The gateway used synthetic loopback data. Two in-memory weight checks used the exact pinned Qwen and Gemma objects. The remaining release checks covered an anonymous licence request (0.27 s), 1 GiB interruption (7.76 s), final-window preflight (14.40 s) and two-copy rescue with independent checksum (36.48 s). The rescue used one physical disk.
+- Private Apple Silicon rehearsal rebuilt from 306 vendored packages. The initial nested sandbox refused sandbox_apply. The full rerun allowed macOS to deny networking for the extracted recovery tool. Signature and tamper checks, collisions, archive inventory, disconnected restoration and signed kit verification during vault creation passed. The stripped main executable was 13,390,896 bytes. Signing used disposable fixture keys. No production trust or clean-host qualification follows from this result.
+- Native exercise here was on macOS ARM64. Offline CLI type checks for Intel macOS, Windows x64, Linux ARM64 and Linux x64 passed. No hardware, native accessibility, installed provider or independent drive claims.
+
+### Remaining engineering and external dependencies
+
+| Stage | Open work |
+| --- | --- |
+| 1 | Secure Windows writes and physical-device identity, crash and cleanup coverage, broader fault and source trials, settings, accessibility, installer and release matrix. The private rehearsal covers only a development package. |
+| 2 | Stable official assets and independent signing trust, verified cache and library loading, supervision, scoped credentials, live gateway and chat, isolation, provider integration, hardware-change and offline drill evidence. |
+| 3 | Curated and per-device planning, opt-in source notifications, full-pack application, scheduling across sleep and timezone changes, verified runtime switching and conversion, human usability trials. Direct HTTPS supports rate limits only. |
+| 4 | Remaining scoped tools, durable approvals, authenticated jobs, quota integration, recovery and cancellation, installed client workflows, qualified inference, measured CPU evaluations and live comparison delivery. Eight required fixture actions are unavailable. The threshold has not been lowered. |
+
+The owner inputs listed under the previous deferred review still apply. A new download of the larger candidate would require new permission. No private credentials or permission to publish are needed to continue local engineering. Eligibility of official stable assets depends on upstream availability.
