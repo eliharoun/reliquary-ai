@@ -113,6 +113,23 @@ impl Assets {
         assets.check()?;
         Ok(assets)
     }
+    #[cfg(target_os = "linux")]
+    pub(super) fn read_policy(&self, key: &std::path::Path) -> io::Result<linux_files::Policy> {
+        let (mut policy, _) = linux_files::Policy::system()?;
+        for (i, held) in self.files.iter().enumerate() {
+            held.check()?;
+            policy.add(
+                &held.path,
+                Object {
+                    device: held.stamp.device,
+                    inode: held.stamp.inode,
+                },
+                i == 0,
+            )?;
+        }
+        policy.add(key, linux_files::object(&key.symlink_metadata()?), false)?;
+        Ok(policy)
+    }
     pub(super) fn cleanup(&mut self) -> io::Result<()> {
         if let Some((stage, _)) = &mut self.stage {
             stage.remove().map_err(|_| DENY)?;

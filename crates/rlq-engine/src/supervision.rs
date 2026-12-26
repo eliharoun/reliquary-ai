@@ -83,6 +83,8 @@ pub use probe::network_probe_exit;
 #[cfg(target_os = "linux")]
 mod landlock;
 #[cfg(any(test, target_os = "linux"))]
+mod linux_files;
+#[cfg(any(test, target_os = "linux"))]
 mod namespace;
 #[cfg(target_os = "linux")]
 use namespace::native::Boundary;
@@ -109,17 +111,21 @@ pub struct Launch {
 }
 impl Launch {
     #[cfg(target_os = "linux")]
-    fn linux_command(&self) -> io::Result<(Option<Boundary>, Command)> {
+    fn linux_command(
+        &self,
+        policy: &linux_files::Policy,
+    ) -> io::Result<(Option<Boundary>, Command)> {
         #[cfg(test)]
         if self.lifecycle_only {
             return Ok((None, Command::new(std::env::current_exe()?)));
         }
-        self.restricted_command(&self.code.program().path)
+        self.restricted_command(&self.code.program().path, policy)
     }
     #[cfg(target_os = "linux")]
     fn restricted_command(
         &self,
         program: &std::path::Path,
+        policy: &linux_files::Policy,
     ) -> io::Result<(Option<Boundary>, Command)> {
         if !program.is_absolute() {
             return Err(io::ErrorKind::PermissionDenied.into());
@@ -127,7 +133,10 @@ impl Launch {
         if self.accepted_landlock {
             return Ok((None, Command::new(program)));
         }
-        Ok((Some(Boundary::new()?), namespace::native::command(program)?))
+        Ok((
+            Some(Boundary::new()?),
+            namespace::native::command(program, policy)?,
+        ))
     }
 
     // Intended Unix text contract only. No release has yet been qualified.
@@ -418,7 +427,9 @@ impl Watcher {
         #[cfg(target_os = "macos")]
         let mut command = mac_server(&spec, &path, &spec.code.program().path)?;
         #[cfg(target_os = "linux")]
-        let (boundary, mut command) = spec.linux_command()?;
+        let policy = assets.read_policy(&path)?;
+        #[cfg(target_os = "linux")]
+        let (boundary, mut command) = spec.linux_command(&policy)?;
         #[cfg(target_os = "macos")]
         probe::bounded_descriptors()?;
         spec.code.verify_cache(&spec.payload)?;
@@ -439,7 +450,7 @@ impl Watcher {
         let child = command.spawn()?;
         #[cfg(target_os = "linux")]
         let child = if spec.accepted_landlock {
-            landlock::spawn(command, spec.expected, Some(&evidence.method))?.0
+            landlock::spawn(command, spec.expected, &policy, Some(&evidence.method))?.0
         } else {
             #[cfg(not(test))]
             if boundary.is_none() {

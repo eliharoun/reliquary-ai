@@ -1,13 +1,14 @@
 //! Linux watcher launch boundary. Do not assume a successful spawn means
 //! unshare has completed or even that its requested options were accepted.
+use super::linux_files::Policy;
 use std::{io, path::Path, process::Command};
 const DENY: io::ErrorKind = io::ErrorKind::PermissionDenied;
 const TOOL: &str = "/usr/bin/unshare";
 const RESTRICT: &str = "/usr/bin/setpriv";
 // unshare must finish writing the user and group mappings first. Use the
 // inherited working directory, never a user-supplied path in the rule.
-const HANDLED: &str = "fs:write-file,remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,make-fifo,make-block,make-sym,refer,truncate";
-const ALLOWED: &str = "path-beneath:write-file,remove-file,make-reg,make-sock,truncate:.";
+const HANDLED: &str = "fs:read-file,execute,write-file,remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,make-fifo,make-block,make-sym,refer,truncate";
+const ALLOWED: &str = "path-beneath:read-file,write-file,remove-file,make-reg,make-sock,truncate:.";
 type Identity = (u64, u64);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -26,7 +27,7 @@ impl Pair {
 fn trusted(uid: u32, mode: u32) -> bool {
     uid == 0 && mode & 0o6022 == 0 && mode & 1 != 0
 }
-fn invocation(program: &Path) -> io::Result<Command> {
+fn invocation(program: &Path, policy: &Policy) -> io::Result<Command> {
     if !program.is_absolute() {
         return Err(DENY.into());
     }
@@ -40,9 +41,9 @@ fn invocation(program: &Path) -> io::Result<Command> {
             HANDLED,
             "--landlock-rule",
             ALLOWED,
-            "--",
-        ])
-        .arg(program);
+        ]);
+    policy.arguments(&mut cmd)?;
+    cmd.arg("--").arg(program);
     Ok(cmd)
 }
 
@@ -90,8 +91,8 @@ fn fixed_unprivileged_helper() -> io::Result<()> {
     for mode in [0o4755, 0o2755, 0o775, 0o757, 0o644] {
         assert!(!trusted(0, mode));
     }
-    assert!(invocation(Path::new("server")).is_err());
-    let cmd = invocation(Path::new("/private/a b"))?;
+    assert!(invocation(Path::new("server"), &Policy::default()).is_err());
+    let cmd = invocation(Path::new("/private/a b"), &Policy::default())?;
     assert_eq!(cmd.get_program(), TOOL);
     assert!(cmd.get_args().eq([
         "--user",
@@ -101,9 +102,9 @@ fn fixed_unprivileged_helper() -> io::Result<()> {
         "/usr/bin/setpriv",
         "--no-new-privs",
         "--landlock-access",
-        "fs:write-file,remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,make-fifo,make-block,make-sym,refer,truncate",
+        "fs:read-file,execute,write-file,remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,make-fifo,make-block,make-sym,refer,truncate",
         "--landlock-rule",
-        "path-beneath:write-file,remove-file,make-reg,make-sock,truncate:.",
+        "path-beneath:read-file,write-file,remove-file,make-reg,make-sock,truncate:.",
         "--",
         "/private/a b"
     ]));
@@ -131,7 +132,7 @@ pub(super) mod native {
         }
         Ok(())
     }
-    pub(in crate::supervision) fn command(program: &Path) -> io::Result<Command> {
+    pub(in crate::supervision) fn command(program: &Path, policy: &Policy) -> io::Result<Command> {
         require_user()?;
         // Refuse hosts without kernel support for the complete mutation
         // policy, including truncate, before relying on the helper.
@@ -150,7 +151,7 @@ pub(super) mod native {
                 }
             }
         }
-        invocation(program)
+        invocation(program, policy)
     }
 
     struct Handles {

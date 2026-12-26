@@ -103,6 +103,36 @@ impl Directory {
         self.access_file(Self::CONTROL.to_owned(), Self::SENTINEL)
     }
 
+    pub fn read_control(&self) -> Result<AccessFile> {
+        self.controlled()?;
+        self.access_file("read-control".to_owned(), Self::SENTINEL)
+    }
+
+    pub fn read_control_denied(&self) -> Result<bool> {
+        self.controlled()?;
+        let stat = fs::statat(&self.file, "read-control", AtFlags::SYMLINK_NOFOLLOW)?;
+        ensure(
+            FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile
+                && stat.st_nlink == 1
+                && stat.st_uid == rustix::process::geteuid().as_raw()
+                && stat.st_size == 64
+                && stat.st_mode & 0o7777 == 0o600,
+        )?;
+        let denied = match fs::openat(
+            &self.file,
+            "read-control",
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+            Mode::empty(),
+        ) {
+            Ok(_) => false,
+            Err(rustix::io::Errno::ACCESS | rustix::io::Errno::PERM) => true,
+            Err(e) => return Err(e.into()),
+        };
+        let after = fs::statat(&self.file, "read-control", AtFlags::SYMLINK_NOFOLLOW)?;
+        ensure(stat.st_dev == after.st_dev && stat.st_ino == after.st_ino)?;
+        Ok(denied)
+    }
+
     pub fn write_control_denied(&self) -> Result<bool> {
         self.controlled()?;
         self.require_private_data(Self::CONTROL)?;

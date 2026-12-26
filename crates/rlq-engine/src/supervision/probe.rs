@@ -151,7 +151,10 @@ fn restricted() -> io::Result<()> {
         standard_descriptors()?;
         let keys = Directory::absolute(&std::env::current_dir()?.with_file_name("keys"))
             .map_err(|e| e.0)?;
-        if !rustix::thread::no_new_privs()? || !keys.write_control_denied().map_err(|e| e.0)? {
+        if !rustix::thread::no_new_privs()?
+            || !keys.write_control_denied().map_err(|e| e.0)?
+            || !keys.read_control_denied().map_err(|e| e.0)?
+        {
             return refuse();
         }
         let channel = std::fs::metadata("/dev/fd/0")?.file_type();
@@ -306,9 +309,7 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
     #[cfg(target_os = "macos")]
     let mut cmd = mac_server(spec, key, &worker)?;
     #[cfg(target_os = "linux")]
-    let (boundary, mut cmd) = spec.restricted_command(&worker)?;
-    #[cfg(target_os = "linux")]
-    let (keys, mut write_control) = {
+    let (keys, mut write_control, mut read_control) = {
         let dir = Directory::absolute(key.parent().ok_or(io::ErrorKind::PermissionDenied)?)
             .map_err(|e| e.0)?;
         if dir.identity() != spec.keys {
@@ -318,8 +319,14 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
         if dir.write_control_denied().map_err(|e| e.0)? {
             return refuse();
         }
-        (dir, control)
+        let read = dir.read_control().map_err(|e| e.0)?;
+        read.read(&dir).map_err(|e| e.0)?;
+        (dir, control, read)
     };
+    #[cfg(target_os = "linux")]
+    let policy = linux_files::Policy::worker(&worker, &key.with_file_name(write_control.name()))?;
+    #[cfg(target_os = "linux")]
+    let (boundary, mut cmd) = spec.restricted_command(&worker, &policy)?;
     #[cfg(test)]
     cmd.args([
         "--ignored",
@@ -381,7 +388,8 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
     #[cfg(target_os = "macos")]
     let (mut child, method) = (cmd.spawn()?, Method::MacSandbox);
     #[cfg(target_os = "linux")]
-    let (mut child, method, channel) = linux::start_worker(cmd, boundary.as_ref(), spec.expected)?;
+    let (mut child, method, channel) =
+        linux::start_worker(cmd, boundary.as_ref(), spec.expected, &policy)?;
     let udp = if method == Method::LandlockTcp {
         Coverage::Reachable
     } else {
@@ -473,6 +481,8 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
         if keys.write_control_denied().map_err(|e| e.0)? {
             return refuse();
         }
+        read_control.read(&keys).map_err(|e| e.0)?;
+        read_control.remove().map_err(|e| e.0)?;
         write_control.remove().map_err(|e| e.0)?;
     }
     Ok(Evidence {

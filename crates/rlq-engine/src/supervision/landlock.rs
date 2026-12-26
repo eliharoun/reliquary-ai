@@ -12,20 +12,40 @@ const DENY: io::ErrorKind = io::ErrorKind::PermissionDenied;
 pub(super) fn write_rules() -> io::Result<::landlock::RulesetCreated> {
     Ruleset::default()
         .set_compatibility(CompatLevel::HardRequirement)
-        .handle_access(AccessFs::from_write(ABI::V3))
+        .handle_access(AccessFs::from_write(ABI::V3) | AccessFs::ReadFile | AccessFs::Execute)
         .and_then(Ruleset::create)
         .map_err(|_| DENY.into())
 }
 
-fn write_policy(work: &std::fs::File) -> io::Result<()> {
-    use AccessFs::{MakeReg, MakeSock, RemoveFile, Truncate, WriteFile};
-    let status = write_rules()?
+fn file_policy(work: &std::fs::File, policy: &linux_files::Policy) -> io::Result<()> {
+    use AccessFs::{Execute, MakeReg, MakeSock, ReadFile, RemoveFile, Truncate, WriteFile};
+    use rustix::fs::{self, Mode, OFlags};
+    let mut rules = write_rules()?
         .add_rule(PathBeneath::new(
             work,
-            WriteFile | RemoveFile | MakeReg | MakeSock | Truncate,
+            ReadFile | WriteFile | RemoveFile | MakeReg | MakeSock | Truncate,
         ))
-        .and_then(|rules| rules.restrict_self())
         .map_err(|_| DENY)?;
+    for (path, grant) in policy.entries() {
+        let held = std::fs::File::from(fs::open(
+            path,
+            OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+        let meta = held.metadata()?;
+        if !meta.is_file() || linux_files::object(&meta) != grant.id {
+            return Err(DENY.into());
+        }
+        let rights = if grant.execute {
+            ReadFile | Execute
+        } else {
+            ReadFile.into()
+        };
+        rules = rules
+            .add_rule(PathBeneath::new(held, rights))
+            .map_err(|_| DENY)?;
+    }
+    let status = rules.restrict_self().map_err(|_| DENY)?;
     if status.ruleset != RulesetStatus::FullyEnforced || !status.no_new_privs || status.all_threads
     {
         return Err(DENY.into());
@@ -120,14 +140,27 @@ fn classify(udp: RulesetStatus, status: LandlockStatus) -> io::Result<Method> {
 pub(super) fn spawn(
     mut cmd: Command,
     directory: Object,
+    policy: &linux_files::Policy,
     expected: Option<&Method>,
 ) -> io::Result<(Child, Method)> {
     namespace::native::require_user()?;
     let work = workplace(&mut cmd, directory)?;
+    if expected.is_some() {
+        let source = std::fs::File::open("/dev/null")?;
+        use std::os::unix::fs::MetadataExt;
+        let m = source.metadata()?;
+        if !m.file_type().is_char_device()
+            || rustix::fs::major(m.rdev()) != 1
+            || rustix::fs::minor(m.rdev()) != 3
+        {
+            return Err(DENY.into());
+        }
+        cmd.stdin(source);
+    }
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .spawn_scoped(scope, move || {
-                write_policy(&work)?;
+                file_policy(&work, policy)?;
                 let method = restrict()?;
                 if expected.is_some_and(|m| m != &method) {
                     return Err(DENY.into());

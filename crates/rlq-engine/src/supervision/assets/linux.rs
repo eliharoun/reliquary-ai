@@ -162,36 +162,10 @@ mod native {
     use super::super::{Job, Reason};
     use super::*;
     use rustix::fs::{self, AtFlags, Mode, OFlags};
-    use std::{
-        fs::File,
-        os::unix::{ffi::OsStrExt, fs::MetadataExt},
-        path::Path,
-    };
+    use std::{fs::File, os::unix::ffi::OsStrExt};
 
     fn identity(dev: u64, ino: u64) -> Identity {
         (fs::major(dev), fs::minor(dev), ino)
-    }
-
-    // Resolve only fixed host ABI names. A mapped path cannot tell us where
-    // to search. Require a canonical, root-controlled regular file under a
-    // system library directory, including every parent up to the root.
-    fn trusted(path: &Path) -> Option<(String, Identity)> {
-        let path = path.canonicalize().ok()?;
-        if !["/lib", "/lib64", "/usr/lib", "/usr/lib64"]
-            .iter()
-            .any(|base| path.starts_with(base))
-        {
-            return None;
-        }
-        for dir in path.ancestors().skip(1) {
-            let m = dir.symlink_metadata().ok()?;
-            if !m.is_dir() || m.uid() != 0 || m.mode() & 0o022 != 0 {
-                return None;
-            }
-        }
-        let m = path.symlink_metadata().ok()?;
-        (m.is_file() && m.uid() == 0 && m.mode() & 0o022 == 0)
-            .then_some((path.to_str()?.to_owned(), identity(m.dev(), m.ino())))
     }
 
     impl Job {
@@ -202,22 +176,16 @@ mod native {
         }
 
         fn linux_snapshot(&self) -> Option<()> {
-            let (interpreter, multiarch) = match std::env::consts::ARCH {
-                "x86_64" => ("/lib64/ld-linux-x86-64.so.2", "/usr/lib/x86_64-linux-gnu"),
-                "aarch64" => ("/lib/ld-linux-aarch64.so.1", "/usr/lib/aarch64-linux-gnu"),
-                _ => return None,
-            };
             let files = &self.assets.files;
             let program = files.first()?;
+            let (system, loader) = crate::supervision::linux_files::Policy::system().ok()?;
+            let loader = loader.to_str()?;
             let mut allowed = BTreeMap::new();
-            let (loader, loader_id) = trusted(Path::new(interpreter))?;
-            allowed.insert(loader.clone(), loader_id);
-            for folder in [multiarch, "/usr/lib64", "/usr/lib", "/lib64", "/lib"] {
-                for name in crate::archive::stored::ELF_SYSTEM {
-                    if let Some((path, id)) = trusted(&Path::new(folder).join(name)) {
-                        allowed.insert(path, id);
-                    }
-                }
+            for (path, grant) in system.entries() {
+                allowed.insert(
+                    path.to_str()?.to_owned(),
+                    identity(grant.id.device, grant.id.inode),
+                );
             }
             for held in files.iter().filter(|f| f.code) {
                 let id = identity(held.stamp.device, held.stamp.inode);
@@ -257,7 +225,7 @@ mod native {
             review(
                 &snapshot(maps)?,
                 program.path.to_str()?,
-                &loader,
+                loader,
                 &allowed,
                 cfg!(target_arch = "x86_64"),
             )?;

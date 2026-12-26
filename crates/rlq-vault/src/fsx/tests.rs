@@ -207,6 +207,18 @@ fn write_control_is_disposable_and_refuses_substitution() -> Result<(), Box<dyn 
     let dir = Directory::absolute(&root)?;
     assert!(dir.write_control_denied().is_err());
     let mut key = dir.engine_file(&"a".repeat(64))?;
+    assert!(dir.read_control_denied().is_err());
+    let mut read = dir.read_control()?;
+    assert!(!dir.read_control_denied()?);
+    assert_eq!(read.read(&dir)?.as_ref(), &[b'0'; 64]);
+    let read_path = root.join(read.name());
+    fs::rename(&read_path, root.join("original"))?;
+    symlink(root.join("original"), &read_path)?;
+    assert!(dir.read_control_denied().is_err());
+    assert!(read.remove().is_err());
+    drop(read);
+    fs::remove_file(read_path)?;
+    fs::remove_file(root.join("original"))?;
     let mut probe = dir.write_control()?;
     assert!(!dir.write_control_denied()?);
     assert!(dir.write_control().is_err());

@@ -22,13 +22,44 @@ def trusted_tool(name):
     return str(tool)
 
 
-def namespace_tool():
-    return [trusted_tool("unshare"), "--user", "--map-current-user", "--net", "--",
+def system_files():
+    arch = os.uname().machine
+    loader = {"x86_64": "/lib64/ld-linux-x86-64.so.2",
+              "aarch64": "/lib/ld-linux-aarch64.so.1"}[arch]
+    roots = [Path(p) for p in ("/usr/lib64", "/usr/lib", "/lib64", "/lib")]
+    files = {Path(loader).resolve(strict=True): True}
+    for folder in [Path(f"/usr/lib/{arch}-linux-gnu"), *roots]:
+        for name in ("libc.so.6", "libpthread.so.0", "libm.so.6", "libdl.so.2",
+                     "librt.so.1", "libgcc_s.so.1", "libstdc++.so.6"):
+            try:
+                path = (folder / name).resolve(strict=True)
+            except FileNotFoundError:
+                continue
+            files.setdefault(path, False)
+    for path in files:
+        assert any(root in path.parents for root in roots)
+        for entry in (path, *path.parents):
+            meta = entry.lstat()
+            expected = stat.S_ISREG if entry == path else stat.S_ISDIR
+            assert expected(meta.st_mode) and not meta.st_uid and not meta.st_mode & 0o022
+    return files
+
+
+def namespace_tool(program, control):
+    args = [trusted_tool("unshare"), "--user", "--map-current-user", "--net", "--",
             trusted_tool("setpriv"), "--no-new-privs", "--landlock-access",
-            "fs:write-file,remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,"
+            "fs:read-file,execute,write-file,remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,"
             "make-fifo,make-block,make-sym,refer,truncate",
-            "--landlock-rule", "path-beneath:write-file,remove-file,make-reg,make-sock,truncate:.",
-            "--"]
+            "--landlock-rule", "path-beneath:read-file,write-file,remove-file,make-reg,make-sock,truncate:."]
+    files = system_files()
+    files[Path(program)] = True
+    files[control] = False
+    for path, execute in sorted(files.items()):
+        rights = "read-file,execute" if execute else "read-file"
+        args.extend(["--landlock-rule", f"path-beneath:{rights}:{path}"])
+    for name in ("uid_map", "gid_map", "net/dev"):
+        args.extend(["--landlock-rule", f"path-beneath:read-file:/proc/self/{name}"])
+    return args + ["--"]
 
 
 def controls(stack):
@@ -102,7 +133,6 @@ def main():
     if (not __debug__ or sys.platform != "linux" or not os.geteuid() or not os.getegid()
             or os.getuid() != os.geteuid() or os.getgid() != os.getegid()):
         raise RuntimeError("Requires normal Python assertions and a non-root Linux account")
-    tool = namespace_tool()
     program = [str(Path("target/debug/rlq").resolve(strict=True)), "--runtime-network-probe"]
     with ExitStack() as stack:
         root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
@@ -111,8 +141,11 @@ def main():
         keys = root / "keys"
         keys.mkdir(mode=0o700)
         control = keys / "write-control"
-        control.write_bytes(b"0" * 64)
-        control.chmod(0o600)
+        private = keys / "read-control"
+        for marker in (control, private):
+            marker.write_bytes(b"0" * 64)
+            marker.chmod(0o600)
+        tool = namespace_tool(program[0], control)
         listeners = controls(stack)
         ports = struct.pack("!4H", *(s.getsockname()[1] for s in listeners))
 
@@ -159,6 +192,10 @@ def main():
         # Even with separate namespaces and no-new-privileges, a worker
         # that can open the disposable control for write must refuse.
         trial(tool[:7] + ["--"], ports, 1)
+        # A worker with an extra read grant must fail before socket contact.
+        trial(tool[:-1] + ["--landlock-rule", f"path-beneath:read-file:{private}", "--"],
+              ports, 1)
+        assert not select.select([sibling], [], [], 0.1)[0]
         sibling_trial(b"p", expected_sibling_status())
         sibling_trial(b"x", 1)
         trial(tool, ports[:-1], 1)
@@ -172,8 +209,9 @@ def main():
             assert right.recv(2) == b"ok"
             trial(tool, ports, 1, (left.fileno(),))
         sibling_trial(b"p", expected_sibling_status())
-        with control.open("r+b") as check:
-            assert check.read() == b"0" * 64
+        for marker in (control, private):
+            with marker.open("r+b") as check:
+                assert check.read() == b"0" * 64
     print("Linux loopback controls passed. Sibling socket reachable. DNS untested.")
 
 

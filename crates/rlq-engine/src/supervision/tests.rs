@@ -36,7 +36,7 @@ fn descendant() -> Test {
     check_restrictions();
     #[cfg(target_os = "linux")]
     if Path::new("../landlock").exists() || Path::new("../namespace").exists() {
-        verify_write_denials()?;
+        verify_file_access()?;
     }
     #[cfg(target_os = "linux")]
     if Path::new("../landlock").exists() {
@@ -109,7 +109,7 @@ fn leader() -> Test {
     );
     #[cfg(target_os = "linux")]
     if Path::new("../landlock").exists() || Path::new("../namespace").exists() {
-        verify_write_denials()?;
+        verify_file_access()?;
         assert!(
             matches!(fs::OpenOptions::new().write(true).open(file),Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
         );
@@ -810,7 +810,7 @@ fn only_a_single_positive_no_new_privs_field_qualifies() {
 }
 
 #[cfg(target_os = "linux")]
-fn verify_write_denials() -> Test {
+fn verify_file_access() -> Test {
     assert!(rustix::thread::no_new_privs()?);
     for relative in [
         "../watch-fixture",
@@ -829,5 +829,9 @@ fn verify_write_denials() -> Test {
         matches!(std::os::unix::fs::symlink("../watch-fixture","link"),Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
     );
     assert_eq!(fs::read("../watch-fixture")?, b"fixture");
+    assert_eq!(fs::read("../approved (fixture).dylib")?, b"inert library");
+    assert!(
+        matches!(fs::File::open("../unrelated"),Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
+    );
     Ok(())
 }
