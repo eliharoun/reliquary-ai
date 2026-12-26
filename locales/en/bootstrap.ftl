@@ -248,6 +248,7 @@ multiple-vaults = Several vaults are connected. Run rlq vault list, then use --v
 available = Available space
 low-space = Less than the 2 GiB reserve remains. Choose a drive with more space.
 unfinished-hint = Unfinished work is available. Use rlq list to review it.
+staging-residual = Unverified staging folder. Keep it separate from saved models. Check the drive and original job before taking action.
 more-models = Use rlq list to see all saved models.
 alternative-risk = This separate web archive must match the missing public Hub file.
     Check that you trust the alternate website before approving.

@@ -53,41 +53,54 @@ struct WorkRecord {
 
 /// Hints are private metadata only. A new approved operation must rederive
 /// its slot and authenticate the actual bytes before any reuse.
-pub fn unfinished(vault: &Vault, local: &Directory) -> Result<Vec<(Uuid, String)>> {
+pub fn unfinished(vault: &Vault, local: Option<&Directory>) -> Result<Vec<(Uuid, String)>> {
     vault.unchanged()?;
-    local.controlled()?;
-    let prefix = format!("work-{}-", vault.id);
-    let mut jobs = Vec::new();
-    for (file, is_dir) in local.entries()? {
-        if !file.starts_with(&prefix) || !file.ends_with(".pending") {
-            continue;
-        }
-        ensure(!is_dir)?;
-        let bytes = limited(local, &file, 4096)?.ok_or(BAD)?;
-        if bytes == b"done" {
-            continue;
-        }
-        let item: WorkRecord =
-            serde_json::from_value(records::parse(&bytes).map_err(|_| BAD)?).map_err(|_| BAD)?;
-        ensure(
-            file == format!("{prefix}{}", item.slot)
-                && matches!(item.action.as_str(), "save" | "copy"),
-        )?;
-        if item.root == vault.root.identity().inode && item.device == vault.root.identity().device {
-            jobs.push((item.job, item.action));
+    let mut jobs = BTreeMap::new();
+    if let Some(local) = local {
+        local.controlled()?;
+        let prefix = format!("work-{}-", vault.id);
+        for (file, is_dir) in local.entries()? {
+            if !file.starts_with(&prefix) || !file.ends_with(".pending") {
+                continue;
+            }
+            ensure(!is_dir)?;
+            let bytes = limited(local, &file, 4096)?.ok_or(BAD)?;
+            if bytes == b"done" {
+                continue;
+            }
+            let item: WorkRecord = serde_json::from_value(records::parse(&bytes).map_err(|_| BAD)?)
+                .map_err(|_| BAD)?;
+            ensure(
+                file == format!("{prefix}{}", item.slot)
+                    && matches!(item.action.as_str(), "save" | "copy"),
+            )?;
+            if item.root == vault.root.identity().inode
+                && item.device == vault.root.identity().device
+            {
+                ensure(jobs.insert(item.job, item.action).is_none())?;
+            }
         }
     }
-    // A staging name is a warning only. Never open it to resume deletion.
+    // Crashes before work registration and abandoned retries leave UUID
+    // directories. A name alone never authorises opening or reusing them.
+    // Transfer caches have separate names and can survive successful saves.
     for (name, directory) in vault.staging.entries()? {
         if let Some(suffix) = name.strip_prefix("delete-") {
             let (op, rest) = suffix.split_at_checked(36).ok_or(BAD)?;
             let model = rest.strip_prefix('-').ok_or(BAD)?;
             ensure(directory && records::id(model).is_ok())?;
-            jobs.push((records::id(op).map_err(|_| BAD)?, "delete".into()));
+            ensure(
+                jobs.insert(records::id(op).map_err(|_| BAD)?, "delete".into())
+                    .is_none(),
+            )?;
+        } else if let Ok(id) = records::id(&name) {
+            ensure(directory)?;
+            let action = jobs.entry(id).or_insert_with(|| "staging".into());
+            ensure(action != "delete")?;
         }
     }
     vault.unchanged()?;
-    Ok(jobs)
+    Ok(jobs.into_iter().collect())
 }
 
 // The record signatures cover payload and protection. The generated guide
@@ -182,6 +195,8 @@ impl Target<'_> {
         let job = Uuid::now_v7();
         self.tx.record(job, Phase::Intent, self.action)?;
         let stage = self.vault.staging.mkdir(&job.to_string())?;
+        #[cfg(test)]
+        crash(self.action, "staging");
         stage.mkdir("files")?;
         stage.mkdir("repair")?;
         let data = serde_json::to_vec(&WorkRecord {
@@ -507,6 +522,8 @@ mod tests {
             panic!("missed work boundary")
         }
         for (scenario, alter) in [
+            ("save-staging", false),
+            ("copy-staging", false),
             ("save-intent", false),
             ("save-file", false),
             ("save-file", true),
@@ -540,14 +557,30 @@ mod tests {
             assert_eq!(entries.len(), 1);
             let job = &entries.first().ok_or(BAD)?.0;
             let stage = dst.staging.child(job)?;
-            let hints = unfinished(&dst, &local)?;
+            let hints = unfinished(&dst, Some(&local))?;
             assert_eq!(hints.len(), 1);
             assert_eq!(hints.first().ok_or(BAD)?.0.to_string(), *job);
+            if scenario.ends_with("-staging") {
+                assert_eq!(hints.first().ok_or(BAD)?.1, "staging");
+                assert_eq!(unfinished(&dst, None)?, hints);
+                assert!(stage.entries()?.is_empty());
+                let pin = run(&root, copy)?;
+                assert_eq!(run(&root, copy)?, pin);
+                assert_eq!(unfinished(&dst, Some(&local))?, hints);
+                stage.verify()?;
+                assert!(stage.entries()?.is_empty());
+                fs::remove_dir_all(tmp)?;
+                continue;
+            }
+            assert_eq!(
+                hints.first().ok_or(BAD)?.1,
+                if copy { "copy" } else { "save" }
+            );
             if scenario == "save-intent" {
                 assert!(stage.child("files")?.entries()?.is_empty());
                 let pin = run(&root, false)?;
                 assert_eq!(run(&root, false)?, pin);
-                assert!(unfinished(&dst, &local)?.is_empty());
+                assert!(unfinished(&dst, Some(&local))?.is_empty());
                 assert!(dst.staging.entries()?.is_empty());
                 fs::remove_dir_all(tmp)?;
                 continue;
@@ -573,6 +606,15 @@ mod tests {
             assert_eq!(sha(file)?, <[u8; 32]>::from(Sha256::digest(b"payload")));
             assert_eq!(run(&root, copy)?, pin);
             assert!(inspect(&dst, &local, &dir)?.intact());
+            let remaining = unfinished(&dst, Some(&local))?;
+            if reused {
+                assert!(remaining.is_empty());
+            } else {
+                assert_eq!(
+                    remaining,
+                    [(records::id(job).map_err(|_| BAD)?, "staging".into())]
+                );
+            }
             fs::remove_dir_all(tmp)?;
         }
         Ok(())

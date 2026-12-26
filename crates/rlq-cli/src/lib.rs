@@ -817,6 +817,7 @@ fn text(data: &Value) -> String {
                     Some("copy") => "resume-copy",
                     Some("save") => "resume-save",
                     Some("delete") => "delete-residual",
+                    Some("staging") => "staging-residual",
                     _ => "unfinished-hint",
                 };
                 if let Some(id) = job.get("operation_id").and_then(Value::as_str) {

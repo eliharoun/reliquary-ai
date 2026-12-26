@@ -420,6 +420,11 @@ and approve a fresh plan. The program checks completed files before reusing
 them. If the final rename already happened it verifies the existing seal
 and its location before finishing the local record. Changed prepared
 archives, conflicting locations and changed trust evidence stop recovery.
+An “Unverified staging folder” warning means this machine has no matching
+save or copy record for a job folder. This can happen on another machine,
+after an early interruption or when a retry needed a fresh folder. Listing
+only reads the folder name. It cannot determine which model was involved.
+Keep the folder untouched and check the original machine's records.
 Incomplete temporary data can still occupy space. Never move it into
 `models` manually.
 
