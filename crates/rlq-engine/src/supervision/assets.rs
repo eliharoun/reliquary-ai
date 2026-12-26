@@ -5,6 +5,9 @@ use rlq_vault::fsx::Stamp;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fs::File, io::Read, os::unix::fs::MetadataExt};
 
+#[cfg(all(target_os = "macos", feature = "gateway-http"))]
+mod mappings;
+
 type Stage = Option<(rlq_vault::fsx::SessionTree, PathBuf)>;
 
 struct Held {
@@ -32,6 +35,8 @@ impl Held {
 pub(super) struct Assets {
     files: Vec<Held>,
     stage: Stage,
+    #[cfg(all(target_os = "macos", feature = "gateway-http"))]
+    rejected: std::sync::OnceLock<()>,
     pub(super) generation: rlq_vault::layout::Generation,
 }
 impl Assets {
@@ -93,6 +98,8 @@ impl Assets {
             });
         }
         let assets = Self {
+            #[cfg(all(target_os = "macos", feature = "gateway-http"))]
+            rejected: std::sync::OnceLock::new(),
             stage,
             files,
             generation: spec.inputs.generation.clone(),
@@ -108,6 +115,10 @@ impl Assets {
         Ok(())
     }
     pub(super) fn check(&self) -> io::Result<()> {
+        #[cfg(all(target_os = "macos", feature = "gateway-http"))]
+        if self.rejected.get().is_some() {
+            return Err(DENY.into());
+        }
         if let Some((stage, path)) = &self.stage {
             stage.verify(path).map_err(|_| DENY)?;
         }

@@ -243,6 +243,18 @@ fn watcher() -> Test {
             return Ok(());
         }
     }
+    #[cfg(all(target_os = "macos", feature = "gateway-http"))]
+    if Path::new("mapping").exists() {
+        until(|| Path::new("private/descendant").exists())?;
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(job.reject_wrong_program());
+        assert!(job.tick().is_err());
+        job.stop()?;
+        Directory::absolute(&env::current_dir()?)?.put_new("stopped", b"Refused")?;
+        return Ok(());
+    }
     if Path::new("swap").exists() || Path::new("writer").exists() {
         until(|| Path::new("swapped").exists())?;
         #[cfg(feature = "gateway-http")]
@@ -357,6 +369,8 @@ fn f25_orphan_prevention() -> Test {
         ("model", "Refused"),
         ("swap", "Refused"),
         ("writer", "Refused"),
+        #[cfg(all(target_os = "macos", feature = "gateway-http"))]
+        ("mapping", "Refused"),
         ("extra", "Refused"),
         ("missing", "Refused"),
         ("short", "Refused"),

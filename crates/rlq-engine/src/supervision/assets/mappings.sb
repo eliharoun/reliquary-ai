@@ -1,0 +1,10 @@
+(version 1)
+(deny default)
+(allow process-exec (literal "/usr/sbin/lsof"))
+(allow sysctl-read file-read-metadata process-info-pidinfo)
+(allow file-read-data file-map-executable
+    (literal "/usr/sbin/lsof")
+    (subpath "/usr/lib")
+    (subpath "/System/Library"))
+(allow file-read-data (literal "/") (literal "/dev/null"))
+(allow file-write* (literal "/dev/null"))

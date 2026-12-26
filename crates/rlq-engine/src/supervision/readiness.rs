@@ -76,6 +76,8 @@ impl Job {
             return Err(Reason::Identity);
         }
         self.alive()?;
+        #[cfg(target_os = "macos")]
+        self.check_mappings().await?;
         let key = &self.credential.as_ref().ok_or(Reason::Identity)?.key;
         let value = Zeroizing::new(format!("Bearer {}", key.as_str()));
         let mut auth = HeaderValue::from_str(&value).map_err(|_| Reason::Identity)?;
@@ -163,6 +165,8 @@ impl Job {
                     State::Loading => (),
                     State::Stop(reason) => return Err(reason),
                     State::Ready => {
+                        #[cfg(target_os = "macos")]
+                        self.check_mappings().await?;
                         self.evidence.private_ipc = true;
                         self.ready = true;
                         return Ok(self);
