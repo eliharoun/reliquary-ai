@@ -69,7 +69,7 @@ impl GenerationBinding {
                 && records::digest(records::public(&v.public_key).map_err(|_| BAD)?.as_bytes())
                     == self.pin.fingerprint,
         )?;
-        ensure(self.limit.is_none_or(|n| u64::from(run.context) <= n) && run.visible <= 64)?;
+        ensure(self.limit.is_none_or(|n| u64::from(run.context) <= n))?;
         let proof = GenerationEvidence {
             pin: self.pin.clone(),
             date: jiff::Timestamp::now().to_string(),

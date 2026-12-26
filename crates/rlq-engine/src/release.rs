@@ -276,6 +276,16 @@ mod tests {
     }
 }
 
+/// Historical observation only. Never counts toward the current drill.
+#[derive(Clone, Serialize, schemars::JsonSchema)]
+pub struct PreviousGeneration {
+    pub date: String,
+    pub visible_tokens: u32,
+    pub measured_millitokens_per_second: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat_passed: Option<bool>,
+}
+
 /// Static evidence for the requested host only. This is never a launch token.
 #[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct Candidate {
@@ -294,6 +304,8 @@ pub struct Candidate {
     pub source_manifest_sha256: String,
     pub pinned: bool,
     pub generated_text: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_generation: Option<PreviousGeneration>,
     pub cache_verified: bool,
     pub cache_copy_bytes: u64,
     pub cache_peak_bytes: u64,

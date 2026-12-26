@@ -5,7 +5,12 @@ import json
 import subprocess
 
 
-def exercise(root, vault, auto, older, check, drill):
+def measured(runtime, proof, **changes):
+    observation = {k:proof[k] for k in ("date","visible_tokens","measured_millitokens_per_second","chat_passed") if k in proof}
+    return dict(runtime,generated_text=True,previous_generation=observation,**changes)
+
+
+def exercise(root, vault, auto, older, check, drill, public):
     pin_file, = (root/"state").glob("*.pin")
     pin = json.loads(pin_file.read_bytes())
     key = Ed25519PrivateKey.from_private_bytes((root/"state/identity.key").read_bytes())
@@ -28,16 +33,32 @@ def exercise(root, vault, auto, older, check, drill):
     assert not state.exists()
     write(proof)
     chosen=check()
-    assert chosen["runtime"]==dict(older,pinned=False,generated_text=True)
+    assert chosen["runtime"]==measured(older,proof,pinned=False)
     assert drill()==chosen
-    assert check("--engine-version","v1.9.0")["runtime"]==dict(older,generated_text=True)
+    assert check("--engine-version","v1.9.0")["runtime"]==measured(older,proof)
     held=json.loads(state.read_text())["generations"]
+    for passed,label in [(None,"unrecorded"),(False,"failed"),(True,"passed")]:
+        sample=dict(proof,visible_tokens=12,measured_millitokens_per_second=1005)
+        if passed is not None:
+            sample.update(chat_passed=passed)
+        write(sample)
+        assert check()["runtime"]==measured(older,sample,pinned=False)
+        assert drill()["runtime"]==measured(older,sample,pinned=False)
+        for args,status in [(("run","sample","--dry-run"),0),(("check","--drill"),6)]:
+            result=subprocess.run(["target/debug/rlq","--vault",vault,*args,"--verify-key",public],
+                capture_output=True,timeout=30,env=dict(HOME=str(root),RELIQUARY_HOME=str(root/"state"),RELIQUARY_OFFLINE="1"))
+            assert result.returncode==status
+            output=(result.stdout+result.stderr).decode()
+            for expected in [proof["date"],"12 visible tokens","1.005 tokens/s","Previous arithmetic check "+label]:
+                assert expected in output,output
     newest=auto["runtime"]
-    write(dict(proof,date="2025-02-02T03:04:05Z",**{k:newest[k] for k in
-        ("version","manifest_sha256","source_manifest_sha256","server_sha256")}))
+    assert "previous_generation" not in newest
+    latest=dict(proof,date="2025-02-02T03:04:05Z",chat_passed=False,**{k:newest[k] for k in
+        ("version","manifest_sha256","source_manifest_sha256","server_sha256")})
+    write(latest)
     recent=json.loads(state.read_text())["generations"]
     state.write_text(json.dumps(dict(generations=recent+held)))
-    assert check()["runtime"]==dict(newest,generated_text=True)
+    assert check()["runtime"]==measured(newest,latest)
     write(proof)
     copied_history(root,vault,auto,older,proof,write,state,check,drill)
     dependency=vault/"engines/llama.cpp"/older["version"]/older["target"]/"payload/leaf.dylib"
@@ -49,7 +70,10 @@ def exercise(root, vault, auto, older, check, drill):
     assert check()==chosen
     assert check("--engine-version","v1.10.0")["runtime"]==dict(auto["runtime"],pinned=True)
     assert check("--context","512")["runtime"]==auto["runtime"]
-    for change in [dict(visible_tokens=7),dict(outcome="ready"),dict(memory_class_gib=0),
+    maximum=dict(proof,visible_tokens=64)
+    write(maximum)
+    assert check()["runtime"]==measured(older,maximum,pinned=False)
+    for change in [dict(visible_tokens=7),dict(visible_tokens=65),dict(outcome="ready"),dict(memory_class_gib=0),
                    dict(backend="cpu"),dict(test="unverified"),dict(measured_millitokens_per_second=0),
                    dict(date="yesterday"),dict(date="2999-01-01T00:00:00Z"),dict(pin=dict(pin,content="a"*64))]+[
                        {field:"0"*64} for field in ("manifest_sha256","server_sha256","signer",
@@ -107,7 +131,7 @@ def copied_history(root,vault,auto,older,proof,write,state,check,drill):
     assert existing.read_bytes()==b'{"future_field":true}'
     import shutil
     shutil.copytree(vault/"engines",backup/"engines")
-    assert check(where=backup)["runtime"]==dict(older,pinned=False,generated_text=True)
+    assert check(where=backup)["runtime"]==measured(older,proof,pinned=False)
     assert drill(where=backup)==check(where=backup)
     write(dict(proof,pin=dict(proof["pin"],record="0"*64)))
     dest.write_bytes(state.read_bytes())

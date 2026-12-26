@@ -714,6 +714,33 @@ fn drive_advice_depends_on_capacity_and_volume() {
     assert!(out.contains("512 B") && !out.contains("rlq copy"));
 }
 
+fn previous_generation(out: &mut String, runtime: &Value) {
+    let Some(row) = runtime.get("previous_generation") else {
+        return;
+    };
+    let (Some(date), Some(tokens), Some(rate)) = (
+        row.get("date").and_then(Value::as_str),
+        row.get("visible_tokens").and_then(Value::as_u64),
+        row.get("measured_millitokens_per_second")
+            .and_then(Value::as_u64),
+    ) else {
+        return;
+    };
+    let result = t(match row.get("chat_passed").and_then(Value::as_bool) {
+        Some(true) => "previous-check-passed",
+        Some(false) => "previous-check-failed",
+        None => "previous-check-unknown",
+    });
+    out.push_str(&format!(
+        "\n{}  {tokens} {}  {}.{:03} {}\n{result}",
+        safe(date),
+        t("previous-visible"),
+        rate / 1000,
+        rate % 1000,
+        t("previous-rate")
+    ));
+}
+
 fn cache_summary(out: &mut String, item: &Value, flag: &str) {
     if item.get(flag) == Some(&Value::Bool(true)) {
         out.push_str(&format!("\n{}", t("cache-match")));
@@ -1169,6 +1196,7 @@ fn text(data: &Value) -> String {
             }
             if runtime.get("generated_text") == Some(&Value::Bool(true)) {
                 message.push_str(&format!("\n{}", t("run-generated-text")));
+                previous_generation(&mut message, runtime);
             }
             cache_summary(&mut message, runtime, "cache_verified");
         }

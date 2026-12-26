@@ -129,6 +129,7 @@ pub(crate) fn select_files(
             source_manifest_sha256: source.manifest_sha256,
             pinned: pin.is_some(),
             generated_text: false,
+            previous_generation: None,
             loader_verified: false,
             launch_authorized: false,
         };

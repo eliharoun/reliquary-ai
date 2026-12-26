@@ -69,6 +69,12 @@ impl Reviews {
                 && found.server_sha256 == item.server_sha256
             {
                 found.generated_text = true;
+                found.previous_generation = Some(rlq_engine::release::PreviousGeneration {
+                    date: item.date,
+                    visible_tokens: item.visible_tokens,
+                    measured_millitokens_per_second: item.measured_millitokens_per_second,
+                    chat_passed: item.chat_passed,
+                });
                 found.pinned = pin.is_some();
                 return Ok(Some(found));
             }

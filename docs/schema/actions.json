@@ -959,6 +959,16 @@
           "pinned": {
             "type": "boolean"
           },
+          "previous_generation": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PreviousGeneration"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "required_library_count": {
             "format": "uint",
             "minimum": 0,
@@ -1174,6 +1184,36 @@
           "mac_sandbox"
         ],
         "type": "string"
+      },
+      "PreviousGeneration": {
+        "description": "Historical observation only. Never counts toward the current drill.",
+        "properties": {
+          "chat_passed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "date": {
+            "type": "string"
+          },
+          "measured_millitokens_per_second": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "visible_tokens": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "visible_tokens",
+          "measured_millitokens_per_second"
+        ],
+        "type": "object"
       },
       "Protection": {
         "enum": [
@@ -5369,6 +5409,16 @@
           "pinned": {
             "type": "boolean"
           },
+          "previous_generation": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PreviousGeneration"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "required_library_count": {
             "format": "uint",
             "minimum": 0,
@@ -5513,6 +5563,36 @@
           "weight_bytes",
           "inputs_sha256",
           "template_sha256"
+        ],
+        "type": "object"
+      },
+      "PreviousGeneration": {
+        "description": "Historical observation only. Never counts toward the current drill.",
+        "properties": {
+          "chat_passed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "date": {
+            "type": "string"
+          },
+          "measured_millitokens_per_second": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "visible_tokens": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "visible_tokens",
+          "measured_millitokens_per_second"
         ],
         "type": "object"
       },
@@ -5756,6 +5836,16 @@
           "pinned": {
             "type": "boolean"
           },
+          "previous_generation": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PreviousGeneration"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "required_library_count": {
             "format": "uint",
             "minimum": 0,
@@ -5900,6 +5990,36 @@
           "weight_bytes",
           "inputs_sha256",
           "template_sha256"
+        ],
+        "type": "object"
+      },
+      "PreviousGeneration": {
+        "description": "Historical observation only. Never counts toward the current drill.",
+        "properties": {
+          "chat_passed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "date": {
+            "type": "string"
+          },
+          "measured_millitokens_per_second": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "visible_tokens": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "visible_tokens",
+          "measured_millitokens_per_second"
         ],
         "type": "object"
       },

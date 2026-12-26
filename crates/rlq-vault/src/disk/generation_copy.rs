@@ -24,8 +24,8 @@ pub struct GenerationEvidence {
     outcome: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat_passed: Option<bool>,
-    visible_tokens: u32,
-    measured_millitokens_per_second: u64,
+    pub visible_tokens: u32,
+    pub measured_millitokens_per_second: u64,
     pub server_sha256: String,
     pub manifest_sha256: String,
     pub source_manifest_sha256: String,
@@ -154,7 +154,7 @@ impl GenerationEvidence {
                 .parse::<jiff::Timestamp>()
                 .is_ok_and(|t| t <= jiff::Timestamp::now())
             && self.memory_class_gib.is_power_of_two()
-            && self.visible_tokens >= 8
+            && (8..=64).contains(&self.visible_tokens)
             && self.context > 0
             && self.measured_millitokens_per_second > 0
             && [
