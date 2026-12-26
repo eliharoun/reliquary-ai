@@ -76,6 +76,19 @@ def expected_sibling_status():
     return 74
 
 
+def foreign_landlock_controller(program, cwd, listeners, ports):
+    # The probe must not let a different executable use the socket channel
+    # to cause datagrams on the host network.
+    controller, worker = socket.socketpair()
+    with controller, worker:
+        controller.sendall(bytes([0]) + ports)
+        controller.shutdown(socket.SHUT_WR)
+        result = subprocess.run(program, cwd=cwd, env={"LC_ALL": "C"}, stdin=worker,
+                                capture_output=True, timeout=4)
+        assert result.returncode == 1 and not result.stdout and not result.stderr
+        assert not select.select(listeners, [], [], 0.1)[0]
+
+
 def main():
     if (not __debug__ or sys.platform != "linux" or not os.geteuid() or not os.getegid()
             or os.getuid() != os.geteuid() or os.getgid() != os.getegid()):
@@ -95,6 +108,7 @@ def main():
             assert not select.select(listeners, [], [], 0.1)[0]
 
         # Missing and substituted sockets cannot establish a denial.
+        foreign_landlock_controller(program, cwd, listeners, ports)
         trial([], ports, 1)
         trial(tool, ports, 1)
         path = Path(cwd) / "other.sock"

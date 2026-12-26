@@ -34,6 +34,18 @@ fn descendant() -> Test {
     assert_eq!(env::var_os("HF_TOKEN"), None);
     #[cfg(target_os = "macos")]
     check_restrictions();
+    #[cfg(target_os = "linux")]
+    if Path::new("../landlock").exists() {
+        assert!(rustix::thread::no_new_privs()?);
+        for host in [
+            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+        ] {
+            assert!(
+                matches!(std::net::TcpListener::bind((host,0)),Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
+            );
+        }
+    }
     let cwd = Directory::trusted(fs::File::open(".")?)?;
     cwd.put_new("descendant", std::process::id().to_string().as_bytes())?;
     std::thread::sleep(Duration::from_secs(12));
@@ -159,7 +171,9 @@ fn watcher() -> Test {
         .generation(&vault_path)?;
     let mut spec = Launch {
         #[cfg(target_os = "linux")]
-        lifecycle_only: !Path::new("namespace").exists(),
+        lifecycle_only: !Path::new("namespace").exists() && !Path::new("landlock").exists(),
+        #[cfg(target_os = "linux")]
+        accepted_landlock: Path::new("landlock").exists(),
         application_offline: true,
         #[cfg(feature = "gateway-http")]
         routes: [
@@ -219,6 +233,25 @@ fn watcher() -> Test {
         return Ok(());
     }
     let mut job = watcher.spawn(spec)?;
+    #[cfg(target_os = "linux")]
+    if Path::new("landlock").exists() {
+        use crate::isolation::{Coverage, Method, Protection};
+        let observed = job.isolation();
+        let udp = match observed.method {
+            Method::LandlockTcp => Coverage::Reachable,
+            Method::LandlockTcpUdp => Coverage::Blocked,
+            _ => return Err("unexpected network restriction".into()),
+        };
+        assert_eq!(
+            (observed.tcp4, observed.tcp6),
+            (Coverage::Blocked, Coverage::Blocked)
+        );
+        assert_eq!((observed.udp4, observed.udp6), (udp, udp));
+        assert_eq!(observed.inherited, Coverage::Blocked);
+        assert_eq!(observed.unrelated_ipc, Coverage::Reachable);
+        assert_eq!(observed.protection(), Protection::Missing);
+        assert!(job.boundary.is_none());
+    }
     #[cfg(target_os = "linux")]
     if Path::new("namespace").exists() {
         use crate::isolation::{Coverage, Method, Protection};
@@ -385,6 +418,12 @@ fn linux_namespace_launch() -> Test {
     run_cases(&[("namespace", "Cancelled")])
 }
 #[test]
+#[cfg(target_os = "linux")]
+#[ignore = "requires a non-root Linux host with Landlock ABI 4 or later"]
+fn linux_landlock_launch() -> Test {
+    run_cases(&[("landlock", "Cancelled")])
+}
+#[test]
 fn f25_orphan_prevention() -> Test {
     run_cases(&[
         ("cancel", "Cancelled"),
@@ -498,7 +537,7 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
                 keys.put_new(name, b"preserve")?;
                 dir.put_new("swapped", b"flag")?;
             }
-            if matches!(mode, "cancel" | "stalled" | "namespace") {
+            if matches!(mode, "cancel" | "stalled" | "namespace" | "landlock") {
                 let ready = if mode == "stalled" {
                     "private/loading"
                 } else {
@@ -739,4 +778,22 @@ fn network_probe() {
     if Path::new("../watch-fixture").is_file() {
         std::process::exit(i32::from(network_probe_exit()));
     }
+}
+
+#[test]
+fn only_a_single_positive_no_new_privs_field_qualifies() {
+    assert!(no_new_privs(b"Name:\tbad\xff\nNoNewPrivs:\t1\nOther: 0\n"));
+    for invalid in [
+        "",
+        "NoNewPrivs: 0",
+        "NoNewPrivs: 10",
+        "NotNoNewPrivs: 1",
+        "NoNewPrivs: 1\nNoNewPrivs: 1",
+        "NoNewPrivs: 0\nNoNewPrivs: 1",
+    ] {
+        assert!(!no_new_privs(invalid.as_bytes()));
+    }
+    assert!(!no_new_privs(
+        format!("NoNewPrivs: 1\n{}", "x".repeat(65536)).as_bytes()
+    ));
 }

@@ -149,7 +149,11 @@ fn restricted() -> io::Result<()> {
     #[cfg(target_os = "linux")]
     {
         standard_descriptors()?;
-        if !std::fs::metadata("/dev/fd/0")?.file_type().is_fifo() {
+        let channel = std::fs::metadata("/dev/fd/0")?.file_type();
+        if channel.is_socket() {
+            return linux::landlock_worker();
+        }
+        if !channel.is_fifo() {
             return refuse();
         }
         linux::preflight()?;
@@ -243,6 +247,40 @@ impl Control {
         control.quiet()?;
         Ok(control)
     }
+    fn pending(&self, nanos: i64) -> io::Result<bool> {
+        let mut fds = [
+            PollFd::new(&self.stream, PollFlags::IN),
+            PollFd::new(&self.datagram, PollFlags::IN),
+        ];
+        Ok(poll(
+            &mut fds,
+            Some(&Timespec {
+                tv_sec: 0,
+                tv_nsec: nanos,
+            }),
+        )? != 0)
+    }
+    fn finish(&self, udp: Coverage) -> io::Result<()> {
+        if udp == Coverage::Reachable {
+            if !self.pending(500_000_000)? {
+                return refuse();
+            }
+            let mut data = [0; 4];
+            let (count, source) = self.datagram.recv_from(&mut data)?;
+            if source.ip() != self.datagram.local_addr()?.ip()
+                || count != 3
+                || data.get(..3) != Some(b"rlq")
+            {
+                return refuse();
+            }
+        }
+        // A successful send can precede local delivery. Give late packets
+        // a bounded observation window and reject any extra event.
+        if udp == Coverage::Untested || self.pending(25_000_000)? {
+            return refuse();
+        }
+        self.quiet()
+    }
     fn quiet(&self) -> io::Result<()> {
         if !matches!(self.stream.accept(),Err(e) if e.kind()==io::ErrorKind::WouldBlock)
             || !matches!(self.datagram.recv_from(&mut [0;4]),Err(e) if e.kind()==io::ErrorKind::WouldBlock)
@@ -265,7 +303,7 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
     #[cfg(target_os = "linux")]
     let (boundary, mut cmd) = {
         let _ = key;
-        (Boundary::new()?, namespace::native::command(&worker)?)
+        spec.restricted_command(&worker)?
     };
     #[cfg(test)]
     cmd.args([
@@ -319,14 +357,21 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
         }
     }
     bounded_descriptors()?;
-    let mut child = cmd
-        .current_dir(&spec.cwd)
+    cmd.current_dir(&spec.cwd)
         .env_clear()
         .env("LC_ALL", "C")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::null());
+    #[cfg(target_os = "macos")]
+    let (mut child, method) = (cmd.spawn()?, Method::MacSandbox);
+    #[cfg(target_os = "linux")]
+    let (mut child, method, channel) = linux::start_worker(cmd, boundary.as_ref())?;
+    let udp = if method == Method::LandlockTcp {
+        Coverage::Reachable
+    } else {
+        Coverage::Blocked
+    };
     let start = Instant::now();
     #[cfg(target_os = "linux")]
     let mut connected = false;
@@ -334,18 +379,35 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
         #[cfg(target_os = "linux")]
         {
             let pid = child.id();
-            boundary.wait(pid, || {
-                watcher.check()?;
-                if child.try_wait()?.is_some() {
-                    return refuse();
-                }
-                Ok(())
-            })?;
-            // The helper can already have changed namespaces before exec.
-            // Only release the ports to this same executable image.
+            if let Some(ns) = &boundary {
+                ns.wait(pid, || {
+                    watcher.check()?;
+                    if child.try_wait()?.is_some() {
+                        return refuse();
+                    }
+                    Ok(())
+                })?;
+            }
             linux::wait_for_worker(&mut child, watcher, start)?;
-            boundary.verify(pid)?;
+            if let Some(ns) = &boundary {
+                ns.verify(pid)?;
+            } else {
+                landlock::check_child(pid)?;
+            }
         }
+        #[cfg(target_os = "linux")]
+        if let Some(mut stream) = channel {
+            stream.write_all(&[u8::from(udp == Coverage::Blocked)])?;
+            stream.write_all(&request)?;
+            stream.shutdown(std::net::Shutdown::Write)?;
+        } else {
+            child
+                .stdin
+                .take()
+                .ok_or(io::ErrorKind::BrokenPipe)?
+                .write_all(&request)?;
+        }
+        #[cfg(target_os = "macos")]
         child
             .stdin
             .take()
@@ -355,7 +417,7 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
             watcher.check()?;
             #[cfg(target_os = "linux")]
             if !connected {
-                connected = linux::acknowledge(&ipc, Pid::from_child(&child), &boundary)?;
+                connected = linux::acknowledge(&ipc, Pid::from_child(&child), boundary.as_ref())?;
             }
             if let Some(status) = child.try_wait()? {
                 return Ok(status);
@@ -377,7 +439,7 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
         return refuse();
     }
     for control in controls {
-        control.quiet()?;
+        control.finish(udp)?;
     }
     if !matches!(ipc.listener().accept(),Err(e) if e.kind()==io::ErrorKind::WouldBlock) {
         return refuse();
@@ -401,14 +463,11 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
         #[cfg(target_os = "linux")]
         unrelated_ipc,
         inherited: Coverage::Blocked,
-        #[cfg(target_os = "macos")]
-        method: Method::MacSandbox,
-        #[cfg(target_os = "linux")]
-        method: Method::Namespace,
+        method,
         tcp4: Coverage::Blocked,
         tcp6: Coverage::Blocked,
-        udp4: Coverage::Blocked,
-        udp6: Coverage::Blocked,
+        udp4: udp,
+        udp6: udp,
         ..Evidence::untested(spec.application_offline)
     })
 }
@@ -425,4 +484,28 @@ fn uncertain_results_do_not_establish_denial() {
         assert!(!blocked::<()>(Err(kind.into())));
     }
     assert!(blocked::<()>(refuse()));
+}
+
+#[test]
+#[ignore = "requires disposable IPv4 and IPv6 loopback sockets"]
+fn socket_policy_udp_observation_matches_the_expected_layer() -> io::Result<()> {
+    for host in HOSTS {
+        let control = Control::bind(host)?;
+        assert!(control.finish(Coverage::Reachable).is_err());
+        control.finish(Coverage::Blocked)?;
+        let addr = control.datagram.local_addr()?;
+        send_udp(addr)?;
+        control.finish(Coverage::Reachable)?;
+        send_udp(addr)?;
+        assert!(control.finish(Coverage::Blocked).is_err());
+        let duplicate = Control::bind(host)?;
+        send_udp(duplicate.datagram.local_addr()?)?;
+        send_udp(duplicate.datagram.local_addr()?)?;
+        assert!(duplicate.finish(Coverage::Reachable).is_err());
+        let malformed = Control::bind(host)?;
+        let sender = datagram(host)?;
+        sender.send_to(b"bad", malformed.datagram.local_addr()?)?;
+        assert!(malformed.finish(Coverage::Reachable).is_err());
+    }
+    Ok(())
 }

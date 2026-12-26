@@ -1119,6 +1119,7 @@
         "enum": [
           "none",
           "landlock_tcp",
+          "landlock_tcp_udp",
           "namespace",
           "mac_sandbox"
         ],

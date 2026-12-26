@@ -65,11 +65,23 @@ fn standard_descriptors() -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(any(test, target_os = "linux"))]
+fn no_new_privs(bytes: &[u8]) -> bool {
+    bytes.len() <= 65536
+        && bytes
+            .split(|b| *b == b'\n')
+            .filter_map(|line| line.strip_prefix(b"NoNewPrivs:"))
+            .map(|value| value.trim_ascii())
+            .eq([b"1".as_slice()])
+}
+
 mod probe;
 #[cfg(target_os = "macos")]
 mod signature;
 pub use probe::network_probe_exit;
 
+#[cfg(target_os = "linux")]
+mod landlock;
 #[cfg(any(test, target_os = "linux"))]
 mod namespace;
 #[cfg(target_os = "linux")]
@@ -80,6 +92,9 @@ use crate::archive::stored::SelectedCode;
 use crate::inputs::SelectedInputs;
 use assets::Assets;
 pub struct Launch {
+    // Only an explicit acceptance of limited isolation can select this.
+    #[cfg(target_os = "linux")]
+    accepted_landlock: bool,
     #[cfg(all(test, target_os = "linux"))]
     lifecycle_only: bool,
     application_offline: bool,
@@ -99,10 +114,20 @@ impl Launch {
         if self.lifecycle_only {
             return Ok((None, Command::new(std::env::current_exe()?)));
         }
-        Ok((
-            Some(Boundary::new()?),
-            namespace::native::command(&self.code.program().path)?,
-        ))
+        self.restricted_command(&self.code.program().path)
+    }
+    #[cfg(target_os = "linux")]
+    fn restricted_command(
+        &self,
+        program: &std::path::Path,
+    ) -> io::Result<(Option<Boundary>, Command)> {
+        if !program.is_absolute() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if self.accepted_landlock {
+            return Ok((None, Command::new(program)));
+        }
+        Ok((Some(Boundary::new()?), namespace::native::command(program)?))
     }
 
     // Intended Unix text contract only. No release has yet been qualified.
@@ -401,7 +426,7 @@ impl Watcher {
         self.check()?;
         #[cfg(test)]
         command.args(["--ignored", "--exact", "supervision::tests::leader", "--"]);
-        let child = command
+        command
             .args(spec.server_args(&path)?)
             .current_dir(&spec.cwd)
             .env_clear()
@@ -409,8 +434,19 @@ impl Watcher {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()?;
+            .process_group(0);
+        #[cfg(target_os = "macos")]
+        let child = command.spawn()?;
+        #[cfg(target_os = "linux")]
+        let child = if spec.accepted_landlock {
+            landlock::spawn(command, Some(&evidence.method))?.0
+        } else {
+            #[cfg(not(test))]
+            if boundary.is_none() {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            command.spawn()?
+        };
         let group = Pid::from_child(&child);
         let job = Job {
             #[cfg(target_os = "linux")]
@@ -514,6 +550,11 @@ impl Job {
         #[cfg(target_os = "linux")]
         if let Some(boundary) = &self.boundary {
             boundary.verify(self.pid())?;
+        } else if matches!(
+            self.evidence.method,
+            crate::isolation::Method::LandlockTcp | crate::isolation::Method::LandlockTcpUdp
+        ) {
+            landlock::check_child(self.pid())?;
         }
         self.assets.check()?;
         self.credential

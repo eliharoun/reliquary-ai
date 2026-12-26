@@ -224,15 +224,87 @@ pub(super) fn sibling() -> io::Result<u8> {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn acknowledge(socket: &ProbeSocket, pid: Pid, boundary: &Boundary) -> io::Result<bool> {
+pub(super) fn acknowledge(
+    socket: &ProbeSocket,
+    pid: Pid,
+    boundary: Option<&Boundary>,
+) -> io::Result<bool> {
     let (mut stream, _) = match socket.listener().accept() {
         Ok(pair) => pair,
         Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(false),
         Err(e) => return Err(e),
     };
     check_peer(&stream, pid)?;
-    boundary.verify(pid.as_raw_pid() as u32)?;
+    if let Some(ns) = boundary {
+        ns.verify(pid.as_raw_pid() as u32)?;
+    } else {
+        landlock::check_child(pid.as_raw_pid() as u32)?;
+    }
     stream.set_write_timeout(Some(LIMIT))?;
     stream.write_all(b"p")?;
     Ok(true)
+}
+
+// Unlike the namespace trial, TCP-only Landlock allows outbound datagrams.
+// Only a live watcher running our own image may provide control ports.
+#[cfg(target_os = "linux")]
+pub(super) fn landlock_worker() -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let input = io::stdin();
+    let peer = rustix::net::sockopt::socket_peercred(&input)?;
+    let identity = |meta: std::fs::Metadata| (meta.dev(), meta.ino());
+    if !rustix::thread::no_new_privs()?
+        || Some(peer.pid) != process::getppid()
+        || peer.uid != process::geteuid()
+        || peer.gid != process::getegid()
+        || identity(std::fs::metadata(format!(
+            "/proc/{}/exe",
+            peer.pid.as_raw_pid()
+        ))?) != identity(std::fs::metadata("/proc/self/exe")?)
+    {
+        return refuse();
+    }
+    namespace::native::require_user()?;
+    let mut pipe = input.lock();
+    let mut mode = [0u8; 1];
+    pipe.read_exact(&mut mode)?;
+    let udp_blocked = match mode {
+        [0] => false,
+        [1] => true,
+        _ => return refuse(),
+    };
+    let [tcp4, udp4, tcp6, udp6] = read_ports(pipe)?;
+    for (host, (tcp, udp)) in HOSTS.into_iter().zip([(tcp4, udp4), (tcp6, udp6)]) {
+        if !matches!(TcpListener::bind((host,0)),Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
+            || !matches!(TcpStream::connect_timeout(&SocketAddr::new(host,tcp),LIMIT),Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
+        {
+            return refuse();
+        }
+        if udp_blocked {
+            if !matches!(UdpSocket::bind((host,0)),Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
+                || !matches!(send_udp(SocketAddr::new(host,udp)),Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
+            {
+                return refuse();
+            }
+        } else {
+            send_udp(SocketAddr::new(host, udp))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn start_worker(
+    mut cmd: Command,
+    boundary: Option<&Boundary>,
+) -> io::Result<(Child, Method, Option<UnixStream>)> {
+    use std::os::fd::OwnedFd;
+    if boundary.is_some() {
+        return Ok((cmd.spawn()?, Method::Namespace, None));
+    }
+    let (output, input) = UnixStream::pair()?;
+    output.set_write_timeout(Some(LIMIT))?;
+    cmd.stdin(Stdio::from(OwnedFd::from(input)));
+    let (child, method) = landlock::spawn(cmd, None)?;
+    Ok((child, method, Some(output)))
 }

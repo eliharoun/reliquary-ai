@@ -58,4 +58,6 @@ optional = true
 rustix = { version = "1", features = ["event","fs","process","net"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+landlock = "=0.4.8"
+rustix = { version = "1", features = ["thread"] }
 signal-hook = "0.3"

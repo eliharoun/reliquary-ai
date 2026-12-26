@@ -100,7 +100,7 @@ pub(super) mod native {
         time::{Duration, Instant},
     };
 
-    pub(in crate::supervision) fn command(program: &Path) -> io::Result<Command> {
+    pub(in crate::supervision) fn require_user() -> io::Result<()> {
         if process::geteuid().as_raw() == 0
             || process::getuid() != process::geteuid()
             || process::getgid() != process::getegid()
@@ -108,6 +108,10 @@ pub(super) mod native {
         {
             return Err(DENY.into());
         }
+        Ok(())
+    }
+    pub(in crate::supervision) fn command(program: &Path) -> io::Result<Command> {
+        require_user()?;
         for path in Path::new(TOOL).ancestors() {
             let meta = path.symlink_metadata()?;
             if !trusted(meta.uid(), meta.mode())

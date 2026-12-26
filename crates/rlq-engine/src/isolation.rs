@@ -28,6 +28,7 @@ pub enum Protection {
 pub enum Method {
     None,
     LandlockTcp,
+    LandlockTcpUdp,
     Namespace,
     MacSandbox,
 }
@@ -76,7 +77,7 @@ impl Evidence {
             return Protection::Missing;
         }
         if self.resolver_socket == Coverage::Blocked
-            && self.method != Method::LandlockTcp
+            && !matches!(self.method, Method::LandlockTcp | Method::LandlockTcpUdp)
             && tests.iter().all(|t| *t == Coverage::Blocked)
         {
             Protection::Enforced
@@ -128,6 +129,8 @@ fn f18_disconnected_is_not_isolated() {
     e.unrelated_ipc = Blocked;
     assert_eq!(e.protection(), Protection::Enforced);
     e.method = Method::LandlockTcp;
+    assert_eq!(e.protection(), Protection::Partial);
+    e.method = Method::LandlockTcpUdp;
     assert_eq!(e.protection(), Protection::Partial);
     e.private_ipc = false;
     assert_eq!(e.protection(), Protection::Missing);
