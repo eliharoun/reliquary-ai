@@ -1,28 +1,67 @@
 """Rank already authenticated CPU qualification histories. No launch authority."""
+from hashlib import sha256
+from pathlib import Path
+import json
 from score import score
 
+
+def digest(value):
+    return (isinstance(value, str) and len(value) == 64
+            and all(c in "0123456789abcdef" for c in value))
+
+
+def qualifies(history, key, suite):
+    if not isinstance(history, list) or len(history) < 3:
+        return False
+    runs = history[-3:]
+    ids = set()
+    previous = None
+    environment = None
+    for run in runs:
+        if not isinstance(run, dict):
+            return False
+        identity = run.get("run_id")
+        sequence = run.get("sequence")
+        if (not isinstance(identity, str) or not identity.strip() or identity in ids
+                or type(sequence) is not int or sequence < 0
+                or previous is not None and sequence != previous + 1):
+            return False
+        ids.add(identity)
+        previous = sequence
+        if run.get("backend") != "cpu" or run.get("content_sha256") != key:
+            return False
+        if not all(type(run.get(k)) is int and run[k] > 0 for k in ("latency_ms", "peak_bytes")):
+            return False
+        env = run.get("environment")
+        if (not isinstance(env, dict) or env.get("suite_digest") != suite
+                or not digest(env.get("runtime_digest"))
+                or not all(isinstance(env.get(k), str) and env[k].strip()
+                           for k in ("model_version", "quantisation", "hardware_class"))):
+            return False
+        settings = env.get("settings")
+        if (not isinstance(settings, dict) or type(settings.get("temperature")) not in (int, float)
+                or settings["temperature"] != 0):
+            return False
+        # Python equality alone treats false, 0 and 0.0 as interchangeable.
+        encoded = json.dumps(env, sort_keys=True, allow_nan=False)
+        if environment is not None and encoded != environment:
+            return False
+        environment = encoded
+        if not score(run["trace"])["passes"]:
+            return False
+    return True
+
+
 def select(candidates):
-    eligible=[]
+    suite = sha256(Path(__file__).with_name("v1.yaml").read_bytes()).hexdigest()
+    eligible = []
+    seen = set()
     for candidate in candidates:
-        size=candidate["installed_bytes"]
-        key=candidate["content_sha256"]
-        if type(size)!=int or size<=0 or len(key)!=64 or not all(c in "0123456789abcdef" for c in key):
+        size = candidate["installed_bytes"]
+        key = candidate["content_sha256"]
+        if type(size) is not int or size <= 0 or not digest(key) or key in seen:
             raise ValueError("invalid inventory")
-        runs=candidate["history"][-3:]
-        if len(runs)!=3:
-            continue
-        if len({r["run_id"] for r in runs})!=3:
-            continue
-        if any(type(r["sequence"])!=int or r["sequence"]!=runs[0]["sequence"]+i for i,r in enumerate(runs)):
-            continue
-        if any(r["backend"]!="cpu" or r["content_sha256"]!=key or
-               r["environment"]!=runs[0]["environment"] or not score(r["trace"])["passes"]
-               for r in runs):
-            continue
-        env=runs[0]["environment"]
-        if not all(env.get(k) for k in ("model_version","quantisation","runtime_digest","hardware_class","settings","suite_digest")):
-            continue
-        if not all(all(type(r[k])==int and r[k]>0 for k in ("latency_ms","peak_bytes")) for r in runs):
-            continue
-        eligible.append((size,key))
+        seen.add(key)
+        if qualifies(candidate["history"], key, suite):
+            eligible.append((size, key))
     return min(eligible)[1] if eligible else None

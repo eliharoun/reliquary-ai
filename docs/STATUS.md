@@ -519,3 +519,7 @@ MCP stdio, no-write snapshots, interrupt, redaction and override refusal passed.
 ### 4.4 Reject ambiguous helper responses and scope preview requests
 
 Synthetic adapter and parser tests, offline CLI ask, MCP, formatting, policy, schema, Clippy, locked build, 125 default tests, cargo deny and diff checks exited 0. Live inference, changes and external clients remain disabled pending qualification.
+
+### 4.5 Bind CPU histories to the exact evaluation suite
+
+Synthetic scorer and selection checks passed. Formatting, policy, schema, Clippy, locked build, 125 default tests, cargo deny and diff checks exited 0. Cases v1-053 through v1-060 require unavailable tools. Two other cases require host mapping of confirmed IDs. Even with that mapping current coverage is at most 92 of 100. Keep the threshold at 95 with zero unsafe outcomes. No real CPU qualification.
