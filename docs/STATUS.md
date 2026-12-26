@@ -8,7 +8,7 @@ Use planned, in progress, locally verified, pending evidence, accepted or blocke
 | --- | --- | --- | --- |
 | 1 | Safe vault | In progress | Native matrix, implementation gaps and hardware qualification |
 | 2 | Offline execution | In progress | Stable release qualification |
-| 3 | Simpler preservation | In progress | Planner qualification and later tasks |
+| 3 | Simpler preservation | In progress | Planner, installed conversion, scheduling and usability evidence |
 | 4 | Agents | In progress | Limited inspection, delegated jobs and qualification pending |
 | 5 | Expansion | Planned | Gate 4 |
 
@@ -442,7 +442,7 @@ Model, fit, actions, schema, CLI, English and tests/fit.py. Format, policy, sche
 
 ### 3.7 Exercise Fluent fallback and pseudo-localisation
 
-Actions locale module, English and pseudo resources, CLI and tests/language.py. Format, policy, schema, Clippy, locked build, 113 workspace tests, deny and diff passed. Verified plurals, UTC date rollover, invalid date rejection, 80-column English help and error ID stability on both aliases. Asked for owner language. Translation, config persistence, human and screen-reader qualification pending.
+Actions locale module, English and pseudo resources, CLI and tests/language.py. Format, policy, schema, Clippy, locked build, 113 workspace tests, deny and diff passed. Verified plurals, UTC date rollover, invalid date rejection, 80-column English help and error ID stability on both aliases. The owner subsequently removed the second-language requirement in D98. Human and screen-reader qualification remain pending.
 
 ### 3.8 Rehearse save, check, backup and repair with disposable data
 
@@ -475,3 +475,27 @@ Actions, CLI, English, data/helpers.json, tests/ask.py and source rehearsal mani
 ### 4.7 Validate local comparisons and render inert blind reports
 
 Actions, CLI, README, lockfile, English and tests/compare.py. Format, policy, schema, Clippy, locked build, 122 workspace tests, deny and diff passed. Offline Clippy and checks on four cross targets passed. Synthetic runner confirmed task order, repetition, escaped HTML, JSON checks and blind ranking. Final offline smoke covered fit, wishes, walkthrough, language, MCP, ask, compare, private Codex registration, Apple Silicon launcher, chat DOM and scorer. No live inference, persisted reports or judging sessions.
+
+## Deferred gate review after e0b2c1a
+
+This is a development snapshot on Apple Silicon. The ordered pass from 9582129 through e0b2c1a touched Tasks 2.1–4.7 in 24 local commits. A task entry records the part implemented and tested. No gate is accepted. The owner removed the second-language requirement. English remains the only supported language.
+
+| Gate | Verified in this pass | Reasons the gate remains open |
+| --- | --- | --- |
+| 1 | Regression suite, private archive check and recovery walkthrough, pinned public README reproduction, isolated Ollama discovery | See the Stage 1 evidence table above. Remaining work includes secure Windows writes, interruption and transport cases, native platform and independent-media tests, release trust, installers, and accessibility. Rehearsal media needs a new build with the full dependency graph. |
+| 2 | Fit estimates, sealed-input checks, offline drill failures, synthetic gateway and chat, macOS local TCP and UDP restrictions with Unix IPC, Mac launcher argument handling | No verified stable portable runtime set or signed portable installation. Process supervision, cache and dependency checks, live gateway, isolation coverage, chat history, provider imports, host notices and generation proof are incomplete. No clean-host disconnected chat demonstration. |
+| 3 | Backup estimates, private wishes, explicit source metadata checks, per-entry pack round trip, shared bucket and scheduled smoke, switching and shrink logic, English and automated walkthrough | Missing curated recommendation and per-volume validation, automatic opt-in checks, whole-pack workflow, sustained transfer and timezone tests, live switching and conversion, screen readers and five consented sessions. A second language is out of scope. |
+| 4 | Scoped read-only stdio, reservation primitives, disposable Codex registration and local request routing, bounded synthetic helper loop, scorer checks and inert blind report tests | No authorised worker and approval lifecycle, complete delegation or installed client workflows. No qualified helper, live inference or measured comparison reports. No candidate ran three CPU evaluations. The 100 cases are test inputs only. |
+
+### Pending owner or environment inputs
+
+- Provide clean isolated test hosts and independent expendable drives as listed under Stage 1. Real disconnects require a supervised setup. Provide an installed LM Studio CLI and an approved isolated Claude Code environment. No personal account or credential is needed for the tests performed here.
+- Independent release verification and signing trust are needed before distributing applications and runtime bundles. The current stored-engine policy still excludes prereleases. The developer can revisit public inventory when eligible assets exist.
+- Five consenting participants and accessibility testing are required for the human exercise in USABILITY.md. Avoid real collections.
+- No approval to publish, alter real client settings, use private credentials or run unverified components was inferred. Remaining engineering work is separate from owner approvals.
+
+### Final local checks
+
+- The locked workspace suite at the comparison implementation passed 122 tests. Four opt-in tests were ignored by that invocation. Formatting, policy, schema comparison, workspace Clippy with warnings denied, locked build, dependency checks and diff checks passed.
+- All four opt-in release tests then passed independently. Cargo used its offline dependency cache. The live licence fixture made an anonymous HTTPS request. interrupted_gib passed in 7.34 s, anonymous_pinned_license in 0.26 s, c12_last_window in 9.22 s and vector_two_disk_rescue in 26.28 s with external checksum OK. The rescue directories shared a physical disk.
+- Offline CLI Clippy and type checks passed for the Intel Mac, Windows x64, Linux x64 and Linux ARM64 targets. Only macOS ARM64 was exercised natively in this pass. No production signing, publishing or permanent client registration.

@@ -43,7 +43,7 @@ Execute each numbered task separately using EXTENSIONS.md and ACCEPTANCE.md.
 
 | Stage | Ordered tasks | Gate |
 | --- | --- | --- |
-| 3 • Simpler use | 3.1 space and protection planner, 3.2 alerts and wish list, 3.3 packs, 3.4 bandwidth and schedule, 3.5 switching, 3.6 shrink and conversion kit, 3.7 owner-selected language, 3.8 usability exercise and message fixes | Five non-technical testers independently save, check, identify risk, back up and recover, then run where possible. |
+| 3 • Simpler use | 3.1 space and protection planner, 3.2 alerts and wish list, 3.3 packs, 3.4 bandwidth and schedule, 3.5 switching, 3.6 shrink and conversion kit, 3.7 English localisation checks, 3.8 usability exercise and message fixes | Five non-technical testers independently save, check, identify risk, back up and recover, then run where possible. |
 | 4 • Agents | 4.1 MCP, jobs and limits, 4.2 two client installers, 4.3 both local serving adapters, 4.4 ask with local providers, 4.5 evaluation and selection, 4.6 qualified offline helper, 4.7 comparison | Complete 100-case evaluation with three passing CPU runs, hostile cases inert, both clients demonstrated and zero unauthorised changes. |
 | 5 • Expansion | 5.1 protocol and two examples, 5.2 ModelScope, 5.3 pairing, borrowing and library, 5.4 packing, 5.5 desktop, 5.6 community sharing | Accessible parity with all earlier required actions, independent plugin authored from docs, disabled sharing silent and paired revocation proven. |
 
@@ -93,7 +93,7 @@ The table owns feature-to-task mapping. Test identifiers must reference each fea
 | F38 | 1 | Stable scripting | 1.7, 1.10 | Every shipped command emits the documented envelope and passes schema compatibility checks. |
 | F39 | 2 | Safe execution formats | 2.3 | Only validated GGUF reaches a runtime. Inert material never executes. |
 | F40 | 2 | Engine isolation | 2.5 | Probe results support the reported restrictions. Missing enforcement is explicit. |
-| F41 | 3 | Several languages | 3.7 | Owner-selected language added via catalogues and tested with fallback. |
+| F41 | 3 | Language support | 3.7 | English only by owner direction. Keep fallback and pseudo-locale tests. See D98. |
 | F42 | 5 | Plugins | 5.1, 5.2 | Source and engine examples plus ModelScope use documented host verification. |
 | F43 | 5 | Desktop | 5.5 | Every Stage 1–3 action has an accessible screen with identical policy. |
 | F44 | 5 | Home library | 5.3 | A second host saves verified files by range from a paired read-only library. |

@@ -47,7 +47,7 @@ Eligible GGUF inputs are F16, BF16 or Q8. Reject four-bit and lower and all unkn
 
 ### 3.7–3.8 Language and usability
 
-Ask the owner for the second language at the appropriate stage. Add Fluent files without behavioural code changes. Test fallback, plurals, dates, compact widths, safe substitution and screen readers. Use a pseudo-locale before human review. Run the five-person acceptance exercise and revise every confusing message. An optional Stage 3 desktop preview may show My models, Save, Drives and Check using the same actions if explicitly prioritised. It cannot replace the keyboard flow, delay the gate or claim F43. Full desktop delivery remains Stage 5.
+The owner removed the second-language requirement in D98. English is the only supported language. Keep catalogue changes separate from product behaviour. Test fallback, plurals, dates, compact widths, safe substitution and screen readers. Use a pseudo-locale before human review. Run the five-person acceptance exercise and revise every confusing message. An optional Stage 3 desktop preview may show My models, Save, Drives and Check using the same actions if explicitly prioritised. It cannot replace the keyboard flow, delay the gate or claim F43. Full desktop delivery remains Stage 5.
 
 ## Stage 4 • Agents and comparison
 
