@@ -262,14 +262,25 @@ impl<S: Supervisor> Router<S> {
                 tokio::task::yield_now().await;
             }
         }));
-        try_join(connections, self.maintain()).await.map(|_| ())
+        try_join(
+            self.monitor_access(),
+            try_join(connections, self.maintain()),
+        )
+        .await
+        .map(|_| ())
+    }
+    // Credential checks must not wait for a supervisor to acknowledge exit.
+    async fn monitor_access(&self) -> io::Result<()> {
+        loop {
+            if self.private_key().is_none() {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            sleep(Duration::from_millis(250)).await;
+        }
     }
     async fn maintain(&self) -> io::Result<()> {
         loop {
             sleep(Duration::from_millis(250)).await;
-            if self.private_key().is_none() {
-                return Err(io::ErrorKind::PermissionDenied.into());
-            }
             // Failed or cancelled stops stay charged and retry next tick.
             // Bound each sweep even while new slots arrive.
             for _ in 0..self.targets.len() {

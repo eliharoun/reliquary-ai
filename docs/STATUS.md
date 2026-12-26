@@ -987,3 +987,7 @@ The initial CLI rejected engine budgeting. Both aliases passed private single-ta
 ### 3.5 Unload idle models while the scheduled gateway waits for traffic
 
 The regression initially failed to compile because the router lacked a continuous serving method. Six opt-in loopback tests exited 0 including a stalled client, active lease, idle peer and failed stop retry. Format, policy, schema, Clippy after removing a redundant unit expression, locked build, 174 default tests, cargo deny, three Unix gateway target checks and diff exited 0. The default run ignored 20 tests. The new test uses a synthetic supervisor and live multi-model dispatch remains pending.
+
+### 2.4 Enforce gateway revocation independently of idle shutdown
+
+The new loopback regression initially timed out. Removing the access file during a stalled stop now ends serving within one second and permits a confirmed stop retry. Seven opt-in loopback cases, format, policy, schema, Clippy, locked build, cargo deny, three Unix gateway type checks and diff passed. The workspace suite passed 174 tests and ignored 21. The shutdown test uses a synthetic supervisor and does not qualify live runtime isolation.

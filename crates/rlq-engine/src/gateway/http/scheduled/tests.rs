@@ -5,6 +5,7 @@ const PATH: &str = "/v1/completions";
 #[derive(Default)]
 struct Fake {
     trace: RefCell<Vec<String>>,
+    stall_stop: Cell<bool>,
     fail_stop: Cell<bool>,
     fail_start: Cell<bool>,
     retain: RefCell<Option<Lease>>,
@@ -21,6 +22,9 @@ impl Supervisor for Fake {
     }
     async fn stop(&self, content: &str) -> Result<(), Denied> {
         self.trace.borrow_mut().push(format!("stop {content}"));
+        if self.stall_stop.get() {
+            std::future::pending::<()>().await;
+        }
         if self.fail_stop.replace(false) {
             return Err(Denied::Unavailable);
         }
@@ -326,4 +330,66 @@ fn socket_policy_idle_maintenance() -> io::Result<()> {
                 _ => Err(io::ErrorKind::TimedOut.into()),
             }
         })
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires disposable loopback sockets"]
+fn socket_policy_revoke_during_shutdown() -> Result<(), Box<dyn std::error::Error>> {
+    use rlq_vault::{fsx::Directory, layout::Vault};
+    let base = std::env::temp_dir().canonicalize()?;
+    let nonce = crate::gateway::secret().map_err(|_| io::Error::other("entropy"))?;
+    let tmp = base.join(&nonce);
+    let root = Directory::absolute(&base)?.mkdir(&nonce)?;
+    let home = root.mkdir("home")?;
+    let identity = home.identity_key(true)?;
+    let vault = Vault::create(&root, "vault", "test", &identity, b"fixture")?;
+    let result = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let mut router = Router::bind(
+                0,
+                vec![target("a", 1)],
+                1,
+                1,
+                Some(Duration::ZERO),
+                Fake::default(),
+            )
+            .await?;
+            let file = router
+                .issue_file(&tmp.join("home"), &tmp.join("vault"), vault)
+                .map_err(|_| io::ErrorKind::PermissionDenied)?;
+            send(&router, "a", "", 200).await?;
+            router.supervisor.stall_stop.set(true);
+            let mut serving = Box::pin(router.serve());
+            timeout(Duration::from_secs(2), async {
+                while router.supervisor.trace.borrow().len() < 3 {
+                    if timeout(Duration::from_millis(20), &mut serving)
+                        .await
+                        .is_ok()
+                    {
+                        return Err(io::ErrorKind::UnexpectedEof.into());
+                    }
+                }
+                Ok::<_, io::Error>(())
+            })
+            .await
+            .map_err(|_| io::ErrorKind::TimedOut)??;
+            std::fs::remove_file(file)?;
+            let end = timeout(Duration::from_secs(1), &mut serving)
+                .await
+                .map_err(|_| io::ErrorKind::TimedOut)?;
+            assert!(matches!(end, Err(e) if e.kind()==io::ErrorKind::PermissionDenied));
+            drop(serving);
+            router.supervisor.stall_stop.set(false);
+            assert!(matches!(router.expire_one().await, Ok(true)));
+            assert_eq!(
+                *router.supervisor.trace.borrow(),
+                ["start a", "serve a", "stop a", "stop a"]
+            );
+            Ok::<_, io::Error>(())
+        });
+    std::fs::remove_dir_all(tmp)?;
+    Ok(result?)
 }
