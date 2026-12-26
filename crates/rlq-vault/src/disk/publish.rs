@@ -787,6 +787,94 @@ mod tests {
         }
         Ok(())
     }
+    #[test]
+    #[ignore = "two-window encoder crash and independent reference require 4 GiB free"]
+    fn c07_first_window() -> Test {
+        use std::io::Write;
+        if let Some(path) = std::env::var_os("RLQ_WINDOW_FIXTURE") {
+            let root = Directory::trusted(File::open(path)?)?;
+            run(&root, false)?;
+            panic!("missed first recovery window")
+        }
+        let tmp = std::env::temp_dir().join(Uuid::now_v7().to_string());
+        fs::DirBuilder::new().mode(0o700).create(&tmp)?;
+        let root = Directory::trusted(File::open(&tmp)?)?;
+        ensure(root.available()?.1 >= 4 << 30)?;
+        let local = root.mkdir("local")?;
+        let key = local.identity_key(true)?;
+        let host = local.local_id(true)?;
+        let vault = Vault::create(&root, "a", "First", &key, b"test")?;
+        let other = Vault::create(&root, "reference", "Reference", &key, b"test")?;
+        let input = root.mkdir("input")?;
+        let mut source = input.fresh("model.bin")?;
+        for block in 0..4096 {
+            source.write_all(&[(block % 251) as u8; rlq_repair::BLOCK])?;
+        }
+        source.write_all(b"second window with a short tail")?;
+        input.finish("model.bin", source)?;
+        let expected = Inventory::scan(&input)?;
+        let status = Command::new(std::env::current_exe()?)
+            .args([
+                "--include-ignored",
+                "--exact",
+                "disk::publish::tests::c07_first_window",
+            ])
+            .env("RLQ_WINDOW_FIXTURE", &tmp)
+            .env("RLQ_TEST_PUBLISH", "save-first-window")
+            .status()?;
+        assert_eq!(status.code(), Some(77));
+        assert!(vault.models.entries()?.is_empty());
+        let entries = vault.staging.entries()?;
+        assert_eq!(entries.len(), 1);
+        let job = &entries.first().ok_or(BAD)?.0;
+        let abandoned = vault.staging.child(job)?;
+        let repair = abandoned.child("repair")?;
+        let prefix = repair.read("recovery.bin")?;
+        let bytes = 205 * rlq_repair::BLOCK as u64;
+        assert_eq!(prefix.metadata()?.len(), bytes);
+        assert_eq!(repair.read("index.bin")?.metadata()?.len(), 40 + 4096 * 32);
+        assert!(maybe(abandoned.read("model.json"))?.is_none());
+        let old = Inventory::scan(&abandoned)?;
+        let pin = run(&root, false)?;
+        assert_eq!(run(&root, false)?, pin);
+        assert_eq!(
+            unfinished(&vault, Some(&local))?,
+            [(Uuid::parse_str(job)?, "staging".into())]
+        );
+        let parent = vault.models.child("demo")?;
+        let sealed = parent.entries()?;
+        assert_eq!(sealed.len(), 1);
+        let dir = parent.child(&sealed.first().ok_or(BAD)?.0)?;
+        assert!(inspect(&vault, &local, &dir)?.intact());
+        let reference = archive(&other, &local, host, &input, &expected, "demo")?;
+        let uninterrupted = other.models.child("demo")?.child(&reference.leaf)?;
+        assert_eq!(pin.content, reference.pin.content);
+        for path in [
+            "files/model.bin",
+            "repair/recovery.bin",
+            "repair/index.bin",
+            "repair/index.copy.bin",
+        ] {
+            assert_eq!(
+                sha(dir.read_path(path)?)?,
+                sha(uninterrupted.read_path(path)?)?
+            );
+        }
+        let full = dir.read_path("repair/recovery.bin")?;
+        assert_eq!(full.metadata()?.len(), bytes + 2 * rlq_repair::BLOCK as u64);
+        let mut first = [0; rlq_repair::BLOCK];
+        let mut second = [0; rlq_repair::BLOCK];
+        for offset in (0..bytes).step_by(rlq_repair::BLOCK) {
+            prefix.read_exact_at(&mut first, offset)?;
+            full.read_exact_at(&mut second, offset)?;
+            assert!(first == second);
+        }
+        assert_eq!(Inventory::scan(&abandoned)?, old);
+        assert_eq!(Inventory::scan(&input)?, expected);
+        fs::remove_dir_all(tmp)?;
+        Ok(())
+    }
+
     fn stop_scan(test: &str, point: &str, wide: bool) -> Test {
         use std::io::Write;
         if let Some(path) = std::env::var_os("RLQ_SCAN_FIXTURE") {

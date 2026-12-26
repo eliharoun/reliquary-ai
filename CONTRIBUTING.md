@@ -21,6 +21,17 @@ Gate 1. Run python3 tests/rehearsal.py separately. Keep target artifacts
 private. The provider probe runs an isolated local server and requires the
 installed Ollama binary.
 
+To exercise C07 with at least 4 GiB of free disposable space, run
+
+```sh
+cargo test --release --offline --locked -p rlq-vault --lib c07_first_window -- --ignored
+```
+
+The child exits after writing the first recovery window. The parent checks
+the partial index and recovery size, retries twice and compares the result
+with a separate uninterrupted archive. This tests process interruption.
+Physical drive removal requires a separate supervised setup.
+
 For the synthetic HTTPS CLI exercise, use a private checkout, OpenSSL,
 Python 3.11 or newer, loopback access and at least 8 GiB of free space.
 The server generates a temporary CA confined to the fixture client. The

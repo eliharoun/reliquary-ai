@@ -242,6 +242,12 @@ impl Snapshot for Tree<'_> {
         offset: u64,
         out: &mut [u8],
     ) -> std::result::Result<(), scan::Error> {
+        #[cfg(test)]
+        if offset == 4096 * rlq_repair::BLOCK as u64 && p == "files/model.bin" {
+            // In the single-file encoder fixture, the first window's last
+            // recovery shard has been written. No next-window input was read.
+            publish::crash("save", "first-window");
+        }
         let mut current = self.current.try_borrow_mut().map_err(|_| BAD)?;
         if current.as_ref().is_none_or(|(path, _)| path != p) {
             *current = Some((p.into(), self.dir.read_path(p)?));

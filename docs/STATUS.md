@@ -799,3 +799,7 @@ Updated layout, publication, process tests and README. First C10 run reproduced 
 ### 1.4 Resume the original save and copy intent before staging exists
 
 Updated layout, publication, README and subprocess tests. Initial C01 exit immediately after durable intent left zero jobs. Both save and copy now survive exits before and after journal intent, reopen twice and complete one phase sequence under the same operation ID. A plausible injected tree with correct bytes before inode registration stayed untouched and remained an unverified warning. Format, policy, schema, Clippy, build, workspace tests (146 passed, 10 ignored), deny, diff, staging, backup, model choice and terminal checks exited 0. Mid-window process interruption and hardware fault evidence remain separate.
+
+### 1.5 Verify interrupted encoding at the first full recovery window
+
+Updated vault test hooks, process coverage and contributor commands. Corrected the initial test compilation by comparing shards directly. Explicit release C07 passed with 4096 full blocks and a short tail. Verified exactly 205 partial recovery blocks and the unfinished index length, no visible seal, unchanged original and abandoned files, repeat recovery and equal payload, protection and index digests. Explicit release C12 passed again. Format, policy, schema, Clippy, build, default workspace (146 passed, 11 ignored), deny and diff exited 0. These process exits do not establish physical media durability.
