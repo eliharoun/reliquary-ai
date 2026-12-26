@@ -295,6 +295,18 @@ pub struct Job {
     group: Pid,
     child: Option<Child>,
 }
+// macOS can return EPERM to signal zero while a killed group is
+// disappearing. Retry only that observation. Only ESRCH proves absence.
+fn group_gone(probe: Result<(), Errno>, elapsed: Duration) -> io::Result<bool> {
+    match probe {
+        Err(Errno::SRCH) => Ok(true),
+        #[cfg(target_os = "macos")]
+        Err(Errno::PERM) if elapsed < Duration::from_secs(2) => Ok(false),
+        Err(e) => Err(e.into()),
+        Ok(()) if elapsed >= Duration::from_secs(2) => Err(io::ErrorKind::TimedOut.into()),
+        Ok(()) => Ok(false),
+    }
+}
 impl Job {
     fn verify_key(&self) -> io::Result<()> {
         self.credential
@@ -364,23 +376,20 @@ impl Job {
                     Err(e) => return Err(e.into()),
                 }
             }
-            match process::test_kill_process_group(self.group) {
-                Err(Errno::SRCH) => {
-                    if let Some(credential) = self.credential.as_mut() {
-                        credential
-                            .file
-                            .remove()
-                            .map_err(|_| io::ErrorKind::PermissionDenied)?;
-                        self.credential = None;
-                    }
-                    return Ok(());
+            if group_gone(
+                process::test_kill_process_group(self.group),
+                start.elapsed(),
+            )? {
+                if let Some(credential) = self.credential.as_mut() {
+                    credential
+                        .file
+                        .remove()
+                        .map_err(|_| io::ErrorKind::PermissionDenied)?;
+                    self.credential = None;
                 }
-                Err(e) => return Err(e.into()),
-                Ok(()) if start.elapsed() >= Duration::from_secs(2) => {
-                    return Err(io::ErrorKind::TimedOut.into());
-                }
-                _ => std::thread::sleep(Duration::from_millis(10)),
+                return Ok(());
             }
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 }

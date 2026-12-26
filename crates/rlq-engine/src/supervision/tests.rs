@@ -311,7 +311,7 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
                     .write_all(b"x")?;
             }
             until(|| job.try_wait().ok().flatten().is_some())?;
-            assert!(job.wait()?.success());
+            assert!(job.wait()?.success(), "watcher failed for {mode}");
         }
         if mode == "crash" {
             until(|| path.join("stopped").exists())?;
@@ -401,7 +401,19 @@ fn check_health(job: Job, mode: &str) -> Test {
             let (mut client, _) = listener
                 .accept()
                 .map_err(|e| io::Error::other(format!("accept: {e}")))?;
-            client.set_read_timeout(Some(Duration::from_secs(1)))?;
+            // On macOS a rejected peer may already be gone before accept
+            // returns. SO_RCVTIMEO then fails with EINVAL even at clean EOF.
+            let mut fds = [PollFd::new(&client, PollFlags::IN)];
+            if poll(
+                &mut fds,
+                Some(&Timespec {
+                    tv_sec: 1,
+                    tv_nsec: 0,
+                }),
+            )? == 0
+            {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
             client.read(&mut [0; 1])
         }))
     } else {
@@ -432,5 +444,21 @@ fn check_health(job: Job, mode: &str) -> Test {
         (_, Err(reason)) => return Err(format!("unexpected {reason:?}").into()),
         _ => return Err("unexpected readiness".into()),
     }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn transient_group_denial_is_never_exit_evidence() -> Test {
+    assert!(!group_gone(Err(Errno::PERM), Duration::ZERO)?);
+    assert!(!group_gone(Ok(()), Duration::ZERO)?);
+    assert!(group_gone(Err(Errno::SRCH), Duration::from_millis(10))?);
+    assert!(
+        matches!(group_gone(Err(Errno::PERM),Duration::from_secs(2)),Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
+    );
+    assert!(
+        matches!(group_gone(Ok(()),Duration::from_secs(2)),Err(e) if e.kind()==io::ErrorKind::TimedOut)
+    );
+    assert!(group_gone(Err(Errno::INVAL), Duration::ZERO).is_err());
     Ok(())
 }

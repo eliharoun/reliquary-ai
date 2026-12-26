@@ -899,3 +899,7 @@ Updated asset proofs, runtime verification, installer, catalogue, schema, transl
 ### 2.1 Repair authenticated runtime assets under the vault writer
 
 Updated vault inspection, asset repair, transaction containment, tests and runtime notes. Verified missing payload recovery with one index, short source, healthy payload metadata rebuild and refusal for stale plans, unexpected entries, tails, no usable index with damaged data and parity deficit. Corrected a duplicate transaction helper during compilation. The first workspace run exited 101 on a macOS permission error in watcher leader exit. The unchanged full rerun exited 0 (162 passed, 18 ignored), as did six isolated watcher reruns. Format, policy, schema, Clippy, build, deny, diff, offline CLI Clippy, four cross-target checks, inventory and CLI installation matrix exited 0. The intermittent watcher error remains unexplained and CLI repair integration is pending.
+
+### 2.3 Handle transient macOS shutdown probes and socket rejection races
+
+During CLI repair regression testing two full runs exited 101 at watcher peer rejection and leader exit. Reproduced SO_RCVTIMEO EINVAL on 100 closed socket pairs and transient EPERM followed by ESRCH on 60 disposable groups. Updated supervision and tests. Six repeated watcher trials, format, policy, schema, Clippy, build, deny, diff, offline CLI Clippy, four CLI and three gateway cross-target checks and full workspace with the pending CLI changes exited 0 (163 passed, 18 ignored). Native cross-platform supervision and live isolation remain pending.
