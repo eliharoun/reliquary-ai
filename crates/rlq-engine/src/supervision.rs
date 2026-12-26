@@ -308,6 +308,8 @@ impl Watcher {
         let mut command = mac_server(&spec, &path, &spec.program)?;
         #[cfg(not(target_os = "macos"))]
         let mut command = Command::new(&spec.program);
+        #[cfg(target_os = "macos")]
+        probe::bounded_descriptors()?;
         let child = command
             .args(spec.arguments)
             .arg("--api-key-file")

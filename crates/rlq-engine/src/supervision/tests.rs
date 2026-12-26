@@ -163,6 +163,7 @@ fn watcher() -> Test {
             assert_eq!(path, Coverage::Blocked);
         }
         assert_eq!(observed.unrelated_ipc, Coverage::Blocked);
+        assert_eq!(observed.inherited, Coverage::Blocked);
         assert_eq!(observed.dns, Coverage::Untested);
         assert_eq!(observed.protection(), Protection::Missing);
     }

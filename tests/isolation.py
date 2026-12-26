@@ -248,6 +248,21 @@ def worker():
                                     cwd=work, input=data, capture_output=True,timeout=4)
             assert result.returncode==expected and not result.stdout and not result.stderr, result
             assert not select.select(controls,[],[],0.05)[0]
+        # Reproduce an accidental inherited channel without changing the profile.
+        with ExitStack() as pair:
+            inherited_fd, peer = map(pair.enter_context, socket.socketpair())
+            peer.sendall(b"control")
+            assert inherited_fd.recv(7)==b"control"
+            import fcntl
+            import os
+            high = fcntl.fcntl(inherited_fd.fileno(),fcntl.F_DUPFD,200)
+            pair.callback(os.close,high)
+            assert high < 256
+            for fd in (inherited_fd.fileno(),high):
+                result = subprocess.run(restricted+[binary,"--runtime-network-probe"],env={"LC_ALL":"C"},
+                                        cwd=work,input=request,capture_output=True,timeout=4,
+                                        pass_fds=(fd,))
+                assert result.returncode==1 and not result.stderr, result
         # A listener reachable under a deliberately relaxed test profile
         # must invalidate the entire result, even with all four IP paths blocked.
         relaxed = restricted[:-1]+[profile+'\n(allow network-outbound (remote unix-socket (literal "'+work+'/other.sock")))']
@@ -256,7 +271,7 @@ def worker():
         assert result.returncode==1 and not result.stderr, result
         assert select.select(controls,[],[],0.5)[0]==[other]
         assert list(Path(work).iterdir())==[Path(work)/"other.sock"]
-    print("Private CLI worker verified five denials and refused unrestricted and malformed requests")
+    print("Private CLI worker verified five denials and refused inherited sockets, unrestricted and malformed requests")
 
 
 if __name__=="__main__":

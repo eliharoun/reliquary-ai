@@ -41,7 +41,45 @@ fn send_udp(endpoint: SocketAddr) -> io::Result<UdpSocket> {
     Ok(client)
 }
 
+// The dedicated watcher starts with standard I/O only. Bound its open
+// descriptors before exec so the worker can check every possible inherited
+// slot without granting it directory listing access to /dev/fd.
+const FD_LIMIT: i32 = 256;
+
+pub(super) fn bounded_descriptors() -> io::Result<()> {
+    let directory = rustix::fs::Dir::new(std::fs::File::open("/dev/fd")?)?;
+    for entry in directory {
+        let entry = entry?;
+        let name = entry
+            .file_name()
+            .to_str()
+            .map_err(|_| io::ErrorKind::InvalidData)?;
+        if !matches!(name, "." | "..")
+            && !name
+                .parse::<i32>()
+                .is_ok_and(|fd| (0..FD_LIMIT).contains(&fd))
+        {
+            return refuse();
+        }
+    }
+    Ok(())
+}
+
+fn no_inherited_channels() -> io::Result<()> {
+    for fd in 3..FD_LIMIT {
+        // A sandbox denial or an unavailable descriptor filesystem gives
+        // no evidence of closure. Require the kernel's bad-descriptor error.
+        if !matches!(std::fs::metadata(format!("/dev/fd/{fd}")),
+            Err(e) if e.raw_os_error()==Some(Errno::BADF.raw_os_error()))
+        {
+            return refuse();
+        }
+    }
+    Ok(())
+}
+
 fn restricted() -> io::Result<()> {
+    no_inherited_channels()?;
     if !std::fs::metadata("/dev/fd/0")?.file_type().is_fifo()
         || !blocked(TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))
     {
@@ -165,8 +203,21 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
     if bytes != *b"rlq" {
         return refuse();
     }
-    drop(peer);
-    drop(client);
+    // Keep both ends of a proven working channel open across exec.
+    // The restricted worker must see neither end.
+    for socket in [&client, &peer] {
+        use std::os::fd::AsRawFd;
+        let fd = socket.as_raw_fd();
+        if !(3..FD_LIMIT).contains(&fd)
+            || !std::fs::metadata(format!("/dev/fd/{fd}"))?
+                .file_type()
+                .is_socket()
+            || !rustix::io::fcntl_getfd(socket)?.contains(rustix::io::FdFlags::CLOEXEC)
+        {
+            return refuse();
+        }
+    }
+    bounded_descriptors()?;
     let mut child = cmd
         .current_dir(&spec.cwd)
         .env_clear()
@@ -206,9 +257,18 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
     if !matches!(ipc.listener().accept(),Err(e) if e.kind()==io::ErrorKind::WouldBlock) {
         return refuse();
     }
+    peer.set_write_timeout(Some(LIMIT))?;
+    peer.write_all(b"ok")?;
+    client.set_read_timeout(Some(LIMIT))?;
+    let mut reply = [0; 2];
+    client.read_exact(&mut reply)?;
+    if reply != *b"ok" {
+        return refuse();
+    }
     ipc.finish().map_err(|e| e.0)?;
     Ok(Evidence {
         unrelated_ipc: Coverage::Blocked,
+        inherited: Coverage::Blocked,
         method: Method::MacSandbox,
         tcp4: Coverage::Blocked,
         tcp6: Coverage::Blocked,
