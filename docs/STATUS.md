@@ -595,3 +595,7 @@ Updated browser assets, engine, gateway, English, RUNTIME.md and tests. Headless
 ### 2.7 Compare explicit provider weights and preview external import costs
 
 Updated source, actions, CLI, schema, English, README, CI and TLS fixture. The disposable Hub, Ollama and LM Studio layout trial passed exact match, same-name mismatch, incorrect layer, damaged provider, copy and link costs, path privacy, overlap rejection and no-write checks. Both aliases exercised. Fit, drill, language, format, policy, schema regeneration and comparison, Clippy, locked build, 132 default tests, cargo deny, offline CLI Clippy, four cross-target checks and diff exited 0. Nine opt-in tests excluded. Installed imports, multi-shard providers, destination verification, actual generation and post-import checks remain pending.
+
+### 2.8 Refuse linked launcher directories and narrow the Unix startup environment
+
+Updated macOS and Linux templates, README, tests and CI. The prior macOS template executed the inert fixture through a linked target directory. The revised template passed link refusal, argument, working-directory, offline mode and environment tests. Both Unix scripts passed shell syntax checks. Format, policy, schemas, Clippy, locked build, 132 default tests, cargo deny and diff exited 0. Nine opt-in tests excluded. Native Linux and Windows launch checks, independent signing and clean-host startup remain pending.

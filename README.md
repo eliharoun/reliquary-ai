@@ -65,6 +65,12 @@ Use a separately selected test vault and the current build. Running `cargo build
 Use `--limit 5MB/s` on a Hub or direct HTTPS save. The limit applies to payload bytes and allows short bursts after checkpoint writes. Hub saves also accept `--between 22:00-07:00`. Constrained transfers use one stream. The local time window applies to weight transfers. Metadata requests can occur while planning. Keep the process open during a scheduled pause.
 
 `run`, `open`, `shrink` and `serve` provide checks or previews only. No verified runtime is available in this build. Do not run unsigned launcher templates from removable storage.
+The macOS and Linux development templates reject links at the launcher,
+its directory, the application directories and the executable. They set
+offline mode, use a fixed system path, and pass only the home and optional
+private state directory from the environment. These shell checks cannot
+authenticate a drive or protect against concurrent replacement. Use an
+independently trusted installation on untrusted media.
 
 ### Local MCP inspection
 

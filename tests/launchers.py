@@ -1,9 +1,10 @@
-"""F20. A synthetic application only echoes argument boundaries."""
+"""F20. Only a synthetic application may run, inside disposable directories."""
 import platform
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+
 
 def test(root):
     drive=root/"A & B ! $(false) 'test'"
@@ -16,8 +17,10 @@ def test(root):
         target=platform.machine()+"-unknown-linux-musl"
     launcher=drive/name
     shutil.copy2(Path("packaging/launchers")/name, launcher)
-    def invoke():
-        return subprocess.run(["/bin/sh",launcher.relative_to(root)],cwd=root,env={},
+    env=dict(HOME=str(root),RELIQUARY_HOME=str(root/"state"),HF_TOKEN="fake",
+             HTTPS_PROXY="unused",RELIQUARY_OFFLINE="0",CDPATH=str(root))
+    def invoke(path=launcher):
+        return subprocess.run(["/bin/sh",path.relative_to(root)],cwd=root,env=env,
                               capture_output=True,timeout=10)
     assert invoke().returncode==6
     app=drive/"reliquary"/target/"reliquary"
@@ -25,8 +28,31 @@ def test(root):
     app.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
     app.chmod(0o700)
     result=invoke()
-    assert result.returncode==0 and result.stdout.decode().splitlines()==["open","--vault",str(drive)],result
-    print("F20",target,"argument preservation passed")
+    expected=["open","--vault",str(drive)]
+    assert result.returncode==0 and result.stdout.decode().splitlines()==expected,result
+    minimal=subprocess.run(["/bin/sh",launcher],cwd=root,env={},capture_output=True,timeout=10)
+    assert minimal.returncode==0 and minimal.stdout.decode().splitlines()==expected,minimal
+    for i,part in enumerate((app,app.parent,app.parent.parent,launcher)):
+        moved=root/f"moved-{i}"
+        part.rename(moved)
+        part.symlink_to(moved)
+        result=invoke()
+        assert result.returncode==6 and not result.stdout,(part,result)
+        part.unlink()
+        moved.rename(part)
+    shadow=root/"alias"
+    shadow.symlink_to(drive,target_is_directory=True)
+    assert invoke(shadow/name).returncode==6
+    app.write_text('''#!/bin/sh
+[ "$PWD" = / ] || exit 11
+[ "$RELIQUARY_OFFLINE" = 1 ] || exit 12
+[ -z "${HF_TOKEN-}${HTTPS_PROXY-}${CDPATH-}" ] || exit 13
+[ "$RELIQUARY_HOME" = "$HOME/state" ] || exit 14
+printf "%s\\n" "$@"
+''')
+    result=invoke()
+    assert result.returncode==0 and result.stdout.decode().splitlines()==expected,result
+    print("F20",target,"argument, environment, working directory and link checks passed")
 
 with tempfile.TemporaryDirectory() as tmp:
     test(Path(tmp).resolve())
