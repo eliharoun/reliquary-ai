@@ -127,6 +127,10 @@ impl Context {
                 Ok((dst, unit, free, path))
             })
             .transpose()?;
+        let shared = match &destination {
+            Some((dst, ..)) => shared_backing(&source.root, &dst.root)?,
+            None => false,
+        };
         let protection = self.protection(&models, &catalogue)?;
         let mut copies = vec![];
         let mut extra = 0u64;
@@ -180,7 +184,7 @@ impl Context {
                 {
                     return Err(Fault::Changed);
                 }
-                let item = backup.summary()?;
+                let item = backup.summary(shared)?;
                 peak = if item.backup.mode == CopyMode::Create {
                     separate_cost.max(item.peak_bytes)
                 } else {
@@ -188,6 +192,8 @@ impl Context {
                 };
                 volume_loss = Some(if item.backup.same_volume {
                     VolumeLoss::SharedVolume
+                } else if shared {
+                    VolumeLoss::SharedBacking
                 } else if item.backup.mode == CopyMode::Verified {
                     VolumeLoss::EitherVolume
                 } else {
@@ -221,6 +227,7 @@ impl Context {
             let available_bytes = free.min(remaining);
             Some(VolumeBudget {
                 vault_id: dst.id.to_string(),
+                shared_backing_detected: shared,
                 same_volume: source.root.identity().device == dst.root.identity().device,
                 allocation_unit: unit,
                 available_bytes,
@@ -234,7 +241,7 @@ impl Context {
         let budget = volume
             .as_ref()
             .map_or(capacity_bytes.saturating_sub(RESERVE), |v| v.budget_bytes);
-        if !volume.as_ref().is_some_and(|v| v.same_volume) {
+        if !shared {
             for i in choose(&copies, budget, !broad)? {
                 let item = copies.get_mut(i).ok_or(Fault::Invalid)?;
                 item.proposed = true;

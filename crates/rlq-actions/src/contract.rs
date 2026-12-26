@@ -298,6 +298,8 @@ pub struct BackupItem {
 pub struct BackupPlan {
     pub mode: CopyMode,
     pub same_volume: bool,
+    /// False leaves physical independence unconfirmed.
+    pub shared_backing_detected: bool,
     pub source_vault: String,
     pub content_id: String,
     pub damaged_blocks: u64,
@@ -855,6 +857,8 @@ pub struct Drill {
 pub struct VolumeBudget {
     pub vault_id: String,
     pub same_volume: bool,
+    /// False leaves physical independence unconfirmed.
+    pub shared_backing_detected: bool,
     pub allocation_unit: u64,
     pub available_bytes: u64,
     pub budget_bytes: u64,
@@ -875,6 +879,7 @@ pub struct SpacePlan {
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum VolumeLoss {
+    SharedBacking,
     SharedVolume,
     SourceOnly,
     EitherVolume,

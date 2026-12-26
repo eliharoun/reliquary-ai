@@ -137,6 +137,7 @@ paused = The download paused. Repeat the save preview for the same revision.
     Verified parts can be reused with a new approval.
 token = This request sends HF_TOKEN only to the official Hugging Face origin.
     Redirects receive no credentials. Source access requirements still apply.
+shared-backing = These volumes share storage. One disk failure could affect both copies. Use another drive.
 same-volume = Both vaults use the same volume. Use another drive for a backup.
 refresh-copy = Repair the existing copy using its verified repair data.
 reconcile-copy = Verify the existing copy and restore its local identity record.

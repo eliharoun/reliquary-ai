@@ -333,8 +333,16 @@ review a fresh preview. The copy command never mirrors deletions.
 `rlq list` compares current file details with the last recorded full check.
 A check older than 180 days is stale. When a remembered vault is disconnected,
 the list shows its last inventory and marks it offline. Another folder on the
-same volume does not protect against drive failure. Physical independence is
-still unconfirmed in this build.
+same volume does not protect against drive failure.
+
+Copy previews and the space planner also check for shared storage across
+volumes. On macOS the check uses local APFS store and partition information.
+On Linux it follows block devices, partitions and stacked device mappings
+in sysfs. A detected overlap excludes the destination from proposed
+independent backups. You can still explicitly copy there. In JSON,
+`shared_backing_detected: false` means no overlap was detected. Incomplete
+device information, storage pools and virtual devices can hide shared
+hardware. Physical independence remains unconfirmed.
 
 ### Local copy goals
 

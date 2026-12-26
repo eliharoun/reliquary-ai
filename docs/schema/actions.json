@@ -2483,6 +2483,10 @@
           "same_volume": {
             "type": "boolean"
           },
+          "shared_backing_detected": {
+            "description": "False leaves physical independence unconfirmed.",
+            "type": "boolean"
+          },
           "source_vault": {
             "type": "string"
           }
@@ -2490,6 +2494,7 @@
         "required": [
           "mode",
           "same_volume",
+          "shared_backing_detected",
           "source_vault",
           "content_id",
           "damaged_blocks",
@@ -4650,6 +4655,10 @@
           "same_volume": {
             "type": "boolean"
           },
+          "shared_backing_detected": {
+            "description": "False leaves physical independence unconfirmed.",
+            "type": "boolean"
+          },
           "vault_id": {
             "type": "string"
           }
@@ -4657,6 +4666,7 @@
         "required": [
           "vault_id",
           "same_volume",
+          "shared_backing_detected",
           "allocation_unit",
           "available_bytes",
           "budget_bytes",
@@ -4666,6 +4676,7 @@
       },
       "VolumeLoss": {
         "enum": [
+          "shared_backing",
           "shared_volume",
           "source_only",
           "either_volume"

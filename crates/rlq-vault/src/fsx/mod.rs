@@ -267,3 +267,8 @@ pub(crate) fn patch_hash(path: &str, offset: u64, data: &[u8]) -> blake3::Hash {
     hash.update(data);
     hash.finalize()
 }
+
+#[cfg(unix)]
+mod backing;
+#[cfg(unix)]
+pub use backing::shared_backing;

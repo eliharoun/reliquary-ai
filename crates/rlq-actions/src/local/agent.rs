@@ -522,6 +522,8 @@ impl Look {
             }
             if b.same_volume {
                 warnings.push("same_volume")
+            } else if b.shared_backing_detected {
+                warnings.push("shared_backing")
             }
             warnings.push("independent_copy_unconfirmed");
         } else if permanent {

@@ -40,6 +40,7 @@ def run(root):
     before={p:p.lstat().st_mtime_ns for p in root.rglob("*")}
     proposal=cli(source,*target)
     volume=proposal["volume"]
+    assert volume["shared_backing_detected"]
     assert volume["same_volume"] and not proposal["destination_verified"]
     assert volume["available_bytes"]>0 and volume["allocation_unit"]>0
     assert volume["budget_bytes"]==max(0,min(250000000000,volume["available_bytes"])-(2<<30))
@@ -52,6 +53,7 @@ def run(root):
     copy = ["copy", destination]
     assert cli(source,*copy,status=4)["code"] == "NEEDS_APPROVAL"
     plan = cli(source,*copy,"--dry-run")
+    assert all(e["backup"]["shared_backing_detected"] for e in plan["batch"])
     assert plan["copy_bytes"] == 6 and len(plan["batch"]) == 2
     assert {e["model"]["name"] for e in plan["batch"]} == {"one","two"}
     assert not list((destination/"models").iterdir())

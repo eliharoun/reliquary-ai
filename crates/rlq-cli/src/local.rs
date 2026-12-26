@@ -1306,6 +1306,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             let mut warnings = vec![t("independence"), t("copy-all")];
             if p.batch.iter().any(|e| e.backup.same_volume) {
                 warnings.push(t("same-volume"));
+            } else if p.batch.iter().any(|e| e.backup.shared_backing_detected) {
+                warnings.push(t("shared-backing"));
             }
             warnings
         }
@@ -1314,6 +1316,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             if let Some(b) = &p.backup {
                 if b.same_volume {
                     w.push(t("same-volume"));
+                } else if b.shared_backing_detected {
+                    w.push(t("shared-backing"));
                 }
                 w.push(t(match b.mode {
                     CopyMode::Repair => "refresh-copy",

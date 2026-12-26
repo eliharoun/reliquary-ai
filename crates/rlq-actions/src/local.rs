@@ -23,7 +23,7 @@ use crate::contract::*;
 use jiff::Timestamp;
 use rlq_vault::{
     disk::{self, Check},
-    fsx::{Directory, Failure},
+    fsx::{Directory, Failure, shared_backing},
     layout::Vault,
     records::{self, Manifest},
 };
@@ -921,6 +921,7 @@ impl Context {
                 let mut peak = 0u64;
                 effect = Effect::Costly;
                 let mut seen = std::collections::BTreeSet::new();
+                let shared = shared_backing(&src.root, &dst.root)?;
                 for model in models {
                     if !seen.insert(model.id.clone()) {
                         return Err(Fault::Damage);
@@ -934,7 +935,7 @@ impl Context {
                     {
                         return Err(Fault::Changed);
                     }
-                    let item = b.summary()?;
+                    let item = b.summary(shared)?;
                     if item.backup.mode == CopyMode::Create && !b.check.intact() {
                         return Err(Fault::Damage);
                     }
@@ -951,7 +952,7 @@ impl Context {
             Input::Copy { model, to, from } => {
                 let b = self.backup(model, to, from)?;
                 effect = Effect::Costly;
-                let item = b.summary()?;
+                let item = b.summary(shared_backing(&b.src.root, &b.dst.root)?)?;
                 copy_bytes = item.copy_bytes;
                 let peak = item.peak_bytes;
                 backup = Some(item.backup);
@@ -1873,12 +1874,16 @@ impl Context {
                 {
                     return Err(Fault::Changed);
                 }
+                let src = self.open()?;
+                let shared = shared_backing(&src.root, &dst.root)?;
                 let mut copied = 0u64;
                 for item in &p.batch {
                     let b = self.batch_backup(&item.model, to)?;
                     if b.dst.id != dst.id
                         || b.dst.root.identity() != dst.root.identity()
-                        || &b.summary()? != item
+                        || b.src.root.identity() != src.root.identity()
+                        || b.src.id != src.id
+                        || &b.summary(shared)? != item
                     {
                         return Err(Fault::Changed);
                     }
@@ -1900,6 +1905,8 @@ impl Context {
                     || p.vault_id != Some(b.dst.id.to_string())
                     || b.dst.root.identity().inode != p.directory
                     || b.dst.root.identity().device != p.device
+                    || p.backup.as_ref()
+                        != Some(&b.summary(shared_backing(&b.src.root, &b.dst.root)?)?.backup)
                 {
                     return Err(Fault::Changed);
                 }
@@ -2330,7 +2337,7 @@ struct Backup {
 }
 
 impl Backup {
-    fn summary(&self) -> Result<BackupItem> {
+    fn summary(&self, shared_backing_detected: bool) -> Result<BackupItem> {
         let b = self;
         let mut copy_bytes = 0;
         let (mode, peak, damaged_blocks, damaged_recovery) = match &b.existing {
@@ -2366,6 +2373,7 @@ impl Backup {
         };
         let backup = BackupPlan {
             mode,
+            shared_backing_detected,
             same_volume: b.src.root.identity().device == b.dst.root.identity().device,
             source_vault: b.src.id.to_string(),
             content_id: b.m.content_id.clone(),

@@ -459,7 +459,13 @@ fn text(data: &Value) -> String {
         }
         let same = data.pointer("/volume/same_volume").and_then(Value::as_bool) == Some(true);
         if let Some(volume) = data.get("volume").filter(|v| v.is_object()) {
-            lines.push(t(if same { "same-volume" } else { "independence" }));
+            lines.push(t(if same {
+                "same-volume"
+            } else if volume.get("shared_backing_detected") == Some(&Value::Bool(true)) {
+                "shared-backing"
+            } else {
+                "independence"
+            }));
             for (key, label) in [
                 ("available_bytes", "space-available"),
                 ("budget_bytes", "space-budget"),
@@ -494,6 +500,7 @@ fn text(data: &Value) -> String {
             ));
             if let Some(loss) = row.get("volume_loss").and_then(Value::as_str) {
                 lines.push(t(match loss {
+                    "shared_backing" => "shared-backing",
                     "shared_volume" => "space-shared-loss",
                     "either_volume" => "space-either-loss",
                     _ => "space-source-loss",
