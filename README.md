@@ -196,6 +196,15 @@ trusted utility, public verification key and model evidence off the vault.
 
 ## Private rehearsal
 
+For a local Cargo install from a verified rehearsal kit, start in the extracted `source` folder. Check both command names on your PATH first. On Unix use `command -v reliquary` and `command -v rlq`. If only `rlq` is free, use the short name alone in a new private prefix.
+
+```sh
+cargo install --frozen --path crates/rlq-cli --root /path/to/new-private-prefix --bin rlq
+/path/to/new-private-prefix/bin/rlq --version
+```
+
+If only `reliquary` is free, substitute `reliquary` in both lines. If neither is free, stop and keep using the verified executable by its full path. Avoid `--force`. Cargo checks the installation prefix and can miss a command elsewhere on PATH. Do not add a directory that shadows an existing command. This is a private source installation with the pinned toolchain and native build tools. There is no published registry package.
+
 With Python 3.11 or newer, the Python cryptography package, OpenSSH signing tools and the product dependencies already cached, run `python3 tests/rehearsal.py` after the release build and workspace licence check. The script builds from a vendored tree with an empty Cargo home, tests a disposable signing key and writes to a unique directory under `target`. From a trusted rehearsal kit's `source` directory, run `cargo build --frozen --release -p rlq-cli --no-default-features --bin rlq-recover` with the pinned toolchain and native build tools already installed. The private test verifies the signed inventory again after unpacking, then uses the extracted executable to check, detect damage and restore a disposable sample with the original catalogue hidden. On macOS these recovery commands run with networking denied. The executable appears in `target/release`. The rehearsal key is disposable. There is no production release identity or certified installation package.
 
 ## Stage 2 development

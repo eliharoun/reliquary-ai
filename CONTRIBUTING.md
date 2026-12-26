@@ -82,6 +82,11 @@ this live trial as part of ordinary CI. Do not use Python optimisation flags.
 - Inspect `provenance.json` and the SHA-256 entries in `source-digests.json`.
   Match the source inventory digest and the three output digests. Check
   the dependency inventory and notices before any distribution decision.
+- Check the Cargo installer evidence for both command names. Each isolated
+  prefix starts with the other command occupied. The combined install must
+  refuse without changing either name. The single-name install must match
+  its release digest. Keep the build path remap and portable archive checks
+  enabled. Machine-local paths or account fields invalidate the rehearsal.
 - Record the native target and clean-host results separately. This rehearsal
   uses temporary paths and disposable keys. It cannot establish release
-  trust, package-manager behaviour or compatibility on another target.
+  trust, registry installs or compatibility on another target.

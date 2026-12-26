@@ -1,6 +1,7 @@
 """Private native development rehearsal. Never reads a signing identity."""
 from pathlib import Path
 import hashlib
+from portable_archive import check_bytes, check_header, private_archive, public_header
 import json
 import os
 import shutil
@@ -83,6 +84,40 @@ def evidence(packages):
     return build["target"]
 
 
+def cargo_installer(env):
+    """Run the actual path installer only in disposable, untracked prefixes."""
+    common = [CARGO, "install", "--frozen", "--path", "crates/rlq-cli"]
+    evidence = {}
+    with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+        scratch = Path(tmp)
+        for occupied in ("rlq", "reliquary"):
+            prefix = scratch / occupied
+            folder = prefix / "bin"
+            folder.mkdir(parents=True)
+            existing = folder / occupied
+            existing.write_bytes(b"other application")
+            existing.chmod(0o700)
+            before = (existing.stat().st_ino, digest(existing))
+            command = [*common, "--root", prefix]
+            refused = subprocess.run([*command, "--bin", "rlq", "--bin", "reliquary"],
+                                     cwd=SOURCE, env=env, capture_output=True, timeout=300)
+            assert refused.returncode != 0 and b"already exists" in refused.stderr, refused.stderr[-500:]
+            assert set(folder.iterdir()) == {existing}
+            assert before == (existing.stat().st_ino, digest(existing))
+            chosen = "rlq" if occupied == "reliquary" else "reliquary"
+            run(*command, "--bin", chosen, cwd=SOURCE, env=env, timeout=300)
+            installed = folder / chosen
+            assert set(folder.iterdir()) == {existing, installed}
+            assert before == (existing.stat().st_ino, digest(existing))
+            assert installed.is_file() and not installed.is_symlink()
+            assert digest(installed) == digest(BUILT / chosen)
+            run(installed, "--version", cwd=scratch, env={}, timeout=15)
+            evidence[chosen] = dict(occupied=occupied, sha256=digest(installed),
+                                    combined_install_refused=True)
+    print("Frozen Cargo collision and single-command installs passed", flush=True)
+    return evidence
+
+
 def prepare():
     for tree in ("crates", "locales", "fuzz/seeds"):
         # Keep the unqualified Windows instructions out of distributed media.
@@ -102,6 +137,7 @@ def prepare():
     for name in ("RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "RUSTFLAGS",
                  "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_TARGET", "CARGO_BUILD_RUSTFLAGS"):
         env.pop(name, None)
+    env["CARGO_ENCODED_RUSTFLAGS"] = f"--remap-path-prefix={OUT}=/reliquary-build"
     meta = run(CARGO, "metadata", "--frozen", "--format-version", "1",
                cwd=SOURCE, env=env, stdout=subprocess.PIPE)
     packages = json.loads(meta.stdout)["packages"]
@@ -119,16 +155,22 @@ def prepare():
     for name in NAMES:
         binary = BUILT/name
         assert binary.is_file() and not binary.is_symlink()
+        check_bytes(binary.read_bytes())
         assert all(marker not in binary.read_bytes() for marker in
                    (b"RLQ_FIXTURE_", b"RLQ_TEST_", b"synthetic-sentinel"))
     provenance = KIT/"provenance.json"
     details = json.loads(provenance.read_bytes())
+    details["path_remapping"] = "--remap-path-prefix=<private build directory>=/reliquary-build"
     details["native_build"] = "cargo build --frozen --release -p rlq-cli --bin rlq --bin reliquary"
     details["outputs"] = {name:digest(BUILT/name) for name in NAMES}
     inputs = {file.relative_to(SOURCE).as_posix():digest(file)
               for file in sorted(SOURCE.rglob("*")) if file.is_file()}
     (KIT/"source-digests.json").write_text(json.dumps(inputs,sort_keys=True))
     details["source_inventory_sha256"] = digest(KIT/"source-digests.json")
+    details["cargo_path_install"] = cargo_installer(env)
+    assert inputs == {file.relative_to(SOURCE).as_posix():digest(file)
+                      for file in sorted(SOURCE.rglob("*")) if file.is_file()}
+    assert details["outputs"] == {name:digest(BUILT/name) for name in NAMES}
     provenance.write_text(json.dumps(details,indent=2))
     assert str(ROOT) not in provenance.read_text()
     run(KIT/"rlq-recover", "--version", env={})
@@ -169,14 +211,15 @@ def sign_test(target):
         exe.write_bytes(saved)
         manifest.write_bytes(original)
         assert verify()
-    with tarfile.open(OUT/"local-kit.tar.gz", "x:gz") as archive:
+    with private_archive(OUT/"local-kit.tar.gz") as archive:
         for f in (KIT, manifest, OUT/"artifacts.json.sig"):
-            archive.add(f, arcname=f.name)
+            archive.add(f, arcname=f.name, filter=public_header)
     with tempfile.TemporaryDirectory() as tmp, tarfile.open(OUT/"local-kit.tar.gz", "r:gz") as archive:
         root = Path(tmp).resolve()
         seen = set()
         entries = json.loads(manifest.read_text())
         for member in archive:
+            check_header(member)
             assert member.name not in seen
             seen.add(member.name)
             if member.isdir():
@@ -185,6 +228,7 @@ def sign_test(target):
             file = archive.extractfile(member)
             if member.name.startswith("kit/"):
                 data = file.read()
+                check_bytes(data)
                 assert hashlib.sha256(data).hexdigest() == entries.pop(member.name)
                 if member.name == "kit/rlq-recover":
                     (root/"rlq-recover").write_bytes(data)
@@ -265,12 +309,12 @@ def native_package(key, allowed):
     tools.update({name: SOURCE/name for name in ("README.md", "LICENSE", "SECURITY.md")})
     for label in ("dependencies.json","provenance.json","source-digests.json","THIRD-PARTY-NOTICES.txt"):
         tools[label] = KIT/label
-    with tarfile.open(package, "x:gz") as tar:
+    with private_archive(package) as tar:
         for name, path in tools.items():
             assert path.is_file() and not path.is_symlink()
             if name in names:
                 assert b"RLQ_FIXTURE_" not in path.read_bytes()
-            tar.add(path, arcname=name)
+            tar.add(path, arcname=name, filter=public_header)
     sums = OUT/"native.sha256"
     sums.write_text(f"{digest(package)}  {package.name}\n")
     def verified():
@@ -301,8 +345,10 @@ def native_package(key, allowed):
         dest = Path(tmp).resolve()
         assert sorted(tar.getnames()) == sorted(tools)
         for member in tar:
+            check_header(member)
             assert member.isfile()
             data = tar.extractfile(member).read()
+            check_bytes(data)
             assert hashlib.sha256(data).hexdigest() == digest(tools[member.name])
             if member.name in names:
                 assert hashlib.sha256(data).hexdigest() == manifest["outputs"][member.name]
