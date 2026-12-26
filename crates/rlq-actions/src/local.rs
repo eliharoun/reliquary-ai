@@ -767,7 +767,8 @@ impl Context {
             #[cfg(feature = "https")]
             Input::Hub { .. } => {
                 let v = self.open()?;
-                let (_, _, details) = crate::remote::resolve(&input, self.offline)?;
+                let (_, _, details) =
+                    crate::remote::resolve_for(&input, self.offline, self.caller != "cli")?;
                 let peak = pack::peak(&details)?;
                 copy_bytes = details.bytes;
                 effect = Effect::Costly;
@@ -1401,7 +1402,7 @@ impl Context {
                     v.unchanged()?;
                     let tx = v.writer(host)?;
                     let (mut hub, snapshot, details) =
-                        crate::remote::resolve(request, self.offline)?;
+                        crate::remote::resolve_for(request, self.offline, self.caller != "cli")?;
                     if &details != reviewed {
                         return Err(Fault::Changed);
                     }
@@ -1417,11 +1418,31 @@ impl Context {
                         Uuid::now_v7()
                     };
                     tx.record(download_id, Phase::Intent, "download")?;
+                    let budget = if self.caller != "cli" {
+                        Some(
+                            hub.limit_payload(agent::allowance(p)?)
+                                .map_err(crate::remote::fault)?,
+                        )
+                    } else {
+                        None
+                    };
+                    let charged = std::cell::Cell::new(0u64);
+                    let account = || -> Result<()> {
+                        if let Some(b) = &budget {
+                            let n = b.received();
+                            let delta = n.checked_sub(charged.replace(n)).ok_or(Fault::Damage)?;
+                            if delta != 0 {
+                                transfer(disk::TransferStep::Payload(delta))?;
+                            }
+                        }
+                        Ok(())
+                    };
                     let staged = snapshot
                         .stage_reporting(
                             &v.staging,
                             &mut hub,
                             || {
+                                account().map_err(|_| rlq_source::Error::Storage)?;
                                 rlq_source::hub::poll()?;
                                 tx.verify().map_err(|_| rlq_source::Error::Storage)
                             },
@@ -1433,7 +1454,12 @@ impl Context {
                                 )
                             },
                         )
-                        .map_err(crate::remote::fault)?;
+                        .map_err(crate::remote::fault);
+                    account()?;
+                    let staged = staged?;
+                    if budget.is_some() {
+                        transfer(disk::TransferStep::Publish)?;
+                    }
                     offset = offset.checked_add(details.bytes).ok_or(Fault::Invalid)?;
                     file_offset += details.selected.len() as u64;
                     emit("checking", None, offset);

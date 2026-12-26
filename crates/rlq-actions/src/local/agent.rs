@@ -1,8 +1,10 @@
 //! Each session owns one fixed vault and explicit capabilities. No tool takes paths,
 //! credentials, caller identity, policy flags or commands.
 mod approval;
+mod online;
 use super::*;
 pub use approval::Review;
+pub(super) use online::allowance;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -70,7 +72,10 @@ pub struct ToolSpec {
 }
 impl ToolSpec {
     pub fn open_world(&self) -> bool {
-        self.name == "search_models"
+        matches!(
+            self.name,
+            "search_models" | "plan_save" | "request_approval" | "apply_plan"
+        )
     }
     pub fn destructive(&self) -> bool {
         self.name == "apply_plan"
@@ -81,6 +86,7 @@ impl ToolSpec {
 }
 pub struct Look {
     search: Option<SearchGrant>,
+    save: Option<online::Save>,
     jobs: approval::Jobs,
     plans: Option<approval::Plans>,
     context: Context,
@@ -99,44 +105,13 @@ impl Look {
             identity,
             plans: None,
             search: None,
+            save: None,
             jobs: Default::default(),
             inventory,
             log: false,
             source: None,
             destination: None,
         })
-    }
-    pub fn with_search(
-        self,
-        term: Option<&str>,
-        recipient: Option<&str>,
-        offline: bool,
-    ) -> Result<Self> {
-        let term = match (term, recipient) {
-            (None, None) => return Ok(self),
-            (Some(t), Some("huggingface.co")) => t,
-            _ => return Err(Fault::Restricted),
-        };
-        let search = if offline || std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1") {
-            None
-        } else {
-            #[cfg(feature = "https")]
-            {
-                if !rlq_source::hub::Hub::valid_search(term) {
-                    return Err(Fault::Invalid);
-                }
-                Some(SearchGrant {
-                    term: term.into(),
-                    result: Default::default(),
-                })
-            }
-            #[cfg(not(feature = "https"))]
-            {
-                let _ = term;
-                return Err(Fault::Offline);
-            }
-        };
-        Ok(Self { search, ..self })
     }
     // Only host configuration may widen this session. No argument from
     // the client is ever interpreted as a path or a delegation decision.
@@ -316,6 +291,13 @@ impl Look {
                 schema: json!(schemars::schema_for!(Selected)),
             },
         ]);
+        if self.save.is_some() {
+            tools.push(ToolSpec {
+                name: "plan_save",
+                description: "agent-save",
+                schema: json!(schemars::schema_for!(online::Save)),
+            });
+        }
         if self.log {
             tools.push(ToolSpec {
                 name: "get_log",
@@ -498,6 +480,9 @@ impl Look {
             return Err(Fault::Restricted);
         }
         let result = match name {
+            "plan_save" => {
+                self.preview_save(serde_json::from_value(args).map_err(|_| Fault::Invalid)?)?
+            }
             "search_models" => {
                 let Query { term } = serde_json::from_value(args).map_err(|_| Fault::Invalid)?;
                 let grant = self.search.as_ref().ok_or(Fault::Restricted)?;

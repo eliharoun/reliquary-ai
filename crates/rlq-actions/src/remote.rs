@@ -58,6 +58,13 @@ pub fn search(term: &str, offline: bool) -> Result<Search> {
 }
 
 pub fn resolve(input: &Input, offline: bool) -> Result<(Hub, Snapshot, RemotePlan)> {
+    resolve_for(input, offline, false)
+}
+pub(crate) fn resolve_for(
+    input: &Input,
+    offline: bool,
+    scoped: bool,
+) -> Result<(Hub, Snapshot, RemotePlan)> {
     let Input::Hub {
         limit,
         between,
@@ -77,7 +84,15 @@ pub fn resolve(input: &Input, offline: bool) -> Result<(Hub, Snapshot, RemotePla
     if name.is_empty() || rlq_vault::paths::slug(name) != *name {
         return Err(Fault::Invalid);
     }
-    let hub = Hub::new(offline).map_err(fault)?;
+    let hub = if scoped {
+        if *use_hf_token || *cached_token {
+            return Err(Fault::Restricted);
+        }
+        Hub::scoped(offline)
+    } else {
+        Hub::new(offline)
+    }
+    .map_err(fault)?;
     let hub = if *cached_token {
         if !*use_hf_token || !crate::select_cached_token(true) {
             return Err(Fault::Changed);

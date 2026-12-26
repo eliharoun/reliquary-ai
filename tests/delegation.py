@@ -310,7 +310,12 @@ def trial(root):
         while not (home/f"agent-{partial}.progress").exists():
             assert time.monotonic()<deadline,call("get_job",job)
             time.sleep(.002)
-        assert call("cancel_job",job)["state"] in ("cancelling","cancelled")
+        try:
+            assert call("cancel_job",job)["state"] in ("cancelling","cancelled")
+        except AssertionError:
+            print("Cancellation failure evidence",call("get_job",job),
+                  sorted(path.suffix for path in home.glob(f"agent-{partial}.*")))
+            raise
         while time.monotonic()<deadline:
             state=call("get_job",job)
             if state["state"]=="cancelled":break

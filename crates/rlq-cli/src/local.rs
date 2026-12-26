@@ -311,7 +311,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         {
             return Err(Fault::Invalid);
         }
-        let review = Review::load(home_path()?, plan_id)?;
+        let review = Review::load(home_path()?, plan_id, offline_mode(o.offline))?;
         let plan = review.plan();
         emit(true, &t("agent-human"))?;
         emit(true, &safe(&plan.caller))?;
@@ -320,6 +320,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         emit(
             true,
             &t(match plan.input {
+                Input::Hub { .. } => "agent-download",
                 Input::Destroy { .. } => "permanent-risk",
                 Input::Remove { .. } => "risk",
                 Input::Copy { .. } => "independence",

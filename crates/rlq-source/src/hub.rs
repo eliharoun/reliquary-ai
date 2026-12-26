@@ -115,7 +115,30 @@ fn header(r: &reqwest::Response, name: h::HeaderName) -> Result<Option<String>> 
     Ok(first)
 }
 mod traffic;
+/// Shared across every reopened suffix and isolated retry of one snapshot.
+/// Metadata and checkpoint reads are outside the payload budget.
+#[derive(Clone)]
+pub struct PayloadBudget {
+    max: u64,
+    received: Arc<std::sync::atomic::AtomicU64>,
+}
+impl PayloadBudget {
+    pub fn received(&self) -> u64 {
+        self.received.load(Ordering::Relaxed)
+    }
+    fn permits(&self, n: u64) -> bool {
+        n <= self.max.saturating_sub(self.received())
+    }
+    fn account(&self, n: u64) -> io::Result<()> {
+        if !self.permits(n) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        self.received.fetch_add(n, Ordering::Relaxed);
+        Ok(())
+    }
+}
 struct Body {
+    budget: Option<PayloadBudget>,
     traffic: Option<traffic::Traffic>,
     runtime: std::sync::Arc<Runtime>,
     response: reqwest::Response,
@@ -135,6 +158,9 @@ impl Read for Body {
             else {
                 return Ok(0);
             };
+            if let Some(budget) = &self.budget {
+                budget.account(chunk.len() as u64)?
+            }
             self.pending = chunk;
         }
         let n = out.len().min(self.pending.len()).min(65536);
@@ -166,7 +192,18 @@ fn bearer(value: &str) -> Result<h::HeaderValue> {
 fn authorised_origin(url: &Url, hops: u8) -> bool {
     hops == 0 && target(url).is_ok() && url.host_str() == Some(HOST)
 }
+/// Test-only TLS settings must also bind detached fixture workers.
+/// Production workers never inherit alternate origins or trust bundles.
+pub fn configure_worker(_command: &mut std::process::Command) {
+    #[cfg(all(debug_assertions, feature = "fixture-hub"))]
+    for key in ["RLQ_FIXTURE_PORT", "RLQ_FIXTURE_CA"] {
+        if let Some(value) = std::env::var_os(key) {
+            _command.env(key, value);
+        }
+    }
+}
 pub struct Hub {
+    budget: Option<PayloadBudget>,
     fixed_metadata_origin: bool,
     traffic: Option<traffic::Traffic>,
     refreshed: std::collections::BTreeSet<String>,
@@ -245,6 +282,22 @@ impl Hub {
         hub.fixed_metadata_origin = true;
         Ok(hub)
     }
+    pub fn limit_payload(&mut self, max: u64) -> Result<PayloadBudget> {
+        if self.budget.is_some()
+            || self.stream.is_some()
+            || !self.batch.is_empty()
+            || self.authorization.is_some()
+            || !self.fixed_metadata_origin
+        {
+            return Err(Error::Restricted);
+        }
+        let budget = PayloadBudget {
+            max,
+            received: Default::default(),
+        };
+        self.budget = Some(budget.clone());
+        Ok(budget)
+    }
     pub fn valid_search(term: &str) -> bool {
         identifier(term)
     }
@@ -280,6 +333,7 @@ impl Hub {
             .build()
             .map_err(|_| Error::Unavailable)?;
         Ok(Self {
+            budget: None,
             fixed_metadata_origin: false,
             authorization: None,
             runtime: std::sync::Arc::new(runtime),
@@ -637,6 +691,7 @@ impl Hub {
     }
     fn body(&self, response: reqwest::Response) -> Body {
         Body {
+            budget: None,
             traffic: None,
             runtime: self.runtime.clone(),
             response,
@@ -742,7 +797,10 @@ impl RangeSource for Hub {
             self.stream = None;
             self.revalidate(file)?;
         }
-        if self.traffic.is_none()
+        // A delegated allowance covers one contiguous stream at a time.
+        // Reassess the entire requested suffix before each new connection.
+        if self.budget.is_none()
+            && self.traffic.is_none()
             && file.size > 256 << 20
             && file.hash.is_some()
             && self.serial.as_ref() != Some(&path)
@@ -762,6 +820,13 @@ impl RangeSource for Hub {
         {
             self.stream = None;
             let whole = range.start..file.size;
+            if self
+                .budget
+                .as_ref()
+                .is_some_and(|b| !b.permits(whole.end - whole.start))
+            {
+                return Err(Error::Restricted);
+            }
             let r = loop {
                 match drive(
                     &self.runtime,
@@ -805,6 +870,12 @@ impl RangeSource for Hub {
                 return Err(Error::Invalid);
             }
             let mut body = self.body(r);
+            if self.budget.is_some()
+                && body.response.content_length() != Some(file.size - range.start)
+            {
+                return Err(Error::Invalid);
+            }
+            body.budget = self.budget.clone();
             body.traffic = self.traffic.clone();
             self.stream = Some((path, range.start, body));
         }

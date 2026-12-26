@@ -30,6 +30,9 @@ pub struct Review {
     id: Uuid,
 }
 fn supported(plan: &Plan) -> bool {
+    if plan.network || !plan.offline {
+        return online::pinned(plan);
+    }
     if let Input::Destroy { model } = &plan.input {
         return plan.caller.starts_with("mcp.full.")
             && plan.permanent
@@ -52,8 +55,11 @@ impl Review {
     pub fn vault(&self) -> &Path {
         &self.request.vault
     }
-    pub fn load(home: PathBuf, id: &str) -> Result<Self> {
+    pub fn load(home: PathBuf, id: &str, offline: bool) -> Result<Self> {
         let review = Self::read_request(home, id)?;
+        if offline && review.plan().network {
+            return Err(Fault::Offline);
+        }
         review.validate()?;
         Ok(review)
     }
@@ -64,7 +70,7 @@ impl Review {
         let request: Ticket =
             serde_json::from_value(records::parse(&raw).map_err(|_| Fault::Damage)?)
                 .map_err(|_| Fault::Damage)?;
-        let mut context = Context::new(home, request.vault.clone(), true)?;
+        let mut context = Context::new(home, request.vault.clone(), !request.plan.network)?;
         let caller = &request.plan.caller;
         records::id(
             caller
@@ -92,9 +98,7 @@ impl Review {
             || p.caller != self.context.caller
             || p.trust_change
             || p.execution
-            || p.network
             || p.disclosure
-            || !p.offline
             || p.plan_hash != p.digest()?
             || self.request.scope != self.context.scope()?
         {
@@ -110,7 +114,7 @@ impl Review {
         if self.plan().copy_bytes == 0 {
             return Ok(None);
         }
-        read_ledger(local)?.0.excess(self.plan().copy_bytes)
+        read_ledger(local)?.0.excess(allowance(self.plan())?)
     }
     pub fn budget(&self) -> Result<Option<Excess>> {
         let local = self.context.local(false)?.ok_or(Fault::Missing)?;
@@ -210,9 +214,7 @@ impl Look {
             vault: self.context.vault.clone(),
             scope: self.identity.clone(),
         };
-        let mut context =
-            Context::new(self.context.home.clone(), self.context.vault.clone(), true)?;
-        context.caller = self.context.caller.clone();
+        let context = self.review_context(&request.plan)?;
         let review = Review {
             request,
             context,
@@ -272,7 +274,7 @@ impl Claim {
         let p = review.plan();
         if self.hash != p.plan_hash
             || self.caller != p.caller
-            || self.total != p.copy_bytes
+            || self.total != allowance(p)?
             || self.launch_by > p.expires_at
         {
             return Err(Fault::Changed);
@@ -287,15 +289,25 @@ impl Claim {
         // The first writer wins the same exclusive name, including when
         // cancellation races the last preflight before the operation receipt.
         let read = |kind| optional(local.agent_read(id, kind));
-        if cancel && let Err(e) = local.agent_put(id, Decision, b"cancelled") {
-            if self.total == 0
-                || read(Decision)?.as_deref() != Some(b"applying")
-                || !local.worker_running(id)?
-                || read(Outcome)?.is_some()
+        if cancel {
+            let state = if read(Decision)?.is_none()
+                && local.agent_put(id, Decision, b"cancelled").is_ok()
             {
-                return Err(e.into());
-            }
-            local.agent_put(id, TransferGate, b"stop")?;
+                "cancelled"
+            } else {
+                if self.total == 0
+                    || read(Decision)?.as_deref() != Some(b"applying")
+                    || !local.worker_running(id)?
+                    || read(Outcome)?.is_some()
+                {
+                    return Err(Fault::Restricted);
+                }
+                local.agent_put(id, TransferGate, b"stop")?;
+                "cancelling"
+            };
+            // Acknowledgement is final once the exclusive record is synced.
+            // A concurrently replaced progress sample cannot invalidate it.
+            return Ok(json!({"job_id":self.job_id,"state":state}));
         }
         // Read the irreversible decision after checking liveness, so a
         // worker that exited during observation cannot mask its outcome.
@@ -343,7 +355,10 @@ impl Claim {
         let bytes = if let Some(value) = measured {
             Some(amount(&value, self.total)?)
         } else if state == "applying" || state == "cancelling" {
-            read(Progress)?
+            // Atomic progress replacement can race descriptor validation.
+            // Reopen and verify a fresh signed sample once on that race.
+            read(Progress)
+                .or_else(|_| read(Progress))?
                 .map(|v| amount(&v, self.total))
                 .transpose()?
         } else {
@@ -394,6 +409,48 @@ impl Review {
             }
             let review = Self::read_request(home, key)?;
             claim.check(&review)?;
+            #[cfg(feature = "https")]
+            if review.plan().network {
+                return std::thread::scope(|scope| {
+                    let (finish, watch) = std::sync::mpsc::channel::<()>();
+                    let signal = rlq_source::hub::cancellation();
+                    let dir = &local;
+                    // Do not wait for the next payload chunk to notice a stop
+                    // while the transport is stalled or backing off.
+                    let monitor = std::thread::Builder::new()
+                        .spawn_scoped(scope, move || -> Result<()> {
+                            while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                                watch.recv_timeout(std::time::Duration::from_millis(120))
+                            {
+                                let stop = || -> Result<bool> {
+                                    match optional(dir.agent_read(id, AgentRecord::Decision))?
+                                        .as_deref()
+                                    {
+                                        None => Ok(false),
+                                        Some(b"applying") => Ok(optional(
+                                            dir.agent_read(id, AgentRecord::TransferGate),
+                                        )?
+                                        .as_deref()
+                                            == Some(b"stop")),
+                                        _ => Ok(true),
+                                    }
+                                };
+                                let stopped = stop();
+                                if stopped != Ok(false) {
+                                    signal.store(true, std::sync::atomic::Ordering::SeqCst);
+                                    stopped?;
+                                    break;
+                                }
+                            }
+                            Ok(())
+                        })
+                        .map_err(|_| Fault::Busy)?;
+                    let outcome = review.run_job(&local, &claim, &mut committing);
+                    drop(finish);
+                    monitor.join().map_err(|_| Fault::Storage)??;
+                    outcome
+                });
+            }
             review.run_job(&local, &claim, &mut committing)
         })();
         if committing {
@@ -423,16 +480,17 @@ impl Review {
         self.validate()?;
         active()?;
         let p = self.plan();
-        let reservation = (p.copy_bytes > 0)
+        let maximum = allowance(p)?;
+        let reservation = (maximum > 0)
             .then(|| {
                 self.context
-                    .reserve_with_id(self.id, p.copy_bytes, grant.excess.as_ref())
+                    .reserve_with_id(self.id, maximum, grant.excess.as_ref())
             })
             .transpose()?;
         let meter = Meter {
             local,
             id: self.id,
-            total: p.copy_bytes,
+            total: maximum,
             done: Default::default(),
             stopped: Default::default(),
         };
@@ -505,15 +563,13 @@ impl Look {
         if jobs.len() >= 128 {
             return Err(Fault::Busy);
         }
-        let mut context =
-            Context::new(self.context.home.clone(), self.context.vault.clone(), true)?;
-        context.caller = self.context.caller.clone();
+        let context = self.review_context(&plan)?;
         let job_id = Uuid::now_v7().to_string();
         let claim = Claim {
             job_id: job_id.clone(),
             caller: plan.caller.clone(),
             hash: plan.plan_hash.clone(),
-            total: plan.copy_bytes,
+            total: allowance(&plan)?,
             launch_by: (Timestamp::now().as_second() + 30).min(plan.expires_at),
         };
         let review = Review {
@@ -538,11 +594,21 @@ impl Look {
             local.launch_proof(id)?
         };
         plans.remove(&args.plan_id);
-        let mut child = Command::new(exe)
+        let mut command = Command::new(exe);
+        command
             .arg("--agent-worker")
             .env_clear()
-            .env("RELIQUARY_HOME", &self.context.home)
-            .env("RELIQUARY_OFFLINE", "1")
+            .env("RELIQUARY_HOME", &self.context.home);
+        if review.plan().network {
+            if std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1") {
+                return Err(Fault::Offline);
+            }
+            #[cfg(feature = "https")]
+            rlq_source::hub::configure_worker(&mut command);
+        } else {
+            command.env("RELIQUARY_OFFLINE", "1");
+        }
+        let mut child = command
             .current_dir("/")
             .process_group(0)
             .stdin(Stdio::piped())

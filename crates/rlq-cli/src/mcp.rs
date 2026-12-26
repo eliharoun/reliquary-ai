@@ -26,7 +26,7 @@ impl ServerHandler for Session {
                         .read_only(spec.read_only())
                         .destructive(spec.destructive())
                         .idempotent(spec.read_only())
-                        .open_world(spec.open_world()),
+                        .open_world(self.0.external(&spec)),
                 ),
             );
         }
@@ -37,13 +37,22 @@ impl ServerHandler for Session {
         request: CallToolRequestParams,
         _: RequestContext<RoleServer>,
     ) -> std::result::Result<CallToolResponse, ErrorData> {
-        let reply = self
-            .0
-            .call(
-                &request.name,
-                Value::Object(request.arguments.unwrap_or_default()),
-            )
-            .map_err(|_| ErrorData::invalid_params(t("agent-invalid"), None))?;
+        // Hub metadata uses a private blocking runtime. Keep it off the
+        // transport executor and bound each call to one joined thread.
+        let args = Value::Object(request.arguments.unwrap_or_default());
+        let call = || self.0.call(&request.name, args);
+        let reply = if matches!(request.name.as_ref(), "plan_save" | "request_approval") {
+            std::thread::scope(|scope| {
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, call)
+                    .map_err(|_| Fault::Busy)?
+                    .join()
+                    .map_err(|_| Fault::Storage)?
+            })
+        } else {
+            call()
+        }
+        .map_err(|_| ErrorData::invalid_params(t("agent-invalid"), None))?;
         Ok(CallToolResult::structured(reply).into())
     }
 }
@@ -52,6 +61,7 @@ pub(super) fn run(o: &Options) -> Result<()> {
         level,
         allow_inventory,
         allow_search,
+        allow_save,
         disclose_to,
         allow_log,
         copy_to,
@@ -75,7 +85,12 @@ pub(super) fn run(o: &Options) -> Result<()> {
     let scope = o.vault.clone().ok_or(Fault::Invalid)?;
     let session = Look::new(local::home_path()?, scope, *allow_inventory)?
         .with_previews(*allow_log, copy_to.as_deref(), add_from.as_deref())?
-        .with_search(allow_search.as_deref(), disclose_to.as_deref(), o.offline)?;
+        .with_network(
+            allow_search.as_deref(),
+            allow_save.as_deref(),
+            disclose_to.as_deref(),
+            o.offline,
+        )?;
     let server = Session(if level != "look" {
         session.delegated(level == "full")?
     } else {

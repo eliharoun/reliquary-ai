@@ -109,6 +109,7 @@ impl RangeSource<()> for Ranges<'_> {
             return Err(Error::Invalid);
         }
         let body = Body {
+            budget: None,
             traffic: s.traffic.clone(),
             runtime: s.runtime.clone(),
             response: r,

@@ -76,7 +76,14 @@ enum Cmd {
         allow_inventory: bool,
         #[arg(long, requires = "disclose_to", conflicts_with = "install")]
         allow_search: Option<String>,
-        #[arg(long, requires = "allow_search", conflicts_with = "install")]
+        #[arg(
+            long,
+            requires = "allow_inventory",
+            requires = "disclose_to",
+            conflicts_with = "install"
+        )]
+        allow_save: Option<String>,
+        #[arg(long, conflicts_with = "install")]
         disclose_to: Option<String>,
         #[arg(long, requires = "allow_inventory", conflicts_with = "install")]
         allow_log: bool,

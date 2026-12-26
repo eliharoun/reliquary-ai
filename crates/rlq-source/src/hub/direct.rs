@@ -330,6 +330,7 @@ impl FileSource {
             return Err(Error::Replan);
         }
         let body = Body {
+            budget: None,
             traffic: self.traffic,
             runtime: self.runtime,
             response: r,
