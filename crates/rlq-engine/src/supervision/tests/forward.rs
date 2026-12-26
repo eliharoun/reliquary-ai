@@ -137,3 +137,92 @@ pub(super) async fn exercise(job: Job) -> Test {
     Arc::try_unwrap(job).map_err(|_| "active")?.stop()?;
     Ok(())
 }
+
+pub(super) async fn session(job: Job) -> Test {
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpStream,
+    };
+    let root = env::current_dir()?;
+    let parent = Directory::absolute(&root)?;
+    let profile = parent.mkdir("profile")?;
+    let identity = profile.identity_key(true)?;
+    let vault = rlq_vault::layout::Vault::create(&parent, "vault", "test", &identity, b"fixture")?;
+    let engine_key = job.credential.as_ref().ok_or("credential")?.key.clone();
+    let (gateway, file) =
+        Session::bind(job, 0, &root.join("profile"), &root.join("vault"), vault).await?;
+    let address = gateway.address();
+    let key = Zeroizing::new(fs::read_to_string(&file)?);
+    assert!(key.as_str() != engine_key.as_str());
+    let client = async {
+        for (mode, status) in [
+            ("bad", 403),
+            ("list", 200),
+            ("wrong", 403),
+            ("plain", 200),
+            ("echo", 503),
+            ("malformed", 503),
+            ("redirect", 503),
+            ("events", 200),
+            ("echo-stream", 200),
+            ("early-eof", 200),
+            ("cancel", 200),
+        ] {
+            let mut conn = TcpStream::connect(address).await?;
+            let secret = if mode == "bad" {
+                "invalid"
+            } else {
+                key.as_str()
+            };
+            let model = if mode == "wrong" { "wrong" } else { "demo" };
+            let stream = matches!(mode, "events" | "echo-stream" | "early-eof" | "cancel");
+            let data = serde_json::json!({"model":model,"prompt":mode,"stream":stream}).to_string();
+            let (method, data) = if mode == "list" {
+                ("GET /v1/models", String::new())
+            } else {
+                ("POST /v1/completions", data)
+            };
+            let request = format!(
+                "{method} HTTP/1.1\r\nHost: {address}\r\nX-Api-Key: {secret}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{data}",
+                data.len()
+            );
+            conn.write_all(request.as_bytes()).await?;
+            let mut reply = String::new();
+            if mode == "cancel" {
+                let mut buf = [0; 1024];
+                while !reply.contains("one") && reply.len() < 4096 {
+                    let n = conn.read(&mut buf).await?;
+                    if n == 0 {
+                        break;
+                    }
+                    reply.push_str(std::str::from_utf8(buf.get(..n).ok_or("buffer")?)?);
+                }
+                assert!(reply.contains("one"));
+                fs::remove_file(&file)?;
+                tokio::time::timeout(Duration::from_secs(1), conn.read_to_string(&mut reply))
+                    .await??;
+                assert!(!reply.ends_with("0\r\n\r\n"));
+            } else {
+                conn.read_to_string(&mut reply).await?;
+            }
+            if !matches!(mode, "echo-stream" | "early-eof") {
+                assert!(reply.starts_with(&format!("HTTP/1.1 {status} ")), "{mode}");
+            }
+            assert!(!reply.contains(key.as_str()) && !reply.contains(engine_key.as_str()));
+            match mode {
+                "list" => assert!(reply.contains("demo")),
+                "plain" => assert!(reply.contains(r#"{"text":"ok"}"#)),
+                "events" => assert!(reply.contains("[DONE]")),
+                "early-eof" | "echo-stream" => assert!(!reply.ends_with("0\r\n\r\n")),
+                _ => (),
+            }
+        }
+        Ok::<_, Box<dyn std::error::Error>>(())
+    };
+    let (result, served) = futures_util::future::join(client, gateway.run()).await;
+    result?;
+    assert_eq!(served?, SessionEnd::Revoked);
+    assert!(TcpStream::connect(address).await.is_err());
+    assert!(profile.identity_key(false)?.public_key() == identity.public_key());
+    Ok(())
+}

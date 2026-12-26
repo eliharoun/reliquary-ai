@@ -72,7 +72,8 @@ fn leader() -> Test {
     let mut child = fixture("descendant")?.spawn()?;
     until(|| Path::new("descendant").exists())?;
     #[cfg(feature = "gateway-http")]
-    if Path::new("../health").exists()
+    if Path::new("../session").exists()
+        || Path::new("../health").exists()
         || Path::new("../redirect").exists()
         || Path::new("../stalled").exists()
     {
@@ -134,7 +135,7 @@ fn watcher() -> Test {
     }
     let mut job = watcher.spawn(spec)?;
     #[cfg(feature = "gateway-http")]
-    for mode in ["health", "redirect", "impostor", "stalled"] {
+    for mode in ["health", "redirect", "impostor", "stalled", "session"] {
         if Path::new(mode).exists() {
             until(|| Path::new("private/descendant").exists())?;
             check_health(job, mode)?;
@@ -235,13 +236,7 @@ fn owner() -> Test {
 }
 #[test]
 fn f25_orphan_prevention() -> Test {
-    let mut nonce = [0; 16];
-    getrandom::fill(&mut nonce).map_err(|_| io::Error::from(io::ErrorKind::Other))?;
-    // Keep Unix socket paths within sockaddr_un even on macOS.
-    let tmp = Path::new("/tmp").canonicalize()?;
-    let name = format!("rlq-{:032x}", u128::from_le_bytes(nonce));
-    let root = Directory::absolute(&tmp)?.mkdir(&name)?;
-    for (mode, expected) in [
+    run_cases(&[
         ("cancel", "Cancelled"),
         ("replace", "Refused"),
         ("exit", "Exited"),
@@ -261,7 +256,22 @@ fn f25_orphan_prevention() -> Test {
         ("impostor", "impostor"),
         #[cfg(feature = "gateway-http")]
         ("stalled", "stalled"),
-    ] {
+    ])
+}
+#[cfg(feature = "gateway-http")]
+#[test]
+#[ignore = "requires disposable loopback sockets and child processes"]
+fn socket_policy_supervised_gateway() -> Test {
+    run_cases(&[("session", "session")])
+}
+fn run_cases(cases: &[(&str, &str)]) -> Test {
+    let mut nonce = [0; 16];
+    getrandom::fill(&mut nonce).map_err(|_| io::Error::from(io::ErrorKind::Other))?;
+    // Keep Unix socket paths within sockaddr_un even on macOS.
+    let tmp = Path::new("/tmp").canonicalize()?;
+    let name = format!("rlq-{:032x}", u128::from_le_bytes(nonce));
+    let root = Directory::absolute(&tmp)?.mkdir(&name)?;
+    for &(mode, expected) in cases {
         let dir = root.mkdir(mode)?;
         dir.put_new("watch-fixture", b"fixture")?;
         let path = tmp.join(&name).join(mode);
@@ -374,7 +384,7 @@ fn serve_fixture(key: &str) -> Test {
                 .as_bytes(),
         )?;
     }
-    if Path::new("../health").exists() {
+    if Path::new("../session").exists() || Path::new("../health").exists() {
         forward::serve(socket, key)?;
     }
     Ok(())
@@ -403,6 +413,9 @@ fn check_health(job: Job, mode: &str) -> Test {
     let result = rt
         .block_on(async { tokio::time::timeout(Duration::from_secs(3), job.wait_ready()).await })?;
     match (mode, result) {
+        ("session", Ok(job)) => rt.block_on(async {
+            tokio::time::timeout(Duration::from_secs(3), forward::session(job)).await
+        })??,
         ("health", Ok(job)) => {
             assert!(Path::new("private/loading").exists() && Path::new("private/ready").exists());
             rt.block_on(async {

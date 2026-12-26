@@ -30,6 +30,20 @@ impl Listener {
             .map_err(|_| std::io::ErrorKind::InvalidInput)?;
         Ok(Self { socket, gateway })
     }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) async fn bind_engine(port: u16, model: &str, key: &str) -> std::io::Result<Self> {
+        let mut listener = Self::bind(port, model).await?;
+        if listener.gateway.private_key() == Some(key) {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        let upstream = listener
+            .gateway
+            .upstream
+            .get_mut(model)
+            .ok_or(std::io::ErrorKind::InvalidInput)?;
+        *upstream = zeroize::Zeroizing::new(key.to_owned());
+        Ok(listener)
+    }
     pub async fn serve_one(
         &self,
         supported: &[&str],
