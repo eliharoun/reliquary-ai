@@ -607,6 +607,21 @@ fn recommendations(data: &Value, lines: &mut Vec<String>) {
     }
 }
 
+fn cache_summary(out: &mut String, item: &Value, flag: &str) {
+    if item.get(flag) == Some(&Value::Bool(true)) {
+        out.push_str(&format!("\n{}", t("cache-match")));
+    } else if let Some(peak) = item.get("cache_peak_bytes").and_then(Value::as_u64) {
+        out.push_str(&format!(
+            "\n{}  {:.2} MB",
+            t("cache-space"),
+            (peak as f64 / 10_000.0).ceil() / 100.0
+        ));
+        if item.get("cache_space_sufficient") == Some(&Value::Bool(false)) {
+            out.push_str(&format!("\n{}", t("cache-shortfall")));
+        }
+    }
+}
+
 fn text(data: &Value) -> String {
     if let Some(removed) = data.get("removed").and_then(Value::as_u64) {
         return format!("{}  {removed}", t("cleared-chats"));
@@ -885,13 +900,16 @@ fn text(data: &Value) -> String {
             Some("runtime_checks_pending") => "run-runtime-pending",
             _ => "unsupported",
         });
-        let message = match (
+        let mut message = match (
             data.pointer("/runtime/version").and_then(Value::as_str),
             data.pointer("/runtime/target").and_then(Value::as_str),
         ) {
             (Some(v), Some(target)) => format!("{}  {}\n{message}", safe(v), safe(target)),
             _ => message,
         };
+        if let Some(runtime) = data.get("runtime") {
+            cache_summary(&mut message, runtime, "cache_verified");
+        }
         return match data.get("history").and_then(Value::as_bool) {
             Some(flag) => format!("{message}\n{}", history_preference(Some(flag))),
             None => message,
@@ -996,17 +1014,7 @@ fn text(data: &Value) -> String {
                             _ => "engine-imports-unsupported",
                         };
                         out.push_str(&format!("\n{}", t(status)));
-                        if item.get("cache_present") == Some(&Value::Bool(true)) {
-                            out.push_str(&format!("\n{}", t("cache-match")));
-                        } else if let Some(peak) =
-                            item.get("cache_peak_bytes").and_then(Value::as_u64)
-                        {
-                            out.push_str(&format!(
-                                "\n{}  {:.2} MB",
-                                t("cache-space"),
-                                (peak as f64 / 10_000.0).ceil() / 100.0
-                            ));
-                        }
+                        cache_summary(&mut out, item, "cache_present");
                         if item.get("publisher_digest") != Some(&Value::Bool(true)) {
                             out.push_str(&format!("\n{}", t("engines-no-digest")));
                         }

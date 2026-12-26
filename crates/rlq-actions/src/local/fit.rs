@@ -192,7 +192,7 @@ impl Context {
         if !matches!(report.status, RunStatus::MissingRuntime) {
             return Ok(report);
         }
-        if let Some(candidate) = Self::native_candidate(&v, key, pin)? {
+        if let Some(candidate) = self.native_candidate(&v, key, pin)? {
             report.runtime = Some(candidate);
             report.status = RunStatus::RuntimeChecksPending;
         }
@@ -210,6 +210,7 @@ impl Context {
     }
 
     fn native_candidate(
+        &self,
         v: &Vault,
         key: &str,
         pin: Option<&str>,
@@ -220,7 +221,8 @@ impl Context {
         if let Some(engines) = optional(v.root.child("engines"))?
             && let Some(versions) = optional(engines.child("llama.cpp"))?
         {
-            return rlq_engine::archive::stored::select(&versions, target, &os, key, pin)
+            let home = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
+            return rlq_engine::archive::stored::select(&versions, &home, target, &os, key, pin)
                 .map_err(engine_cache::fault);
         }
         Ok(None)
@@ -356,7 +358,7 @@ impl Context {
                 .filter(|r| matches!(r.status, RunStatus::MissingRuntime))
                 .peekable();
             if eligible.peek().is_some() {
-                match Self::native_candidate(&v, key, pin) {
+                match self.native_candidate(&v, key, pin) {
                     Ok(Some(candidate)) => {
                         for row in eligible {
                             row.runtime = Some(candidate.clone());

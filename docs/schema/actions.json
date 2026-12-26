@@ -893,6 +893,22 @@
       "Candidate": {
         "description": "Static evidence for the requested host only. This is never a launch token.",
         "properties": {
+          "cache_copy_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cache_peak_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cache_space_sufficient": {
+            "type": "boolean"
+          },
+          "cache_verified": {
+            "type": "boolean"
+          },
           "commit": {
             "type": "string"
           },
@@ -933,6 +949,10 @@
           "manifest_sha256",
           "source_manifest_sha256",
           "pinned",
+          "cache_verified",
+          "cache_copy_bytes",
+          "cache_peak_bytes",
+          "cache_space_sufficient",
           "loader_verified",
           "launch_authorized"
         ],
@@ -4714,6 +4734,22 @@
       "Candidate": {
         "description": "Static evidence for the requested host only. This is never a launch token.",
         "properties": {
+          "cache_copy_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cache_peak_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cache_space_sufficient": {
+            "type": "boolean"
+          },
+          "cache_verified": {
+            "type": "boolean"
+          },
           "commit": {
             "type": "string"
           },
@@ -4754,6 +4790,10 @@
           "manifest_sha256",
           "source_manifest_sha256",
           "pinned",
+          "cache_verified",
+          "cache_copy_bytes",
+          "cache_peak_bytes",
+          "cache_space_sufficient",
           "loader_verified",
           "launch_authorized"
         ],
@@ -4929,6 +4969,22 @@
       "Candidate": {
         "description": "Static evidence for the requested host only. This is never a launch token.",
         "properties": {
+          "cache_copy_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cache_peak_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cache_space_sufficient": {
+            "type": "boolean"
+          },
+          "cache_verified": {
+            "type": "boolean"
+          },
           "commit": {
             "type": "string"
           },
@@ -4969,6 +5025,10 @@
           "manifest_sha256",
           "source_manifest_sha256",
           "pinned",
+          "cache_verified",
+          "cache_copy_bytes",
+          "cache_peak_bytes",
+          "cache_space_sufficient",
           "loader_verified",
           "launch_authorized"
         ],

@@ -16,6 +16,7 @@ fn number(text: &str) -> Option<[u32; 4]> {
 
 pub fn select(
     versions: &Directory,
+    home: &Directory,
     target: &str,
     os: &str,
     key: &str,
@@ -57,7 +58,7 @@ pub fn select(
             dir.require_private_data(file)?;
         }
         let item = checked(&dir, version, target, key)?;
-        let info = item.evidence;
+        let info = &item.evidence;
         if !info.recovery_verified
             || closure(&dir.child("payload")?, "", &item.inv, true)? != item.inv.files.len()
         {
@@ -74,13 +75,32 @@ pub fn select(
         {
             continue;
         }
+        // Review only the chosen version. An invalid private duplicate is
+        // an integrity failure and must not select a different runtime.
+        let cache = CachePlan::review_checked(&dir, home, version, key, item)?;
+        let info = cache.evidence();
+        let cache_copy_bytes = if cache.present() {
+            0
+        } else {
+            cache
+                .files()
+                .values()
+                .try_fold(0u64, |sum, (size, _)| sum.checked_add(*size))
+                .ok_or(Payload)?
+        };
+        dir.verify()?;
+        root.verify()?;
         result = Some(Candidate {
+            cache_verified: cache.present(),
+            cache_copy_bytes,
+            cache_peak_bytes: cache.peak_bytes(),
+            cache_space_sufficient: cache.space_sufficient(home.available()?.1),
             version: version.clone(),
-            commit: info.commit,
-            target: info.target,
-            minimum_os: info.minimum_os,
+            commit: info.commit.clone(),
+            target: info.target.clone(),
+            minimum_os: info.minimum_os.clone(),
             signer,
-            manifest_sha256: info.manifest_sha256,
+            manifest_sha256: info.manifest_sha256.clone(),
             source_manifest_sha256: source.manifest_sha256,
             pinned: pin.is_some(),
             loader_verified: false,

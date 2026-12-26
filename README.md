@@ -268,6 +268,8 @@ rlq --offline run MODEL --verify-key KEY --engine-version v1.2.3 --dry-run
 
 An eligible model can return `runtime_checks_pending` with the selected version, target, commit and inventory digests. The preview checks Apple Silicon Metal or a native Ubuntu CPU target. An explicit pin never falls back. A missing target or higher minimum OS can exclude a version. Damaged data or a failed signature stops selection. No program is launched. Loader, operating system trust and isolation checks are still required.
 
+Both this preview and the signed offline drill recheck the selected runtime's private cache if present. A damaged cache stops the review even when the drive copy is intact. A valid cache cannot replace a damaged drive copy. The JSON runtime report includes `cache_verified`, additional `cache_copy_bytes`, `cache_peak_bytes` and `cache_space_sufficient`. Space estimates allow for the 2 GiB reserve. Creating a copy still requires a separate approved `engines cache` action.
+
 ### Check the whole collection offline
 
 ```sh

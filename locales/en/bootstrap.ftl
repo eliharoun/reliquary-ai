@@ -522,6 +522,7 @@ engine-target = Engine target
 engine-signer = Public key fingerprint
 cache-match = Private cache data matches this signed inventory.
 cache-space = Estimated space for a private cache copy
+cache-shortfall = The local copy would leave too little free space. Keep at least 2 GiB free.
 terminal-chat-help = /help for commands, /new to start again, /save to save, /quit to leave
 terminal-no-history = History is off. This session cannot be saved.
 terminal-new = Started a new conversation.

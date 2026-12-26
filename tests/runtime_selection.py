@@ -93,6 +93,39 @@ def exercise(root, vault, run):
     check(signer=OTHER,code=4)
     run("run","sample","--engine-version","v1.9.0","--dry-run",code=2)
     run("run","sample","--verify-key",public,"--yes",code=6)
+    cache_args = ["engines", "cache", chosen["version"], target, "--verify-key", public]
+    plan = run(*cache_args, "--dry-run")
+    assert not chosen["cache_verified"] and chosen["cache_space_sufficient"]
+    assert chosen["cache_peak_bytes"] == plan["peak_bytes"] > 0
+    assert chosen["cache_copy_bytes"] == plan["copy_bytes"] > 0
+    def human_cache(message):
+        reply=subprocess.run(["target/debug/reliquary","--offline","--vault",vault,"run","sample",
+                              "--verify-key",public,"--dry-run"],capture_output=True,timeout=30,
+                             env=dict(HOME=str(root),RELIQUARY_HOME=str(root/"state")))
+        assert reply.returncode==0 and message in reply.stdout,reply.returncode
+        assert public.encode() not in reply.stdout+reply.stderr and str(root).encode() not in reply.stdout
+    human_cache(b"Estimated space for a private cache copy")
+    run(*cache_args, "--yes")
+    human_cache(b"Private cache data matches this signed inventory.")
+    cached = check()["runtime"]
+    assert cached == dict(chosen, cache_verified=True, cache_peak_bytes=0, cache_copy_bytes=0)
+    assert drill()["runtime"] == cached
+    cache = root/"state"/plan["destination"].split("/")[-1]
+    payload = cache/"payload"/"llama-server"
+    original_payload = payload.read_bytes()
+    payload.write_bytes(original_payload[::-1])
+    check(code=6)
+    assert drill()["status"]=="runtime_verification_failed"
+    assert check("--engine-version","v1.9.0")["runtime"] == pin
+    payload.write_bytes(original_payload)
+    payload.chmod(0o700)
+    check(code=6)
+    payload.chmod(0o600)
+    extra_file=cache/"payload"/"unexpected"
+    extra_file.write_bytes(b"extra")
+    check(code=6)
+    extra_file.unlink()
+    assert check()["runtime"] == cached
     selected = vault/"engines/llama.cpp/v1.10.0"
     source = selected/"source.tar.gz"
     original = source.read_bytes()
@@ -100,7 +133,7 @@ def exercise(root, vault, run):
     check(code=6)
     assert drill()["status"]=="runtime_verification_failed"
     source.write_bytes(original)
-    assert check()["runtime"] == chosen
+    assert check()["runtime"] == cached
     server = selected/target/"payload/llama-server"
     server.write_bytes(b"replaced")
     check(code=6)
@@ -117,4 +150,4 @@ def exercise(root, vault, run):
     mixed = run("check","--drill","--verify-key",public,"--engine-version","v1.9.0",code=6)
     assert sorted(row["status"] for row in mixed["outcomes"])==["archive_only","runtime_checks_pending"]
     assert [row["runtime"] for row in mixed["outcomes"] if "runtime" in row]==[pin]
-    print("Offline drill, native static selection, exact pin, numeric ordering, minimum OS, tamper refusal and no launch passed")
+    print("Offline drill, native static selection, exact pin, numeric ordering, minimum OS, private cache, tamper refusal and no launch passed")

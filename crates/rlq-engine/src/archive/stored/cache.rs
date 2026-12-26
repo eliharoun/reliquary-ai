@@ -50,6 +50,22 @@ impl<'a> CachePlan<'a> {
         target: &str,
         signer: &'a str,
     ) -> Result<Self, Failure> {
+        Self::review_checked(
+            source,
+            home,
+            version,
+            signer,
+            checked(source, version, target, signer)?,
+        )
+    }
+
+    pub(super) fn review_checked(
+        source: &'a Directory,
+        home: &'a Directory,
+        version: &'a str,
+        signer: &'a str,
+        data: Checked,
+    ) -> Result<Self, Failure> {
         home.require_local_write()?;
         if source.identity() == home.identity() {
             return Err(Payload);
@@ -59,7 +75,7 @@ impl<'a> CachePlan<'a> {
             Some(home),
             home.available()?.0,
             version,
-            target,
+            data,
             signer,
         )
     }
@@ -72,7 +88,14 @@ impl<'a> CachePlan<'a> {
         target: &str,
         signer: &'a str,
     ) -> Result<Self, Failure> {
-        Self::prepare(source, None, unit, version, target, signer)
+        Self::prepare(
+            source,
+            None,
+            unit,
+            version,
+            checked(source, version, target, signer)?,
+            signer,
+        )
     }
 
     fn prepare(
@@ -80,10 +103,10 @@ impl<'a> CachePlan<'a> {
         home: Option<&'a Directory>,
         unit: u64,
         version: &'a str,
-        target: &str,
+        data: Checked,
         signer: &'a str,
     ) -> Result<Self, Failure> {
-        let data = checked(source, version, target, signer)?;
+        let target = &data.evidence.target;
         let mut files = BTreeMap::new();
         for (path, size) in &data.inv.files {
             files.insert(
@@ -143,6 +166,16 @@ impl<'a> CachePlan<'a> {
     }
     pub fn files(&self) -> &BTreeMap<String, (u64, String)> {
         &self.files
+    }
+    pub(super) fn evidence(&self) -> &Evidence {
+        &self.evidence
+    }
+    pub(super) fn space_sufficient(&self, free: u64) -> bool {
+        self.cache_present
+            || self
+                .cache_peak_bytes
+                .checked_add(2 << 30)
+                .is_some_and(|n| free >= n)
     }
     pub fn peak_bytes(&self) -> u64 {
         self.cache_peak_bytes
@@ -205,7 +238,7 @@ impl<'a> CachePlan<'a> {
         let name = self.name();
         if !self.cache_present {
             let (unit, free) = home.available()?;
-            if free < self.cache_peak_bytes.saturating_add(2 << 30) {
+            if !self.space_sufficient(free) {
                 return Err(Failure::Space);
             }
             if peak(&data, unit)? != self.cache_peak_bytes
@@ -275,11 +308,15 @@ fn private_copy_and_revalidation() -> Result<(), Failure> {
     let plan = review()?;
     let concurrent = review()?;
     let name_in_cache = plan.name();
+    let required = plan.peak_bytes().checked_add(2 << 30).ok_or(Payload)?;
+    assert!(!plan.space_sufficient(required - 1));
+    assert!(plan.space_sufficient(required));
     assert!(!plan.cache_present && plan.cache_peak_bytes > 0 && home.entries()?.is_empty());
     assert!(!plan.materialize()?.execution);
     assert!(concurrent.materialize().is_err());
     let existing = home.child(&name_in_cache)?;
     let second = review()?;
+    assert!(second.space_sufficient(0));
     assert!(second.cache_present && second.cache_peak_bytes == 0);
     assert!(!second.materialize()?.execution);
     assert_eq!(home.child(&name_in_cache)?.identity(), existing.identity());

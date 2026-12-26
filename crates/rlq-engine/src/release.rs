@@ -234,6 +234,10 @@ pub struct Candidate {
     pub manifest_sha256: String,
     pub source_manifest_sha256: String,
     pub pinned: bool,
+    pub cache_verified: bool,
+    pub cache_copy_bytes: u64,
+    pub cache_peak_bytes: u64,
+    pub cache_space_sufficient: bool,
     pub loader_verified: bool,
     pub launch_authorized: bool,
 }
