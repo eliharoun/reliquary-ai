@@ -42,7 +42,7 @@ fn dashboard(path: PathBuf) -> Result<()> {
         true,
         &format!("{}  {:.2} GB", t("available"), free as f64 / 1e9),
     )?;
-    let models = cx.list()?;
+    let (models, evidence) = cx.inventory()?;
     let c = cx.catalogue()?;
     let groups = cx.protection(&models, &c)?;
     let mut names = std::collections::BTreeMap::new();
@@ -64,6 +64,16 @@ fn dashboard(path: PathBuf) -> Result<()> {
             .ok_or(Fault::Damage)?;
         let name = names.get(entry.model_id.as_str()).ok_or(Fault::Damage)?;
         emit(true, &safe(name))?;
+        if let Some(facts) = evidence.get(&entry.model_id) {
+            emit(true, &evidence_text(facts))?;
+        }
+        if group.at_risk {
+            emit(true, &t("risk-copy"))?;
+            emit(
+                true,
+                &format!("rlq copy DRIVE --model {} --dry-run", safe(&entry.model_id)),
+            )?;
+        }
         if let Some(n) = group.copy_goal {
             emit(true, &format!("{}  {n}", t("copy-goal")))?;
         }
@@ -93,6 +103,68 @@ fn dashboard(path: PathBuf) -> Result<()> {
     }
     Ok(())
 }
+fn choice(o: &Options, options: &[String]) -> Result<usize> {
+    let index = if o.plain || std::env::var_os("NO_COLOR").is_some() {
+        for (i, item) in options.iter().enumerate() {
+            emit(true, &format!("{} {item}", i + 1))?;
+        }
+        line("menu")?
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .ok_or(Fault::Invalid)?
+    } else {
+        let selected = inquire::Select::new(&t("menu"), options.to_vec())
+            .without_help_message()
+            .prompt_skippable()
+            .map_err(|_| Fault::Invalid)?
+            .ok_or(Fault::Cancelled)?;
+        options
+            .iter()
+            .position(|s| s == &selected)
+            .ok_or(Fault::Invalid)?
+    };
+    if index >= options.len() {
+        return Err(Fault::Invalid);
+    }
+    Ok(index)
+}
+fn settings_menu(o: &Options) -> Result<Cmd> {
+    let options = [
+        "settings-view",
+        "settings-default",
+        "settings-clear",
+        "settings-high",
+        "settings-normal",
+        "settings-count",
+        "cancel",
+    ]
+    .map(t);
+    let (field, model, value) = match choice(o, &options)? {
+        0 => {
+            return Ok(Cmd::Settings {
+                action: Some(Setting::Get),
+            });
+        }
+        1 => ("default-vault", "current".into(), None),
+        2 => ("default-vault", "none".into(), None),
+        3 => ("priority", line("choose-model")?, Some("high".into())),
+        4 => ("priority", line("choose-model")?, Some("normal".into())),
+        5 => (
+            "copies",
+            line("choose-model")?,
+            Some(line("choose-copies")?),
+        ),
+        _ => return Err(Fault::Cancelled),
+    };
+    Ok(Cmd::Settings {
+        action: Some(Setting::Set {
+            field: field.into(),
+            model,
+            value,
+        }),
+    })
+}
 fn menu(o: &mut Options) -> Result<()> {
     if let Some(path) = o
         .vault
@@ -113,25 +185,7 @@ fn menu(o: &mut Options) -> Result<()> {
         "cancel",
     ]
     .map(t);
-    let index = if o.plain || std::env::var_os("NO_COLOR").is_some() {
-        for (i, item) in options.iter().enumerate() {
-            emit(true, &format!("{} {item}", i + 1))?;
-        }
-        line("menu")?
-            .parse::<usize>()
-            .ok()
-            .and_then(|i| i.checked_sub(1))
-            .ok_or(Fault::Invalid)?
-    } else {
-        let choice = inquire::Select::new(&t("menu"), options.to_vec())
-            .without_help_message()
-            .prompt_skippable()
-            .map_err(|_| Fault::Invalid)?;
-        options
-            .iter()
-            .position(|s| Some(s) == choice.as_ref())
-            .unwrap_or(8)
-    };
+    let index = choice(o, &options)?;
     o.command = match index {
         0 => Some(Cmd::Add {
             folder: Some(line("choose-path")?),
@@ -154,7 +208,7 @@ fn menu(o: &mut Options) -> Result<()> {
             drive: line("choose-path")?,
             model: Some(line("choose-model")?),
         }),
-        4 => Some(Cmd::Settings { action: None }),
+        4 => Some(settings_menu(o)?),
         5 => None,
         6 => Some(Cmd::Save(Box::new(SaveArgs {
             limit: None,
@@ -557,7 +611,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Some(Cmd::List { model }) => {
             *action = "list";
             let c = cx.catalogue()?;
-            let mut models = match cx.list() {
+            let (mut models, mut evidence) = match cx.inventory() {
                 Err(Fault::Missing) if !vault.try_exists().map_err(|_| Fault::Storage)? => {
                     let known = c
                         .drives
@@ -579,11 +633,15 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 }
                 value => value?,
             };
+            let model_selected = model.is_some();
             if let Some(sel) = model {
                 models.retain(|m| m.name == sel || m.id == sel);
                 if models.is_empty() {
                     return Err(Fault::Missing);
                 }
+            }
+            if model_selected {
+                evidence.retain(|id, _| models.iter().any(|m| m.id == *id));
             }
             let protection = cx.protection(&models, &c)?;
             let order = protection
@@ -594,7 +652,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             models.sort_by_key(|m| order.get(&m.content_id).copied());
             look!(
                 "list",
-                json!({"unfinished":cx.unfinished()?,"models":models,"remembered":c.drives,"high":c.high,"protection":protection,"offline":false})
+                json!({"unfinished":cx.unfinished()?,"evidence":evidence,"models":models,"remembered":c.drives,"high":c.high,"protection":protection,"offline":false})
             )
         }
         Some(Cmd::Check {

@@ -279,6 +279,52 @@ fn show_checks(out: &mut String, data: &Value) {
         }
     }
 }
+fn evidence_text(facts: &FileEvidence) -> String {
+    let mut rows = vec![format!(
+        "{}  {}/{}",
+        t("evidence-files"),
+        facts.matched,
+        facts.files
+    )];
+    if facts.missing != 0 {
+        rows.push(format!("{}  {}", t("evidence-missing"), facts.missing));
+    }
+    rows.push(t(if facts.incomplete_chat {
+        "evidence-chat"
+    } else if facts.purpose == "ready" {
+        "evidence-ready"
+    } else {
+        "evidence-archive"
+    }));
+    rows.join("\n")
+}
+fn settings_text(data: &Value) -> String {
+    let mut rows = vec![match data.get("default_vault").and_then(Value::as_str) {
+        Some(id) => format!("{}  {}", t("current-default"), safe(id)),
+        None => t("no-default-vault"),
+    }];
+    let high = data
+        .get("high")
+        .and_then(Value::as_object)
+        .map_or(0, |map| {
+            map.values().filter(|v| v.as_bool() == Some(true)).count()
+        });
+    rows.push(format!("{}  {high}", t("settings-priorities")));
+    for (label, key) in [
+        ("settings-counts", "goals"),
+        ("settings-wishes", "wishes"),
+        ("settings-notices", "notices"),
+    ] {
+        let n = match data.get(key) {
+            Some(Value::Object(m)) => m.len(),
+            Some(Value::Array(a)) => a.len(),
+            _ => 0,
+        };
+        rows.push(format!("{}  {n}", t(label)));
+    }
+    rows.push(t("settings-details"));
+    rows.join("\n")
+}
 fn text(data: &Value) -> String {
     if let Some(rows) = data.get("observations").and_then(Value::as_array) {
         return rows
@@ -569,6 +615,20 @@ fn text(data: &Value) -> String {
                     size as f64 / 1e6,
                     safe(id)
                 ));
+                if let Some(facts) = data
+                    .get("evidence")
+                    .and_then(|v| v.get(id))
+                    .and_then(|v| serde_json::from_value::<FileEvidence>(v.clone()).ok())
+                {
+                    out.push_str(&format!("\n{}", evidence_text(&facts)));
+                }
+                if m.get("content_id")
+                    .and_then(Value::as_str)
+                    .and_then(|key| data.get("high")?.get(key)?.as_bool())
+                    == Some(true)
+                {
+                    out.push_str(&format!("\n  {}", t("high-priority")));
+                }
                 if let Some((status, goal, interrupted)) = states.get(id) {
                     if *interrupted {
                         out.push_str(&format!("\n  {}", t("incomplete-scan")));
@@ -625,14 +685,58 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
         Fault::Replay => "used",
         Fault::Cancelled => "cancelled",
     });
+    let next = match (action, f) {
+        ("recovery" | "recovery.verify" | "recovery.restore", _) => "rlq-recover --help",
+        ("vault.forget", Fault::Changed) => "rlq settings get",
+        (_, Fault::Missing | Fault::UnknownIdentity) => "rlq vault list",
+        (_, Fault::Replay | Fault::Expired | Fault::Changed) => "rlq log",
+        (_, Fault::Damage | Fault::InsufficientSpace | Fault::Storage) => "rlq list",
+        _ => "reliquary --help",
+    };
     (
         status,
-        json!({"schema":1,"action":action,"ok":false,"error":{"code":code,"message":msg,"safe":t("safe"),"next":["reliquary --help"]},"warnings":[]}),
+        json!({"schema":1,"action":action,"ok":false,"error":{"code":code,"message":msg,"safe":t("safe"),"next":[next]},"warnings":[]}),
     )
 }
 
 #[cfg(unix)]
 mod local;
+fn output(value: &Value, json: bool, details: bool) -> String {
+    if json {
+        value.to_string()
+    } else {
+        let mut lines = vec![];
+        if let Some(w) = value.get("warnings").and_then(Value::as_array) {
+            lines.extend(w.iter().filter_map(Value::as_str).map(String::from));
+        }
+        if let Some(v) = value.get("data") {
+            lines.push(presentation::render(v, details));
+        }
+        if let Some(e) = value.get("error") {
+            for k in ["code", "message", "safe"] {
+                if let Some(s) = e.get(k).and_then(Value::as_str) {
+                    lines.push(s.into());
+                }
+            }
+            if let Some(scan) = e.get("inspection") {
+                lines.push(presentation::render(scan, details));
+            }
+            if let Some(p) = e.get("plan") {
+                lines.push(presentation::render(p, details));
+            }
+            for command in e
+                .get("next")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                lines.push(format!("{}  {}", t("try-command"), safe(command)));
+            }
+        }
+        lines.join("\n")
+    }
+}
 pub fn main() -> ExitCode {
     let json = std::env::args_os().any(|a| a == "--json");
     #[cfg(unix)]
@@ -679,31 +783,7 @@ pub fn main() -> ExitCode {
         }
     });
     let (code, value) = result.unwrap_or_else(|f| error(action, f));
-    let msg = if json {
-        value.to_string()
-    } else {
-        let mut lines = vec![];
-        if let Some(w) = value.get("warnings").and_then(Value::as_array) {
-            lines.extend(w.iter().filter_map(Value::as_str).map(String::from));
-        }
-        if let Some(v) = value.get("data") {
-            lines.push(presentation::render(v, details));
-        }
-        if let Some(e) = value.get("error") {
-            for k in ["code", "message", "safe"] {
-                if let Some(s) = e.get(k).and_then(Value::as_str) {
-                    lines.push(s.into());
-                }
-            }
-            if let Some(scan) = e.get("inspection") {
-                lines.push(presentation::render(scan, details));
-            }
-            if let Some(p) = e.get("plan") {
-                lines.push(presentation::render(p, details));
-            }
-        }
-        lines.join("\n")
-    };
+    let msg = output(&value, json, details);
     if emit(!json && code != 0, &msg).is_err() {
         return ExitCode::FAILURE;
     }
@@ -810,22 +890,7 @@ pub fn recover() -> ExitCode {
         }
     };
     let (code, value) = result.unwrap_or_else(|f| error("recovery", f));
-    let message = if json {
-        value.to_string()
-    } else if let Some(data) = value.get("data") {
-        let mut lines = value
-            .get("warnings")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(safe)
-            .collect::<Vec<_>>();
-        lines.push(presentation::render(data, false));
-        lines.join("\n")
-    } else {
-        safe_json(&value)
-    };
+    let message = output(&value, json, false);
     if emit(!json && code != 0, &message).is_err() {
         return ExitCode::FAILURE;
     }

@@ -294,7 +294,9 @@ fn summary(p: &Plan) -> String {
     rows.join("\n")
 }
 pub(super) fn render(data: &Value, details: bool) -> String {
-    let mut out = if data.get("plan_hash").is_some() {
+    let mut out = if data.get("default_vault").is_some() {
+        settings_text(data)
+    } else if data.get("plan_hash").is_some() {
         match serde_json::from_value::<Plan>(data.clone()) {
             Ok(plan) => summary(&plan),
             Err(_) => return safe_json(data),

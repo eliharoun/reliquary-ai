@@ -849,6 +849,49 @@
     "title": "Event",
     "type": "object"
   },
+  "evidence": {
+    "$defs": {
+      "FileEvidence": {
+        "properties": {
+          "files": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "incomplete_chat": {
+            "type": "boolean"
+          },
+          "matched": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "missing": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "purpose": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "matched",
+          "files",
+          "purpose",
+          "missing",
+          "incomplete_chat"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": {
+      "$ref": "#/$defs/FileEvidence"
+    },
+    "title": "Map_of_FileEvidence",
+    "type": "object"
+  },
   "fit": {
     "$defs": {
       "Estimate": {

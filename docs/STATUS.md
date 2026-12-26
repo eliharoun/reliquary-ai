@@ -555,3 +555,7 @@ The owner inputs listed under the previous deferred review still apply. A new do
 ### 1.8 Manage the registered default vault through typed plans and undo
 
 Updated actions, fsx, CLI, locale, schema, README and CI. Disposable default-vault tests passed for both aliases including stale, replay, interruption, mismatched receipt, symlink and permission cases. Formatting, policy, schema generation and comparison, Clippy, locked build, 125 default tests, cargo deny, language, terminal, backup, offline CLI Clippy, four target checks and diff checks exited 0. Seven opt-in tests excluded. Hardware gates pending.
+
+### 1.10 Surface signed inventory evidence and expose settings through the keyboard menu
+
+Actions, CLI, schema, locale and PTY tests updated. Both aliases passed menu settings, refusal, detail, evidence and cancellation cases. Standalone recovery errors show plain next steps. Formatting, policy, schemas, Clippy, locked build, 125 default tests, cargo deny, diff, language, default-vault and offline checks for four other targets exited 0. Seven opt-in tests excluded. First-use volume recommendations and native accessibility validation remain pending.

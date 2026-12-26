@@ -59,6 +59,23 @@ def deletion(root, binary):
     invoke("vault","create","--yes")
     model=invoke("add",source,"--yes")["model_id"]
     run(root, binary, b"9", 130, model.encode(), known=True)
+    run(root, binary, b"5\n1", 0, b"No default vault", known=True)
+    run(root, binary, b"5\n2\nn", 130, b"Change the default vault", known=True)
+    run(root, binary, b"5\n7", 130, b"Cancelled", known=True)
+    run(root, binary, b"2", 0, b"Publisher checks at save time", known=True)
+    assert not (root/"local/config.toml").exists()
+    for details in ([],["--details"]):
+        p=subprocess.run([binary,"--plain","settings","get",*details],env=env,check=True,capture_output=True)
+        assert (b'"default_vault"' in p.stdout)==bool(details)
+    for alias in ("rlq","reliquary","rlq-recover"):
+        p=subprocess.run([Path("target/debug")/alias,"--bad-option"],env=env,capture_output=True)
+        assert p.returncode==2 and b"--help" in p.stderr and not p.stderr.startswith(b"{")
+        if alias=="rlq-recover":
+            assert b"rlq-recover --help" in p.stderr
+    evidence=invoke("list",model)["evidence"]
+    assert set(evidence)=={model}
+    assert evidence[model]["matched"]==0 and evidence[model]["files"]==1
+    assert evidence[model]["purpose"]=="archive"
     for response,code in (("",130),("yes",130),("other",130),(model,0)):
         master, slave = pty.openpty()
         with subprocess.Popen([binary,"--plain","remove",model,"--now","--yes","--permanently"],

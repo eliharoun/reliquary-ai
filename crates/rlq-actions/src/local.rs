@@ -72,6 +72,14 @@ fn info(
     local: Option<&Directory>,
     location: String,
 ) -> Result<Model> {
+    Ok(describe(dir, vault, local, location)?.0)
+}
+fn describe(
+    dir: &Directory,
+    vault: &Vault,
+    local: Option<&Directory>,
+    location: String,
+) -> Result<(Model, FileEvidence)> {
     let (reference, replicas) = disk::metadata(vault, dir).map_err(|e| {
         if e.0 == ErrorKind::InvalidData {
             Fault::Damage
@@ -102,14 +110,46 @@ fn info(
         .get("total_bytes")
         .and_then(|v| v.as_u64())
         .ok_or(Fault::Damage)?;
-    Ok(Model {
-        id: pin.model.to_string(),
-        content_id: pin.content.clone(),
-        name,
-        location,
-        total_bytes,
-        confirmed: confirmed && !replicas.contains(&rlq_vault::inspect::Replica::Altered),
-    })
+    let files = manifest
+        .data
+        .get("files")
+        .and_then(|v| v.as_array())
+        .ok_or(Fault::Damage)?;
+    let evidence = FileEvidence {
+        files: files.len(),
+        matched: files
+            .iter()
+            .filter(|v| v.get("matched_publisher").and_then(|v| v.as_bool()) == Some(true))
+            .count(),
+        purpose: manifest
+            .data
+            .pointer("/variant/purpose")
+            .and_then(|v| v.as_str())
+            .ok_or(Fault::Damage)?
+            .into(),
+        missing: manifest
+            .data
+            .get("missing")
+            .and_then(|v| v.as_array())
+            .ok_or(Fault::Damage)?
+            .len(),
+        incomplete_chat: manifest
+            .data
+            .pointer("/capabilities/chat")
+            .and_then(|v| v.as_str())
+            == Some("incomplete"),
+    };
+    Ok((
+        Model {
+            id: pin.model.to_string(),
+            content_id: pin.content.clone(),
+            name,
+            location,
+            total_bytes,
+            confirmed: confirmed && !replicas.contains(&rlq_vault::inspect::Replica::Altered),
+        },
+        evidence,
+    ))
 }
 fn separate(a: &Path, b: &Path) -> Result<()> {
     for (ancestor, child) in [(a, b), (b, a)] {
@@ -444,6 +484,13 @@ impl Context {
         Ok(result)
     }
     pub fn list(&self) -> Result<Vec<Model>> {
+        Ok(self.inventory()?.0)
+    }
+    pub fn inventory(
+        &self,
+    ) -> Result<(Vec<Model>, std::collections::BTreeMap<String, FileEvidence>)> {
+        let mut evidence = std::collections::BTreeMap::new();
+        let mut ids = std::collections::BTreeSet::new();
         let v = self.open()?;
         let local = self.local(false)?;
         let mut out = Vec::new();
@@ -456,16 +503,23 @@ impl Context {
                 if !dir {
                     return Err(Fault::Damage);
                 }
-                out.push(info(
+                let (model, facts) = describe(
                     &group.child(&leaf)?,
                     &v,
                     local.as_ref(),
                     format!("{name}/{leaf}"),
-                )?);
+                )?;
+                if !ids.insert(model.id.clone()) {
+                    return Err(Fault::Damage);
+                }
+                if model.confirmed {
+                    evidence.insert(model.id.clone(), facts);
+                }
+                out.push(model);
             }
         }
         v.unchanged()?;
-        Ok(out)
+        Ok((out, evidence))
     }
     fn resolve(&self, selector: &str) -> Result<(Vault, Directory, Model)> {
         let matches = self
