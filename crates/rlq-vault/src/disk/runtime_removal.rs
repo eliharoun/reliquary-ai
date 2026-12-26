@@ -3,7 +3,7 @@
 use super::*;
 mod cleanup;
 use crate::layout::Transaction;
-pub use cleanup::RuntimeCleanup;
+pub use cleanup::{ModelCleanup, RuntimeCleanup};
 
 pub struct RuntimeRemoval {
     reviewed: bool,

@@ -687,6 +687,15 @@ the approval receipt and archive identity. It never resumes deletion while
 reading the catalogue. Preview the remaining trash again and approve the new
 selection separately. Leave staged files alone if any evidence conflicts.
 
+For new removals, `trash list` includes local interrupted deletion hints by
+vault and model ID. A hint can survive a completed unlink. On the original
+host, select that vault and run `trash finish --model ID --dry-run`. Review
+the remaining selection and approve permanent deletion again to finish just
+that staged item. This requires the original private signing identity, signed
+ticket and approval receipt. Missing files are allowed after the catalogue
+update. Extra files, changed contents, substituted directories and unsigned
+older staging are refused. There is no automatic cleanup on restart.
+
 ### Optional MCP inspection permissions
 
 With `--allow-inventory`, the person starting a look session can also supply

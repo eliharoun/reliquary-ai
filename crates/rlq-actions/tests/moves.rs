@@ -358,6 +358,7 @@ fn permanent_batch_crashes() -> Result<()> {
     }
     for (direct, phase) in [
         (true, "delete-staged"),
+        (true, "delete-retired"),
         (false, "delete-intent"),
         (false, "delete-staged"),
         (false, "delete-retired"),
@@ -441,12 +442,74 @@ fn permanent_batch_crashes() -> Result<()> {
             fs::remove_dir(&stage).map_err(io)?;
             fs::rename(root.join("saved"), &stage).map_err(io)?;
         }
+        let finish = Input::FinishDeletion {
+            model: p.deletions.first().ok_or(Fault::Invalid)?.model.id.clone(),
+        };
+        if !residual {
+            assert!(cx.plan(finish.clone()).is_err());
+        }
         if direct {
             let c = cx.catalogue()?;
             assert!(c.drives.values().all(|d| d.models.is_empty()));
             assert!(c.inverse.is_empty());
             assert!(cx.plan(Input::Undo).is_err());
             assert_eq!(fs::read(&state).map_err(io)?, before);
+            let old = cx.plan(finish.clone())?;
+            if phase == "delete-staged" {
+                cx.apply(
+                    &finish,
+                    &old,
+                    Approval::permanent(&old, old.confirmation()?)?,
+                    |_| {},
+                )?;
+                assert!(!stage.exists());
+                assert!(cx.catalogue()?.drives.values().all(|d| d.models.is_empty()));
+                fs::remove_dir_all(root).map_err(io)?;
+                continue;
+            }
+            let mut tampered: serde_json::Value =
+                serde_json::from_slice(&before).map_err(|_| Fault::Invalid)?;
+            let ticket = tampered
+                .get_mut("model_removals")
+                .and_then(|m| m.as_object_mut())
+                .and_then(|m| m.values_mut().next())
+                .and_then(|pair| pair.get_mut(1))
+                .ok_or(Fault::Invalid)?;
+            *ticket =
+                serde_json::Value::String(format!("{} ", ticket.as_str().ok_or(Fault::Invalid)?));
+            fs::write(
+                &state,
+                serde_json::to_vec(&tampered).map_err(|_| Fault::Invalid)?,
+            )
+            .map_err(io)?;
+            assert!(cx.plan(finish.clone()).is_err());
+            fs::write(&state, &before).map_err(io)?;
+            let payload = stage.join("files/payload");
+            fs::remove_file(payload).map_err(io)?;
+            assert!(
+                cx.apply(
+                    &finish,
+                    &old,
+                    Approval::permanent(&old, old.confirmation()?)?,
+                    |_| {}
+                )
+                .is_err()
+            );
+            let fresh = cx.plan(finish.clone())?;
+            assert_eq!(old.files.len(), fresh.files.len() + 1);
+            assert!(
+                cx.apply(&finish, &fresh, Approval::script(&fresh), |_| {})
+                    .is_err()
+            );
+            assert!(Approval::permanent(&fresh, "wrong").is_err());
+            cx.apply(
+                &finish,
+                &fresh,
+                Approval::permanent(&fresh, fresh.confirmation()?)?,
+                |_| {},
+            )?;
+            assert!(!stage.exists());
+            assert!(cx.plan(finish).is_err());
             fs::remove_dir_all(root).map_err(io)?;
             continue;
         }
@@ -478,7 +541,26 @@ fn permanent_batch_crashes() -> Result<()> {
         )?;
         assert!(cx.catalogue()?.trash.is_empty());
         if residual {
-            assert_eq!(fs::read(stage.join("files/payload")).map_err(io)?, b"first");
+            let payload = stage.join("files/payload");
+            assert_eq!(fs::read(&payload).map_err(io)?, b"first");
+            let extra = stage.join("extra");
+            fs::create_dir(&extra).map_err(io)?;
+            assert!(cx.plan(finish.clone()).is_err());
+            fs::remove_dir(extra).map_err(io)?;
+            if phase == "delete-retired" {
+                fs::write(&payload, b"other").map_err(io)?;
+                assert!(cx.plan(finish.clone()).is_err());
+                assert!(payload.exists());
+            } else {
+                let plan = cx.plan(finish.clone())?;
+                cx.apply(
+                    &finish,
+                    &plan,
+                    Approval::permanent(&plan, plan.confirmation()?)?,
+                    |_| {},
+                )?;
+                assert!(!stage.exists());
+            }
         }
         fs::remove_dir_all(root).map_err(io)?;
     }

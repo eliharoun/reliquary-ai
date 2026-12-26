@@ -1061,6 +1061,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                         | Input::Check { .. }
                         | Input::Remove { .. }
                         | Input::Destroy { .. }
+                        | Input::FinishDeletion { .. }
                         | Input::EmptyTrash { .. }
                         | Input::Undo
                         | Input::DefaultVault { .. }
@@ -1409,9 +1410,23 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Some(Cmd::Remove { model, now: false }) => Input::Remove { model },
         Some(Cmd::Undo) => Input::Undo,
         Some(Cmd::Log) => look!("log", json!({"history":cx.catalogue()?.history})),
+        Some(Cmd::Trash { action, model }) if action == "finish" => Input::FinishDeletion {
+            model: model.ok_or(Fault::Invalid)?,
+        },
         Some(Cmd::Trash { action, model }) if action == "empty" => Input::EmptyTrash { model },
         Some(Cmd::Trash { model: Some(_), .. }) => return Err(Fault::Invalid),
-        Some(Cmd::Trash { .. }) => look!("trash.list", json!({"trash":cx.catalogue()?.trash})),
+        Some(Cmd::Trash { .. }) => {
+            let catalogue = cx.catalogue()?;
+            let interrupted = catalogue
+                .interrupted_deletions()
+                .into_iter()
+                .map(|(vault, model)| json!({"vault":vault,"model":model}))
+                .collect::<Vec<_>>();
+            look!(
+                "trash.list",
+                json!({"trash":catalogue.trash,"interrupted_deletions":interrupted})
+            )
+        }
         Some(Cmd::Settings {
             action:
                 Some(Setting::Set {
@@ -1507,7 +1522,9 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         ],
         Input::SourceAlerts { targets: Some(_) } => vec![t("sources-warning")],
         Input::Sources { .. } => vec![t("sources-warning")],
-        Input::Destroy { .. } | Input::EmptyTrash { .. } => vec![t("permanent-risk")],
+        Input::FinishDeletion { .. } | Input::Destroy { .. } | Input::EmptyTrash { .. } => {
+            vec![t("permanent-risk")]
+        }
         Input::Undo if matches!(p.inverse, Some(Inverse::Added { .. })) => vec![t("risk")],
         Input::Remove { .. } => vec![t("risk")],
         Input::CopyAll { .. } => {

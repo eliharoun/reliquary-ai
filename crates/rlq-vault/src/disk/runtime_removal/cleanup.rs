@@ -46,7 +46,7 @@ struct Remaining {
 }
 impl Remaining {
     fn scan(&mut self, dir: &Directory, prefix: &str, depth: usize, ticket: &Ticket) -> Result<()> {
-        ensure(depth < 64)?;
+        ensure(depth <= crate::paths::PAYLOAD_DEPTH)?;
         dir.controlled()?;
         for (name, folder) in dir.entries()? {
             let path = format!("{prefix}{name}");
@@ -80,32 +80,45 @@ impl RuntimeRemoval {
         key: &records::Identity,
     ) -> Result<String> {
         ensure(self.reviewed)?;
-        self.root.checked_tree(&self.files)?;
+        Ticket::capture(
+            &self.root,
+            &self.files,
+            operation,
+            scope(v, &self.version, signer)?,
+            key,
+            |path| self.hashes.get(path).cloned().ok_or(BAD),
+        )
+    }
+}
+impl Ticket {
+    fn capture(
+        root: &Directory,
+        files: &BTreeMap<String, Stamp>,
+        operation: Uuid,
+        scope: String,
+        key: &records::Identity,
+        digest: impl Fn(&str) -> Result<String>,
+    ) -> Result<String> {
+        root.checked_tree(files)?;
         let mut dirs = BTreeMap::new();
-        for path in self.files.keys() {
+        for path in files.keys() {
             let mut part = path.as_str();
             while let Some((prefix, _)) = part.rsplit_once('/') {
                 if dirs.contains_key(prefix) {
                     break;
                 }
-                dirs.insert(prefix.to_owned(), id(&self.root.relative(prefix, false)?));
+                dirs.insert(prefix.to_owned(), id(&root.relative(prefix, false)?));
                 part = prefix;
             }
         }
         let ticket = Ticket {
             operation,
-            scope: scope(v, &self.version, signer)?,
-            root: id(&self.root),
+            scope,
+            root: id(root),
             dirs,
-            files: self
-                .files
+            files: files
                 .iter()
-                .map(|(path, stamp)| {
-                    Ok((
-                        path.clone(),
-                        (hash(stamp)?, self.hashes.get(path).ok_or(BAD)?.clone()),
-                    ))
-                })
+                .map(|(path, stamp)| Ok((path.clone(), (hash(stamp)?, digest(path)?))))
                 .collect::<Result<_>>()?,
         };
         let data = serde_json::to_string(&ticket).map_err(|_| BAD)?;
@@ -130,15 +143,8 @@ impl RuntimeCleanup {
         raw: &str,
         key: &records::Identity,
     ) -> Result<Option<Self>> {
-        let (sig, data) = raw.split_once('.').ok_or(BAD)?;
-        ensure(sig.len() == 88 && crate::paths::component(version))?;
-        let signature = Signature::from_slice(&BASE64_STANDARD.decode(sig).map_err(|_| BAD)?)
-            .map_err(|_| BAD)?;
-        key.0
-            .verifying_key()
-            .verify_strict(&statement(data), &signature)
-            .map_err(|_| BAD)?;
-        let ticket: Ticket = serde_json::from_str(data).map_err(|_| BAD)?;
+        ensure(crate::paths::component(version))?;
+        let ticket = Ticket::verify(raw, key)?;
         ensure(ticket.scope == scope(v, version, signer)?)?;
         let installed = v.root.child("engines")?.child("llama.cpp")?;
         installed.controlled()?;
@@ -246,5 +252,123 @@ impl RuntimeCleanup {
             })?;
         }
         tx.record(operation, Phase::Completed, "engines_cleanup")
+    }
+}
+
+impl Ticket {
+    fn verify(raw: &str, key: &records::Identity) -> Result<Self> {
+        let (sig, data) = raw.split_once('.').ok_or(BAD)?;
+        ensure(sig.len() == 88)?;
+        let signature = Signature::from_slice(&BASE64_STANDARD.decode(sig).map_err(|_| BAD)?)
+            .map_err(|_| BAD)?;
+        key.0
+            .verifying_key()
+            .verify_strict(&statement(data), &signature)
+            .map_err(|_| BAD)?;
+        let ticket: Ticket = serde_json::from_str(data).map_err(|_| BAD)?;
+        Ok(ticket)
+    }
+}
+
+// Domain separation from runtime tickets is inside the signed scope.
+// Neither the local catalogue nor the journal supplies filesystem paths.
+fn model_scope(v: &Vault, model: Uuid, approval: &str) -> Result<String> {
+    hash(&(
+        "model-disposal-v1",
+        v.id,
+        v.descriptor_digest(),
+        id(&v.root),
+        id(&v.staging),
+        model,
+        approval,
+    ))
+}
+impl Disposal {
+    pub fn ticket(
+        &self,
+        v: &Vault,
+        operation: Uuid,
+        approval: &str,
+        key: &records::Identity,
+    ) -> Result<String> {
+        ensure(self.check.pin.vault == v.id)?;
+        Ticket::capture(
+            &self.dir,
+            &self.files,
+            operation,
+            model_scope(v, self.check.pin.model, approval)?,
+            key,
+            |path| {
+                let file = self.dir.read_path(path)?;
+                let stamp = self.files.get(path).ok_or(BAD)?;
+                ensure(Stamp::read(&file)? == *stamp)?;
+                let result = hex_digest(sha(file.try_clone()?)?);
+                ensure(Stamp::read(&file)? == *stamp)?;
+                Ok(result)
+            },
+        )
+    }
+}
+pub struct ModelCleanup {
+    ticket: Ticket,
+    root: Directory,
+    remaining: Remaining,
+    staging: Object,
+}
+impl ModelCleanup {
+    pub fn review(
+        v: &Vault,
+        model: Uuid,
+        approval: &str,
+        raw: &str,
+        key: &records::Identity,
+    ) -> Result<Self> {
+        let ticket = Ticket::verify(raw, key)?;
+        ensure(ticket.scope == model_scope(v, model, approval)?)?;
+        v.staging.controlled()?;
+        let root = v
+            .staging
+            .child(&format!("delete-{}-{model}", ticket.operation))?;
+        ensure(id(&root) == ticket.root)?;
+        let mut remaining = Remaining::default();
+        remaining.scan(&root, "", 0, &ticket)?;
+        v.unchanged()?;
+        Ok(Self {
+            ticket,
+            root,
+            remaining,
+            staging: v.staging.identity(),
+        })
+    }
+    pub fn operation(&self) -> Uuid {
+        self.ticket.operation
+    }
+    pub fn files(&self) -> &BTreeMap<String, (u64, String)> {
+        &self.remaining.files
+    }
+    pub fn binding(&self) -> Result<String> {
+        hash(&(
+            &self.ticket,
+            &self.remaining.files,
+            self.remaining.dirs.keys().collect::<Vec<_>>(),
+        ))
+    }
+    pub fn apply(
+        self,
+        tx: &Transaction<'_>,
+        operation: Uuid,
+        authorize: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        tx.verify()?;
+        ensure(tx.staging_identity() == self.staging)?;
+        let mut remaining = Remaining::default();
+        self.root.verify()?;
+        remaining.scan(&self.root, "", 0, &self.ticket)?;
+        ensure(remaining == self.remaining)?;
+        tx.record(operation, Phase::Intent, "delete_cleanup")?;
+        authorize()?;
+        self.root
+            .unlink_reviewed(&remaining.stamps, &remaining.dirs, |_| tx.verify())?;
+        tx.record(operation, Phase::Completed, "delete_cleanup")
     }
 }

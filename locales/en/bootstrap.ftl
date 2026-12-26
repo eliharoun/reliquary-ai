@@ -69,6 +69,7 @@ help = Reliquary-ai · Local model archives
     settings set history on|off|default
     clear-history --dry-run
     remove MODEL [--now] | trash list | trash empty [--model ID]
+    trash finish --model ID
     Permanent scripts require --yes and --permanently.
     undo | log | settings get
     recovery export MODEL --to FOLDER [--with-index] | recovery verify FOLDER
@@ -647,3 +648,5 @@ busy-owner = Reported writer
 busy-start = Reported start time
 session-space = Additional temporary space per session
 session-shortfall = The cache and temporary files together would leave less than 2 GiB free.
+model-cleanup = Review the remaining files and folders from this interrupted permanent deletion. Only this staged item will be removed.
+plan-trash-finish = Finish one interrupted permanent deletion

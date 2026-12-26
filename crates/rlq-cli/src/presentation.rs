@@ -40,6 +40,16 @@ fn summary(p: &Plan) -> String {
     }];
     field(&mut rows, "destination", &p.destination);
     match &p.input {
+        Input::FinishDeletion { model } => {
+            rows.push(t("model-cleanup"));
+            field(&mut rows, "delete-id", model);
+            field(&mut rows, "selected-files", &p.files.len().to_string());
+            if let Some(bytes) = p.files.iter().try_fold(0u64, |n, f| n.checked_add(f.size)) {
+                field(&mut rows, "delete-size", &size(bytes));
+            }
+            rows.push(t("permanent-risk"));
+            field(&mut rows, "confirmation-id", model);
+        }
         Input::RemoveEngine {
             version,
             signer,

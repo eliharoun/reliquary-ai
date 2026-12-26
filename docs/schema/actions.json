@@ -678,6 +678,22 @@
         },
         "type": "object"
       },
+      "model_removals": {
+        "additionalProperties": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "type": "array"
+        },
+        "type": "object"
+      },
       "notices": {
         "items": {
           "$ref": "#/$defs/SourceNotice"
@@ -2428,6 +2444,23 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "finish_deletion",
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "model"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "empty_trash",
             "type": "string"
           },
@@ -3769,6 +3802,23 @@
             "properties": {
               "action": {
                 "const": "destroy",
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "model"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "finish_deletion",
                 "type": "string"
               },
               "model": {

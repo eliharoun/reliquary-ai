@@ -238,7 +238,7 @@ enum Cmd {
     Undo,
     Log,
     Trash {
-        #[arg(value_parser=["list","empty"])]
+        #[arg(value_parser=["list","empty","finish"])]
         action: String,
         #[arg(long)]
         model: Option<String>,

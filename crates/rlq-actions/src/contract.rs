@@ -233,6 +233,9 @@ pub enum Input {
     Destroy {
         model: String,
     },
+    FinishDeletion {
+        model: String,
+    },
     EmptyTrash {
         model: Option<String>,
     },
@@ -286,6 +289,7 @@ impl Input {
             Self::Priority { .. } => "settings.priority",
             Self::CopyGoal { .. } => "settings.copies",
             Self::Destroy { .. } => "remove.now",
+            Self::FinishDeletion { .. } => "trash.finish",
             Self::EmptyTrash { .. } => "trash.empty",
             Self::Remove { .. } => "remove",
             Self::Undo => "undo",
@@ -488,6 +492,13 @@ pub struct Plan {
 }
 impl Plan {
     pub fn confirmation(&self) -> Result<&str> {
+        if let Input::FinishDeletion { model } = &self.input {
+            if self.caller != "cli" || !self.deletions.is_empty() {
+                return Err(Fault::Invalid);
+            }
+            records::id(model).map_err(|_| Fault::Invalid)?;
+            return Ok(model);
+        }
         if let Input::RemoveEngine { version, .. } = &self.input {
             if self.caller != "cli"
                 || !self.deletions.is_empty()
@@ -549,6 +560,7 @@ impl Approval {
                 && !matches!(
                     plan.input,
                     Input::ClearHistory
+                        | Input::FinishDeletion { .. }
                         | Input::RemoveEngine { .. }
                         | Input::CacheEngine { clear: true, .. }
                 ))
@@ -772,6 +784,8 @@ pub struct PendingDefault {
 #[derive(Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Catalogue {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) model_removals: BTreeMap<String, (String, String)>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) engine_removals: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -1137,3 +1151,18 @@ pub struct Registration {
     pub execution: bool,
 }
 pub const DEFAULT_PORT: u16 = 8642;
+
+impl Catalogue {
+    /// Hints only. A fresh review must authenticate the ticket and the staged tree.
+    pub fn interrupted_deletions(&self) -> Vec<(&str, &str)> {
+        self.model_removals
+            .keys()
+            .filter_map(|key| {
+                let (vault, model) = key.split_once('/')?;
+                records::id(vault).ok()?;
+                records::id(model).ok()?;
+                Some((vault, model))
+            })
+            .collect()
+    }
+}

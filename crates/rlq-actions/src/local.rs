@@ -833,6 +833,18 @@ impl Context {
             }
         }
         let (root, vault_id, baseline, peak) = match &input {
+            Input::FinishDeletion { model } => {
+                if self.caller != "cli" {
+                    return Err(Fault::Invalid);
+                }
+                let v = self.open()?;
+                let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
+                let review = disposal::review(&v, &local, &catalogue, model)?;
+                cleanup_destination = Some(review.destination);
+                effect = Effect::Permanent;
+                files = review.files;
+                (v.root, Some(v.id.to_string()), review.baseline, 0)
+            }
             Input::RemoveEngine { .. } => {
                 let review = self.runtime_removal(&input, &mut catalogue, None)?;
                 cleanup_destination = review.cleanup;
@@ -1303,7 +1315,9 @@ impl Context {
             caller: self.caller.clone(),
             private_context: digest(&(&self.home, &self.vault))?,
             destination: match &input {
-                Input::RemoveEngine { .. } if cleanup_destination.is_some() => {
+                Input::FinishDeletion { .. } | Input::RemoveEngine { .. }
+                    if cleanup_destination.is_some() =>
+                {
                     cleanup_destination.ok_or(Fault::Changed)?
                 }
                 Input::RemoveEngine { version, .. }
@@ -1500,6 +1514,37 @@ impl Context {
         let model_ids = Vec::new();
         let mut newly_fitting = None;
         let (vault_id, model_id) = match effective {
+            Input::FinishDeletion { model } => {
+                let v = self.open()?;
+                let tx = v.writer(host)?;
+                let review = disposal::review(&v, &local, &catalogue, model)?;
+                if self.caller != "cli"
+                    || !p.permanent
+                    || p.effect != Effect::Permanent
+                    || p.confirmation()? != model
+                    || p.destination != review.destination
+                    || p.files != review.files
+                    || p.baseline != bound(review.baseline)?
+                    || p.vault_id != Some(v.id.to_string())
+                    || p.device != v.root.identity().device
+                    || p.directory != v.root.identity().inode
+                {
+                    return Err(Fault::Changed);
+                }
+                review.target.apply(&tx, id, || {
+                    if Timestamp::now().as_second() >= p.expires_at {
+                        return Err(Failure::io(ErrorKind::TimedOut));
+                    }
+                    disposal::persist(&local, &catalogue)
+                        .map_err(|_| Failure::io(ErrorKind::InvalidData))
+                })?;
+                catalogue
+                    .model_removals
+                    .remove(&format!("{}/{model}", v.id))
+                    .ok_or(Fault::Changed)?;
+                emit("delete-finished", None, 0);
+                (v.id, None)
+            }
             Input::RemoveEngine { .. } => {
                 let review =
                     self.runtime_removal(effective, &mut catalogue, Some((p, host, id, &local)))?;
@@ -2158,6 +2203,11 @@ impl Context {
                         emit("delete-retired", None, 0);
                         Ok(())
                     })?;
+                    catalogue
+                        .model_removals
+                        .remove(&format!("{key}/{}", entry.model.id))
+                        .ok_or(Fault::Changed)?;
+                    disposal::persist(&local, &catalogue)?;
                     emit("delete-finished", None, 0);
                 }
                 tx.record(id, rlq_vault::fsx::Phase::Completed, "delete")?;

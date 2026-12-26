@@ -21,7 +21,7 @@ pub use chat::ChatInputs;
 mod rate;
 pub use rate::{SAMPLE_BYTES, inspect_run};
 mod runtime_removal;
-pub use runtime_removal::{RuntimeCleanup, RuntimeRemoval};
+pub use runtime_removal::{ModelCleanup, RuntimeCleanup, RuntimeRemoval};
 mod publish;
 pub use publish::{DownloadHint, unfinished};
 type Result<T> = std::result::Result<T, Failure>;

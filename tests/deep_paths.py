@@ -42,6 +42,9 @@ def trial(root):
     cli("undo", "--yes")
     assert (folder / "files" / name).read_bytes() == b"fixture only"
     assert cli("check", model, "--no-repair")["intact"]
+    cli("remove", model, "--now", "--yes", "--permanently")
+    assert not folder.exists() and original.read_bytes() == b"fixture only"
+    assert cli("trash", "list")["interrupted_deletions"] == []
 
 
 if __name__ == "__main__":

@@ -25,6 +25,17 @@ pub(super) fn prepare(
     {
         return Err(Fault::Changed);
     }
+    let op = records::id(&p.plan_id).map_err(|_| Fault::Invalid)?;
+    let ticket = target.ticket(v, op, &p.plan_hash, &local.identity_key(false)?)?;
+    if c.model_removals
+        .insert(
+            format!("{key}/{}", entry.model.id),
+            (p.plan_hash.clone(), ticket),
+        )
+        .is_some()
+    {
+        return Err(Fault::Changed);
+    }
     let obj = target.identity();
     c.retiring.insert(
         key,
@@ -135,7 +146,65 @@ pub(super) fn reconcile(
     if moved {
         retire(c, &key)?;
     } else {
+        c.model_removals.remove(&format!("{key}/{model}"));
         c.retiring.remove(&key);
     }
     Ok(())
+}
+
+pub(super) struct Review {
+    pub files: Vec<Selection>,
+    pub destination: String,
+    pub baseline: String,
+    pub target: disk::ModelCleanup,
+}
+
+pub(super) fn review(v: &Vault, local: &Directory, c: &Catalogue, model: &str) -> Result<Review> {
+    let key = v.id.to_string();
+    let known = c.drives.get(&key).ok_or(Fault::UnknownIdentity)?;
+    if known.key != v.public_key
+        || known.descriptor.as_deref() != Some(v.descriptor_digest())
+        || c.retiring.contains_key(&key)
+        || c.pending.contains_key(&key)
+        || known.models.iter().any(|m| m.id == model)
+        || c.trash
+            .iter()
+            .any(|t| t.vault == key && t.original.id == model)
+    {
+        return Err(Fault::Changed);
+    }
+    let id = records::id(model).map_err(|_| Fault::Invalid)?;
+    let (approval, raw) = c
+        .model_removals
+        .get(&format!("{key}/{model}"))
+        .ok_or(Fault::Missing)?;
+    let identity = local.identity_key(false)?;
+    let target = disk::ModelCleanup::review(v, id, approval, raw, &identity)?;
+    let op = target.operation();
+    let mut receipt = Vec::new();
+    local
+        .read(&format!("{op}.receipt"))?
+        .take(65)
+        .read_to_end(&mut receipt)
+        .map_err(|_| Fault::Storage)?;
+    if receipt.len() != 64 || receipt != approval.as_bytes() {
+        return Err(Fault::Damage);
+    }
+    let files = target
+        .files()
+        .iter()
+        .map(|(path, (size, sha256))| Selection {
+            path: path.clone(),
+            size: *size,
+            sha256: sha256.clone(),
+        })
+        .collect();
+    let destination = format!("VAULT/.reliquary/staging/delete-{op}-{model}");
+    let baseline = digest(&(target.binding()?, identity.public_key()))?;
+    Ok(Review {
+        files,
+        destination,
+        baseline,
+        target,
+    })
 }
