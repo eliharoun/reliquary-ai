@@ -3,7 +3,9 @@
 //! is supplied by the caller. Only an explicit kernel denial is evidence.
 use super::*;
 use crate::isolation::{Coverage, Evidence, Method};
+use rlq_vault::fsx::ProbeSocket;
 use rustix::net::{AddressFamily, SocketType, socket};
+use std::os::unix::net::UnixStream;
 use std::{
     io::{Read, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
@@ -55,6 +57,9 @@ fn restricted() -> io::Result<()> {
     let ports = [[a, b], [c, d], [e, f], [g, h]].map(u16::from_be_bytes);
     if ports.iter().any(|&p| p < 49152) {
         return Err(io::ErrorKind::InvalidInput.into());
+    }
+    if !blocked(UnixStream::connect(ProbeSocket::NAME)) {
+        return refuse();
     }
     let [tcp4, udp4, tcp6, udp6] = ports;
     for (host, (tcp, udp)) in HOSTS.into_iter().zip([(tcp4, udp4), (tcp6, udp6)]) {
@@ -149,6 +154,19 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
         }
         controls.push(control);
     }
+    let ipc = ProbeSocket::bind(&spec.cwd, spec.expected).map_err(|e| e.0)?;
+    let mut client = UnixStream::connect(spec.cwd.join(ProbeSocket::NAME))?;
+    client.set_write_timeout(Some(LIMIT))?;
+    client.write_all(b"rlq")?;
+    let (mut peer, _) = ipc.listener().accept()?;
+    peer.set_read_timeout(Some(LIMIT))?;
+    let mut bytes = [0; 3];
+    peer.read_exact(&mut bytes)?;
+    if bytes != *b"rlq" {
+        return refuse();
+    }
+    drop(peer);
+    drop(client);
     let mut child = cmd
         .current_dir(&spec.cwd)
         .env_clear()
@@ -185,7 +203,12 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
     for control in controls {
         control.quiet()?;
     }
+    if !matches!(ipc.listener().accept(),Err(e) if e.kind()==io::ErrorKind::WouldBlock) {
+        return refuse();
+    }
+    ipc.finish().map_err(|e| e.0)?;
     Ok(Evidence {
+        unrelated_ipc: Coverage::Blocked,
         method: Method::MacSandbox,
         tcp4: Coverage::Blocked,
         tcp6: Coverage::Blocked,

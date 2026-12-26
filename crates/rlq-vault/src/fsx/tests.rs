@@ -127,3 +127,30 @@ fn one_worker_per_claim_and_one_commit_decision() -> Result<(), Box<dyn std::err
     fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn launch_probe_preserves_other_objects() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::{fs::DirBuilderExt, net::UnixListener};
+    let root = std::path::Path::new("/private/tmp").join(temporary()?);
+    fs::DirBuilder::new().mode(0o700).create(&root)?;
+    let expected = Directory::absolute(&root)?.identity();
+    let path = root.join(ProbeSocket::NAME);
+    drop(ProbeSocket::bind(&root, expected)?);
+    assert!(!path.try_exists()?);
+    let guard = ProbeSocket::bind(&root, expected)?;
+    fs::rename(&path, root.join("old"))?;
+    let _other = UnixListener::bind(&path)?;
+    assert!(guard.finish().is_err());
+    assert!(path.try_exists()?);
+    fs::remove_file(root.join("old"))?;
+    assert!(ProbeSocket::bind(&root, expected).is_err());
+    fs::remove_file(&path)?;
+    let guard = ProbeSocket::bind(&root, expected)?;
+    fs::remove_file(&path)?;
+    fs::write(&path, b"keep")?;
+    assert!(guard.finish().is_err());
+    assert_eq!(fs::read(&path)?, b"keep");
+    fs::remove_dir_all(root)?;
+    Ok(())
+}

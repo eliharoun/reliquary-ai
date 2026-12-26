@@ -1377,3 +1377,8 @@ impl Writer<'_> {
         folder.unlink_checked(files, || self.verify())
     }
 }
+
+#[cfg(target_os = "macos")]
+mod probe;
+#[cfg(target_os = "macos")]
+pub use probe::ProbeSocket;

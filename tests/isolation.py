@@ -234,6 +234,10 @@ def worker():
                 assert port >= 49152
                 controls.append(listener)
                 request.extend(port.to_bytes(2,"big"))
+        other = stack.enter_context(socket.socket(socket.AF_UNIX))
+        other.bind(work+"/other.sock")
+        other.listen()
+        controls.append(other)
         restricted = ["/usr/bin/sandbox-exec", "-D", "RLQ_SOCKET="+work+"/engine.sock",
                       "-D", "RLQ_WORK="+work, "-D", "RLQ_PROGRAM="+binary,
                       "-D", "RLQ_KEY="+work+"/unused", "-p", profile]
@@ -244,8 +248,15 @@ def worker():
                                     cwd=work, input=data, capture_output=True,timeout=4)
             assert result.returncode==expected and not result.stdout and not result.stderr, result
             assert not select.select(controls,[],[],0.05)[0]
-        assert not list(Path(work).iterdir())
-    print("Private CLI worker verified four denials and refused unrestricted and malformed requests")
+        # A listener reachable under a deliberately relaxed test profile
+        # must invalidate the entire result, even with all four IP paths blocked.
+        relaxed = restricted[:-1]+[profile+'\n(allow network-outbound (remote unix-socket (literal "'+work+'/other.sock")))']
+        result = subprocess.run(relaxed+[binary,"--runtime-network-probe"],env={"LC_ALL":"C"},
+                                cwd=work,input=request,capture_output=True,timeout=4)
+        assert result.returncode==1 and not result.stderr, result
+        assert select.select(controls,[],[],0.5)[0]==[other]
+        assert list(Path(work).iterdir())==[Path(work)/"other.sock"]
+    print("Private CLI worker verified five denials and refused unrestricted and malformed requests")
 
 
 if __name__=="__main__":
