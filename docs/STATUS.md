@@ -567,3 +567,7 @@ Source, actions, README, CI and disposable TLS tests updated. Four loopback suit
 ### 2.1 Audit runtime tar.gz and ZIP streams against an external inventory
 
 Updated engine archive checks, tests, dependencies and lockfile. Tested strict ustar/GNU headers and a Python zipfile fixture including forged role, link, CRC, size, offset, header, padding, trailing member and digest cases. Formatting, policy, schema comparison, workspace and offline CLI Clippy, locked build, 127 workspace tests, cargo deny, four offline cross-target checks and diff checks exited 0. Seven opt-in tests excluded. Live archive compatibility, signed inventory provisioning, staging and installation remain open.
+
+### 2.2 Explain chat input limitations and usable memory in fit results
+
+Updated actions, schema, CLI, English, fit tests and README. Both aliases passed disposable fit, mixed drill, no-write and language tests. Checked the exact one-token boundary under memory pressure. Format, policy, schema regeneration and comparison, Clippy, locked build, 128 default tests, dependency audit, offline CLI Clippy, four cross-target checks and diff checks exited 0. Seven opt-in tests excluded. Verified executable-based device detection, runtime disk requirements and live placement remain pending.

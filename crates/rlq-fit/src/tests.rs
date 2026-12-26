@@ -89,3 +89,28 @@ fn f26_largest_proven_then_largest_fit() -> Result<(), Error> {
     );
     Ok(())
 }
+
+#[test]
+fn shorter_context_is_tight_under_current_pressure() -> Result<(), Error> {
+    let f = example();
+    let mut host = Hardware::parse("16GB Mac")?;
+    let available = 2 * GIB + 2048 * 12 * 128 * 4;
+    host.available_bytes = Some(available);
+    let full = estimate(GIB, 0, Some(&f), None, &host)?;
+    assert_eq!(full.rating, Rating::TooLarge);
+    assert_eq!(full.usable_graphics_bytes, available);
+    assert_eq!(full.shorter_context, Some(2048));
+    assert_eq!(full.shortfall_bytes, 2048 * 12 * 128 * 4);
+    let exact = estimate(GIB, 0, Some(&f), full.shorter_context, &host)?;
+    assert_eq!(exact.minimum_bytes, available);
+    assert_eq!(exact.shortfall_bytes, 0);
+    assert_eq!(
+        estimate(GIB, 0, Some(&f), Some(2049), &host)?.rating,
+        Rating::TooLarge
+    );
+    assert_eq!(
+        estimate(GIB, GIB, Some(&f), None, &host)?.shorter_context,
+        None
+    );
+    Ok(())
+}

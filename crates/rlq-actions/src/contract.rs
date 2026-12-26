@@ -672,7 +672,16 @@ pub struct FitReport {
     pub measured: bool,
 }
 #[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatInput {
+    Unconfirmed,
+    ArchiveOnly,
+    Incomplete,
+    Declared,
+}
+#[derive(Serialize, JsonSchema)]
 pub struct FitRow {
+    pub chat_input: ChatInput,
     pub model_id: String,
     pub name: String,
     pub variant: Option<String>,

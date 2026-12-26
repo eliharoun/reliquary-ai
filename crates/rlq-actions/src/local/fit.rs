@@ -39,6 +39,35 @@ impl Context {
                 .get("files")
                 .and_then(|a| a.as_array())
                 .ok_or(Fault::Damage)?;
+            // Metadata is descriptive only. A chat declaration cannot
+            // stand in for a fresh byte check or a verified runtime.
+            let field = |path: &str| {
+                reference
+                    .manifest()
+                    .data
+                    .pointer(path)
+                    .and_then(|x| x.as_str())
+            };
+            let chat_input = |primary: Option<(&str, &rlq_model::Facts)>| {
+                if !model.confirmed {
+                    return ChatInput::Unconfirmed;
+                }
+                let Some((path, facts)) = primary else {
+                    return ChatInput::ArchiveOnly;
+                };
+                if field("/variant/purpose") != Some("ready")
+                    || field("/variant/entry").and_then(|v| v.strip_prefix("files/")) != Some(path)
+                {
+                    return ChatInput::ArchiveOnly;
+                }
+                if field("/capabilities/chat") == Some("incomplete")
+                    || !facts.tokenizer
+                    || !facts.template
+                {
+                    return ChatInput::Incomplete;
+                }
+                ChatInput::Declared
+            };
             let mut sizes = BTreeMap::new();
             let mut aux = 0u64;
             let mut candidates = Vec::new();
@@ -99,6 +128,7 @@ impl Context {
                 let result = estimate(bytes, aux, Some(facts), context, &host)
                     .map_err(|_| Fault::Invalid)?;
                 estimates.push(FitRow {
+                    chat_input: chat_input(Some((primary, facts))),
                     model_id: model.id.clone(),
                     name: model.name.clone(),
                     variant: Some((*primary).into()),
@@ -112,6 +142,7 @@ impl Context {
                     Some(estimate(other, aux, None, context, &host).map_err(|_| Fault::Invalid)?)
                 };
                 estimates.push(FitRow {
+                    chat_input: chat_input(None),
                     model_id: model.id,
                     name: model.name,
                     variant: None,

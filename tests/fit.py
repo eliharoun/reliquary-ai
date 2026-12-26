@@ -71,6 +71,20 @@ def exercise(root):
         report=run(binary,"fit","--on","16GB Mac")
         assert not report["measured"] and report["hardware"]["unified"]
         row,=report["estimates"]
+        assert row["chat_input"]=="archive_only"
+        assert row["estimate"]["usable_graphics_bytes"]==12<<30
+        assert row["estimate"]["usable_system_bytes"]==14<<30
+        assert row["estimate"]["shortfall_bytes"]==0
+        low=run(binary,"fit","sample","--on","2GB laptop")["estimates"][0]["estimate"]
+        assert low["rating"]=="too_large" and low["shortfall_bytes"]==low["minimum_bytes"]
+        for host,phrases in [
+            ("16GB Mac",("Archive only","Shared graphics allowance","counted once","12.00 GiB","14.00 GiB","Context cache","32.00 MiB")),
+            ("2GB laptop",("Additional memory needed","1.03 GiB","smaller model")),
+            ("RTX 4090 + 64GB",("Dedicated graphics allowance","23.00 GiB")),
+        ]:
+            human=subprocess.run([Path("target/debug")/binary,"--vault",vault,"fit","sample","--on",host],
+                                 capture_output=True,env=env,timeout=45)
+            assert human.returncode==0 and all(t in human.stdout.decode() for t in phrases),human
         assert row["estimate"]["weights_bytes"]==sum(len(shard(i)) for i in (0,1))
         assert row["estimate"]["kv_bytes"]==2*8*128*4*4096
         local=run(binary,"fit","sample","--context","512")

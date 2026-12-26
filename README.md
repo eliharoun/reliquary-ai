@@ -162,7 +162,11 @@ available system memory until a dedicated graphics allocation is known.
 
 The default context is at most 8,192 tokens. A rough estimate omits unknown
 cache costs and may be too low. Auxiliary weights count towards memory.
-A fit estimate cannot establish model integrity, compatibility or speed.
+Each row distinguishes archive-only or incomplete chat inputs from a declared
+chat entry. Compare the working memory with the usable system and graphics
+budgets. Shared memory counts once. A shortfall is the additional usable
+memory needed under the current estimate. A fit estimate cannot establish
+model integrity, compatibility or speed.
 The command makes no temporary model copy and runs no external programs.
 
 ## Reading order

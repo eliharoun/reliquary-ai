@@ -894,6 +894,15 @@
   },
   "fit": {
     "$defs": {
+      "ChatInput": {
+        "enum": [
+          "unconfirmed",
+          "archive_only",
+          "incomplete",
+          "declared"
+        ],
+        "type": "string"
+      },
       "Estimate": {
         "properties": {
           "auxiliary_bytes": {
@@ -969,6 +978,9 @@
       },
       "FitRow": {
         "properties": {
+          "chat_input": {
+            "$ref": "#/$defs/ChatInput"
+          },
           "estimate": {
             "anyOf": [
               {
@@ -993,6 +1005,7 @@
           }
         },
         "required": [
+          "chat_input",
           "model_id",
           "name"
         ],

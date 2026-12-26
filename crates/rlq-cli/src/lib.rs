@@ -325,6 +325,15 @@ fn settings_text(data: &Value) -> String {
     rows.push(t("settings-details"));
     rows.join("\n")
 }
+fn memory_size(n: u64) -> String {
+    if n >= 1 << 30 {
+        format!("{:.2} GiB", n as f64 / 1073741824.0)
+    } else if n >= 1 << 20 {
+        format!("{:.2} MiB", n as f64 / 1048576.0)
+    } else {
+        format!("{n} B")
+    }
+}
 fn text(data: &Value) -> String {
     if let Some(rows) = data.get("observations").and_then(Value::as_array) {
         return rows
@@ -501,6 +510,13 @@ fn text(data: &Value) -> String {
                     out.push_str(&format!("\n{}", safe(value)));
                 }
             }
+            let state = match row.get("chat_input").and_then(Value::as_str) {
+                Some("archive_only") => "fit-archive",
+                Some("incomplete") => "fit-incomplete",
+                Some("declared") => "fit-declared",
+                _ => "fit-unconfirmed",
+            };
+            out.push_str(&format!("\n{}", t(state)));
             let Some(e) = row.get("estimate").filter(|v| v.is_object()) else {
                 out.push_str(&format!("\n{}", t("fit-unknown")));
                 continue;
@@ -512,12 +528,33 @@ fn text(data: &Value) -> String {
                 _ => "fit-unknown",
             };
             out.push_str(&format!("\n{}", t(key)));
-            if let Some(n) = e.get("minimum_bytes").and_then(Value::as_u64) {
-                out.push_str(&format!(
-                    "\n{}  {:.2} GiB",
-                    t("fit-memory"),
-                    n as f64 / 1073741824.0
-                ));
+            let shared = data.pointer("/hardware/unified").and_then(Value::as_bool) == Some(true);
+            for (key, label) in [
+                ("minimum_bytes", "fit-memory"),
+                ("weights_bytes", "fit-weights"),
+                ("auxiliary_bytes", "fit-aux"),
+                ("kv_bytes", "fit-cache"),
+                ("usable_system_bytes", "fit-system-budget"),
+                (
+                    "usable_graphics_bytes",
+                    if shared {
+                        "fit-shared"
+                    } else {
+                        "fit-dedicated"
+                    },
+                ),
+                ("shortfall_bytes", "fit-shortfall"),
+            ] {
+                if let Some(n) = e.get(key).and_then(Value::as_u64)
+                    && (n > 0 || key == "usable_system_bytes")
+                {
+                    out.push_str(&format!("\n{}  {}", t(label), memory_size(n)));
+                }
+            }
+            if shared {
+                out.push_str(&format!("\n{}", t("fit-unified")));
+            } else if data.pointer("/hardware/graphics_bytes") == Some(&Value::from(0)) {
+                out.push_str(&format!("\n{}", t("fit-no-gpu")));
             }
             if e.get("qualified") == Some(&Value::Bool(true)) {
                 out.push_str(&format!("\n{}", t("fit-qualified")));
