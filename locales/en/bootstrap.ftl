@@ -34,8 +34,8 @@ help = Reliquary-ai · Local model archives
     mcp --vault PATH           Offline inspection over standard input and output.
                                Add --allow-inventory only for a trusted client.
     pack export FILE           Export checked Hub selections to a new TOML file.
-    pack save FILE             Recheck and save one pinned entry. For collections,
-                               choose --index N, starting at 1. Use full paths.
+    pack save FILE             Review and save all pinned entries. Use --index N
+                               for one entry, starting at 1. Use full paths.
     save --plan 250GB --for coding,writing    Estimate backup space offline.
     save --later OWNER/MODEL   Remember a repository locally.
     check --sources            Review public source changes with approval.
@@ -418,3 +418,6 @@ alerts-failed = Source check unavailable. Your saved files are unchanged.
 settings-alerts = Vaults with automatic source checks
 settings-alert-on = Review daily source checks
 settings-alert-off = Disable daily source checks
+pack-partial = If a save stops, earlier verified entries stay in the vault.
+pack-total = Total pack download
+pack-local = Local files lack public download pins. Keep a verified backup.

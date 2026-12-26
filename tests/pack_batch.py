@@ -1,0 +1,118 @@
+"""Whole-pack approval against two pinned synthetic repositories."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from hashlib import sha256
+from pathlib import Path
+import json
+import subprocess
+import tempfile
+import threading
+from https_gate import BIN, REV, tls
+
+REPOS = ["synthetic/first", "synthetic/second"]
+def body(repo):
+    return repo.encode()
+
+def entry(repo):
+    data = body(repo)
+    return f"""
+[[models]]
+source = "huggingface"
+repo = "{repo}"
+revision = "{REV}"
+variant = "archive"
+notes = "fixture"
+files = [{{ path="sample.bin", size={len(data)}, sha256="{sha256(data).hexdigest()}" }}]
+"""
+
+class Origin(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+    def do_GET(self):
+        assert "Authorization" not in self.headers
+        repo, = [r for r in REPOS if r in self.path]
+        data = body(repo)
+        if self.path == f"/api/models/{repo}/revision/{REV}?blobs=true":
+            if self.server.denied == repo:
+                self.send_error(403)
+                return
+            digest = sha256(data).hexdigest() if self.server.changed != repo else "f"*64
+            data = json.dumps(dict(id=repo, sha=REV, private=False, gated=False,
+                cardData=dict(license="custom"), siblings=[dict(rfilename="sample.bin",
+                size=len(data), lfs=dict(size=len(data), sha256=digest))])).encode()
+            self.send_response(200)
+        else:
+            assert self.path == f"/{repo}/resolve/{REV}/sample.bin"
+            self.server.payloads.append(repo)
+            if repo == self.server.corrupt:
+                data = bytes(len(data))
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes 0-{len(data)-1}/{len(data)}")
+        self.send_header("Content-Length",str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+def trial(root,server):
+    file = root/"pack.toml"
+    file.write_text('format=1\nname="trial"\ndescription="local"\n'+''.join(map(entry, REPOS)))
+    env = dict(HOME=str(root), RELIQUARY_HOME=str(root/"state"), RLQ_FIXTURE_PORT=str(server.server_port),
+               RLQ_FIXTURE_CA=(root/"ca.pem").read_text())
+    drive = root/"vault"
+    def run(*args, fail=False):
+        p = subprocess.run([BIN,"--json","--vault",drive,*args],env=env,capture_output=True,timeout=45)
+        assert (p.returncode!=0)==fail, (args,p.returncode,p.stdout[:500],p.stderr[-400:],server.payloads)
+        return json.loads(p.stdout)
+    run("vault","create","--yes")
+    save = ["pack","save",file]
+    run(*save,"--offline","--yes",fail=True)
+    one = run(*save,"--index","2","--dry-run")["data"]
+    assert one["input"]["repo"]==REPOS[1]
+    preview = run(*save,"--dry-run")["data"]
+    assert preview["network"] and len(preview["pack_items"])==2
+    assert preview["download_bytes"]==sum(map(len,REPOS))
+    assert all(r["licence"]=="custom" for r in preview["pack_items"])
+    assert not server.payloads
+    plan = root/"plan.json"
+    plan.write_text(json.dumps(preview))
+    apply = ["--apply-plan",plan,"--yes"]
+    server.denied = REPOS[1]
+    run(*apply,fail=True)
+    server.denied = None
+    server.changed = REPOS[1]
+    run(*apply,fail=True)
+    server.changed = None
+    assert not server.payloads
+    assert not list((drive/"models").glob("*/*"))
+    result = run(*apply)["data"]
+    assert len(set(result["model_ids"]))==2
+    assert server.payloads==REPOS
+    run(*apply,fail=True)
+    assert sorted(p.read_bytes() for p in (drive/"models").glob("*/*/files/sample.bin"))==list(map(body,REPOS))
+    assert len(run("list")["data"]["models"])==2
+    drive = root/"partial"
+    run("vault","create","--yes")
+    server.corrupt = REPOS[1]
+    run(*save,"--yes",fail=True)
+    assert server.payloads == REPOS + [REPOS[0],REPOS[1],REPOS[1]]
+    failed, = drive.rglob("failed-*/data.part")
+    assert failed.read_bytes()==bytes(len(REPOS[1]))
+    assert [p.read_bytes() for p in (drive/"models").glob("*/*/files/sample.bin")]==[body(REPOS[0])]
+    c = json.loads((root/"state/drives.json").read_bytes())
+    op,action,vault = c["history"][-1]
+    assert action=="pack.entry" and len(c["drives"][vault]["models"])==1
+    server.corrupt = None
+    run(*save,"--yes")
+    assert len(run("list")["data"]["models"])==2
+    assert server.payloads[-1]==REPOS[1] and len(server.payloads)==6
+    assert failed.read_bytes()==bytes(len(REPOS[1]))
+    print("Whole pack passed totals, restricted and changed preflight, replay, both seals and corrupt tail refusal")
+
+with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1",0), Origin) as server:
+    root=Path(tmp).resolve()
+    server.socket=tls(root).wrap_socket(server.socket,server_side=True)
+    server.changed=server.denied=server.corrupt=None
+    server.payloads=[]
+    threading.Thread(target=server.serve_forever,daemon=True).start()
+    try:
+        trial(root,server)
+    finally:
+        server.shutdown()

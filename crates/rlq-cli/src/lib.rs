@@ -781,8 +781,14 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
         Fault::Replay => "used",
         Fault::Cancelled => "cancelled",
     });
+    let msg = if action == "pack.export" && f == Fault::Unsupported {
+        t("pack-local")
+    } else {
+        msg
+    };
     let next = match (action, f) {
         ("recovery" | "recovery.verify" | "recovery.restore", _) => "rlq-recover --help",
+        ("pack.save", _) => "rlq list",
         ("vault.forget", Fault::Changed) => "rlq settings get",
         (_, Fault::Missing | Fault::UnknownIdentity) => "rlq vault list",
         (_, Fault::Replay | Fault::Expired | Fault::Changed) => "rlq log",

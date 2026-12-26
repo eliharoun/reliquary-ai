@@ -1225,6 +1225,43 @@
         ],
         "type": "object"
       },
+      "PackEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/$defs/PackFile"
+            },
+            "type": "array"
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repo": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "variant": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "repo",
+          "revision",
+          "variant",
+          "files"
+        ],
+        "type": "object"
+      },
       "PackFile": {
         "additionalProperties": false,
         "properties": {
@@ -1264,10 +1301,57 @@
           "repo"
         ],
         "type": "object"
+      },
+      "StarterPack": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "format": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/$defs/PackEntry"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "name",
+          "description",
+          "models"
+        ],
+        "type": "object"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "oneOf": [
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "pack_save",
+            "type": "string"
+          },
+          "pack": {
+            "$ref": "#/$defs/StarterPack"
+          }
+        },
+        "required": [
+          "action",
+          "pack"
+        ],
+        "type": "object"
+      },
       {
         "additionalProperties": false,
         "properties": {
@@ -1998,6 +2082,12 @@
           "null"
         ]
       },
+      "model_ids": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
       "newly_fitting": {
         "items": {
           "type": "string"
@@ -2219,6 +2309,23 @@
       },
       "Input": {
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "pack_save",
+                "type": "string"
+              },
+              "pack": {
+                "$ref": "#/$defs/StarterPack"
+              }
+            },
+            "required": [
+              "action",
+              "pack"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {
@@ -2961,6 +3068,43 @@
         ],
         "type": "object"
       },
+      "PackEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/$defs/PackFile"
+            },
+            "type": "array"
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repo": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "variant": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "repo",
+          "revision",
+          "variant",
+          "files"
+        ],
+        "type": "object"
+      },
       "PackFile": {
         "additionalProperties": false,
         "properties": {
@@ -3207,6 +3351,36 @@
           "repo"
         ],
         "type": "object"
+      },
+      "StarterPack": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "format": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/$defs/PackEntry"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "name",
+          "description",
+          "models"
+        ],
+        "type": "object"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3319,6 +3493,12 @@
       },
       "offline": {
         "type": "boolean"
+      },
+      "pack_items": {
+        "items": {
+          "$ref": "#/$defs/RemotePlan"
+        },
+        "type": "array"
       },
       "peak_bytes": {
         "format": "uint64",

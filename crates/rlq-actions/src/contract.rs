@@ -66,6 +66,9 @@ pub struct Alternative {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
+    PackSave {
+        pack: StarterPack,
+    },
     SourceAlerts {
         targets: Option<Vec<SourceTarget>>,
     },
@@ -170,6 +173,7 @@ impl Input {
         match self {
             Self::SourceAlerts { .. } => "settings.source_alerts",
             Self::RememberFit => "fit.remember",
+            Self::PackSave { .. } => "pack.save",
             Self::PackExport { .. } => "pack.export",
             Self::Wish { .. } => "save.later",
             Self::Sources { .. } => "check.sources",
@@ -318,6 +322,8 @@ pub struct KitPlan {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pack_items: Vec<RemotePlan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kit: Option<KitPlan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -432,6 +438,8 @@ pub struct Event {
 }
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Output {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub model_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub newly_fitting: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -829,4 +837,23 @@ pub struct ShrinkCheck {
 pub(crate) struct Capacity {
     pub fingerprint: String,
     pub eligible: std::collections::BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct StarterPack {
+    pub format: u8,
+    pub name: String,
+    pub description: String,
+    pub models: Vec<PackEntry>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PackEntry {
+    pub source: String,
+    pub repo: String,
+    pub revision: String,
+    pub variant: String,
+    pub notes: Option<String>,
+    pub files: Vec<PackFile>,
 }

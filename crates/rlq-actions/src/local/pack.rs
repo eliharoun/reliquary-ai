@@ -1,25 +1,6 @@
 use super::*;
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 const MAX: u64 = 4 << 20;
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Pack {
-    format: u8,
-    name: String,
-    description: String,
-    models: Vec<Entry>,
-}
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Entry {
-    source: String,
-    repo: String,
-    revision: String,
-    variant: String,
-    notes: Option<String>,
-    files: Vec<PackFile>,
-}
 fn label(x: &str) -> bool {
     !x.is_empty() && x.len() <= 512 && !x.chars().any(char::is_control)
 }
@@ -28,7 +9,7 @@ fn hex(x: &str, n: usize) -> bool {
         && x.bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
-impl Pack {
+impl StarterPack {
     fn validate(&self) -> Result<u64> {
         if self.format != 1
             || !label(&self.name)
@@ -78,32 +59,58 @@ pub fn pack_input(path: &str, index: Option<usize>) -> Result<Input> {
     if raw.len() as u64 > MAX {
         return Err(Fault::Invalid);
     }
-    let pack: Pack = toml::from_str(&raw).map_err(|_| Fault::Invalid)?;
+    let pack: StarterPack = toml::from_str(&raw).map_err(|_| Fault::Invalid)?;
     pack.validate()?;
     let i = match index {
         Some(n) => n.checked_sub(1).ok_or(Fault::Invalid)?,
         None if pack.models.len() == 1 => 0,
-        None => return Err(Fault::Invalid),
+        None => return Ok(Input::PackSave { pack }),
     };
     let e = pack.models.into_iter().nth(i).ok_or(Fault::Invalid)?;
-    let name = rlq_vault::paths::slug(e.repo.split_once('/').ok_or(Fault::Invalid)?.1);
-    Ok(Input::Hub {
-        limit: None,
-        between: None,
-        expected: e.files.clone(),
-        variant: Some(e.variant),
-        repo: e.repo,
-        revision: e.revision,
-        name,
-        include: e.files.into_iter().map(|f| f.path).collect(),
-        exclude: vec![],
-        use_hf_token: false,
-        cached_token: false,
-    })
+    e.into_hub()
+}
+impl PackEntry {
+    fn into_hub(self) -> Result<Input> {
+        let e = self;
+        let name = rlq_vault::paths::slug(e.repo.split_once('/').ok_or(Fault::Invalid)?.1);
+        Ok(Input::Hub {
+            limit: None,
+            between: None,
+            expected: e.files.clone(),
+            variant: Some(e.variant),
+            repo: e.repo,
+            revision: e.revision,
+            name,
+            include: e.files.into_iter().map(|f| f.path).collect(),
+            exclude: vec![],
+            use_hf_token: false,
+            cached_token: false,
+        })
+    }
+}
+#[cfg(feature = "https")]
+impl StarterPack {
+    pub(super) fn requests(&self) -> Result<Vec<Input>> {
+        self.validate()?;
+        self.models
+            .iter()
+            .cloned()
+            .map(PackEntry::into_hub)
+            .collect()
+    }
+}
+#[cfg(feature = "https")]
+pub(super) fn peak(details: &RemotePlan) -> Result<u64> {
+    details
+        .bytes
+        .checked_mul(3)
+        .and_then(|n| n.checked_add(details.retry_allowance_bytes))
+        .and_then(|n| n.checked_add((64 << 20) + 262144 * details.selected.len() as u64))
+        .ok_or(Fault::Invalid)
 }
 impl Context {
     pub(super) fn pack_bytes(&self) -> Result<Vec<u8>> {
-        let mut pack = Pack {
+        let mut pack = StarterPack {
             format: 1,
             name: "Reliquary-ai".into(),
             description: crate::locale::fixed_english("pack-description").ok_or(Fault::Invalid)?,
@@ -149,7 +156,7 @@ impl Context {
                         .into(),
                 });
             }
-            pack.models.push(Entry {
+            pack.models.push(PackEntry {
                 source: field("/source/kind")?,
                 repo: field("/source/repo")?,
                 revision: field("/source/revision")?,
@@ -178,11 +185,11 @@ fn f09_pack_validation() -> Result<()> {
         size: 90,
         sha256: "c".repeat(64),
     };
-    let p = Pack {
+    let p = StarterPack {
         format: 1,
         name: "sample".into(),
         description: "test".into(),
-        models: vec![Entry {
+        models: vec![PackEntry {
             repo: "maker/demo".into(),
             source: "huggingface".into(),
             revision: "a".repeat(40),
@@ -192,9 +199,9 @@ fn f09_pack_validation() -> Result<()> {
         }],
     };
     let raw = toml::to_string(&p).map_err(|_| Fault::Invalid)?;
-    let mut parsed: Pack = toml::from_str(&raw).map_err(|_| Fault::Invalid)?;
+    let mut parsed: StarterPack = toml::from_str(&raw).map_err(|_| Fault::Invalid)?;
     assert_eq!(parsed.validate()?, 90);
-    assert!(toml::from_str::<Pack>(&format!("shell='bad'\n{raw}")).is_err());
+    assert!(toml::from_str::<StarterPack>(&format!("shell='bad'\n{raw}")).is_err());
     parsed
         .models
         .first_mut()

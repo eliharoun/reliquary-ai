@@ -889,7 +889,7 @@ impl Snapshot {
                 let sub = folder(&result.directory, name)?;
                 let mut sink = sub.part().map_err(|_| Error::Storage)?;
                 let previous = sink.checkpoints()?.last().map_or(0, |p| p.end);
-                let digest =
+                let transfer =
                     super::transfer_reporting(file, source, &mut sink, &mut poll, |end| {
                         if end > high
                             && (high == 0 || end == file.size || end - high >= 64 * 1024 * 1024)
@@ -897,8 +897,23 @@ impl Snapshot {
                             high = end;
                             progress(ordinal, base + end, false);
                         }
-                    })?;
-                Ok((previous, digest))
+                    });
+                // A failed isolated retry is terminal for this approval.
+                // Preserve its bytes under a non-resumable, no-clobber name.
+                // Otherwise a new approval would replay the same corrupt tail.
+                if name == retry && matches!(transfer, Err(Error::Mismatch | Error::Restart)) {
+                    let object = sub.identity();
+                    result
+                        .directory
+                        .promote(
+                            name,
+                            object,
+                            &result.directory,
+                            &format!("failed-{key}-{}", object.inode),
+                        )
+                        .map_err(|_| Error::Storage)?;
+                }
+                Ok((previous, transfer?))
             };
             let (key, (previous, digest)) = if retry_exists {
                 let verified = attempt(&retry)?;

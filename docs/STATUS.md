@@ -624,3 +624,7 @@ Updated actions, CLI, schema, English, README and backup tests. Both aliases pas
 ### 3.2 Bind daily opening checks to explicit private source consent
 
 Actions, CLI, English, README, schemas, CI and tests updated. Private TLS tests passed for default silence, offline and preview suppression, consent replay, transition history, rollback, revocation, changed list and unchanged portable storage. Both terminal aliases, wishes, language, format, policy, schemas, Clippy, locked build, 133 default tests, cargo deny, offline CLI Clippy, four cross-target checks and diff exited 0. Nine opt-in tests excluded. Native matrix and live change qualification remain pending.
+
+### 3.3 Preflight and save complete pinned packs with per-entry recovery
+
+Source, actions, CLI, locale, schema, README, CI and tests updated. The initial corrupt-tail retry hit DAMAGED again. The revised TLS trial verified both seals, licence and totals, gate and changed-entry refusal before payloads, replay refusal, retained failed bytes and recovery with no duplicate. Parallel faults initially refused low space. After debug cleanup all seven passed. Private alerts and anonymous public README round trip passed. Format, policy, schemas, Clippy, build, 133 default tests, cargo deny, offline CLI Clippy, four cross-target checks, terminal, wishes, language and diff exited 0. Nine opt-in tests excluded. Native media and crash qualification remain pending.

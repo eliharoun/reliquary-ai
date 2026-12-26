@@ -633,6 +633,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     | Input::DefaultVault { .. }
                     | Input::Priority { .. }
                     | Input::PackExport { .. }
+                    | Input::PackSave { .. }
                     | Input::SourceAlerts { .. }
                     | Input::RememberFit
                     | Input::Wish { .. }
@@ -1009,6 +1010,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Input::Hub {
             use_hf_token: true, ..
         } => vec![t("remote"), t("token")],
+        Input::PackSave { .. } => vec![t("remote"), t("pack-partial")],
         Input::Hub { .. } => vec![t("remote")],
         Input::Add { .. } => vec![t("unknown")],
         _ => vec![],

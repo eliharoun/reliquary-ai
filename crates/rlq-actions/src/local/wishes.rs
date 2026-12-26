@@ -208,16 +208,10 @@ impl Context {
             if vault.to_string() != id || &scope != grant {
                 return Err(Fault::Changed);
             }
-            let persist = |state: &Catalogue| -> Result<()> {
-                let raw = serde_json::to_vec(state).map_err(|_| Fault::Invalid)?;
-                records::parse(&raw).map_err(|_| Fault::Storage)?;
-                local.save_catalogue(&raw)?;
-                Ok(())
-            };
             c.alert_attempts.insert(id, now);
-            persist(&c)?;
+            persist_catalogue(&local, &c)?;
             let rows = check(&targets, &mut c)?;
-            persist(&c)?;
+            persist_catalogue(&local, &c)?;
             return Ok(rows
                 .into_iter()
                 .filter(|r| r.changed || r.uncertain)

@@ -610,6 +610,10 @@ impl Context {
         #[cfg(not(feature = "https"))]
         let web_retry_bytes = None;
         let mut backup = None;
+        #[cfg(feature = "https")]
+        let mut pack_items = vec![];
+        #[cfg(not(feature = "https"))]
+        let pack_items = vec![];
         let mut batch = vec![];
         let mut removal = None;
         let mut deletions = vec![];
@@ -709,7 +713,9 @@ impl Context {
                 )
             }
             #[cfg(not(feature = "https"))]
-            Input::Web { .. } | Input::Hub { .. } => return Err(Fault::Offline),
+            Input::Web { .. } | Input::Hub { .. } | Input::PackSave { .. } => {
+                return Err(Fault::Offline);
+            }
             #[cfg(feature = "https")]
             Input::Web { sha256, .. } => {
                 let v = self.open()?;
@@ -731,17 +737,36 @@ impl Context {
                 (v.root, Some(v.id.to_string()), baseline, peak)
             }
             #[cfg(feature = "https")]
+            Input::PackSave { pack } => {
+                let v = self.open()?;
+                let mut peak = 0u64;
+                let mut remaining = 16usize << 20;
+                for request in pack.requests()? {
+                    let (_, _, details) = crate::remote::resolve(&request, self.offline)?;
+                    peak = peak
+                        .checked_add(pack::peak(&details)?)
+                        .ok_or(Fault::Invalid)?;
+                    copy_bytes = copy_bytes
+                        .checked_add(details.bytes)
+                        .ok_or(Fault::Invalid)?;
+                    remaining = remaining
+                        .checked_sub(
+                            serde_json::to_vec(&details)
+                                .map_err(|_| Fault::Invalid)?
+                                .len(),
+                        )
+                        .ok_or(Fault::Unsupported)?;
+                    pack_items.push(details);
+                }
+                let baseline = digest(&(&pack_items, v.descriptor_digest()))?;
+                effect = Effect::Costly;
+                (v.root, Some(v.id.to_string()), baseline, peak)
+            }
+            #[cfg(feature = "https")]
             Input::Hub { .. } => {
                 let v = self.open()?;
                 let (_, _, details) = crate::remote::resolve(&input, self.offline)?;
-                let peak = details
-                    .bytes
-                    .checked_mul(3)
-                    .and_then(|n| n.checked_add(details.retry_allowance_bytes))
-                    .and_then(|n| {
-                        n.checked_add((64 << 20) + 262144 * details.selected.len() as u64)
-                    })
-                    .ok_or(Fault::Invalid)?;
+                let peak = pack::peak(&details)?;
                 copy_bytes = details.bytes;
                 effect = Effect::Costly;
                 let baseline = digest(&(&details, v.descriptor_digest()))?;
@@ -1004,7 +1029,7 @@ impl Context {
         if peak.saturating_add(2u64 << 30) > free {
             return Err(Fault::InsufficientSpace);
         }
-        let direct = matches!(input, Input::Web { .. });
+        let direct = matches!(input, Input::Web { .. } | Input::PackSave { .. });
         let mut p = Plan {
             trust_change: kit.is_some(),
             kit,
@@ -1033,7 +1058,9 @@ impl Context {
             baseline: digest(&(baseline, self.catalogue()?))?,
             effect,
             offline: self.offline,
-            network: remote.is_some() || matches!(input, Input::Web { .. } | Input::Sources { .. }),
+            network: !pack_items.is_empty()
+                || remote.is_some()
+                || matches!(input, Input::Web { .. } | Input::Sources { .. }),
             execution: false,
             disclosure: matches!(
                 input,
@@ -1052,6 +1079,7 @@ impl Context {
             } else {
                 remote.as_ref().map_or(0, |r| r.bytes)
             },
+            pack_items,
             remote,
             removal,
             backup,
@@ -1064,6 +1092,10 @@ impl Context {
             plan_hash: String::new(),
         };
         p.plan_hash = p.digest()?;
+        if !p.pack_items.is_empty() {
+            let raw = serde_json::to_vec(&p).map_err(|_| Fault::Invalid)?;
+            records::parse(&raw).map_err(|_| Fault::Unsupported)?;
+        }
         Ok(p)
     }
     pub fn apply(
@@ -1150,10 +1182,16 @@ impl Context {
             }
             Ok((v, m))
         };
+        #[cfg(feature = "https")]
+        let mut model_ids = Vec::new();
+        #[cfg(not(feature = "https"))]
+        let model_ids = Vec::new();
         let mut newly_fitting = None;
         let (vault_id, model_id) = match effective {
             #[cfg(not(feature = "https"))]
-            Input::Web { .. } | Input::Hub { .. } => return Err(Fault::Offline),
+            Input::Web { .. } | Input::Hub { .. } | Input::PackSave { .. } => {
+                return Err(Fault::Offline);
+            }
             #[cfg(feature = "https")]
             Input::Web {
                 file, name, sha256, ..
@@ -1273,82 +1311,144 @@ impl Context {
                 (v.id, Some(seal.pin.model.to_string()))
             }
             #[cfg(feature = "https")]
-            Input::Hub {
-                expected,
-                name,
-                repo,
-                revision,
-                ..
-            } => {
+            Input::Hub { .. } | Input::PackSave { .. } => {
                 use rlq_vault::fsx::Phase;
                 let v = self.open()?;
-                let tx = v.writer(host)?;
-                let (mut hub, snapshot, details) = crate::remote::resolve(input, self.offline)?;
-                if p.baseline != bound(digest(&(&details, v.descriptor_digest()))?)?
-                    || Some(&details) != p.remote.as_ref()
+                let (requests, approved, scope) = if let Input::PackSave { pack } = input {
+                    (
+                        pack.requests()?,
+                        p.pack_items.as_slice(),
+                        digest(&(&p.pack_items, v.descriptor_digest()))?,
+                    )
+                } else {
+                    let plan = p.remote.as_ref().ok_or(Fault::Changed)?;
+                    (
+                        vec![input.clone()],
+                        std::slice::from_ref(plan),
+                        digest(&(plan, v.descriptor_digest()))?,
+                    )
+                };
+                if requests.len() != approved.len()
+                    || p.baseline != bound(scope)?
                     || p.vault_id != Some(v.id.to_string())
                     || v.root.identity().device != p.device
                     || v.root.identity().inode != p.directory
                 {
                     return Err(Fault::Changed);
                 }
-                if Timestamp::now().as_second() >= p.expires_at {
-                    return Err(Fault::Expired);
-                }
-                tx.record(id, Phase::Intent, "download")?;
-                let staged = snapshot
-                    .stage_reporting(
-                        &v.staging,
-                        &mut hub,
-                        || {
-                            rlq_source::hub::poll()?;
-                            tx.verify().map_err(|_| rlq_source::Error::Storage)
-                        },
-                        |file, bytes, done| {
-                            emit(
-                                if done { "file_done" } else { "bytes_done" },
-                                Some(file),
-                                bytes,
-                            )
-                        },
-                    )
-                    .map_err(crate::remote::fault)?;
-                emit("checking", None, total);
-                rlq_source::hub::poll().map_err(crate::remote::fault)?;
-                let inv =
-                    disk::Inventory::selected(&staged.directory, "huggingface", staged.mapping)?;
-                for f in &details.selected {
-                    let (stamp, hash) = inv.files.get(&f.path).ok_or(Fault::Damage)?;
-                    if stamp.len != f.size
-                        || staged.digests.get(&f.path) != Some(&records::hex_digest(*hash))
-                    {
-                        return Err(Fault::Damage);
+                let mut offset = 0u64;
+                let mut file_offset = 0u64;
+                let mut reused = 0u64;
+                for (request, reviewed) in requests.iter().zip(approved) {
+                    let Input::Hub {
+                        expected,
+                        name,
+                        repo,
+                        revision,
+                        ..
+                    } = request
+                    else {
+                        return Err(Fault::Invalid);
+                    };
+                    v.unchanged()?;
+                    let tx = v.writer(host)?;
+                    let (mut hub, snapshot, details) =
+                        crate::remote::resolve(request, self.offline)?;
+                    if &details != reviewed {
+                        return Err(Fault::Changed);
+                    }
+                    if model_ids.is_empty() && Timestamp::now().as_second() >= p.expires_at {
+                        return Err(Fault::Expired);
+                    }
+                    if pack::peak(reviewed)?.saturating_add(2 << 30) > v.staging.available()?.1 {
+                        return Err(Fault::InsufficientSpace);
+                    }
+                    let download_id = if matches!(input, Input::Hub { .. }) {
+                        id
+                    } else {
+                        Uuid::now_v7()
+                    };
+                    tx.record(download_id, Phase::Intent, "download")?;
+                    let staged = snapshot
+                        .stage_reporting(
+                            &v.staging,
+                            &mut hub,
+                            || {
+                                rlq_source::hub::poll()?;
+                                tx.verify().map_err(|_| rlq_source::Error::Storage)
+                            },
+                            |file, bytes, done| {
+                                emit(
+                                    if done { "file_done" } else { "bytes_done" },
+                                    Some(file_offset.saturating_add(file)),
+                                    offset.saturating_add(bytes),
+                                )
+                            },
+                        )
+                        .map_err(crate::remote::fault)?;
+                    offset = offset.checked_add(details.bytes).ok_or(Fault::Invalid)?;
+                    file_offset += details.selected.len() as u64;
+                    emit("checking", None, offset);
+                    rlq_source::hub::poll().map_err(crate::remote::fault)?;
+                    let inv = disk::Inventory::selected(
+                        &staged.directory,
+                        "huggingface",
+                        staged.mapping,
+                    )?;
+                    for f in &details.selected {
+                        let (stamp, hash) = inv.files.get(&f.path).ok_or(Fault::Damage)?;
+                        if stamp.len != f.size
+                            || staged.digests.get(&f.path) != Some(&records::hex_digest(*hash))
+                        {
+                            return Err(Fault::Damage);
+                        }
+                    }
+                    for f in expected {
+                        if staged.digests.get(&f.path) != Some(&f.sha256) {
+                            return Err(Fault::Damage);
+                        }
+                    }
+                    reused = reused.checked_add(staged.reused).ok_or(Fault::Invalid)?;
+                    let inv = inv.with_origin(disk::OriginInfo {
+                        variant: details.variant,
+                        missing: details.missing,
+                        repo: repo.clone(),
+                        revision: details.revision,
+                        requested: revision.clone(),
+                        licence: details.licence,
+                        evidence: details
+                            .selected
+                            .into_iter()
+                            .map(|f| (f.path, (f.algorithm, f.hash)))
+                            .collect(),
+                    })?;
+                    tx.verify()?;
+                    tx.record(download_id, Phase::Completed, "download")?;
+                    drop(tx);
+                    let seal = disk::archive(&v, &local, host, &staged.directory, &inv, name)?;
+
+                    model_ids.push(seal.pin.model.to_string());
+                    if matches!(input, Input::PackSave { .. }) {
+                        // Each sealed entry survives cancellation of a later one.
+                        // Persist its inventory before beginning another transfer.
+                        self.remember(&mut catalogue)?;
+                        catalogue.history.push((
+                            download_id.to_string(),
+                            "pack.entry".into(),
+                            v.id.to_string(),
+                        ));
+                        persist_catalogue(&local, &catalogue)?;
                     }
                 }
-                for f in expected {
-                    if staged.digests.get(&f.path) != Some(&f.sha256) {
-                        return Err(Fault::Damage);
-                    }
-                }
-                reused_bytes = Some(staged.reused);
-                let inv = inv.with_origin(disk::OriginInfo {
-                    variant: details.variant,
-                    missing: details.missing,
-                    repo: repo.clone(),
-                    revision: details.revision,
-                    requested: revision.clone(),
-                    licence: details.licence,
-                    evidence: details
-                        .selected
-                        .into_iter()
-                        .map(|f| (f.path, (f.algorithm, f.hash)))
-                        .collect(),
-                })?;
-                tx.verify()?;
-                tx.record(id, Phase::Completed, "download")?;
-                drop(tx);
-                let seal = disk::archive(&v, &local, host, &staged.directory, &inv, name)?;
-                (v.id, Some(seal.pin.model.to_string()))
+                reused_bytes = Some(reused);
+                (
+                    v.id,
+                    if matches!(input, Input::Hub { .. }) {
+                        model_ids.pop()
+                    } else {
+                        None
+                    },
+                )
             }
             Input::RememberFit => {
                 let snapshot = self.capacity(&catalogue)?;
@@ -1711,11 +1811,10 @@ impl Context {
                 .history
                 .push((id.to_string(), input.id().into(), vault_id.to_string()));
         }
-        let raw = serde_json::to_vec(&catalogue).map_err(|_| Fault::Invalid)?;
-        records::parse(&raw).map_err(|_| Fault::Storage)?;
-        local.save_catalogue(&raw)?;
+        persist_catalogue(&local, &catalogue)?;
         emit("finished", None, total);
         Ok(Output {
+            model_ids,
             newly_fitting,
             observations,
             reused_bytes,
@@ -1730,6 +1829,12 @@ fn digest(data: &impl serde::Serialize) -> Result<String> {
     Ok(records::digest(
         &serde_json::to_vec(data).map_err(|_| Fault::Invalid)?,
     ))
+}
+fn persist_catalogue(local: &Directory, c: &Catalogue) -> Result<()> {
+    let raw = serde_json::to_vec(c).map_err(|_| Fault::Invalid)?;
+    records::parse(&raw).map_err(|_| Fault::Storage)?;
+    local.save_catalogue(&raw)?;
+    Ok(())
 }
 fn read_catalogue(local: &Directory) -> Result<Catalogue> {
     let Some(file) = optional(local.read("drives.json"))? else {
@@ -2241,6 +2346,7 @@ impl Emergency {
             trust_change: false,
             permanent: false,
             download_bytes: 0,
+            pack_items: vec![],
             remote: None,
             removal: None,
             backup: None,

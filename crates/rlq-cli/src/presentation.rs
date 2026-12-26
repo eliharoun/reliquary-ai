@@ -176,6 +176,10 @@ fn summary(p: &Plan) -> String {
                 )
             }
         }
+        Input::PackSave { .. } => {
+            rows.push(t("pack-partial"));
+            field(&mut rows, "pack-total", &size(p.download_bytes));
+        }
         Input::PackExport { to } => field(&mut rows, "pack-export", to),
         Input::DefaultVault { vault } => show_default(&mut rows, vault),
         Input::RememberFit => rows.push(t("fit-local")),
@@ -202,7 +206,12 @@ fn summary(p: &Plan) -> String {
             None => {}
         },
     }
-    if let Some(remote) = &p.remote {
+    for (index, remote) in p.remote.iter().chain(&p.pack_items).enumerate() {
+        if let Input::PackSave { pack } = &p.input
+            && let Some(item) = pack.models.get(index)
+        {
+            field(&mut rows, "source", &item.repo);
+        }
         field(&mut rows, "pinned-revision", &remote.revision);
         field(&mut rows, "selected-variant", &remote.variant);
         field(&mut rows, "uploader", &remote.uploader);
@@ -212,7 +221,7 @@ fn summary(p: &Plan) -> String {
         } else {
             rows.push(t("unknown-licence"))
         }
-        field(&mut rows, "download-size", &size(p.download_bytes));
+        field(&mut rows, "download-size", &size(remote.bytes));
         field(
             &mut rows,
             "retry-budget",
@@ -241,7 +250,8 @@ fn summary(p: &Plan) -> String {
             &remote.excluded.len().to_string(),
         );
         rows.push(t("archive-only"));
-    } else if p.copy_bytes > 0 {
+    }
+    if p.remote.is_none() && p.pack_items.is_empty() && p.copy_bytes > 0 {
         field(&mut rows, "copy-size", &size(p.copy_bytes));
         if !p.files.is_empty() {
             field(&mut rows, "selected-files", &p.files.len().to_string());
@@ -369,6 +379,11 @@ pub(super) fn render(data: &Value, details: bool) -> String {
         }
         if let Some(model) = data.get("model_id").and_then(Value::as_str) {
             field(&mut rows, "model-name", model)
+        }
+        if let Some(items) = data.get("model_ids").and_then(Value::as_array) {
+            for model in items.iter().filter_map(Value::as_str) {
+                field(&mut rows, "model-name", model)
+            }
         }
         if let Some(n) = data.get("reused_bytes").and_then(Value::as_u64) {
             field(&mut rows, "reused", &size(n))

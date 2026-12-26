@@ -58,7 +58,7 @@ Use a separately selected test vault and the current build. Running `cargo build
 | `rlq save --later OWNER/MODEL --dry-run` | Preview a private wish. Approve separately to store it. |
 | `rlq check --sources --dry-run` | Review the repositories and revisions that would be sent for public metadata checks. Approval permits a network request and private history update. |
 | `rlq pack export /absolute/path/pack.toml --dry-run` | Preview export of checked public Hub selections. A local-only entry blocks export. Keep the pack private unless you choose to share it. |
-| `rlq pack save /absolute/path/pack.toml --index 1 --dry-run` | Review one pinned entry. This requests public metadata. Each entry needs separate approval. |
+| `rlq pack save /absolute/path/pack.toml --dry-run` | Review all pinned entries, licences and total download. Add `--index 1` to select only the first. This requests public metadata. Each model is sealed independently. If a later entry fails, inspect `rlq list` and approve a fresh plan to retry. |
 | `rlq ask "What fits?" --dry-run` | Show unqualified helper candidates without transmitting the request. |
 | `rlq compare tasks.yaml --model first --model second --repeat 2 --blind --dry-run` | Validate the local task file and inspect distinct saved models. No inference or report files. |
 
