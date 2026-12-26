@@ -3,6 +3,8 @@ pub use engine_add::EngineRequest;
 mod engine_cache;
 mod engine_evidence;
 #[cfg(feature = "https")]
+mod engine_fetch;
+#[cfg(feature = "https")]
 mod engine_release;
 mod engine_remove;
 mod engine_repair;
@@ -761,6 +763,10 @@ impl Context {
         let mut cleanup_destination = None;
         let mut copy_bytes = 0u64;
         #[cfg(feature = "https")]
+        let mut fetch_bytes = 0u64;
+        #[cfg(not(feature = "https"))]
+        let fetch_bytes = 0u64;
+        #[cfg(feature = "https")]
         let mut web_retry_bytes = None;
         #[cfg(not(feature = "https"))]
         let web_retry_bytes = None;
@@ -889,6 +895,22 @@ impl Context {
                     Some(review.vault.to_string()),
                     review.baseline,
                     review.peak,
+                )
+            }
+            #[cfg(not(feature = "https"))]
+            Input::FetchEngine { .. } => return Err(Fault::Offline),
+            #[cfg(feature = "https")]
+            Input::FetchEngine { .. } => {
+                let fetch = self.fetch_review(&input, &catalogue, None)?;
+                files = fetch.files;
+                copy_bytes = fetch.copies;
+                fetch_bytes = fetch.download;
+                effect = Effect::Costly;
+                (
+                    fetch.root,
+                    Some(fetch.vault.to_string()),
+                    fetch.baseline,
+                    fetch.peak,
                 )
             }
             Input::AddEngine { version, .. } => {
@@ -1325,6 +1347,7 @@ impl Context {
                             recovery_sha256: Some(_),
                             ..
                         }
+                        | Input::FetchEngine { .. }
                         | Input::AddEngine { .. }
                         | Input::ChatHistory {
                             enabled: Some(true)
@@ -1362,7 +1385,8 @@ impl Context {
                 Input::SourceAlerts { .. } | Input::RememberFit => {
                     self.home.to_str().ok_or(Fault::Invalid)?.into()
                 }
-                Input::ExportEngineRecovery { to, .. }
+                Input::FetchEngine { to, .. }
+                | Input::ExportEngineRecovery { to, .. }
                 | Input::PackExport { to }
                 | Input::Export { to, .. }
                 | Input::Copy { to, .. }
@@ -1375,7 +1399,8 @@ impl Context {
             baseline: digest(&(baseline, self.catalogue()?))?,
             effect,
             offline: self.offline,
-            network: !pack_items.is_empty()
+            network: fetch_bytes > 0
+                || !pack_items.is_empty()
                 || remote.is_some()
                 || matches!(input, Input::Web { .. } | Input::Sources { .. }),
             execution: false,
@@ -1394,7 +1419,9 @@ impl Context {
             ),
             input,
 
-            download_bytes: if direct {
+            download_bytes: if fetch_bytes > 0 {
+                fetch_bytes
+            } else if direct {
                 copy_bytes
             } else {
                 remote.as_ref().map_or(0, RemotePlan::download_bytes)
@@ -1587,6 +1614,14 @@ impl Context {
                 }
                 let review = self.runtime_repair(effective, &catalogue, Some((p, host, id)))?;
                 (review.vault, None)
+            }
+            #[cfg(not(feature = "https"))]
+            Input::FetchEngine { .. } => return Err(Fault::Offline),
+            #[cfg(feature = "https")]
+            Input::FetchEngine { .. } => {
+                let fetch = self.fetch_review(effective, &catalogue, Some(p))?;
+                emit("promoted", None, fetch.download);
+                (fetch.vault, None)
             }
             Input::AddEngine { .. } => {
                 let review =
@@ -2376,6 +2411,7 @@ impl Context {
                 input,
                 Input::InstallClient { .. }
                     | Input::CacheEngine { .. }
+                    | Input::FetchEngine { .. }
                     | Input::ExportEngineRecovery { .. }
                     | Input::RemoveEngine { .. }
                     | Input::FinishDeletion { .. }

@@ -17,20 +17,17 @@ fn metadata(offline: bool, path: &str) -> Result<Vec<u8>> {
         .enable_all()
         .build()
         .map_err(|_| Error::Unavailable)?;
-    let client = Client::builder()
-        .https_only(true)
-        .no_proxy()
-        .referer(false)
-        .redirect(reqwest::redirect::Policy::none())
+    let client = release_client()?
         .timeout(Duration::from_secs(30))
-        .user_agent("Reliquary-ai/0.1.0")
         .build()
         .map_err(|_| Error::Unavailable)?;
+    let url = Url::parse(&format!(
+        "https://api.github.com/repos/ggml-org/llama.cpp/{path}"
+    ))
+    .map_err(|_| Error::Invalid)?;
     drive(&rt, async {
         let mut r = client
-            .get(format!(
-                "https://api.github.com/repos/ggml-org/llama.cpp/{path}"
-            ))
+            .get(endpoint(url)?)
             .header(h::ACCEPT_ENCODING, "identity")
             .send()
             .await
@@ -116,6 +113,177 @@ fn check_tag(
         }
         _ => Err(Error::Mismatch),
     }
+}
+
+fn release_client() -> Result<reqwest::ClientBuilder> {
+    let builder = Client::builder()
+        .https_only(true)
+        .no_proxy()
+        .referer(false)
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .connect_timeout(Duration::from_secs(12))
+        .read_timeout(Duration::from_secs(45))
+        .user_agent("Reliquary-ai/0.1.0");
+    #[cfg(all(debug_assertions, feature = "fixture-hub"))]
+    if std::env::var_os("RLQ_FIXTURE_PORT").is_some() {
+        let pem = std::env::var("RLQ_FIXTURE_CA").map_err(|_| Error::Invalid)?;
+        let cert = reqwest::Certificate::from_pem(pem.as_bytes()).map_err(|_| Error::Invalid)?;
+        return Ok(builder.tls_certs_only([cert]));
+    }
+    Ok(builder)
+}
+
+fn endpoint(url: Url) -> Result<Url> {
+    #[cfg(all(debug_assertions, feature = "fixture-hub"))]
+    if let Ok(port) = std::env::var("RLQ_FIXTURE_PORT") {
+        let mut local = url;
+        local
+            .set_host(Some("127.0.0.1"))
+            .map_err(|_| Error::Invalid)?;
+        local
+            .set_port(Some(port.parse().map_err(|_| Error::Invalid)?))
+            .map_err(|_| Error::Invalid)?;
+        return Ok(local);
+    }
+    Ok(url)
+}
+
+fn delivery(raw: &str) -> Result<Url> {
+    if raw.len() > 16384
+        || !raw.starts_with(
+            "https://release-assets.githubusercontent.com/github-production-release-asset/",
+        )
+        || raw.bytes().any(|b| !b.is_ascii_graphic() || b == b'\\')
+    {
+        return Err(Error::Restricted);
+    }
+    let url = Url::parse(raw).map_err(|_| Error::Restricted)?;
+    if super::delivery::challenge(&url)?
+        || url.fragment().is_some()
+        || !url.path().starts_with("/github-production-release-asset/")
+        || url.path().contains('%')
+        || url.path().split('/').skip(2).any(|s| !identifier(s))
+    {
+        return Err(Error::Restricted);
+    }
+    Ok(url)
+}
+
+/// Anonymous transfer with one fixed GitHub asset redirect, or the direct
+/// commit-addressed source archive. No response URL is logged or persisted.
+pub fn llama_archive(
+    offline: bool,
+    tag: &str,
+    commit: &str,
+    name: &str,
+    size: u64,
+    digest: &str,
+    mut write: impl FnMut(u64, &[u8]) -> Result<()>,
+) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    poll()?;
+    if offline || std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1") {
+        return Err(Error::Unavailable);
+    }
+    if !crate::hex(commit, 40)
+        || !crate::hex(digest, 64)
+        || size == 0
+        || size > 8 << 30
+        || !identifier(tag)
+        || !identifier(name)
+    {
+        return Err(Error::Invalid);
+    }
+    let source = name == "source.tar.gz";
+    let origin = if source {
+        format!("https://codeload.github.com/ggml-org/llama.cpp/tar.gz/{commit}")
+    } else {
+        format!("https://github.com/ggml-org/llama.cpp/releases/download/{tag}/{name}")
+    };
+    let url = Url::parse(&origin).map_err(|_| Error::Invalid)?;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| Error::Unavailable)?;
+    let client = release_client()?.build().map_err(|_| Error::Unavailable)?;
+    drive(&rt, async {
+        let get = |url| {
+            client
+                .get(url)
+                .header(h::ACCEPT_ENCODING, "identity")
+                .send()
+        };
+        let mut response = get(endpoint(url)?).await.map_err(|_| Error::Unavailable)?;
+        if challenged(&response) {
+            return Err(Error::Restricted);
+        }
+        if !source && matches!(response.status().as_u16(), 302 | 307) {
+            let location = header(&response, h::LOCATION)?.ok_or(Error::Restricted)?;
+            let next = delivery(&location)?;
+            drop(response);
+            poll()?;
+            response = get(endpoint(next)?).await.map_err(|_| Error::Unavailable)?;
+        }
+        if challenged(&response) || response.status().is_redirection() {
+            return Err(Error::Restricted);
+        }
+        match response.status().as_u16() {
+            200 => (),
+            429 => return Err(Error::Throttled),
+            _ => return Err(Error::Unavailable),
+        }
+        if header(&response, h::CONTENT_ENCODING)?
+            .is_some_and(|s| !s.eq_ignore_ascii_case("identity"))
+            || header(&response, h::CONTENT_RANGE)?.is_some()
+            || header(&response, h::CONTENT_LENGTH)?.is_some_and(|s| s != size.to_string())
+            || header(&response, h::CONTENT_TYPE)?.is_none_or(|s| {
+                !matches!(
+                    s.split(';').next(),
+                    Some(
+                        "application/octet-stream"
+                            | "application/zip"
+                            | "application/gzip"
+                            | "application/x-gzip"
+                    )
+                )
+            })
+        {
+            return Err(Error::Mismatch);
+        }
+        let mut sha = Sha256::new();
+        let mut offset = 0u64;
+        let wanted = size.min(access::LIMIT as u64) as usize;
+        let mut prefix = Vec::with_capacity(wanted);
+        while let Some(chunk) = response.chunk().await.map_err(|_| Error::Interrupted)? {
+            poll()?;
+            if chunk.len() as u64 > size - offset - prefix.len() as u64 {
+                return Err(Error::Mismatch);
+            }
+            sha.update(&chunk);
+            let mut rest = chunk.as_ref();
+            if offset == 0 {
+                let (head, tail) = rest.split_at(rest.len().min(wanted - prefix.len()));
+                prefix.extend_from_slice(head);
+                if prefix.len() < wanted {
+                    continue;
+                }
+                access::check(&prefix, true)?;
+                write(0, &prefix)?;
+                offset = prefix.len() as u64;
+                prefix.clear();
+                rest = tail;
+            }
+            if !rest.is_empty() {
+                write(offset, rest)?;
+                offset += rest.len() as u64;
+            }
+        }
+        if offset != size || crate::hex_digest(sha.finalize().into()) != digest {
+            return Err(Error::Mismatch);
+        }
+        Ok(())
+    })
 }
 
 #[cfg(test)]

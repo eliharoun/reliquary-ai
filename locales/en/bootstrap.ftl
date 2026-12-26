@@ -54,6 +54,7 @@ help = Reliquary-ai · Local model archives
     engines export-recovery VERSION --verify-key KEY --to FILE
     engines remove VERSION --verify-key KEY [--release-retention]
     engines repair VERSION --verify-key KEY
+    engines fetch VERSION --from RECORDS --to FOLDER --verify-key KEY
     engines add VERSION --from DIRECTORY --verify-key KEY [--target TARGET | --all]
     engines cache VERSION TARGET --verify-key KEY
                                Copy signed data into private local storage.
@@ -679,3 +680,8 @@ engine-source-matched = The signed source commit matches the latest release.
 engine-checksum-matched = The signed archive checksum matches the latest release.
 engine-checksum-absent = The archive name and size match. The release lists no checksum.
 engine-unlisted = The latest release does not list this archive.
+engine-fetch-risk = Confirm the signer independently. This copies signed inventories and downloads archives to a new folder. Installation requires separate approval. Nothing will run.
+engine-fetch-origin = Download sites
+engine-fetch-missing = No online publisher checksum
+engine-fetch-sha = Expected SHA-256
+plan-engines-fetch = Download signed runtime archives for offline installation

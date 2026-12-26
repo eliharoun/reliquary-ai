@@ -34,7 +34,7 @@ pub struct PendingVersion {
     pub directory: Directory,
     pub proofs: BTreeMap<String, (String, rlq_vault::disk::assets::AssetProof)>,
 }
-fn selection(all: bool, only: Option<&str>) -> Result<Vec<&'static str>, Failure> {
+pub(super) fn selection(all: bool, only: Option<&str>) -> Result<Vec<&'static str>, Failure> {
     if let Some(id) = only {
         if all || id.ends_with("-cudart") {
             return Err(Payload);

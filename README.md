@@ -332,6 +332,35 @@ rlq --json check --drill --verify-key KEY --engine-version v1.2.3
 
 Use the same independently verified public key as for a single model. The drill always stays offline. It checks the stored runtime once for eligible models and keeps each model’s verification outcome separate. A wrong signer or damaged runtime produces `runtime_verification_failed` on affected rows. Without a key the drill checks model files alone. The current drill exits 6 because generation and isolation tests are pending. JSON results are under `error.inspection.outcomes`.
 
+### Fetch a runtime for a separate offline installation
+
+This development workflow needs an eligible **latest stable** release and
+independently signed inventories. The last public check found no eligible
+archives. The command stops when the selected files are unavailable.
+
+With a vault selected, provide absolute paths. RECORDS contains
+`source.json` and `source.json.sig`, plus `engine.json` and
+`engine.json.sig` under each target name. Confirm KEY independently.
+FOLDER must be a new name in a private local directory separate from
+RECORDS, the vault and the local profile. Save the preview outside these
+locations. Check the target list, commit, signer fingerprint, archive
+hashes, missing online checksums and download size before approving.
+
+```sh
+rlq --json engines fetch VERSION --from RECORDS --to FOLDER --verify-key KEY --dry-run > fetch.json
+rlq --apply-plan fetch.json --yes engines fetch VERSION --from RECORDS --to FOLDER --verify-key KEY
+rlq --offline engines add VERSION --from FOLDER --verify-key KEY --dry-run
+```
+
+Use the same `--target TARGET` or `--all` on every command for a
+nonstandard selection. The fetch preview contacts GitHub for metadata.
+Only approval allows the archives to transfer. The source archive comes
+from the exact commit on codeload.github.com. Runtime archives come from
+GitHub releases and may use release-assets.githubusercontent.com.
+Interrupted fetches can leave a private `.fetch-*.partial` directory.
+Leave it out of installation and approve a new transfer to retry. Keep
+the completed folder through installation. Nothing is executed.
+
 ### Store an independently signed runtime set offline
 
 Use an absolute external directory laid out as described in

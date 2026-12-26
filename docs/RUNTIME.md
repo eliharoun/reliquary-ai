@@ -266,6 +266,14 @@ The current archive reader accepts a bounded strict tar subset under llama.cpp-<
 
 With an independent key, engines list verifies any present source set and compares its commit to every signed target's commit. Partial source material fails verification. Legacy target-only directories report no source coverage.
 
+### Explicit archive acquisition
+
+`engines fetch` in the HTTPS CLI resolves a complete standard, extended or targeted selection from independently signed source and target records. A CUDA selection requires its runtime companion. Metadata requests use only the public latest stable release and the corresponding Git tag. Check each selected name, target, commit, size and available publisher SHA-256. Refuse absent targets, conflicting metadata and changed approvals. An unavailable online digest remains visible and the independent signed archive hash is mandatory. The source URL uses the full commit, with no tag or branch substitution.
+
+The preview accounts for the archive bytes, signed records, directory allocations and normal free-space reserve. It grants no installation or execution authority. After explicit approval use a new private sibling of the destination. Address the source directly on codeload.github.com and permit at most one runtime redirect from the official GitHub release path to the fixed release asset host. Do not persist delivery URLs. Use no credentials, cookies or proxy. Reject challenges, compressed HTTP representations, unsolicited ranges, size drift and hash mismatches. Reopen the staged files through the same signed archive parsers as the offline installer. Check membership before no-replace promotion and verify the result again.
+
+An interruption can leave private partial files. No resume or automatic deletion is attempted for those files. Keep acquisition separate from `engines add`, which rechecks the external input and produces the vault recovery records. The disposable fixture in `tests/engine_fetch.py` uses only inert payloads. Real archive compatibility still requires an eligible upstream release and a separately trusted inventory.
+
 ### Whole-version staging
 
 BundlePlan reviews a directory containing the three source inputs and one subdirectory per selected target. Each subdirectory supplies engine.json, engine.json.sig and the archive named in that inventory. A standard request requires all five standard entries. The full request requires the entire current extended table. An explicit single target can reduce the selection. A CUDA target always includes its companion, which must contain a CUDA 13 runtime library and a notice, with no server or CLI role. A companion cannot be selected by itself.

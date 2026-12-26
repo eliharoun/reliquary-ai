@@ -72,6 +72,7 @@ jobs:
           python3 -B tests/cached_ask.py
           python3 -B tests/pack_batch.py
           python3 -B tests/family.py
+          python3 -B tests/engine_fetch.py
           python3 -B tests/parallel_faults.py
           python3 -B tests/transfer_control.py
           python3 -B tests/https_file.py

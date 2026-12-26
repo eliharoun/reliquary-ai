@@ -254,6 +254,20 @@ enum Cmd {
 }
 #[derive(Subcommand)]
 enum EngineCmd {
+    #[cfg(feature = "https")]
+    Fetch {
+        version: String,
+        #[arg(long)]
+        from: PathBuf,
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        verify_key: String,
+        #[arg(long, conflicts_with = "all")]
+        target: Option<String>,
+        #[arg(long)]
+        all: bool,
+    },
     Remove {
         version: String,
         #[arg(long)]

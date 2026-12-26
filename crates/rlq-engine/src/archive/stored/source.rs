@@ -224,3 +224,10 @@ pub(super) fn repair(raw: &[u8], version: &str) -> Result<(String, Assets), Fail
     let assets = manifest.assets()?;
     Ok((manifest.commit, assets))
 }
+
+pub(super) fn fetch_record(raw: &[u8], version: &str) -> Result<(String, u64, String), Failure> {
+    let manifest: Source =
+        serde_json::from_value(records::parse(raw).map_err(|_| Payload)?).map_err(|_| Payload)?;
+    manifest.inventory(version)?;
+    Ok((manifest.commit, manifest.asset_bytes, manifest.asset_sha256))
+}

@@ -580,6 +580,11 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Some(Cmd::Pack {
             action: PackCommand::Save { .. }
         })
+    ) || matches!(
+        &o.command,
+        Some(Cmd::Engines {
+            action: EngineCmd::Fetch { .. }
+        })
     ) || matches!(&o.command, Some(Cmd::Save(args)) if args.folder.as_ref().is_some_and(|f|!std::path::Path::new(f).is_absolute()))
         || stored.as_ref().is_some_and(|p| p.network)
     {
@@ -1034,6 +1039,27 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     verify_key,
                 },
         }) => cx.select_engine_repair(version, verify_key, recovery_file, recovery_sha256)?,
+        #[cfg(feature = "https")]
+        Some(Cmd::Engines {
+            action:
+                EngineCmd::Fetch {
+                    version,
+                    from,
+                    to,
+                    verify_key,
+                    target,
+                    all,
+                },
+        }) => cx.select_engine_fetch(
+            EngineRequest {
+                version,
+                key: verify_key,
+                from: Some(from),
+                target,
+                all,
+            },
+            to,
+        )?,
         Some(Cmd::Engines {
             action:
                 EngineCmd::Add {
@@ -1529,6 +1555,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             ..
         } => vec![t("engine-external-risk"), t("engine-repair-risk")],
         Input::RepairEngine { .. } => vec![t("engine-repair-risk")],
+        Input::FetchEngine { .. } => vec![t("engine-fetch-risk")],
         Input::AddEngine {
             missing_digests,
             reuse_staged,

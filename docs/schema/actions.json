@@ -1824,6 +1824,58 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "fetch_engine",
+            "type": "string"
+          },
+          "all": {
+            "type": "boolean"
+          },
+          "annotation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commit": {
+            "type": "string"
+          },
+          "missing_digests": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "signer": {
+            "type": "string"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "version",
+          "commit",
+          "signer",
+          "all",
+          "to",
+          "missing_digests"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "add_engine",
             "type": "string"
           },
@@ -3212,6 +3264,58 @@
               "action",
               "version",
               "signer"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "fetch_engine",
+                "type": "string"
+              },
+              "all": {
+                "type": "boolean"
+              },
+              "annotation": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "commit": {
+                "type": "string"
+              },
+              "missing_digests": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "signer": {
+                "type": "string"
+              },
+              "target": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "to": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "version",
+              "commit",
+              "signer",
+              "all",
+              "to",
+              "missing_digests"
             ],
             "type": "object"
           },

@@ -152,6 +152,30 @@ fn summary(p: &Plan) -> String {
                 }
             }
         }
+        Input::FetchEngine {
+            version,
+            signer,
+            commit,
+            missing_digests,
+            ..
+        } => {
+            field(&mut rows, "engine-release", version);
+            field(&mut rows, "engine-commit", commit);
+            field(&mut rows, "engine-signer", signer);
+            field(&mut rows, "download-size", &size(p.download_bytes));
+            field(
+                &mut rows,
+                "engine-fetch-origin",
+                "github.com / codeload.github.com / release-assets.githubusercontent.com",
+            );
+            for item in &p.files {
+                field(&mut rows, "engine-archive", &item.path);
+                field(&mut rows, "engine-fetch-sha", &item.sha256);
+            }
+            for name in missing_digests {
+                field(&mut rows, "engine-fetch-missing", name);
+            }
+        }
         Input::AddEngine {
             version,
             signer,

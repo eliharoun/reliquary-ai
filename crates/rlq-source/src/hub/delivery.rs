@@ -61,7 +61,7 @@ fn gate(segment: &str) -> bool {
     )
 }
 
-fn challenge(next: &Url) -> Result<bool> {
+pub(super) fn challenge(next: &Url) -> Result<bool> {
     if decoded(next.path())?
         .split(['/', '\\', '?', '#', ';'])
         .any(gate)
