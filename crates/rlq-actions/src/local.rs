@@ -615,11 +615,11 @@ impl Context {
                 let bytes =
                     rlq_source::hub::llama_release(self.offline).map_err(crate::remote::fault)?;
                 let r = release::Release::read(&bytes).map_err(|_| Fault::Damage)?;
-                let bundle = |all| match r.plan(all) {
-                    Ok(items) => Ok(json!({"complete":true,"candidates":items})),
-                    Err(release::Error::Missing) => Ok(json!({"complete":false})),
-                    Err(release::Error::Unstable) => Err(Fault::Unsupported),
-                    Err(_) => Err(Fault::Damage),
+                let bundle = |all| {
+                    r.inventory(all).map_err(|error| match error {
+                        release::Error::Unstable => Fault::Unsupported,
+                        _ => Fault::Damage,
+                    })
                 };
                 result.as_object_mut().ok_or(Fault::Invalid)?.insert("latest".into(),json!({"tag":r.tag_name,"commit":r.target_commitish,"standard":bundle(false)?,"extended":bundle(true)?}));
             }

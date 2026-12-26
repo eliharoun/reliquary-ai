@@ -241,7 +241,10 @@ permission to launch, install or trust future reads. The publisher checksum
 field describes the signed record, since the original archive is not read.
 Add `--check` to contact the official
 GitHub release endpoint for metadata. The query sends no credentials and
-does not download binaries. A stable release that points to a nightly build
+does not download binaries. The output identifies unavailable targets and
+assets lacking a publisher digest. JSON reports `missing` and `without_digest`
+for both the standard and extended selections. Only a complete selection
+returns candidate assets. A stable release that points to a nightly build
 cannot supply a qualified bundle. Automatic acquisition and launch remain
 unavailable pending compatible stable assets and independent verification.
 

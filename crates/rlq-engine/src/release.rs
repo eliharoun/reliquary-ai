@@ -77,6 +77,15 @@ pub fn stable_tag(tag: &str) -> bool {
         && v.split('.')
             .all(|s| s.parse::<u32>().is_ok_and(|n| n.to_string() == s))
 }
+#[derive(Serialize)]
+pub struct Inventory<'a> {
+    pub complete: bool,
+    pub missing: Vec<&'static str>,
+    pub without_digest: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<(&'static str, &'a Asset)>,
+}
+
 impl Release {
     pub fn read(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() > 4 << 20 {
@@ -88,13 +97,23 @@ impl Release {
     /// Resolve a candidate from the official latest endpoint. These names
     /// convey no executable trust or minimum OS proof.
     pub fn plan(&self, all: bool) -> Result<Vec<(&'static str, &Asset)>, Error> {
+        let inventory = self.inventory(all)?;
+        if !inventory.complete {
+            return Err(Error::Missing);
+        }
+        Ok(inventory.candidates)
+    }
+
+    pub fn inventory(&self, all: bool) -> Result<Inventory<'_>, Error> {
         if self.prerelease || self.draft || !stable_tag(&self.tag_name) {
             return Err(Error::Unstable);
         }
         if !hex(&self.target_commitish, 40) || self.assets.len() > 512 {
             return Err(Error::Invalid);
         }
-        let mut result = Vec::new();
+        let mut candidates = Vec::new();
+        let mut missing = Vec::new();
+        let mut without_digest = Vec::new();
         let mut names = std::collections::BTreeSet::new();
         for a in &self.assets {
             if !a.name.is_ascii() || !rlq_vault::paths::component(&a.name) {
@@ -106,11 +125,10 @@ impl Release {
         }
         for &(target, suffix) in STANDARD.iter().chain(if all { EXTRA } else { &[] }) {
             let name = asset_name(&self.tag_name, suffix);
-            let item = self
-                .assets
-                .iter()
-                .find(|a| a.name == name)
-                .ok_or(Error::Missing)?;
+            let Some(item) = self.assets.iter().find(|a| a.name == name) else {
+                missing.push(target);
+                continue;
+            };
             if item.size == 0
                 || item.size > 8 << 30
                 || item.browser_download_url != format!("{BASE}/{}/{name}", self.tag_name)
@@ -121,9 +139,21 @@ impl Release {
             {
                 return Err(Error::Invalid);
             }
-            result.push((target, item));
+            if item.digest.is_none() {
+                without_digest.push(target);
+            }
+            candidates.push((target, item));
         }
-        Ok(result)
+        let complete = missing.is_empty();
+        if !complete {
+            candidates.clear();
+        }
+        Ok(Inventory {
+            complete,
+            missing,
+            without_digest,
+            candidates,
+        })
     }
 }
 
@@ -166,6 +196,20 @@ mod tests {
         }
         assert_eq!(r.plan(false)?.len(), 5);
         assert_eq!(r.plan(true)?.len(), STANDARD.len() + EXTRA.len());
+        let first = r.assets.remove(0);
+        r.assets.first_mut().ok_or(Error::Invalid)?.digest = None;
+        let report = r.inventory(true)?;
+        assert!(!report.complete);
+        assert_eq!(report.missing, ["windows-x64-cpu"]);
+        assert_eq!(report.without_digest, ["windows-x64-vulkan"]);
+        assert!(report.candidates.is_empty());
+        assert_eq!(r.plan(true), Err(Error::Missing));
+        let last = r.assets.last_mut().ok_or(Error::Invalid)?;
+        last.size = 0;
+        assert_eq!(r.plan(true), Err(Error::Invalid));
+        r.assets.last_mut().ok_or(Error::Invalid)?.size = 1024;
+        r.assets.insert(0, first);
+        assert!(r.inventory(false)?.complete);
         let a = r.assets.first().ok_or(Error::Invalid)?.clone();
         r.assets.push(a);
         assert_eq!(r.plan(false), Err(Error::Ambiguous));

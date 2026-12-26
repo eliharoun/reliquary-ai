@@ -862,6 +862,19 @@ fn text(data: &Value) -> String {
                 "engines-incomplete"
             };
             out.push_str(&format!("\n{}  {}", safe(tag), t(label)));
+            for (field, message) in [
+                ("missing", "engines-unavailable"),
+                ("without_digest", "engines-no-digest"),
+            ] {
+                if let Some(targets) = data
+                    .pointer(&format!("/latest/extended/{field}"))
+                    .and_then(Value::as_array)
+                {
+                    for target in targets.iter().filter_map(Value::as_str) {
+                        out.push_str(&format!("\n{}  {}", safe(target), t(message)));
+                    }
+                }
+            }
         }
         return out;
     }
@@ -1287,4 +1300,16 @@ struct SaveArgs {
     to: Option<String>,
     #[arg(long)]
     name: Option<String>,
+}
+
+#[test]
+fn release_gaps_are_visible_with_a_complete_standard_set() {
+    let display = text(&serde_json::json!({"engine_versions":[], "latest":{
+        "tag":"v1.2.3","standard":{"complete":true},
+        "extended":{"missing":["linux-arm64-cpu"], "without_digest":["windows-x64-cpu"]}
+    }}));
+    assert!(display.contains("linux-arm64-cpu"));
+    assert!(display.contains("windows-x64-cpu"));
+    assert!(display.contains(&t("engines-unavailable")));
+    assert!(display.contains(&t("engines-no-digest")));
 }
