@@ -35,6 +35,9 @@ pub struct Look {
     context: Context,
     identity: String,
     inventory: bool,
+    log: bool,
+    source: Option<(String, Directory, String)>,
+    destination: Option<(String, String)>,
 }
 impl Look {
     pub fn new(home: PathBuf, vault: PathBuf, inventory: bool) -> Result<Self> {
@@ -44,13 +47,133 @@ impl Look {
             context,
             identity,
             inventory,
+            log: false,
+            source: None,
+            destination: None,
         })
+    }
+    // Only host configuration may widen this session. No argument from
+    // the client is ever interpreted as a path or a delegation decision.
+    pub fn with_previews(
+        mut self,
+        log: bool,
+        copy_to: Option<&str>,
+        add_from: Option<&str>,
+    ) -> Result<Self> {
+        if !self.inventory && (log || copy_to.is_some() || add_from.is_some()) {
+            return Err(Fault::Restricted);
+        }
+        if let (Some(to), Some(from)) = (copy_to, add_from) {
+            separate(&host_path(to.into())?, &host_path(from.into())?)?;
+        }
+        self.log = log;
+        if let Some(path) = copy_to {
+            self.destination = Some((path.to_owned(), self.backup_scope(path)?));
+        }
+        if let Some(path) = add_from {
+            let (handle, _, baseline) = self.context.import(path, "folder", None)?;
+            self.source = Some((path.to_owned(), handle, baseline));
+        }
+        Ok(self)
+    }
+    fn backup_scope(&self, path: &str) -> Result<String> {
+        let cx = self.context.other(path)?;
+        let dst = cx.open()?;
+        let src = self.context.open()?;
+        let catalogue = self.context.catalogue()?;
+        let known = catalogue
+            .drives
+            .get(&dst.id.to_string())
+            .ok_or(Fault::Restricted)?;
+        if src.id == dst.id
+            || src.public_key != dst.public_key
+            || known.key != dst.public_key
+            || Path::new(&known.path) != cx.vault
+            || known.descriptor.as_deref() != Some(dst.descriptor_digest())
+        {
+            return Err(Fault::Restricted);
+        }
+        let root = dst.root.identity();
+        digest(&(dst.id, dst.descriptor_digest(), root.device, root.inode))
+    }
+    fn add_preview(&self) -> Result<Value> {
+        let (path, handle, baseline) = self.source.as_ref().ok_or(Fault::Restricted)?;
+        handle.verify()?;
+        if physical(path)?.identity() != handle.identity() {
+            return Err(Fault::Changed);
+        }
+        let current = self.context.catalogue()?;
+        let plan = self.context.plan(Input::Add {
+            name: crate::archive_name(path)?,
+            source: path.clone(),
+            kind: "folder".into(),
+            item: None,
+        })?;
+        handle.verify()?;
+        if plan.baseline != digest(&(baseline, &current))?
+            || !plan.offline
+            || plan.execution
+            || plan.network
+            || plan.disclosure
+            || plan.trust_change
+            || plan.permanent
+            || plan.download_bytes != 0
+        {
+            return Err(Fault::Changed);
+        }
+        Ok(
+            json!({"action":"add","source":"selected","plan_id":plan.plan_id,"created_at":plan.created_at,
+        "expires_at":plan.expires_at,"effect":plan.effect,"copy_bytes":plan.copy_bytes,"peak_bytes":plan.peak_bytes,
+        "files":plan.files.len(),"permanent":false,"warnings":["unverified_source"],"requires_approval":true,"preview_only":true}),
+        )
+    }
+    fn recent(&self) -> Result<Value> {
+        if !self.log {
+            return Err(Fault::Restricted);
+        }
+        let id = self.context.open()?.id.to_string();
+        let history = self.context.catalogue()?.history;
+        let actions = history
+            .iter()
+            .rev()
+            .filter(|(_, name, vault)| {
+                vault == &id
+                    && matches!(
+                        name.as_str(),
+                        "vault.create"
+                            | "vault.register"
+                            | "copy"
+                            | "add"
+                            | "check"
+                            | "save"
+                            | "remove"
+                            | "undo"
+                            | "remove.now"
+                            | "trash.empty"
+                            | "pack.save"
+                            | "pack.entry"
+                            | "pack.export"
+                            | "recovery.export"
+                            | "recovery.restore"
+                            | "fit.remember"
+                            | "check.sources"
+                            | "save.later"
+                            | "settings.source_alerts"
+                            | "settings.default_vault"
+                            | "settings.priority"
+                            | "settings.copies"
+                    )
+            })
+            .take(50)
+            .map(|(_, name, _)| name)
+            .collect::<Vec<_>>();
+        Ok(json!({"actions":actions}))
     }
     pub fn tools(&self) -> Vec<ToolSpec> {
         if !self.inventory {
             return vec![];
         }
-        vec![
+        let mut tools = vec![
             ToolSpec {
                 name: "list_models",
                 description: "agent-models",
@@ -81,7 +204,34 @@ impl Look {
                 description: "agent-plan",
                 schema: json!(schemars::schema_for!(Set)),
             },
-        ]
+            ToolSpec {
+                name: "plan_shrink",
+                description: "agent-shrink",
+                schema: json!(schemars::schema_for!(Selected)),
+            },
+        ];
+        if self.log {
+            tools.push(ToolSpec {
+                name: "get_log",
+                description: "agent-log",
+                schema: json!(schemars::schema_for!(Empty)),
+            });
+        }
+        if self.source.is_some() {
+            tools.push(ToolSpec {
+                name: "plan_add",
+                description: "agent-add",
+                schema: json!(schemars::schema_for!(Empty)),
+            });
+        }
+        if self.destination.is_some() {
+            tools.push(ToolSpec {
+                name: "plan_copy",
+                description: "agent-copy",
+                schema: json!(schemars::schema_for!(Selected)),
+            });
+        }
+        tools
     }
     // Neither selectors by name nor a serialised CLI plan cross this boundary.
     // The preview ID is ephemeral. No receipt or approval is created.
@@ -92,7 +242,36 @@ impl Look {
         if before.id != id || !before.confirmed {
             return Err(Fault::Restricted);
         }
+        if name == "plan_shrink" {
+            let check = self.context.shrink_check(&id)?;
+            if check.model_id != id
+                || check.parent_content_id != before.content_id
+                || check.execution
+            {
+                return Err(Fault::Changed);
+            }
+            let now = Timestamp::now().as_second();
+            return Ok(
+                json!({"action":"shrink","model_id":id,"model_bytes":before.total_bytes,
+                "plan_id":Uuid::now_v7().to_string(),"created_at":now,"expires_at":now+1800,
+                "effect":"costly","input_kind":check.input_kind,"eligible_precision":check.eligible_precision,
+                "weight_bytes":check.weight_bytes,"output_bytes":check.output_bytes,"workspace_bytes":check.workspace_bytes,
+                "permanent":false,"warnings":["tool_unavailable","quality_loss_possible"],"blocked":true,
+                "execution":false,"requires_approval":true,"preview_only":true}),
+            );
+        }
         let input = match name {
+            "plan_copy" => {
+                let (path, expected) = self.destination.as_ref().ok_or(Fault::Restricted)?;
+                if &self.backup_scope(path)? != expected {
+                    return Err(Fault::Changed);
+                }
+                Input::Copy {
+                    model: id.clone(),
+                    to: path.clone(),
+                    from: vec![],
+                }
+            }
             "plan_check" => Input::Check { model: id.clone() },
             "plan_remove" => Input::Remove { model: id.clone() },
             _ => return Err(Fault::Restricted),
@@ -118,7 +297,25 @@ impl Look {
             return Err(Fault::Changed);
         }
         let mut warnings = Vec::new();
-        if name == "plan_remove" {
+        if name == "plan_copy" {
+            let (path, expected) = self.destination.as_ref().ok_or(Fault::Restricted)?;
+            let b = plan.backup.as_ref().ok_or(Fault::Changed)?;
+            if &self.backup_scope(path)? != expected
+                || b.content_id != before.content_id
+                || digest(&(
+                    plan.vault_id.as_deref().ok_or(Fault::Changed)?,
+                    self.context.other(path)?.open()?.descriptor_digest(),
+                    plan.device,
+                    plan.directory,
+                ))? != *expected
+            {
+                return Err(Fault::Changed);
+            }
+            if b.same_volume {
+                warnings.push("same_volume")
+            }
+            warnings.push("independent_copy_unconfirmed");
+        } else if name == "plan_remove" {
             let protection = plan.removal.as_ref().ok_or(Fault::Changed)?;
             if protection.content_id != before.content_id {
                 return Err(Fault::Changed);
@@ -129,12 +326,19 @@ impl Look {
         } else if plan.peak_bytes > 0 {
             warnings.push("repair_space_required");
         }
-        Ok(json!({
+        let mut result = json!({
             "action":plan.input.id(),"model_id":id,"model_bytes":before.total_bytes,
             "plan_id":plan.plan_id,"created_at":plan.created_at,"expires_at":plan.expires_at,
             "effect":plan.effect,"peak_bytes":plan.peak_bytes,"permanent":plan.permanent,
             "warnings":warnings,"requires_approval":true,"preview_only":true
-        }))
+        });
+        if let Some(b) = plan.backup {
+            let map = result.as_object_mut().ok_or(Fault::Invalid)?;
+            map.insert("mode".into(), json!(b.mode));
+            map.insert("copy_bytes".into(), json!(plan.copy_bytes));
+            map.insert("drive".into(), json!("backup"));
+        }
+        Ok(result)
     }
     pub fn call(&self, name: &str, args: Value) -> Result<Value> {
         if !self.inventory
@@ -173,7 +377,15 @@ impl Look {
                     .fit(Some(&f.model_id), Some(&f.on), f.context)?;
                 json!({"measured":false,"estimates":fit.estimates.into_iter().map(|e|e.estimate).collect::<Vec<_>>()})
             }
-            "plan_check" | "plan_remove" => self.preview(
+            "get_log" | "plan_add" => {
+                let _: Empty = serde_json::from_value(args).map_err(|_| Fault::Invalid)?;
+                if name == "get_log" {
+                    self.recent()?
+                } else {
+                    self.add_preview()?
+                }
+            }
+            "plan_check" | "plan_remove" | "plan_copy" | "plan_shrink" => self.preview(
                 name,
                 serde_json::from_value(args).map_err(|_| Fault::Invalid)?,
             )?,

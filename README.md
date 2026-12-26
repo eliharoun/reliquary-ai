@@ -91,7 +91,7 @@ independently trusted installation on untrusted media.
 
 ### Local MCP inspection
 
-On a default Unix build, start `rlq mcp --vault /absolute/test/vault --level look` through a trusted stdio client. By default the tool list is empty. Adding `--allow-inventory` discloses confirmed IDs, counts, sizes, estimates and protection warnings to that client. The `plan_check` and `plan_remove` tools may read an entire confirmed model to calculate a preview. Preview IDs are temporary and cannot approve or apply changes. Client software may transmit those results elsewhere. The server has no apply, execution or network tools. `rlq mcp --install codex --vault /absolute/test/vault --dry-run` previews the arguments and leaves client configuration unchanged.
+On a default Unix build, start `rlq mcp --vault /absolute/test/vault --level look` through a trusted stdio client. By default the tool list is empty. Adding `--allow-inventory` discloses confirmed IDs, counts, sizes, estimates and protection warnings to that client. The `plan_check`, `plan_shrink` and `plan_remove` tools may read an entire confirmed model to calculate a preview. Preview IDs are temporary and cannot approve or apply changes. Client software may transmit those results elsewhere. The server has no apply, execution or network tools. `rlq mcp --install codex --vault /absolute/test/vault --dry-run` previews the arguments and leaves client configuration unchanged.
 
 See the [usability exercise](docs/USABILITY.md) and [helper evaluation guide](evals/ask/README.md) for qualification procedures.
 
@@ -407,3 +407,18 @@ A staged item may still occupy space. The catalogue checks the move against
 the approval receipt and archive identity. It never resumes deletion while
 reading the catalogue. Preview the remaining trash again and approve the new
 selection separately. Leave staged files alone if any evidence conflicts.
+
+### Optional MCP inspection permissions
+
+With `--allow-inventory`, the person starting a look session can also supply
+these options. Each exposes additional data to the client.
+
+- `--allow-log` exposes up to 50 recent action types in the selected vault.
+- `--copy-to /absolute/backup` permits a copy preview for that registered
+  destination. It discloses the mode, byte estimates and backup risk.
+- `--add-from /absolute/folder` reads the local folder at startup and permits
+  a preview of that exact snapshot. It discloses file count and byte estimates.
+
+The client cannot change those paths. A changed source requires a new
+session. A shrink preview is blocked until verified tools are available.
+None of these flags grants access to apply, execute or contact a network.

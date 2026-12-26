@@ -51,6 +51,9 @@ pub(super) fn run(o: &Options) -> Result<()> {
     let Some(Cmd::Mcp {
         level,
         allow_inventory,
+        allow_log,
+        copy_to,
+        add_from,
         install: None,
     }) = &o.command
     else {
@@ -68,7 +71,13 @@ pub(super) fn run(o: &Options) -> Result<()> {
         return Err(Fault::Restricted);
     }
     let scope = o.vault.clone().ok_or(Fault::Invalid)?;
-    let server = Session(Look::new(local::home_path()?, scope, *allow_inventory)?);
+    let server = Session(
+        Look::new(local::home_path()?, scope, *allow_inventory)?.with_previews(
+            *allow_log,
+            copy_to.as_deref(),
+            add_from.as_deref(),
+        )?,
+    );
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

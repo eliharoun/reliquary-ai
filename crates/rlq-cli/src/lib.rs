@@ -66,6 +66,12 @@ enum Cmd {
         level: String,
         #[arg(long)]
         allow_inventory: bool,
+        #[arg(long, requires = "allow_inventory", conflicts_with = "install")]
+        allow_log: bool,
+        #[arg(long, requires = "allow_inventory", conflicts_with = "install")]
+        copy_to: Option<String>,
+        #[arg(long, requires = "allow_inventory", conflicts_with = "install")]
+        add_from: Option<String>,
     },
     Pack {
         #[command(subcommand)]

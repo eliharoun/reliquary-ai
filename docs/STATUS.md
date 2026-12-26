@@ -640,3 +640,7 @@ Engine gateway, pool, scheduler tests and RUNTIME.md updated. Two real loopback 
 ### 3.6 Verify tensor identities and original shard maps before conversion
 
 Model, vault, actions, CLI, English, schema, README, CI and tests updated. Inert F16, BF16, Q8 and low precision, exact and swapped shard maps, duplicate tensors, mixed formats, no-write snapshots and both aliases passed. Fit, drill, language, keyboard, disposable single-volume walkthrough, MCP, format, policy, schemas, Clippy, build, 135 default tests, cargo deny, offline CLI Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. Verified tools, actual conversion and derived seals, human sessions and native media remain pending.
+
+### 4.1 Scope copy, folder, shrink and redacted history inspection
+
+Actions, helper grammar, CLI, English, README, CI and MCP tests updated. Stdio passed default silence, permissions, scope substitution, redaction, preview, no writes and sub-400 ms interrupt. Ask, language, format, policy, schemas, Clippy, build, 135 default tests, cargo deny, offline CLI Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. Search and save, authenticated jobs, approval and qualification remain pending.

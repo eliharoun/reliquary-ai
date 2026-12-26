@@ -16,10 +16,17 @@ def exercise(root):
     cmd=["target/debug/rlq","--vault",vault]
     for args in [["vault","create"],["add",src]]:
         subprocess.run(cmd+args+["--yes"],env=env,check=True,capture_output=True,timeout=30)
+    backup=root/"backup"
+    subprocess.run(["target/debug/rlq","--vault",backup,"vault","create","--yes"],env=env,check=True,capture_output=True)
     def snapshot():
         return {p:p.stat().st_mtime_ns for p in root.rglob("*")}
     before=snapshot()
-    for flags in [[],["--allow-inventory"]]:
+    extended=["--allow-inventory","--allow-log","--copy-to",backup,"--add-from",src]
+    for args in [["--allow-log"],["--add-from",src],["--copy-to",backup],
+                 [*extended,"--install","codex","--dry-run"]]:
+        denied=subprocess.run(cmd+["mcp",*args],env=env,stdin=subprocess.DEVNULL,capture_output=True,timeout=5)
+        assert denied.returncode!=0
+    for flags in [[],["--allow-inventory"],extended]:
         with subprocess.Popen(cmd+["mcp",*flags],env=env,stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
             try:
@@ -49,11 +56,35 @@ def exercise(root):
                     return request("tools/call",{"name":name,"arguments":args},i)
                 listed=call("list_models",{},3)
                 if flags:
-                    assert {t["name"] for t in tools}=={"list_models","list_drives","check_fit","plan_set","plan_check","plan_remove"}
+                    expected={"list_models","list_drives","check_fit","plan_set","plan_check","plan_remove","plan_shrink"}
+                    if flags==extended:
+                        expected.update({"plan_add","plan_copy","get_log"})
+                    assert {t["name"] for t in tools}==expected
                     item,=listed["result"]["structuredContent"]["models"]
                     assert set(item)=={"bytes","model_id"}
                     assert "result" in call("check_fit",{"model_id":item["model_id"],"on":"16GB Mac"},4)
                     assert "result" in call("plan_set",{"size":"4GB","uses":"coding"},5)
+                    selected={"model_id":item["model_id"]}
+                    shrink=call("plan_shrink",selected,90)["result"]["structuredContent"]
+                    assert shrink["preview_only"] and shrink["blocked"] and not shrink["execution"]
+                    assert "parent_content_id" not in shrink
+                    assert "error" in call("plan_shrink",dict(selected,execute=True),91)
+                    for n,(tool,args) in enumerate([("get_log",{}),("plan_add",{}),("plan_copy",selected)],100):
+                        result=call(tool,args,n)
+                        if flags!=extended:
+                            assert "error" in result
+                            continue
+                        value=result["result"]["structuredContent"]
+                        if tool=="get_log":
+                            assert value=={"actions":["add","vault.create"]},value
+                        else:
+                            assert value["preview_only"] and value["requires_approval"]
+                            assert value["copy_bytes"]>=len(b"secret data") and value["peak_bytes"]>0
+                            if tool=="plan_copy":
+                                assert "same_volume" in value["warnings"]
+                                assert value["mode"]=="create"
+                        assert "error" in call(tool,dict(args,path=str(root)),n+10)
+                        assert "error" in call(tool,dict(args,source="selected",drive="backup"),n+20)
                     for i,action in enumerate(["check","remove"],6):
                         args={"model_id":item["model_id"]}
                         preview=call("plan_"+action,args,i)["result"]["structuredContent"]
@@ -74,6 +105,18 @@ def exercise(root):
                 for i,(name,args) in enumerate([("list_models",{"level":"full"}),("apply_plan",{}),
                     ("list_drives",{"vault":str(root)}),("check_fit",{"model_id":"../other"})],10):
                     assert "error" in call(name,args,i)
+                if flags==extended:
+                    # Replace both granted roots with other actual directories.
+                    # Restore them before comparing the original snapshots.
+                    for path,tool,args in [(src,"plan_add",{}),(backup,"plan_copy",selected)]:
+                        moved=root/"moved"
+                        path.rename(moved)
+                        try:
+                            path.mkdir()
+                            assert "error" in call(tool,args,120)
+                        finally:
+                            path.rmdir()
+                            moved.rename(path)
                 start=time.monotonic()
                 proc.send_signal(signal.SIGINT)
                 proc.wait(timeout=.4)

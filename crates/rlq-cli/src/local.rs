@@ -447,6 +447,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             install: Some(client),
             level,
             allow_inventory,
+            ..
         }) => {
             *action = "mcp.install";
             if level != "look" || stored.is_some() || o.yes || !o.dry_run {

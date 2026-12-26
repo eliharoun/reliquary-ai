@@ -33,7 +33,16 @@ pub fn clean_field(s: &str) -> String {
 pub fn helper_tool(action: &str) -> bool {
     matches!(
         action,
-        "list_models" | "list_drives" | "plan_set" | "check_fit" | "plan_check" | "plan_remove"
+        "list_models"
+            | "list_drives"
+            | "plan_set"
+            | "check_fit"
+            | "plan_check"
+            | "plan_remove"
+            | "plan_shrink"
+            | "plan_copy"
+            | "plan_add"
+            | "get_log"
     )
 }
 pub fn parse_reply(raw: &[u8]) -> Result<Reply> {
@@ -51,7 +60,7 @@ pub fn parse_reply(raw: &[u8]) -> Result<Reply> {
                 return Err(Fault::Restricted);
             }
             let fields = match action.as_str() {
-                "list_models" | "list_drives" => input.is_empty(),
+                "list_models" | "list_drives" | "plan_add" | "get_log" => input.is_empty(),
                 "plan_set" => {
                     input.len() == 2
                         && ["size", "uses"]
@@ -110,6 +119,10 @@ pub fn ask_status(prompt: &str, provider: Option<&str>) -> Result<Value> {
 #[test]
 fn f30_strict_output() {
     for raw in [
+        r#"{"action":"plan_copy","input":{"model_id":"019246fc-8dd0-7a40-8c0e-b878580cd080","drive":"/outside"}}"#,
+        r#"{"action":"plan_shrink","input":{"model_id":"019246fc-8dd0-7a40-8c0e-b878580cd080","execute":1}}"#,
+        r#"{"action":"plan_add","input":{"source":"../outside"}}"#,
+        r#"{"action":"get_log","input":{"vault":"all"}}"#,
         r#"{"action":"apply_plan","input":{}}"#,
         r#"{"action":"plan_check","input":{"model_id":"../other"}}"#,
         r#"{"action":"list_models","input":{"level":"full"}}"#,

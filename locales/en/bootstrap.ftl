@@ -426,3 +426,7 @@ pack-local = Local files lack public download pins. Keep a verified backup.
 shrink-parent = Original files kept
 shrink-conversion = Safetensors weights checked. No verified conversion kit is available.
     Output size and temporary space are unknown. The original is unchanged.
+agent-shrink = Preview weight eligibility and size. Conversion is unavailable.
+agent-log = Disclose up to 50 recent action types in this vault, newest first.
+agent-copy = Preview one model on the approved backup drive. No writes.
+agent-add = Disclose the count and size of files in the approved folder.
