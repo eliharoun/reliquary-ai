@@ -93,6 +93,8 @@ claude mcp add --scope user --transport stdio reliquary -- reliquary mcp --level
 codex mcp add reliquary -- reliquary mcp --level look
 ```
 
+The Unix installers write a fixed user-level registration through the vault filesystem layer. The external commands above describe the equivalent client changes. Both adapters require an exact approved plan, private profile, trusted program and look-only registration. Claude Code 2.1.153 accepted the product entry and connected in two isolated Apple Silicon profiles. Run `python3 -B tests/contracts/claude.py /absolute/path/to/signed/claude` for this opt-in contract test. It checks the native signature and uses a temporary home with network denied and a dummy keychain command. Registration does not establish inference or client isolation.
+
 `serve <model> --for claude-code` starts an authorised gateway and launches the client with process-only environment variables. Set ANTHROPIC_BASE_URL to the local gateway origin, ANTHROPIC_AUTH_TOKEN to a scoped gateway secret and ANTHROPIC_API_KEY empty. Set ANTHROPIC_DEFAULT_OPUS_MODEL, ANTHROPIC_DEFAULT_SONNET_MODEL, ANTHROPIC_DEFAULT_HAIKU_MODEL and CLAUDE_CODE_SUBAGENT_MODEL to the slug. Set CLAUDE_CODE_MAX_CONTEXT_TOKENS to the tested context. Do not inherit unrelated credentials.
 
 `serve <model> --for codex` supplies RELIQUARY_API_KEY only to the child, uses the actual gateway port and passes argument values directly, without a shell or modifications to the user's config.

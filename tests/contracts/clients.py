@@ -22,9 +22,8 @@ def test(root):
     for name in ["claude-code","codex"]:
         raw=run(cli,"--vault",vault,"mcp","--install",name,"--dry-run","--json")
         payload=json.loads(raw)["data"]
-        if name=="codex":
-            assert payload["trust_change"] and payload["disclosure"] and not payload["execution"]
-            payload=payload["input"]["registration"]
+        assert payload["trust_change"] and payload["disclosure"] and not payload["execution"]
+        payload=payload["input"]["registration"]
         assert str(root) not in raw and not payload["installed"]
         assert "--allow-inventory" not in payload["arguments"]
     assert run(codex,"--version").strip()=="codex-cli "+payload["tested_version"]

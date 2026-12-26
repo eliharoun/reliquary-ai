@@ -1,4 +1,5 @@
 use super::*;
+use rlq_vault::fsx::ClientConfig;
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -23,7 +24,7 @@ impl Client {
             ),
             Client::ClaudeCode => (
                 "claude",
-                None,
+                Some("2.1.153"),
                 vec![
                     "mcp",
                     "add",
@@ -179,7 +180,67 @@ fn append_server(before: &str, program: &str, args: &[String]) -> Result<String>
     Ok(text)
 }
 
+// Preserve the original byte representation, including unrelated numbers,
+// whitespace and escapes. Reject duplicates before locating the insertion.
+fn insert_claude(before: &str, program: &str, args: &[String]) -> Result<String> {
+    if std::iter::once(program)
+        .chain(args.iter().map(String::as_str))
+        .any(|v| v.contains("${"))
+    {
+        return Err(Fault::Invalid);
+    }
+    let parse = |s: &str| records::parse(s.as_bytes()).map_err(|_| Fault::Invalid);
+    let mut expected = parse(before)?;
+    let root = expected.as_object_mut().ok_or(Fault::Invalid)?;
+    if root
+        .keys()
+        .any(|k| k.eq_ignore_ascii_case("mcpServers") && k != "mcpServers")
+    {
+        return Err(Fault::Invalid);
+    }
+    let present = root.contains_key("mcpServers");
+    let empty = root.is_empty();
+    let servers = root
+        .entry("mcpServers")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or(Fault::Invalid)?;
+    if servers.keys().any(|k| k.eq_ignore_ascii_case("reliquary")) {
+        return Err(Fault::Changed);
+    }
+    let entry = json!({"type":"stdio","command":program,"args":args,"env":{}});
+    let (object, member, comma) = if present {
+        let raw: std::collections::BTreeMap<String, &serde_json::value::RawValue> =
+            serde_json::from_str(before).map_err(|_| Fault::Invalid)?;
+        let object = raw.get("mcpServers").ok_or(Fault::Invalid)?.get();
+        (
+            object,
+            format!(r#""reliquary":{entry}"#),
+            !servers.is_empty(),
+        )
+    } else {
+        (
+            before.trim_start(),
+            format!(r#""mcpServers":{{"reliquary":{entry}}}"#),
+            !empty,
+        )
+    };
+    let rest = object.strip_prefix('{').ok_or(Fault::Invalid)?;
+    let offset = (rest.as_ptr() as usize)
+        .checked_sub(before.as_ptr() as usize)
+        .ok_or(Fault::Invalid)?;
+    let (head, tail) = before.split_at_checked(offset).ok_or(Fault::Invalid)?;
+    let proposed = format!("{head}{member}{}{tail}", if comma { "," } else { "" });
+    servers.insert("reliquary".into(), entry);
+    if proposed.len() > 1 << 20 || parse(&proposed)? != expected {
+        return Err(Fault::Invalid);
+    }
+    Ok(proposed)
+}
+
 pub(super) struct Install {
+    config: ClientConfig,
+    pub destination: &'static str,
     pub dir: Directory,
     pub vault: String,
     pub baseline: String,
@@ -190,27 +251,68 @@ pub(super) struct Install {
 }
 impl Install {
     pub fn apply(&self) -> Result<()> {
-        self.dir
-            .append_client_config(&self.path, self.original.as_deref(), &self.proposed)?;
+        self.dir.append_client_config(
+            self.config,
+            &self.path,
+            self.original.as_deref(),
+            &self.proposed,
+        )?;
         Ok(())
     }
 }
 impl Context {
     pub(super) fn install_review(&self, r: &Registration) -> Result<Install> {
-        if self.caller != "cli" || r != &Client::Codex.registration(r.inventory) {
+        let (config, variable, default, destination) =
+            if r == &Client::Codex.registration(r.inventory) {
+                (
+                    ClientConfig::Codex,
+                    "CODEX_HOME",
+                    Some(".codex"),
+                    "CODEX_HOME/config.toml",
+                )
+            } else if r == &Client::ClaudeCode.registration(r.inventory) {
+                (
+                    ClientConfig::Claude,
+                    "CLAUDE_CONFIG_DIR",
+                    None,
+                    "CLAUDE_CONFIG_DIR/.claude.json",
+                )
+            } else {
+                return Err(Fault::Restricted);
+            };
+        if self.caller != "cli" {
             return Err(Fault::Restricted);
         }
-        let path = host_path(match std::env::var_os("CODEX_HOME") {
-            Some(value) => value.into(),
-            None => directories::BaseDirs::new()
-                .ok_or(Fault::Missing)?
-                .home_dir()
-                .join(".codex"),
+        let explicit = std::env::var_os(variable);
+        let default_home = explicit.is_none() && default.is_none();
+        let path = host_path(match explicit {
+            Some(path) => path.into(),
+            None => {
+                let base = directories::BaseDirs::new().ok_or(Fault::Missing)?;
+                let home = base.home_dir();
+                default.map_or_else(|| home.to_owned(), |folder| home.join(folder))
+            }
         })?;
-        separate(&self.vault, &path)?;
-        separate(&self.home, &path)?;
         let dir = Directory::absolute(&path)?;
-        let original = dir.client_config()?;
+        let destination = if default_home {
+            // A home directory can contain the vault and application state.
+            // The settings file must never be inside either of them.
+            for ancestor in path.ancestors() {
+                let id = Directory::absolute(ancestor)?.identity();
+                if id == Directory::absolute(&self.vault)?.identity()
+                    || optional(Directory::absolute(&self.home))?
+                        .is_some_and(|d| d.identity() == id)
+                {
+                    return Err(Fault::Invalid);
+                }
+            }
+            "HOME/.claude.json"
+        } else {
+            separate(&self.vault, &path)?;
+            separate(&self.home, &path)?;
+            destination
+        };
+        let original = dir.client_config(config)?;
         let v = self.open()?;
         let (program, hash) = rlq_vault::fsx::trusted_program()?;
         let parent = program.parent().ok_or(Fault::Invalid)?;
@@ -233,7 +335,14 @@ impl Context {
         if args.is_empty() {
             return Err(Fault::Invalid);
         }
-        let proposed = append_server(original.as_deref().unwrap_or_default(), program, &args)?;
+        let proposed = match config {
+            ClientConfig::Codex => {
+                append_server(original.as_deref().unwrap_or_default(), program, &args)?
+            }
+            ClientConfig::Claude => {
+                insert_claude(original.as_deref().unwrap_or("{}"), program, &args)?
+            }
+        };
         let baseline = digest(&(
             &path,
             program,
@@ -246,6 +355,8 @@ impl Context {
             v.root.identity().inode,
         ))?;
         Ok(Install {
+            config,
+            destination,
             dir,
             vault: v.id.to_string(),
             baseline,

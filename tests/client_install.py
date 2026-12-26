@@ -56,7 +56,63 @@ def trial(root):
     saved=config.read_bytes()
     run(*replay,code=4)
     run(*install,"--yes",code=4)
-    run("mcp","--install","claude-code","--yes",code=2)
+    claude=root/"claude"
+    claude.mkdir(mode=0o700)
+    env["CLAUDE_CONFIG_DIR"]=str(claude)
+    settings=claude/".claude.json"
+    command=["mcp","--install","claude-code"]
+    assert run(*command,code=4)["code"]=="NEEDS_APPROVAL"
+    prior=' { "private": "sentinel", "number": 1.23000, "mcpServers" : { "other" : {} } }\n'
+    settings.write_text(prior)
+    settings.chmod(0o600)
+    initial=files()
+    plan=run(*command,"--dry-run")
+    assert initial==files() and plan["destination"]=="CLAUDE_CONFIG_DIR/.claude.json"
+    assert plan["trust_change"] and plan["disclosure"] and not plan["execution"]
+    assert plan["input"]["registration"]["tested_version"]=="2.1.153"
+    assert "sentinel" not in json.dumps(plan) and str(root) not in json.dumps(plan)
+    stored.write_text(json.dumps(plan))
+    run(*replay,"mcp","--install","codex",code=4)
+    run(*replay,*command,"--allow-inventory",code=4)
+    env["CLAUDE_CONFIG_DIR"]=str(profile)
+    run(*replay,code=4)
+    assert not (profile/".claude.json").exists()
+    env["CLAUDE_CONFIG_DIR"]=str(claude)
+    settings.write_text(prior+" ")
+    run(*replay,code=4)
+    assert settings.read_text()==prior+" "
+    for invalid in ['[]','{"mcpServers":null}','{"mcpServers":[]}','{"a":1,"a":2}',
+                    '{"mcpServers":{"other":1,"other":2}}']:
+        settings.write_text(invalid)
+        run(*command,"--yes",code=2)
+        assert settings.read_text()==invalid
+    settings.write_text('{"mcpServers":{"RELIQUARY":{}}}')
+    run(*command,"--yes",code=4)
+    settings.write_text(prior)
+    settings.chmod(0o644)
+    run(*command,"--yes",code=6)
+    settings.chmod(0o600)
+    with settings.open("rb") as busy:
+        fcntl.flock(busy,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        run(*command,"--yes",code=9)
+    assert settings.read_text()==prior
+    stored.write_text(json.dumps(run(*command,"--dry-run")))
+    run(*replay)
+    result=settings.read_text()
+    assert '1.23000' in result and '"other" : {}' in result
+    entry=json.loads(result)["mcpServers"]["reliquary"]
+    assert entry==dict(type="stdio",command=str(cli),args=section["args"][:-1],env={})
+    assert settings.stat().st_mode&0o777==0o600
+    run(*replay,code=4)
+    run(*command,"--yes",code=4)
+    moved=root/"saved"
+    settings.rename(moved)
+    settings.symlink_to(moved)
+    run(*command,"--yes",code=6)
+    assert moved.read_text()==result
+    del env["CLAUDE_CONFIG_DIR"]
+    run(*command,"--yes","--allow-inventory")
+    assert json.loads((root/".claude.json").read_text())["mcpServers"]["reliquary"]["args"]==section["args"]
     assert config.read_bytes()==saved
     target=root/"unrelated"
     config.rename(target)

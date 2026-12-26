@@ -300,14 +300,13 @@ impl Directory {
         Ok(value)
     }
     pub fn local_config(&self) -> Result<Option<String>> {
-        self.read_toml(4096)
+        self.read_settings("config.toml", 4096)
     }
-    pub fn client_config(&self) -> Result<Option<String>> {
-        self.read_toml(1 << 20)
+    pub fn client_config(&self, config: ClientConfig) -> Result<Option<String>> {
+        self.read_settings(config.name(), 1 << 20)
     }
-    fn read_toml(&self, limit: u64) -> Result<Option<String>> {
+    fn read_settings(&self, name: &str, limit: u64) -> Result<Option<String>> {
         self.controlled()?;
-        let name = "config.toml";
         let file = match self.read(name) {
             Err(Failure(io::ErrorKind::NotFound)) => return Ok(None),
             result => result?,
@@ -1229,17 +1228,46 @@ pub fn trusted_program() -> Result<(std::path::PathBuf, String)> {
     folder.same(name, &file)?;
     Ok((path, hash))
 }
+#[derive(Clone, Copy)]
+pub enum ClientConfig {
+    Codex,
+    Claude,
+}
+impl ClientConfig {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Codex => "config.toml",
+            Self::Claude => ".claude.json",
+        }
+    }
+}
 impl Directory {
     pub fn append_client_config(
         &self,
+        config: ClientConfig,
         profile: &std::path::Path,
         expected: Option<&str>,
         text: &str,
     ) -> Result<()> {
         let _lock = self.creation_lock()?;
         self.controlled()?;
-        let name = "config.toml";
-        ensure(text.len() <= 1 << 20 && text.starts_with(expected.unwrap_or_default()))?;
+        let name = config.name();
+        let prior = expected.unwrap_or_default();
+        ensure(text.len() <= 1 << 20 && text.len() > prior.len())?;
+        // Require a single insertion. The client adapter separately checks
+        // the parsed document and the exact approved registration.
+        let prefix = prior
+            .bytes()
+            .zip(text.bytes())
+            .take_while(|(a, b)| a == b)
+            .count();
+        ensure(
+            text.as_bytes()
+                .ends_with(prior.as_bytes().get(prefix..).ok_or(INVALID)?),
+        )?;
+        if matches!(config, ClientConfig::Codex) {
+            ensure(text.starts_with(prior))?;
+        }
         let previous = if expected.is_some() {
             let file = self.read(name)?;
             Some(ExclusiveFile::acquire(file)?)
@@ -1248,7 +1276,7 @@ impl Directory {
         };
         ensure(
             Self::absolute(profile)?.identity() == self.identity()
-                && self.client_config()?.as_deref() == expected,
+                && self.client_config(config)?.as_deref() == expected,
         )?;
         if let Some(old) = &previous {
             self.same(name, &old.0)?
@@ -1262,7 +1290,7 @@ impl Directory {
         )?;
         ensure(
             Self::absolute(profile)?.identity() == self.identity()
-                && self.client_config()?.as_deref() == Some(text),
+                && self.client_config(config)?.as_deref() == Some(text),
         )
     }
 }

@@ -706,15 +706,6 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             }
             let client = Client::parse(&client)?;
             let registration = client.registration(allow_inventory);
-            if client == Client::ClaudeCode {
-                if !o.dry_run || o.yes || stored.is_some() {
-                    return Err(Fault::Unsupported);
-                }
-                return Ok((
-                    0,
-                    success("mcp.install", json!(registration), &[t("client-review")]),
-                ));
-            }
             Input::InstallClient { registration }
         }
         #[cfg(feature = "mcp")]

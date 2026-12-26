@@ -740,6 +740,7 @@ impl Context {
         }
         let mut engine_damage = vec![];
         let mut cache_destination = None;
+        let mut client_destination = None;
         let mut cleanup_destination = None;
         let mut copy_bytes = 0u64;
         #[cfg(feature = "https")]
@@ -911,6 +912,7 @@ impl Context {
             }
             Input::InstallClient { registration } => {
                 let review = self.install_review(registration)?;
+                client_destination = Some(review.destination);
                 (review.dir, Some(review.vault), review.baseline, review.peak)
             }
             Input::Restore { .. } | Input::SaveChat | Input::ClearHistory => {
@@ -1311,7 +1313,7 @@ impl Context {
                 Input::ChatHistory { .. }
                 | Input::GatewayPort { .. }
                 | Input::DefaultVault { .. } => "RELIQUARY_HOME/config.toml".into(),
-                Input::InstallClient { .. } => "CODEX_HOME/config.toml".into(),
+                Input::InstallClient { .. } => client_destination.ok_or(Fault::Invalid)?.into(),
                 Input::SourceAlerts { .. } | Input::RememberFit => {
                     self.home.to_str().ok_or(Fault::Invalid)?.into()
                 }
