@@ -3,6 +3,7 @@ from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
+import platform
 import struct
 import sys
 import subprocess
@@ -34,19 +35,22 @@ HASH=sha256(DATA).hexdigest()
 SPLIT=sys.argv[1:]==["--split"]
 FILES=({f"sample-Q4_K_M-0000{i+1}-of-00002.gguf":gguf(split=i) for i in (1,0)}
        if SPLIT else {NAME:DATA})
+SECOND_REV="2"*40
+SMALL={"small-Q4_K_M.gguf":gguf()}
 class Origin(BaseHTTPRequestHandler):
     def log_message(self,*args):
         pass
     def do_GET(self):
         assert "Authorization" not in self.headers
-        if self.path==f"/api/models/{REPO}/revision/{REV}?blobs=true":
-            data=json.dumps(dict(id=REPO,sha=REV,private=False,gated=False,siblings=[
-                dict(rfilename=name,size=len(raw),lfs=dict(size=len(raw),sha256=sha256(raw).hexdigest())) for name,raw in FILES.items()])).encode()
+        revision,files=(SECOND_REV,SMALL) if LARGE and SECOND_REV in self.path else (REV,FILES)
+        if self.path==f"/api/models/{REPO}/revision/{revision}?blobs=true":
+            data=json.dumps(dict(id=REPO,sha=revision,private=False,gated=False,siblings=[
+                dict(rfilename=name,size=len(raw),lfs=dict(size=len(raw),sha256=sha256(raw).hexdigest())) for name,raw in files.items()])).encode()
             self.send_response(200)
         else:
             name=self.path.rsplit("/",1)[-1]
-            assert self.path==f"/{REPO}/resolve/{REV}/{name}"
-            raw=FILES[name]
+            assert self.path==f"/{REPO}/resolve/{revision}/{name}"
+            raw=files[name]
             first,last=map(int,self.headers["Range"].removeprefix("bytes=").split("-"))
             assert first>=0 and first % (8<<20)==0 and last+1==min(first+(8<<20),len(raw))
             data=memoryview(raw)[first:last+1]
@@ -79,6 +83,8 @@ def trial(root):
         thread.start()
         try:
             run("save",REPO,"--name","sample","--revision",REV,"--variant","gguf","--yes")
+            if LARGE:
+                run("save",REPO,"--name","small","--revision",SECOND_REV,"--variant","gguf","--yes")
         finally:
             server.shutdown()
             thread.join()
@@ -120,7 +126,32 @@ def trial(root):
         assert sample["below_threshold"]==(sample["bytes_per_second"]<200_000_000)
         assert sample["copy_bytes"]==len(DATA) and sample["copy_peak_bytes"]==2*len(DATA)+(64<<20)
         assert not report["execution"] and before=={p:p.lstat().st_mtime_ns for p in root.rglob("*")}
-        print("Full 256 MiB read sample, copy estimate and read-only preview passed")
+        assert sample["required_local_bytes"]==sample["copy_peak_bytes"]+(2<<30)
+        assert sample["local_space_sufficient"]==(sample["local_shortfall_bytes"]==0)
+        assert "runtime_peak_bytes" not in sample
+        rows=run("check","--drill",code=6)["outcomes"]
+        assert len(rows)==2 and all(r["status"]=="missing_runtime" for r in rows)
+        row,other=sorted(rows,key=lambda r:r["drive_read"]["copy_bytes"],reverse=True)
+        observed=row["drive_read"]
+        assert other["drive_read"]["bytes_per_second"]==observed["bytes_per_second"]
+        assert other["drive_read"]["copy_bytes"]==len(gguf())
+        assert "drive_read" not in run("run","small","--dry-run")
+        assert observed["sample_bytes"]==256<<20 and observed["bytes_per_second"]>0
+        assert observed["copy_bytes"]==len(DATA) and observed["required_local_bytes"]==sample["required_local_bytes"]
+        assert not row["execution"] and before=={p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+        if sys.platform=="darwin" and platform.machine()=="arm64":
+            from runtime_selection import exercise
+            exercise(root,vault,run,budget=True)
+        file,=vault.glob("models/*/*/files/"+NAME)
+        with file.open("r+b") as f:
+            f.seek(-1,2)
+            f.write(b"x")
+        before={p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+        damaged=run("check","--drill",code=6)["outcomes"]
+        assert sorted(r["status"] for r in damaged)==["failed_verification","missing_runtime"]
+        assert all("drive_read" not in r for r in damaged)
+        assert before=={p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+        print("One 256 MiB sample across models, checked copy budget and rejection of damaged samples passed")
         return
     assert "drive_read" not in report
     if sys.argv[1:] == ["--runtime-selection"]:

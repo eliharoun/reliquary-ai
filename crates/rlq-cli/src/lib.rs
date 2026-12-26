@@ -658,6 +658,25 @@ fn drive_summary(out: &mut String, sample: &Value) {
             memory_size(bytes)
         ));
     }
+    if let Some(required) = sample.get("required_local_bytes").and_then(Value::as_u64) {
+        let label = if sample.get("runtime_peak_bytes").is_some() {
+            "drive-combined"
+        } else {
+            "drive-copy-peak"
+        };
+        out.push_str(&format!("\n{}  {}", t(label), memory_size(required)));
+    }
+    if let Some(shortfall) = sample
+        .get("local_shortfall_bytes")
+        .and_then(Value::as_u64)
+        .filter(|n| *n > 0)
+    {
+        out.push_str(&format!(
+            "\n{}  {}",
+            t("drive-shortfall"),
+            memory_size(shortfall)
+        ));
+    }
     let message = if sample.get("same_volume") == Some(&Value::Bool(true)) {
         "drive-same"
     } else if sample.get("local_space_sufficient") == Some(&Value::Bool(true)) {
@@ -684,6 +703,15 @@ fn drive_advice_depends_on_capacity_and_volume() {
         assert!(out.contains(&t(key)));
         assert_eq!(out.contains("rlq copy"), slow && free && !same);
     }
+    let mut out = String::new();
+    drive_summary(
+        &mut out,
+        &json!({"bytes_per_second":100,"below_threshold":true,"same_volume":false,
+        "local_space_sufficient":false,"required_local_bytes":4294967296u64,"runtime_peak_bytes":1024,
+        "local_shortfall_bytes":512}),
+    );
+    assert!(out.contains(&t("drive-combined")) && out.contains("4.00 GiB"));
+    assert!(out.contains("512 B") && !out.contains("rlq copy"));
 }
 
 fn cache_summary(out: &mut String, item: &Value, flag: &str) {

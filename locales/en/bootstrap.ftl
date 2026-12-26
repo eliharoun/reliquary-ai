@@ -616,7 +616,10 @@ space-engine-unknown = Engine storage is unknown and excluded from this budget.
 drive-sampled = Observed read speed over 256 MiB, including any system cache
 drive-copy-size = Model data for a local copy
 drive-same = Reads were below 200 MB/s. Local storage is on the same volume. A second folder here may not help.
-drive-no-space = Reads were below 200 MB/s. The local volume lacks space for a new copy and the safety reserve.
+drive-copy-peak = Local space for the copy and reserve, excluding the runtime
+drive-combined = Local space for the copy, runtime and reserve
+drive-shortfall = Additional local space needed
+drive-no-space = Reads were below 200 MB/s. The local volume lacks space for the estimated work and safety reserve.
 drive-copy = Reads were below 200 MB/s. A faster local vault may help.
     Preview with rlq copy LOCAL_VAULT --model MODEL --dry-run.
     To clean up, verify the original first. From the local vault, use

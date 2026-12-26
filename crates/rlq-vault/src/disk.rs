@@ -19,7 +19,7 @@ pub mod assets;
 mod chat;
 pub use chat::ChatInputs;
 mod rate;
-pub use rate::{SAMPLE_BYTES, inspect_run};
+pub use rate::{RunReads, SAMPLE_BYTES, inspect_run};
 mod runtime_removal;
 pub use runtime_removal::{ModelCleanup, RuntimeCleanup, RuntimeRemoval};
 mod publish;

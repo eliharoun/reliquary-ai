@@ -1027,6 +1027,10 @@ pub struct DriveRead {
     pub below_threshold: bool,
     pub copy_bytes: u64,
     pub copy_peak_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime_peak_bytes: Option<u64>,
+    pub required_local_bytes: u64,
+    pub local_shortfall_bytes: u64,
     pub local_space_sufficient: bool,
     pub same_volume: bool,
 }

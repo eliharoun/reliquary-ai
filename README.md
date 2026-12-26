@@ -304,7 +304,9 @@ An eligible model can return `runtime_checks_pending` with the selected version,
 
 For a text model that passes the preliminary checks, the preview and offline drill show the context in tokens, the number of verified weight files, their total size and a SHA-256 for the ordered list. This digest covers the signed file names, lengths and hashes across all shards. The individual paths stay private. A selected engine also shows its server SHA-256, signed library count and combined code size.
 
-For an eligible stored-model run, the preview times 256 MiB of GGUF reads during verification. Smaller inputs have no speed result. The observed rate can include system cache hits and excludes hashing time. It is session information only. Below 200 MB/s, the preview compares a fresh copy estimate with free space on the local profile volume, preserving 2 GiB. A separate volume may still share a physical drive.
+A run preview or offline drill times 256 MiB of GGUF reads during verification. A drill shares one sample across eligible models on the vault. Only intact, confirmed models contribute. Smaller totals have no speed result. The observed rate can include system cache hits and excludes hashing time. It stays within the current inspection.
+
+Below 200 MB/s, the preview compares the peak space for a fresh model copy with free space on the local profile volume. When a signed runtime is selected, the calculation includes its outstanding cache copy and temporary session files. Otherwise runtime costs remain unknown. The estimate keeps a single 2 GiB reserve. Each model is a separate option. A separate volume may still share a physical drive.
 
 To use a faster local vault, preview `rlq copy LOCAL_VAULT --model MODEL --dry-run` with the actual destination. The copy plan checks that destination separately. Verify the original before moving an unwanted duplicate to the local vault's trash. The speed check never creates or deletes a copy.
 

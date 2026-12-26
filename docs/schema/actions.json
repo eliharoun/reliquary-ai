@@ -1028,8 +1028,26 @@
             "minimum": 0,
             "type": "integer"
           },
+          "local_shortfall_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "local_space_sufficient": {
             "type": "boolean"
+          },
+          "required_local_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "runtime_peak_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "same_volume": {
             "type": "boolean"
@@ -1046,6 +1064,8 @@
           "below_threshold",
           "copy_bytes",
           "copy_peak_bytes",
+          "required_local_bytes",
+          "local_shortfall_bytes",
           "local_space_sufficient",
           "same_volume"
         ],
@@ -5362,8 +5382,26 @@
             "minimum": 0,
             "type": "integer"
           },
+          "local_shortfall_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "local_space_sufficient": {
             "type": "boolean"
+          },
+          "required_local_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "runtime_peak_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "same_volume": {
             "type": "boolean"
@@ -5380,6 +5418,8 @@
           "below_threshold",
           "copy_bytes",
           "copy_peak_bytes",
+          "required_local_bytes",
+          "local_shortfall_bytes",
           "local_space_sufficient",
           "same_volume"
         ],
@@ -5715,8 +5755,26 @@
             "minimum": 0,
             "type": "integer"
           },
+          "local_shortfall_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "local_space_sufficient": {
             "type": "boolean"
+          },
+          "required_local_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "runtime_peak_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "same_volume": {
             "type": "boolean"
@@ -5733,6 +5791,8 @@
           "below_threshold",
           "copy_bytes",
           "copy_peak_bytes",
+          "required_local_bytes",
+          "local_shortfall_bytes",
           "local_space_sufficient",
           "same_volume"
         ],

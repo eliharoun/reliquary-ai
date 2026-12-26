@@ -257,6 +257,38 @@ impl Context {
     }
 }
 
+impl DriveRead {
+    fn new(speed: u64, bytes: u64, same_volume: bool, free: u64) -> Result<Self> {
+        let copy_peak_bytes = fresh_copy_peak(bytes)?;
+        let required_local_bytes = copy_peak_bytes.checked_add(2 << 30).ok_or(Fault::Invalid)?;
+        Ok(Self {
+            sample_bytes: disk::SAMPLE_BYTES,
+            bytes_per_second: speed,
+            below_threshold: speed < 200_000_000,
+            same_volume,
+            copy_bytes: bytes,
+            copy_peak_bytes,
+            runtime_peak_bytes: None,
+            required_local_bytes,
+            local_shortfall_bytes: required_local_bytes.saturating_sub(free),
+            local_space_sufficient: required_local_bytes <= free,
+        })
+    }
+    fn with_runtime(&mut self, cache: u64, session: u64, free: u64) -> Result<()> {
+        let peak = cache.checked_add(session).ok_or(Fault::Invalid)?;
+        let required = self
+            .copy_peak_bytes
+            .checked_add(peak)
+            .and_then(|n| n.checked_add(2 << 30))
+            .ok_or(Fault::Invalid)?;
+        self.runtime_peak_bytes = Some(peak);
+        self.required_local_bytes = required;
+        self.local_shortfall_bytes = required.saturating_sub(free);
+        self.local_space_sufficient = required <= free;
+        Ok(())
+    }
+}
+
 impl Context {
     /// This inspection cannot authorise a subsequent launch.
     pub fn run_check(&self, selector: &str, context: Option<u64>) -> Result<RunCheck> {
@@ -285,17 +317,12 @@ impl Context {
         if let Some(speed) = rate
             && matches!(report.status, RunStatus::MissingRuntime)
         {
-            let peak = fresh_copy_peak(bytes)?;
-            let free = local.available()?.1;
-            report.drive_read = Some(DriveRead {
-                sample_bytes: disk::SAMPLE_BYTES,
-                bytes_per_second: speed,
-                below_threshold: speed < 200_000_000,
-                same_volume: local.identity().device == dir.identity().device,
-                copy_bytes: bytes,
-                copy_peak_bytes: peak,
-                local_space_sufficient: peak.checked_add(2 << 30).is_some_and(|n| n <= free),
-            });
+            report.drive_read = Some(DriveRead::new(
+                speed,
+                bytes,
+                local.identity().device == dir.identity().device,
+                local.available()?.1,
+            )?);
         }
         dir.verify()?;
         v.unchanged()?;
@@ -315,6 +342,18 @@ impl Context {
             return Ok(report);
         }
         if let Some(candidate) = self.native_candidate(&v, key, pin)? {
+            if let Some(read) = report.drive_read.as_mut() {
+                let free = self
+                    .local(false)?
+                    .ok_or(Fault::UnknownIdentity)?
+                    .available()?
+                    .1;
+                read.with_runtime(
+                    candidate.cache_peak_bytes,
+                    candidate.session_peak_bytes,
+                    free,
+                )?;
+            }
             report.runtime = Some(candidate);
             report.status = RunStatus::RuntimeChecksPending;
         }
@@ -451,6 +490,8 @@ impl Context {
         let local = self.local(false)?;
         let generation = v.generation(&self.vault)?;
         let mut outcomes = vec![];
+        let mut reads = disk::RunReads::new(&v);
+        let mut copies = Vec::new();
         let failed = |id: String| RunCheck {
             inputs: None,
             drive_read: None,
@@ -476,13 +517,18 @@ impl Context {
                     let model = info(&dir, &v, local.as_ref(), format!("{name}/{leaf}"))?;
                     id.clone_from(&model.id);
                     let check =
-                        disk::inspect(&v, local.as_ref().ok_or(Fault::UnknownIdentity)?, &dir)?;
+                        reads.inspect(local.as_ref().ok_or(Fault::UnknownIdentity)?, &dir)?;
                     if check.pin.model.to_string() != model.id
                         || check.pin.content != model.content_id
                     {
                         return Err(Fault::Changed);
                     }
-                    self.assess(&v, &dir, model, check, None)
+                    let bytes = model.total_bytes;
+                    let row = self.assess(&v, &dir, model, check, None)?;
+                    if matches!(row.status, RunStatus::MissingRuntime) {
+                        copies.push((outcomes.len(), bytes));
+                    }
+                    Ok(row)
                 };
                 let mut inspect = inspect;
                 let result = match inspect() {
@@ -519,6 +565,21 @@ impl Context {
                     }
                     Err(fault) => return Err(fault),
                 }
+            }
+        }
+        if let Some(speed) = reads.rate()
+            && !copies.is_empty()
+        {
+            let home = local.as_ref().ok_or(Fault::UnknownIdentity)?;
+            let same = home.identity().device == v.root.identity().device;
+            let free = home.available()?.1;
+            for (index, bytes) in copies {
+                let row = outcomes.get_mut(index).ok_or(Fault::Changed)?;
+                let mut read = DriveRead::new(speed, bytes, same, free)?;
+                if let Some(runtime) = &row.runtime {
+                    read.with_runtime(runtime.cache_peak_bytes, runtime.session_peak_bytes, free)?;
+                }
+                row.drive_read = Some(read);
             }
         }
         v.unchanged()?;
@@ -871,5 +932,28 @@ fn suggestions_exclude_uncertain_entries_and_break_ties_by_identity() -> Result<
         .filter_map(|r| r.smaller_model.as_ref().map(|m| m.model_id.as_str()))
         .collect::<Vec<_>>();
     assert_eq!(suggested, ["b", "a"]);
+    Ok(())
+}
+
+#[test]
+fn local_copy_and_runtime_share_one_reserve() -> Result<()> {
+    let data = 256 << 20;
+    let copy = fresh_copy_peak(data)?;
+    let reserve = 2 << 30;
+    let free = copy + reserve;
+    let mut sample = DriveRead::new(199_999_999, data, false, free)?;
+    assert!(sample.local_space_sufficient && sample.below_threshold);
+    assert_eq!(sample.required_local_bytes, free);
+    assert_eq!(sample.runtime_peak_bytes, None);
+    sample.with_runtime(1024, 512, free)?;
+    assert!(!sample.local_space_sufficient);
+    assert_eq!(sample.local_shortfall_bytes, 1536);
+    assert_eq!(sample.required_local_bytes, free + 1536);
+    sample.with_runtime(0, 512, free + 512)?;
+    assert!(sample.local_space_sufficient);
+    assert_eq!(sample.local_shortfall_bytes, 0);
+    assert_eq!(sample.runtime_peak_bytes, Some(512));
+    assert!(sample.with_runtime(u64::MAX, 1, free).is_err());
+    assert!(sample.with_runtime(u64::MAX - copy, 0, free).is_err());
     Ok(())
 }

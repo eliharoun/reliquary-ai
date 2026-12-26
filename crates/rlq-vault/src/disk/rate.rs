@@ -72,23 +72,54 @@ impl<S: Snapshot> Snapshot for Observed<'_, S> {
     }
 }
 
+/// One read-only inspection session on a single vault. Partial measurements
+/// are committed only after the entire model and recovery data pass review.
+pub struct RunReads<'a> {
+    vault: &'a Vault,
+    meter: Meter,
+}
+impl<'a> RunReads<'a> {
+    pub fn new(vault: &'a Vault) -> Self {
+        Self {
+            vault,
+            meter: Meter::default(),
+        }
+    }
+    pub fn inspect(&mut self, local: &Directory, dir: &Directory) -> Result<Check> {
+        ensure(dir.identity().device == self.vault.root.identity().device)?;
+        if self.meter.bytes == SAMPLE_BYTES {
+            // Keep all integrity checks, without timing the subsequent reads.
+            return super::inspect(self.vault, local, dir);
+        }
+        let (r, _) = auth(self.vault, dir, None)?;
+        let pin = local.pin(self.vault.id, r.pin().model)?;
+        let meter = Cell::new(self.meter);
+        let check = examine_progress(
+            self.vault,
+            dir,
+            pin.as_ref(),
+            Some(&meter),
+            None,
+            |_, _, _| Ok(()),
+        )?;
+        if check.intact() {
+            self.meter = meter.get();
+        }
+        Ok(check)
+    }
+    pub fn rate(&self) -> Option<u64> {
+        self.meter.rate()
+    }
+}
+
 pub fn inspect_run(
     vault: &Vault,
     local: &Directory,
     dir: &Directory,
 ) -> Result<(Check, Option<u64>)> {
-    let (r, _) = auth(vault, dir, None)?;
-    let pin = local.pin(vault.id, r.pin().model)?;
-    let meter = Cell::default();
-    let check = examine_progress(vault, dir, pin.as_ref(), Some(&meter), None, |_, _, _| {
-        Ok(())
-    })?;
-    let rate = if check.intact() {
-        meter.get().rate()
-    } else {
-        None
-    };
-    Ok((check, rate))
+    let mut reads = RunReads::new(vault);
+    let check = reads.inspect(local, dir)?;
+    Ok((check, reads.rate()))
 }
 
 #[test]

@@ -9,7 +9,7 @@ import subprocess
 import tarfile
 
 
-def exercise(root, vault, run):
+def exercise(root, vault, run, *, budget=False):
     key = Ed25519PrivateKey.generate()
     public = "ed25519:" + b64encode(key.public_key().public_bytes_raw()).decode()
     binary = root/"stub"
@@ -71,6 +71,27 @@ def exercise(root, vault, run):
         row, = report["outcomes"]
         assert not row["execution"] and not row["history"]
         return row
+
+    if budget:
+        install("v1.10.0","13.3")
+        def verify_cost(row,cached):
+            assert row["status"]=="runtime_checks_pending" and not row["execution"]
+            runtime=row["runtime"]
+            read=row["drive_read"]
+            assert runtime["cache_verified"]==cached
+            assert (runtime["cache_peak_bytes"]==0)==cached
+            assert read["runtime_peak_bytes"]==runtime["cache_peak_bytes"]+runtime["session_peak_bytes"]
+            assert read["required_local_bytes"]==read["copy_peak_bytes"]+read["runtime_peak_bytes"]+(2<<30)
+        verify_cost(check(),False)
+        run("engines","cache","v1.10.0",target,"--verify-key",public,"--yes")
+        before = {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+        rows=run("check","--drill","--verify-key",public,code=6)["outcomes"]
+        assert len(rows)==2
+        for row in rows:
+            verify_cost(row,True)
+        assert before=={p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+        print("Signed runtime costs with and without a verified private cache passed")
+        return
 
     assert check()["status"] == "missing_runtime"
     assert drill()["status"]=="missing_runtime"
