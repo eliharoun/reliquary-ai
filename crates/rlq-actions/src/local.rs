@@ -635,6 +635,12 @@ impl Context {
             if let Some(inverse) = catalogue.inverse.get(&vault.id.to_string()) {
                 let action = inverse.input();
                 match inverse {
+                    Inverse::GatewayPort { current, .. } => {
+                        let local = self.local(false)?.ok_or(Fault::Missing)?;
+                        if preferences::port(&local)? != *current {
+                            return Err(Fault::Changed);
+                        }
+                    }
                     Inverse::DefaultVault { current, .. } => {
                         let local = self.local(false)?.ok_or(Fault::Missing)?;
                         if preferences::read(&local)? != *current {
@@ -863,8 +869,8 @@ impl Context {
                 backup = Some(item.backup);
                 (b.dst.root, Some(b.dst.id.to_string()), b.baseline, peak)
             }
-            Input::DefaultVault { vault } => {
-                let change = self.default_change(&catalogue, vault)?;
+            Input::GatewayPort { .. } | Input::DefaultVault { .. } => {
+                let change = self.preference_change(&catalogue, &input)?;
                 (change.local, Some(change.scope), change.baseline, 0)
             }
             Input::Forget { vault } => {
@@ -1068,6 +1074,9 @@ impl Context {
             destination: match &input {
                 Input::SaveComparison { .. } => {
                     format!("RELIQUARY_HOME/{}", compare::delivery::name(id))
+                }
+                Input::GatewayPort { .. } | Input::DefaultVault { .. } => {
+                    "RELIQUARY_HOME/config.toml".into()
                 }
                 Input::InstallClient { .. } => "CODEX_HOME/config.toml".into(),
                 Input::SourceAlerts { .. } | Input::RememberFit => {
@@ -1638,8 +1647,8 @@ impl Context {
                 (self.open()?.id, None)
             }
             Input::Sources { .. } | Input::Register => (self.open()?.id, None),
-            Input::DefaultVault { vault } => {
-                let change = self.default_change(&catalogue, vault)?;
+            Input::GatewayPort { .. } | Input::DefaultVault { .. } => {
+                let change = self.preference_change(&catalogue, effective)?;
                 (change.commit(&mut catalogue, &_lock, p)?, None)
             }
             Input::Forget { vault } => {
@@ -1927,7 +1936,10 @@ impl Context {
                 (v.id, Some(m.id))
             }
         };
-        if !matches!(effective, Input::DefaultVault { .. }) {
+        if !matches!(
+            effective,
+            Input::DefaultVault { .. } | Input::GatewayPort { .. }
+        ) {
             if !matches!(
                 input,
                 Input::InstallClient { .. }

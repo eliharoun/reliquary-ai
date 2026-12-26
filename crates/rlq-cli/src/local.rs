@@ -156,6 +156,7 @@ fn settings_menu(o: &Options) -> Result<Cmd> {
         "cancel",
         "settings-alert-on",
         "settings-alert-off",
+        "settings-port",
     ]
     .map(t);
     let (field, model, value) = match choice(o, &options)? {
@@ -175,6 +176,7 @@ fn settings_menu(o: &Options) -> Result<Cmd> {
         ),
         7 => ("source-alerts", "on".into(), None),
         8 => ("source-alerts", "off".into(), None),
+        9 => ("port", line("choose-port")?, None),
         _ => return Err(Fault::Cancelled),
     };
     Ok(Cmd::Settings {
@@ -759,6 +761,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                         | Input::EmptyTrash { .. }
                         | Input::Undo
                         | Input::DefaultVault { .. }
+                        | Input::GatewayPort { .. }
                         | Input::Priority { .. }
                         | Input::PackExport { .. }
                         | Input::PackSave { .. }
@@ -1070,6 +1073,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 },
             },
             ("default-vault", None) => cx.default_input(&model)?,
+            ("port", None) => Context::port_input(&model)?,
             ("priority", Some(value @ ("high" | "normal"))) => Input::Priority {
                 model,
                 high: value == "high",

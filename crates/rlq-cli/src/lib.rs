@@ -130,8 +130,8 @@ enum Cmd {
         model: String,
         #[arg(long = "for")]
         client: String,
-        #[arg(long, default_value_t = 8642)]
-        port: u16,
+        #[arg(long)]
+        port: Option<u16>,
         #[arg(long)]
         context: Option<u64>,
     },
@@ -257,7 +257,7 @@ enum Drive {
 enum Setting {
     Get,
     Set {
-        #[arg(value_parser=["priority","copies","default-vault","source-alerts"])]
+        #[arg(value_parser=["priority","copies","default-vault","source-alerts","port"])]
         field: String,
         model: String,
         value: Option<String>,
@@ -354,6 +354,9 @@ fn settings_text(data: &Value) -> String {
         Some(id) => format!("{}  {}", t("current-default"), safe(id)),
         None => t("no-default-vault"),
     }];
+    if let Some(port) = data.get("port").and_then(Value::as_u64) {
+        rows.push(format!("{}  {port}", t("gateway-port")));
+    }
     let high = data
         .get("high")
         .and_then(Value::as_object)

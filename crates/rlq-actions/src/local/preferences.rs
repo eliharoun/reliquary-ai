@@ -2,61 +2,76 @@
 use super::*;
 use serde_json::{Value, json};
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Default, PartialEq, Clone)]
 #[serde(deny_unknown_fields)]
 struct Preferences {
     default_vault: Option<String>,
+    port: Option<u16>,
 }
 
-fn parse(text: &str) -> Result<Option<String>> {
+fn parse(text: &str) -> Result<Preferences> {
     let pref = toml::from_str::<Preferences>(text).map_err(|_| Fault::Invalid)?;
     if let Some(id) = &pref.default_vault {
         records::id(id).map_err(|_| Fault::Invalid)?;
     }
-    Ok(pref.default_vault)
+    if pref.port == Some(0) {
+        return Err(Fault::Invalid);
+    }
+    Ok(pref)
 }
 pub(super) fn read(local: &Directory) -> Result<Option<String>> {
+    Ok(config(local)?.default_vault)
+}
+fn config(local: &Directory) -> Result<Preferences> {
     parse(local.local_config()?.as_deref().unwrap_or_default())
+}
+pub(super) fn port(local: &Directory) -> Result<Option<u16>> {
+    Ok(config(local)?.port)
 }
 pub fn settings(home: &Path) -> Result<Value> {
     let Some(local) = optional(Directory::absolute(&host_path(home.to_owned())?))? else {
-        return Ok(view(Catalogue::default(), None));
+        return Ok(view(Catalogue::default(), Preferences::default()));
     };
     local.require_local_write()?;
-    Ok(view(read_catalogue(&local)?, read(&local)?))
+    Ok(view(read_catalogue(&local)?, config(&local)?))
 }
-fn view(c: Catalogue, default: Option<String>) -> Value {
-    json!({"default_vault":default,"high":c.high,"goals":c.goals,"wishes":c.wishes,"notices":c.notices,"source_alerts":c.source_alerts.keys().collect::<Vec<_>>()})
+fn view(c: Catalogue, pref: Preferences) -> Value {
+    json!({"port":pref.port.unwrap_or(DEFAULT_PORT),"default_vault":pref.default_vault,"high":c.high,"goals":c.goals,"wishes":c.wishes,"notices":c.notices,"source_alerts":c.source_alerts.keys().collect::<Vec<_>>()})
 }
 
 // Preserve comments and blank lines. Unknown fields and multi-line assignments
 // are never rewritten by a line-oriented edit.
-fn edit(old: &str, desired: Option<&str>) -> Result<String> {
-    let previous = parse(old)?;
+fn edit(old: &str, desired: &Preferences, editing_port: bool) -> Result<String> {
     let mut result = String::new();
-    let mut seen = false;
     for line in old.split_inclusive('\n') {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             result.push_str(line);
-        } else {
-            if seen || previous.is_none() || parse(line)? != previous {
-                return Err(Fault::Invalid);
-            }
-            seen = true;
-            if let Some((_, comment)) = line.split_once('#') {
-                result.push('#');
-                result.push_str(comment);
-            }
+            continue;
+        }
+        let parsed = parse(line)?;
+        if parsed.port.is_some() != editing_port {
+            result.push_str(line);
+        } else if let Some((_, comment)) = line.split_once('#') {
+            result.push('#');
+            result.push_str(comment);
         }
     }
-    if let Some(id) = desired {
+    let assignment = if editing_port {
+        desired.port.map(|p| format!("port = {p}\n"))
+    } else {
+        desired
+            .default_vault
+            .as_ref()
+            .map(|id| format!("default_vault = \"{id}\"\n"))
+    };
+    if let Some(value) = assignment {
         if !result.is_empty() && !result.ends_with('\n') {
-            result.push('\n');
+            result.push('\n')
         }
-        result.push_str(&format!("default_vault = \"{id}\"\n"));
+        result.push_str(&value);
     }
-    if result.len() > 4096 || parse(&result)?.as_deref() != desired {
+    if result.len() > 4096 || parse(&result)? != *desired {
         return Err(Fault::Invalid);
     }
     Ok(result)
@@ -68,10 +83,37 @@ pub(super) struct Change {
     pub baseline: String,
     before: Option<String>,
     after: String,
+    port: Option<PortTransition>,
     previous: Option<String>,
     current: Option<String>,
 }
 impl Context {
+    pub fn gateway_port(&self, override_port: Option<u16>) -> Result<u16> {
+        match override_port {
+            Some(0) => Err(Fault::Invalid),
+            Some(n) => Ok(n),
+            None => Ok(self
+                .local(false)?
+                .as_ref()
+                .map(port)
+                .transpose()?
+                .flatten()
+                .unwrap_or(DEFAULT_PORT)),
+        }
+    }
+    pub fn port_input(value: &str) -> Result<Input> {
+        let port = match value {
+            "default" => None,
+            _ => {
+                let n = value.parse::<u16>().map_err(|_| Fault::Invalid)?;
+                if n == 0 || n.to_string() != value {
+                    return Err(Fault::Invalid);
+                }
+                Some(n)
+            }
+        };
+        Ok(Input::GatewayPort { port })
+    }
     pub fn default_input(&self, choice: &str) -> Result<Input> {
         Ok(Input::DefaultVault {
             vault: match choice {
@@ -84,7 +126,7 @@ impl Context {
     pub fn settings(&self) -> Result<Value> {
         settings(&self.home)
     }
-    pub(super) fn default_change(&self, c: &Catalogue, desired: &Option<String>) -> Result<Change> {
+    pub(super) fn preference_change(&self, c: &Catalogue, input: &Input) -> Result<Change> {
         let v = self.open()?;
         let scope = v.id.to_string();
         let drive = c.drives.get(&scope).ok_or(Fault::UnknownIdentity)?;
@@ -94,23 +136,41 @@ impl Context {
         let local = self.local(false)?.ok_or(Fault::Missing)?;
         let before = local.local_config()?;
         let old = before.as_deref().unwrap_or_default();
-        let previous = parse(old)?;
-        if let Some(id) = desired {
-            records::id(id).map_err(|_| Fault::Invalid)?;
-            if !c.drives.contains_key(id) {
-                return Err(Fault::Missing);
+        let mut parsed = parse(old)?;
+        let (previous, current, port) = match input {
+            Input::GatewayPort { port } => {
+                if *port == Some(0) || *port == parsed.port {
+                    return Err(Fault::Invalid);
+                }
+                let transition = PortTransition {
+                    previous: parsed.port,
+                    current: *port,
+                };
+                parsed.port = *port;
+                (None, None, Some(transition))
             }
-            // A different target is only legal when restoring a recorded default.
-            if *id != scope
-                && !matches!(c.inverse.get(&scope),Some(Inverse::DefaultVault{previous:Some(prev),current}) if prev==id && current==&previous)
-            {
-                return Err(Fault::Changed);
+            Input::DefaultVault { vault: desired } => {
+                let previous = parsed.default_vault;
+                if let Some(id) = desired {
+                    records::id(id).map_err(|_| Fault::Invalid)?;
+                    if !c.drives.contains_key(id) {
+                        return Err(Fault::Missing);
+                    }
+                    if *id != scope
+                        && !matches!(c.inverse.get(&scope),Some(Inverse::DefaultVault{previous:Some(prev),current}) if prev==id && current==&previous)
+                    {
+                        return Err(Fault::Changed);
+                    }
+                }
+                if previous == *desired {
+                    return Err(Fault::Invalid);
+                }
+                parsed.default_vault = desired.clone();
+                (previous, desired.clone(), None)
             }
-        }
-        if previous == *desired {
-            return Err(Fault::Invalid);
-        }
-        let after = edit(old, desired.as_deref())?;
+            _ => return Err(Fault::Invalid),
+        };
+        let after = edit(old, &parsed, port.is_some())?;
         v.unchanged()?;
         let baseline = digest(&(
             &before,
@@ -127,7 +187,8 @@ impl Context {
             before,
             after,
             previous,
-            current: desired.clone(),
+            current,
+            port,
         })
     }
 }
@@ -147,6 +208,7 @@ impl Change {
         }
         let id = records::id(&self.scope).map_err(|_| Fault::Changed)?;
         let pending = PendingDefault {
+            port: self.port,
             operation: plan.plan_id.clone(),
             receipt: plan.plan_hash.clone(),
             scope: self.scope,
@@ -185,49 +247,67 @@ pub(super) fn reconcile(c: &mut Catalogue, local: &Directory) -> Result<()> {
     {
         return Err(Fault::Damage);
     }
-    for id in [&p.previous, &p.current].into_iter().flatten() {
-        records::id(id).map_err(|_| Fault::Damage)?;
-    }
-    if p.current == p.previous
-        || p.current
-            .as_ref()
-            .is_some_and(|id| !c.drives.contains_key(id))
-    {
+    if p.before == p.after || !c.drives.contains_key(&p.scope) {
         return Err(Fault::Damage);
     }
     let raw = local.local_config()?;
     let actual = digest(&raw)?;
-    if p.before == p.after || !c.drives.contains_key(&p.scope) {
-        return Err(Fault::Damage);
-    }
-    if actual == p.before {
-        if parse(raw.as_deref().unwrap_or_default())? != p.previous {
+    let value = parse(raw.as_deref().unwrap_or_default())?;
+    let (inverse, action) = if let Some(change) = p.port {
+        let PortTransition { previous, current } = change;
+        if p.previous.is_some()
+            || p.current.is_some()
+            || previous == current
+            || previous == Some(0)
+            || current == Some(0)
+        {
             return Err(Fault::Damage);
         }
-        return Ok(());
-    }
-    if actual != p.after || parse(raw.as_deref().ok_or(Fault::Changed)?)? != p.current {
-        return Err(Fault::Changed);
-    }
-    c.inverse
-        .retain(|_, i| !matches!(i, Inverse::DefaultVault { .. }));
-    if !p.undo {
-        c.inverse.insert(
-            p.scope.clone(),
+        if actual == p.before && value.port == previous {
+            return Ok(());
+        }
+        if actual != p.after || raw.is_none() || value.port != current {
+            return Err(Fault::Changed);
+        }
+        c.inverse
+            .retain(|_, i| !matches!(i, Inverse::GatewayPort { .. }));
+        (Inverse::GatewayPort { previous, current }, "settings.port")
+    } else {
+        for id in [&p.previous, &p.current].into_iter().flatten() {
+            records::id(id).map_err(|_| Fault::Damage)?;
+        }
+        if p.current == p.previous
+            || p.current
+                .as_ref()
+                .is_some_and(|id| !c.drives.contains_key(id))
+        {
+            return Err(Fault::Damage);
+        }
+        if actual == p.before {
+            if value.default_vault != p.previous {
+                return Err(Fault::Damage);
+            }
+            return Ok(());
+        }
+        if actual != p.after || raw.is_none() || value.default_vault != p.current {
+            return Err(Fault::Changed);
+        }
+        c.inverse
+            .retain(|_, i| !matches!(i, Inverse::DefaultVault { .. }));
+        (
             Inverse::DefaultVault {
                 previous: p.previous,
                 current: p.current,
             },
-        );
+            "settings.default_vault",
+        )
+    };
+    if !p.undo {
+        c.inverse.insert(p.scope.clone(), inverse);
     }
     c.history.push((
         p.operation,
-        if p.undo {
-            "undo"
-        } else {
-            "settings.default_vault"
-        }
-        .into(),
+        if p.undo { "undo" } else { action }.into(),
         p.scope,
     ));
     Ok(())

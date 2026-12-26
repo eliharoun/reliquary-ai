@@ -31,6 +31,7 @@ fn show_default(rows: &mut Vec<String>, value: &Option<String>) {
 fn summary(p: &Plan) -> String {
     let mut rows = vec![match &p.inverse {
         Some(Inverse::DefaultVault { .. }) => t("undo-default"),
+        Some(Inverse::GatewayPort { .. }) => t("undo-port"),
         Some(Inverse::Added { .. }) => t("undo-added"),
         Some(Inverse::CopyGoal { .. }) => t("undo-goal"),
         Some(Inverse::Priority { .. }) => t("undo-priority"),
@@ -204,10 +205,20 @@ fn summary(p: &Plan) -> String {
             field(&mut rows, "pack-total", &size(p.download_bytes));
         }
         Input::PackExport { to } => field(&mut rows, "pack-export", to),
+        Input::GatewayPort { port } => field(
+            &mut rows,
+            "gateway-port",
+            &port.unwrap_or(DEFAULT_PORT).to_string(),
+        ),
         Input::DefaultVault { vault } => show_default(&mut rows, vault),
         Input::RememberFit => rows.push(t("fit-local")),
         Input::Register => {}
         Input::Undo => match &p.inverse {
+            Some(Inverse::GatewayPort { previous, .. }) => field(
+                &mut rows,
+                "gateway-port",
+                &previous.unwrap_or(DEFAULT_PORT).to_string(),
+            ),
             Some(Inverse::DefaultVault { previous, .. }) => show_default(&mut rows, previous),
             Some(Inverse::Added { model, .. }) => {
                 field(&mut rows, "model-name", model);

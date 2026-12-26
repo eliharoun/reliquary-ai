@@ -117,9 +117,10 @@ impl Context {
         &self,
         selector: &str,
         client: Client,
-        port: u16,
+        port: Option<u16>,
         context: Option<u64>,
     ) -> Result<Value> {
+        let port = self.gateway_port(port)?;
         let report = self.run_check(selector, context)?;
         let model = self.resolve(&report.model_id)?.2;
         let fit = self.fit(Some(&model.id), None, context)?;

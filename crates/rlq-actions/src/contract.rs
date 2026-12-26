@@ -66,6 +66,9 @@ pub struct Alternative {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
+    GatewayPort {
+        port: Option<u16>,
+    },
     SaveComparison {
         blind: bool,
         ranking: Vec<usize>,
@@ -194,6 +197,7 @@ impl Input {
             Self::Add { .. } => "add",
             Self::Register => "vault.register",
             Self::Forget { .. } => "vault.forget",
+            Self::GatewayPort { .. } => "settings.port",
             Self::DefaultVault { .. } => "settings.default_vault",
             Self::Priority { .. } => "settings.priority",
             Self::CopyGoal { .. } => "settings.copies",
@@ -543,6 +547,10 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Inverse {
+    GatewayPort {
+        previous: Option<u16>,
+        current: Option<u16>,
+    },
     DefaultVault {
         previous: Option<String>,
         current: Option<String>,
@@ -568,6 +576,7 @@ pub enum Inverse {
 impl Inverse {
     pub(crate) fn input(&self) -> Input {
         match self {
+            Self::GatewayPort { previous, .. } => Input::GatewayPort { port: *previous },
             Self::DefaultVault { previous, .. } => Input::DefaultVault {
                 vault: previous.clone(),
             },
@@ -592,7 +601,15 @@ impl Inverse {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct PortTransition {
+    pub(crate) previous: Option<u16>,
+    pub(crate) current: Option<u16>,
+}
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PendingDefault {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) port: Option<PortTransition>,
     pub(crate) receipt: String,
     pub(crate) operation: String,
     pub(crate) scope: String,
@@ -912,3 +929,4 @@ pub struct Registration {
     pub installed: bool,
     pub execution: bool,
 }
+pub const DEFAULT_PORT: u16 = 8642;

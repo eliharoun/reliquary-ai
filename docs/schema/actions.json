@@ -74,6 +74,37 @@
             "additionalProperties": false,
             "properties": {
               "current": {
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "gateway_port",
+                "type": "string"
+              },
+              "previous": {
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "current": {
                 "type": [
                   "string",
                   "null"
@@ -237,6 +268,16 @@
           "operation": {
             "type": "string"
           },
+          "port": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PortTransition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "previous": {
             "type": [
               "string",
@@ -335,6 +376,30 @@
           "device",
           "inode"
         ],
+        "type": "object"
+      },
+      "PortTransition": {
+        "additionalProperties": false,
+        "properties": {
+          "current": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "previous": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "Remembered": {
@@ -1386,6 +1451,28 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "gateway_port",
+            "type": "string"
+          },
+          "port": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "save_comparison",
             "type": "string"
           },
@@ -2409,6 +2496,28 @@
             "additionalProperties": false,
             "properties": {
               "action": {
+                "const": "gateway_port",
+                "type": "string"
+              },
+              "port": {
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
                 "const": "save_comparison",
                 "type": "string"
               },
@@ -3008,6 +3117,37 @@
       },
       "Inverse": {
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "current": {
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "gateway_port",
+                "type": "string"
+              },
+              "previous": {
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {

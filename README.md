@@ -20,9 +20,16 @@ on the same vault to reverse the most recent settings change.
 For manual setup, put `default_vault = "VAULT-ID"` in the private
 `config.toml` beside `identity.key`. Replace VAULT-ID with the registered ID
 from `rlq vault list`. Use a regular file owned by you with mode 0600 and
-no links. This is the only supported key. Remove the setting to clear it.
+no links. Remove the default setting to clear it.
 If the default is disconnected, `list` can show its history. Other operations
 requiring that vault stop until you reconnect it or specify another vault.
+
+The local gateway defaults to 127.0.0.1 on port 8642. Set `port = 9123` in
+the same file or preview `rlq settings set port 9123 --dry-run` with a
+registered vault selected. Review the change before applying with `--yes`.
+Use `settings set port default` to clear the override. A command's explicit
+`serve --port` wins over the saved value. The setting affects routing previews.
+It never starts a server, changes the bind address or selects a remote service.
 
 ## Try a local archive
 

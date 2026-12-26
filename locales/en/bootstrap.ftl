@@ -59,6 +59,7 @@ help = Reliquary-ai · Local model archives
     settings set priority MODEL high|normal
     settings set copies MODEL NUMBER|default
     settings set default-vault current|none
+    settings set port NUMBER|default
     remove MODEL [--now] | trash list | trash empty [--model ID]
     Permanent scripts require --yes and --permanently.
     undo | log | settings get
@@ -471,3 +472,8 @@ ask-check = Check the selected archive fully without repairing or writing files.
 plan-compare-save = Save private JSON and HTML reports with prompts and replies.
 compare-hidden = Keep model identities hidden for judging.
 compare-identified = Include model identities, runtime details and measurements.
+gateway-port = Local gateway port
+plan-settings-port = Set the local gateway port on this computer.
+undo-port = Restore the previous local gateway port.
+settings-port = Change the local gateway port (settings set port)
+choose-port = Enter a port from 1 to 65535 or type default for 8642.

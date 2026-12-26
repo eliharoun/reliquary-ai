@@ -734,3 +734,7 @@ Actions, CLI, locale and local provider tests updated. Both isolated protocols i
 ### 4.7 Save private paired reports through an exact approved plan
 
 Actions, action schema, CLI presentation and locale updated. Disposable report tests with synthetic measurements passed forged manifest, missing session, symlink, replay, incomplete ranking, hidden identity, escaping, private permissions and revealed measurements. Comparison CLI no-write previews, language, terminal, MCP, ask, installer, format, policy, schema, Clippy, build, 139 default tests, deny, offline CLI Clippy, four target checks and diff exited 0. Ten opt-in tests excluded. The report action requires the live in-memory draft. Interrupted partial directories can remain private. End-to-end CLI generation, judging and qualification await verified inference.
+
+### 1.8 Configure the loopback gateway port with reviewed local changes
+
+Actions, client routing preview, CLI settings and menu, schema, locale, CI, README and gateway port tests updated. Initial test found no port field. Both aliases passed override, reset, stale preview, replay, undo, pending receipt, invalid TOML and no-write checks. Default vault, terminal, language, fit, backup, installer, format, policy, schema, Clippy, build, 139 default tests, deny, offline CLI Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. Live gateway startup remains pending.
