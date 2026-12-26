@@ -32,6 +32,7 @@ jobs:
         run: |
           python3 -B tests/fit.py
           python3 -B tests/backup.py
+          python3 -B tests/default_vault.py
           python3 -B tests/terminal.py
           cargo build --locked --offline --profile test -p rlq-cli -p rlq-source --features rlq-source/fixture-hub --bin rlq
           cp target/debug/rlq target/fixture-rlq

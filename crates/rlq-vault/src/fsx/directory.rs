@@ -935,3 +935,21 @@ impl Writer<'_> {
         self.verify()
     }
 }
+
+impl Writer<'_> {
+    pub fn save_config(&self, expected: Option<&str>, text: &str) -> Result<()> {
+        self.verify()?;
+        self.dir.controlled()?;
+        self.dir.check_alias("config.toml")?;
+        ensure(text.len() <= 4096 && self.dir.local_config()?.as_deref() == expected)?;
+        super::install_named(
+            &self.dir.file,
+            "config.toml",
+            text.as_bytes(),
+            expected.is_some(),
+            |_| {},
+        )?;
+        self.verify()?;
+        ensure(self.dir.local_config()?.as_deref() == Some(text))
+    }
+}

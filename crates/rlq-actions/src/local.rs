@@ -1,3 +1,5 @@
+mod preferences;
+pub use preferences::settings;
 mod compare;
 pub use compare::{Comparison, Measurement, Reports, Runner, Settings, Tasks};
 mod clients;
@@ -238,17 +240,8 @@ pub fn select_vault(home: &Path, executable: &Path, historical: bool) -> Result<
         .filter(|(_, drive)| executable.starts_with(&drive.path))
         .max_by_key(|(_, drive)| drive.path.len())
         .map(|(id, _)| id);
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Preferences {
-        default_vault: Option<String>,
-    }
     let configured = if containing.is_none() {
-        local
-            .local_config()?
-            .map(|text| toml::from_str::<Preferences>(&text).map_err(|_| Fault::Invalid))
-            .transpose()?
-            .and_then(|p| p.default_vault)
+        preferences::read(&local)?
     } else {
         None
     };
@@ -561,6 +554,12 @@ impl Context {
             if let Some(inverse) = catalogue.inverse.get(&vault.id.to_string()) {
                 let action = inverse.input();
                 match inverse {
+                    Inverse::DefaultVault { current, .. } => {
+                        let local = self.local(false)?.ok_or(Fault::Missing)?;
+                        if preferences::read(&local)? != *current {
+                            return Err(Fault::Changed);
+                        }
+                    }
                     Inverse::Added { model, record } => {
                         let (_, _, m, check) = self.scan(model)?;
                         if m.id != *model || check.pin.record != *record {
@@ -740,7 +739,15 @@ impl Context {
                 backup = Some(item.backup);
                 (b.dst.root, Some(b.dst.id.to_string()), b.baseline, peak)
             }
+            Input::DefaultVault { vault } => {
+                let change = self.default_change(&catalogue, vault)?;
+                (change.local, Some(change.scope), change.baseline, 0)
+            }
             Input::Forget { vault } => {
+                let local = self.local(false)?.ok_or(Fault::Missing)?;
+                if preferences::read(&local)?.as_ref() == Some(vault) {
+                    return Err(Fault::Changed);
+                }
                 if !catalogue.drives.contains_key(vault) {
                     return Err(Fault::Missing);
                 }
@@ -1215,8 +1222,13 @@ impl Context {
                 (self.open()?.id, None)
             }
             Input::Sources { .. } | Input::Register => (self.open()?.id, None),
+            Input::DefaultVault { vault } => {
+                let change = self.default_change(&catalogue, vault)?;
+                (change.commit(&mut catalogue, &_lock, p)?, None)
+            }
             Input::Forget { vault } => {
                 catalogue.drives.remove(vault);
+                catalogue.inverse.retain(|k,i| !matches!(i,Inverse::DefaultVault{previous,..} if k==vault || previous.as_ref()==Some(vault)));
                 (records::id(vault).map_err(|_| Fault::Invalid)?, None)
             }
             Input::CopyGoal { model, copies } => {
@@ -1497,12 +1509,14 @@ impl Context {
                 (v.id, Some(m.id))
             }
         };
-        if !matches!(input, Input::Forget { .. }) {
-            self.remember(&mut catalogue)?;
+        if !matches!(effective, Input::DefaultVault { .. }) {
+            if !matches!(input, Input::Forget { .. }) {
+                self.remember(&mut catalogue)?;
+            }
+            catalogue
+                .history
+                .push((id.to_string(), input.id().into(), vault_id.to_string()));
         }
-        catalogue
-            .history
-            .push((id.to_string(), input.id().into(), vault_id.to_string()));
         let raw = serde_json::to_vec(&catalogue).map_err(|_| Fault::Invalid)?;
         records::parse(&raw).map_err(|_| Fault::Storage)?;
         local.save_catalogue(&raw)?;
@@ -1530,8 +1544,10 @@ fn read_catalogue(local: &Directory) -> Result<Catalogue> {
     file.take((16 << 20) + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| Fault::Storage)?;
-    serde_json::from_value(records::parse(&bytes).map_err(|_| Fault::Damage)?)
-        .map_err(|_| Fault::Damage)
+    let mut c = serde_json::from_value(records::parse(&bytes).map_err(|_| Fault::Damage)?)
+        .map_err(|_| Fault::Damage)?;
+    preferences::reconcile(&mut c, local)?;
+    Ok(c)
 }
 impl Context {
     // Never repeat a rename during reconciliation. Project only the outcome

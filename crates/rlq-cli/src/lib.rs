@@ -206,10 +206,10 @@ enum Drive {
 enum Setting {
     Get,
     Set {
-        #[arg(value_parser=["priority","copies"])]
+        #[arg(value_parser=["priority","copies","default-vault"])]
         field: String,
         model: String,
-        value: String,
+        value: Option<String>,
     },
 }
 

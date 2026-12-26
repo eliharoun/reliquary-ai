@@ -551,3 +551,7 @@ The pass from 9d2cd94 added eight implementation commits. All four stages remain
 | 4 | Remaining scoped tools, durable approvals, authenticated jobs, quota integration, recovery and cancellation, installed client workflows, qualified inference, measured CPU evaluations and live comparison delivery. Eight required fixture actions are unavailable. The threshold has not been lowered. |
 
 The owner inputs listed under the previous deferred review still apply. A new download of the larger candidate would require new permission. No private credentials or permission to publish are needed to continue local engineering. Eligibility of official stable assets depends on upstream availability.
+
+### 1.8 Manage the registered default vault through typed plans and undo
+
+Updated actions, fsx, CLI, locale, schema, README and CI. Disposable default-vault tests passed for both aliases including stale, replay, interruption, mismatched receipt, symlink and permission cases. Formatting, policy, schema generation and comparison, Clippy, locked build, 125 default tests, cargo deny, language, terminal, backup, offline CLI Clippy, four target checks and diff checks exited 0. Seven opt-in tests excluded. Hardware gates pending.

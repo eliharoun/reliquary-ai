@@ -66,6 +66,9 @@ pub struct Alternative {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
+    DefaultVault {
+        vault: Option<String>,
+    },
     PackExport {
         to: String,
     },
@@ -170,6 +173,7 @@ impl Input {
             Self::Add { .. } => "add",
             Self::Register => "vault.register",
             Self::Forget { .. } => "vault.forget",
+            Self::DefaultVault { .. } => "settings.default_vault",
             Self::Priority { .. } => "settings.priority",
             Self::CopyGoal { .. } => "settings.copies",
             Self::Destroy { .. } => "remove.now",
@@ -487,6 +491,10 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Inverse {
+    DefaultVault {
+        previous: Option<String>,
+        current: Option<String>,
+    },
     CopyGoal {
         model: String,
         content: String,
@@ -508,6 +516,9 @@ pub enum Inverse {
 impl Inverse {
     pub(crate) fn input(&self) -> Input {
         match self {
+            Self::DefaultVault { previous, .. } => Input::DefaultVault {
+                vault: previous.clone(),
+            },
             Self::CopyGoal {
                 model, previous, ..
             } => Input::CopyGoal {
@@ -527,9 +538,23 @@ impl Inverse {
     }
 }
 
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PendingDefault {
+    pub(crate) receipt: String,
+    pub(crate) operation: String,
+    pub(crate) scope: String,
+    pub(crate) previous: Option<String>,
+    pub(crate) current: Option<String>,
+    pub(crate) before: String,
+    pub(crate) after: String,
+    pub(crate) undo: bool,
+}
 #[derive(Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Catalogue {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pending_default: Option<PendingDefault>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub wishes: std::collections::BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

@@ -10,7 +10,14 @@ the original ID, key and descriptor. When several match, specify a path. An unav
 historical inventory. Use physical paths without links for saved plans or
 pass the JSON on standard input with `--apply-plan -`.
 
-To set a default on Unix, put `default_vault = "VAULT-ID"` in the private
+On Unix, preview a default with
+`rlq --vault /path/to/registered-vault settings set default-vault current --dry-run`.
+Review the ID and repeat with `--yes` to apply. Use `none` in place of
+`current` to clear the setting before forgetting that vault. Check
+`rlq settings get` for the current ID. Use `rlq --vault /path/to/registered-vault undo`
+on the same vault to reverse the most recent settings change.
+
+For manual setup, put `default_vault = "VAULT-ID"` in the private
 `config.toml` beside `identity.key`. Replace VAULT-ID with the registered ID
 from `rlq vault list`. Use a regular file owned by you with mode 0600 and
 no links. This is the only supported key. Remove the setting to clear it.

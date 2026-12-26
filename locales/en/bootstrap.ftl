@@ -53,6 +53,7 @@ help = Reliquary-ai · Local model archives
                                Read a backup and recover onto another drive.
     settings set priority MODEL high|normal
     settings set copies MODEL NUMBER|default
+    settings set default-vault current|none
     remove MODEL [--now] | trash list | trash empty [--model ID]
     Permanent scripts require --yes and --permanently.
     undo | log | settings get
@@ -347,3 +348,6 @@ comparison-title = Model comparison
 comparison-slot = Model
 comparison-trial = Run
 comparison-distinct = Distinct responses
+plan-settings-default_vault = Change the default vault on this computer
+undo-default = Restore the previous default vault on this computer.
+clear-default = Clear the default vault. Registered vaults remain available.

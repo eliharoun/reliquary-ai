@@ -21,8 +21,16 @@ fn goal(rows: &mut Vec<String>, model: &str, count: Option<u32>) {
     }
     rows.push(t("goal-risk"));
 }
+fn show_default(rows: &mut Vec<String>, value: &Option<String>) {
+    if let Some(id) = value {
+        field(rows, "vault-id", id)
+    } else {
+        rows.push(t("clear-default"))
+    }
+}
 fn summary(p: &Plan) -> String {
     let mut rows = vec![match &p.inverse {
+        Some(Inverse::DefaultVault { .. }) => t("undo-default"),
         Some(Inverse::Added { .. }) => t("undo-added"),
         Some(Inverse::CopyGoal { .. }) => t("undo-goal"),
         Some(Inverse::Priority { .. }) => t("undo-priority"),
@@ -162,8 +170,10 @@ fn summary(p: &Plan) -> String {
             }
         }
         Input::PackExport { to } => field(&mut rows, "pack-export", to),
+        Input::DefaultVault { vault } => show_default(&mut rows, vault),
         Input::Register => {}
         Input::Undo => match &p.inverse {
+            Some(Inverse::DefaultVault { previous, .. }) => show_default(&mut rows, previous),
             Some(Inverse::Added { model, .. }) => {
                 field(&mut rows, "model-name", model);
                 rows.push(t("risk"));

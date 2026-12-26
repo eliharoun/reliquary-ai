@@ -53,6 +53,31 @@
           {
             "additionalProperties": false,
             "properties": {
+              "current": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "default_vault",
+                "type": "string"
+              },
+              "previous": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
               "content": {
                 "type": "string"
               },
@@ -171,6 +196,50 @@
           "content_id",
           "total_bytes",
           "confirmed"
+        ],
+        "type": "object"
+      },
+      "PendingDefault": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "type": "string"
+          },
+          "before": {
+            "type": "string"
+          },
+          "current": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "operation": {
+            "type": "string"
+          },
+          "previous": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "receipt": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "undo": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "receipt",
+          "operation",
+          "scope",
+          "before",
+          "after",
+          "undo"
         ],
         "type": "object"
       },
@@ -449,6 +518,16 @@
         },
         "default": {},
         "type": "object"
+      },
+      "pending_default": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PendingDefault"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "retiring": {
         "additionalProperties": {
@@ -1014,6 +1093,25 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "oneOf": [
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "default_vault",
+            "type": "string"
+          },
+          "vault": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
       {
         "additionalProperties": false,
         "properties": {
@@ -1906,6 +2004,25 @@
             "additionalProperties": false,
             "properties": {
               "action": {
+                "const": "default_vault",
+                "type": "string"
+              },
+              "vault": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
                 "const": "pack_export",
                 "type": "string"
               },
@@ -2385,6 +2502,31 @@
       },
       "Inverse": {
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "current": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "default_vault",
+                "type": "string"
+              },
+              "previous": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {

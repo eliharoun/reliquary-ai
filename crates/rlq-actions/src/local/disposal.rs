@@ -63,6 +63,7 @@ pub(super) fn retire(c: &mut Catalogue, key: &str) -> Result<()> {
             .retain(|m| m.id != p.model.id);
     }
     if c.inverse.get(key).is_some_and(|step| match step {
+        Inverse::DefaultVault { .. } => false,
         Inverse::Added { model, .. }
         | Inverse::CopyGoal { model, .. }
         | Inverse::Priority { model, .. } => model == &p.model.id,
