@@ -823,3 +823,7 @@ Updated engine inspection, contributor docs, README and cross-linked tests. Refe
 ### 2.3 Cache signed runtime data through exact offline approvals
 
 Formatting, policy, schema, Clippy, build, workspace tests (151 passed, 12 ignored), cargo deny, four cross-target checks and local inventory, language and terminal fixtures exited 0. Five signed target fixtures covered fresh cache creation, key mismatch, plan changes, replay, permissions and drift. Trusted installation and supervised execution remain pending.
+
+### 2.3 Require separate permanent approval to clear a verified runtime cache
+
+Updated the engine verifier, vault filesystem, actions, CLI, English messages, schema and README. Formatting, policy, schema, Clippy, build, workspace tests (151 passed, 12 ignored), cargo deny, four cross-target checks, inventory, terminal, language and history fixtures exited 0. Five signed target formats on Apple Silicon covered permanent confirmation, failed authentication, unexpected files, byte drift, stale stamps, replay and preservation of unrelated data. Partial caches and removal during future live sessions remain outside this action.

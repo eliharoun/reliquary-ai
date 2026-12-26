@@ -45,6 +45,7 @@ fn summary(p: &Plan) -> String {
             target,
             signer,
             initialize,
+            clear,
         } => {
             field(&mut rows, "engine-release", version);
             field(&mut rows, "engine-target", target);
@@ -53,7 +54,12 @@ fn summary(p: &Plan) -> String {
             if *initialize {
                 rows.push(t("engine-cache-home"));
             }
-            if p.copy_bytes == 0 {
+            if *clear {
+                rows.push(t("engine-clear-risk"));
+                if let Ok(id) = p.confirmation() {
+                    field(&mut rows, "confirmation-id", id);
+                }
+            } else if p.copy_bytes == 0 {
                 rows.push(t("cache-match"));
             }
         }

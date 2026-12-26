@@ -13,6 +13,8 @@ pub struct CachePlan<'a> {
     #[serde(skip)]
     binding: Binding<'a>,
     #[serde(skip)]
+    originals: BTreeMap<String, Stamp>,
+    #[serde(skip)]
     files: BTreeMap<String, (u64, String)>,
 }
 
@@ -111,6 +113,7 @@ impl<'a> CachePlan<'a> {
             files,
             cache_peak_bytes: peak(&data, unit)?,
             cache_present: false,
+            originals: data.stamps,
             evidence: data.evidence,
             binding: Binding {
                 source,
@@ -134,6 +137,9 @@ impl<'a> CachePlan<'a> {
     }
     pub fn eligible(&self) -> bool {
         self.evidence.static_dependencies == DependencyStatus::Matched
+    }
+    pub fn originals(&self) -> &BTreeMap<String, Stamp> {
+        &self.originals
     }
     pub fn files(&self) -> &BTreeMap<String, (u64, String)> {
         &self.files

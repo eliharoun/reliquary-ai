@@ -252,6 +252,18 @@ checked in place. A changed one stops the operation. The copy lives in
 the vault, runs no engine and grants no persistent signer trust. Interrupted
 copies may leave private partial directories. Keep the original vault.
 
+To remove one complete duplicate, preview a separate permanent action while
+the original vault is connected. Inspect the fingerprint and file list first.
+
+```sh
+rlq --offline --json engines clear-cache VERSION TARGET --verify-key KEY --dry-run > removal.json
+rlq --offline --apply-plan removal.json --yes --permanently engines clear-cache VERSION TARGET --verify-key KEY
+```
+
+Changes to the reviewed cache, extra files or a missing or damaged original
+block removal. This command leaves partial copies, other caches, history and
+signing keys alone. Interruption during deletion can leave a partial cache.
+
 The development verifier reads `engine.json`, its detached `engine.json.sig`
 and a separate `payload/` directory under each version and target. The
 signature is standard base64 Ed25519 over the UTF-8 bytes of

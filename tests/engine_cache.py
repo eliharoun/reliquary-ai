@@ -71,8 +71,40 @@ def exercise_cache(root, vault, version, target, public, inputs):
         call(alias,*args,"--yes")
         assert cached==snapshot(cache)
         victim=cache/"payload"/"LICENSE"
+        clear=["engines","clear-cache",*args[2:]]
+        before=snapshot(root)
+        removal=call(alias,*clear,"--dry-run")
+        assert removal["permanent"] and removal["effect"]=="permanent"
+        assert removal["files"]==plan["files"] and removal["destination"]==plan["destination"]
+        assert call(alias,*clear,"--yes",expected=4)["code"]=="NEEDS_APPROVAL"
+        assert call(alias,*clear,"--permanently",expected=4)["code"]=="NEEDS_APPROVAL"
+        assert before==snapshot(root)
+        stored.write_text(json.dumps(removal))
+        erase=[*replay,"--permanently",*clear]
+        sig.write_bytes(signed[::-1])
+        call(alias,*erase,expected=4)
+        sig.write_bytes(signed)
+        original=snapshot(vault)
+        extra=cache/"unreviewed"
+        extra.write_bytes(b"protected")
+        call(alias,*erase,expected=6)
+        assert extra.read_bytes()==b"protected"
+        extra.unlink()
+        assert cached==snapshot(cache)
+        saved=victim.read_bytes()
         victim.write_bytes(b"changed")
         call(alias,*args,"--yes",expected=6)
         assert victim.read_bytes()==b"changed"
+        call(alias,*erase,expected=6)
+        victim.write_bytes(saved)
+        call(alias,*erase,expected=4)
+        assert victim.read_bytes()==saved
+        marker=state/"engine-cache-other"
+        marker.write_bytes(b"keep")
+        stored.write_text(json.dumps(call(alias,*clear,"--dry-run")))
+        call(alias,*erase)
+        assert not cache.exists() and marker.read_bytes()==b"keep"
+        call(alias,*erase,expected=4)
+        call(alias,*clear,"--dry-run",expected=3)
         assert original==snapshot(vault)
     print("Cache preview, fresh profile, independent key, one-use replay, permissions and drift passed")

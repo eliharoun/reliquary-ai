@@ -1508,6 +1508,9 @@
             "const": "cache_engine",
             "type": "string"
           },
+          "clear": {
+            "type": "boolean"
+          },
           "initialize": {
             "type": "boolean"
           },
@@ -1526,7 +1529,8 @@
           "version",
           "target",
           "signer",
-          "initialize"
+          "initialize",
+          "clear"
         ],
         "type": "object"
       },
@@ -2632,6 +2636,9 @@
                 "const": "cache_engine",
                 "type": "string"
               },
+              "clear": {
+                "type": "boolean"
+              },
               "initialize": {
                 "type": "boolean"
               },
@@ -2650,7 +2657,8 @@
               "version",
               "target",
               "signer",
-              "initialize"
+              "initialize",
+              "clear"
             ],
             "type": "object"
           },

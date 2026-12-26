@@ -933,13 +933,20 @@ impl Directory {
         files: &std::collections::BTreeMap<String, Stamp>,
         verify: impl Fn() -> Result<()>,
     ) -> Result<()> {
+        self.unlink_checked_with(files, |_| verify())
+    }
+    fn unlink_checked_with(
+        &self,
+        files: &std::collections::BTreeMap<String, Stamp>,
+        verify: impl Fn(Option<&str>) -> Result<()>,
+    ) -> Result<()> {
         self.checked_tree(files)?;
         let mut dirs = std::collections::BTreeSet::new();
         for (path, stamp) in files {
             let (parent, name) = self.parent_of(path, false)?;
             let file = parent.read(name)?;
             parent.controlled()?;
-            verify()?;
+            verify(Some(path))?;
             ensure(Stamp::read(&file)? == *stamp)?;
             parent.same(name, &file)?;
             fs::unlinkat(&parent.file, name, AtFlags::empty())?;
@@ -951,10 +958,10 @@ impl Directory {
             }
         }
         for path in dirs.into_iter().rev() {
-            verify()?;
+            verify(None)?;
             self.relative(path, false)?.unlink_empty()?;
         }
-        verify()?;
+        verify(None)?;
         self.unlink_empty()
     }
     fn unlink_empty(&self) -> Result<()> {
@@ -1255,6 +1262,51 @@ impl Writer<'_> {
         folder.file.sync_all()?;
         folder.same(&name, &file)?;
         self.verify()
+    }
+
+    /// Only a verified duplicate in a content-addressed private cache is eligible.
+    pub fn clear_engine_cache(
+        &self,
+        name: &str,
+        expected: Object,
+        files: &std::collections::BTreeMap<String, Stamp>,
+        source: &Directory,
+        originals: &std::collections::BTreeMap<String, Stamp>,
+    ) -> Result<()> {
+        self.verify()?;
+        self.dir.controlled()?;
+        let key = name.strip_prefix("engine-cache-").ok_or(INVALID)?;
+        ensure(
+            key.len() == 64
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+        )?;
+        let folder = self.dir.child(name)?;
+        ensure(folder.identity() == expected && source.identity() != expected)?;
+        ensure(
+            files.contains_key("engine.json")
+                && files.contains_key("engine.json.sig")
+                && files.len() > 2,
+        )?;
+        ensure(originals.len() == files.len())?;
+        for (path, stamp) in files {
+            ensure(
+                matches!(path.as_str(), "engine.json" | "engine.json.sig")
+                    || path.starts_with("payload/"),
+            )?;
+            let original = Stamp::read(&source.read_path(path)?)?;
+            ensure(original.len == stamp.len && original != *stamp)?;
+            ensure(originals.get(path) == Some(&original))?;
+        }
+        folder.unlink_checked_with(files, |current| {
+            self.verify()?;
+            source.verify()?;
+            if let Some(path) = current {
+                ensure(Some(&Stamp::read(&source.read_path(path)?)?) == originals.get(path))?;
+            }
+            Ok(())
+        })
     }
 
     /// Restrict permanent cleanup to the dedicated flat transcript directory.

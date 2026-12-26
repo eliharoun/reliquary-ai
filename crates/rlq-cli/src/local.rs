@@ -913,7 +913,15 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     target,
                     verify_key,
                 },
-        }) => cx.select_engine_cache(version, target, verify_key)?,
+        }) => cx.select_engine_cache(version, target, verify_key, false)?,
+        Some(Cmd::Engines {
+            action:
+                EngineCmd::ClearCache {
+                    version,
+                    target,
+                    verify_key,
+                },
+        }) => cx.select_engine_cache(version, target, verify_key, true)?,
         Some(Cmd::Engines {
             action: EngineCmd::List { check, verify_key },
         }) => look!("engines.list", cx.engines(check, verify_key.as_deref())?),
@@ -1297,6 +1305,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         return Err(Fault::Invalid);
     }
     let mut warnings = match &input {
+        Input::CacheEngine { clear: true, .. } => vec![t("engine-clear-risk")],
         Input::CacheEngine { .. } => vec![t("engine-cache-risk")],
         Input::InstallClient { registration } => vec![
             t("client-access"),

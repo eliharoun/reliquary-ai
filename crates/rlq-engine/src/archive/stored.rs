@@ -210,12 +210,17 @@ pub fn verify(
     Ok(checked(root, version, target, key)?.evidence)
 }
 struct Checked {
+    stamps: BTreeMap<String, Stamp>,
     evidence: Evidence,
     raw: Vec<u8>,
     sig: Vec<u8>,
     inv: Inventory,
 }
 fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<Checked, Failure> {
+    let mut stamps = BTreeMap::new();
+    for name in ["engine.json", "engine.json.sig"] {
+        stamps.insert(name.to_owned(), Stamp::read(&root.read(name)?)?);
+    }
     let raw = bounded(root, "engine.json", 4 << 20)?;
     let sig = bounded(root, "engine.json.sig", 88)?;
     records::authenticate_runtime(key, &raw, &sig).map_err(|_| Authentication)?;
@@ -230,7 +235,7 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
         || target.starts_with("linux-")
         || target.starts_with("windows-");
     let mut review = imports::Review::new(&m);
-    let mut stamps = BTreeMap::new();
+
     for (path, size) in &inv.files {
         let file = payload.read_path(path)?;
         let stamp = Stamp::read(&file)?;
@@ -247,10 +252,10 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
         if Stamp::read(&file)? != stamp {
             return Err(Payload);
         }
-        stamps.insert(path, stamp);
+        stamps.insert(format!("payload/{path}"), stamp);
     }
-    for (path, stamp) in stamps {
-        if Stamp::read(&payload.read_path(path)?)? != stamp {
+    for (path, stamp) in &stamps {
+        if Stamp::read(&root.read_path(path)?)? != *stamp {
             return Err(Payload);
         }
     }
@@ -272,6 +277,7 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
         DependencyStatus::Unsupported
     };
     Ok(Checked {
+        stamps,
         evidence: Evidence {
             target: m.target,
             minimum_os: m.minimum_os,

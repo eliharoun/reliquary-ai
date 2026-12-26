@@ -777,11 +777,15 @@ impl Context {
             }
         }
         let (root, vault_id, baseline, peak) = match &input {
-            Input::CacheEngine { .. } => {
+            Input::CacheEngine { clear, .. } => {
                 let review = self.cache_review(&input, None)?;
                 copy_bytes = review.bytes;
                 files = review.files;
-                effect = Effect::Costly;
+                effect = if *clear {
+                    Effect::Permanent
+                } else {
+                    Effect::Costly
+                };
                 cache_destination = Some(review.destination);
                 (
                     review.root,
@@ -1366,8 +1370,16 @@ impl Context {
         let mut newly_fitting = None;
         let (vault_id, model_id) = match effective {
             Input::CacheEngine { .. } => {
-                let review = self.cache_review(effective, Some((p, &catalogue, &local)))?;
-                emit("promoted", None, review.bytes);
+                let review = self.cache_review(effective, Some((p, &catalogue, &local, &_lock)))?;
+                emit(
+                    if p.permanent {
+                        "delete-finished"
+                    } else {
+                        "promoted"
+                    },
+                    None,
+                    review.bytes,
+                );
                 (review.vault, None)
             }
             Input::SaveComparison { .. } => {

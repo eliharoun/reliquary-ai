@@ -95,6 +95,7 @@ pub enum Input {
         target: String,
         signer: String,
         initialize: bool,
+        clear: bool,
     },
     SaveChat,
     ClearHistory,
@@ -218,6 +219,7 @@ pub enum Input {
 impl Input {
     pub fn id(&self) -> &'static str {
         match self {
+            Self::CacheEngine { clear: true, .. } => "engines.clear-cache",
             Self::CacheEngine { .. } => "engines.cache",
             Self::SaveComparison { .. } => "compare.save",
             Self::InstallClient { .. } => "mcp.install",
@@ -424,8 +426,10 @@ pub struct Plan {
 }
 impl Plan {
     pub fn confirmation(&self) -> Result<&str> {
-        if matches!(self.input, Input::ClearHistory)
-            && self.caller == "cli"
+        if matches!(
+            self.input,
+            Input::ClearHistory | Input::CacheEngine { clear: true, .. }
+        ) && self.caller == "cli"
             && self.deletions.is_empty()
             && !self.files.is_empty()
         {
@@ -469,7 +473,11 @@ impl Approval {
     pub fn permanent(plan: &Plan, typed: &str) -> Result<Self> {
         if !plan.permanent
             || plan.effect != Effect::Permanent
-            || (plan.deletions.is_empty() && !matches!(plan.input, Input::ClearHistory))
+            || (plan.deletions.is_empty()
+                && !matches!(
+                    plan.input,
+                    Input::ClearHistory | Input::CacheEngine { clear: true, .. }
+                ))
             || typed != plan.confirmation()?
         {
             return Err(Fault::Invalid);
