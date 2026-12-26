@@ -128,11 +128,13 @@ fn one_worker_per_claim_and_one_commit_decision() -> Result<(), Box<dyn std::err
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn launch_probe_preserves_other_objects() -> Result<(), Box<dyn std::error::Error>> {
     use std::os::unix::{fs::DirBuilderExt, net::UnixListener};
-    let root = std::path::Path::new("/private/tmp").join(temporary()?);
+    let root = std::path::Path::new("/tmp")
+        .canonicalize()?
+        .join(temporary()?);
     fs::DirBuilder::new().mode(0o700).create(&root)?;
     let expected = Directory::absolute(&root)?.identity();
     let path = root.join(ProbeSocket::NAME);

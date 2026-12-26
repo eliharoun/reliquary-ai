@@ -119,3 +119,80 @@ pub(super) fn wait_for_worker(
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+
+const REACHED: u8 = 74;
+
+pub(super) fn observation(code: Option<i32>, acknowledged: bool) -> io::Result<Coverage> {
+    match (code, acknowledged) {
+        (Some(n), false) if n == i32::from(DENIED) => Ok(Coverage::Blocked),
+        (Some(n), true) if n == i32::from(REACHED) => Ok(Coverage::Reachable),
+        _ => refuse(),
+    }
+}
+
+#[test]
+fn sibling_outcome_requires_matching_watcher_observation() -> io::Result<()> {
+    assert_eq!(observation(Some(73), false)?, Coverage::Blocked);
+    assert_eq!(observation(Some(74), true)?, Coverage::Reachable);
+    assert!(observation(Some(73), true).is_err());
+    assert!(observation(Some(74), false).is_err());
+    for invalid in [None, Some(0), Some(1), Some(75)] {
+        assert!(observation(invalid, false).is_err());
+        assert!(observation(invalid, true).is_err());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn check_peer(stream: &UnixStream, expected: Pid) -> io::Result<()> {
+    let peer = rustix::net::sockopt::socket_peercred(stream)?;
+    if peer.pid != expected || peer.uid != process::geteuid() || peer.gid != process::getegid() {
+        return refuse();
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn sibling() -> io::Result<u8> {
+    use std::os::unix::fs::MetadataExt;
+    let cwd = std::fs::symlink_metadata(".")?;
+    let socket = std::fs::symlink_metadata(ProbeSocket::NAME)?;
+    if !cwd.is_dir()
+        || cwd.uid() != process::geteuid().as_raw()
+        || cwd.mode() & 0o077 != 0
+        || !socket.file_type().is_socket()
+        || socket.uid() != cwd.uid()
+        || socket.dev() != cwd.dev()
+        || socket.nlink() != 1
+    {
+        return refuse();
+    }
+    let parent = process::getppid().ok_or(io::ErrorKind::PermissionDenied)?;
+    let mut stream = match UnixStream::connect(ProbeSocket::NAME) {
+        Ok(stream) => stream,
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Ok(DENIED),
+        Err(e) => return Err(e),
+    };
+    check_peer(&stream, parent)?;
+    stream.set_read_timeout(Some(LIMIT))?;
+    let mut ack = [0; 1];
+    stream.read_exact(&mut ack)?;
+    if ack != *b"p" || process::getppid() != Some(parent) {
+        return refuse();
+    }
+    Ok(REACHED)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn acknowledge(socket: &ProbeSocket, pid: Pid, boundary: &Boundary) -> io::Result<bool> {
+    let (mut stream, _) = match socket.listener().accept() {
+        Ok(pair) => pair,
+        Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    check_peer(&stream, pid)?;
+    boundary.verify(pid.as_raw_pid() as u32)?;
+    stream.set_write_timeout(Some(LIMIT))?;
+    stream.write_all(b"p")?;
+    Ok(true)
+}

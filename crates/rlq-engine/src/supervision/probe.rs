@@ -3,7 +3,6 @@
 //! is supplied by the caller. Require the platform-specific kernel outcome and live controls.
 use super::*;
 use crate::isolation::{Coverage, Evidence, Method};
-#[cfg(target_os = "macos")]
 use rlq_vault::fsx::ProbeSocket;
 
 #[cfg(any(test, target_os = "linux"))]
@@ -186,7 +185,17 @@ fn restricted() -> io::Result<()> {
 
 #[doc(hidden)]
 pub fn network_probe_exit() -> u8 {
-    if restricted().is_ok() { DENIED } else { 1 }
+    if restricted().is_err() {
+        return 1;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        DENIED
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::sibling().unwrap_or(1)
+    }
 }
 
 struct Control {
@@ -278,15 +287,10 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
     }
     #[cfg(target_os = "macos")]
     resolver_connect(&resolver_socket()?)?;
-    #[cfg(target_os = "macos")]
     let ipc = ProbeSocket::bind(&spec.cwd, spec.expected).map_err(|e| e.0)?;
-    #[cfg(target_os = "macos")]
     let mut client = UnixStream::connect(spec.cwd.join(ProbeSocket::NAME))?;
-    #[cfg(target_os = "linux")]
-    let (mut client, mut peer) = UnixStream::pair()?;
     client.set_write_timeout(Some(LIMIT))?;
     client.write_all(b"rlq")?;
-    #[cfg(target_os = "macos")]
     let (mut peer, _) = ipc.listener().accept()?;
     peer.set_read_timeout(Some(LIMIT))?;
     let mut bytes = [0; 3];
@@ -318,6 +322,8 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
         .stderr(Stdio::null())
         .spawn()?;
     let start = Instant::now();
+    #[cfg(target_os = "linux")]
+    let mut connected = false;
     let status: io::Result<_> = (|| {
         #[cfg(target_os = "linux")]
         {
@@ -341,6 +347,10 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
             .write_all(&request)?;
         loop {
             watcher.check()?;
+            #[cfg(target_os = "linux")]
+            if !connected {
+                connected = linux::acknowledge(&ipc, Pid::from_child(&child), &boundary)?;
+            }
             if let Some(status) = child.try_wait()? {
                 return Ok(status);
             }
@@ -354,13 +364,15 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
         let _ = child.kill();
         child.wait()?;
     }
+    #[cfg(target_os = "linux")]
+    let unrelated_ipc = linux::observation(status?.code(), connected)?;
+    #[cfg(target_os = "macos")]
     if status?.code() != Some(i32::from(DENIED)) {
         return refuse();
     }
     for control in controls {
         control.quiet()?;
     }
-    #[cfg(target_os = "macos")]
     if !matches!(ipc.listener().accept(),Err(e) if e.kind()==io::ErrorKind::WouldBlock) {
         return refuse();
     }
@@ -372,13 +384,14 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
     if reply != *b"ok" {
         return refuse();
     }
-    #[cfg(target_os = "macos")]
     ipc.finish().map_err(|e| e.0)?;
     Ok(Evidence {
         #[cfg(target_os = "macos")]
         resolver_socket: Coverage::Blocked,
         #[cfg(target_os = "macos")]
         unrelated_ipc: Coverage::Blocked,
+        #[cfg(target_os = "linux")]
+        unrelated_ipc,
         inherited: Coverage::Blocked,
         #[cfg(target_os = "macos")]
         method: Method::MacSandbox,

@@ -75,9 +75,7 @@ impl Evidence {
         if self.method == Method::None || !self.private_ipc || !tests.contains(&Coverage::Blocked) {
             return Protection::Missing;
         }
-        let resolver_checked =
-            self.method != Method::MacSandbox || self.resolver_socket == Coverage::Blocked;
-        if resolver_checked
+        if self.resolver_socket == Coverage::Blocked
             && self.method != Method::LandlockTcp
             && tests.iter().all(|t| *t == Coverage::Blocked)
         {
@@ -118,6 +116,16 @@ fn f18_disconnected_is_not_isolated() {
     e.dns = Untested;
     assert_eq!(e.protection(), Protection::Partial);
     e.dns = Blocked;
+    assert_eq!(e.protection(), Protection::Enforced);
+    e.method = Method::Namespace;
+    e.resolver_socket = Untested;
+    assert_eq!(e.protection(), Protection::Partial);
+    e.resolver_socket = Reachable;
+    assert_eq!(e.protection(), Protection::Partial);
+    e.resolver_socket = Blocked;
+    e.unrelated_ipc = Reachable;
+    assert_eq!(e.protection(), Protection::Partial);
+    e.unrelated_ipc = Blocked;
     assert_eq!(e.protection(), Protection::Enforced);
     e.method = Method::LandlockTcp;
     assert_eq!(e.protection(), Protection::Partial);

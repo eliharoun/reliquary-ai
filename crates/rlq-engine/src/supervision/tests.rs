@@ -233,11 +233,8 @@ fn watcher() -> Test {
         ] {
             assert_eq!(path, Coverage::Blocked);
         }
-        for path in [
-            observed.dns,
-            observed.resolver_socket,
-            observed.unrelated_ipc,
-        ] {
+        assert_eq!(observed.unrelated_ipc, Coverage::Reachable);
+        for path in [observed.dns, observed.resolver_socket] {
             assert_eq!(path, Coverage::Untested);
         }
         assert_eq!(observed.protection(), Protection::Missing);

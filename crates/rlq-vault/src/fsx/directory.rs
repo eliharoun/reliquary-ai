@@ -1438,9 +1438,9 @@ impl Writer<'_> {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod probe;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use probe::ProbeSocket;
 
 mod engine_socket;

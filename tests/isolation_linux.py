@@ -65,8 +65,40 @@ def main():
             assert result.returncode == expected and not result.stdout and not result.stderr
             assert not select.select(listeners, [], [], 0.1)[0]
 
+        # Missing and substituted sockets cannot establish a denial.
         trial([], ports, 1)
-        trial(tool, ports, 73)
+        trial(tool, ports, 1)
+        path = Path(cwd) / "other.sock"
+        path.touch()
+        trial(tool, ports, 1)
+        path.unlink()
+        sibling = stack.enter_context(socket.socket(socket.AF_UNIX))
+        sibling.bind(str(path))
+        sibling.listen()
+        sibling.settimeout(3)
+
+        def sibling_trial(ack, expected):
+            with subprocess.Popen(tool + program, cwd=cwd, env={"LC_ALL": "C"},
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE) as child:
+                try:
+                    child.stdin.write(ports)
+                    child.stdin.close()
+                    with sibling.accept()[0] as peer:
+                        peer.settimeout(1)
+                        creds = peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED,
+                                                struct.calcsize("3i"))
+                        assert struct.unpack("3i", creds) == (child.pid, os.geteuid(), os.getegid())
+                        peer.sendall(ack)
+                    assert child.wait(timeout=3) == expected
+                    assert not child.stdout.read() and not child.stderr.read()
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+            assert not select.select(listeners + [sibling], [], [], 0.1)[0]
+
+        sibling_trial(b"p", 74)
+        sibling_trial(b"x", 1)
         trial(tool, ports[:-1], 1)
         trial(tool, ports + b"x", 1)
         trial(tool, bytes(8), 1)
@@ -77,8 +109,8 @@ def main():
             left.sendall(b"ok")
             assert right.recv(2) == b"ok"
             trial(tool, ports, 1, (left.fileno(),))
-        trial(tool, ports, 73)
-    print("Linux loopback worker controls passed. DNS and filesystem IPC untested.")
+        sibling_trial(b"p", 74)
+    print("Linux loopback controls passed. Sibling socket reachable. DNS untested.")
 
 
 if __name__ == "__main__":
