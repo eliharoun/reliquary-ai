@@ -110,15 +110,77 @@ def exercise(root,s):
     for s.mode in ["mismatch","unstable","missing","tag","lost-checksum"]:
         call("--apply-plan",saved,"--yes",*args,fail=True)
     assert not s.requests and not dest.exists()
+    interrupted={}
     for s.mode in ["redirect","login","corrupt","extra","gate","bodygate"]:
+        prior=set(dest.parent.iterdir())
         s.requests=[]
         error=call(*args,"--yes",fail=True)["error"]
+        interrupted[s.mode],=set(dest.parent.iterdir())-prior
         if s.mode in ("login","redirect","gate","bodygate"):
             assert error["code"]=="SOURCE_RESTRICTED", error
         assert not dest.exists() and not (vault/"engines").exists()
         assert s.requests==["source","github"]+([] if s.mode in ("redirect","login") else ["delivery"])
     s.mode="ok"
     s.requests=[]
+    original=interrupted["gate"]
+    retry=dest.with_name("retried")
+    resume=[*args[:6],retry,*args[7:],"--resume-from",original.name]
+    preview=call(*resume,"--dry-run")["data"]
+    shown=subprocess.run([BIN,"--vault",vault,"--plain",*resume,"--dry-run"],env=env,
+                         capture_output=True,check=True,timeout=40).stdout
+    assert original.name.encode() in shown and b"New staging folder" in shown
+    assert b"Copy this verified archive" in shown
+    assert preview["input"]["reused_archives"]==["source.tar.gz"]
+    assert preview["download_bytes"]==len(ARCHIVE)
+    assert preview["copy_bytes"]==plan["copy_bytes"]+len(SOURCE)
+    assert preview["peak_bytes"]==plan["peak_bytes"] and preview["network"]
+    for bad in ["../"+original.name,original,interrupted["corrupt"].name]:
+        call(*resume[:-1],bad,"--yes",fail=True)
+    part=original/TARGET/ASSET
+    part.write_bytes(ARCHIVE[:29])
+    assert call(*resume,"--dry-run")["data"]["download_bytes"]==len(ARCHIVE)
+    part.write_bytes(ARCHIVE+b"x")
+    call(*resume,"--dry-run",fail=True)
+    part.write_bytes(b"")
+    alias=root/"linked"
+    alias.hardlink_to(original/"source.tar.gz")
+    call(*resume,"--dry-run",fail=True)
+    alias.unlink()
+    extra=original/"unknown"
+    extra.write_bytes(b"x")
+    call(*resume,"--dry-run",fail=True)
+    extra.unlink()
+    stale=root/"stale.json"
+    stale.write_text(json.dumps(preview))
+    first=original/"source.tar.gz"
+    first.write_bytes(bytes(len(SOURCE)))
+    call(*resume,"--dry-run",fail=True)
+    first.write_bytes(SOURCE)
+    call("--apply-plan",stale,"--yes",*resume,fail=True)
+    assert not retry.exists() and not s.requests
+    snapshot={p:p.stat().st_mtime_ns for p in original.rglob("*")}
+    result=call(*resume,"--yes")["data"]
+    assert result["reused_bytes"]==len(SOURCE)
+    assert s.requests==["github","delivery"]
+    assert snapshot=={p:p.stat().st_mtime_ns for p in original.rglob("*")}
+    assert (retry/"source.tar.gz").read_bytes()==SOURCE
+    assert (retry/TARGET/ASSET).read_bytes()==ARCHIVE
+    s.requests=[]
+    assert call("--apply-plan",saved,"--yes",*args,fail=True)["error"]["code"]=="PLAN_CHANGED"
+    # Simulate interruption after the last archive, before final promotion.
+    complete=retry.with_name(".fetch-"+result["operation_id"]+".partial")
+    retry.rename(complete)
+    full=[*resume[:-1],complete.name]
+    ready=call(*full,"--dry-run")["data"]
+    assert ready["network"] and ready["download_bytes"]==0
+    assert set(ready["input"]["reused_archives"])=={"source.tar.gz",TARGET+"/"+ASSET}
+    assert ready["copy_bytes"]==plan["copy_bytes"]+len(SOURCE)+len(ARCHIVE)
+    s.mode="mismatch"
+    call(*full,"--yes",fail=True)
+    s.mode="ok"
+    assert call(*full,"--yes")["data"]["reused_bytes"]==len(SOURCE)+len(ARCHIVE)
+    assert not s.requests and (retry/TARGET/ASSET).read_bytes()==ARCHIVE
+    saved.write_text(json.dumps(call(*args,"--dry-run")["data"]))
     call("--apply-plan",saved,"--yes",*args)
     assert s.requests==["source","github","delivery"]
     assert (dest/"source.tar.gz").read_bytes()==SOURCE and (dest/TARGET/ASSET).read_bytes()==ARCHIVE

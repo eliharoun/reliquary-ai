@@ -1399,7 +1399,7 @@ impl Context {
             baseline: digest(&(baseline, self.catalogue()?))?,
             effect,
             offline: self.offline,
-            network: fetch_bytes > 0
+            network: matches!(input, Input::FetchEngine { .. })
                 || !pack_items.is_empty()
                 || remote.is_some()
                 || matches!(input, Input::Web { .. } | Input::Sources { .. }),
@@ -1620,7 +1620,8 @@ impl Context {
             #[cfg(feature = "https")]
             Input::FetchEngine { .. } => {
                 let fetch = self.fetch_review(effective, &catalogue, Some(p))?;
-                emit("promoted", None, fetch.download);
+                reused_bytes = Some(fetch.reused);
+                emit("promoted", None, total);
                 (fetch.vault, None)
             }
             Input::AddEngine { .. } => {

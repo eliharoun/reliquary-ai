@@ -121,6 +121,10 @@ pub enum Input {
         signer: String,
     },
     FetchEngine {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resume_from: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        reused_archives: Vec<String>,
         version: String,
         commit: String,
         signer: String,

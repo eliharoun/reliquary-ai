@@ -1845,6 +1845,18 @@
             },
             "type": "array"
           },
+          "resume_from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reused_archives": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "signer": {
             "type": "string"
           },
@@ -3287,6 +3299,18 @@
                 "type": "string"
               },
               "missing_digests": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "resume_from": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reused_archives": {
                 "items": {
                   "type": "string"
                 },

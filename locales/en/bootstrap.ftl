@@ -55,6 +55,7 @@ help = Reliquary-ai · Local model archives
     engines remove VERSION --verify-key KEY [--release-retention]
     engines repair VERSION --verify-key KEY
     engines fetch VERSION --from RECORDS --to FOLDER --verify-key KEY
+        Options include --target TARGET or --all and --resume-from PARTIAL.
     engines add VERSION --from DIRECTORY --verify-key KEY [--target TARGET | --all]
     engines cache VERSION TARGET --verify-key KEY
                                Copy signed data into private local storage.
@@ -685,3 +686,6 @@ engine-fetch-origin = Download sites
 engine-fetch-missing = No online publisher checksum
 engine-fetch-sha = Expected SHA-256
 plan-engines-fetch = Download signed runtime archives for offline installation
+engine-fetch-prior = Earlier staging folder
+engine-fetch-copy = Copy this verified archive from the earlier folder
+engine-fetch-stage = New staging folder

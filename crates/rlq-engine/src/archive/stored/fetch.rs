@@ -71,51 +71,102 @@ impl FetchSet {
         version: &str,
         key: &str,
     ) -> Result<(), Failure> {
-        root.require_local_write()?;
-        let entries = root.entries()?;
-        if entries.len() != self.archives.len() + 2 {
+        let complete = self.completed(root, parent, version, key)?;
+        if complete.len() != self.archives.len() {
             return Err(Payload);
         }
+        Ok(())
+    }
+
+    /// Accept only the prefix a sequential download may have produced.
+    /// The final archive can be missing or short. It never earns reuse.
+    pub fn completed(
+        &self,
+        root: &Directory,
+        parent: &Directory,
+        version: &str,
+        key: &str,
+    ) -> Result<BTreeMap<String, Stamp>, Failure> {
+        root.require_local_write()?;
+        let entries = root.entries()?;
+        let mut expected = Vec::new();
+        let mut complete = BTreeMap::new();
         for item in &self.archives {
             let child;
             let dir = if let Some(id) = &item.target {
+                if !entries.contains(&(id.clone(), true)) {
+                    break;
+                }
+                expected.push((id.clone(), true));
                 child = root.child(id)?;
                 child.require_local_write()?;
-                if child.entries()?.len() != 3 {
-                    return Err(Payload);
-                }
                 &child
             } else {
                 root
             };
-            for name in [item.record(), &format!("{}.sig", item.record()), &item.name] {
+            let listing = dir.entries()?;
+            let mut names = vec![];
+            for (name, _) in item.records() {
                 dir.require_private_data(name)?;
+                names.push((name.to_owned(), false));
             }
             let (raw, sig) = signed(dir, item.record(), key)?;
             if raw != item.raw || sig != item.sig {
                 return Err(Authentication);
             }
-            if let Some(id) = &item.target {
-                let p = StagePlan::inspect(dir, parent, version, id, key, false)?;
-                if p.raw != item.raw {
-                    return Err(Authentication);
+            let mut stamp = None;
+            if listing.contains(&(item.name.clone(), false)) {
+                names.push((item.name.clone(), false));
+                dir.require_private_data(&item.name)?;
+                let before = Stamp::read(&dir.read(&item.name)?)?;
+                if before.len > item.bytes {
+                    return Err(Payload);
                 }
-            } else {
-                let p = SourcePlan::review(dir, version, key)?;
-                if p.evidence().manifest_sha256 != records::digest(&item.raw) {
-                    return Err(Authentication);
+                if before.len == item.bytes {
+                    if let Some(id) = &item.target {
+                        let p = StagePlan::inspect(dir, parent, version, id, key, false)?;
+                        if p.raw != item.raw {
+                            return Err(Authentication);
+                        }
+                    } else {
+                        let p = SourcePlan::review(dir, version, key)?;
+                        if p.evidence().manifest_sha256 != records::digest(&item.raw) {
+                            return Err(Authentication);
+                        }
+                    }
+                    stamp = Some(before);
+                }
+                if Stamp::read(&dir.read(&item.name)?)? != before {
+                    return Err(Payload);
                 }
             }
+            if item.target.is_some() {
+                names.sort();
+                if listing != names || dir.entries()? != names {
+                    return Err(Payload);
+                }
+            } else {
+                expected.extend(names);
+            }
             dir.verify()?;
+            let Some(stamp) = stamp else { break };
+            complete.insert(item.path(), stamp);
         }
-        if root.entries()? != entries {
+        expected.sort();
+        if entries != expected || root.entries()? != entries {
             return Err(Payload);
         }
         root.verify()?;
-        Ok(())
+        Ok(complete)
     }
 }
 impl Requirement {
+    pub fn path(&self) -> String {
+        match &self.target {
+            Some(id) => format!("{id}/{}", self.name),
+            None => self.name.clone(),
+        }
+    }
     fn record(&self) -> &'static str {
         if self.target.is_some() {
             "engine.json"

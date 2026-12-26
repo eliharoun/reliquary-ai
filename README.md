@@ -357,9 +357,20 @@ nonstandard selection. The fetch preview contacts GitHub for metadata.
 Only approval allows the archives to transfer. The source archive comes
 from the exact commit on codeload.github.com. Runtime archives come from
 GitHub releases and may use release-assets.githubusercontent.com.
-Interrupted fetches can leave a private `.fetch-*.partial` directory.
-Leave it out of installation and approve a new transfer to retry. Keep
-the completed folder through installation. Nothing is executed.
+An interruption can leave a private `.fetch-PLAN_ID.partial` folder
+beside the destination. To retry, add `--resume-from .fetch-PLAN_ID.partial`
+to both fetch commands with the earlier plan ID. Use the folder name alone.
+Keep the same signed records, version and targets. Preview again and approve
+the new plan. Use a new destination name if the original already exists.
+
+Each complete archive must pass signature and content checks before reuse.
+A short final file downloads from the beginning. The preview lists verified
+archives to copy and the remaining download size. Online release checks
+still apply when all archives can be copied locally. Allow space for the
+full new folder because the earlier one stays untouched. If no archive is
+complete, start a fresh fetch without `--resume-from`. Never install a
+partial folder. Keep the completed folder through installation. Nothing
+is executed.
 
 ### Store an independently signed runtime set offline
 

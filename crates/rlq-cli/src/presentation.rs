@@ -153,6 +153,8 @@ fn summary(p: &Plan) -> String {
             }
         }
         Input::FetchEngine {
+            resume_from,
+            reused_archives,
             version,
             signer,
             commit,
@@ -163,6 +165,17 @@ fn summary(p: &Plan) -> String {
             field(&mut rows, "engine-commit", commit);
             field(&mut rows, "engine-signer", signer);
             field(&mut rows, "download-size", &size(p.download_bytes));
+            field(
+                &mut rows,
+                "engine-fetch-stage",
+                &format!(".fetch-{}.partial", p.plan_id),
+            );
+            if let Some(name) = resume_from {
+                field(&mut rows, "engine-fetch-prior", name);
+                for file in reused_archives {
+                    field(&mut rows, "engine-fetch-copy", file);
+                }
+            }
             field(
                 &mut rows,
                 "engine-fetch-origin",

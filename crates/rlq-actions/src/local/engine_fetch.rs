@@ -6,6 +6,67 @@ use rlq_engine::{
     release::{Comparison, Release},
 };
 use rlq_source::hub;
+use rlq_vault::fsx::Stamp;
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+struct Prior {
+    root: Option<Directory>,
+    complete: BTreeMap<String, Stamp>,
+}
+impl Prior {
+    fn review(
+        parent: &Directory,
+        from: Option<&str>,
+        set: &FetchSet,
+        version: &str,
+        key: &str,
+    ) -> Result<Self> {
+        let Some(name) = from else {
+            return Ok(Self::default());
+        };
+        let id = name
+            .strip_prefix(".fetch-")
+            .and_then(|n| n.strip_suffix(".partial"))
+            .ok_or(Fault::Invalid)?;
+        records::id(id).map_err(|_| Fault::Invalid)?;
+        if !parent.entries()?.contains(&(name.to_owned(), true)) {
+            return Err(Fault::Invalid);
+        }
+        let root = parent.child(name)?;
+        if root.identity().device != parent.identity().device {
+            return Err(Fault::Invalid);
+        }
+        let complete = set.completed(&root, parent, version, key).map_err(fault)?;
+        if complete.is_empty() {
+            return Err(Fault::Missing);
+        }
+        Ok(Self {
+            root: Some(root),
+            complete,
+        })
+    }
+    fn names(&self) -> Vec<String> {
+        self.complete.keys().cloned().collect()
+    }
+    fn copy(&self, path: &str, to: &Directory, name: &str, sha: &str) -> Result<bool> {
+        let Some(stamp) = self.complete.get(path) else {
+            return Ok(false);
+        };
+        let root = self.root.as_ref().ok_or(Fault::Changed)?;
+        root.verify()?;
+        let source = root.read_path(path)?;
+        if Stamp::read(&source)? != *stamp {
+            return Err(Fault::Changed);
+        }
+        to.copy_private_data(name, source, stamp.len, sha)?;
+        root.verify()?;
+        if Stamp::read(&root.read_path(path)?)? != *stamp {
+            return Err(Fault::Changed);
+        }
+        Ok(true)
+    }
+}
 
 pub(super) struct Fetch {
     pub root: Directory,
@@ -13,6 +74,7 @@ pub(super) struct Fetch {
     pub files: Vec<Selection>,
     pub download: u64,
     pub copies: u64,
+    pub reused: u64,
     pub peak: u64,
     pub baseline: String,
 }
@@ -58,7 +120,12 @@ impl Context {
         }
         Ok(())
     }
-    pub fn select_engine_fetch(&mut self, request: EngineRequest, to: String) -> Result<Input> {
+    pub fn select_engine_fetch(
+        &mut self,
+        request: EngineRequest,
+        to: String,
+        resume_from: Option<String>,
+    ) -> Result<Input> {
         self.fetch_allowed()?;
         let EngineRequest {
             version,
@@ -71,7 +138,7 @@ impl Context {
             return Err(Fault::Invalid);
         }
         let path = host_path(from.ok_or(Fault::Invalid)?)?;
-        self.fetch_dirs(&path, &to)?;
+        let (parent, _) = self.fetch_dirs(&path, &to)?;
         let signer = records::digest(
             records::public(&key)
                 .map_err(|_| Fault::UnknownIdentity)?
@@ -79,10 +146,14 @@ impl Context {
         );
         let dir = Directory::absolute(&path)?;
         let set = FetchSet::review(&dir, &version, &key, all, target.as_deref()).map_err(fault)?;
+        let reused_archives =
+            Prior::review(&parent, resume_from.as_deref(), &set, &version, &key)?.names();
         let (missing_digests, annotation) = publisher(&version, &set)?;
         self.engine_source = Some(path);
         self.engine_key = Some(key);
         Ok(Input::FetchEngine {
+            resume_from,
+            reused_archives,
             version,
             commit: set.commit,
             signer,
@@ -122,6 +193,8 @@ impl Context {
     ) -> Result<Fetch> {
         self.fetch_allowed()?;
         let Input::FetchEngine {
+            resume_from,
+            reused_archives,
             version,
             signer,
             target,
@@ -155,11 +228,20 @@ impl Context {
         if gaps != *missing_digests || tag != *annotation {
             return Err(Fault::Changed);
         }
+        let prior = Prior::review(&root, resume_from.as_deref(), &set, version, key)?;
+        if prior.names() != *reused_archives {
+            return Err(Fault::Changed);
+        }
+        let prior_id = prior
+            .root
+            .as_ref()
+            .map(|d| (d.identity().device, d.identity().inode));
         let (unit, free) = root.available()?;
         let mut sizes = vec![];
         let mut files = vec![];
         let mut copies = 0u64;
         let mut download = 0u64;
+        let mut reused = 0u64;
         for entry in &set.archives {
             sizes.push(unit);
             let prefix = entry
@@ -177,10 +259,15 @@ impl Context {
                     sha256: records::digest(data),
                 });
             }
-            download = download.checked_add(entry.bytes).ok_or(Fault::Invalid)?;
+            if prior.complete.contains_key(&entry.path()) {
+                reused = reused.checked_add(entry.bytes).ok_or(Fault::Invalid)?;
+                copies = copies.checked_add(entry.bytes).ok_or(Fault::Invalid)?;
+            } else {
+                download = download.checked_add(entry.bytes).ok_or(Fault::Invalid)?;
+            }
             sizes.push(entry.bytes);
             files.push(Selection {
-                path: format!("{prefix}{}", entry.name),
+                path: entry.path(),
                 size: entry.bytes,
                 sha256: entry.sha256.clone(),
             });
@@ -195,6 +282,8 @@ impl Context {
             dir.identity().inode,
             v.descriptor_digest(),
             &files,
+            prior_id,
+            &prior.complete,
         ))?;
         dir.verify()?;
         root.verify()?;
@@ -226,7 +315,10 @@ impl Context {
                 Ok(())
             };
             current()?;
-            let tmp = format!(".fetch-{}.partial", Uuid::now_v7());
+            let tmp = format!(".fetch-{}.partial", p.plan_id);
+            if tmp.eq_ignore_ascii_case(&name) {
+                return Err(Fault::Invalid);
+            }
             let stage = root.mkdir(&tmp)?;
             stage.require_local_write()?;
             for entry in &set.archives {
@@ -241,6 +333,9 @@ impl Context {
                 dest.require_local_write()?;
                 for (file, data) in entry.records() {
                     dest.put_new(file, data)?;
+                }
+                if prior.copy(&entry.path(), dest, &entry.name, &entry.sha256)? {
+                    continue;
                 }
                 let mut sink = dest.private_member(&entry.name, entry.bytes)?;
                 let mut failed = None;
@@ -283,6 +378,7 @@ impl Context {
             files,
             download,
             copies,
+            reused,
             peak,
             baseline,
         })

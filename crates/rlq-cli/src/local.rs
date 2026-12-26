@@ -1043,6 +1043,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Some(Cmd::Engines {
             action:
                 EngineCmd::Fetch {
+                    resume_from,
                     version,
                     from,
                     to,
@@ -1059,6 +1060,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 all,
             },
             to,
+            resume_from,
         )?,
         Some(Cmd::Engines {
             action:

@@ -258,6 +258,8 @@ enum EngineCmd {
     Fetch {
         version: String,
         #[arg(long)]
+        resume_from: Option<String>,
+        #[arg(long)]
         from: PathBuf,
         #[arg(long)]
         to: String,
