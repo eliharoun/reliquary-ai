@@ -45,6 +45,14 @@ def run(root, mode):
                 self.send_response(451)
             else:
                 wave.wait()
+                if mode=="bodygate" and span.startswith(f"bytes={chunk}-"):
+                    denial = b"<html><title>Sign in to continue</title></html>"
+                    self.send_response(200)
+                    self.send_header("Content-Type","application/octet-stream")
+                    self.send_header("Content-Length",str(len(denial)))
+                    self.end_headers()
+                    self.wfile.write(denial)
+                    return
                 if mode.startswith("wave-") and span.startswith("bytes=0-"):
                     time.sleep(0.15)
                     self.send_response(429)
@@ -118,6 +126,6 @@ def run(root, mode):
 
 if __name__ == "__main__":
     assert b"RLQ_FIXTURE_PORT" in BIN.read_bytes()
-    for scenario in ("wave-delay","wave-pause","wave-denied","mixed","ignored","invalid","changed","conflict","expired","expiry-denial"):
+    for scenario in ("bodygate","wave-delay","wave-pause","wave-denied","mixed","ignored","invalid","changed","conflict","expired","expiry-denial"):
         with tempfile.TemporaryDirectory() as tmp:
             run(Path(tmp).resolve(), scenario)

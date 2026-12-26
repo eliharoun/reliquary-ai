@@ -64,6 +64,7 @@ fn jitter() -> u16 {
     (std::collections::hash_map::RandomState::new().hash_one(()) % 1000) as u16
 }
 
+mod access;
 mod delivery;
 pub mod direct;
 const HOST: &str = "huggingface.co";
@@ -243,7 +244,7 @@ pub struct Hub {
     authorization: Option<h::HeaderValue>,
     runtime: std::sync::Arc<Runtime>,
     client: Client,
-    stream: Option<(String, u64, Body)>,
+    stream: Option<(String, u64, access::Screened<Body>)>,
 }
 #[derive(Debug, serde::Serialize)]
 pub struct Snapshot {
@@ -602,9 +603,10 @@ impl Hub {
             return Ok(None);
         };
         let length = range.end - range.start;
-        validate(
+        let status = r.status().as_u16();
+        let headers = validate(
             &Response {
-                status: r.status().as_u16(),
+                status,
                 encoding: None,
                 range: header(&r, h::CONTENT_RANGE)?,
                 restriction: false,
@@ -612,17 +614,52 @@ impl Hub {
             },
             range,
             size,
-        )?;
-        if r.content_length().is_some_and(|n| n != length) {
-            return Err(Error::Invalid);
-        }
-        let mut data = Vec::with_capacity(length as usize);
-        while let Some(chunk) = r.chunk().await.map_err(|_| Error::Interrupted)? {
+        )
+        .and_then(|_| {
+            if r.content_length().is_some_and(|n| n != length) {
+                Err(Error::Invalid)
+            } else {
+                Ok(())
+            }
+        });
+        // Even an ignored range can carry a challenge. Inspect before the
+        // caller can decide to retry with a full stream.
+        let mut data = Vec::with_capacity(if headers.is_ok() {
+            length as usize
+        } else {
+            access::LIMIT
+        });
+        loop {
             poll()?;
+            let chunk = match r.chunk().await {
+                Ok(Some(chunk)) => chunk,
+                result => {
+                    if data.len() < access::LIMIT {
+                        access::check(&data, false)?;
+                    }
+                    headers?;
+                    result.map_err(|_| Error::Interrupted)?;
+                    break;
+                }
+            };
+            if headers.is_err() {
+                data.extend(chunk.iter().take(access::LIMIT.saturating_sub(data.len())));
+                if data.len() == access::LIMIT {
+                    access::check(&data, false)?;
+                    headers?;
+                }
+                continue;
+            }
             if chunk.len() > (length as usize).saturating_sub(data.len()) {
+                data.extend(chunk.iter().take(access::LIMIT.saturating_sub(data.len())));
+                access::check(&data, false)?;
                 return Err(Error::Invalid);
             }
+            let before = data.len();
             data.extend_from_slice(&chunk);
+            if before < access::LIMIT && data.len() >= access::LIMIT {
+                access::check(&data, false)?;
+            }
         }
         if data.len() != length as usize {
             return Err(Error::Interrupted);
@@ -764,6 +801,7 @@ impl Hub {
         if bytes.len() as u64 > LIMIT {
             return Err(Error::Invalid);
         }
+        access::check(&bytes, false)?;
         Ok(bytes)
     }
     pub fn resolve(&self, repo: &str, revision: &str) -> Result<Snapshot> {
@@ -899,7 +937,13 @@ impl RangeSource for Hub {
             };
             let code = r.status().as_u16();
             let actual = header(&r, h::CONTENT_RANGE)?;
-            if code == 200 && range.start == 0 && actual.is_none() {
+            if code == 200 && (range.start != 0 || actual.is_some()) {
+                let mut body = self.body(r);
+                body.budget = self.budget.clone();
+                body.traffic = self.traffic.clone();
+                return Err(access::ignored_range(body));
+            }
+            if code == 200 {
                 if r.content_length() != Some(file.size) {
                     return Err(Error::Invalid);
                 }
@@ -929,6 +973,7 @@ impl RangeSource for Hub {
             }
             body.budget = self.budget.clone();
             body.traffic = self.traffic.clone();
+            let body = access::inspect(body, file.size - range.start, false)?;
             self.stream = Some((path, range.start, body));
         }
         let (_, next, body) = self.stream.as_mut().ok_or(Error::Invalid)?;

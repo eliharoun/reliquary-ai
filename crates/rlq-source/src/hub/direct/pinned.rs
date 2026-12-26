@@ -87,7 +87,13 @@ impl RangeSource<()> for Ranges<'_> {
                 if validate(&r)? != (s.size, s.etag.clone()) {
                     return Err(Error::Replan);
                 }
-                return Err(Error::Restart);
+                return Err(crate::hub::access::ignored_range(Body {
+                    budget: Some(self.transfer.budget.clone()),
+                    traffic: self.transfer.traffic.clone(),
+                    runtime: s.runtime.clone(),
+                    response: r,
+                    pending: Default::default(),
+                }));
             }
             206 => (),
             412 | 416 => return Err(Error::Replan),
@@ -117,11 +123,7 @@ impl RangeSource<()> for Ranges<'_> {
             response: r,
             pending: Default::default(),
         };
-        let body: Box<dyn Read> = if range.start == 0 {
-            Box::new(screened(body, size)?)
-        } else {
-            Box::new(body)
-        };
+        let body = Box::new(crate::hub::access::inspect(body, size, range.start == 0)?);
         Ok(Response {
             status: code,
             range: actual,

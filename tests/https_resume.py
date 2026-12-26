@@ -58,6 +58,19 @@ class Origin(BaseHTTPRequestHandler):
             self.headers_for(end-start+1)
             self.wfile.write(data[:6<<20])
             return
+        if start and mode=="ignoredgate":
+            self.send_response(200)
+            self.headers_for(len(data))
+            self.wfile.write(b"<html>Sign in to continue</html>")
+            return
+        if start and mode in ("htmlgate", "jsongate"):
+            self.send_response(206)
+            self.send_header("Content-Range",f"bytes {start}-{end}/{len(data)}")
+            self.headers_for(end-start+1)
+            denial = (b"  <!doctype html><title>Login</title>" if mode=="htmlgate" else
+                      b'{"error":"You must accept the terms to access this repository"}')
+            self.wfile.write(denial.ljust(end-start+1))
+            return
         if start and mode=="overflow":
             self.send_response(429)
             self.send_header("Retry-After","18446744073709551616")
@@ -126,7 +139,7 @@ def exercise(root,port):
         assert before == (len(heads), len(requests))
         return result["unfinished"]
     assert not unfinished()
-    for mode,status in (("deny",10),("overflow",5),("changed",4),("unsatisfied",4),("swap",4),("wrong",2),
+    for mode,status in (("deny",10),("htmlgate",10),("jsongate",10),("ignoredgate",10),("overflow",5),("changed",4),("unsatisfied",4),("swap",4),("wrong",2),
                         ("401",10),("403",10),("404",5),("410",5),("451",10),
                         ("compressed",2),("shortlength",2),("weak",4),("duplicate",2),
                         ("end",2),("total",2),("407",10),("proxy",10)):

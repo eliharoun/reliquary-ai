@@ -16,6 +16,10 @@ CDN = "https://cdn-lfs.huggingface.co/blob"
 
 def trial(root, mode, expected, resolves, deliveries):
     payload = b"disposable payload"
+    if mode == "bodygate":
+        payload = b"\xef\xbb\xbf   <HTML><form>Sign in to continue</form></HTML>"
+    if mode == "notice":
+        payload = b"# Model card\nSome providers ask you to accept the terms before access."
     size = len(payload)
     meta = json.dumps(dict(id=REPO, sha=REV, private=False, gated=False, siblings=[
         dict(rfilename="model.bin", size=size, lfs=dict(size=size,
@@ -61,6 +65,7 @@ def trial(root, mode, expected, resolves, deliveries):
                 else:
                     self.send_response(206)
                     self.send_header("Content-Range", f"bytes 0-{size-1}/{size}")
+                    self.send_header("Content-Type", "application/octet-stream")
                     data = payload
             else:
                 errors.append("unexpected request")
@@ -98,7 +103,7 @@ def trial(root, mode, expected, resolves, deliveries):
 
 if __name__ == "__main__":
     assert b"RLQ_FIXTURE_PORT" in BIN.read_bytes()
-    for case in [("expired",0,2,1),("normal",0,1,1),("always",10,2,0),
+    for case in [("bodygate",10,1,1),("notice",0,1,1),("expired",0,2,1),("normal",0,1,1),("always",10,2,0),
                  ("gate",10,1,0),("challenge",10,1,0),("proxy",10,1,0),("denied",10,1,1),
                  ("ambiguous",10,1,0),("outside",10,1,0),("login",10,1,0)]:
         with tempfile.TemporaryDirectory() as tmp:

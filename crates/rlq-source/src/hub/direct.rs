@@ -149,20 +149,8 @@ fn single_tag(raw: String) -> Result<Option<String>> {
     }
     Ok((raw == tag).then_some(raw))
 }
-fn screened(mut body: impl Read, size: u64) -> Result<impl Read> {
-    let mut prefix = vec![0; size.min(4096) as usize];
-    body.read_exact(&mut prefix)
-        .map_err(|_| Error::Interrupted)?;
-    let text = String::from_utf8_lossy(&prefix).to_ascii_lowercase();
-    if text
-        .trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
-        .starts_with('<')
-        || text.contains("sign in to continue")
-        || text.contains("accept the terms")
-    {
-        return Err(Error::Restricted);
-    }
-    Ok(std::io::Cursor::new(prefix).chain(body))
+fn screened(body: impl Read, size: u64) -> Result<impl Read> {
+    super::access::inspect(body, size, true)
 }
 fn send(runtime: &Runtime, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
     let mut attempts = web::Attempts::default();
