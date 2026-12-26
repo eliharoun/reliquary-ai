@@ -995,3 +995,7 @@ The new loopback regression initially timed out. Removing the access file during
 ### 1.4 Release Unix vault locks explicitly across inherited file descriptions
 
 Two workspace runs during gateway development failed respectively after dropping a worker lease and reopening a checkpoint. Retaining duplicate descriptions reproduced both conditions together before the fix. Twenty parallel rounds of the three affected cases passed after it. Delegation PTY, format, schema, policy, workspace and offline CLI Clippy, four CLI cross-target checks, locked build, deny, diff and 175 default tests passed with 21 ignored. Tests used disposable storage and do not establish filesystem support on other hosts.
+
+### 2.4 Keep supervised gateway responsive with one generation permit
+
+The earlier listener timed out behind an idle peer. After d590de6 the full suite passed 175 tests with 21 ignored. Seven opt-in loopback tests passed including a stalled client, active stream, HTTP 503 with retry, concurrent authenticated inventory and access removal. Formatting, policy, schema, Clippy, locked build, deny, three Unix gateway type checks and diff passed. The child is synthetic and no live runtime qualification is implied.

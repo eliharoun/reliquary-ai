@@ -16,6 +16,32 @@ pub enum Reply {
     Events(Body),
 }
 
+/// Bound simultaneous connections. Malformed clients must not terminate the listener.
+pub(crate) async fn connections<F: Future<Output = std::io::Result<()>>>(
+    serve: impl Fn() -> F,
+) -> std::io::Result<()> {
+    use std::io;
+    futures_util::future::try_join_all((0..16).map(|_| async {
+        loop {
+            match serve().await {
+                Ok(()) => (),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::InvalidData
+                            | io::ErrorKind::TimedOut
+                            | io::ErrorKind::ConnectionAborted
+                            | io::ErrorKind::ConnectionReset
+                    ) => {}
+                Err(e) => return Err::<(), _>(e),
+            }
+            tokio::task::yield_now().await;
+        }
+    }))
+    .await
+    .map(|_| ())
+}
+
 pub struct Listener {
     socket: TcpListener,
     pub gateway: Gateway,

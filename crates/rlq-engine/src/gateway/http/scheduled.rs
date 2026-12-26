@@ -244,24 +244,8 @@ impl<S: Supervisor> Router<S> {
     /// Bound open connections independently of the model queue. Dropping
     /// this future cancels all connections and maintenance together.
     pub async fn serve(&self) -> io::Result<()> {
-        use futures_util::future::{try_join, try_join_all};
-        let connections = try_join_all((0..16).map(|_| async {
-            loop {
-                match self.serve_one().await {
-                    Ok(()) => (),
-                    Err(e)
-                        if matches!(
-                            e.kind(),
-                            io::ErrorKind::InvalidData
-                                | io::ErrorKind::TimedOut
-                                | io::ErrorKind::ConnectionAborted
-                                | io::ErrorKind::ConnectionReset
-                        ) => {}
-                    Err(e) => return Err::<(), _>(e),
-                }
-                tokio::task::yield_now().await;
-            }
-        }));
+        use futures_util::future::try_join;
+        let connections = super::connections(|| self.serve_one());
         try_join(
             self.monitor_access(),
             try_join(connections, self.maintain()),

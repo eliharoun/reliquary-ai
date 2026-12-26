@@ -155,6 +155,8 @@ pub(super) async fn session(job: Job) -> Test {
     let key = Zeroizing::new(fs::read_to_string(&file)?);
     assert!(key.as_str() != engine_key.as_str());
     let client = async {
+        // An unauthenticated peer has connected but never sent headers.
+        let _stalled = TcpStream::connect(address).await?;
         for (mode, status) in [
             ("bad", 403),
             ("list", 200),
@@ -198,6 +200,24 @@ pub(super) async fn session(job: Job) -> Test {
                     reply.push_str(std::str::from_utf8(buf.get(..n).ok_or("buffer")?)?);
                 }
                 assert!(reply.contains("one"));
+                let mut busy = TcpStream::connect(address).await?;
+                busy.write_all(request.as_bytes()).await?;
+                let mut refusal = String::new();
+                tokio::time::timeout(Duration::from_secs(1), busy.read_to_string(&mut refusal))
+                    .await??;
+                assert!(refusal.starts_with("HTTP/1.1 503 "));
+                assert!(refusal.contains("retry-after: 5"));
+                assert!(!refusal.contains(key.as_str()) && !refusal.contains(engine_key.as_str()));
+                let mut listing = TcpStream::connect(address).await?;
+                let read = format!(
+                    "GET /v1/models HTTP/1.1\r\nHost: {address}\r\nX-Api-Key: {secret}\r\n\r\n"
+                );
+                listing.write_all(read.as_bytes()).await?;
+                let mut models = String::new();
+                tokio::time::timeout(Duration::from_secs(1), listing.read_to_string(&mut models))
+                    .await??;
+                assert!(models.starts_with("HTTP/1.1 200 ") && models.contains("demo"));
+                assert!(!models.contains(key.as_str()) && !models.contains(engine_key.as_str()));
                 fs::remove_file(&file)?;
                 tokio::time::timeout(Duration::from_secs(1), conn.read_to_string(&mut reply))
                     .await??;

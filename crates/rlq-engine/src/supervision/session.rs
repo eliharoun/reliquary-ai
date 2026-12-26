@@ -73,38 +73,35 @@ impl Session {
             .map(String::as_str)
             .chain(["/v1/models"])
             .collect::<Vec<_>>();
-        loop {
-            let serving = self.listener.serve_one(&routes, async |call| {
-                if call.route == "/v1/models" {
-                    let list = serde_json::json!({
-                        "object": "list",
-                        "data": [{"object": "model", "id": self.job.scope.model}]
-                    });
-                    return Ok(Reply::Json(list.to_string().into()));
-                }
-                self.job.forward(call).await
-            });
-            let mut serving = std::pin::pin!(serving);
-            loop {
-                if let Some(reason) = self.ended()? {
-                    return Ok(reason);
-                }
-                match timeout(Duration::from_millis(100), &mut serving).await {
-                    Err(_) => continue,
-                    Ok(Ok(())) => break,
-                    Ok(Err(e))
-                        if matches!(
-                            e.kind(),
-                            io::ErrorKind::InvalidData
-                                | io::ErrorKind::TimedOut
-                                | io::ErrorKind::ConnectionAborted
-                                | io::ErrorKind::ConnectionReset
-                        ) =>
-                    {
-                        break;
+        let generation = tokio::sync::Semaphore::new(1);
+        let serving = crate::gateway::http::connections(|| async {
+            // One request per connection. Hold the permit through backpressure.
+            let permit = std::sync::OnceLock::new();
+            self.listener
+                .serve_one(&routes, async |call| {
+                    if call.route == "/v1/models" {
+                        let list = serde_json::json!({
+                            "object": "list",
+                            "data": [{"object": "model", "id": self.job.scope.model}]
+                        });
+                        return Ok(Reply::Json(list.to_string().into()));
                     }
-                    Ok(Err(e)) => return Err(e),
-                }
+                    use crate::gateway::Denied::Unavailable;
+                    permit
+                        .set(generation.try_acquire().map_err(|_| Unavailable)?)
+                        .map_err(|_| Unavailable)?;
+                    self.job.forward(call).await
+                })
+                .await
+        });
+        let mut serving = std::pin::pin!(serving);
+        loop {
+            if let Some(reason) = self.ended()? {
+                return Ok(reason);
+            }
+            if let Ok(result) = timeout(Duration::from_millis(100), &mut serving).await {
+                result?;
+                return Err(io::ErrorKind::UnexpectedEof.into());
             }
         }
     }
