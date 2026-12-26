@@ -386,6 +386,8 @@ rlq --offline --apply-plan removal.json --yes --permanently engines remove VERSI
 
 If saved state blocks removal, first check that affected models will still have an offline runtime. Only add `--release-retention` to both commands if you accept losing that capability. Interactive removal requires typing the version. Model data, state and host cache copies remain separate.
 
+After an interruption, check `rlq --offline engines list` with the installation profile. Repeat the preview above with the same version and signer, then review a **new** plan. If the version moved into staging, the destination identifies the original operation and the plan lists only the remaining files. An empty selection can mean only directories or a local record remain. Unexpected contents stop cleanup. Preserve the staging area and installation profile for inspection if verification fails. Resolve the pending removal before reinstalling that version or forgetting the vault.
+
 ### Compare a provider weight without importing it
 
 For a confirmed, intact single-file chat GGUF that fits this host, preview

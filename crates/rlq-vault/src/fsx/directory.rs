@@ -53,7 +53,7 @@ impl Directory {
     pub fn identity(&self) -> Object {
         self.identity
     }
-    fn copy_handle(&self) -> Result<Self> {
+    pub(crate) fn copy_handle(&self) -> Result<Self> {
         Ok(Self {
             file: self.file.try_clone()?,
             identity: self.identity,
@@ -969,7 +969,27 @@ impl Directory {
         verify: impl Fn(Option<&str>) -> Result<()>,
     ) -> Result<()> {
         self.checked_tree(files)?;
-        let mut dirs = std::collections::BTreeSet::new();
+        let mut dirs = std::collections::BTreeMap::new();
+        for path in files.keys() {
+            let mut part = path.as_str();
+            while let Some((prefix, _)) = part.rsplit_once('/') {
+                if !dirs.contains_key(prefix) {
+                    dirs.insert(prefix.to_owned(), self.relative(prefix, false)?.identity());
+                }
+                part = prefix;
+            }
+        }
+        self.unlink_reviewed(files, &dirs, verify)
+    }
+
+    // Only called after validating the full remaining membership, including
+    // empty directories left by an interrupted unlink.
+    pub(crate) fn unlink_reviewed(
+        &self,
+        files: &std::collections::BTreeMap<String, Stamp>,
+        dirs: &std::collections::BTreeMap<String, Object>,
+        verify: impl Fn(Option<&str>) -> Result<()>,
+    ) -> Result<()> {
         for (path, stamp) in files {
             let (parent, name) = self.parent_of(path, false)?;
             let file = parent.read(name)?;
@@ -979,15 +999,12 @@ impl Directory {
             parent.same(name, &file)?;
             fs::unlinkat(&parent.file, name, AtFlags::empty())?;
             parent.file.sync_all()?;
-            let mut part = path.as_str();
-            while let Some((prefix, _)) = part.rsplit_once('/') {
-                dirs.insert(prefix);
-                part = prefix;
-            }
         }
-        for path in dirs.into_iter().rev() {
+        for (path, identity) in dirs.iter().rev() {
             verify(None)?;
-            self.relative(path, false)?.unlink_empty()?;
+            let dir = self.relative(path, false)?;
+            ensure(dir.identity() == *identity)?;
+            dir.unlink_empty()?;
         }
         verify(None)?;
         self.unlink_empty()

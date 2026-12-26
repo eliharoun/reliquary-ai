@@ -233,7 +233,70 @@ def exercise(root):
     assert "engine_recovery" not in json.loads((root/"state/drives.json").read_bytes())
 
 
-def matrix(root):
+def interrupt_removal(cli, env, vault, version, remove, vault_id, verifier):
+    from base64 import b64decode
+    import time
+
+    planned = cli(*remove, "--dry-run")
+    original = {entry["path"]: entry for entry in planned["files"]}
+    plan = vault.parent/"before-removal.json"
+    plan.write_text(json.dumps(planned))
+    command = ["target/debug/reliquary", "--vault", vault, "--json", "--apply-plan", plan,
+               "--yes", "--permanently", *remove]
+    with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+        try:
+            deadline = time.monotonic() + 120
+            while version.exists() and child.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.001)
+            if child.poll() is not None:
+                stdout, stderr = child.communicate()
+                raise AssertionError((child.returncode, stdout[:500], stderr[:250]))
+            assert not version.exists()
+        finally:
+            if child.poll() is None:
+                child.kill()
+            child.communicate(timeout=10)
+        assert child.returncode < 0
+
+    store = Path(env["RELIQUARY_HOME"])/"drives.json"
+    snapshot = store.read_bytes()
+    record = json.loads(snapshot)["engine_removals"][vault_id]["v1.2.3"]
+    signature, body = record.split(".", 1)
+    verifier.verify(b64decode(signature, validate=True), b"Reliquary-ai runtime removal v1\n"+body.encode())
+    assert json.loads(body)["operation"] == planned["plan_id"]
+    staged = vault/".reliquary/staging"/("remove-engine-"+planned["plan_id"])
+    assert staged.is_dir()
+    assert cli("engines","list")["pending_removals"] == ["v1.2.3"]
+    cli("--apply-plan", plan, "--yes", "--permanently", *remove, status=4)
+    cli("vault", "forget", vault_id, "--yes", status=4)
+    cli(*remove[:-1], OTHER, "--dry-run", status=6)
+    cli(*remove, "--yes", status=4)
+    assert store.read_bytes() == snapshot
+    # Simulate loss of a subset, leaving one reviewed directory empty.
+    empty = staged/"windows-arm64-cudart/repair"
+    for entry in empty.iterdir():
+        entry.unlink()
+    remaining = {str(p.relative_to(staged)) for p in staged.rglob("*") if p.is_file()}
+    assert remaining and remaining < original.keys()
+    review = cli(*remove, "--dry-run")
+    assert review["destination"] == "VAULT/.reliquary/staging/"+staged.name
+    assert review["permanent"] and review["files"] == [original[p] for p in sorted(remaining)]
+    assert store.read_bytes() == snapshot
+    plan.write_text(json.dumps(review))
+    foreign = staged/"unknown"
+    foreign.mkdir(mode=0o700)
+    cli("--apply-plan", plan, "--yes", "--permanently", *remove, status=6)
+    assert foreign.is_dir() and store.read_bytes() == snapshot
+    foreign.rmdir()
+    cli("--apply-plan", plan, "--yes", "--permanently", *remove)
+    assert not staged.exists()
+    assert cli("engines","list")["pending_removals"] == []
+    saved = json.loads(store.read_bytes())
+    assert "engine_removals" not in saved and "engine_recovery" not in saved
+    cli("--apply-plan", plan, "--yes", "--permanently", *remove, status=4)
+
+
+def matrix(root, interrupt=False):
     from base64 import b64encode, b64decode
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from runtime_inventory import sha
@@ -353,15 +416,21 @@ def matrix(root):
         assert library.read_bytes() == reference
         assert broken.read_bytes() == broken.with_name("index.copy.bin").read_bytes()
         remove = ["engines", "remove", "v1.2.3", "--verify-key", public]
-        if mode:
+        if mode and interrupt:
+            interrupt_removal(cli, env, vault, version, remove, vault_id, verifier)
+        elif mode:
             cli(*remove, "--yes", "--permanently")
         else:
             confirm_removal(env, vault, remove, b"v1.2.3", 0)
         assert not version.exists()
         logs = list((vault/".reliquary/journal").glob("*.jsonl"))
         events = [json.loads(line) for log in sorted(logs) for line in log.read_text().splitlines()]
-        assert [e["phase"] for e in events if e["action"] == "engines_remove"] == [
-            "intent", "promoted", "completed"]
+        phases = [e["phase"] for e in events if e["action"] == "engines_remove"]
+        if mode and interrupt:
+            assert phases in (["intent"], ["intent", "promoted"])
+            assert [e["phase"] for e in events if e["action"] == "engines_cleanup"] == ["intent", "completed"]
+        else:
+            assert phases == ["intent", "promoted", "completed"]
         assert [e["phase"] for e in events if e["action"] == "engines_repair"] == ["intent", "completed"]
         assert [e["phase"] for e in events if e["action"] == "engines_add"] == [
             "intent", "prepared", "promoted", "completed"]
@@ -371,9 +440,10 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument("--matrix", action="store_true", help="Sign disposable full sets using Python cryptography")
+    parser.add_argument("--interrupt", action="store_true", help="Kill a disposable CLI child after staging removal")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         exercise(Path(tmp).resolve())
-    if args.matrix:
+    if args.matrix or args.interrupt:
         with tempfile.TemporaryDirectory() as tmp:
-            matrix(Path(tmp).resolve())
+            matrix(Path(tmp).resolve(), args.interrupt)

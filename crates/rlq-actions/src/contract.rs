@@ -759,6 +759,8 @@ pub struct PendingDefault {
 #[serde(deny_unknown_fields)]
 pub struct Catalogue {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) engine_removals: BTreeMap<String, BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) engine_recovery: BTreeMap<String, BTreeMap<String, BTreeMap<String, String>>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) source_alerts: BTreeMap<String, String>,

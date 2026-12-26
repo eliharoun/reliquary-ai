@@ -17,7 +17,7 @@ use std::{
 use uuid::Uuid;
 pub mod assets;
 mod runtime_removal;
-pub use runtime_removal::RuntimeRemoval;
+pub use runtime_removal::{RuntimeCleanup, RuntimeRemoval};
 mod publish;
 pub use publish::{DownloadHint, unfinished};
 type Result<T> = std::result::Result<T, Failure>;

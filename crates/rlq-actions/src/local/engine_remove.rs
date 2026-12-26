@@ -4,9 +4,29 @@ use super::*;
 
 pub(super) struct Review {
     pub root: Directory,
+    pub cleanup: Option<String>,
     pub files: Vec<Selection>,
     pub vault: Uuid,
     pub baseline: String,
+}
+enum Target {
+    Installed(disk::RuntimeRemoval),
+    Staged(disk::RuntimeCleanup),
+}
+
+fn retire(
+    catalogue: &mut Catalogue,
+    vault: &str,
+    version: &str,
+    local: &Directory,
+) -> std::result::Result<(), Failure> {
+    if let Some(versions) = catalogue.engine_recovery.get_mut(vault) {
+        versions.remove(version);
+        if versions.is_empty() {
+            catalogue.engine_recovery.remove(vault);
+        }
+    }
+    persist_catalogue(local, catalogue).map_err(|_| Failure(ErrorKind::InvalidData))
 }
 impl Context {
     pub fn select_engine_removal(
@@ -59,28 +79,67 @@ impl Context {
             return Err(Fault::Changed);
         }
         let tx = apply.map(|(_, host, _, _)| v.writer(host)).transpose()?;
-        let mut target = disk::RuntimeRemoval::capture(&v, version)?;
-        if target.retained() && !release_retention {
-            return Err(Fault::EngineRetained);
+        let home = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
+        let identity = home.identity_key(false)?;
+        let key = self.engine_key.as_deref().ok_or(Fault::UnknownIdentity)?;
+        if records::digest(
+            records::public(key)
+                .map_err(|_| Fault::UnknownIdentity)?
+                .as_bytes(),
+        ) != *signer
+        {
+            return Err(Fault::UnknownIdentity);
         }
-        let verified = self.runtime_repair(
-            &Input::RepairEngine {
-                version: version.clone(),
-                signer: signer.clone(),
-                recovery_sha256: None,
-            },
-            catalogue,
-            None,
-        )?;
-        if verified.vault != v.id || verified.damage.iter().any(|d| !d.intact) {
-            return Err(Fault::Damage);
-        }
-        let files = target
-            .selection(&verified.root, &verified.protected)?
+        let pending = catalogue
+            .engine_removals
+            .get(&vault)
+            .and_then(|m| m.get(version));
+        let staged = match pending {
+            Some(raw) => disk::RuntimeCleanup::review(&v, version, signer, raw, &identity)?,
+            None => None,
+        };
+        let (target, root, cleanup, selected, proof) = if let Some(staged) = staged {
+            if staged.retained() && !release_retention {
+                return Err(Fault::EngineRetained);
+            }
+            let op = staged.operation();
+            let root = staged.anchor(&v)?;
+            let path = format!("VAULT/.reliquary/staging/remove-engine-{op}");
+            let files = staged.files().clone();
+            let proof = staged.binding()?;
+            (Target::Staged(staged), root, Some(path), files, proof)
+        } else {
+            let mut target = disk::RuntimeRemoval::capture(&v, version)?;
+            if target.retained() && !release_retention {
+                return Err(Fault::EngineRetained);
+            }
+            let verified = self.runtime_repair(
+                &Input::RepairEngine {
+                    version: version.clone(),
+                    signer: signer.clone(),
+                    recovery_sha256: None,
+                },
+                catalogue,
+                None,
+            )?;
+            if verified.vault != v.id || verified.damage.iter().any(|d| !d.intact) {
+                return Err(Fault::Damage);
+            }
+            let selected = target.selection(&verified.root, &verified.protected)?;
+            let proof = digest(&(target.binding()?, verified.baseline))?;
+            (
+                Target::Installed(target),
+                verified.root,
+                None,
+                selected,
+                proof,
+            )
+        };
+        let files = selected
             .into_iter()
             .map(|(path, (size, sha256))| Selection { path, size, sha256 })
             .collect::<Vec<_>>();
-        let baseline = digest(&(target.binding()?, verified.baseline, &files))?;
+        let baseline = digest(&(proof, identity.public_key(), &files))?;
         v.unchanged()?;
         if let (Some((p, _, id, local)), Some(tx)) = (apply, tx.as_ref()) {
             if !p.permanent
@@ -89,30 +148,51 @@ impl Context {
                 || p.files != files
                 || p.vault_id.as_ref() != Some(&vault)
                 || p.baseline != digest(&(&baseline, &*catalogue))?
-                || p.device != verified.root.identity().device
-                || p.directory != verified.root.identity().inode
+                || p.device != root.identity().device
+                || p.directory != root.identity().inode
             {
                 return Err(Fault::Changed);
             }
             if Timestamp::now().as_second() >= p.expires_at {
                 return Err(Fault::Expired);
             }
-            target.apply(&v, tx, id, *release_retention, || {
-                let versions = catalogue
-                    .engine_recovery
-                    .get_mut(&vault)
-                    .ok_or(Failure(ErrorKind::InvalidData))?;
-                versions
-                    .remove(version)
-                    .ok_or(Failure(ErrorKind::InvalidData))?;
-                if versions.is_empty() {
-                    catalogue.engine_recovery.remove(&vault);
+            if home.identity() != local.identity()
+                || local.identity_key(false)?.public_key() != identity.public_key()
+            {
+                return Err(Fault::Changed);
+            }
+            match target {
+                Target::Installed(target) => {
+                    let ticket = target.ticket(&v, id, signer, &identity)?;
+                    catalogue
+                        .engine_removals
+                        .entry(vault.clone())
+                        .or_default()
+                        .insert(version.clone(), ticket);
+                    persist_catalogue(local, catalogue)?;
+                    target.apply(&v, tx, id, *release_retention, || {
+                        retire(catalogue, &vault, version, local)
+                    })?;
                 }
-                persist_catalogue(local, catalogue).map_err(|_| Failure(ErrorKind::InvalidData))
-            })?;
+                Target::Staged(target) => {
+                    target.apply(&v, tx, id, *release_retention, || {
+                        retire(catalogue, &vault, version, local)
+                    })?;
+                }
+            }
+            let pending = catalogue
+                .engine_removals
+                .get_mut(&vault)
+                .ok_or(Fault::Changed)?;
+            pending.remove(version).ok_or(Fault::Changed)?;
+            if pending.is_empty() {
+                catalogue.engine_removals.remove(&vault);
+            }
+            persist_catalogue(local, catalogue)?;
         }
         Ok(Review {
-            root: verified.root,
+            root,
+            cleanup,
             vault: v.id,
             files,
             baseline,

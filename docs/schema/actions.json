@@ -630,6 +630,15 @@
         },
         "type": "object"
       },
+      "engine_removals": {
+        "additionalProperties": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "type": "object"
+      },
       "goals": {
         "additionalProperties": {
           "format": "uint32",

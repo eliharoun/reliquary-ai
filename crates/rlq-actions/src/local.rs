@@ -604,7 +604,17 @@ impl Context {
                 stored.push(json!({"version":version,"directories":targets,"verified":false,"inventories":inventories,"source_present":source_present,"source":source}));
             }
         }
-        let result = json!({"engine_versions":stored,"checked_online":check});
+        // Report local leads only. Reauthenticate the entire ticket in the removal action.
+        let catalogue = self.raw_catalogue()?;
+        let pending: Vec<_> = catalogue
+            .engine_removals
+            .get(&v.id.to_string())
+            .into_iter()
+            .flat_map(|m| m.keys())
+            .filter(|version| release::stable_tag(version))
+            .collect();
+        let result =
+            json!({"engine_versions":stored,"checked_online":check,"pending_removals":pending});
         #[cfg(feature = "https")]
         let mut result = result;
         if check {
@@ -729,6 +739,7 @@ impl Context {
         }
         let mut engine_damage = vec![];
         let mut cache_destination = None;
+        let mut cleanup_destination = None;
         let mut copy_bytes = 0u64;
         #[cfg(feature = "https")]
         let mut web_retry_bytes = None;
@@ -817,6 +828,7 @@ impl Context {
         let (root, vault_id, baseline, peak) = match &input {
             Input::RemoveEngine { .. } => {
                 let review = self.runtime_removal(&input, &mut catalogue, None)?;
+                cleanup_destination = review.cleanup;
                 effect = Effect::Permanent;
                 files = review.files;
                 (
@@ -848,8 +860,15 @@ impl Context {
                     review.peak,
                 )
             }
-            Input::AddEngine { .. } => {
+            Input::AddEngine { version, .. } => {
                 let review = self.bundle_review(&input, None)?;
+                if catalogue
+                    .engine_removals
+                    .get(&review.vault.to_string())
+                    .is_some_and(|m| m.contains_key(version))
+                {
+                    return Err(Fault::Changed);
+                }
                 copy_bytes = review.bytes;
                 files = review.files;
                 effect = Effect::Costly;
@@ -1065,7 +1084,9 @@ impl Context {
             }
             Input::Forget { vault } => {
                 let local = self.local(false)?.ok_or(Fault::Missing)?;
-                if preferences::read(&local)?.as_ref() == Some(vault) {
+                if catalogue.engine_removals.contains_key(vault)
+                    || preferences::read(&local)?.as_ref() == Some(vault)
+                {
                     return Err(Fault::Changed);
                 }
                 if !catalogue.drives.contains_key(vault) {
@@ -1274,6 +1295,9 @@ impl Context {
             caller: self.caller.clone(),
             private_context: digest(&(&self.home, &self.vault))?,
             destination: match &input {
+                Input::RemoveEngine { .. } if cleanup_destination.is_some() => {
+                    cleanup_destination.ok_or(Fault::Changed)?
+                }
                 Input::RemoveEngine { version, .. }
                 | Input::RepairEngine { version, .. }
                 | Input::AddEngine { version, .. } => {

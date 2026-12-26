@@ -855,6 +855,15 @@ fn text(data: &Value) -> String {
                 }
             }
         }
+        if let Some(pending) = data.get("pending_removals").and_then(Value::as_array) {
+            for version in pending.iter().filter_map(Value::as_str) {
+                out.push_str(&format!(
+                    "\n{}  {}",
+                    safe(version),
+                    t("engine-removal-pending")
+                ));
+            }
+        }
         if let Some(tag) = data.pointer("/latest/tag").and_then(Value::as_str) {
             let label = if data.pointer("/latest/standard/complete") == Some(&Value::Bool(true)) {
                 "engines-candidate"

@@ -142,6 +142,9 @@ pub struct Transaction<'a> {
 }
 
 impl Transaction<'_> {
+    pub(crate) fn staging_identity(&self) -> crate::fsx::Object {
+        self.vault.staging.identity()
+    }
     pub(crate) fn runtime_staging(&self, root: &Directory) -> Result<&Directory> {
         self.verify()?;
         let versions = self.vault.root.child("engines")?.child("llama.cpp")?;

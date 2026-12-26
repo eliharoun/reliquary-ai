@@ -51,6 +51,11 @@ fn summary(p: &Plan) -> String {
             if let Some(bytes) = p.files.iter().try_fold(0u64, |n, f| n.checked_add(f.size)) {
                 field(&mut rows, "engine-remove-size", &size(bytes));
             }
+            if p.destination
+                .starts_with("VAULT/.reliquary/staging/remove-engine-")
+            {
+                rows.push(t("engine-cleanup"));
+            }
             rows.push(t("engine-remove-risk"));
             if *release_retention {
                 rows.push(t("engine-release-risk"));

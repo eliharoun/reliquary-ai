@@ -576,3 +576,5 @@ engine-remove-risk = This permanently removes the selected version, its source, 
 engine-retained = Saved model state may depend on this version. Removing it can prevent a previous offline run from working again. Review the consequences before using --release-retention.
 engine-release-risk = This releases retention for this version. Models may lose their only working offline runtime. Previous run records stay in the vault.
 engines-unavailable = No matching file is listed for this target.
+engine-cleanup = Removal was interrupted. Review the remaining staged files before deleting them.
+engine-removal-pending = Removal may be unfinished. Review engines remove with --dry-run.
