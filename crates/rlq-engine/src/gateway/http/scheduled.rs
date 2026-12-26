@@ -126,6 +126,15 @@ impl<S: Supervisor> Router<S> {
     pub fn private_key(&self) -> Option<&str> {
         self.listener.gateway.private_key()
     }
+    #[cfg(unix)]
+    pub fn issue_file(
+        &mut self,
+        home: &std::path::Path,
+        path: &std::path::Path,
+        vault: rlq_vault::layout::Vault,
+    ) -> Result<std::path::PathBuf, Denied> {
+        self.listener.gateway.issue_file(home, path, vault)
+    }
     pub fn revoke(&mut self) {
         self.listener.gateway.revoke()
     }
@@ -174,6 +183,7 @@ impl<S: Supervisor> Router<S> {
                 Decision::Unavailable | Decision::Invalid => return Err(Denied::Unavailable),
                 Decision::Serve => return Ok(lease),
                 Decision::Start => {
+                    self.private_key().ok_or(Denied::Forbidden)?;
                     self.supervisor.start(t, key).await?;
                     if !lock(&self.state)?.pool.ready(&t.content, id) {
                         return Err(Denied::Unavailable);
@@ -183,6 +193,7 @@ impl<S: Supervisor> Router<S> {
                 Decision::Stop(ref content) => self.stop(content).await?,
                 Decision::Queued => sleep(Duration::from_millis(25)).await,
             }
+            self.private_key().ok_or(Denied::Forbidden)?;
             let mut state = lock(&self.state)?;
             decision = if state.pool.front().is_some_and(|r| r.id == id) {
                 state.pool.advance(Instant::now())
@@ -217,6 +228,7 @@ impl<S: Supervisor> Router<S> {
         let lease = timeout(Duration::from_secs(60), self.acquire(t, call.upstream_key))
             .await
             .map_err(|_| Denied::Unavailable)??;
+        self.private_key().ok_or(Denied::Forbidden)?;
         let body = match self.supervisor.dispatch(t, call, lease.clone()).await? {
             Reply::Events(b) if events => b,
             Reply::Json(b) if !events => b,

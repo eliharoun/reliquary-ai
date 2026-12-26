@@ -1,4 +1,6 @@
 //! Validate decoded HTTP requests before dispatch. Never forward client headers.
+#[cfg(unix)]
+mod access;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use subtle::ConstantTimeEq;
 
@@ -20,6 +22,8 @@ struct Authorized<'a> {
     length: Option<usize>,
 }
 pub struct Gateway {
+    #[cfg(unix)]
+    access: Option<access::Access>,
     port: u16,
     key: Option<Zeroizing<String>>,
     upstream: std::collections::BTreeMap<String, Zeroizing<String>>,
@@ -61,6 +65,8 @@ impl Gateway {
             upstream.insert(model.to_owned(), private);
         }
         Ok(Self {
+            #[cfg(unix)]
+            access: None,
             port,
             key: Some(key),
             upstream,
@@ -70,10 +76,20 @@ impl Gateway {
         SocketAddrV4::new(Ipv4Addr::LOCALHOST, self.port)
     }
     pub fn revoke(&mut self) {
-        self.key = None
+        self.key = None;
+        self.upstream.clear();
+        #[cfg(unix)]
+        {
+            self.access = None;
+        }
     }
     pub fn private_key(&self) -> Option<&str> {
-        self.key.as_deref().map(String::as_str)
+        let key = self.key.as_deref()?.as_str();
+        #[cfg(unix)]
+        if self.access.as_ref().is_some_and(|file| !file.current(key)) {
+            return None;
+        }
+        Some(key)
     }
     pub fn validate(
         &self,
@@ -125,7 +141,7 @@ impl Gateway {
             || origin.is_some_and(|o| o != format!("http://{host}"))
             || !bool::from(
                 self.key
-                    .as_ref()
+                    .as_deref()
                     .ok_or(Forbidden)?
                     .as_bytes()
                     .ct_eq(auth.ok_or(Forbidden)?.as_bytes()),
@@ -133,6 +149,7 @@ impl Gateway {
         {
             return Err(Forbidden);
         }
+        self.private_key().ok_or(Forbidden)?;
         let route = [
             "/v1/models",
             "/v1/chat/completions",
@@ -176,6 +193,7 @@ impl Gateway {
 }
 impl<'a> Authorized<'a> {
     fn finish(self, body: &[u8]) -> Result<Dispatch<'a>, Denied> {
+        self.gateway.private_key().ok_or(Forbidden)?;
         if body.len() > BODY_LIMIT {
             return Err(Limit);
         }

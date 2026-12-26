@@ -210,3 +210,66 @@ fn socket_policy_switching() -> io::Result<()> {
             Ok(())
         })
 }
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires disposable loopback sockets"]
+fn socket_policy_file_revocation() -> Result<(), Box<dyn std::error::Error>> {
+    use rlq_vault::{fsx::Directory, layout::Vault};
+    let base = std::env::temp_dir().canonicalize()?;
+    let nonce = crate::gateway::secret().map_err(|_| io::Error::other("entropy"))?;
+    let tmp = base.join(&nonce);
+    let root = Directory::absolute(&base)?.mkdir(&nonce)?;
+    let home = root.mkdir("home")?;
+    let identity = home.identity_key(true)?;
+    let vault = Vault::create(&root, "vault", "test", &identity, b"fixture")?;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let mut router = Router::bind(
+                0,
+                vec![target("a", 1), target("b", 1)],
+                1,
+                2,
+                None,
+                Fake::default(),
+            )
+            .await?;
+            let file = router
+                .issue_file(&tmp.join("home"), &tmp.join("vault"), vault)
+                .map_err(|_| io::ErrorKind::PermissionDenied)?;
+            let key = std::fs::read_to_string(&file)?;
+            send(&router, "a", "hold", 200).await?;
+            let mut pending = Box::pin(router.serve_one());
+            let waiting = tokio::spawn(client(router.address(), key.clone(), "b", ""));
+            assert!(
+                timeout(Duration::from_millis(150), &mut pending)
+                    .await
+                    .is_err()
+            );
+            assert!(lock(&router.state).is_ok_and(|s| s.pool.front().is_some()));
+            std::fs::remove_file(file)?;
+            timeout(Duration::from_secs(2), &mut pending)
+                .await
+                .map_err(|_| io::ErrorKind::TimedOut)??;
+            drop(pending);
+            let reply = waiting.await??;
+            assert!(reply.is_empty() || reply.starts_with("HTTP/1.1 403 "));
+            assert!(!reply.contains(&key));
+            assert!(router.private_key().is_none());
+            assert!(lock(&router.state).is_ok_and(|s| s.pool.front().is_none()));
+            assert_eq!(*router.supervisor.trace.borrow(), ["start a", "serve a"]);
+            drop(router.supervisor.retain.take());
+            let (server, replay) = futures_util::future::join(
+                router.serve_one(),
+                client(router.address(), key, "a", ""),
+            )
+            .await;
+            server?;
+            assert!(replay?.starts_with("HTTP/1.1 403 "));
+            Ok::<_, io::Error>(())
+        })?;
+    std::fs::remove_dir_all(tmp)?;
+    Ok(())
+}

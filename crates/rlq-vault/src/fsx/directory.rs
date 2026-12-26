@@ -1,7 +1,9 @@
 //! Unix descriptor-relative primitives. The root handle must come from an
 //! authorised directory. Do not use on media without reliable exclusion.
+mod access;
 use super::{Failure, install_named};
 use crate::{paths, records::Identity};
+pub use access::AccessFile;
 use rustix::fs::{self, AtFlags, FileType, Mode, OFlags, RenameFlags};
 use std::{
     fs::File,

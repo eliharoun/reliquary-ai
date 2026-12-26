@@ -89,13 +89,30 @@ impl Listener {
             .keep_alive(false)
             .max_buf_size(32768)
             .max_headers(64);
-        timeout(
+        let connection = timeout(
             Duration::from_secs(300),
             builder.serve_connection(TokioIo::new(socket), service),
-        )
-        .await
-        .map_err(|_| std::io::ErrorKind::TimedOut)?
-        .map_err(|_| std::io::ErrorKind::InvalidData.into())
+        );
+        let mut connection = std::pin::pin!(connection);
+        // Recheck file-backed sessions even when a body or stream stalls.
+        // Poll the same connection so cancellation drops its lease and body.
+        #[cfg(unix)]
+        let monitor = gateway.access.is_some();
+        #[cfg(not(unix))]
+        let monitor = false;
+        let result = loop {
+            if monitor {
+                match timeout(Duration::from_millis(250), &mut connection).await {
+                    Ok(result) => break result,
+                    Err(_) if gateway.private_key().is_none() => return Ok(()),
+                    Err(_) => continue,
+                }
+            }
+            break (&mut connection).await;
+        };
+        result
+            .map_err(|_| std::io::ErrorKind::TimedOut)?
+            .map_err(|_| std::io::ErrorKind::InvalidData.into())
     }
 }
 
