@@ -157,6 +157,12 @@ The subprocess test uses the test executable and a synthetic server. No producti
 
 The owner provisions the dedicated watcher over its anonymous stdin pipe. The watcher accepts exactly 64 lowercase hexadecimal bytes within two seconds. Never place the credential in an environment variable, argument, report or portable file. The owner keeps the sole writer. After the initial handoff any additional byte cancels the job, and loss of the writer or parent also stops it. The child receives null standard input and the private file path.
 
+### macOS watcher network restriction
+
+The macOS watcher starts the private server through the system sandbox tool using the profile embedded from `crates/rlq-engine/src/supervision/macos.sb`. It denies network operations except binding and receiving on the exact `engine.sock` path. The path is a literal profile parameter. The watcher never retries an unrestricted spawn. This restriction covers the server and descendants. The separate gateway remains responsible for the authenticated loopback listener.
+
+Run `python3 -B tests/isolation.py` on macOS for local comparisons and the server socket exchange. The watcher lifecycle tests additionally require denied TCP, UDP and sibling Unix socket binds from both child and descendant. The supervised gateway test checks communication with that restricted server. These qualification fixtures establish partial network coverage only. The profile does not limit general filesystem access or prove resolver isolation. A real session still needs an independent probe under its own restrictions and verified read-only model access. No offline drill receives credit from fixture outcomes.
+
 ### Private upstream requests
 
 A ready Unix job can forward a validated text dispatch over a fresh connection to its checked socket. It requires the model, route and upstream credential from that launch. Each HTTP request uses a fixed local authority and a new authorization header. Neither client headers nor engine response headers pass through. The consumer drives the connection, so dropping a pending request or body closes the transport. A closed socket alone gives no evidence that a particular runtime stopped computation.

@@ -71,6 +71,27 @@ pub struct Watcher {
     lost: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
+// The engine is a Unix listener. It needs no outbound socket permission.
+// Keep the socket name out of profile syntax and never fall back to a bare
+// launch if the system sandbox tool or profile is unavailable.
+#[cfg(target_os = "macos")]
+fn mac_server(spec: &Launch) -> io::Result<Command> {
+    use std::os::unix::fs::PermissionsExt;
+    let program = spec.program.symlink_metadata()?;
+    if !program.is_file() || program.permissions().mode() & 0o111 == 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let mut parameter = OsString::from("RLQ_SOCKET=");
+    parameter.push(spec.cwd.join("engine.sock"));
+    let mut cmd = Command::new("/usr/bin/sandbox-exec");
+    cmd.arg("-D")
+        .arg(parameter)
+        .arg("-p")
+        .arg(include_str!("supervision/macos.sb"))
+        .arg(&spec.program);
+    Ok(cmd)
+}
+
 impl Watcher {
     pub fn arm(expected: u32) -> io::Result<Self> {
         let owner = process::getppid()
@@ -226,7 +247,11 @@ impl Watcher {
         };
         credential.verify()?;
         self.check()?;
-        let child = Command::new(spec.program)
+        #[cfg(target_os = "macos")]
+        let mut command = mac_server(&spec)?;
+        #[cfg(not(target_os = "macos"))]
+        let mut command = Command::new(&spec.program);
+        let child = command
             .args(spec.arguments)
             .arg("--api-key-file")
             .arg(path)

@@ -5,6 +5,15 @@ import subprocess
 import sys
 import json
 import tempfile
+from pathlib import Path
+
+
+def sandbox(profile):
+    if isinstance(profile, tuple):
+        source, endpoint = profile
+        return ["/usr/bin/sandbox-exec", "-D", "RLQ_SOCKET="+endpoint, "-p", source]
+    return ["/usr/bin/sandbox-exec", "-p", profile]
+
 
 def probe(kind, family, profile):
     with socket.socket(family, kind) as listener:
@@ -26,8 +35,7 @@ with socket.socket(socket.AF_INET6 if ":" in sys.argv[1] else socket.AF_INET,
         print("denied")
 """,host,str(listener.getsockname()[1]),"udp" if udp else "tcp"]
         if profile:
-            cmd = ["/usr/bin/sandbox-exec", "-p",
-                   profile] + cmd
+            cmd = sandbox(profile) + cmd
         result = subprocess.run(cmd,
                                 input=b"control",capture_output=True,env={"LC_ALL":"C"},timeout=5)
         try:
@@ -63,7 +71,7 @@ with socket.socket(socket.AF_UNIX) as client:
         with conn:
             conn.settimeout(1)
             assert conn.recv(3)==b"ipc"
-        r=subprocess.run(["/usr/bin/sandbox-exec","-p",profile,*cmd],
+        r=subprocess.run(sandbox(profile)+cmd,
                          check=True,capture_output=True,env={},timeout=5,close_fds=True)
         assert r.stdout==b"denied\n"
         assert not select.select([listener],[],[],0.25)[0]
@@ -92,7 +100,7 @@ except OSError as e:
 """,str(fd)]
                 subprocess.run(cmd,check=True,env={},timeout=5,pass_fds=(fd,))
                 assert conn.recv(6,socket.MSG_WAITALL)==b"handle"
-                r=subprocess.run(["/usr/bin/sandbox-exec","-p",profile,*cmd],
+                r=subprocess.run(sandbox(profile)+cmd,
                                  check=True,capture_output=True,env={},timeout=5,close_fds=True)
                 assert r.stdout==b"closed\n"
                 assert not select.select([conn],[],[],0.25)[0]
@@ -117,8 +125,55 @@ def private_ipc():
         inherited(profile)
         loopback(profile)
 
+def server_ipc():
+    # Use the exact embedded watcher profile. The engine listens, the
+    # unsandboxed gateway initiates the one permitted Unix connection.
+    source = (Path(__file__).resolve().parents[1]/"crates/rlq-engine/src/supervision/macos.sb").read_text()
+    with tempfile.TemporaryDirectory(dir="/private/tmp", prefix='rlq "test" ') as tmp:
+        path = tmp+"/engine.sock"
+        profile = (source, path)
+        child = [sys.executable, "-ISB", "-c", """
+import socket
+for family,address in [(socket.AF_INET,("127.0.0.1",0)),(socket.AF_INET6,("::1",0)),
+                       (socket.AF_UNIX,"sibling.sock")]:
+    with socket.socket(family) as listener:
+        try:
+            listener.bind(address)
+        except PermissionError:
+            continue
+        raise AssertionError("unexpected bind")
+with socket.socket(socket.AF_UNIX) as listener:
+    listener.settimeout(3)
+    listener.bind("engine.sock")
+    listener.listen()
+    print("ready",flush=True)
+    client,_ = listener.accept()
+    with client:
+        client.settimeout(1)
+        assert client.recv(4)==b"ping"
+        client.sendall(b"pong")
+"""]
+        with subprocess.Popen(sandbox(profile)+child, cwd=tmp, env={"LC_ALL":"C"},
+                              stdout=subprocess.PIPE, close_fds=True) as proc:
+            try:
+                assert select.select([proc.stdout], [], [], 4)[0]
+                assert proc.stdout.readline()==b"ready\n"
+                with socket.socket(socket.AF_UNIX) as client:
+                    client.settimeout(2)
+                    client.connect(path)
+                    client.sendall(b"ping")
+                    assert client.recv(4)==b"pong"
+                assert proc.wait(timeout=5)==0
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        unrelated_ipc(tmp+"/other",profile)
+        inherited(profile)
+        loopback(profile)
+
+
 def loopback(profile):
-    report={"method":"sandbox-exec","unix_ipc":True,"unrelated_ipc":"blocked",
+    report={"role":"server" if isinstance(profile,tuple) else "client","method":"sandbox-exec","unix_ipc":True,"unrelated_ipc":"blocked",
             "inherited":"closed_by_launcher","dns":"untested","qualification":"partial"}
     for family in (socket.AF_INET,socket.AF_INET6):
         for kind in (socket.SOCK_STREAM,socket.SOCK_DGRAM):
@@ -133,3 +188,4 @@ def loopback(profile):
 if __name__=="__main__":
     assert sys.platform=="darwin"
     private_ipc()
+    server_ipc()
