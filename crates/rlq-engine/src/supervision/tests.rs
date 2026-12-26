@@ -322,6 +322,16 @@ fn watcher() -> Test {
         Directory::absolute(&env::current_dir()?)?.put_new("stopped", b"Refused")?;
         return Ok(());
     }
+    if Path::new("workspace").exists() {
+        until(|| Path::new("private/descendant").exists())?;
+        fs::rename("private", "held-workspace")?;
+        let result = job.tick();
+        fs::rename("held-workspace", "private")?;
+        assert!(result.is_err() && job.child.is_none());
+        job.stop()?;
+        Directory::absolute(&env::current_dir()?)?.put_new("stopped", b"Refused")?;
+        return Ok(());
+    }
     if Path::new("swap").exists() || Path::new("writer").exists() {
         until(|| Path::new("swapped").exists())?;
         #[cfg(feature = "gateway-http")]
@@ -446,6 +456,7 @@ fn f25_orphan_prevention() -> Test {
         ("digest", "Refused"),
         ("library", "Refused"),
         ("model", "Refused"),
+        ("workspace", "Refused"),
         ("swap", "Refused"),
         ("writer", "Refused"),
         #[cfg(feature = "gateway-http")]

@@ -158,12 +158,19 @@ impl Assets {
 use crate::health::Reason;
 #[cfg(feature = "gateway-http")]
 impl Job {
-    pub(in crate::supervision) async fn check_mappings(&self) -> Result<(), Reason> {
-        let result = self.inspect_images().await;
-        if result == Err(Reason::Identity) {
+    // An identity failure in any request invalidates the entire job, even
+    // when another request sees the original object again.
+    pub(super) fn checked_identity<T>(&self, result: Result<T, Reason>) -> Result<T, Reason> {
+        if matches!(result, Err(Reason::Identity)) {
             let _ = self.assets.rejected.set(());
         }
+        if self.assets.rejected.get().is_some() {
+            return Err(Reason::Identity);
+        }
         result
+    }
+    pub(super) async fn check_mappings(&self) -> Result<(), Reason> {
+        self.checked_identity(self.inspect_images().await)
     }
     #[cfg(test)]
     pub(in crate::supervision) async fn reject_wrong_program(&mut self) {

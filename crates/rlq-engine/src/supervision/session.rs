@@ -90,14 +90,15 @@ impl Session {
             let permit = std::sync::OnceLock::new();
             self.listener
                 .serve_one(&routes, async |call| {
+                    use crate::gateway::Denied::Unavailable;
                     if call.route == "/v1/models" {
+                        self.job.alive().map_err(|_| Unavailable)?;
                         let list = serde_json::json!({
                             "object": "list",
                             "data": [{"object": "model", "id": self.job.scope.model}]
                         });
                         return Ok(Reply::Json(list.to_string().into()));
                     }
-                    use crate::gateway::Denied::Unavailable;
                     permit
                         .set(generation.try_acquire().map_err(|_| Unavailable)?)
                         .map_err(|_| Unavailable)?;

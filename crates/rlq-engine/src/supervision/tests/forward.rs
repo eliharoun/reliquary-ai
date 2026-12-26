@@ -137,7 +137,20 @@ pub(super) async fn exercise(job: Job) -> Test {
     assert!(stream.next().await.is_some_and(|v| v.is_ok()));
     drop(stream);
     until(|| Path::new("private/disconnected").exists())?;
-    Arc::try_unwrap(job).map_err(|_| "active")?.stop()?;
+    // Restoring the original workspace must not revive a rejected job.
+    job.alive().map_err(|_| "unexpected rejection")?;
+    fs::rename("private", "moved-workspace")?;
+    let missing = job.alive();
+    fs::rename("moved-workspace", "private")?;
+    assert_eq!(missing, Err(crate::health::Reason::Identity));
+    assert_eq!(job.alive(), Err(crate::health::Reason::Identity));
+    assert!(matches!(
+        job.forward(call("plain")).await,
+        Err(Denied::Unavailable)
+    ));
+    let mut job = Arc::try_unwrap(job).map_err(|_| "active")?;
+    assert!(job.tick().is_err());
+    job.stop()?;
     Ok(())
 }
 

@@ -110,6 +110,18 @@ pub struct Launch {
     keys: Object,
 }
 impl Launch {
+    fn verify_workspace(&self) -> io::Result<Directory> {
+        let cwd = workspace(&self.cwd, self.expected)?;
+        if !cwd
+            .entries()
+            .map_err(|_| io::ErrorKind::PermissionDenied)?
+            .is_empty()
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(cwd)
+    }
+
     #[cfg(target_os = "linux")]
     fn linux_command(
         &self,
@@ -382,18 +394,7 @@ impl Watcher {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         standard_descriptors()?;
-        let cwd = rlq_vault::fsx::Directory::absolute(&spec.cwd)
-            .map_err(|_| io::ErrorKind::PermissionDenied)?;
-        cwd.require_local_write()
-            .map_err(|_| io::ErrorKind::PermissionDenied)?;
-        if cwd.identity() != spec.expected
-            || !cwd
-                .entries()
-                .map_err(|_| io::ErrorKind::PermissionDenied)?
-                .is_empty()
-        {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
+        let cwd = spec.verify_workspace()?;
         spec.inputs
             .generation
             .verify()
@@ -434,6 +435,7 @@ impl Watcher {
         probe::bounded_descriptors()?;
         spec.code.verify_cache(&spec.payload)?;
         assets.check()?;
+        spec.verify_workspace()?;
         self.check()?;
         #[cfg(test)]
         command.args(["--ignored", "--exact", "supervision::tests::leader", "--"]);
@@ -474,7 +476,7 @@ impl Watcher {
             ready: false,
             #[cfg(feature = "gateway-http")]
             socket: std::sync::OnceLock::new(),
-            #[cfg(feature = "gateway-http")]
+            workspace: cwd,
             endpoint: (spec.cwd.clone(), spec.expected, Instant::now()),
             watch: self,
             group,
@@ -494,12 +496,7 @@ impl Watcher {
         job.watch.check()?;
         job.verify_launch()?;
         spec.code.verify_cache(&spec.payload)?;
-        if process::getpgid(Some(group))? != group
-            || rlq_vault::fsx::Directory::absolute(&spec.cwd)
-                .map_err(|_| io::ErrorKind::PermissionDenied)?
-                .identity()
-                != cwd.identity()
-        {
+        if process::getpgid(Some(group))? != group {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         Ok(job)
@@ -533,7 +530,8 @@ pub struct Job {
     scope: Scope,
     #[cfg(feature = "gateway-http")]
     ready: bool,
-    #[cfg(feature = "gateway-http")]
+    // Retain the original directory to prevent inode reuse while supervising.
+    workspace: Directory,
     endpoint: (PathBuf, Object, Instant),
     #[cfg(feature = "gateway-http")]
     socket: std::sync::OnceLock<rlq_vault::fsx::EngineSocket>,
@@ -554,11 +552,20 @@ fn group_gone(probe: Result<(), Errno>, elapsed: Duration) -> io::Result<bool> {
         Ok(()) => Ok(false),
     }
 }
+fn workspace(path: &std::path::Path, expected: Object) -> io::Result<Directory> {
+    let dir = Directory::absolute(path).map_err(|_| io::ErrorKind::PermissionDenied)?;
+    dir.require_local_write()
+        .map_err(|_| io::ErrorKind::PermissionDenied)?;
+    if dir.identity() != expected {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(dir)
+}
 impl Job {
     pub fn isolation(&self) -> &crate::isolation::Evidence {
         &self.evidence
     }
-    fn verify_launch(&self) -> io::Result<()> {
+    fn verify_launch(&self) -> io::Result<Directory> {
         #[cfg(target_os = "linux")]
         if let Some(boundary) = &self.boundary {
             boundary.verify(self.pid())?;
@@ -572,7 +579,18 @@ impl Job {
         self.credential
             .as_ref()
             .ok_or(io::ErrorKind::PermissionDenied)?
+            .verify()?;
+        self.workspace
             .verify()
+            .map_err(|_| io::ErrorKind::PermissionDenied)?;
+        let dir = workspace(&self.endpoint.0, self.endpoint.1)?;
+        #[cfg(feature = "gateway-http")]
+        if self.socket.get().is_some_and(
+            |expected| !matches!(dir.engine_socket(),Ok(Some(current)) if &current == expected),
+        ) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(dir)
     }
     pub fn pid(&self) -> u32 {
         self.group.as_raw_pid() as u32

@@ -17,6 +17,10 @@ impl Job {
     }
 
     fn live_directory(&self) -> Result<Directory, Reason> {
+        self.checked_identity(self.inspect_directory())
+    }
+
+    fn inspect_directory(&self) -> Result<Directory, Reason> {
         if self
             .watch
             .control(0)
@@ -28,20 +32,18 @@ impl Job {
         if self.child.is_none() || self.exited().map_err(|_| Reason::Exited)? {
             return Err(Reason::Exited);
         }
-        self.verify_launch().map_err(|_| Reason::Identity)?;
-        let dir = Directory::absolute(&self.endpoint.0).map_err(|_| Reason::Identity)?;
-        dir.require_local_write().map_err(|_| Reason::Identity)?;
-        if dir.identity() != self.endpoint.1
-            || self.socket.get().is_some_and(
-                |expected| !matches!(dir.engine_socket(),Ok(Some(current)) if &current == expected),
-            )
-        {
-            return Err(Reason::Identity);
-        }
-        Ok(dir)
+        self.verify_launch().map_err(|_| Reason::Identity)
     }
 
     pub(super) async fn exchange(
+        &self,
+        request: axum::http::request::Builder,
+        body: Body,
+    ) -> Result<Option<hyper::Response<Body>>, Reason> {
+        self.checked_identity(self.exchange_inner(request, body).await)
+    }
+
+    async fn exchange_inner(
         &self,
         request: axum::http::request::Builder,
         body: Body,
@@ -50,10 +52,16 @@ impl Job {
         let path = self.endpoint.0.join("engine.sock");
         let uid = process::geteuid().as_raw();
         let Some(socket) = dir.engine_socket().map_err(|_| Reason::Identity)? else {
+            if self.socket.get().is_some() {
+                return Err(Reason::Identity);
+            }
             return Ok(None);
         };
         let stream = match UnixStream::connect(path).await {
             Ok(s) => s,
+            Err(e) if e.kind() == io::ErrorKind::NotFound && self.socket.get().is_some() => {
+                return Err(Reason::Identity);
+            }
             Err(e)
                 if matches!(
                     e.kind(),
@@ -93,6 +101,9 @@ impl Job {
             .handshake(TokioIo::new(stream))
             .await
             .map_err(|_| Reason::Protocol)?;
+        // No request bytes have been sent yet. Recheck after the handshake
+        // before the first poll that could disclose the credential.
+        self.alive()?;
         // Poll the HTTP driver only alongside its consumer. Dropping either
         // the request future or the returned body closes the owned socket.
         let mut driver = Some(Box::pin(driver));
