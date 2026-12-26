@@ -402,6 +402,20 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Some(Cmd::Pack {
             action: PackCommand::Save { file, index },
         }) => pack_input(&file, index)?,
+        Some(Cmd::Ask { prompt, provider }) => {
+            *action = "ask";
+            if stored.is_some() || o.yes {
+                return Err(Fault::Invalid);
+            }
+            let view = ask_status(&prompt, provider.as_deref())?;
+            if o.dry_run {
+                return Ok((0, success("ask", view, &[])));
+            }
+            return Ok((
+                6,
+                json!({"schema":1,"action":"ask","ok":false,"error":{"code":"HELPER_UNAVAILABLE","message":t("ask-unavailable"),"safe":t("safe"),"next":["rlq engines list"]},"warnings":[]}),
+            ));
+        }
         Some(Cmd::Serve {
             model,
             client,

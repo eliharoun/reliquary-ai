@@ -459,3 +459,7 @@ Actions and CLI adapters, English and tests/contracts/clients.py. Format, policy
 ### 4.3 Preview local client routing and test Codex request delivery
 
 Actions, CLI, English, tests/fit.py and tests/contracts/route.py. Format, policy, schema, Clippy, build, 117 workspace tests, deny and diff passed. Both aliases refused execution. Codex 0.138.0 delivered /v1/responses with the fixture model and synthetic credential to a disposable listener under an outbound sandbox. The listener returned 400. No generation, tool streaming, fallback or Claude proof. Live serving pending.
+
+### 4.4 Bound structured local requests and deny implicit fallback
+
+Agent crate, actions, schema, CLI, English, lockfile and tests/ask.py. Format, policy, schema, Clippy, locked build, 120 workspace tests, deny and diff passed. Synthetic adapters, duplicate keys, escalation refusal and private CLI flow passed. Live provider transport, approved change previews, external clients and selected qualified helper remain pending.

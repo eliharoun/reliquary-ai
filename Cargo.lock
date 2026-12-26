@@ -1539,6 +1539,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rlq-agent"
+version = "0.1.0"
+dependencies = [
+ "rlq-actions",
+ "serde_json",
+]
+
+[[package]]
 name = "rlq-cli"
 version = "0.1.0"
 dependencies = [

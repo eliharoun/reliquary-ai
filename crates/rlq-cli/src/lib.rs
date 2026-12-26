@@ -71,6 +71,11 @@ enum Cmd {
         #[command(subcommand)]
         action: PackCommand,
     },
+    Ask {
+        prompt: String,
+        #[arg(long = "with")]
+        provider: Option<String>,
+    },
     Serve {
         model: String,
         #[arg(long = "for")]
@@ -370,6 +375,9 @@ fn text(data: &Value) -> String {
         }
         lines.push(safe_json(route));
         return lines.join("\n");
+    }
+    if data.get("provider").is_some() && data.get("qualified") == Some(&Value::Bool(false)) {
+        return t("ask-unavailable");
     }
     if data.get("installed").is_some() {
         let mut lines = vec![safe(

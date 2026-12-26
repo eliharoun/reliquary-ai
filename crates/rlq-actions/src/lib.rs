@@ -15,6 +15,8 @@ pub fn english(message: Message) -> Option<String> {
         Message::Version => "version",
     })
 }
+mod ask;
+pub use ask::*;
 mod contract;
 pub use contract::*;
 #[cfg(unix)]
