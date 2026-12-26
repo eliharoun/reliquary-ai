@@ -62,6 +62,17 @@ Use a separately selected test vault and the current build. Running `cargo build
 | `rlq ask "What fits?" --dry-run` | Show unqualified helper candidates without transmitting the request. |
 | `rlq compare tasks.yaml --model first --model second --repeat 2 --blind --dry-run` | Validate the local task file and inspect distinct saved models. No inference or report files. |
 
+Automatic source checks are off by default. In a registered vault, run
+`rlq settings set source-alerts on --dry-run` to review the exact public
+repositories and pins. Repeat without `--dry-run` to approve. The interactive
+dashboard and `rlq open` can then send those names and revisions to Hugging
+Face without credentials, at most once every 24 hours per vault. A failed
+attempt also counts. Changes to the list require another review. Use
+`--offline` to skip requests or `rlq settings set source-alerts off` to revoke
+consent. Review local transition history with `rlq settings get --details`.
+No background service runs and no files are fetched automatically beyond
+source metadata.
+
 Use `--limit 5MB/s` on a Hub or direct HTTPS save. The limit applies to payload bytes and allows short bursts after checkpoint writes. Hub saves also accept `--between 22:00-07:00`. Constrained transfers use one stream. The local time window applies to weight transfers. Metadata requests can occur while planning. Keep the process open during a scheduled pause.
 
 `run`, `open`, `shrink` and `serve` provide checks or previews only. No verified runtime is available in this build. Do not run unsigned launcher templates from removable storage.

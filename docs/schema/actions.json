@@ -481,6 +481,13 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "properties": {
+      "alert_attempts": {
+        "additionalProperties": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "type": "object"
+      },
       "capacity": {
         "additionalProperties": {
           "$ref": "#/$defs/Capacity"
@@ -558,6 +565,12 @@
       "retiring": {
         "additionalProperties": {
           "$ref": "#/$defs/PendingDisposal"
+        },
+        "type": "object"
+      },
+      "source_alerts": {
+        "additionalProperties": {
+          "type": "string"
         },
         "type": "object"
       },
@@ -1255,6 +1268,28 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "oneOf": [
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "source_alerts",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/$defs/SourceTarget"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
       {
         "additionalProperties": false,
         "properties": {
@@ -2184,6 +2219,28 @@
       },
       "Input": {
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "source_alerts",
+                "type": "string"
+              },
+              "targets": {
+                "items": {
+                  "$ref": "#/$defs/SourceTarget"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {

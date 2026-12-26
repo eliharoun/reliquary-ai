@@ -620,3 +620,7 @@ No additional owner permission is needed for the next local implementation steps
 ### 3.1 Budget proposed backups against a registered destination volume
 
 Updated actions, CLI, schema, English, README and backup tests. Both aliases passed backup, drill, fit and language checks. Format, policy, schema generation and comparison, Clippy, locked build, 133 default tests, cargo deny, offline CLI Clippy, four cross-target checks and diff exited 0. Nine opt-in tests excluded. Physical independence, curated ratings and model recommendations remain pending.
+
+### 3.2 Bind daily opening checks to explicit private source consent
+
+Actions, CLI, English, README, schemas, CI and tests updated. Private TLS tests passed for default silence, offline and preview suppression, consent replay, transition history, rollback, revocation, changed list and unchanged portable storage. Both terminal aliases, wishes, language, format, policy, schemas, Clippy, locked build, 133 default tests, cargo deny, offline CLI Clippy, four cross-target checks and diff exited 0. Nine opt-in tests excluded. Native matrix and live change qualification remain pending.

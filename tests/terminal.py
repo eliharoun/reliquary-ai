@@ -62,6 +62,9 @@ def deletion(root, binary):
     run(root, binary, b"5\n1", 0, b"No default vault", known=True)
     run(root, binary, b"5\n2\nn", 130, b"Change the default vault", known=True)
     run(root, binary, b"5\n7", 130, b"Cancelled", known=True)
+    invoke("save","--later","example/fixture","--yes")
+    run(root, binary, b"5\n8\nn", 130, b"example/fixture", known=True)
+    assert not invoke("settings")["source_alerts"]
     run(root, binary, b"2", 0, b"Publisher checks at save time", known=True)
     assert not (root/"local/config.toml").exists()
     for details in ([],["--details"]):

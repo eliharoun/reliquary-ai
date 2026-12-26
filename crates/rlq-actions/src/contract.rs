@@ -66,6 +66,9 @@ pub struct Alternative {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
+    SourceAlerts {
+        targets: Option<Vec<SourceTarget>>,
+    },
     RememberFit,
     DefaultVault {
         vault: Option<String>,
@@ -165,6 +168,7 @@ pub enum Input {
 impl Input {
     pub fn id(&self) -> &'static str {
         match self {
+            Self::SourceAlerts { .. } => "settings.source_alerts",
             Self::RememberFit => "fit.remember",
             Self::PackExport { .. } => "pack.export",
             Self::Wish { .. } => "save.later",
@@ -565,6 +569,10 @@ pub struct PendingDefault {
 #[derive(Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Catalogue {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) source_alerts: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) alert_attempts: BTreeMap<String, i64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) capacity: BTreeMap<String, Capacity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

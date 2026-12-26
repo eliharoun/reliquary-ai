@@ -28,8 +28,21 @@ pub(super) fn home_path() -> Result<PathBuf> {
         None => default_home(),
     }
 }
-fn dashboard(path: PathBuf) -> Result<()> {
-    let cx = Context::new(home_path()?, path, true)?;
+fn alerts(cx: &Context) -> Vec<String> {
+    match cx.opening_alerts() {
+        Ok(rows) => rows
+            .into_iter()
+            .map(|row| text(&json!({"observations":[row]})))
+            .collect(),
+        Err(Fault::Changed) => vec![t("alerts-review")],
+        Err(_) => vec![t("alerts-failed")],
+    }
+}
+fn offline_mode(flag: bool) -> bool {
+    flag || std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1")
+}
+fn dashboard(path: PathBuf, offline: bool) -> Result<()> {
+    let cx = Context::new(home_path()?, path, offline)?;
     let free = match cx.free_space() {
         Ok(n) => n,
         Err(Fault::Missing) => return Ok(()),
@@ -43,6 +56,9 @@ fn dashboard(path: PathBuf) -> Result<()> {
         &format!("{}  {:.2} GB", t("available"), free as f64 / 1e9),
     )?;
     let (models, evidence) = cx.inventory()?;
+    for warning in alerts(&cx) {
+        emit(true, &warning)?;
+    }
     let c = cx.catalogue()?;
     let groups = cx.protection(&models, &c)?;
     let mut names = std::collections::BTreeMap::new();
@@ -138,6 +154,8 @@ fn settings_menu(o: &Options) -> Result<Cmd> {
         "settings-normal",
         "settings-count",
         "cancel",
+        "settings-alert-on",
+        "settings-alert-off",
     ]
     .map(t);
     let (field, model, value) = match choice(o, &options)? {
@@ -155,6 +173,8 @@ fn settings_menu(o: &Options) -> Result<Cmd> {
             line("choose-model")?,
             Some(line("choose-copies")?),
         ),
+        7 => ("source-alerts", "on".into(), None),
+        8 => ("source-alerts", "off".into(), None),
         _ => return Err(Fault::Cancelled),
     };
     Ok(Cmd::Settings {
@@ -171,7 +191,7 @@ fn menu(o: &mut Options) -> Result<()> {
         .clone()
         .or_else(|| std::env::var_os("RELIQUARY_VAULT").map(PathBuf::from))
     {
-        dashboard(path)?;
+        dashboard(path, offline_mode(o.offline))?;
     }
     let options = [
         "save-local",
@@ -406,9 +426,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         vault = Some(line("choose-path")?.into());
     }
     let vault = vault.ok_or(Fault::Invalid)?;
-    let offline = matches!(&o.command, Some(Cmd::Check { drill: true, .. }))
-        || o.offline
-        || std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1");
+    let offline =
+        matches!(&o.command, Some(Cmd::Check { drill: true, .. })) || offline_mode(o.offline);
     let mut cx = Context::new(home, vault.clone(), offline)?;
     if let Some(path) = o.kit {
         cx.select_kit(path, o.kit_key.ok_or(Fault::Invalid)?)?;
@@ -533,7 +552,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             }
             return Ok((
                 6,
-                json!({"schema":1,"action":"open","ok":false,"error":{"code":"NO_VERIFIED_RUNTIME","message":t("open-unavailable"),"inspection":report,"safe":t("safe"),"next":["rlq engines list"]},"warnings":[]}),
+                json!({"schema":1,"action":"open","ok":false,"error":{"code":"NO_VERIFIED_RUNTIME","message":t("open-unavailable"),"inspection":report,"safe":t("safe"),"next":["rlq engines list"]},"warnings":alerts(&cx)}),
             ));
         }
         Some(Cmd::Run {
@@ -614,6 +633,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     | Input::DefaultVault { .. }
                     | Input::Priority { .. }
                     | Input::PackExport { .. }
+                    | Input::SourceAlerts { .. }
                     | Input::RememberFit
                     | Input::Wish { .. }
                     | Input::Sources { .. }
@@ -914,6 +934,13 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     value,
                 }),
         }) => match (field.as_str(), value.as_deref()) {
+            ("source-alerts", None) => Input::SourceAlerts {
+                targets: match model.as_str() {
+                    "on" => Some(cx.source_targets()?),
+                    "off" => None,
+                    _ => return Err(Fault::Invalid),
+                },
+            },
             ("default-vault", None) => cx.default_input(&model)?,
             ("priority", Some(value @ ("high" | "normal"))) => Input::Priority {
                 model,
@@ -940,6 +967,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         return Err(Fault::Invalid);
     }
     let mut warnings = match &input {
+        Input::SourceAlerts { targets: Some(_) } => vec![t("sources-warning")],
         Input::Sources { .. } => vec![t("sources-warning")],
         Input::Destroy { .. } | Input::EmptyTrash { .. } => vec![t("permanent-risk")],
         Input::Undo if matches!(p.inverse, Some(Inverse::Added { .. })) => vec![t("risk")],

@@ -147,3 +147,82 @@ fn transitions() -> Result<()> {
     assert_eq!(c.notices.len(), 2);
     Ok(())
 }
+
+impl Context {
+    pub(super) fn alert_scope(
+        &self,
+        c: &Catalogue,
+        targets: Option<&[SourceTarget]>,
+    ) -> Result<(Uuid, String)> {
+        let v = self.open()?;
+        let entry = c
+            .drives
+            .get(&v.id.to_string())
+            .ok_or(Fault::UnknownIdentity)?;
+        if let Some(list) = targets {
+            if !cfg!(feature = "https") {
+                return Err(Fault::Unsupported);
+            }
+            if entry.descriptor.as_deref() != Some(v.descriptor_digest())
+                || entry.key != v.public_key
+                || Path::new(&entry.path) != self.vault
+                || self.source_targets()? != list
+            {
+                return Err(Fault::Changed);
+            }
+            v.unchanged()?;
+        }
+        Ok((
+            v.id,
+            digest(&(v.id, v.descriptor_digest(), &entry.path, targets))?,
+        ))
+    }
+
+    /// Only the foreground dashboard and explicit open action may call this.
+    /// The private writer lock serialises attempts with revocation. Persist the
+    /// attempt before DNS so a crash or failed request cannot trigger a retry.
+    pub fn opening_alerts(&self) -> Result<Vec<SourceNotice>> {
+        #[cfg(feature = "https")]
+        if !self.offline {
+            let Some(local) = self.local(false)? else {
+                return Ok(vec![]);
+            };
+            if read_catalogue(&local)?.source_alerts.is_empty() {
+                return Ok(vec![]);
+            }
+            let _lock = local.lock(local.local_id(false)?)?;
+            let mut c = read_catalogue(&local)?;
+            let id = self.open()?.id.to_string();
+            let Some(grant) = c.source_alerts.get(&id) else {
+                return Ok(vec![]);
+            };
+            let now = Timestamp::now().as_second();
+            if c.alert_attempts
+                .get(&id)
+                .is_some_and(|last| now.saturating_sub(*last) < 86400)
+            {
+                return Ok(vec![]);
+            }
+            let targets = self.source_targets()?;
+            let (vault, scope) = self.alert_scope(&c, Some(&targets))?;
+            if vault.to_string() != id || &scope != grant {
+                return Err(Fault::Changed);
+            }
+            let persist = |state: &Catalogue| -> Result<()> {
+                let raw = serde_json::to_vec(state).map_err(|_| Fault::Invalid)?;
+                records::parse(&raw).map_err(|_| Fault::Storage)?;
+                local.save_catalogue(&raw)?;
+                Ok(())
+            };
+            c.alert_attempts.insert(id, now);
+            persist(&c)?;
+            let rows = check(&targets, &mut c)?;
+            persist(&c)?;
+            return Ok(rows
+                .into_iter()
+                .filter(|r| r.changed || r.uncertain)
+                .collect());
+        }
+        Ok(vec![])
+    }
+}

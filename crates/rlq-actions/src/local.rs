@@ -852,6 +852,15 @@ impl Context {
                     copy_bytes,
                 )
             }
+            Input::SourceAlerts { targets } => {
+                let (id, scope) = self.alert_scope(&catalogue, targets.as_deref())?;
+                (
+                    self.local(false)?.ok_or(Fault::Missing)?,
+                    Some(id.to_string()),
+                    scope,
+                    0,
+                )
+            }
             Input::RememberFit => {
                 let snapshot = self.capacity(&catalogue)?;
                 (
@@ -1009,7 +1018,9 @@ impl Context {
             caller: "cli".into(),
             private_context: digest(&(&self.home, &self.vault))?,
             destination: match &input {
-                Input::RememberFit => self.home.to_str().ok_or(Fault::Invalid)?.into(),
+                Input::SourceAlerts { .. } | Input::RememberFit => {
+                    self.home.to_str().ok_or(Fault::Invalid)?.into()
+                }
                 Input::PackExport { to }
                 | Input::Export { to, .. }
                 | Input::Copy { to, .. }
@@ -1024,14 +1035,16 @@ impl Context {
             offline: self.offline,
             network: remote.is_some() || matches!(input, Input::Web { .. } | Input::Sources { .. }),
             execution: false,
-            disclosure: matches!(input, Input::Sources { .. })
-                || matches!(
-                    &input,
-                    Input::Hub {
-                        use_hf_token: true,
-                        ..
-                    }
-                ),
+            disclosure: matches!(
+                input,
+                Input::Sources { .. } | Input::SourceAlerts { targets: Some(_) }
+            ) || matches!(
+                &input,
+                Input::Hub {
+                    use_hf_token: true,
+                    ..
+                }
+            ),
             input,
 
             download_bytes: if direct {
@@ -1365,6 +1378,22 @@ impl Context {
                     .insert(snapshot.vault.to_string(), snapshot.state);
                 (snapshot.vault, None)
             }
+            Input::SourceAlerts { targets } => {
+                let (id, scope) = self.alert_scope(&catalogue, targets.as_deref())?;
+                if bound(scope.clone())? != p.baseline
+                    || p.vault_id != Some(id.to_string())
+                    || p.device != local.identity().device
+                    || p.directory != local.identity().inode
+                {
+                    return Err(Fault::Changed);
+                }
+                if targets.is_some() {
+                    catalogue.source_alerts.insert(id.to_string(), scope);
+                } else {
+                    catalogue.source_alerts.remove(&id.to_string());
+                }
+                (id, None)
+            }
             Input::Wish { repo } => {
                 catalogue.wishes.insert(repo.clone());
                 (self.open()?.id, None)
@@ -1389,6 +1418,7 @@ impl Context {
             Input::Forget { vault } => {
                 catalogue.drives.remove(vault);
                 catalogue.capacity.remove(vault);
+                catalogue.source_alerts.remove(vault);
                 catalogue.inverse.retain(|k,i| !matches!(i,Inverse::DefaultVault{previous,..} if k==vault || previous.as_ref()==Some(vault)));
                 (records::id(vault).map_err(|_| Fault::Invalid)?, None)
             }
@@ -1671,7 +1701,10 @@ impl Context {
             }
         };
         if !matches!(effective, Input::DefaultVault { .. }) {
-            if !matches!(input, Input::Forget { .. } | Input::RememberFit) {
+            if !matches!(
+                input,
+                Input::Forget { .. } | Input::RememberFit | Input::SourceAlerts { .. }
+            ) {
                 self.remember(&mut catalogue)?;
             }
             catalogue

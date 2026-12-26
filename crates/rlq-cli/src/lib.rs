@@ -216,7 +216,7 @@ enum Drive {
 enum Setting {
     Get,
     Set {
-        #[arg(value_parser=["priority","copies","default-vault"])]
+        #[arg(value_parser=["priority","copies","default-vault","source-alerts"])]
         field: String,
         model: String,
         value: Option<String>,
@@ -324,6 +324,7 @@ fn settings_text(data: &Value) -> String {
         ("settings-counts", "goals"),
         ("settings-wishes", "wishes"),
         ("settings-notices", "notices"),
+        ("settings-alerts", "source_alerts"),
     ] {
         let n = match data.get(key) {
             Some(Value::Object(m)) => m.len(),

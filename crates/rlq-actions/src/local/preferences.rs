@@ -26,7 +26,7 @@ pub fn settings(home: &Path) -> Result<Value> {
     Ok(view(read_catalogue(&local)?, read(&local)?))
 }
 fn view(c: Catalogue, default: Option<String>) -> Value {
-    json!({"default_vault":default,"high":c.high,"goals":c.goals,"wishes":c.wishes,"notices":c.notices})
+    json!({"default_vault":default,"high":c.high,"goals":c.goals,"wishes":c.wishes,"notices":c.notices,"source_alerts":c.source_alerts.keys().collect::<Vec<_>>()})
 }
 
 // Preserve comments and blank lines. Unknown fields and multi-line assignments

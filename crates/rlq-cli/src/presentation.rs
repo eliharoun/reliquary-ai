@@ -156,7 +156,14 @@ fn summary(p: &Plan) -> String {
         Input::Create { name } => field(&mut rows, "saved-as", name),
         Input::Forget { vault } => field(&mut rows, "vault-id", vault),
         Input::Wish { repo } => field(&mut rows, "wish-local", repo),
-        Input::Sources { targets } => {
+        Input::SourceAlerts { targets: None } => rows.push(t("alerts-off")),
+        Input::Sources { targets }
+        | Input::SourceAlerts {
+            targets: Some(targets),
+        } => {
+            if matches!(p.input, Input::SourceAlerts { .. }) {
+                rows.push(t("alerts-on"));
+            }
             for target in targets {
                 field(
                     &mut rows,
