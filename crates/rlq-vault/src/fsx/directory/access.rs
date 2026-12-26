@@ -4,6 +4,7 @@ pub struct AccessFile {
     name: String,
     file: File,
     stamp: Stamp,
+    removed: bool,
 }
 impl Directory {
     fn outside(&self, other: &Self) -> Result<()> {
@@ -29,14 +30,24 @@ impl Directory {
         vault.verify()?;
         self.outside(vault)?;
         vault.outside(self)?;
+        self.access_file(format!("gateway-{id}-{}.key", uuid::Uuid::now_v7()), key)
+    }
+    /// Only for the dedicated, empty credential directory of a reviewed launch.
+    pub fn engine_file(&self, key: &str) -> Result<AccessFile> {
+        self.controlled()?;
+        ensure(self.entries()?.is_empty())?;
+        self.access_file(format!("engine-{}.key", uuid::Uuid::now_v7()), key)
+    }
+    fn access_file(&self, name: String, key: &str) -> Result<AccessFile> {
         ensure(key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()))?;
-        let name = format!("gateway-{id}-{}.key", uuid::Uuid::now_v7());
+        let dir = self.copy_handle()?;
         let mut file = self.fresh(&name)?;
         file.write_all(key.as_bytes())?;
         self.finish(&name, file.try_clone()?)?;
         let stamp = Stamp::read(&file)?;
         Ok(AccessFile {
-            dir: self.copy_handle()?,
+            dir,
+            removed: false,
             name,
             file,
             stamp,
@@ -61,10 +72,14 @@ impl AccessFile {
         self.verify()?;
         Ok(data)
     }
-    fn remove(&self) -> Result<()> {
+    pub fn remove(&mut self) -> Result<()> {
+        if self.removed {
+            return Ok(());
+        }
         self.verify()?;
         fs::unlinkat(&self.dir.file, &self.name, AtFlags::empty())?;
         self.dir.file.sync_all()?;
+        self.removed = true;
         Ok(())
     }
 }

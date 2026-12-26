@@ -1,6 +1,7 @@
 //! Unix watcher-side lifecycle. Run in a dedicated process with its own
 //! process group. The owner holds the only writer of the stdin control pipe.
 //! No launch constructor is exposed until release and loader checks can issue it.
+use rlq_vault::fsx::{AccessFile, Directory, Object};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     io::Errno,
@@ -14,12 +15,16 @@ use std::{
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
+use subtle::ConstantTimeEq;
+use zeroize::Zeroizing;
 
 pub struct Launch {
     program: PathBuf,
     arguments: Vec<OsString>,
     cwd: PathBuf,
-    expected: rlq_vault::fsx::Object,
+    expected: Object,
+    keys: Object,
+    key: Zeroizing<String>,
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum End {
@@ -135,9 +140,26 @@ impl Watcher {
         {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
+        let directory = spec.cwd.with_file_name("keys");
+        let keys = Directory::absolute(&directory).map_err(|_| io::ErrorKind::PermissionDenied)?;
+        if keys.identity() != spec.keys || keys.identity() == cwd.identity() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let file = keys
+            .engine_file(&spec.key)
+            .map_err(|_| io::ErrorKind::PermissionDenied)?;
+        let path = directory.join(file.name());
+        let credential = Credential {
+            directory,
+            file,
+            key: spec.key,
+        };
+        credential.verify()?;
         self.check()?;
         let child = Command::new(spec.program)
             .args(spec.arguments)
+            .arg("--api-key-file")
+            .arg(path)
             .current_dir(&spec.cwd)
             .env_clear()
             .env("LC_ALL", "C")
@@ -151,8 +173,10 @@ impl Watcher {
             watch: self,
             group,
             child: Some(child),
+            credential: Some(credential),
         };
         job.watch.check()?;
+        job.verify_key()?;
         if process::getpgid(Some(group))? != group
             || rlq_vault::fsx::Directory::absolute(&spec.cwd)
                 .map_err(|_| io::ErrorKind::PermissionDenied)?
@@ -164,12 +188,38 @@ impl Watcher {
         Ok(job)
     }
 }
+struct Credential {
+    directory: PathBuf,
+    file: AccessFile,
+    key: Zeroizing<String>,
+}
+impl Credential {
+    fn verify(&self) -> io::Result<()> {
+        let dir =
+            Directory::absolute(&self.directory).map_err(|_| io::ErrorKind::PermissionDenied)?;
+        let bytes = self
+            .file
+            .read(&dir)
+            .map_err(|_| io::ErrorKind::PermissionDenied)?;
+        if !bool::from(bytes.as_ref().ct_eq(self.key.as_bytes())) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
+    }
+}
 pub struct Job {
+    credential: Option<Credential>,
     watch: Watcher,
     group: Pid,
     child: Option<Child>,
 }
 impl Job {
+    fn verify_key(&self) -> io::Result<()> {
+        self.credential
+            .as_ref()
+            .ok_or(io::ErrorKind::PermissionDenied)?
+            .verify()
+    }
     pub fn pid(&self) -> u32 {
         self.group.as_raw_pid() as u32
     }
@@ -190,6 +240,10 @@ impl Job {
         if self.child.is_none() {
             self.stop()?;
             return Ok(Some(End::Exited));
+        }
+        if let Err(error) = self.verify_key() {
+            self.stop()?;
+            return Err(error);
         }
         let reason = if self.exited()? {
             Some(End::Exited)
@@ -229,7 +283,16 @@ impl Job {
                 }
             }
             match process::test_kill_process_group(self.group) {
-                Err(Errno::SRCH) => return Ok(()),
+                Err(Errno::SRCH) => {
+                    if let Some(credential) = self.credential.as_mut() {
+                        credential
+                            .file
+                            .remove()
+                            .map_err(|_| io::ErrorKind::PermissionDenied)?;
+                        self.credential = None;
+                    }
+                    return Ok(());
+                }
                 Err(e) => return Err(e.into()),
                 Ok(()) if start.elapsed() >= Duration::from_secs(2) => {
                     return Err(io::ErrorKind::TimedOut.into());
