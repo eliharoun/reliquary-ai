@@ -456,11 +456,23 @@ fn text(data: &Value) -> String {
             .join("\n");
     }
     if let Some(eligible) = data.get("eligible_precision").and_then(Value::as_bool) {
-        return t(if eligible {
+        let mut lines = vec![t(if eligible {
             "shrink-tool"
+        } else if data.get("input_kind").and_then(Value::as_str) == Some("safetensors") {
+            "shrink-conversion"
         } else {
             "shrink-format"
-        });
+        })];
+        for (key, label) in [
+            ("original_bytes", "shrink-parent"),
+            ("weight_bytes", "fit-weights"),
+            ("budget_bytes", "space-budget"),
+        ] {
+            if let Some(n) = data.get(key).and_then(Value::as_u64) {
+                lines.push(format!("{}  {}", t(label), memory_size(n)));
+            }
+        }
+        return lines.join("\n");
     }
     if let Some(route) = data.get("routing") {
         let mut lines = vec![t("serve-preview")];

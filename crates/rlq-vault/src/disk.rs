@@ -477,6 +477,46 @@ struct Selected {
     tokenizer: bool,
     template: bool,
 }
+/// Validate the complete inert weight set supplied by an authenticated
+/// inventory. This is structural evidence only, never execution approval.
+pub fn safetensor_set(payload: &Directory, paths: &[&str]) -> Result<usize> {
+    let mut shards = BTreeMap::new();
+    let mut budget = 100usize << 20;
+    let mut count = 1_000_000usize;
+    for path in paths.iter().copied().filter(|p| {
+        p.ends_with(".safetensors") && rlq_model::role(p, None) == rlq_model::Role::Weights
+    }) {
+        let names = rlq_model::safetensors(payload.read_path(path)?).map_err(|_| BAD)?;
+        ensure(!names.is_empty())?;
+        count = count.checked_sub(names.len()).ok_or(BAD)?;
+        for name in &names {
+            budget = budget.checked_sub(name.len()).ok_or(BAD)?;
+        }
+        ensure(shards.insert(path, names).is_none())?;
+    }
+    ensure(!shards.is_empty())?;
+    let mut indices = paths
+        .iter()
+        .copied()
+        .filter(|p| p.ends_with(".safetensors.index.json"));
+    if let Some(index) = indices.next() {
+        ensure(indices.next().is_none())?;
+        let parent = index
+            .rsplit_once('/')
+            .map_or("", |(p, _)| index.get(..=p.len()).unwrap_or_default());
+        let relative = shards
+            .into_iter()
+            .map(|(p, names)| Ok((p.strip_prefix(parent).ok_or(BAD)?, names)))
+            .collect::<Result<BTreeMap<_, _>>>()?;
+        let bytes = limited(payload, index, 100 << 20)?.ok_or(BAD)?;
+        rlq_model::validate_index(&bytes, &relative).map_err(|_| BAD)?;
+    } else {
+        let name = shards.keys().next().ok_or(BAD)?;
+        ensure(shards.len() == 1 && !name.rsplit('/').next().ok_or(BAD)?.contains("-of-"))?;
+    }
+
+    Ok(1_000_000 - count)
+}
 fn verify_selection(
     payload: &Directory,
     plan: &Inventory,
@@ -486,40 +526,12 @@ fn verify_selection(
     if variant == "archive" {
         return Ok(None);
     }
-    let mut weights = plan.files.keys().filter(|p| role(p, None) == Role::Weights);
+    let weights = plan.files.keys().filter(|p| role(p, None) == Role::Weights);
     if variant == "original" {
-        let mut shards = BTreeMap::new();
-        let mut budget = 100usize << 20;
-        let mut count = 1_000_000usize;
-        for path in weights.by_ref().filter(|p| p.ends_with(".safetensors")) {
-            let names = rlq_model::safetensors(payload.read_path(path)?).map_err(|_| BAD)?;
-            ensure(!names.is_empty())?;
-            count = count.checked_sub(names.len()).ok_or(BAD)?;
-            for name in &names {
-                budget = budget.checked_sub(name.len()).ok_or(BAD)?;
-            }
-            shards.insert(path.as_str(), names);
-        }
-        ensure(!shards.is_empty())?;
-        let mut indices = plan
-            .files
-            .keys()
-            .filter(|p| p.ends_with(".safetensors.index.json"));
-        if let Some(index) = indices.next() {
-            ensure(indices.next().is_none())?;
-            let parent = index
-                .rsplit_once('/')
-                .map_or("", |(p, _)| index.get(..=p.len()).unwrap_or_default());
-            let relative = shards
-                .into_iter()
-                .map(|(p, names)| Ok((p.strip_prefix(parent).ok_or(BAD)?, names)))
-                .collect::<Result<BTreeMap<_, _>>>()?;
-            let bytes = limited(payload, index, 100 << 20)?.ok_or(BAD)?;
-            rlq_model::validate_index(&bytes, &relative).map_err(|_| BAD)?;
-        } else {
-            let name = shards.keys().next().ok_or(BAD)?;
-            ensure(shards.len() == 1 && !name.rsplit('/').next().ok_or(BAD)?.contains("-of-"))?;
-        }
+        safetensor_set(
+            payload,
+            &plan.files.keys().map(String::as_str).collect::<Vec<_>>(),
+        )?;
     } else {
         let mut candidates = Vec::new();
         for path in weights {

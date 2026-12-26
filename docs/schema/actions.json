@@ -3962,13 +3962,39 @@
     "type": "object"
   },
   "shrink": {
+    "$defs": {
+      "ShrinkInput": {
+        "enum": [
+          "gguf",
+          "safetensors",
+          "unsupported"
+        ],
+        "type": "string"
+      }
+    },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
+      "budget_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "conversion_kit_verified": {
+        "type": "boolean"
+      },
       "eligible_precision": {
         "type": "boolean"
       },
       "execution": {
         "type": "boolean"
+      },
+      "free_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "input_kind": {
+        "$ref": "#/$defs/ShrinkInput"
       },
       "model_id": {
         "type": "string"
@@ -3986,8 +4012,21 @@
           "null"
         ]
       },
+      "parent_content_id": {
+        "type": "string"
+      },
       "quantizer_verified": {
         "type": "boolean"
+      },
+      "tensor_count": {
+        "format": "uint",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "weight_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
       },
       "workspace_bytes": {
         "format": "uint64",
@@ -3999,6 +4038,13 @@
       }
     },
     "required": [
+      "parent_content_id",
+      "input_kind",
+      "weight_bytes",
+      "tensor_count",
+      "free_bytes",
+      "budget_bytes",
+      "conversion_kit_verified",
       "model_id",
       "original_bytes",
       "eligible_precision",

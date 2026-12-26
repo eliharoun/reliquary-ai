@@ -636,3 +636,7 @@ Source, actions, CLI, English, README, CI, schema and tests updated. Real UTC mi
 ### 3.5 Route scoped gateway requests through supervised runtime leases
 
 Engine gateway, pool, scheduler tests and RUNTIME.md updated. Two real loopback clients with a synthetic supervisor verified queued disconnect, active lease protection, retry hints, failed start and stop recovery, reuse and idle expiry. Three socket tests and isolated headless Chrome passed. Offline Clippy flagged a redundant field. Removed it and reran offline Clippy, four target checks, sockets and browser. Format, policy, schemas, Clippy, build, 135 default tests, cargo deny and diff exited 0. Ten opt-in tests excluded by default. Production process supervision, verified runtime installation and live switching remain pending.
+
+### 3.6 Verify tensor identities and original shard maps before conversion
+
+Model, vault, actions, CLI, English, schema, README, CI and tests updated. Inert F16, BF16, Q8 and low precision, exact and swapped shard maps, duplicate tensors, mixed formats, no-write snapshots and both aliases passed. Fit, drill, language, keyboard, disposable single-volume walkthrough, MCP, format, policy, schemas, Clippy, build, 135 default tests, cargo deny, offline CLI Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. Verified tools, actual conversion and derived seals, human sessions and native media remain pending.

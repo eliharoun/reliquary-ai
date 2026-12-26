@@ -342,6 +342,10 @@ fn tensor_bytes(tag: u32, width: u64, rows: u64) -> Result<u64> {
 }
 
 pub fn gguf(reader: impl Read + Seek) -> Result<Facts> {
+    gguf_named(reader).map(|(facts, _)| facts)
+}
+/// Share the validated tensor names with callers checking a full shard set.
+pub fn gguf_named(reader: impl Read + Seek) -> Result<(Facts, std::collections::BTreeSet<String>)> {
     let mut h = Header::new(reader)?;
     check(h.number::<4>()? == *b"GGUF" && matches!(h.u32()?, 2 | 3))?;
     let tensors = h.u64()?;
@@ -446,7 +450,7 @@ pub fn gguf(reader: impl Read + Seek) -> Result<Facts> {
         check(a >= last && start.checked_add(b).is_some_and(|end| end <= h.len))?;
         last = b;
     }
-    Ok(facts)
+    Ok((facts, names))
 }
 
 impl Facts {

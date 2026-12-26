@@ -75,6 +75,12 @@ source metadata.
 
 Use `--limit 5MB/s` on a Hub or direct HTTPS save. The limit applies to payload bytes and allows short bursts after checkpoint writes. Hub and resumable direct saves also accept `--between 22:00-07:00`. For a direct save, supply `--sha256 DIGEST` and use a server that supports byte ranges with a strong ETag. The client checks the source again after a time-window pause. Constrained transfers use one stream. The local time window applies to weight transfers. Metadata requests can occur while planning. Keep the process open during a scheduled pause.
 
+Use `rlq shrink MODEL --dry-run` to check sealed GGUF tensor types or
+the complete safetensors shard map. The budget is free disk space after the
+safety reserve. Keep the original and allow additional room for the output,
+its repair data and work files. No output estimate is available until the
+matching tool has been verified. Quantization may reduce quality.
+
 `run`, `open`, `shrink` and `serve` provide checks or previews only. No verified runtime is available in this build. Do not run unsigned launcher templates from removable storage.
 The macOS and Linux development templates reject links at the launcher,
 its directory, the application directories and the executable. They set

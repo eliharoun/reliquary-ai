@@ -320,6 +320,9 @@ impl Context {
         }
         let mut candidates = vec![];
         let mut precision = true;
+        let mut names = std::collections::BTreeSet::new();
+        let mut originals = Vec::new();
+        let mut weight_bytes = 0u64;
         for item in r
             .manifest()
             .data
@@ -331,11 +334,39 @@ impl Context {
                 .get("path")
                 .and_then(|v| v.as_str())
                 .ok_or(Fault::Damage)?;
-            if !path.to_ascii_lowercase().ends_with(".gguf") {
+            let rel = path.strip_prefix("files/").ok_or(Fault::Damage)?;
+            let lower = rel.to_ascii_lowercase();
+            if lower.ends_with(".safetensors.index.json") {
+                if !rel.ends_with(".safetensors.index.json") {
+                    return Err(Fault::Unsupported);
+                }
+                originals.push(rel);
                 continue;
             }
-            let rel = path.strip_prefix("files/").ok_or(Fault::Damage)?;
-            let facts = rlq_model::gguf(dir.read_path(path)?).map_err(|_| Fault::Unsupported)?;
+            if !lower.ends_with(".gguf") && !lower.ends_with(".safetensors") {
+                continue;
+            }
+            weight_bytes = weight_bytes
+                .checked_add(
+                    item.get("size")
+                        .and_then(|s| s.as_u64())
+                        .ok_or(Fault::Damage)?,
+                )
+                .ok_or(Fault::Damage)?;
+            if lower.ends_with(".safetensors") {
+                if !rel.ends_with(".safetensors") || rlq_model::role(rel, None) != Role::Weights {
+                    return Err(Fault::Unsupported);
+                }
+                originals.push(rel);
+                continue;
+            }
+            let (facts, part) =
+                rlq_model::gguf_named(dir.read_path(path)?).map_err(|_| Fault::Unsupported)?;
+            if names.len().saturating_add(part.len()) > 1_000_000
+                || !part.into_iter().all(|n| names.insert(n))
+            {
+                return Err(Fault::Unsupported);
+            }
             if rlq_model::role(rel, Some(&facts)) != Role::Weights {
                 return Err(Fault::Unsupported);
             }
@@ -344,7 +375,27 @@ impl Context {
         }
         let eligible_precision =
             precision && rlq_model::variants(&candidates).is_ok_and(|v| v.len() == 1);
+        let (input_kind, tensor_count) = match (candidates.is_empty(), originals.is_empty()) {
+            (true, true) => (ShrinkInput::Unsupported, 0),
+            (false, true) => (ShrinkInput::Gguf, names.len()),
+            (true, false) => (
+                ShrinkInput::Safetensors,
+                disk::safetensor_set(&dir.child("files")?, &originals)
+                    .map_err(|_| Fault::Unsupported)?,
+            ),
+            (false, false) => return Err(Fault::Unsupported),
+        };
+        let (_, free_bytes) = v.staging.available()?;
+        v.unchanged()?;
+        dir.verify()?;
         Ok(ShrinkCheck {
+            parent_content_id: m.content_id,
+            input_kind,
+            weight_bytes,
+            tensor_count,
+            free_bytes,
+            budget_bytes: free_bytes.saturating_sub(2 << 30),
+            conversion_kit_verified: false,
             model_id: m.id,
             original_bytes: m.total_bytes,
             eligible_precision,

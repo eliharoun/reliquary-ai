@@ -824,7 +824,21 @@ pub struct PackFile {
 }
 
 #[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ShrinkInput {
+    Gguf,
+    Safetensors,
+    Unsupported,
+}
+#[derive(Serialize, JsonSchema)]
 pub struct ShrinkCheck {
+    pub parent_content_id: String,
+    pub input_kind: ShrinkInput,
+    pub weight_bytes: u64,
+    pub tensor_count: usize,
+    pub free_bytes: u64,
+    pub budget_bytes: u64,
+    pub conversion_kit_verified: bool,
     pub model_id: String,
     pub original_bytes: u64,
     pub eligible_precision: bool,

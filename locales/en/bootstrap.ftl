@@ -423,3 +423,6 @@ settings-alert-off = Disable daily source checks
 pack-partial = If a save stops, earlier verified entries stay in the vault.
 pack-total = Total pack download
 pack-local = Local files lack public download pins. Keep a verified backup.
+shrink-parent = Original files kept
+shrink-conversion = Safetensors weights checked. No verified conversion kit is available.
+    Output size and temporary space are unknown. The original is unchanged.
