@@ -58,10 +58,47 @@ def exercise(root):
         item,=check()["engine_versions"][0]["inventories"]
         assert item["manifest_sha256"]==sha(raw) and item["files"]==3
         assert not item["publisher_digest"] and not item["execution"]
+        assert item["cache_present"] is False and item["cache_peak_bytes"] > len(raw)
+        key=item["cache_key"]
+        assert len(key)==64 and set(key)<=set("0123456789abcdef")
+        cache=root/"state"/("engine-cache-"+key)
+        cache.mkdir(mode=0o700)
+        for src in sorted(target.rglob("*")):
+            dst=cache/src.relative_to(target)
+            if src.is_dir():
+                dst.mkdir(mode=0o700)
+            else:
+                dst.write_bytes(src.read_bytes())
+                dst.chmod(0o600)
+        cached,=check()["engine_versions"][0]["inventories"]
+        assert cached["cache_present"] and cached["cache_peak_bytes"]==0 and not cached["execution"]
+        lib=cache/"payload/lib/libggml.dylib"
+        lib.chmod(0o644)
+        check(6)
+        lib.chmod(0o600)
+        lib.write_bytes(b"wrong library")
+        check(6)
+        lib.write_bytes(b"inert library")
+        injected=cache/"injected.dylib"
+        injected.write_bytes(b"unlisted")
+        check(6)
+        injected.unlink()
+        (cache/"engine.json.sig").write_bytes(SIG[::-1])
+        check(4)
+        (cache/"engine.json.sig").write_bytes(SIG)
+        cache.chmod(0o755)
+        check(6)
+        cache.chmod(0o700)
+        check()
+        cache.rename(root/("detached-"+binary))
+        cache.symlink_to(root/("detached-"+binary))
+        check(6)
+        cache.unlink()
         human=subprocess.run([Path("target/debug")/binary,"--vault",vault,*args,KEY],
                              env=env,capture_output=True,timeout=30)
         assert human.returncode==0 and b"no publisher checksum" in human.stdout
         assert b"have not been verified for execution" in human.stdout
+        assert b"Estimated space for a private cache copy" in human.stdout
         check(4,OTHER)
         signature.write_bytes(SIG[::-1])
         check(4)

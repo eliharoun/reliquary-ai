@@ -754,3 +754,7 @@ Updated actions, schema, CLI, locale, README, CI and model choice test. Reproduc
 ### 1.10 Expose Chat readiness and reviewed Ask requests in the terminal menu
 
 Actions, CLI, README, locale and PTY tests updated. Initial terminal test reproduced the missing option. Both simulated providers passed question-only and inventory requests. Blank, yes, wrong address and registered drive substitution sent no requests. The last returned damage exit 6. Offline preview, chat readiness, terminal, onboarding, picker, model choice, ask, MCP, fit, language, format, policy, schema, Clippy, build, 141 default tests, deny, offline CLI Clippy, four target checks and diff exited 0. Ten opt-in tests excluded. Real chat and helper qualification remain pending.
+
+### 2.3 Verify private runtime cache data and stage bounded copies
+
+Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated. Initial inventory lacked cache fields. Verified both aliases, permission refusal, altered library, extra file, bad signature, symlink, changed source, competing plans and changed cache. Format, policy, schema, Clippy, build, 142 default tests, deny, offline CLI Clippy, four target checks, diff, fit, terminal, onboarding, model choice, picker and language exited 0. Ten opt-in tests excluded. Interrupted private staging can remain. No execution authority, real release trust, loader proof or approved launch integration yet.

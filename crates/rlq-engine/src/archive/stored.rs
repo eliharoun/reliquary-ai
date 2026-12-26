@@ -1,6 +1,8 @@
 //! Verify the isolated payload tree on every request. No result is a
 //! reusable launch token or evidence of which libraries the OS will load.
 use super::*;
+mod cache;
+pub use cache::CachePlan;
 use rlq_vault::fsx::{Directory, Stamp};
 use serde::{Deserialize, Serialize};
 
@@ -71,7 +73,10 @@ fn bounded(d: &Directory, name: &str, max: u64) -> Result<Vec<u8>, Failure> {
     }
     Ok(data)
 }
-fn closure(d: &Directory, prefix: &str, inv: &Inventory) -> Result<usize, Failure> {
+fn closure(d: &Directory, prefix: &str, inv: &Inventory, private: bool) -> Result<usize, Failure> {
+    if private {
+        d.require_local_write()?;
+    }
     let mut count = 0;
     for (name, dir) in d.entries()? {
         let path = format!("{prefix}{name}");
@@ -79,8 +84,11 @@ fn closure(d: &Directory, prefix: &str, inv: &Inventory) -> Result<usize, Failur
             if inv.directories.get(&path.to_ascii_lowercase()) != Some(&path) {
                 return Err(Payload);
             }
-            count += closure(&d.child(&name)?, &format!("{path}/"), inv)?;
+            count += closure(&d.child(&name)?, &format!("{path}/"), inv, private)?;
         } else if inv.files.contains_key(&path) {
+            if private {
+                d.require_private_data(&name)?;
+            }
             count += 1;
         } else {
             return Err(Payload);
@@ -183,6 +191,15 @@ pub fn verify(
     target: &str,
     key: &str,
 ) -> Result<Evidence, Failure> {
+    Ok(checked(root, version, target, key)?.evidence)
+}
+struct Checked {
+    evidence: Evidence,
+    raw: Vec<u8>,
+    sig: Vec<u8>,
+    inv: Inventory,
+}
+fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<Checked, Failure> {
     let raw = bounded(root, "engine.json", 4 << 20)?;
     let sig = bounded(root, "engine.json.sig", 88)?;
     records::authenticate_runtime(key, &raw, &sig).map_err(|_| Authentication)?;
@@ -190,7 +207,7 @@ pub fn verify(
         serde_json::from_value(records::parse(&raw).map_err(|_| Payload)?).map_err(|_| Payload)?;
     let inv = m.inventory(version, target)?;
     let payload = root.child("payload")?;
-    if closure(&payload, "", &inv)? != inv.files.len() {
+    if closure(&payload, "", &inv, false)? != inv.files.len() {
         return Err(Payload);
     }
     let mut stamps = BTreeMap::new();
@@ -212,7 +229,7 @@ pub fn verify(
             return Err(Payload);
         }
     }
-    if closure(&payload, "", &inv)? != inv.files.len()
+    if closure(&payload, "", &inv, false)? != inv.files.len()
         || root.child("payload")?.identity() != payload.identity()
     {
         return Err(Payload);
@@ -222,18 +239,23 @@ pub fn verify(
         return Err(Authentication);
     }
     root.verify()?;
-    Ok(Evidence {
-        target: m.target,
-        minimum_os: m.minimum_os,
-        commit: m.commit,
-        asset: m.asset,
-        asset_bytes: m.asset_bytes,
-        asset_sha256: m.asset_sha256,
-        manifest_sha256: records::digest(&raw),
-        publisher_digest: m.publisher_sha256.is_some(),
-        files: inv.files.len(),
-        bytes: inv.total,
-        execution: false,
+    Ok(Checked {
+        evidence: Evidence {
+            target: m.target,
+            minimum_os: m.minimum_os,
+            commit: m.commit,
+            asset: m.asset,
+            asset_bytes: m.asset_bytes,
+            asset_sha256: m.asset_sha256,
+            manifest_sha256: records::digest(&raw),
+            publisher_digest: m.publisher_sha256.is_some(),
+            files: inv.files.len(),
+            bytes: inv.total,
+            execution: false,
+        },
+        inv,
+        raw,
+        sig,
     })
 }
 

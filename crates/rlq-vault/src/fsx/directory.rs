@@ -499,6 +499,31 @@ impl Directory {
         ensure(file.metadata()?.nlink() == 0)?;
         Ok(file)
     }
+    /// Copy exactly the reviewed byte count into a private, new data file.
+    /// Never propagate executable bits or source metadata.
+    pub fn copy_private_data(
+        &self,
+        path: &str,
+        source: File,
+        size: u64,
+        expected: &str,
+    ) -> Result<()> {
+        self.controlled()?;
+        ensure(Stamp::read(&source)?.len == size)?;
+        let mut remaining = size;
+        self.copy_tracked(path, source, expected, |bytes| {
+            remaining = remaining.checked_sub(bytes).ok_or(INVALID)?;
+            Ok(())
+        })?;
+        ensure(remaining == 0)
+    }
+    pub fn require_private_data(&self, name: &str) -> Result<()> {
+        self.controlled()?;
+        let file = self.read(name)?;
+        let meta = file.metadata()?;
+        ensure(meta.uid() == rustix::process::geteuid().as_raw() && meta.mode() & 0o7777 == 0o600)?;
+        self.same(name, &file)
+    }
     pub(crate) fn copy_verified(&self, path: &str, source: File, expected: &str) -> Result<()> {
         self.copy_tracked(path, source, expected, |_| Ok(()))
     }

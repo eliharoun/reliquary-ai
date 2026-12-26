@@ -500,3 +500,5 @@ ask-prompt = Enter your question. Leave it blank to cancel.
 ask-confirm = Type the displayed address including the port to send, or Enter to cancel.
 ask-selected = Selected model
 ask-offline = Offline mode is on. Only the permission preview is available.
+cache-match = Private cache data matches this signed inventory.
+cache-space = Estimated space for a private cache copy

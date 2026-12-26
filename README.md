@@ -197,7 +197,9 @@ For a development runtime inventory, use `rlq engines list --verify-key KEY`.
 Supply the Ed25519 public key from an independent trusted source. Never use
 a key found on the drive as the trust anchor. This reads each target's
 signed inventory and checks all bytes and names under `payload/` offline.
-The result covers only that payload at inspection time. It grants no
+If local state exists, the command also checks the corresponding private
+cache or estimates the space needed for a copy. No cache is created by
+listing. The result covers only inventory bytes at inspection time. It grants no
 permission to launch, install or trust future reads. The publisher checksum
 field describes the signed record, since the original archive is not read.
 Add `--check` to contact the official

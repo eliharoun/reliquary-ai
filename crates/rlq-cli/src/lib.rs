@@ -745,6 +745,17 @@ fn text(data: &Value) -> String {
                 for item in items {
                     if let Some(target) = item.get("target").and_then(Value::as_str) {
                         out.push_str(&format!("\n{}  {}", safe(target), t("engines-payload")));
+                        if item.get("cache_present") == Some(&Value::Bool(true)) {
+                            out.push_str(&format!("\n{}", t("cache-match")));
+                        } else if let Some(peak) =
+                            item.get("cache_peak_bytes").and_then(Value::as_u64)
+                        {
+                            out.push_str(&format!(
+                                "\n{}  {:.2} MB",
+                                t("cache-space"),
+                                (peak as f64 / 10_000.0).ceil() / 100.0
+                            ));
+                        }
                         if item.get("publisher_digest") != Some(&Value::Bool(true)) {
                             out.push_str(&format!("\n{}", t("engines-no-digest")));
                         }

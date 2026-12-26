@@ -548,15 +548,19 @@ impl Context {
                     .collect::<Vec<_>>();
                 let mut inventories = Vec::new();
                 if let Some(key) = verify_key {
-                    use rlq_engine::archive::stored::{Failure, verify};
+                    use rlq_engine::archive::stored::{CachePlan, Failure, verify};
+                    let home = self.local(false)?;
                     for name in &targets {
                         let target = dir.child(name)?;
-                        inventories.push(verify(&target, &version, name, key).map_err(
-                            |e| match e {
-                                Failure::Authentication => Fault::UnknownIdentity,
-                                Failure::Payload => Fault::Damage,
-                            },
-                        )?);
+                        let inspected = match &home {
+                            Some(dir) => CachePlan::review(&target, dir, &version, name, key)
+                                .map(|p| json!(p)),
+                            None => verify(&target, &version, name, key).map(|e| json!(e)),
+                        };
+                        inventories.push(inspected.map_err(|e| match e {
+                            Failure::Authentication => Fault::UnknownIdentity,
+                            Failure::Payload => Fault::Damage,
+                        })?);
                     }
                     dir.verify()?;
                 }
