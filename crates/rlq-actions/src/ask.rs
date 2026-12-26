@@ -29,14 +29,19 @@ pub fn clean_field(s: &str) -> String {
         .take(2000)
         .collect()
 }
+/// Keep the helper capability set independent of future MCP additions.
+pub fn helper_tool(action: &str) -> bool {
+    matches!(
+        action,
+        "list_models" | "list_drives" | "plan_set" | "check_fit" | "plan_check" | "plan_remove"
+    )
+}
 pub fn parse_reply(raw: &[u8]) -> Result<Reply> {
     let reply: Reply = serde_json::from_value(strict_object(raw)?).map_err(|_| Fault::Invalid)?;
     match reply {
         Reply::Action { action, input } => {
-            if !matches!(
-                action.as_str(),
-                "list_models" | "list_drives" | "plan_set" | "check_fit"
-            ) || input.len() > 4
+            if !helper_tool(&action)
+                || input.len() > 4
                 || input.values().any(|v| {
                     !(v.is_u64()
                         || v.as_str()
@@ -44,6 +49,34 @@ pub fn parse_reply(raw: &[u8]) -> Result<Reply> {
                 })
             {
                 return Err(Fault::Restricted);
+            }
+            let fields = match action.as_str() {
+                "list_models" | "list_drives" => input.is_empty(),
+                "plan_set" => {
+                    input.len() == 2
+                        && ["size", "uses"]
+                            .iter()
+                            .all(|k| input.get(*k).is_some_and(Value::is_string))
+                }
+                _ => {
+                    let valid_id = input
+                        .get("model_id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| rlq_vault::records::id(id).is_ok());
+                    valid_id
+                        && if action == "check_fit" {
+                            input.get("on").is_some_and(Value::is_string)
+                                && input.get("context").is_none_or(Value::is_u64)
+                                && input
+                                    .keys()
+                                    .all(|k| matches!(k.as_str(), "on" | "context" | "model_id"))
+                        } else {
+                            input.len() == 1
+                        }
+                }
+            };
+            if !fields {
+                return Err(Fault::Invalid);
             }
             Ok(Reply::Action { action, input })
         }
@@ -78,6 +111,9 @@ pub fn ask_status(prompt: &str, provider: Option<&str>) -> Result<Value> {
 fn f30_strict_output() {
     for raw in [
         r#"{"action":"apply_plan","input":{}}"#,
+        r#"{"action":"plan_check","input":{"model_id":"../other"}}"#,
+        r#"{"action":"list_models","input":{"level":"full"}}"#,
+        r#"{"action":"plan_remove","input":{"model_id":"019246fc-8dd0-7a40-8c0e-b878580cd080","now":1}}"#,
         r#"{"answer":"ok","question":"ok"}"#,
         r#"{"answer":"ok","answer":"bad"}"#,
         r#"{"action":"list_models","input":{"nested":{}}}"#,

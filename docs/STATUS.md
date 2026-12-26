@@ -515,3 +515,7 @@ The new private TLS measurement initially expected more progress events than emi
 ### 4.1 Expose scoped check and trash previews over read-only MCP
 
 MCP stdio, no-write snapshots, interrupt, redaction and override refusal passed. Formatting, policy, schema, Clippy, locked build, 124 default tests, cargo deny and diff checks exited 0. Offline CLI Clippy and four cross-target type checks passed. Fit, wishes, ask, comparison, walkthrough, language, launcher, chat and scorer checks passed. Authenticated job execution, consent and cancellation remain pending.
+
+### 4.4 Reject ambiguous helper responses and scope preview requests
+
+Synthetic adapter and parser tests, offline CLI ask, MCP, formatting, policy, schema, Clippy, locked build, 125 default tests, cargo deny and diff checks exited 0. Live inference, changes and external clients remain disabled pending qualification.
