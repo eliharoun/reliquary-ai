@@ -914,11 +914,21 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         ),
         Some(Cmd::Engines {
             action:
+                EngineCmd::ExportRecovery {
+                    version,
+                    verify_key,
+                    to,
+                },
+        }) => cx.select_engine_export(version, verify_key, to)?,
+        Some(Cmd::Engines {
+            action:
                 EngineCmd::Repair {
+                    recovery_file,
+                    recovery_sha256,
                     version,
                     verify_key,
                 },
-        }) => cx.select_engine_repair(version, verify_key)?,
+        }) => cx.select_engine_repair(version, verify_key, recovery_file, recovery_sha256)?,
         Some(Cmd::Engines {
             action:
                 EngineCmd::Add {
@@ -1343,6 +1353,11 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         return Err(Fault::Invalid);
     }
     let mut warnings = match &input {
+        Input::ExportEngineRecovery { .. } => vec![t("engine-export-risk")],
+        Input::RepairEngine {
+            recovery_sha256: Some(_),
+            ..
+        } => vec![t("engine-external-risk"), t("engine-repair-risk")],
         Input::RepairEngine { .. } => vec![t("engine-repair-risk")],
         Input::AddEngine {
             missing_digests, ..

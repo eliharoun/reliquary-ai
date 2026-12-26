@@ -140,6 +140,21 @@ impl Directory {
     pub fn read(&self, name: &str) -> Result<File> {
         self.open(name, OFlags::RDONLY)
     }
+    /// Publish a portable recovery record exclusively in a controlled folder.
+    pub fn export_receipts(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        ensure(!bytes.is_empty() && bytes.len() <= 16384)?;
+        let _lock = self.creation_lock()?;
+        self.controlled()?;
+        let (unit, free) = self.available()?;
+        super::space([bytes.len() as u64], unit, free, false)
+            .map_err(|_| Failure(io::ErrorKind::StorageFull))?;
+        self.put_new(name, bytes)?;
+        self.require_private_data(name)?;
+        ensure(
+            crate::records::hex_digest(crate::disk::sha(self.read(name)?)?)
+                == crate::records::digest(bytes),
+        )
+    }
     pub fn put_new(&self, name: &str, bytes: &[u8]) -> Result<()> {
         ensure(paths::component(name))?;
         self.verify()?;

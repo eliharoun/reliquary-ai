@@ -90,7 +90,14 @@ pub struct Alternative {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
+    ExportEngineRecovery {
+        version: String,
+        signer: String,
+        to: String,
+    },
     RepairEngine {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        recovery_sha256: Option<String>,
         version: String,
         signer: String,
     },
@@ -231,6 +238,7 @@ pub enum Input {
 impl Input {
     pub fn id(&self) -> &'static str {
         match self {
+            Self::ExportEngineRecovery { .. } => "engines.export-recovery",
             Self::RepairEngine { .. } => "engines.repair",
             Self::AddEngine { .. } => "engines.add",
             Self::CacheEngine { clear: true, .. } => "engines.clear-cache",

@@ -51,6 +51,7 @@ help = Reliquary-ai · Local model archives
     fit [MODEL]                Estimate memory. Try --on "32GB Mac".
                                --context sets the number of tokens.
     engines list               List local engine folders without running them.
+    engines export-recovery VERSION --verify-key KEY --to FILE
     engines repair VERSION --verify-key KEY
     engines add VERSION --from DIRECTORY --verify-key KEY [--target TARGET | --all]
     engines cache VERSION TARGET --verify-key KEY
@@ -562,3 +563,8 @@ engine-parity = Damaged recovery blocks
 engine-intact = All protected files passed verification.
 engine-metadata = Rebuild missing or damaged recovery information.
 engine-repair-blocked = This version cannot be repaired safely with the available data. Keep the originals and locate a verified copy. No repair was started.
+
+plan-engines-export-recovery = Export signed runtime recovery records
+engine-record-hash = Recovery record SHA-256
+engine-export-risk = This file includes the vault ID, version, target names, public signing key and signed recovery digests. Keep its SHA-256 separately in a trusted location.
+engine-external-risk = Use only the SHA-256 saved independently at export. This approval applies to this repair alone.

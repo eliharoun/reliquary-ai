@@ -232,7 +232,18 @@ enum Cmd {
 }
 #[derive(Subcommand)]
 enum EngineCmd {
+    ExportRecovery {
+        version: String,
+        #[arg(long)]
+        verify_key: String,
+        #[arg(long)]
+        to: String,
+    },
     Repair {
+        #[arg(long, requires = "recovery_sha256")]
+        recovery_file: Option<PathBuf>,
+        #[arg(long, requires = "recovery_file")]
+        recovery_sha256: Option<String>,
         version: String,
         #[arg(long)]
         verify_key: String,

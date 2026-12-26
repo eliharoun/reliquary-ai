@@ -1517,8 +1517,39 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "export_engine_recovery",
+            "type": "string"
+          },
+          "signer": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "version",
+          "signer",
+          "to"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "repair_engine",
             "type": "string"
+          },
+          "recovery_sha256": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "signer": {
             "type": "string"
@@ -2810,8 +2841,39 @@
             "additionalProperties": false,
             "properties": {
               "action": {
+                "const": "export_engine_recovery",
+                "type": "string"
+              },
+              "signer": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "version",
+              "signer",
+              "to"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
                 "const": "repair_engine",
                 "type": "string"
+              },
+              "recovery_sha256": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "signer": {
                 "type": "string"

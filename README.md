@@ -272,8 +272,9 @@ A completed installation does not establish that a runtime can safely run.
 
 ### Repair a stored runtime version
 
-Use the installation computer with its original private catalogue and
-identity. Check the external signing key independently. Review the damage
+By default, use the installation computer with its original private catalogue
+and identity. For recovery on another computer, export the recovery record
+while the installation is healthy. Check the external signing key independently. Review the damage
 report and peak space before approving the second command.
 
 ```sh
@@ -288,6 +289,35 @@ extra payload bytes, missing signed manifests and mismatched receipts.
 The command never contacts a model source or runs the stored programs.
 After an interruption obtain a fresh preview. In-place repairs can be
 partly complete.
+
+### Prepare a second computer for offline runtime recovery
+
+On the installation computer, choose a new absolute file path in a private
+directory outside the vault and local profile. Keep the record on separate
+media. The software checks path separation only. It cannot prove that the
+media are physically independent.
+
+```sh
+rlq --offline --json engines export-recovery VERSION --verify-key KEY --to FILE --dry-run > export-plan.json
+rlq --offline --apply-plan export-plan.json --yes engines export-recovery VERSION --verify-key KEY --to FILE
+```
+
+Save the SHA-256 from `data.files[0].sha256` in the preview through a
+separate trusted channel. The exported file contains the installing
+computer's public key, signed recovery digests, target names and vault
+identifiers. Keep the private identity key on the installation computer.
+
+On the receiving computer supply the original runtime signer and the
+independently retained export digest. Never take the expected digest from
+the same untrusted media as the export. Check the damage preview first.
+
+```sh
+rlq --offline --json engines repair VERSION --verify-key KEY --recovery-file FILE --recovery-sha256 DIGEST --dry-run > restore-plan.json
+rlq --offline --apply-plan restore-plan.json --yes engines repair VERSION --verify-key KEY --recovery-file FILE --recovery-sha256 DIGEST
+```
+
+The receiving profile does not adopt the installer's identity or save the
+recovery receipts. Supply the evidence again for future repairs.
 
 The Unix supervision tests start disposable copies of the test executable.
 They require permission to create and signal their own process groups.

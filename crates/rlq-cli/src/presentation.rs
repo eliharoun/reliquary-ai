@@ -40,7 +40,23 @@ fn summary(p: &Plan) -> String {
     }];
     field(&mut rows, "destination", &p.destination);
     match &p.input {
-        Input::RepairEngine { version, signer } => {
+        Input::ExportEngineRecovery {
+            version, signer, ..
+        } => {
+            field(&mut rows, "engine-release", version);
+            field(&mut rows, "engine-signer", signer);
+            if let [file] = p.files.as_slice() {
+                field(&mut rows, "engine-record-hash", &file.sha256);
+            }
+        }
+        Input::RepairEngine {
+            version,
+            signer,
+            recovery_sha256,
+        } => {
+            if let Some(hash) = recovery_sha256 {
+                field(&mut rows, "engine-record-hash", hash);
+            }
             field(&mut rows, "engine-release", version);
             field(&mut rows, "engine-signer", signer);
             for item in &p.engine_damage {

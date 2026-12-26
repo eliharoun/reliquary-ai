@@ -53,14 +53,33 @@ fn members(dir: &Directory, receipts: &std::collections::BTreeMap<String, String
     Ok(())
 }
 impl Context {
-    pub fn select_engine_repair(&mut self, version: String, key: String) -> Result<Input> {
+    pub fn select_engine_repair(
+        &mut self,
+        version: String,
+        key: String,
+        file: Option<PathBuf>,
+        recovery_sha256: Option<String>,
+    ) -> Result<Input> {
         if self.caller != "cli" || self.kit.is_some() || !rlq_engine::release::stable_tag(&version)
         {
             return Err(Fault::Invalid);
         }
         let public = records::public(&key).map_err(|_| Fault::UnknownIdentity)?;
+        self.engine_evidence = match (file, recovery_sha256.as_deref()) {
+            (None, None) => None,
+            (Some(path), Some(hash))
+                if hash.len() == 64
+                    && hash
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) =>
+            {
+                Some(host_path(path)?)
+            }
+            _ => return Err(Fault::Invalid),
+        };
         self.engine_key = Some(key);
         Ok(Input::RepairEngine {
+            recovery_sha256,
             version,
             signer: records::digest(public.as_bytes()),
         })
@@ -71,7 +90,12 @@ impl Context {
         catalogue: &Catalogue,
         apply: Option<(&Plan, Uuid, Uuid)>,
     ) -> Result<Review> {
-        let Input::RepairEngine { version, signer } = input else {
+        let Input::RepairEngine {
+            version,
+            signer,
+            recovery_sha256,
+        } = input
+        else {
             return Err(Fault::Invalid);
         };
         if self.caller != "cli" || self.kit.is_some() || !rlq_engine::release::stable_tag(version) {
@@ -88,16 +112,10 @@ impl Context {
         }
         let v = self.open()?;
         let tx = apply.map(|(_, host, _)| v.writer(host)).transpose()?;
-        let receipts = catalogue
-            .engine_recovery
-            .get(&v.id.to_string())
-            .and_then(|r| r.get(version))
-            .ok_or(Fault::UnknownIdentity)?;
-        let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
-        let host_key = local
-            .identity_key(false)
-            .map_err(|_| Fault::UnknownIdentity)?
-            .public_key();
+        let evidence =
+            self.recovery_evidence(&v, catalogue, version, signer, recovery_sha256.as_deref())?;
+        let receipts = &evidence.receipts;
+        let host_key = &evidence.public_key;
         let dir = v
             .root
             .child("engines")?
@@ -121,7 +139,7 @@ impl Context {
                 )?;
                 let proof = inventory
                     .assets
-                    .authenticate_receipt(&scope, receipt, &host_key)
+                    .authenticate_receipt(&scope, receipt, host_key)
                     .map_err(|_| Fault::UnknownIdentity)?;
                 let check = inventory
                     .assets
@@ -169,7 +187,13 @@ impl Context {
             .iter()
             .map(|p| &p.check.observation)
             .collect::<Vec<_>>();
-        let baseline = digest(&(v.descriptor_digest(), &host_key, &damage, observations))?;
+        let baseline = digest(&(
+            v.descriptor_digest(),
+            host_key,
+            &damage,
+            observations,
+            &self.engine_evidence,
+        ))?;
         members(&dir, receipts)?;
         v.unchanged()?;
         if let (Some((p, _, id)), Some(tx)) = (apply, tx.as_ref()) {

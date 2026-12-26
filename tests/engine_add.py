@@ -118,6 +118,51 @@ def exercise(root):
     assert all(x["intact"] for x in call(*repair, "--dry-run")["engine_damage"])
     call(*replay, *repair, status=4)
     call("engines", "list", "--verify-key", KEY)
+    # Export the authenticated digest receipts, never the identity key.
+    import hashlib
+    export_dir = root/"independent"
+    export_dir.mkdir(mode=0o700)
+    evidence = export_dir/"engine.json"
+    export = ["engines", "export-recovery", version, "--verify-key", KEY, "--to", evidence]
+    before = snapshot()
+    plan = call(*export, "--dry-run")
+    assert snapshot() == before and plan["disclosure"] and not plan["network"]
+    fingerprint = plan["files"][0]["sha256"]
+    saved.write_text(json.dumps(plan))
+    call(*replay, *export)
+    raw_evidence = evidence.read_bytes()
+    assert fingerprint == hashlib.sha256(raw_evidence).hexdigest()
+    assert str(root).encode() not in raw_evidence and KEY.encode() not in raw_evidence
+    assert evidence.stat().st_mode & 0o777 == 0o600
+    assert set(json.loads(raw_evidence)) == {"version", "vault", "descriptor", "release",
+                                             "signer", "public_key", "receipts"}
+    call(*export, "--yes", status=4)
+    data.unlink()
+    foreign = root/"new-profile"
+    env["RELIQUARY_HOME"] = str(foreign)
+    external = [*repair, "--recovery-file", evidence, "--recovery-sha256", fingerprint]
+    before = snapshot()
+    call(*repair, "--yes", status=4)
+    call(*external[:-2], "--yes", status=2)
+    call(*external[:-1], "0"*64, "--yes", status=4)
+    review = call(*external, "--dry-run")
+    assert review["trust_change"] and review["input"]["recovery_sha256"] == fingerprint
+    assert snapshot() == before and not foreign.exists()
+    saved.write_text(json.dumps(review))
+    evidence.write_bytes(raw_evidence+b" ")
+    call(*replay, *external, status=4)
+    forged = json.loads(raw_evidence)
+    forged["receipts"][target] = forged["receipts"]["source"]
+    evidence.write_text(json.dumps(forged))
+    call(*external[:-1], hashlib.sha256(evidence.read_bytes()).hexdigest(), "--yes", status=4)
+    assert not foreign.exists() and not data.exists()
+    evidence.write_bytes(raw_evidence)
+    call(*replay, *external)
+    assert data.read_bytes() == raw
+    assert not (foreign/"identity.key").exists()
+    assert "engine_recovery" not in json.loads((foreign/"drives.json").read_bytes())
+    call(*repair, "--dry-run", status=4)
+    env["RELIQUARY_HOME"] = str(root/"state")
     call("vault", "forget", vault_id, "--yes")
     call(*repair, "--dry-run", status=4)
     assert "engine_recovery" not in json.loads((root/"state/drives.json").read_bytes())

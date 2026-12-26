@@ -1,5 +1,6 @@
 mod engine_add;
 mod engine_cache;
+mod engine_evidence;
 mod engine_repair;
 mod journal;
 mod resume;
@@ -39,6 +40,7 @@ use std::{
 use uuid::Uuid;
 
 pub struct Context {
+    engine_evidence: Option<PathBuf>,
     engine_source: Option<PathBuf>,
     engine_key: Option<String>,
     report: Option<compare::delivery::Bundle>,
@@ -431,6 +433,7 @@ impl Context {
             #[cfg(feature = "https")]
             web: None,
             caller: "cli".into(),
+            engine_evidence: None,
             engine_source: None,
             engine_key: None,
             report: None,
@@ -811,6 +814,17 @@ impl Context {
             }
         }
         let (root, vault_id, baseline, peak) = match &input {
+            Input::ExportEngineRecovery { .. } => {
+                let export = self.runtime_export(&input, &catalogue, None)?;
+                copy_bytes = export.file.size;
+                files.push(export.file);
+                (
+                    export.dir,
+                    Some(export.vault.to_string()),
+                    export.baseline,
+                    export.peak,
+                )
+            }
             Input::RepairEngine { .. } => {
                 let review = self.runtime_repair(&input, &catalogue, None)?;
                 engine_damage = review.damage;
@@ -1228,6 +1242,10 @@ impl Context {
                 || matches!(
                     input,
                     Input::InstallClient { .. }
+                        | Input::RepairEngine {
+                            recovery_sha256: Some(_),
+                            ..
+                        }
                         | Input::AddEngine { .. }
                         | Input::ChatHistory {
                             enabled: Some(true)
@@ -1258,7 +1276,8 @@ impl Context {
                 Input::SourceAlerts { .. } | Input::RememberFit => {
                     self.home.to_str().ok_or(Fault::Invalid)?.into()
                 }
-                Input::PackExport { to }
+                Input::ExportEngineRecovery { to, .. }
+                | Input::PackExport { to }
                 | Input::Export { to, .. }
                 | Input::Copy { to, .. }
                 | Input::CopyAll { to } => to.clone(),
@@ -1277,6 +1296,7 @@ impl Context {
             disclosure: matches!(
                 input,
                 Input::InstallClient { .. }
+                    | Input::ExportEngineRecovery { .. }
                     | Input::Sources { .. }
                     | Input::SourceAlerts { targets: Some(_) }
             ) || matches!(
@@ -1434,6 +1454,10 @@ impl Context {
         let model_ids = Vec::new();
         let mut newly_fitting = None;
         let (vault_id, model_id) = match effective {
+            Input::ExportEngineRecovery { .. } => {
+                let export = self.runtime_export(effective, &catalogue, Some(p))?;
+                (export.vault, None)
+            }
             Input::RepairEngine { .. } => {
                 if p.engine_damage.iter().any(|d| !d.intact) {
                     emit("repairing", None, 0);
@@ -2199,6 +2223,7 @@ impl Context {
                 input,
                 Input::InstallClient { .. }
                     | Input::CacheEngine { .. }
+                    | Input::ExportEngineRecovery { .. }
                     | Input::SaveComparison { .. }
                     | Input::Forget { .. }
                     | Input::RememberFit
