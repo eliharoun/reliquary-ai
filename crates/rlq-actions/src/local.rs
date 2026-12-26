@@ -1416,7 +1416,8 @@ impl Context {
         let mut newly_fitting = None;
         let (vault_id, model_id) = match effective {
             Input::AddEngine { .. } => {
-                let review = self.bundle_review(effective, Some((p, &catalogue, host, id)))?;
+                let review =
+                    self.bundle_review(effective, Some((p, &mut catalogue, host, id, &local)))?;
                 emit("promoted", None, review.bytes);
                 (review.vault, None)
             }
@@ -1872,6 +1873,7 @@ impl Context {
             }
             Input::Forget { vault } => {
                 catalogue.drives.remove(vault);
+                catalogue.engine_recovery.remove(vault);
                 catalogue.capacity.remove(vault);
                 catalogue.source_alerts.remove(vault);
                 catalogue.inverse.retain(|k,i| !matches!(i,Inverse::DefaultVault{previous,..} if k==vault || previous.as_ref()==Some(vault)));

@@ -101,3 +101,43 @@ fn asset_recovery_matches_signed_order() -> Result<()> {
     std::fs::remove_dir_all(tmp.join(name))?;
     Ok(())
 }
+
+#[test]
+fn recovery_receipts_bind_scope_key_and_ordered_files() -> Result<()> {
+    let tmp = std::env::temp_dir().canonicalize()?;
+    let name = Uuid::now_v7().to_string();
+    let root = Directory::absolute(&tmp)?.mkdir(&name)?;
+    let key = root.mkdir("local")?.identity_key(true)?;
+    let other = root.mkdir("other")?.identity_key(true)?;
+    let source = root.mkdir("source")?;
+    source.put_new("source.tar.gz", b"abc")?;
+    let assets = Assets::source_archive(3, records::digest(b"abc"))?;
+    let proof = Assets::source_archive(3, records::digest(b"abc"))?.protect(&source)?;
+    let scope = records::digest(b"vault,release,target,signer,manifest");
+    let receipt = proof.receipt(&scope, &key)?;
+    let reopen = |s: &str, r: &str| assets.authenticate_receipt(s, r, &key.public_key());
+    let check = reopen(&scope, &receipt)?;
+    assert_eq!(check.index_sha256(), proof.index_sha256());
+    assert_eq!(check.recovery_sha256(), proof.recovery_sha256());
+    check.verify(&source)?;
+    assert!(
+        assets
+            .authenticate_receipt(&scope, &receipt, &other.public_key())
+            .is_err()
+    );
+    assert!(reopen(&records::digest(b"other scope"), &receipt).is_err());
+    assert!(
+        Assets::source_archive(3, records::digest(b"xyz"))?
+            .authenticate_receipt(&scope, &receipt, &key.public_key())
+            .is_err()
+    );
+    assert!(reopen(&scope, "").is_err());
+    for at in [0, 50, 110, 160] {
+        let mut bytes = receipt.as_bytes().to_vec();
+        let member = bytes.get_mut(at).ok_or(BAD)?;
+        *member = if *member == b'A' { b'B' } else { b'A' };
+        assert!(reopen(&scope, std::str::from_utf8(&bytes).map_err(|_| BAD)?).is_err());
+    }
+    std::fs::remove_dir_all(tmp.join(name))?;
+    Ok(())
+}

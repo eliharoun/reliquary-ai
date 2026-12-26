@@ -129,14 +129,22 @@ impl<'a> BundlePlan<'a> {
         })
     }
     pub fn verify(&self, root: &Directory) -> Result<(), Failure> {
+        self.proofs(root).map(drop)
+    }
+    /// Recompute these from the authenticated payloads after promotion.
+    pub fn proofs(
+        &self,
+        root: &Directory,
+    ) -> Result<BTreeMap<String, (String, rlq_vault::disk::assets::AssetProof)>, Failure> {
         root.require_local_write()?;
         let entries = root.entries()?;
+        let (source, proof) = source::verified(root, self.version, self.signer)?;
         if entries.len() != 5 + self.targets.len()
-            || verify_source(root, self.version, self.signer)?.manifest_sha256
-                != self.source.manifest_sha256
+            || source.manifest_sha256 != self.source.manifest_sha256
         {
             return Err(Payload);
         }
+        let mut proofs = BTreeMap::from([("source".into(), (source.manifest_sha256, proof))]);
         for t in &self.targets {
             let dir = root.child(&t.target)?;
             dir.require_local_write()?;
@@ -150,13 +158,17 @@ impl<'a> BundlePlan<'a> {
             {
                 return Err(Payload);
             }
+            proofs.insert(
+                t.target.clone(),
+                (t.manifest_sha256.clone(), check.proof.ok_or(Payload)?),
+            );
             dir.verify()?;
         }
         if root.entries()? != entries {
             return Err(Payload);
         }
         root.verify()?;
-        Ok(())
+        Ok(proofs)
     }
     pub fn stage(&self) -> Result<PendingVersion, Failure> {
         self.staging.require_local_write()?;

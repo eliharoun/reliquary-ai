@@ -193,15 +193,22 @@ pub fn verify_source(
     version: &str,
     signer: &str,
 ) -> Result<SourceEvidence, Failure> {
+    Ok(verified(root, version, signer)?.0)
+}
+pub(super) fn verified(
+    root: &Directory,
+    version: &str,
+    signer: &str,
+) -> Result<(SourceEvidence, rlq_vault::disk::assets::AssetProof), Failure> {
     let plan = SourcePlan::review(root, version, signer)?;
     for file in [NAME, "source.json", "source.json.sig"] {
         root.require_private_data(file)?;
     }
-    plan.manifest.assets()?.recheck(root)?;
+    let proof = plan.manifest.assets()?.recheck(root)?;
     plan.current()?;
     let mut out = plan.evidence();
     out.recovery_verified = true;
-    Ok(out)
+    Ok((out, proof))
 }
 #[cfg(test)]
 mod tests;

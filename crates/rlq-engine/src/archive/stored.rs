@@ -240,6 +240,7 @@ pub fn verify(
     Ok(checked(root, version, target, key)?.evidence)
 }
 struct Checked {
+    proof: Option<rlq_vault::disk::assets::AssetProof>,
     stamps: BTreeMap<String, Stamp>,
     evidence: Evidence,
     raw: Vec<u8>,
@@ -296,7 +297,7 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
         }
         stamps.insert(format!("payload/{path}"), stamp);
     }
-    if recovery_verified {
+    let proof = if recovery_verified {
         let artifacts = [
             "SHA256SUMS",
             "repair/index.bin",
@@ -304,13 +305,16 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
             "repair/recovery.bin",
         ];
         let before = artifacts.map(|path| root.read_path(path).and_then(|file| Stamp::read(&file)));
-        m.assets()?.recheck(root)?;
+        let proof = m.assets()?.recheck(root)?;
         for (path, stamp) in artifacts.into_iter().zip(before) {
             if stamp? != Stamp::read(&root.read_path(path)?)? {
                 return Err(Payload);
             }
         }
-    }
+        Some(proof)
+    } else {
+        None
+    };
     if root.entries()? != entries {
         return Err(Payload);
     }
@@ -337,6 +341,7 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
         DependencyStatus::Unsupported
     };
     Ok(Checked {
+        proof,
         stamps,
         evidence: Evidence {
             target: m.target,

@@ -64,14 +64,22 @@ def exercise(root):
     entry, = call("engines", "list", "--verify-key", KEY)["engine_versions"]
     assert not entry["verified"] and entry["source"]["recovery_verified"]
     assert entry["inventories"][0]["recovery_verified"]
+    catalogue = json.loads((root/"state/drives.json").read_bytes())
+    vault_id = json.loads((vault/".reliquary/vault.json").read_bytes())["vault_id"]
+    receipts = catalogue["engine_recovery"][vault_id][version]
+    assert set(receipts) == {"source", target}
+    assert all(len(value) == 172 for value in receipts.values())
+    assert all(value.encode() not in saved.read_bytes() for value in receipts.values())
     before = snapshot()
     call(*replay, *args, status=4)
     call(*args, "--yes", status=4)
     assert before == snapshot()
+    call("vault", "forget", vault_id, "--yes")
+    assert "engine_recovery" not in json.loads((root/"state/drives.json").read_bytes())
 
 
 def matrix(root):
-    from base64 import b64encode
+    from base64 import b64encode, b64decode
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from runtime_inventory import sha
     import tarfile
@@ -154,6 +162,27 @@ def matrix(root):
         item, = cli("engines", "list", "--verify-key", public)["engine_versions"]
         assert len(item["inventories"]) == expected and not item["verified"]
         assert all(i["recovery_verified"] and not i["execution"] for i in item["inventories"])
+        descriptor = (vault/".reliquary/vault.json").read_bytes()
+        vault_id = json.loads(descriptor)["vault_id"]
+        home = Path(env["RELIQUARY_HOME"])
+        catalogue = json.loads((home/"drives.json").read_bytes())
+        receipts = catalogue["engine_recovery"][vault_id]["v1.2.3"]
+        verifier = Ed25519PrivateKey.from_private_bytes((home/"identity.key").read_bytes()).public_key()
+        assert len(receipts) == expected + 1
+        for name, value in receipts.items():
+            path = vault/"engines/llama.cpp/v1.2.3"
+            if name != "source":
+                path = path/name
+            manifest = path/("source.json" if name == "source" else "engine.json")
+            scope = [vault_id, sha(descriptor), "v1.2.3", sha(key.public_key().public_bytes_raw()),
+                     name, sha(manifest.read_bytes())]
+            binding = sha(json.dumps(scope, separators=(",", ":")).encode()).encode()
+            checksums = bytes.fromhex(sha((path/"SHA256SUMS").read_bytes()))
+            hashes = b"".join(bytes.fromhex(sha((path/"repair"/f).read_bytes()))
+                              for f in ["index.bin", "recovery.bin"])
+            raw = b64decode(value, validate=True)
+            assert raw[:64] == hashes
+            verifier.verify(raw[64:], b"Reliquary-ai local runtime recovery v1\n"+binding+checksums+hashes)
         logs = list((vault/".reliquary/journal").glob("*.jsonl"))
         events = [json.loads(line) for log in sorted(logs) for line in log.read_text().splitlines()]
         assert [e["phase"] for e in events if e["action"] == "engines_add"] == [

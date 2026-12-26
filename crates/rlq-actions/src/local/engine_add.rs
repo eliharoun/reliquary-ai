@@ -72,6 +72,22 @@ impl Destination {
     }
 }
 
+pub(super) fn recovery_scope(
+    v: &Vault,
+    version: &str,
+    signer: &str,
+    target: &str,
+    manifest: &str,
+) -> Result<String> {
+    digest(&(
+        v.id,
+        v.descriptor_digest(),
+        version,
+        signer,
+        target,
+        manifest,
+    ))
+}
 impl Context {
     pub fn select_engine_add(
         &mut self,
@@ -111,7 +127,7 @@ impl Context {
     pub(super) fn bundle_review(
         &self,
         input: &Input,
-        apply: Option<(&Plan, &Catalogue, Uuid, Uuid)>,
+        apply: Option<(&Plan, &mut Catalogue, Uuid, Uuid, &Directory)>,
     ) -> Result<Review> {
         let Input::AddEngine {
             version,
@@ -138,7 +154,10 @@ impl Context {
             return Err(Fault::UnknownIdentity);
         }
         let v = self.open()?;
-        let tx = apply.map(|(_, _, host, _)| v.writer(host)).transpose()?;
+        let tx = apply
+            .as_ref()
+            .map(|(_, _, host, _, _)| v.writer(*host))
+            .transpose()?;
         let existing = Destination::review(&v, version)?;
         let dir = Directory::absolute(source)?;
         let plan = BundlePlan::review(&dir, &v.staging, version, key, *all, target.as_deref())
@@ -161,7 +180,14 @@ impl Context {
             });
         }
         let peak = plan.peak_bytes;
+        let home = self.local(false)?;
+        let local_identity = home
+            .as_ref()
+            .map(|d| optional(d.identity_key(false)))
+            .transpose()?
+            .flatten();
         let baseline = digest(&(
+            local_identity.as_ref().map(records::Identity::public_key),
             v.descriptor_digest(),
             source,
             identity(&dir),
@@ -171,8 +197,8 @@ impl Context {
         ))?;
         dir.verify()?;
         v.unchanged()?;
-        if let (Some((p, catalogue, _, id)), Some(tx)) = (apply, tx.as_ref()) {
-            if p.baseline != digest(&(&baseline, catalogue))?
+        if let (Some((p, catalogue, _, id, local)), Some(tx)) = (apply, tx.as_ref()) {
+            if p.baseline != digest(&(&baseline, &*catalogue))?
                 || p.vault_id != Some(v.id.to_string())
                 || (p.device, p.directory) != identity(&v.root)
                 || p.files != files
@@ -185,6 +211,13 @@ impl Context {
             if Timestamp::now().as_second() >= p.expires_at {
                 return Err(Fault::Expired);
             }
+            if home.as_ref().map(identity) != Some(identity(local)) {
+                return Err(Fault::Changed);
+            }
+            let local_key = match local_identity {
+                Some(key) => key,
+                None => local.identity_key(true)?,
+            };
             tx.record(id, Phase::Intent, "engines_add")?;
             tx.verify()?;
             let item = plan.stage().map_err(fault)?;
@@ -195,7 +228,21 @@ impl Context {
             v.staging
                 .promote(&item.name, item.directory.identity(), &dest, version)?;
             tx.record(id, Phase::Promoted, "engines_add")?;
-            plan.verify(&dest.child(version)?).map_err(fault)?;
+            let proofs = plan.proofs(&dest.child(version)?).map_err(fault)?;
+            let mut receipts = std::collections::BTreeMap::new();
+            for (target, (manifest, proof)) in proofs {
+                let scope = recovery_scope(&v, version, signer, &target, &manifest)?;
+                receipts.insert(target, proof.receipt(&scope, &local_key)?);
+            }
+            if local.identity_key(false)?.public_key() != local_key.public_key() {
+                return Err(Fault::Changed);
+            }
+            catalogue
+                .engine_recovery
+                .entry(v.id.to_string())
+                .or_default()
+                .insert(version.clone(), receipts);
+            persist_catalogue(local, catalogue)?;
             tx.record(id, Phase::Completed, "engines_add")?;
         }
         drop(tx);

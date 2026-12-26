@@ -265,6 +265,9 @@ A CUDA target includes its runtime companion. This command stores one new
 version with private non-executable payloads and recovery data. It refuses
 existing versions, including incomplete ones. A failed write may leave
 private staging data. If interrupted, inspect the vault before retrying.
+After verifying the installed files, this computer signs their recovery
+digests and stores the receipts in its private catalogue. It creates a
+local identity key if needed. Forgetting the vault removes those receipts.
 A completed installation does not establish that a runtime can safely run.
 
 The Unix supervision tests start disposable copies of the test executable.

@@ -549,7 +549,7 @@ retry-direct = Select the same vault and set RELIQUARY_SOURCE to the original HT
 retry-pinned = Select the same vault. Review the preview for the pinned revision before approving. Verified parts can be reused.
 
 plan-engines-add = Store a signed engine version and its source in this vault
-engine-add-risk = Confirm the signing key independently. This stores non-executable data and recovery files. It does not authorise a launch.
+engine-add-risk = Confirm the signing key independently. This stores non-executable data and recovery files. This computer signs and keeps local recovery records, creating a private key if needed. No launch is authorised.
 engine-commit = Source commit
 engine-archive = Reviewed archive
 engine-missing = No publisher checksum

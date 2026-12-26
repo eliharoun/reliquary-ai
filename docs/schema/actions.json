@@ -618,6 +618,18 @@
         },
         "type": "object"
       },
+      "engine_recovery": {
+        "additionalProperties": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "type": "object"
+      },
       "goals": {
         "additionalProperties": {
           "format": "uint32",

@@ -1,6 +1,7 @@
 //! Frozen repair geometry for an independently authenticated payload.
 //! Never derive authority from co-located checksums or parity.
 use super::*;
+mod receipt;
 use rlq_repair::{Layout, Seal};
 
 pub struct Assets {
