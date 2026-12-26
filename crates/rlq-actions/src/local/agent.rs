@@ -238,6 +238,36 @@ impl Look {
     fn full(&self) -> bool {
         self.plans.is_some() && self.context.caller.starts_with("mcp.full.")
     }
+    pub(crate) fn evaluation_scope(&self) -> Result<()> {
+        if !self.inventory
+            || self.plans.is_some()
+            || self.search.is_some()
+            || self.save.is_some()
+            || !self.context.offline
+            || self.context.scope()? != self.identity
+        {
+            return Err(Fault::Restricted);
+        }
+        Ok(())
+    }
+    pub(crate) fn fixture_model(&self, id: &str) -> Result<Model> {
+        let model = self.context.resolve(id)?.2;
+        if model.id != id || !model.confirmed {
+            return Err(Fault::Restricted);
+        }
+        Ok(model)
+    }
+    pub(crate) fn fixture_destination(&self) -> Result<String> {
+        let (path, bound) = self.destination.as_ref().ok_or(Fault::Restricted)?;
+        if self.backup_scope(path)? != *bound {
+            return Err(Fault::Changed);
+        }
+        self.context
+            .other(path)?
+            .open()?
+            .label
+            .ok_or(Fault::Restricted)
+    }
     pub(crate) fn helper_specs(&self) -> Vec<ToolSpec> {
         self.tools()
             .into_iter()

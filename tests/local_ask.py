@@ -64,7 +64,7 @@ def trial(root,provider,port,inventory,chat):
                 reply={"action":"list_models","input":{}}
             if mode=="previews":
                 assert "private-folder" not in str(doc) and "secret data" not in str(doc)
-                assert "private-file" not in str(doc)
+                assert "private-file" not in str(doc) and "plan_id" not in str(doc)
                 seen=ctx["observations"]
                 if not seen:
                     reply={"action":"list_models","input":{}}

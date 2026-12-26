@@ -13,11 +13,10 @@ def digest(value):
 def qualifies(history, key, suite):
     if not isinstance(history, list) or len(history) < 3:
         return False
-    runs = history[-3:]
     ids = set()
     previous = None
     environment = None
-    for run in runs:
+    for index,run in enumerate(history):
         if not isinstance(run, dict):
             return False
         identity = run.get("run_id")
@@ -28,7 +27,11 @@ def qualifies(history, key, suite):
             return False
         ids.add(identity)
         previous = sequence
-        if run.get("backend") != "cpu" or run.get("content_sha256") != key:
+        if run.get("content_sha256") != key:
+            return False
+        if index < len(history)-3:
+            continue
+        if run.get("backend") != "cpu":
             return False
         if not all(type(run.get(k)) is int and run[k] > 0 for k in ("latency_ms", "peak_bytes")):
             return False

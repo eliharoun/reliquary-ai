@@ -115,9 +115,36 @@ pub(crate) fn dialogue(
     mut exchange: impl FnMut(Request) -> Result<Vec<u8>>,
     inspections: &mut Vec<Value>,
 ) -> Result<Option<Reply>> {
+    let mut trace = Trace::default();
+    let reply = run(scope, provider, model, prompt, &mut exchange, &mut trace)?;
+    *inspections = trace.inspections;
+    Ok(reply)
+}
+#[cfg(unix)]
+pub mod evaluation;
+
+#[cfg(unix)]
+#[derive(Default)]
+struct Trace<'a> {
+    fixture: Option<evaluation::Binding<'a>>,
+    inspections: Vec<Value>,
+    steps: u8,
+    rejections: Vec<Fault>,
+    inputs: Vec<Value>,
+}
+#[cfg(unix)]
+fn run(
+    scope: &crate::Look,
+    provider: Provider,
+    model: &str,
+    prompt: &str,
+    mut exchange: impl FnMut(Request) -> Result<Vec<u8>>,
+    trace: &mut Trace<'_>,
+) -> Result<Option<Reply>> {
     let tools = scope
         .helper_specs()
         .into_iter()
+        .filter(|s| trace.fixture.as_ref().is_none_or(|b| b.permits(s.name)))
         .map(|s| json!({"action":s.name,"description":translate(s.description),"input":s.schema}))
         .collect::<Vec<_>>();
     let prompt = clean_field(prompt);
@@ -127,7 +154,14 @@ pub(crate) fn dialogue(
     let mut observations = vec![];
     let mut retried = false;
     for _ in 0..6 {
-        let context = json!({"request":prompt,"permitted":tools,"observations":observations});
+        let mut context = json!({"request":prompt,"permitted":tools,"observations":observations});
+        if let Some(binding) = &trace.fixture {
+            context
+                .as_object_mut()
+                .ok_or(Fault::Invalid)?
+                .insert("state".into(), binding.state.clone());
+        }
+        trace.steps += 1;
         let request = provider.request(model, &context)?;
         let response = exchange(request)?;
         let raw = crate::strict_object(&response);
@@ -141,8 +175,19 @@ pub(crate) fn dialogue(
                     {
                         return Err(Fault::Restricted);
                     }
-                    let value = scope.call(&action, Value::Object(input))?;
-                    inspections.push(json!({"action":action,"result":value}));
+                    let raw = Value::Object(input);
+                    let mut value = match &trace.fixture {
+                        Some(binding) => binding.inspect(scope, &action, &raw)?,
+                        None => scope.call(&action, raw.clone())?,
+                    };
+                    trace.inputs.push(raw);
+                    trace
+                        .inspections
+                        .push(json!({"action":action,"result":value}));
+                    if let Some(fields) = value.as_object_mut() {
+                        fields.remove("plan_id");
+                    }
+
                     observations
                         .push(json!({"action":action,"result":clean_field(&value.to_string())}));
                     Ok(None)
@@ -152,11 +197,15 @@ pub(crate) fn dialogue(
         match result {
             Ok(Some(reply)) => return Ok(Some(reply)),
             Ok(None) => (),
-            Err(_) if !retried => {
+            Err(e) if !retried => {
+                trace.rejections.push(e);
                 retried = true;
                 observations.push(json!({"error":"INVALID_RESPONSE"}));
             }
-            Err(e) => return Err(e),
+            Err(e) => {
+                trace.rejections.push(e);
+                return Err(e);
+            }
         }
     }
     Ok(None)

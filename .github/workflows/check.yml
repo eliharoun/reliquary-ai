@@ -40,6 +40,7 @@ jobs:
           python3 -B tests/delegation.py
           python3 -B tests/client_install.py
           python3 -B tests/ask.py
+          python3 -B evals/ask/test_score.py
           python3 -B tests/local_ask.py
           python3 -B tests/runtime_inventory.py
           cargo test --offline --locked -p rlq-engine --features gateway-http socket_policy -- --ignored

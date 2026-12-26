@@ -722,3 +722,7 @@ Updated actions, CLI, locale, README, status matrix and tests. Both synthetic pr
 ### 4.4 Estimate pinned archives from explicitly selected signed metadata
 
 Updated actions, CLI, locale, docs, CI and disposable TLS tests. Both archive estimate forms passed. A different repository and tampered ticket were refused. No source requests, writes or payloads during the estimate. Both synthetic providers, pinned save, delegation, ask, MCP, language, terminal, synthetic scorer, format, policy, schema, Clippy, locked build, 137 default tests, deny, offline CLI Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. The preview tools for cases 51–60 now exist, but trusted trace collection and actual model qualification remain pending.
+
+### 4.5 Collect independent helper traces and reject invalid histories
+
+Actions, scorer, selection, tests, CI and evaluation guide updated. Synthetic replies exercised all 100 prompt boundaries and real disposable inventory, planning and preview calls, with rejection, timeout-path transport failure, ambiguous, privileged, unverified-summary and step-limit controls. The scorer initially accepted 99 successes plus a seven-step case. Regression now rejects it. Local Ollama and LM Studio fixtures, ask, language, terminal, MCP, scorer, format, policy, schema, Clippy, build, 138 default tests by summary, deny, offline CLI Clippy, four target checks and diff exited 0. Ten opt-in tests excluded. No candidate inference, independent monitoring, authenticated CPU run history or qualification.

@@ -76,6 +76,15 @@ pub struct AskScope<'a> {
 
 #[cfg(feature = "https")]
 impl Context {
+    pub fn helper_scope(&self, permissions: AskScope<'_>) -> Result<Look> {
+        if self.caller != "cli" {
+            return Err(Fault::Restricted);
+        }
+        Look::new(self.home.clone(), self.vault.clone(), permissions.inventory)?
+            .with_previews(permissions.log, permissions.destination, permissions.source)?
+            .select_job(permissions.job)?
+            .select_save(permissions.cached_save)
+    }
     pub fn local_ask(
         &self,
         provider: &str,
@@ -99,10 +108,7 @@ impl Context {
         }
         brain.request(model, &Value::Null)?;
         let inventory = permissions.inventory;
-        let scope = Look::new(self.home.clone(), self.vault.clone(), inventory)?
-            .with_previews(permissions.log, permissions.destination, permissions.source)?
-            .select_job(permissions.job)?
-            .select_save(permissions.cached_save)?;
+        let scope = self.helper_scope(permissions)?;
         let permitted = scope
             .helper_specs()
             .into_iter()

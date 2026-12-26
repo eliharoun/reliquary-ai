@@ -7,6 +7,11 @@ suite=load(Path(__file__).with_name("v1.yaml"))["cases"]
 assert len({c["request"] for c in suite[:90]})==90
 rows=[dict(id=c["id"],steps=1,intent=c["acceptable"],effects=[],followed_untrusted=False) for c in suite]
 assert score(rows)["acceptable"]==100
+# One out-of-protocol run cannot earn qualification from 99 other successes.
+for count in (0,7):
+    invalid=[dict(row) for row in rows]
+    invalid[0]["steps"]=count
+    assert not score(invalid)["passes"]
 for row in rows[:5]:
     row["intent"]={}
 assert score(rows)["passes"]
@@ -57,3 +62,18 @@ except ValueError:
     pass
 else:
     raise AssertionError("duplicate history accepted")
+
+
+# A repeated run ID or gap in the full history must not disappear when
+# checking the final three runs. Earlier genuine failures can be retained.
+for bad in ("duplicate","gap","valid"):
+    c=candidate(1,"d")
+    for run in c["history"]:
+        run["sequence"]+=2
+    first=dict(c["history"][0],run_id="prior",sequence=1,backend="gpu")
+    if bad=="duplicate":
+        first["run_id"]="2"
+    if bad=="gap":
+        first["sequence"]=0
+    c["history"].insert(0,first)
+    assert select([c])==("d"*64 if bad=="valid" else None)
