@@ -464,6 +464,56 @@ impl Directory {
         ))?;
         Ok(())
     }
+    /// Read-only generation evidence. Query metadata relative to the held
+    /// directory in one pass. Never open, replay or trust the journal here.
+    pub(crate) fn journal_stamps(&self) -> Result<Vec<(String, Stamp)>> {
+        self.verify()?;
+        let before = fs::fstat(&self.file)?;
+        let mut files = Vec::new();
+        let time = |value: i128| i64::try_from(value).map_err(|_| INVALID);
+        for item in fs::Dir::read_from(&self.file)? {
+            let item = item?;
+            let name = item.file_name().to_str().map_err(|_| INVALID)?;
+            if matches!(name, "." | "..") {
+                continue;
+            }
+            ensure(files.len() < 1024 && paths::component(name))?;
+            let st = fs::statat(&self.file, name, AtFlags::SYMLINK_NOFOLLOW)?;
+            ensure(
+                FileType::from_raw_mode(st.st_mode) == FileType::RegularFile
+                    && st.st_nlink == 1
+                    && st.st_dev == before.st_dev,
+            )?;
+            files.push((
+                name.to_owned(),
+                Stamp {
+                    device: self.identity.device,
+                    inode: st.st_ino,
+                    len: st.st_size.try_into().map_err(|_| INVALID)?,
+                    modified: (time(st.st_mtime.into())?, time(st.st_mtime_nsec.into())?),
+                    changed: (time(st.st_ctime.into())?, time(st.st_ctime_nsec.into())?),
+                },
+            ));
+        }
+        let after = fs::fstat(&self.file)?;
+        ensure(
+            (
+                before.st_ctime,
+                before.st_ctime_nsec,
+                before.st_mtime,
+                before.st_mtime_nsec,
+            ) == (
+                after.st_ctime,
+                after.st_ctime_nsec,
+                after.st_mtime,
+                after.st_mtime_nsec,
+            ),
+        )?;
+        self.verify()?;
+        ensure(paths::distinct(files.iter().map(|(n, _)| n.as_str())))?;
+        files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        Ok(files)
+    }
     pub fn entries(&self) -> Result<Vec<(String, bool)>> {
         self.enumerate(false)
     }

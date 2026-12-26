@@ -720,6 +720,89 @@ fn reader_generation_never_locks_and_detects_reuse() -> Test {
 }
 
 #[test]
+fn reader_generation_tracks_activity_under_one_writer() -> Test {
+    use rlq_vault::layout::Vault;
+    let (tmp, root) = fixture();
+    let profile = root.mkdir("profile")?;
+    let v = Vault::create(
+        &root,
+        "drive",
+        "test",
+        &profile.identity_key(true)?,
+        b"fixture",
+    )?;
+    let path = tmp.0.canonicalize()?.join("drive");
+    let tx = v.writer(profile.local_id(true)?)?;
+    let lock = Stamp::read(&v.control.read("lock")?)?;
+    let empty = v.generation(&path)?;
+    tx.record(v.id, Phase::Intent, "engines_repair")?;
+    assert!(empty.verify().is_err());
+    let pending = v.generation(&path)?;
+    pending.verify()?;
+    tx.record(v.id, Phase::Completed, "engines_repair")?;
+    assert!(pending.verify().is_err());
+    assert_eq!(lock, Stamp::read(&v.control.read("lock")?)?);
+    tx.verify()?;
+    // Corrupt contents remain advisory. Also observe earlier months,
+    // including a change when the current month stayed unchanged.
+    v.journal.put_new("2001-01.jsonl", b"torn")?;
+    let stable = v.generation(&path)?;
+    stable.verify()?;
+    let journal = path.join(".reliquary/journal");
+    let old = journal.join("2001-01.jsonl");
+    fs::write(&old, b"longer torn")?;
+    assert!(stable.verify().is_err());
+    let before = v.generation(&path)?;
+    fs::rename(&old, path.join("saved"))?;
+    v.journal.put_new("2001-01.jsonl", b"longer torn")?;
+    assert!(before.verify().is_err());
+    let before = v.generation(&path)?;
+    fs::rename(&journal, path.join("saved-journal"))?;
+    v.control.mkdir("journal")?;
+    assert!(before.verify().is_err());
+    assert!(v.generation(&path).is_err());
+    Ok(())
+}
+
+#[test]
+fn reader_generation_refuses_unsafe_or_excessive_journal_entries() -> Test {
+    use rlq_vault::layout::Vault;
+    let (tmp, root) = fixture();
+    let profile = root.mkdir("profile")?;
+    let v = Vault::create(
+        &root,
+        "drive",
+        "test",
+        &profile.identity_key(true)?,
+        b"fixture",
+    )?;
+    let path = tmp.0.canonicalize()?.join("drive");
+    let journal = path.join(".reliquary/journal");
+    let outside = tmp.0.join("outside");
+    fs::write(&outside, b"private")?;
+    let file = journal.join("2000-01.jsonl");
+    symlink(&outside, &file)?;
+    assert!(v.generation(&path).is_err());
+    fs::remove_file(&file)?;
+    fs::hard_link(&outside, &file)?;
+    assert!(v.generation(&path).is_err());
+    fs::remove_file(&file)?;
+    assert_eq!(fs::read(outside)?, b"private");
+    for i in 0..1024 {
+        fs::write(
+            journal.join(format!("{}-{:02}.jsonl", 1900 + i / 12, 1 + i % 12)),
+            b"",
+        )?;
+    }
+    let before = v.generation(&path)?;
+    fs::write(journal.join("2026-12.jsonl"), b"")?;
+    assert!(before.verify().is_err());
+    assert!(v.generation(&path).is_err());
+    assert!(!path.join(".reliquary/lock").exists());
+    Ok(())
+}
+
+#[test]
 fn contention_reports_only_vault_acquisitions() -> Test {
     use rlq_vault::layout::Vault;
     let (_tmp, root) = fixture();

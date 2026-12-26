@@ -47,6 +47,8 @@ pub struct Generation {
     control: Object,
     descriptor: Marker,
     writer: Option<Marker>,
+    journal: Object,
+    entries: Vec<(String, Stamp)>,
 }
 impl Vault {
     pub fn generation(&self, path: &Path) -> Result<Generation> {
@@ -55,6 +57,8 @@ impl Vault {
             root: self.root.identity(),
             control: self.control.identity(),
             writer: writer(&self.control)?,
+            journal: self.journal.identity(),
+            entries: self.journal.journal_stamps()?,
             descriptor: marker(&self.control, "vault.json", 65536)?,
         };
         seen.verify_vault(self, path)?;
@@ -66,6 +70,7 @@ impl Generation {
         if self.path.as_os_str() != path.as_os_str()
             || vault.root.identity() != self.root
             || vault.control.identity() != self.control
+            || vault.journal.identity() != self.journal
             || vault.descriptor_digest() != self.descriptor.digest
         {
             return Err(INVALID);
@@ -75,9 +80,13 @@ impl Generation {
     pub fn verify(&self) -> Result<()> {
         let root = Directory::absolute(&self.path)?;
         let control = root.child(".reliquary")?;
+        let journal = control.child("journal")?;
         if root.identity() != self.root
             || control.identity() != self.control
             || marker(&control, "vault.json", 65536)? != self.descriptor
+            // A writer can already own the same lock at the first observation.
+            || journal.identity() != self.journal
+            || journal.journal_stamps()? != self.entries
             || writer(&control)? != self.writer
         {
             return Err(INVALID);

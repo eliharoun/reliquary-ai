@@ -332,7 +332,7 @@ fn watcher() -> Test {
         Directory::absolute(&env::current_dir()?)?.put_new("stopped", b"Refused")?;
         return Ok(());
     }
-    if Path::new("swap").exists() || Path::new("writer").exists() {
+    if Path::new("swap").exists() || Path::new("writer").exists() || Path::new("ongoing").exists() {
         until(|| Path::new("swapped").exists())?;
         #[cfg(feature = "gateway-http")]
         assert_eq!(job.alive(), Err(crate::health::Reason::Identity));
@@ -459,6 +459,7 @@ fn f25_orphan_prevention() -> Test {
         ("workspace", "Refused"),
         ("swap", "Refused"),
         ("writer", "Refused"),
+        ("ongoing", "Refused"),
         #[cfg(feature = "gateway-http")]
         ("mapping", "Refused"),
         ("extra", "Refused"),
@@ -536,7 +537,19 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
                 .spawn()?;
             assert_eq!(owner.wait()?.code(), Some(37));
         } else {
+            let ongoing = if mode == "ongoing" {
+                let tx = vault.writer(profile.local_id(true)?)?;
+                tx.record(vault.id, rlq_vault::fsx::Phase::Intent, "engines_repair")?;
+                Some(tx)
+            } else {
+                None
+            };
             let mut job = start(&path)?;
+            if let Some(tx) = &ongoing {
+                until(|| path.join("private/descendant").exists())?;
+                tx.record(vault.id, rlq_vault::fsx::Phase::Completed, "engines_repair")?;
+                dir.put_new("swapped", b"flag")?;
+            }
             if mode == "writer" {
                 until(|| path.join("private/descendant").exists())?;
                 let tx = vault.writer(profile.local_id(true)?)?;

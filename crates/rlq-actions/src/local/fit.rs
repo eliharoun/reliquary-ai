@@ -270,8 +270,11 @@ impl Context {
         selector: &str,
         context: Option<u64>,
     ) -> Result<(Vault, Directory, RunCheck, rlq_vault::layout::Generation)> {
+        let generation = self.open()?.generation(&self.vault)?;
         let (v, dir, model) = self.resolve(selector)?;
-        let generation = v.generation(&self.vault)?;
+        generation
+            .verify_vault(&v, &self.vault)
+            .map_err(|_| Fault::Changed)?;
         let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
         let (check, rate) = disk::inspect_run(&v, &local, &dir)?;
         if check.pin.model.to_string() != model.id || check.pin.content != model.content_id {
