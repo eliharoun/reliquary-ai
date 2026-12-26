@@ -3,11 +3,11 @@
 use super::{Error, RangeSource, RemoteFile, Response, Result, records, resolve, validate, web};
 use reqwest::{Client, Url, header as h};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::VecDeque,
     io::{self, Read},
     ops::Range,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 use tokio::runtime::Runtime;
 
@@ -209,7 +209,29 @@ pub fn configure_worker(_command: &mut std::process::Command) {
         }
     }
 }
+// One Hub drives its requests on a single-thread runtime. A sibling
+// response can extend the wait or pause the transfer while we sleep.
+#[derive(Clone, Copy, Default)]
+enum RetryWindow {
+    #[default]
+    Ready,
+    After(Instant),
+    Paused,
+}
+impl RetryWindow {
+    fn extend(self, ms: u64) -> Self {
+        let Some(until) = Instant::now().checked_add(Duration::from_millis(ms)) else {
+            return Self::Paused;
+        };
+        match self {
+            Self::Paused => Self::Paused,
+            Self::After(previous) => Self::After(previous.max(until)),
+            Self::Ready => Self::After(until),
+        }
+    }
+}
 pub struct Hub {
+    retry_window: Cell<RetryWindow>,
     budget: Option<PayloadBudget>,
     fixed_metadata_origin: bool,
     traffic: Option<traffic::Traffic>,
@@ -331,6 +353,7 @@ impl Hub {
         };
         let client = builder
             .https_only(true)
+            .retry(reqwest::retry::never())
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .referer(false)
@@ -347,6 +370,7 @@ impl Hub {
             client,
             stream: None,
             attempts: Default::default(),
+            retry_window: Cell::default(),
             refreshed: Default::default(),
             traffic: None,
             batch: VecDeque::new(),
@@ -428,6 +452,24 @@ impl Hub {
             _ => Err(Error::Replan),
         }
     }
+    async fn wait_for_window(&self) -> Result<()> {
+        loop {
+            poll()?;
+            match self.retry_window.get() {
+                RetryWindow::Ready => return Ok(()),
+                RetryWindow::Paused => return Err(Error::Throttled),
+                RetryWindow::After(until) => {
+                    let left = until.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        self.retry_window.set(RetryWindow::Ready);
+                        return Ok(());
+                    }
+                    tokio::time::sleep(left.min(Duration::from_millis(100))).await;
+                }
+            }
+        }
+    }
+
     async fn fetch(
         &self,
         path: &str,
@@ -441,6 +483,7 @@ impl Hub {
         let mut hops = 0u8;
 
         loop {
+            self.wait_for_window().await?;
             // Backoff and redirect resolution may cross the window boundary.
             if range.is_some()
                 && let Some(t) = &self.traffic
@@ -533,9 +576,12 @@ impl Hub {
                 }
                 web::Decision::WaitMillis(ms) => {
                     drop(response);
-                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                    self.retry_window.set(self.retry_window.get().extend(ms));
                 }
-                web::Decision::Pause => return Err(Error::Throttled),
+                web::Decision::Pause => {
+                    self.retry_window.set(RetryWindow::Paused);
+                    return Err(Error::Throttled);
+                }
                 web::Decision::Denied => return Err(Error::Restricted),
                 web::Decision::Resolve => return Err(Error::Replan),
                 _ => {

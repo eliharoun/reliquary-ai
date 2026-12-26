@@ -260,6 +260,7 @@ impl FileSource {
         let host = url.domain().ok_or(Error::Invalid)?;
         let builder = Client::builder()
             .https_only(true)
+            .retry(reqwest::retry::never())
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .referer(false)

@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
+import time
 from https_gate import BIN, REPO, REV, tls
 
 
@@ -15,6 +16,8 @@ def run(root, mode):
         dict(rfilename="model.bin", size=size,
              lfs=dict(size=size, sha256="a"*64))])).encode()
     requests = []
+    deadlines = []
+    retries = []
     metadata = []
     wave = threading.Barrier(4, timeout=10)
 
@@ -34,12 +37,26 @@ def run(root, mode):
             assert self.path == f"/{REPO}/resolve/{REV}/model.bin"
             span = self.headers["Range"]
             requests.append(span)
-            if span == f"bytes=0-{size-1}":
+            if mode.startswith("wave-") and len(requests)>4:
+                retries.append(time.monotonic())
+                self.send_response(403)
+            elif span == f"bytes=0-{size-1}":
                 # A full retry after ignored ranges must still enforce access.
                 self.send_response(451)
             else:
                 wave.wait()
-                if mode == "expired" or (mode == "expiry-denial" and span.startswith("bytes=0-")):
+                if mode.startswith("wave-") and span.startswith("bytes=0-"):
+                    time.sleep(0.15)
+                    self.send_response(429)
+                    deadlines.append(time.monotonic()+4)
+                    self.send_header("Retry-After", "4" if mode=="wave-delay" else "9"*80)
+                elif mode.startswith("wave-") and span.startswith(f"bytes={chunk}-"):
+                    self.send_response(503)
+                    self.send_header("Retry-After", "1" if mode=="wave-delay" else "120")
+                elif mode=="wave-denied":
+                    time.sleep(0.3)
+                    self.send_response(403)
+                elif mode == "expired" or (mode == "expiry-denial" and span.startswith("bytes=0-")):
                     self.send_response(302)
                     self.send_header("Location", "https://cdn-lfs.huggingface.co/blob?Expires=1600000000&Signature=test&Key-Pair-Id=test")
                 elif mode == "expiry-denial":
@@ -69,8 +86,8 @@ def run(root, mode):
         try:
             subprocess.run([*cli,"vault","create","--yes"], env=env, capture_output=True, check=True)
             result = subprocess.run([*cli,"save",REPO,"--revision",REV,"--yes"],
-                                    env=env, capture_output=True, timeout=25)
-            expected = {"changed":4,"invalid":2}.get(mode,10)
+                                    env=env, capture_output=True, timeout=10 if mode.startswith("wave-") else 25)
+            expected = {"changed":4,"invalid":2,"wave-pause":5}.get(mode,10)
             assert result.returncode == expected, (mode,result.returncode,result.stdout)
             assert not list((vault/"models").iterdir())
             assert not list(vault.rglob("data.part.json"))
@@ -87,7 +104,12 @@ def run(root, mode):
             if mode == "conflict":
                 assert metadata.count(True) == 0, metadata
             wave_requests = [f"bytes={n}-{n+chunk-1}" for n in range(0,4*chunk,chunk)]
-            assert sorted(requests) == sorted(wave_requests * (2 if mode == "expired" else 1))
+            if mode=="wave-delay":
+                assert retries and min(retries)>=deadlines[0], (retries, deadlines)
+                assert sorted(requests[:4]) == sorted(wave_requests)
+                assert len(requests[4:]) <= 2 and set(requests[4:]) <= set(wave_requests[:2])
+            else:
+                assert sorted(requests) == sorted(wave_requests * (2 if mode == "expired" else 1))
             print(mode, expected)
         finally:
             server.shutdown()
@@ -96,6 +118,6 @@ def run(root, mode):
 
 if __name__ == "__main__":
     assert b"RLQ_FIXTURE_PORT" in BIN.read_bytes()
-    for scenario in ("mixed","ignored","invalid","changed","conflict","expired","expiry-denial"):
+    for scenario in ("wave-delay","wave-pause","wave-denied","mixed","ignored","invalid","changed","conflict","expired","expiry-denial"):
         with tempfile.TemporaryDirectory() as tmp:
             run(Path(tmp).resolve(), scenario)
