@@ -493,7 +493,16 @@ impl Directory {
         ensure(file.metadata()?.nlink() == 0)?;
         Ok(file)
     }
-    pub(crate) fn copy_verified(&self, path: &str, mut source: File, expected: &str) -> Result<()> {
+    pub(crate) fn copy_verified(&self, path: &str, source: File, expected: &str) -> Result<()> {
+        self.copy_tracked(path, source, expected, |_| Ok(()))
+    }
+    pub(crate) fn copy_tracked(
+        &self,
+        path: &str,
+        mut source: File,
+        expected: &str,
+        mut transferred: impl FnMut(u64) -> Result<()>,
+    ) -> Result<()> {
         use sha2::{Digest, Sha256};
         let (p, name) = self.parent_of(path, true)?;
         let stamp = Stamp::read(&source)?;
@@ -505,6 +514,7 @@ impl Directory {
             let n = left.min(buf.len() as u64);
             let part = buf.get_mut(..n as usize).ok_or(INVALID)?;
             source.read_exact(part)?;
+            transferred(n)?;
             sha.update(&*part);
             dst.write_all(part)?;
             left -= n;
@@ -965,6 +975,9 @@ pub enum AgentRecord {
     Outcome,
     Checking,
     Repairing,
+    TransferGate,
+    Measured,
+    Progress,
 }
 impl AgentRecord {
     fn name(self, id: uuid::Uuid) -> String {
@@ -977,6 +990,9 @@ impl AgentRecord {
             Self::Outcome => "outcome",
             Self::Checking => "checking",
             Self::Repairing => "repairing",
+            Self::TransferGate => "transfer-gate",
+            Self::Measured => "measured",
+            Self::Progress => "progress",
         };
         format!("agent-{id}.{kind}")
     }
@@ -1012,7 +1028,19 @@ impl Directory {
         let name = kind.name(id);
         let signed = [b"rlq-agent-v1\0".as_slice(), name.as_bytes(), b"\0", body].concat();
         let signature = key.sign(&signed).to_bytes();
-        self.put_new(&name, &[signature.as_slice(), body].concat())
+        let data = [signature.as_slice(), body].concat();
+        if kind == AgentRecord::Progress {
+            self.verify()?;
+            let replace = match self.read(&name) {
+                Ok(_) => true,
+                Err(Failure(io::ErrorKind::NotFound)) => false,
+                Err(e) => return Err(e),
+            };
+            install_named(&self.file, &name, &data, replace, |_| {})?;
+            self.verify()
+        } else {
+            self.put_new(&name, &data)
+        }
     }
     pub fn agent_read(&self, id: uuid::Uuid, kind: AgentRecord) -> Result<Vec<u8>> {
         let key = self.agent_key(false)?.verifying_key();

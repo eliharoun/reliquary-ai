@@ -525,13 +525,40 @@ fn accounting(home: &Path, op: impl FnOnce(&mut Ledger) -> Result<()>) -> Result
         Ledger::default()
     };
     ledger.advance(Timestamp::now().as_second().div_euclid(86400))?;
+    // Only job reservations use the plan ID. A process holding the
+    // authenticated claim lease still owns its charge across UTC days.
+    let outstanding = ledger.outstanding.len();
+    for key in ledger.outstanding.keys().cloned().collect::<Vec<_>>() {
+        let id = records::id(&key).map_err(|_| Fault::Damage)?;
+        if optional(local.read(&format!("agent-{id}.started")))?.is_some() {
+            if local.agent_read(id, rlq_vault::fsx::AgentRecord::Started)? != b"started" {
+                return Err(Fault::Damage);
+            }
+            if !local.worker_running(id)? {
+                let actual = approval::interrupted_charge(
+                    &local,
+                    id,
+                    *ledger.outstanding.get(&key).ok_or(Fault::Damage)?,
+                )?;
+                ledger.settle(&key, actual)?;
+            }
+        }
+    }
+    // Persist the recovery independently of the next reservation. Otherwise
+    // a refused new request could keep charging a dead job on later days.
+    if ledger.outstanding.len() != outstanding {
+        lock.save_usage(&serde_json::to_vec(&ledger).map_err(|_| Fault::Storage)?)?;
+    }
     op(&mut ledger)?;
     lock.save_usage(&serde_json::to_vec(&ledger).map_err(|_| Fault::Storage)?)?;
     Ok(())
 }
 impl Context {
     pub fn reserve_transfer(&self, max_bytes: u64) -> Result<Reservation> {
-        let id = Uuid::now_v7().to_string();
+        self.reserve_with_id(Uuid::now_v7(), max_bytes)
+    }
+    fn reserve_with_id(&self, id: Uuid, max_bytes: u64) -> Result<Reservation> {
+        let id = id.to_string();
         accounting(&self.home, |ledger| ledger.reserve(&id, max_bytes))?;
         Ok(Reservation {
             home: self.home.clone(),

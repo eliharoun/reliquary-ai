@@ -586,6 +586,13 @@ pub fn cost(plan: &Inventory, unit: u64, available: u64) -> Result<u64> {
 }
 
 /// Seal an explicitly approved, local archive in an exclusively controlled vault.
+/// Payload bytes entering the copy buffer, excluding verification reads,
+/// previously verified files, and locally generated protection data.
+pub enum TransferStep {
+    Payload(u64),
+    Publish,
+}
+pub type Transfer<'a> = &'a dyn Fn(TransferStep) -> Result<()>;
 pub fn archive(
     vault: &Vault,
     local: &Directory,
@@ -593,6 +600,17 @@ pub fn archive(
     source: &Directory,
     plan: &Inventory,
     name: &str,
+) -> Result<Sealed> {
+    archive_tracked(vault, local, host, source, plan, name, &|_| Ok(()))
+}
+pub fn archive_tracked(
+    vault: &Vault,
+    local: &Directory,
+    host: Uuid,
+    source: &Directory,
+    plan: &Inventory,
+    name: &str,
+    transfer: Transfer<'_>,
 ) -> Result<Sealed> {
     ensure(crate::paths::slug(name) == name && &plan.refresh(source)? == plan)?;
     vault.root.controlled()?;
@@ -635,6 +653,7 @@ pub fn archive(
         let publication = target(leaf)?;
         if let Some(state) = publication.pending()? {
             ensure(state.pin.content == content)?;
+            transfer(TransferStep::Publish)?;
             publication.finish(parent.as_ref().ok_or(BAD)?, &state, true)?;
             return Ok(Sealed {
                 created: false,
@@ -668,6 +687,7 @@ pub fn archive(
         {
             continue;
         }
+        transfer(TransferStep::Publish)?;
         return Ok(Sealed {
             created: false,
             leaf: leaf.into(),
@@ -697,7 +717,7 @@ pub fn archive(
         let hex = hex_digest(*hash);
         let full = format!("files/{path}");
         if !verified.contains(&full) {
-            payload.copy_verified(path, f, &hex)?;
+            payload.copy_tracked(path, f, &hex, |n| transfer(TransferStep::Payload(n)))?;
             #[cfg(test)]
             publish::crash("save", "file");
         }
@@ -710,6 +730,7 @@ pub fn archive(
         files.push(json!({"path":full,"size":stamp.len,"sha256":hex,"role":rlq_model::role(path,None).label(),"publisher_hash":evidence,"matched_publisher":evidence.is_some()}));
         incoming.push((full, stamp.len, *hash));
     }
+    transfer(TransferStep::Publish)?;
     if plan.kind == "lmstudio" {
         plan.validate_provider(&payload)?;
     }
@@ -1138,6 +1159,25 @@ pub fn replicate(
     approved: &Check,
     (group, leaf): (&str, &str),
 ) -> Result<scan::Rescue> {
+    replicate_tracked(
+        (src, dir),
+        donors,
+        dst,
+        (local, host),
+        approved,
+        (group, leaf),
+        &|_| Ok(()),
+    )
+}
+pub fn replicate_tracked(
+    (src, dir): Origin<'_>,
+    donors: &[Origin<'_>],
+    dst: &Vault,
+    (local, host): (&Directory, Uuid),
+    approved: &Check,
+    (group, leaf): (&str, &str),
+    transfer: Transfer<'_>,
+) -> Result<scan::Rescue> {
     let mut ids = BTreeSet::from([dst.id]);
     ensure(
         ids.insert(src.id)
@@ -1185,6 +1225,7 @@ pub fn replicate(
         ensure(
             state.pin == pin && limited(&dst.state, &name, 4096)?.as_ref() == Some(&acceptance),
         )?;
+        transfer(TransferStep::Publish)?;
         publication.finish(&dst.models.child(group)?, &state, true)?;
         return Ok(scan::Rescue::default());
     }
@@ -1197,6 +1238,7 @@ pub fn replicate(
                         && existing.intact()
                         && limited(&dst.state, &name, 4096)?.as_ref() == Some(&acceptance),
                 )?;
+                transfer(TransferStep::Publish)?;
                 return Ok(scan::Rescue::default());
             }
             Some(g)
@@ -1235,7 +1277,7 @@ pub fn replicate(
         dir,
         &sources,
         page(dir, path)?.ok_or(BAD)?,
-        (&stage, &verified),
+        (&stage, &verified, transfer),
         dir,
         || tx.verify(),
     )?;
@@ -1261,7 +1303,7 @@ fn materialize(
     dir: &Directory,
     sources: &[Tree<'_>],
     reader: Pages,
-    (stage, verified): (&Directory, &BTreeSet<String>),
+    (stage, verified, transfer): (&Directory, &BTreeSet<String>, Transfer<'_>),
     metadata: &Directory,
     verify: impl Fn() -> Result<()>,
 ) -> Result<scan::Rescue> {
@@ -1305,11 +1347,13 @@ fn materialize(
             current.push_str(part.path);
             offset = part.offset;
         }
+        transfer(TransferStep::Payload(part.bytes.len() as u64))?;
         pending.extend_from_slice(part.bytes);
         Ok(())
     })?;
     flush(&current, offset, &mut pending)?;
     drop(pending);
+    transfer(TransferStep::Publish)?;
     tree.stable()?;
     for snap in sources {
         snap.stable()?;
@@ -1480,7 +1524,7 @@ impl Proof {
             dir,
             &snapshots,
             reader,
-            (&stage, &BTreeSet::new()),
+            (&stage, &BTreeSet::new(), &|_| Ok(())),
             evidence,
             || parent.verify(),
         )?;

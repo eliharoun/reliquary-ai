@@ -224,10 +224,17 @@ impl Claim {
         }
         // The first writer wins the same exclusive name, including when
         // cancellation races the last preflight before the operation receipt.
-        if cancel {
-            local.agent_put(id, Decision, b"cancelled")?;
-        }
         let read = |kind| optional(local.agent_read(id, kind));
+        if cancel && let Err(e) = local.agent_put(id, Decision, b"cancelled") {
+            if self.total == 0
+                || read(Decision)?.as_deref() != Some(b"applying")
+                || !local.worker_running(id)?
+                || read(Outcome)?.is_some()
+            {
+                return Err(e.into());
+            }
+            local.agent_put(id, TransferGate, b"stop")?;
+        }
         // Read the irreversible decision after checking liveness, so a
         // worker that exited during observation cannot mask its outcome.
         let started = read(Started)?.is_some();
@@ -240,14 +247,24 @@ impl Claim {
             Some(b"applying") => {
                 let running = local.worker_running(id)?;
                 match read(Outcome)?.as_deref() {
+                    Some(b"cancelled") => ("cancelled", None),
                     Some(b"succeeded") => ("succeeded", Some("finished")),
                     Some(b"needs_review") => ("needs_review", None),
                     None if !running => ("needs_review", None),
+                    None if read(TransferGate)?.as_deref() == Some(b"stop") => {
+                        ("cancelling", Some("copying"))
+                    }
                     None => {
                         let phase = if read(Repairing)?.is_some() {
                             "repairing"
                         } else if read(Checking)?.is_some() {
                             "checking"
+                        } else if self.total > 0 {
+                            if read(TransferGate)?.is_some() {
+                                "sealing"
+                            } else {
+                                "copying"
+                            }
                         } else {
                             "started"
                         };
@@ -260,8 +277,18 @@ impl Claim {
             None => ("preflight", None),
             _ => return Err(Fault::Damage),
         };
+        let measured = read(Measured)?;
+        let bytes = if let Some(value) = measured {
+            Some(amount(&value, self.total)?)
+        } else if state == "applying" || state == "cancelling" {
+            read(Progress)?
+                .map(|v| amount(&v, self.total))
+                .transpose()?
+        } else {
+            None
+        };
         Ok(json!({"job_id":self.job_id,"state":state,"phase":phase,
-            "completed_bytes":(state=="succeeded").then_some(self.total),"total_bytes":self.total}))
+            "completed_bytes":bytes,"total_bytes":self.total}))
     }
 }
 
@@ -308,7 +335,9 @@ impl Review {
             review.run_job(&local, &claim, &mut committing)
         })();
         if committing {
-            let state: &[u8] = if result.is_ok() {
+            let state: &[u8] = if matches!(result, Err(Fault::Cancelled)) {
+                b"cancelled"
+            } else if result.is_ok() {
                 b"succeeded"
             } else {
                 b"needs_review"
@@ -333,8 +362,15 @@ impl Review {
         active()?;
         let p = self.plan();
         let reservation = (p.copy_bytes > 0)
-            .then(|| self.context.reserve_transfer(p.copy_bytes))
+            .then(|| self.context.reserve_with_id(self.id, p.copy_bytes))
             .transpose()?;
+        let meter = Meter {
+            local,
+            id: self.id,
+            total: p.copy_bytes,
+            done: Default::default(),
+            stopped: Default::default(),
+        };
         let result = self.context.apply_guarded(
             &p.input,
             p,
@@ -360,12 +396,14 @@ impl Review {
                 *committing = true;
                 Ok(())
             },
+            &|step| meter.step(step),
         );
         if let Some(r) = reservation {
-            if result.is_ok() {
-                r.settle(p.copy_bytes)?
-            } else if !*committing {
-                r.settle(0)?
+            let actual = meter.done.get();
+            local.agent_put(self.id, Measured, &actual.to_be_bytes())?;
+            r.settle(actual)?;
+            if meter.stopped.get() {
+                return Err(Fault::Cancelled);
             }
         }
         result.map(|_| ())
@@ -457,5 +495,78 @@ impl Look {
         drop(pipe);
         jobs.insert(job_id.clone(), (id, claim));
         Ok(json!({"job_id":job_id}))
+    }
+}
+
+fn amount(raw: &[u8], max: u64) -> Result<u64> {
+    let n = u64::from_be_bytes(raw.try_into().map_err(|_| Fault::Damage)?);
+    if n > max {
+        return Err(Fault::Damage);
+    }
+    Ok(n)
+}
+pub(super) fn interrupted_charge(local: &Directory, id: Uuid, max: u64) -> Result<u64> {
+    use AgentRecord::*;
+    if Claim::read(local, id)?.total != max {
+        return Err(Fault::Damage);
+    }
+    if let Some(raw) = optional(local.agent_read(id, Measured))? {
+        return amount(&raw, max);
+    }
+    // Once a transfer could have started, its last reported progress is
+    // only a lower bound. Account for the full possible amount on a crash.
+    match optional(local.agent_read(id, Decision))?.as_deref() {
+        Some(b"failed" | b"cancelled") => Ok(0),
+        _ => Ok(max),
+    }
+}
+struct Meter<'a> {
+    local: &'a Directory,
+    id: Uuid,
+    total: u64,
+    done: std::cell::Cell<u64>,
+    stopped: std::cell::Cell<bool>,
+}
+impl Meter<'_> {
+    fn step(&self, step: disk::TransferStep) -> std::result::Result<(), Failure> {
+        use AgentRecord::*;
+        if self.total == 0 {
+            return match step {
+                disk::TransferStep::Publish => Ok(()),
+                _ => Err(Failure(ErrorKind::InvalidData)),
+            };
+        }
+        match step {
+            disk::TransferStep::Payload(n) => {
+                let prior = self.done.get();
+                let next = prior
+                    .checked_add(n)
+                    .filter(|v| *v <= self.total)
+                    .ok_or(Failure(ErrorKind::InvalidData))?;
+                self.done.set(next);
+                if prior != 0 && (prior >> 23) == (next >> 23) {
+                    return Ok(());
+                }
+                self.local
+                    .agent_put(self.id, Progress, &next.to_be_bytes())?;
+                match self.local.agent_read(self.id, TransferGate) {
+                    Err(Failure(ErrorKind::NotFound)) => return Ok(()),
+                    Err(e) => return Err(e),
+                    Ok(value) if value != b"stop" => return Err(Failure(ErrorKind::InvalidData)),
+                    _ => {}
+                }
+            }
+            disk::TransferStep::Publish => {
+                if let Err(e) = self.local.agent_put(self.id, TransferGate, b"seal") {
+                    if self.local.agent_read(self.id, TransferGate)? != b"stop" {
+                        return Err(e);
+                    }
+                } else {
+                    return Ok(());
+                }
+            }
+        }
+        self.stopped.set(true);
+        Err(Failure(ErrorKind::Interrupted))
     }
 }

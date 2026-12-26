@@ -669,3 +669,7 @@ Actions, vault, CLI, locale, README and delegation tests updated. Real stdio and
 ### 4.1 Detach approved offline transfers and inspect authenticated job outcomes
 
 Vault, actions, CLI, locale, README and tests updated. The first disconnect fixture reused a changed source and was refused. With a fresh scope, the initial job lookup failed before implementation. After correcting a Rust test closure, race, replay, forged pipe, tamper, status after sub-400 ms interrupt and exact detached import checks passed. MCP, terminal, language, ask, format, schemas, policy, Clippy, locked build, 136 default tests, cargo deny, offline Clippy, four target checks and diff exited 0. Ten opt-in tests excluded. Active transfer cancellation, partial and duplicate byte accounting and interrupted reservation reconciliation remain pending.
+
+### 4.1 Meter actual payloads and stop delegated copies before sealing
+
+Vault, actions, locale, README and delegation tests updated. Reproduced the duplicate overcharge before the fix. Stdio and PTY tests passed zero-byte duplicate reuse, eight-byte backup, simulated interrupted settlement, active 32 MiB cancellation, exact charge and no new model on cancellation. Backup, MCP, ask, language, policy, schemas, format, Clippy, build, 136 default tests, cargo deny, offline Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. Abrupt loss without signed final evidence charges the full reservation. Over-budget review, network jobs and permanent controls remain pending.

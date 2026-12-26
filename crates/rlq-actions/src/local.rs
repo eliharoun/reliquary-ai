@@ -1110,7 +1110,7 @@ impl Context {
         if self.caller != "cli" {
             return Err(Fault::Restricted);
         }
-        self.apply_guarded(input, p, approval, events, |_| Ok(()))
+        self.apply_guarded(input, p, approval, events, |_| Ok(()), &|_| Ok(()))
     }
     fn apply_guarded(
         &self,
@@ -1119,6 +1119,7 @@ impl Context {
         approval: Approval,
         mut events: impl FnMut(Event),
         before_commit: impl FnOnce(&Directory) -> Result<()>,
+        transfer: disk::Transfer<'_>,
     ) -> Result<Output> {
         let now = Timestamp::now().as_second();
         if p.expires_at <= now || p.created_at > now {
@@ -1648,7 +1649,7 @@ impl Context {
                 {
                     return Err(Fault::Changed);
                 }
-                let seal = disk::archive(&v, &local, host, &dir, &inv, name)?;
+                let seal = disk::archive_tracked(&v, &local, host, &dir, &inv, name, transfer)?;
                 if seal.created {
                     catalogue.inverse.insert(
                         v.id.to_string(),
@@ -1683,7 +1684,7 @@ impl Context {
                     if Timestamp::now().as_second() >= p.expires_at {
                         return Err(Fault::Expired);
                     }
-                    b.execute(&local, host)?;
+                    b.execute(&local, host, transfer)?;
                     copied = copied.checked_add(item.copy_bytes).ok_or(Fault::Invalid)?;
                     emit("model_done", None, copied);
                 }
@@ -1701,7 +1702,7 @@ impl Context {
                 {
                     return Err(Fault::Changed);
                 }
-                b.execute(&local, host)?;
+                b.execute(&local, host, transfer)?;
                 self.install_kit(&b.dst, p, host)?;
                 self.other(to)?.remember(&mut catalogue)?;
                 (b.dst.id, Some(b.m.id))
@@ -2172,7 +2173,7 @@ impl Backup {
             peak_bytes: peak,
         })
     }
-    fn execute(&self, local: &Directory, host: Uuid) -> Result<()> {
+    fn execute(&self, local: &Directory, host: Uuid, transfer: disk::Transfer<'_>) -> Result<()> {
         let b = self;
         let location = b.m.location.split_once('/').ok_or(Fault::Invalid)?;
         if let Some(existing) = &b.existing {
@@ -2185,14 +2186,14 @@ impl Backup {
                 existing,
             )?;
         } else {
-            disk::replicate(
+            disk::replicate_tracked(
                 (&b.src, &b.dir),
                 &b.donors.iter().map(|(v, d)| (v, d)).collect::<Vec<_>>(),
                 &b.dst,
-                local,
-                host,
+                (local, host),
                 &b.check,
                 location,
+                transfer,
             )?;
         }
 

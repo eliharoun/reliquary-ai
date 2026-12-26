@@ -440,4 +440,4 @@ agent-expiry = Approval expires at Unix time
 agent-approved = Approval recorded. No vault changes have been made.
 agent-apply = Start the approved offline action once. It can change the vault.
 agent-job = Read progress for this session’s job.
-agent-cancel = Cancel during preflight. Once writing begins, cancellation is refused.
+agent-cancel = Stop during preflight or payload copying. Sealing cannot be stopped.

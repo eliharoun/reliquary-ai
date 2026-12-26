@@ -155,6 +155,13 @@ def trial(root):
         usage=json.loads((home/"usage.json").read_text())
         assert usage["spent"]==7 and not usage["outstanding"],usage
         assert len(cli("list")["models"])==2
+        repeat=call("plan_add",{})["plan_id"]
+        call("request_approval",dict(plan_id=repeat))
+        approve(env,repeat,repeat,0)
+        second=call("apply_plan",dict(plan_id=repeat))
+        finish(second)
+        assert call("get_job",second)["completed_bytes"]==0
+        assert json.loads((home/"usage.json").read_text())==usage
     large=root/"cancel"
     large.mkdir()
     (large/"bytes.bin").write_bytes(b"z"*(8<<20))
@@ -213,6 +220,48 @@ def trial(root):
     outcome=home/f"agent-{pid}.outcome"
     outcome.write_bytes((home/f"agent-{pid}.claimed").read_bytes())
     assert subprocess.run([BIN,"job",pid,"--json"],env=env,capture_output=True).returncode!=0
+    # Simulate a crash just before settlement by restoring only the
+    # original reservation. Reconciliation must use signed evidence.
+    saved=json.loads(ledger.read_text())
+    saved["spent"]=7
+    saved["outstanding"][pid]=(8<<20)+5
+    ledger.write_text(json.dumps(saved))
+    destination=root/"backup"
+    subprocess.run([BIN,"--vault",destination,"vault","create","--yes"],env=env,check=True,capture_output=True)
+    with client(env,drive,"--level","save","--copy-to",destination) as (call,_):
+        backup=call("plan_copy",dict(model_id=model))
+        copy=backup["plan_id"]
+        call("request_approval",dict(plan_id=copy))
+        approve(env,copy,copy,0)
+        job=call("apply_plan",dict(plan_id=copy))
+        finish(job)
+        assert call("get_job",job)["completed_bytes"]==8
+        spent=json.loads(ledger.read_text())
+        assert spent["spent"]==7+(8<<20)+5+8 and not spent["outstanding"],spent
+    # Cancel after bytes have actually crossed the copy boundary.
+    active=root/"active"
+    active.mkdir()
+    with (active/"large.bin").open("wb") as data:
+        data.truncate(32<<20)
+    with client(env,drive,"--level","save","--add-from",active) as (call,_):
+        partial=authorised()
+        job=call("apply_plan",dict(plan_id=partial))
+        deadline=time.monotonic()+20
+        while not (home/f"agent-{partial}.progress").exists():
+            assert time.monotonic()<deadline,call("get_job",job)
+            time.sleep(.002)
+        assert call("cancel_job",job)["state"] in ("cancelling","cancelled")
+        while time.monotonic()<deadline:
+            state=call("get_job",job)
+            if state["state"]=="cancelled":break
+            assert state["state"]=="cancelling",state
+            time.sleep(.05)
+        assert state["state"]=="cancelled" and 0<state["completed_bytes"]<=32<<20,state
+        after=json.loads(ledger.read_text())
+        assert after["spent"]==spent["spent"]+state["completed_bytes"] and not after["outstanding"]
+        assert len(cli("list")["models"])==3
+        call("apply_plan",dict(plan_id=partial),True)
+    print("Duplicate reuse, resumed accounting, backup and active cancellation passed")
     print("Detached transfer, private status, forged worker input and interrupt passed")
     print("Approval, replay, scoped jobs, quota, cancellation and stale input passed")
 
