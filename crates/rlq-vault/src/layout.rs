@@ -168,6 +168,82 @@ impl Transaction<'_> {
             },
         )
     }
+    /// Detect already recorded facts on publication retry only. The caller
+    /// must independently verify the private receipt, location and seal.
+    /// A clock adjustment can put adjacent events in different months.
+    pub(crate) fn publication_phase(&self, job: Uuid, action: &str) -> Result<Phase> {
+        use crate::fsx::{Stamp, replay};
+        self.verify()?;
+        let journal = &self.vault.journal;
+        journal.controlled()?;
+        let files = journal.entries()?;
+        let order = [
+            Phase::Intent,
+            Phase::Prepared,
+            Phase::Promoted,
+            Phase::Completed,
+        ];
+        let mut seen = std::collections::BTreeSet::new();
+        for (name, directory) in &files {
+            if !name.ends_with(".jsonl") {
+                continue;
+            }
+            if *directory {
+                return Err(INVALID);
+            }
+            let file = journal.read(name)?;
+            let stamp = Stamp::read(&file)?;
+            let mut previous = None;
+            let torn = replay(io::BufReader::new((&file).take(stamp.len)), |e| {
+                if e.month()? != *name {
+                    return Err(INVALID);
+                }
+                if e.operation != job {
+                    return Ok(());
+                }
+                let result = if e.phase == Phase::Completed {
+                    "complete"
+                } else {
+                    "pending"
+                };
+                let index = order.iter().position(|p| *p == e.phase).ok_or(INVALID)?;
+                if e.host != self.host
+                    || e.action != action
+                    || e.inputs != [self.vault.id]
+                    || e.summary != action
+                    || e.result != result
+                    || e.undo.is_some()
+                    || e.caller != "cli"
+                    || previous.is_some_and(|prev| prev >= index)
+                    || !seen.insert(index)
+                {
+                    return Err(INVALID);
+                }
+                previous = Some(index);
+                Ok(())
+            })?;
+            // Ignore an incomplete final line as evidence. Never promote
+            // into a journal month that cannot safely accept another line.
+            if torn && jiff::Timestamp::now().to_string().get(..7) == name.get(..7) {
+                return Err(INVALID);
+            }
+            if Stamp::read(&file)? != stamp || Stamp::read(&journal.read(name)?)? != stamp {
+                return Err(INVALID);
+            }
+        }
+        self.verify()?;
+        if files != journal.entries()? {
+            return Err(INVALID);
+        }
+        if !seen.iter().copied().eq(0..seen.len()) {
+            return Err(INVALID);
+        }
+        seen.last()
+            .and_then(|i| order.get(*i))
+            .copied()
+            .ok_or(INVALID)
+    }
+
     pub fn begin(&self) -> Result<(Uuid, Directory)> {
         let job = Uuid::now_v7();
         self.event(job, Phase::Intent)?;

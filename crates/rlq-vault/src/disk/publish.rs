@@ -244,6 +244,8 @@ impl Target<'_> {
         };
         let bytes = serde_json::to_vec(&state).map_err(|_| BAD)?;
         self.local.publication(&self.slot, &bytes)?;
+        #[cfg(test)]
+        crash(self.action, "receipt");
         self.tx.record(job, Phase::Prepared, self.action)?;
         #[cfg(test)]
         crash(self.action, "prepared");
@@ -255,11 +257,16 @@ impl Target<'_> {
         self.tx.verify()?;
         ensure(dest.identity().inode == state.parent)?;
         let pin = &state.pin;
-        if let Some(old) = self.local.pin(self.vault.id, pin.model)? {
-            ensure(old == *pin)?;
-        }
+        let known = self.local.pin(self.vault.id, pin.model)?;
+        ensure(known.as_ref().is_none_or(|old| old == pin))?;
+        let phase = if replay {
+            self.tx.publication_phase(state.job, self.action)?
+        } else {
+            Phase::Prepared
+        };
         let location = self.tx.locate(state.job, dest, self.leaf)?;
         if location == Location::Staged {
+            ensure(matches!(phase, Phase::Intent | Phase::Prepared))?;
             let name = state.job.to_string();
             let stage = self.vault.staging.child(&name)?;
             stage.controlled()?;
@@ -269,15 +276,18 @@ impl Target<'_> {
                 ensure(check.intact() && check.pin == *pin)?;
             }
             shape(&stage)?;
+            if phase == Phase::Intent {
+                self.tx.record(state.job, Phase::Prepared, self.action)?;
+            }
             self.tx.verify()?;
             self.vault
                 .staging
                 .promote(&name, stage.identity(), dest, self.leaf)?;
             #[cfg(test)]
             crash(self.action, "renamed");
-            self.tx.record(state.job, Phase::Promoted, self.action)?;
         } else {
-            ensure(replay && location == Location::NeedsAuthentication)?;
+            ensure(replay && location == Location::NeedsAuthentication && phase != Phase::Intent)?;
+            ensure(phase != Phase::Completed || known.is_some())?;
         }
         let visible = dest.child(self.leaf)?;
         ensure(visible.identity().inode == state.inode)?;
@@ -286,9 +296,20 @@ impl Target<'_> {
         shape(&visible)?;
         visible.verify()?;
         self.tx.verify()?;
-        self.local.remember(pin)?;
+        if matches!(phase, Phase::Intent | Phase::Prepared) {
+            self.tx.record(state.job, Phase::Promoted, self.action)?;
+        }
+        #[cfg(test)]
+        crash(self.action, "promoted");
+        if known.is_none() {
+            self.local.remember(pin)?;
+        }
         check.record_pass(self.local)?;
-        self.tx.record(state.job, Phase::Completed, self.action)?;
+        if phase != Phase::Completed {
+            self.tx.record(state.job, Phase::Completed, self.action)?;
+        }
+        #[cfg(test)]
+        crash(self.action, "completed");
         self.local.publication(&self.work_key(), b"done")?;
         self.local.publication(&self.slot, b"done")
     }
@@ -367,6 +388,12 @@ mod tests {
             "save-renamed",
             "copy-prepared",
             "copy-renamed",
+            "save-receipt",
+            "copy-receipt",
+            "save-promoted",
+            "copy-promoted",
+            "save-completed",
+            "copy-completed",
         ] {
             let tmp = std::env::temp_dir().join(Uuid::now_v7().to_string());
             fs::DirBuilder::new().mode(0o700).create(&tmp)?;
@@ -386,7 +413,10 @@ mod tests {
             let copy = scenario.starts_with("copy");
             let dst = Vault::open(root.child(if copy { "b" } else { "a" })?)?;
             let parent = dst.models.child("demo")?;
-            let staged = scenario.ends_with("prepared");
+            let staged = scenario.ends_with("prepared") || scenario.ends_with("receipt");
+            let committed = scenario.ends_with("completed");
+            let jobs = unfinished(&dst, Some(&local))?;
+            let job = jobs.first().ok_or(BAD)?.0;
             let place = if staged { &dst.staging } else { &parent };
             let entries = place.entries()?;
             assert_eq!(entries.len(), 1);
@@ -394,8 +424,37 @@ mod tests {
             let expected = folder.identity();
             let (reference, _) = auth(&dst, &folder, None)?;
             let pin = reference.pin();
-            assert!(local.pin(dst.id, pin.model)?.is_none());
+            assert_eq!(local.pin(dst.id, pin.model)?.is_some(), committed);
             assert_eq!(parent.entries()?.is_empty(), staged);
+            // Journal strings can veto replay. They cannot establish a pin or select a location.
+            if scenario == "save-prepared" && dst.journal.entries()?.len() == 1 {
+                let files = dst.journal.entries()?;
+                let name = &files.first().ok_or(BAD)?.0;
+                let journal = tmp.join("a/.reliquary/journal").join(name);
+                let original = fs::read_to_string(&journal)?;
+                let lines = original.lines().collect::<Vec<_>>();
+                let [intent, prepared] = lines.as_slice() else {
+                    panic!("expected two phases")
+                };
+                for conflict in [
+                    format!("{original}{prepared}\n"),
+                    format!("{prepared}\n{intent}\n"),
+                    format!("{prepared}\n"),
+                    format!("{original}broken\n"),
+                    format!("{original}{{"),
+                    original.replace("save", "copy"),
+                    original.replace(&dst.id.to_string(), &Uuid::now_v7().to_string()),
+                    original.replace("prepared", "completed"),
+                    original.replace("prepared", "promoted"),
+                ] {
+                    fs::write(&journal, &conflict)?;
+                    assert!(run(&root, copy).is_err());
+                    assert!(parent.entries()?.is_empty());
+                    assert!(local.pin(dst.id, pin.model)?.is_none());
+                    assert_eq!(fs::read_to_string(&journal)?, conflict);
+                }
+                fs::write(journal, original)?;
+            }
             // A modified prepared or visible file must not acquire a pin.
             let file = folder.child("files")?;
             let payload = tmp
@@ -410,7 +469,7 @@ mod tests {
             file.verify()?;
             fs::write(&payload, b"altered")?;
             assert!(run(&root, copy).is_err());
-            assert!(local.pin(dst.id, pin.model)?.is_none());
+            assert_eq!(local.pin(dst.id, pin.model)?.is_some(), committed);
             assert_eq!(parent.entries()?.is_empty(), staged);
             fs::write(&payload, b"payload")?;
             let guide = payload
@@ -421,7 +480,7 @@ mod tests {
             let text = fs::read(&guide)?;
             fs::write(&guide, b"untrusted replacement")?;
             assert!(run(&root, copy).is_err());
-            assert!(local.pin(dst.id, pin.model)?.is_none());
+            assert_eq!(local.pin(dst.id, pin.model)?.is_some(), committed);
             fs::write(&guide, text)?;
             for _ in 0..2 {
                 assert_eq!(run(&root, copy)?, *pin);
@@ -434,6 +493,29 @@ mod tests {
                 );
                 assert_eq!(local.pin(dst.id, pin.model)?.as_ref(), Some(pin));
             }
+            let mut phases = Vec::new();
+            for (name, _) in dst.journal.entries()? {
+                assert!(!crate::fsx::replay(
+                    io::BufReader::new(dst.journal.read(&name)?),
+                    |event| {
+                        if event.operation == job {
+                            phases.push(event.phase);
+                        }
+                        Ok(())
+                    }
+                )?);
+            }
+            assert_eq!(
+                phases,
+                [
+                    Phase::Intent,
+                    Phase::Prepared,
+                    Phase::Promoted,
+                    Phase::Completed
+                ],
+                "{scenario}"
+            );
+            assert!(unfinished(&dst, Some(&local))?.is_empty());
             fs::remove_dir_all(tmp)?;
         }
         Ok(())

@@ -420,6 +420,10 @@ and approve a fresh plan. The program checks completed files before reusing
 them. If the final rename already happened it verifies the existing seal
 and its location before finishing the local record. Changed prepared
 archives, conflicting locations and changed trust evidence stop recovery.
+A retry checks the recorded steps against the original job and verifies
+the files before recording any missing steps. Conflicting journal entries
+or a partial final line in the active month can block the retry. Preserve
+the journal for diagnosis. Do not edit the log to force a retry.
 An “Unverified staging folder” warning means this machine has no matching
 save or copy record for a job folder. This can happen on another machine,
 after an early interruption or when a retry needed a fresh folder. Listing

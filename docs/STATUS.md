@@ -791,3 +791,7 @@ Updated rehearsal, portable archive tests, CI, README and contributor guidance. 
 ### 1.4 Surface unregistered staging folders across hosts
 
 Changed vault, actions, CLI, English messages, README, CI and staging tests. Initially list omitted the unregistered folder. Both commands now pass empty vault, fresh host, nested link, hostile sibling and no-write tests. Save and copy subprocess exits before work registration left the original directory untouched and one verified model after replay. Altered retries remained visible. Terminal, language, choice, backup, default and picker tests plus format, policy, schema, Clippy, build, workspace (146 passed, 10 ignored), deny and diff checks exited 0. Explicit staging cleanup and physical interruption tests remain pending.
+
+### 1.4 Reconcile missing and completed publication journal entries once
+
+Updated layout, publication, process tests and README. First C10 run reproduced Intent, Prepared, Completed with Promoted absent. Ten forced exits during save and copy from receipt through completion now yield exactly one event per phase on two retries. Nine conflict and partial-line cases preserved staging and journal without adding a pin. Backup, staging, model choice, terminal, format, policy, schema, Clippy, build, workspace tests (146 passed, 10 ignored), deny and diff checks exited 0. A torn active journal month remains preserved and blocks append pending diagnosis.
