@@ -2,7 +2,9 @@
 //! reusable launch token or evidence of which libraries the OS will load.
 use super::*;
 mod cache;
+mod set;
 mod source;
+pub use set::{BundlePlan, PendingVersion};
 mod stage;
 pub use source::{SourceEvidence, SourcePlan, verify_source};
 pub use stage::{StagePlan, Staged};
@@ -163,6 +165,8 @@ impl Manifest {
             "llama-cli"
         };
         let mut inv = Inventory::default();
+        let companion = target.ends_with("-cudart");
+        let mut runtime = false;
         let mut servers = 0;
         let mut notices = 0;
         let mut cli = false;
@@ -180,7 +184,14 @@ impl Manifest {
                     cli = true;
                     Kind::Executable
                 }
-                Role::Library if library(leaf, target) => Kind::File,
+                Role::Library if library(leaf, target) => {
+                    runtime |= if windows {
+                        leaf.eq_ignore_ascii_case("cudart64_13.dll")
+                    } else {
+                        leaf == "libcudart.so.13" || leaf.starts_with("libcudart.so.13.")
+                    };
+                    Kind::File
+                }
                 Role::Notice
                     if ["LICENSE", "NOTICE", "COPYING", "LICENCE"]
                         .iter()
@@ -195,7 +206,13 @@ impl Manifest {
             inv.add_hashed(&item.path, kind, item.size, &item.sha256)
                 .map_err(|_| Payload)?;
         }
-        if servers != 1 || notices == 0 {
+        if notices == 0
+            || if companion {
+                servers != 0 || cli || !runtime
+            } else {
+                servers != 1
+            }
+        {
             return Err(Payload);
         }
         Ok(inv)
@@ -387,4 +404,35 @@ fn signed_metadata_does_not_override_role_or_target_policy() {
     assert!(m.inventory(version, target).is_ok());
     m.publisher_sha256 = Some("a".repeat(64));
     assert!(m.inventory(version, target).is_err());
+
+    m.publisher_sha256 = None;
+    for (id, asset, lib) in [
+        (
+            "linux-x64-cudart",
+            "cudart-llama-v1.2.3-bin-ubuntu-cuda-13.5-x64.tar.gz",
+            "libcudart.so.13.5",
+        ),
+        (
+            "windows-x64-cudart",
+            "cudart-llama-bin-win-cuda-13.5-x64.zip",
+            "cudart64_13.dll",
+        ),
+    ] {
+        m.target = id.into();
+        m.asset = asset.into();
+        m.files = vec![item("LICENSE", Role::Notice)];
+        assert!(m.inventory(version, id).is_err());
+        m.files.push(item(lib, Role::Library));
+        assert!(m.inventory(version, id).is_ok());
+        let windows = id.starts_with("windows-");
+        m.files.push(item(
+            if windows {
+                "llama-server.exe"
+            } else {
+                "llama-server"
+            },
+            Role::Server,
+        ));
+        assert!(m.inventory(version, id).is_err());
+    }
 }

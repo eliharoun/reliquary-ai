@@ -64,9 +64,10 @@ pub(crate) fn hex(s: &str, len: usize) -> bool {
 #[cfg(unix)]
 pub(crate) fn matches_asset(tag: &str, target: &str, name: &str) -> bool {
     stable_tag(tag)
-        && STANDARD.iter().chain(EXTRA).any(|(id, suffix)| {
-            *id == target && !suffix.starts_with("runtime:") && asset_name(tag, suffix) == name
-        })
+        && STANDARD
+            .iter()
+            .chain(EXTRA)
+            .any(|(id, suffix)| *id == target && asset_name(tag, suffix) == name)
 }
 pub fn stable_tag(tag: &str) -> bool {
     let Some(v) = tag.strip_prefix('v') else {

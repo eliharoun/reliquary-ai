@@ -1,0 +1,70 @@
+use super::*;
+const KEY: &str = "ed25519:rpiELS7o7vDCYbcic0caIWZD51vd/p6rpl64r3lPjjc=";
+#[test]
+fn version_review_and_atomic_handoff() -> Result<(), Failure> {
+    assert_eq!(selection(false, None)?.len(), 5);
+    assert_eq!(selection(true, None)?.len(), STANDARD.len() + EXTRA.len());
+    assert_eq!(
+        selection(false, Some("linux-arm64-cuda"))?,
+        ["linux-arm64-cuda", "linux-arm64-cudart"]
+    );
+    assert!(selection(false, Some("linux-arm64-cudart")).is_err());
+    assert!(selection(true, Some("linux-arm64-cpu")).is_err());
+    assert!(selection(false, Some("../other")).is_err());
+    let tmp = std::env::temp_dir().canonicalize().map_err(|_| Payload)?;
+    let mut salt = [0; 16];
+    getrandom::fill(&mut salt).map_err(|_| Payload)?;
+    let leaf = records::digest(&salt);
+    let root = Directory::absolute(&tmp)?.mkdir(&leaf)?;
+    let input = root.mkdir("input")?;
+    let stage = root.mkdir("staging")?;
+    let dest = root.mkdir("versions")?;
+    let version = "v1.2.3";
+    input.put_new("source.json", include_bytes!("../source/source.json"))?;
+    input.put_new(
+        "source.json.sig",
+        include_bytes!("../source/source.json.sig"),
+    )?;
+    input.put_new("source.tar.gz", include_bytes!("../source/source.tar.gz"))?;
+    let mac = "macos-arm64-metal";
+    let win = "windows-x64-cpu";
+    macro_rules! target {
+        ($id:expr,$format:literal,$name:literal) => {
+            let d = input.mkdir($id)?;
+            d.put_new(
+                "engine.json",
+                include_bytes!(concat!("../stage/", $format, ".json")),
+            )?;
+            d.put_new(
+                "engine.json.sig",
+                include_bytes!(concat!("../source/", $format, ".sig")),
+            )?;
+            d.put_new($name, include_bytes!(concat!("../stage/", $format, ".bin")))?;
+        };
+    }
+    target!(mac, "tar", "llama-v1.2.3-bin-macos-arm64.tar.gz");
+    target!(win, "zip", "llama-v1.2.3-bin-win-cpu-x64.zip");
+    assert!(BundlePlan::review(&input, &stage, version, KEY, false, None).is_err());
+    let single = BundlePlan::review(&input, &stage, version, KEY, false, Some(mac))?;
+    let plan = BundlePlan::prepare(&input, &stage, version, KEY, &[mac, win])?;
+    assert!(plan.peak_bytes > single.peak_bytes && stage.entries()?.is_empty());
+    let item = plan.stage()?;
+    assert!(dest.entries()?.is_empty());
+    assert!(single.verify(&item.directory).is_err());
+    stage.promote(&item.name, item.directory.identity(), &dest, version)?;
+    let installed = dest.child(version)?;
+    plan.verify(&installed)?;
+    installed.child(win)?.put_new("extra", b"bad")?;
+    assert!(plan.verify(&installed).is_err());
+    std::fs::write(
+        tmp.join(&leaf)
+            .join("input")
+            .join(win)
+            .join("engine.json.sig"),
+        b"changed",
+    )
+    .map_err(|_| Payload)?;
+    assert!(plan.stage().is_err());
+    assert_eq!(dest.entries()?.len(), 1);
+    std::fs::remove_dir_all(tmp.join(leaf)).map_err(|_| Payload)
+}

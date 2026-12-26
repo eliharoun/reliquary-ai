@@ -1,0 +1,183 @@
+//! Review a whole version before any writes. Only the calling vault
+//! transaction can promote the resulting private partial directory.
+use super::*;
+use crate::release::{EXTRA, STANDARD};
+
+#[derive(Serialize)]
+pub struct BundlePlan<'a> {
+    version: &'a str,
+    source: SourceEvidence,
+    targets: Vec<Target>,
+    pub peak_bytes: u64,
+    #[serde(skip)]
+    input: &'a Directory,
+    #[serde(skip)]
+    staging: &'a Directory,
+    #[serde(skip)]
+    signer: &'a str,
+}
+#[derive(Serialize)]
+struct Target {
+    target: String,
+    manifest_sha256: String,
+    asset: String,
+    asset_bytes: u64,
+    asset_sha256: String,
+    minimum_os: String,
+    publisher_digest: bool,
+    expanded_bytes: u64,
+}
+pub struct PendingVersion {
+    pub name: String,
+    pub directory: Directory,
+}
+fn selection(all: bool, only: Option<&str>) -> Result<Vec<&'static str>, Failure> {
+    if let Some(id) = only {
+        if all || id.ends_with("-cudart") {
+            return Err(Payload);
+        }
+        let mut selected = Vec::new();
+        for &(name, _) in STANDARD.iter().chain(EXTRA) {
+            if name == id || (id.ends_with("-cuda") && name.strip_suffix("rt") == Some(id)) {
+                selected.push(name);
+            }
+        }
+        if selected.len() != 1 + usize::from(id.ends_with("-cuda")) {
+            return Err(Payload);
+        }
+        Ok(selected)
+    } else {
+        Ok(STANDARD
+            .iter()
+            .chain(if all { EXTRA } else { &[] })
+            .map(|(id, _)| *id)
+            .collect())
+    }
+}
+impl<'a> BundlePlan<'a> {
+    pub fn review(
+        input: &'a Directory,
+        staging: &'a Directory,
+        version: &'a str,
+        signer: &'a str,
+        all: bool,
+        only: Option<&str>,
+    ) -> Result<Self, Failure> {
+        Self::prepare(input, staging, version, signer, &selection(all, only)?)
+    }
+    fn prepare(
+        input: &'a Directory,
+        staging: &'a Directory,
+        version: &'a str,
+        signer: &'a str,
+        ids: &[&str],
+    ) -> Result<Self, Failure> {
+        staging.require_local_write()?;
+        if input.identity() == staging.identity() {
+            return Err(Payload);
+        }
+        let (unit, free) = staging.available()?;
+        let plan = SourcePlan::review(input, version, signer)?;
+        let source = plan.evidence();
+        // Include version, two parent directories and journal allocation.
+        let mut peak_bytes = plan
+            .peak(unit)?
+            .checked_add(unit.checked_mul(8).ok_or(Failure::Space)?)
+            .ok_or(Failure::Space)?;
+        let mut targets = Vec::new();
+        for id in ids {
+            let dir = input.child(id)?;
+            let p = StagePlan::review(&dir, staging, version, id, signer)?;
+            let m = &p.manifest;
+            if m.commit != source.commit {
+                return Err(Payload);
+            }
+            peak_bytes = peak_bytes
+                .checked_add(
+                    p.required_with_reserve()
+                        .checked_sub(2 << 30)
+                        .ok_or(Failure::Space)?,
+                )
+                .ok_or(Failure::Space)?;
+            targets.push(Target {
+                target: m.target.clone(),
+                manifest_sha256: records::digest(&p.raw),
+                asset: m.asset.clone(),
+                asset_bytes: m.asset_bytes,
+                asset_sha256: m.asset_sha256.clone(),
+                minimum_os: m.minimum_os.clone(),
+                publisher_digest: m.publisher_sha256.is_some(),
+                expanded_bytes: p.inv.total,
+            });
+        }
+        rlq_vault::fsx::space([peak_bytes], unit, free, false).map_err(|_| Failure::Space)?;
+        input.verify()?;
+        Ok(Self {
+            input,
+            staging,
+            version,
+            source,
+            targets,
+            peak_bytes,
+            signer,
+        })
+    }
+    pub fn verify(&self, root: &Directory) -> Result<(), Failure> {
+        root.require_local_write()?;
+        let entries = root.entries()?;
+        if entries.len() != 5 + self.targets.len()
+            || verify_source(root, self.version, self.signer)?.manifest_sha256
+                != self.source.manifest_sha256
+        {
+            return Err(Payload);
+        }
+        for t in &self.targets {
+            let dir = root.child(&t.target)?;
+            dir.require_local_write()?;
+            for file in ["engine.json", "engine.json.sig"] {
+                dir.require_private_data(file)?;
+            }
+            let check = checked(&dir, self.version, &t.target, self.signer)?;
+            if !check.evidence.recovery_verified
+                || check.evidence.manifest_sha256 != t.manifest_sha256
+                || closure(&dir.child("payload")?, "", &check.inv, true)? != check.inv.files.len()
+            {
+                return Err(Payload);
+            }
+            dir.verify()?;
+        }
+        if root.entries()? != entries {
+            return Err(Payload);
+        }
+        root.verify()?;
+        Ok(())
+    }
+    pub fn stage(&self) -> Result<PendingVersion, Failure> {
+        self.staging.require_local_write()?;
+        let (unit, free) = self.staging.available()?;
+        rlq_vault::fsx::space([self.peak_bytes], unit, free, false).map_err(|_| Failure::Space)?;
+        let source = SourcePlan::review(self.input, self.version, self.signer)?;
+        if source.evidence().manifest_sha256 != self.source.manifest_sha256 {
+            return Err(Authentication);
+        }
+        let mut salt = [0; 16];
+        getrandom::fill(&mut salt).map_err(|_| Payload)?;
+        let name = format!(".version-{}.partial", records::digest(&salt));
+        let directory = self.staging.mkdir(&name)?;
+        source.stage(&directory)?;
+        for t in &self.targets {
+            let dir = self.input.child(&t.target)?;
+            let p = StagePlan::review(&dir, self.staging, self.version, &t.target, self.signer)?;
+            if records::digest(&p.raw) != t.manifest_sha256 {
+                return Err(Authentication);
+            }
+            let item = p.stage()?;
+            self.staging
+                .promote(&item.name, item.directory.identity(), &directory, &t.target)?;
+        }
+        self.verify(&directory)?;
+        Ok(PendingVersion { name, directory })
+    }
+}
+#[cfg(test)]
+mod tests;
