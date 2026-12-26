@@ -466,3 +466,4 @@ ask-limit = Six steps reached without a final reply. No changes were made.
     Review the inspections with rlq list or ask a narrower question.
 ask-permit = Permitted inspection
 ask-job = Inspect the one job selected by the operator.
+ask-cached = Estimate an original archive from a signed cached request.

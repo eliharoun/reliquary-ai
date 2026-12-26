@@ -575,6 +575,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             add_from,
             copy_to,
             allow_job,
+            cached_save,
         }) => {
             *action = "ask";
             if stored.is_some() || o.yes {
@@ -595,6 +596,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                                 inventory: allow_inventory,
                                 log: allow_log,
                                 job: allow_job.as_deref(),
+                                cached_save: cached_save.as_deref(),
                                 source: add_from.as_deref(),
                                 destination: copy_to.as_deref(),
                             },
@@ -614,6 +616,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                         add_from,
                         copy_to,
                         allow_job,
+                        cached_save,
                     );
                     return Err(Fault::Unsupported);
                 }

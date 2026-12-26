@@ -116,9 +116,8 @@ pub(crate) fn dialogue(
     inspections: &mut Vec<Value>,
 ) -> Result<Option<Reply>> {
     let tools = scope
-        .tools()
+        .helper_specs()
         .into_iter()
-        .filter(|s| crate::helper_tool(s.name))
         .map(|s| json!({"action":s.name,"description":translate(s.description),"input":s.schema}))
         .collect::<Vec<_>>();
     let prompt = clean_field(prompt);

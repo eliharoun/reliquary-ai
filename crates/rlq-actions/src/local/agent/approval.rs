@@ -743,3 +743,46 @@ impl Look {
         Ok(snapshot)
     }
 }
+
+impl Look {
+    #[cfg(feature = "https")]
+    pub(in crate::local) fn select_save(mut self, key: Option<&str>) -> Result<Self> {
+        if let Some(id) = key {
+            self.cached_save = Some((id.into(), self.cached_preview(id)?))
+        }
+        Ok(self)
+    }
+
+    pub(super) fn cached_preview(&self, key: &str) -> Result<Value> {
+        if !self.inventory
+            || self.plans.is_some()
+            || self.save.is_some()
+            || self.context.scope()? != self.identity
+        {
+            return Err(Fault::Restricted);
+        }
+        let review = Review::read_request(self.context.home.clone(), key)?;
+        let p = review.plan();
+        if review.vault() != self.context.vault
+            || review.request.scope != self.identity
+            || p.plan_id != key
+            || p.digest()? != p.plan_hash
+            || !online::pinned(p)
+        {
+            return Err(Fault::Restricted);
+        }
+        let Input::Hub { repo, .. } = &p.input else {
+            return Err(Fault::Invalid);
+        };
+        let remote = p.remote.as_ref().ok_or(Fault::Invalid)?;
+        // Historical costs only. No fetch, new approval or reusable plan.
+        Ok(
+            json!({"action":"save","cached":true,"preview_only":true,"refresh_required":true,
+            "requires_approval":true,"network":false,"execution":false,"created_at":p.created_at,
+            "repo":repo,"revision":remote.revision,"variant":"archive","files":remote.selected.len(),
+            "download_bytes":p.download_bytes,"peak_bytes":p.peak_bytes,
+            "recovery_bytes":remote.recovery_bytes,"index_bytes":remote.index_bytes,
+            "missing_count":remote.missing.len(),"warnings":["cached_estimate","untrusted_source"]}),
+        )
+    }
+}

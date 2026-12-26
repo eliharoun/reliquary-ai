@@ -121,6 +121,8 @@ enum Cmd {
         copy_to: Option<String>,
         #[arg(long, requires = "allow_inventory")]
         allow_job: Option<String>,
+        #[arg(long, requires = "allow_inventory")]
+        cached_save: Option<String>,
         #[arg(long = "with")]
         provider: Option<String>,
     },

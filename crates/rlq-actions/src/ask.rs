@@ -44,6 +44,7 @@ pub fn helper_tool(action: &str) -> bool {
             | "plan_add"
             | "get_log"
             | "get_job"
+            | "plan_save"
     )
 }
 pub fn parse_reply(raw: &[u8]) -> Result<Reply> {
@@ -52,10 +53,17 @@ pub fn parse_reply(raw: &[u8]) -> Result<Reply> {
         Reply::Action { action, input } => {
             if !helper_tool(&action)
                 || input.len() > 4
-                || input.values().any(|v| {
+                || input.iter().any(|(key, v)| {
                     !(v.is_u64()
-                        || v.as_str()
-                            .is_some_and(|s| s.len() <= 128 && clean_field(s) == s))
+                        || v.as_str().is_some_and(|s| {
+                            s.len()
+                                <= (if action == "plan_save" && key == "repo" {
+                                    257
+                                } else {
+                                    128
+                                })
+                                && clean_field(s) == s
+                        }))
                 })
             {
                 return Err(Fault::Restricted);
@@ -64,6 +72,23 @@ pub fn parse_reply(raw: &[u8]) -> Result<Reply> {
                 "list_models" | "list_drives" | "plan_add" | "get_log" => input.is_empty(),
                 "get_job" => {
                     input.len() == 1 && input.get("job").and_then(Value::as_str) == Some("current")
+                }
+                "plan_save" => {
+                    #[cfg(feature = "https")]
+                    {
+                        input
+                            .get("repo")
+                            .and_then(Value::as_str)
+                            .is_some_and(rlq_source::hub::valid_repo)
+                            && input
+                                .keys()
+                                .all(|k| matches!(k.as_str(), "repo" | "variant"))
+                            && input.get("variant").is_none_or(|v| v == "original")
+                    }
+                    #[cfg(not(feature = "https"))]
+                    {
+                        false
+                    }
                 }
                 "plan_set" => {
                     input.len() == 2

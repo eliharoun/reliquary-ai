@@ -718,3 +718,7 @@ The local provider checks used synthetic responses. No model was run. The helper
 ### 4.4 Bind progress inspection to one selected signed job
 
 Updated actions, CLI, locale, README, status matrix and tests. Both synthetic providers inspected a real approved disposable backup. Wrong-vault refusal preceded any provider request. Invalid selector, missing grant, redaction and no-write assertions passed. Delegation, ask, MCP, terminal, language, format, policy, schemas, Clippy, locked build, 137 default tests, deny, offline CLI Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. Cached repository estimates and helper qualification remain pending.
+
+### 4.4 Estimate pinned archives from explicitly selected signed metadata
+
+Updated actions, CLI, locale, docs, CI and disposable TLS tests. Both archive estimate forms passed. A different repository and tampered ticket were refused. No source requests, writes or payloads during the estimate. Both synthetic providers, pinned save, delegation, ask, MCP, language, terminal, synthetic scorer, format, policy, schema, Clippy, locked build, 137 default tests, deny, offline CLI Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. The preview tools for cases 51–60 now exist, but trusted trace collection and actual model qualification remain pending.

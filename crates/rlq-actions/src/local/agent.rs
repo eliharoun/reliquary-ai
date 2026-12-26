@@ -89,6 +89,7 @@ pub struct Look {
     save: Option<online::Save>,
     jobs: approval::Jobs,
     selected_job: Option<String>,
+    cached_save: Option<(String, Value)>,
     plans: Option<approval::Plans>,
     context: Context,
     identity: String,
@@ -109,6 +110,7 @@ impl Look {
             save: None,
             jobs: Default::default(),
             selected_job: None,
+            cached_save: None,
             inventory,
             log: false,
             source: None,
@@ -236,6 +238,16 @@ impl Look {
     fn full(&self) -> bool {
         self.plans.is_some() && self.context.caller.starts_with("mcp.full.")
     }
+    pub(crate) fn helper_specs(&self) -> Vec<ToolSpec> {
+        self.tools()
+            .into_iter()
+            .filter(|spec| {
+                crate::helper_tool(spec.name)
+                    && (spec.name != "plan_save" || self.cached_save.is_some())
+                    && (spec.name != "get_job" || self.selected_job.is_some())
+            })
+            .collect()
+    }
     pub fn tools(&self) -> Vec<ToolSpec> {
         let mut tools = vec![];
         if self.search.is_some() {
@@ -293,7 +305,17 @@ impl Look {
                 schema: json!(schemars::schema_for!(Selected)),
             },
         ]);
-        if self.save.is_some() {
+        if let Some((_, preview)) = &self.cached_save {
+            tools.push(ToolSpec {
+                name: "plan_save",
+                description: "ask-cached",
+                schema: json!({
+                    "type":"object","additionalProperties":false,"required":["repo"],
+                    "properties":{"repo":{"type":"string","const":preview.get("repo")},
+                    "variant":{"type":"string","const":"original"}}
+                }),
+            });
+        } else if self.save.is_some() {
             tools.push(ToolSpec {
                 name: "plan_save",
                 description: "agent-save",
@@ -492,6 +514,18 @@ impl Look {
             return Err(Fault::Restricted);
         }
         let result = match name {
+            "plan_save" if self.cached_save.is_some() => {
+                let (key, preview) = self.cached_save.as_ref().ok_or(Fault::Restricted)?;
+                let repo = preview.get("repo").ok_or(Fault::Invalid)?;
+                if args != json!({"repo":repo}) && args != json!({"repo":repo,"variant":"original"})
+                {
+                    return Err(Fault::Restricted);
+                }
+                if &self.cached_preview(key)? != preview {
+                    return Err(Fault::Changed);
+                }
+                preview.clone()
+            }
             "plan_save" => {
                 self.preview_save(serde_json::from_value(args).map_err(|_| Fault::Invalid)?)?
             }

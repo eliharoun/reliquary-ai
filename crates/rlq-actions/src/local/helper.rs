@@ -69,6 +69,7 @@ pub struct AskScope<'a> {
     pub inventory: bool,
     pub log: bool,
     pub job: Option<&'a str>,
+    pub cached_save: Option<&'a str>,
     pub destination: Option<&'a str>,
     pub source: Option<&'a str>,
 }
@@ -100,12 +101,12 @@ impl Context {
         let inventory = permissions.inventory;
         let scope = Look::new(self.home.clone(), self.vault.clone(), inventory)?
             .with_previews(permissions.log, permissions.destination, permissions.source)?
-            .select_job(permissions.job)?;
+            .select_job(permissions.job)?
+            .select_save(permissions.cached_save)?;
         let permitted = scope
-            .tools()
+            .helper_specs()
             .into_iter()
             .map(|spec| spec.name)
-            .filter(|name| crate::helper_tool(name))
             .collect::<Vec<_>>();
         let mut out = json!({"permitted":permitted,"provider":provider,"model":model,"recipient":recipient,"inventory":inventory,"disclosed":false,"execution":false,"qualified":false,"untrusted":true});
         if preview {
