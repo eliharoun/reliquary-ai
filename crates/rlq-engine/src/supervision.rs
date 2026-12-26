@@ -32,11 +32,42 @@ struct Scope {
     routes: Vec<String>,
 }
 
-#[cfg(target_os = "macos")]
+// A dedicated watcher requires only standard I/O. Account for
+// the directory stream itself while its descriptor is still live.
+fn standard_descriptors() -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    #[cfg(target_os = "macos")]
+    let stream = std::fs::File::open("/dev/fd")?;
+    #[cfg(target_os = "linux")]
+    let stream = {
+        let dir = std::fs::File::open("/proc/self/fd")?;
+        if rustix::fs::fstatfs(&dir)?.f_type != rustix::fs::PROC_SUPER_MAGIC {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        dir
+    };
+    let directory = rustix::fs::Dir::new(stream)?;
+    let own = directory.fd()?.as_raw_fd().to_string();
+    let mut expected = std::collections::BTreeSet::from(["0", "1", "2", own.as_str()]);
+    for entry in directory {
+        let item = entry?;
+        let fd = item
+            .file_name()
+            .to_str()
+            .map_err(|_| io::ErrorKind::InvalidData)?;
+        if !matches!(fd, "." | "..") && !expected.remove(fd) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+    }
+    if !expected.is_empty() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
+}
+
 mod probe;
 #[cfg(target_os = "macos")]
 mod signature;
-#[cfg(target_os = "macos")]
 pub use probe::network_probe_exit;
 
 #[cfg(any(test, target_os = "linux"))]
@@ -316,27 +347,7 @@ impl Watcher {
         if !spec.code.program().path.is_absolute() || !spec.cwd.is_absolute() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        // A dedicated watcher requires only standard I/O. Account for
-        // the directory stream itself while its descriptor is still live.
-        {
-            use std::os::fd::AsRawFd;
-            let directory = rustix::fs::Dir::new(std::fs::File::open("/dev/fd")?)?;
-            let own = directory.fd()?.as_raw_fd().to_string();
-            let mut expected = std::collections::BTreeSet::from(["0", "1", "2", own.as_str()]);
-            for entry in directory {
-                let item = entry?;
-                let fd = item
-                    .file_name()
-                    .to_str()
-                    .map_err(|_| io::ErrorKind::InvalidData)?;
-                if !matches!(fd, "." | "..") && !expected.remove(fd) {
-                    return Err(io::ErrorKind::PermissionDenied.into());
-                }
-            }
-            if !expected.is_empty() {
-                return Err(io::ErrorKind::PermissionDenied.into());
-            }
-        }
+        standard_descriptors()?;
         let cwd = rlq_vault::fsx::Directory::absolute(&spec.cwd)
             .map_err(|_| io::ErrorKind::PermissionDenied)?;
         cwd.require_local_write()
@@ -376,10 +387,7 @@ impl Watcher {
         };
         credential.verify()?;
         self.check()?;
-        #[cfg(target_os = "macos")]
         let evidence = probe::check(&self, &spec, &path)?;
-        #[cfg(not(target_os = "macos"))]
-        let evidence = crate::isolation::Evidence::untested(spec.application_offline);
         credential.verify()?;
         self.check()?;
         #[cfg(target_os = "macos")]

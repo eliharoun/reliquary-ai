@@ -219,6 +219,30 @@ fn watcher() -> Test {
         return Ok(());
     }
     let mut job = watcher.spawn(spec)?;
+    #[cfg(target_os = "linux")]
+    if Path::new("namespace").exists() {
+        use crate::isolation::{Coverage, Method, Protection};
+        let observed = job.isolation();
+        assert_eq!(observed.method, Method::Namespace);
+        for path in [
+            observed.tcp4,
+            observed.tcp6,
+            observed.udp4,
+            observed.udp6,
+            observed.inherited,
+        ] {
+            assert_eq!(path, Coverage::Blocked);
+        }
+        for path in [
+            observed.dns,
+            observed.resolver_socket,
+            observed.unrelated_ipc,
+        ] {
+            assert_eq!(path, Coverage::Untested);
+        }
+        assert_eq!(observed.protection(), Protection::Missing);
+        assert!(job.boundary.is_some());
+    }
     #[cfg(target_os = "macos")]
     {
         use crate::isolation::{Coverage, Method, Protection};
@@ -712,7 +736,6 @@ fn check_restrictions() {
     );
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 #[ignore = "private subprocess for sandbox comparisons"]
 fn network_probe() {

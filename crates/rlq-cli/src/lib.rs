@@ -1486,7 +1486,7 @@ fn output(value: &Value, json: bool, details: bool) -> String {
     }
 }
 pub fn main() -> ExitCode {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     if std::env::args_os()
         .skip(1)
         .eq([std::ffi::OsString::from("--runtime-network-probe")])

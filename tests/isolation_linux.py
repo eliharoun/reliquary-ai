@@ -1,0 +1,85 @@
+"""Opt-in Linux qualification of the private worker. Local controls only."""
+from contextlib import ExitStack
+import os
+from pathlib import Path
+import select
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+
+
+def namespace_tool():
+    tool = Path("/usr/bin/unshare")
+    for path in (tool, *tool.parents):
+        meta = path.lstat()
+        expected = stat.S_ISREG if path == tool else stat.S_ISDIR
+        if (not expected(meta.st_mode) or meta.st_uid or meta.st_mode & 0o6022
+                or not meta.st_mode & 1):
+            raise RuntimeError("Untrusted namespace tool path")
+    return [str(tool), "--user", "--map-current-user", "--net", "--"]
+
+
+def controls(stack):
+    listeners = []
+    for family, host in [(socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")]:
+        for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+            listener = stack.enter_context(socket.socket(family, kind))
+            listener.bind((host, 0))
+            listener.settimeout(1)
+            address = listener.getsockname()
+            if address[1] < 32768:
+                raise RuntimeError("Unsupported ephemeral port range")
+            with socket.socket(family, kind) as sender:
+                sender.settimeout(1)
+                if kind == socket.SOCK_STREAM:
+                    listener.listen()
+                    sender.connect(address)
+                    with listener.accept()[0] as peer:
+                        assert peer.getpeername() == sender.getsockname()
+                else:
+                    sender.sendto(b"rlq", address)
+                    data, peer = listener.recvfrom(4)
+                    assert data == b"rlq" and peer[1] == sender.getsockname()[1]
+            listeners.append(listener)
+    return listeners
+
+
+def main():
+    if (not __debug__ or sys.platform != "linux" or not os.geteuid() or not os.getegid()
+            or os.getuid() != os.geteuid() or os.getgid() != os.getegid()):
+        raise RuntimeError("Requires normal Python assertions and a non-root Linux account")
+    tool = namespace_tool()
+    program = [str(Path("target/debug/rlq").resolve(strict=True)), "--runtime-network-probe"]
+    with ExitStack() as stack:
+        cwd = stack.enter_context(tempfile.TemporaryDirectory())
+        listeners = controls(stack)
+        ports = struct.pack("!4H", *(s.getsockname()[1] for s in listeners))
+
+        def trial(prefix, request, expected, passed=()):
+            result = subprocess.run(prefix + program, cwd=cwd, env={"LC_ALL": "C"},
+                                    input=request, capture_output=True, timeout=4,
+                                    pass_fds=passed)
+            assert result.returncode == expected and not result.stdout and not result.stderr
+            assert not select.select(listeners, [], [], 0.1)[0]
+
+        trial([], ports, 1)
+        trial(tool, ports, 73)
+        trial(tool, ports[:-1], 1)
+        trial(tool, ports + b"x", 1)
+        trial(tool, bytes(8), 1)
+        left, right = socket.socketpair()
+        with left, right:
+            left.settimeout(1)
+            right.settimeout(1)
+            left.sendall(b"ok")
+            assert right.recv(2) == b"ok"
+            trial(tool, ports, 1, (left.fileno(),))
+        trial(tool, ports, 73)
+    print("Linux loopback worker controls passed. DNS and filesystem IPC untested.")
+
+
+if __name__ == "__main__":
+    main()

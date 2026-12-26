@@ -1,9 +1,19 @@
 //! Per-launch loopback controls. The worker accepts only four ephemeral
 //! loopback ports over the watcher's short-lived pipe. No host or payload
-//! is supplied by the caller. Only an explicit kernel denial is evidence.
+//! is supplied by the caller. Require the platform-specific kernel outcome and live controls.
 use super::*;
 use crate::isolation::{Coverage, Evidence, Method};
+#[cfg(target_os = "macos")]
 use rlq_vault::fsx::ProbeSocket;
+
+#[cfg(any(test, target_os = "linux"))]
+#[path = "probe_linux.rs"]
+mod linux;
+
+#[cfg(target_os = "linux")]
+const MIN_PORT: u16 = 32768;
+#[cfg(target_os = "macos")]
+const MIN_PORT: u16 = 49152;
 use rustix::net::{AddressFamily, SocketType, socket};
 use std::os::unix::net::UnixStream;
 use std::{
@@ -21,20 +31,27 @@ const DENIED: u8 = 73;
 fn refuse<T>() -> io::Result<T> {
     Err(io::ErrorKind::PermissionDenied.into())
 }
+#[cfg(target_os = "linux")]
+use linux::unreachable as blocked;
+#[cfg(target_os = "macos")]
 fn blocked<T>(attempt: io::Result<T>) -> bool {
     matches!(attempt,Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
 }
 
-fn send_udp(endpoint: SocketAddr) -> io::Result<UdpSocket> {
+fn datagram(host: IpAddr) -> io::Result<UdpSocket> {
     // Use the same unbound socket in both processes. Testing bind alone
     // would miss a policy allowing outbound datagrams.
-    let family = if endpoint.is_ipv4() {
+    let family = if host.is_ipv4() {
         AddressFamily::INET
     } else {
         AddressFamily::INET6
     };
     let client = UdpSocket::from(socket(family, SocketType::DGRAM, None)?);
     client.set_write_timeout(Some(LIMIT))?;
+    Ok(client)
+}
+fn send_udp(endpoint: SocketAddr) -> io::Result<UdpSocket> {
+    let client = datagram(endpoint.ip())?;
     if client.send_to(b"rlq", endpoint)? != 3 {
         return Err(io::ErrorKind::WriteZero.into());
     }
@@ -65,6 +82,7 @@ pub(super) fn bounded_descriptors() -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
 fn no_inherited_channels() -> io::Result<()> {
     for fd in 3..FD_LIMIT {
         // A sandbox denial or an unavailable descriptor filesystem gives
@@ -80,41 +98,80 @@ fn no_inherited_channels() -> io::Result<()> {
 
 // Check the system resolver's local IPC path, never submit a query.
 // A missing service, queued connection or timeout is inconclusive.
+#[cfg(target_os = "macos")]
 fn resolver_socket() -> io::Result<UnixStream> {
     let stream = UnixStream::from(socket(AddressFamily::UNIX, SocketType::STREAM, None)?);
     stream.set_nonblocking(true)?;
     Ok(stream)
 }
+#[cfg(target_os = "macos")]
 fn resolver_connect(stream: &UnixStream) -> io::Result<()> {
     let path = rustix::net::SocketAddrUnix::new("/private/var/run/mDNSResponder")?;
     rustix::net::connect(stream, &path)?;
     Ok(())
 }
 
-fn restricted() -> io::Result<()> {
-    no_inherited_channels()?;
-    if !std::fs::metadata("/dev/fd/0")?.file_type().is_fifo()
-        || !blocked(TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))
-    {
-        return refuse();
-    }
+fn read_ports(mut pipe: impl Read) -> io::Result<[u16; 4]> {
     let mut bytes = [0; 8];
-    let mut pipe = io::stdin().lock();
     pipe.read_exact(&mut bytes)?;
     if pipe.read(&mut [0])? != 0 {
         return refuse();
     }
     let [a, b, c, d, e, f, g, h] = bytes;
     let ports = [[a, b], [c, d], [e, f], [g, h]].map(u16::from_be_bytes);
-    if ports.iter().any(|&p| p < 49152) {
+    if ports.iter().any(|&p| p < MIN_PORT) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    if !blocked(UnixStream::connect(ProbeSocket::NAME)) {
-        return refuse();
+    Ok(ports)
+}
+
+#[test]
+fn worker_requires_exactly_four_high_ports() -> io::Result<()> {
+    let ports = [MIN_PORT, 50000, 55555, u16::MAX];
+    let valid = ports.map(u16::to_be_bytes).concat();
+    assert_eq!(read_ports(valid.as_slice())?, ports);
+    for len in 0..valid.len() {
+        assert!(read_ports(valid.get(..len).ok_or(io::ErrorKind::InvalidData)?).is_err());
     }
-    let resolver = resolver_socket()?;
-    if !blocked(resolver_connect(&resolver)) {
-        return refuse();
+    let mut trailing = valid.clone();
+    trailing.push(0);
+    assert!(read_ports(trailing.as_slice()).is_err());
+    for i in 0..4 {
+        let mut wrong = ports;
+        *wrong.get_mut(i).ok_or(io::ErrorKind::InvalidData)? = MIN_PORT - 1;
+        assert!(read_ports(wrong.map(u16::to_be_bytes).concat().as_slice()).is_err());
+    }
+    Ok(())
+}
+
+fn restricted() -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        standard_descriptors()?;
+        if !std::fs::metadata("/dev/fd/0")?.file_type().is_fifo() {
+            return refuse();
+        }
+        linux::preflight()?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        no_inherited_channels()?;
+        if !std::fs::metadata("/dev/fd/0")?.file_type().is_fifo()
+            || !blocked(TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))
+        {
+            return refuse();
+        }
+    }
+    let ports = read_ports(io::stdin().lock())?;
+    #[cfg(target_os = "macos")]
+    {
+        if !blocked(UnixStream::connect(ProbeSocket::NAME)) {
+            return refuse();
+        }
+        let resolver = resolver_socket()?;
+        if !blocked(resolver_connect(&resolver)) {
+            return refuse();
+        }
     }
     let [tcp4, udp4, tcp6, udp6] = ports;
     for (host, (tcp, udp)) in HOSTS.into_iter().zip([(tcp4, udp4), (tcp6, udp6)]) {
@@ -184,9 +241,19 @@ impl Control {
 }
 
 pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<Evidence> {
+    #[cfg(all(test, target_os = "linux"))]
+    if spec.lifecycle_only {
+        return Ok(Evidence::untested(spec.application_offline));
+    }
     let worker =
         rlq_vault::fsx::trusted_worker_path().map_err(|_| io::ErrorKind::PermissionDenied)?;
+    #[cfg(target_os = "macos")]
     let mut cmd = mac_server(spec, key, &worker)?;
+    #[cfg(target_os = "linux")]
+    let (boundary, mut cmd) = {
+        let _ = key;
+        (Boundary::new()?, namespace::native::command(&worker)?)
+    };
     #[cfg(test)]
     cmd.args([
         "--ignored",
@@ -202,18 +269,24 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
         watcher.check()?;
         let control = Control::bind(host)?;
         for address in [control.stream.local_addr()?, control.datagram.local_addr()?] {
-            if address.port() < 49152 {
+            if address.port() < MIN_PORT {
                 return refuse();
             }
             request.extend_from_slice(&address.port().to_be_bytes());
         }
         controls.push(control);
     }
+    #[cfg(target_os = "macos")]
     resolver_connect(&resolver_socket()?)?;
+    #[cfg(target_os = "macos")]
     let ipc = ProbeSocket::bind(&spec.cwd, spec.expected).map_err(|e| e.0)?;
+    #[cfg(target_os = "macos")]
     let mut client = UnixStream::connect(spec.cwd.join(ProbeSocket::NAME))?;
+    #[cfg(target_os = "linux")]
+    let (mut client, mut peer) = UnixStream::pair()?;
     client.set_write_timeout(Some(LIMIT))?;
     client.write_all(b"rlq")?;
+    #[cfg(target_os = "macos")]
     let (mut peer, _) = ipc.listener().accept()?;
     peer.set_read_timeout(Some(LIMIT))?;
     let mut bytes = [0; 3];
@@ -246,6 +319,21 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
         .spawn()?;
     let start = Instant::now();
     let status: io::Result<_> = (|| {
+        #[cfg(target_os = "linux")]
+        {
+            let pid = child.id();
+            boundary.wait(pid, || {
+                watcher.check()?;
+                if child.try_wait()?.is_some() {
+                    return refuse();
+                }
+                Ok(())
+            })?;
+            // The helper can already have changed namespaces before exec.
+            // Only release the ports to this same executable image.
+            linux::wait_for_worker(&mut child, watcher, start)?;
+            boundary.verify(pid)?;
+        }
         child
             .stdin
             .take()
@@ -272,6 +360,7 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
     for control in controls {
         control.quiet()?;
     }
+    #[cfg(target_os = "macos")]
     if !matches!(ipc.listener().accept(),Err(e) if e.kind()==io::ErrorKind::WouldBlock) {
         return refuse();
     }
@@ -283,12 +372,18 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
     if reply != *b"ok" {
         return refuse();
     }
+    #[cfg(target_os = "macos")]
     ipc.finish().map_err(|e| e.0)?;
     Ok(Evidence {
+        #[cfg(target_os = "macos")]
         resolver_socket: Coverage::Blocked,
+        #[cfg(target_os = "macos")]
         unrelated_ipc: Coverage::Blocked,
         inherited: Coverage::Blocked,
+        #[cfg(target_os = "macos")]
         method: Method::MacSandbox,
+        #[cfg(target_os = "linux")]
+        method: Method::Namespace,
         tcp4: Coverage::Blocked,
         tcp6: Coverage::Blocked,
         udp4: Coverage::Blocked,
@@ -297,6 +392,7 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
     })
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn uncertain_results_do_not_establish_denial() {
     assert!(!blocked(Ok(())));
