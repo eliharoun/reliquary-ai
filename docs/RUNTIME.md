@@ -49,6 +49,14 @@ For a whole-vault fit report, suggest the lowest estimated memory requirement am
 
 fit without a model lists all. Parse --on descriptions such as “32GB Mac”, “16GB laptop” and “RTX 4090 + 64GB” using versioned data. Unknown descriptions need clarification. Do not predict tokens per second. Record measured output only. On approved local state update compare a local hardware fingerprint to past capacity and display newly runnable models once on a new or stronger host. Never send or put this fingerprint on a portable journal. Pure read-only openings must remain non-mutating.
 
+### Supplied device listings
+
+For read-only hypothetical comparisons, `fit --on` can take `--device-stdin ID` with redirected input. Require the complete newline-terminated UTF-8 stream, up to 16 KiB and 32 unique rows. Validate every row, including unselected devices. Reject malformed identifiers, missing selections, unsupported layouts, overflows, free memory above total and ambiguous memory placement. Never store labels or infer eligibility from their contents.
+
+The parser follows the [llama.cpp listing printer](https://github.com/ggml-org/llama.cpp/blob/master/common/arg.cpp) for CUDA, Vulkan and Metal and [NVIDIA selective CSV](https://docs.nvidia.com/deploy/nvidia-smi/index.html) for `index,memory.total,memory.free` in MiB without header or units. NVIDIA indices use the nvidia prefix only in the selector. Never equate indices across backends. For Apple unified memory, the supplied free amount can only lower the usual allowance. A declared integrated device adds no separate budget. A declared dedicated device uses one row with the existing reserve.
+
+Only supplied data is supported here. Live probe authorisation, successful process exit, timeout enforcement and compatibility against specific trusted builds must be checked independently before using a listing for local detection. The supplied data path is excluded from remembered capacity, agent tools and execution decisions.
+
 ### Hypothetical graphics profiles
 
 The version 2 description table in `crates/rlq-fit/src/profiles.rs` separates desktop and laptop capacities for the listed RTX 40 and 50 series models. Capacities were checked against the [desktop comparison](https://www.nvidia.com/en-us/geforce/graphics-cards/compare/) and [laptop comparison](https://www.nvidia.com/en-us/geforce/laptops/compare/). An unqualified name defaults to desktop. Use a laptop suffix on the system or a Laptop GPU label on the card for a mobile profile. Unknown models, conflicting form factors and ambiguous capacities require clarification. Explicit VRAM accepts a single device without relying on its name.

@@ -4,6 +4,8 @@ use rlq_model::Facts;
 use schemars::JsonSchema;
 use serde::Serialize;
 
+mod devices;
+pub use devices::{device_memory, read_listing};
 mod profiles;
 #[cfg(test)]
 mod tests;
@@ -25,6 +27,8 @@ pub struct Hardware {
     pub graphics_profile: Option<GraphicsProfile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub graphics_free_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared_graphics_limit: Option<u64>,
     pub unified: bool,
     pub table_version: u32,
 }
@@ -42,43 +46,12 @@ impl Hardware {
             graphics_bytes: 0,
             graphics_profile: None,
             graphics_free_bytes: None,
+            shared_graphics_limit: None,
             unified: cfg!(all(target_os = "macos", target_arch = "aarch64")),
             table_version: 1,
         })
     }
 }
-pub fn device_memory(line: &str) -> Result<(u64, u64), Error> {
-    if line.len() > 512 || line.chars().any(char::is_control) {
-        return Err(Error::Invalid);
-    }
-    let (name, details) = line.split_once(": ").ok_or(Error::Invalid)?;
-    if !["Vulkan", "CUDA", "Metal"].iter().any(|prefix| {
-        name.strip_prefix(prefix)
-            .is_some_and(|n| n.parse::<u16>().is_ok())
-    }) {
-        return Err(Error::Unknown);
-    }
-    let (label, pair) = details.rsplit_once(" (").ok_or(Error::Invalid)?;
-    if label.is_empty() {
-        return Err(Error::Invalid);
-    }
-    let (total, free) = pair
-        .strip_suffix(" MiB free)")
-        .and_then(|p| p.split_once(" MiB, "))
-        .ok_or(Error::Invalid)?;
-    let bytes = |s: &str| {
-        s.parse::<u64>()
-            .ok()
-            .and_then(|n| n.checked_mul(1 << 20))
-            .ok_or(Error::Invalid)
-    };
-    let (total, free) = (bytes(total)?, bytes(free)?);
-    if total == 0 || free > total {
-        return Err(Error::Invalid);
-    }
-    Ok((total, free))
-}
-
 #[derive(Debug, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Rating {
@@ -199,7 +172,9 @@ pub fn estimate(
         .saturating_sub((2 * GIB).max(host.total_bytes.div_ceil(10)));
     let system = host.available_bytes.unwrap_or(usable).min(usable);
     let graphics = if host.unified {
-        (host.total_bytes - host.total_bytes.div_ceil(4)).min(system)
+        (host.total_bytes - host.total_bytes.div_ceil(4))
+            .min(system)
+            .min(host.shared_graphics_limit.unwrap_or(system))
     } else {
         host.graphics_free_bytes
             .unwrap_or(host.graphics_bytes)

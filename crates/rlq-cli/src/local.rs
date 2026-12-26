@@ -1008,11 +1008,25 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Some(Cmd::Fit {
             model,
             on,
+            device_stdin,
             context,
             remember: false,
         }) => look!(
             "fit",
-            json!(cx.fit(model.as_deref(), on.as_deref(), context)?)
+            json!(if let Some(device) = device_stdin {
+                if io::stdin().is_terminal() {
+                    return Err(Fault::DeviceListing);
+                }
+                cx.fit_listing(
+                    model.as_deref(),
+                    on.as_deref().ok_or(Fault::DeviceListing)?,
+                    context,
+                    &device,
+                    io::stdin().lock(),
+                )?
+            } else {
+                cx.fit(model.as_deref(), on.as_deref(), context)?
+            })
         ),
         Some(Cmd::Engines {
             action:

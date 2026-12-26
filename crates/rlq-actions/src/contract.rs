@@ -35,7 +35,7 @@ macro_rules! faults {
     };
 }
 faults! {
-    Invalid, HardwareDescription, Changed, Expired, Busy, Storage, Missing, InsufficientSpace, Damage,
+    Invalid, HardwareDescription, DeviceListing, Changed, Expired, Busy, Storage, Missing, InsufficientSpace, Damage,
     UnknownIdentity, Offline, Restricted, Paused, Unsupported, Replay, Cancelled, EngineRetained, EngineConflict,
 }
 #[test]
@@ -63,9 +63,10 @@ impl Fault {
     pub fn status(&self) -> (u8, &'static str) {
         match self {
             Self::ModelAmbiguous(_) => (4, "MODEL_AMBIGUOUS"),
-            Self::Invalid | Self::ContextExceeded(_) | Self::HardwareDescription => {
-                (2, "INVALID_INPUT")
-            }
+            Self::Invalid
+            | Self::DeviceListing
+            | Self::ContextExceeded(_)
+            | Self::HardwareDescription => (2, "INVALID_INPUT"),
             Self::EngineConflict => (6, "ALTERED"),
             Self::EngineRetained => (4, "ENGINE_RETAINED"),
             Self::Changed => (4, "PLAN_CHANGED"),

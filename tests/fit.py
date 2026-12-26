@@ -123,6 +123,38 @@ def exercise(root):
             human=subprocess.run([Path("target/debug")/binary,"--vault",vault,"fit","sample","--on",host],
                                  capture_output=True,env=env,timeout=45)
             assert human.returncode==0 and all(t in human.stdout.decode() for t in phrases),human
+        def devices(device,listing,host="dedicated + 32GB",status=0,extra=()):
+            p=subprocess.run([Path("target/debug")/binary,"--json","--vault",vault,"fit",
+                "--on",host,"--device-stdin",device,*extra],env=env,input=listing,capture_output=True,timeout=30)
+            assert p.returncode==status,(device,p.returncode,p.stdout[:350])
+            assert b"PRIVATE" not in p.stdout+p.stderr
+            if not status:
+                data=json.loads(p.stdout)["data"]
+                assert data["hypothetical"] and not data["measured"]
+                return data["hardware"],data["estimates"][0]["estimate"]
+        header=b"Available devices:\n"
+        first=b"  Vulkan0: PRIVATE (A) (16368 MiB, 15900 MiB free)\n"
+        second=b"  CUDA0: PRIVATE (16368 MiB, 0 MiB free)\n"
+        listing=header+first+second
+        hw,e=devices("Vulkan0",listing)
+        assert hw["graphics_bytes"]==16368<<20 and hw["graphics_free_bytes"]==15900<<20
+        assert e["usable_graphics_bytes"]==(15900-1024)<<20
+        assert devices("CUDA0",listing)[1]["usable_graphics_bytes"]==0
+        assert devices("Vulkan0",listing,"integrated + 16GB")[1]["usable_graphics_bytes"]==0
+        assert devices("nvidia1",b"0, 24576, 20000\r\n1, 8192, 4096\r\n")[1]["usable_graphics_bytes"]==3<<30
+        metal=header+b"  Metal0: PRIVATE (8192 MiB, 4096 MiB free)\n"
+        assert devices("Metal0",metal,"16GB Mac")[1]["usable_graphics_bytes"]==4<<30
+        devices("Metal0",metal,status=2)
+        devices("CUDA0",listing,"16GB Mac",status=2)
+        devices("CUDA0",listing,"RTX 4090 + 32GB",status=2)
+        devices("CUDA0",listing,status=2,extra=("--remember","--yes"))
+        for bad in (b"",header+b"  (none)\n",header+second,listing+first,listing[:-1],
+                    first,listing+b"private\n",listing+b"X"*17000,listing+b"  CUDA1: \xff\n",
+                    listing.replace(b"15900",b"17000"),listing.replace(b"15900",b"+15900"),
+                    listing.replace(b"CUDA0",b"CUDA00"),listing.replace(b"PRIVATE",b"\x1b")):
+            devices("Vulkan0",bad,status=2)
+        for bad in (b"1, 2, 1\n1, 2, 1\n",b"1, 2, 1\n2, N/A, 0\n",b"1, 2, 3\n"):
+            devices("nvidia1",bad,status=2)
         assert row["estimate"]["weights_bytes"]==sum(len(shard(i)) for i in (0,1))
         assert row["estimate"]["kv_bytes"]==2*8*128*4*4096
         local=run(binary,"fit","sample","--context","512")

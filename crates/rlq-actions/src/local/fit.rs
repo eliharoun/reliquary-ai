@@ -42,6 +42,18 @@ fn suggest_smaller(rows: &mut [FitRow]) {
 }
 
 impl Context {
+    pub fn fit_listing(
+        &self,
+        selector: Option<&str>,
+        on: &str,
+        context: Option<u64>,
+        device: &str,
+        input: impl std::io::Read,
+    ) -> Result<FitReport> {
+        let data = rlq_fit::read_listing(input).map_err(|_| Fault::DeviceListing)?;
+        let host = Hardware::from_listing(on, device, &data).map_err(|_| Fault::DeviceListing)?;
+        self.fit_on(selector, context, host, true)
+    }
     pub fn fit(
         &self,
         selector: Option<&str>,

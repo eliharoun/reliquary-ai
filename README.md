@@ -565,6 +565,23 @@ share system memory. The estimate never adds several GPUs together.
 These profiles describe hypothetical hardware. They do not probe devices
 or establish that the selected engine supports acceleration.
 
+If you already have a device listing, supply it on standard input.
+Choose one index and specify whether its memory is dedicated or shared.
+
+```sh
+rlq fit --on "dedicated + 32GB" --device-stdin Vulkan0 < devices.txt
+rlq fit --on "integrated + 16GB" --device-stdin Vulkan0 < devices.txt
+rlq fit --on "32GB Mac" --device-stdin Metal0 < metal.txt
+rlq fit --on "dedicated + 32GB" --device-stdin nvidia1 < memory.csv
+```
+
+Use a complete llama.cpp `--list-devices` stdout capture for Vulkan,
+CUDA or Metal. For NVIDIA CSV, supply the GPU index, total MiB and free
+MiB in that order with no header or units. End each row with a newline.
+The limit is 32 devices and 16 KiB. The estimate uses only the selected
+row. Device names stay out of the report. This input never runs a tool,
+updates remembered hardware or authorises a launch.
+
 Use `rlq fit --context 4096` to compare sets at the same token count.
 Each result shows how many weight and companion files it includes.
 When a set cannot support that context, its limit appears alongside

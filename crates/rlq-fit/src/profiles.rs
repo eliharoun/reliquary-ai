@@ -132,6 +132,7 @@ impl Hardware {
             available_bytes: None,
             graphics_bytes: 0,
             graphics_free_bytes: None,
+            shared_graphics_limit: None,
             graphics_profile: None,
             unified: kind == "mac",
             table_version: VERSION,

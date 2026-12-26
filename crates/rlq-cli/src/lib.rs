@@ -179,6 +179,8 @@ enum Cmd {
         model: Option<String>,
         #[arg(long)]
         on: Option<String>,
+        #[arg(long, requires = "on", conflicts_with = "remember")]
+        device_stdin: Option<String>,
         #[arg(long)]
         context: Option<u64>,
     },
@@ -1145,6 +1147,9 @@ fn text(data: &Value) -> String {
     }
     if let Some(rows) = data.get("estimates").and_then(Value::as_array) {
         let mut out = t("fit-estimate");
+        if data.get("hypothetical").and_then(Value::as_bool) == Some(true) {
+            out.push_str(&format!("\n{}", t("fit-hypothetical")));
+        }
         if let Some(profile) = data
             .pointer("/hardware/graphics_profile")
             .and_then(Value::as_str)
@@ -1495,6 +1500,7 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
             );
         }
         Fault::Invalid => "invalid",
+        Fault::DeviceListing => "fit-listing-invalid",
         Fault::HardwareDescription => "fit-description",
         Fault::Changed => "changed",
         Fault::EngineConflict => "engine-conflict",

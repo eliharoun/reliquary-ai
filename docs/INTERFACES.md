@@ -48,7 +48,7 @@ Expose only working stages. Preserve the command order below for everyday help, 
 | 1 | `list [model]` | Local Look, including disconnected drives, recent checks, needs and priority. |
 | 1 | `check [model] [--quick or --no-repair]` | No-write inspection for these flags. Reject --quick combined with recovery. Default proposes or executes approved Change for full check, checkpoints and verified repairs. Never assumes approval to contact a source. |
 | 1 | `copy <drive> [--model <id>]` | Costly, incremental verified backup. Default is the current vault's sealed models. Show selection, destination and skips. |
-| 2 | `fit [model] [--on <description>]` | Local capacity estimate. Any executable probe needs execution capability. |
+| 2 | `fit [model] [--context <tokens>] [--on <description> [--device-stdin <id>]]` | Local or hypothetical capacity estimate. Supplied device listings are hypothetical and read-only. Any executable probe needs execution capability. |
 | 2 | `run <model> [--engine <name>] [--no-history]` | Local runtime execution. Account for cache, state and optional history writes. |
 | 2 | `serve <model> [--port <n>]` | Change plus program and local listener. Stage 4 adds --for. Stage 5 adds explicitly approved --share. |
 | 4 | `compare <tasks.yaml> [--blind] [--repeat <n>]` | Costly execution with local reports. |
