@@ -66,6 +66,7 @@ def deletion(root, binary):
     run(root, binary, b"5\n1", 0, b"No default vault", known=True)
     run(root, binary, b"5\n2\nn", 130, b"Change the default vault", known=True)
     run(root, binary, b"5\n7", 130, b"Cancelled", known=True)
+    run(root, binary, b"5\n11\n", 130, b"Explicit approval required", known=True)
     invoke("save","--later","example/fixture","--yes")
     run(root, binary, b"5\n8\nn", 130, b"example/fixture", known=True)
     assert not invoke("settings")["source_alerts"]

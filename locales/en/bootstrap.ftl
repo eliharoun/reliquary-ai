@@ -60,6 +60,7 @@ help = Reliquary-ai · Local model archives
     settings set copies MODEL NUMBER|default
     settings set default-vault current|none
     settings set port NUMBER|default
+    settings set history on|off|default
     remove MODEL [--now] | trash list | trash empty [--model ID]
     Permanent scripts require --yes and --permanently.
     undo | log | settings get
@@ -508,3 +509,10 @@ terminal-new = Started a new conversation.
 terminal-empty = No completed messages to save.
 terminal-saved = Saved this conversation locally.
 terminal-limit = Conversation limit reached. Use /new to start another chat.
+plan-settings-history = Change local chat history on this computer.
+undo-chat-history = Restore the previous local chat history preference.
+chat-history-on = Local chat history is enabled. Saved chats can contain private text.
+chat-history-off = Local chat history is off. Existing saved chats are unchanged.
+chat-history-default = Reset local chat history to off. Existing saved chats are unchanged.
+settings-history-on = Enable local chat history (settings set history on)
+settings-history-off = Disable local chat history (settings set history off)

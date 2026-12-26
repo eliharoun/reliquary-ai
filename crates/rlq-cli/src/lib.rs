@@ -257,7 +257,7 @@ enum Drive {
 enum Setting {
     Get,
     Set {
-        #[arg(value_parser=["priority","copies","default-vault","source-alerts","port"])]
+        #[arg(value_parser=["priority","copies","default-vault","source-alerts","port","history"])]
         field: String,
         model: String,
         value: Option<String>,
@@ -349,6 +349,13 @@ fn evidence_text(facts: &FileEvidence) -> String {
     }));
     rows.join("\n")
 }
+fn history_preference(enabled: Option<bool>) -> String {
+    t(match enabled {
+        Some(true) => "chat-history-on",
+        Some(false) => "chat-history-off",
+        None => "chat-history-default",
+    })
+}
 fn settings_text(data: &Value) -> String {
     let mut rows = vec![match data.get("default_vault").and_then(Value::as_str) {
         Some(id) => format!("{}  {}", t("current-default"), safe(id)),
@@ -357,6 +364,9 @@ fn settings_text(data: &Value) -> String {
     if let Some(port) = data.get("port").and_then(Value::as_u64) {
         rows.push(format!("{}  {port}", t("gateway-port")));
     }
+    rows.push(history_preference(
+        data.get("history").and_then(Value::as_bool),
+    ));
     let high = data
         .get("high")
         .and_then(Value::as_object)
@@ -640,10 +650,13 @@ fn text(data: &Value) -> String {
             rows.push(format!("{}  {}", t("provider-cost"), memory_size(n)));
         }
         rows.push(t("provider-preview"));
+        rows.push(history_preference(
+            data.get("history").and_then(Value::as_bool),
+        ));
         return rows.join("\n");
     }
     if data.get("execution") == Some(&Value::Bool(false)) {
-        return t(match data.get("status").and_then(Value::as_str) {
+        let message = t(match data.get("status").and_then(Value::as_str) {
             Some("failed_verification") => "damaged",
             Some("archive_only") => "run-archive",
             Some("incomplete") => "run-incomplete",
@@ -651,6 +664,10 @@ fn text(data: &Value) -> String {
             Some("missing_runtime") => "run-runtime",
             _ => "unsupported",
         });
+        return match data.get("history").and_then(Value::as_bool) {
+            Some(flag) => format!("{message}\n{}", history_preference(Some(flag))),
+            None => message,
+        };
     }
     if data.get("quick") == Some(&Value::Bool(true)) {
         if data.get("incomplete_scan") == Some(&Value::Bool(true)) {

@@ -715,6 +715,12 @@ impl Context {
             if let Some(inverse) = catalogue.inverse.get(&vault.id.to_string()) {
                 let action = inverse.input();
                 match inverse {
+                    Inverse::ChatHistory { current, .. } => {
+                        let local = self.local(false)?.ok_or(Fault::Missing)?;
+                        if preferences::history_flag(&local)? != *current {
+                            return Err(Fault::Changed);
+                        }
+                    }
                     Inverse::GatewayPort { current, .. } => {
                         let local = self.local(false)?.ok_or(Fault::Missing)?;
                         if preferences::port(&local)? != *current {
@@ -949,7 +955,7 @@ impl Context {
                 backup = Some(item.backup);
                 (b.dst.root, Some(b.dst.id.to_string()), b.baseline, peak)
             }
-            Input::GatewayPort { .. } | Input::DefaultVault { .. } => {
+            Input::ChatHistory { .. } | Input::GatewayPort { .. } | Input::DefaultVault { .. } => {
                 let change = self.preference_change(&catalogue, &input)?;
                 (change.local, Some(change.scope), change.baseline, 0)
             }
@@ -1140,7 +1146,14 @@ impl Context {
         }
         let direct = matches!(input, Input::Web { .. } | Input::PackSave { .. });
         let mut p = Plan {
-            trust_change: kit.is_some() || matches!(input, Input::InstallClient { .. }),
+            trust_change: kit.is_some()
+                || matches!(
+                    input,
+                    Input::InstallClient { .. }
+                        | Input::ChatHistory {
+                            enabled: Some(true)
+                        }
+                ),
             kit,
             inverse: None,
             permanent: effect == Effect::Permanent,
@@ -1155,9 +1168,9 @@ impl Context {
                 Input::SaveComparison { .. } => {
                     format!("RELIQUARY_HOME/{}", compare::delivery::name(id))
                 }
-                Input::GatewayPort { .. } | Input::DefaultVault { .. } => {
-                    "RELIQUARY_HOME/config.toml".into()
-                }
+                Input::ChatHistory { .. }
+                | Input::GatewayPort { .. }
+                | Input::DefaultVault { .. } => "RELIQUARY_HOME/config.toml".into(),
                 Input::InstallClient { .. } => "CODEX_HOME/config.toml".into(),
                 Input::SourceAlerts { .. } | Input::RememberFit => {
                     self.home.to_str().ok_or(Fault::Invalid)?.into()
@@ -1727,7 +1740,7 @@ impl Context {
                 (self.open()?.id, None)
             }
             Input::Sources { .. } | Input::Register => (self.open()?.id, None),
-            Input::GatewayPort { .. } | Input::DefaultVault { .. } => {
+            Input::ChatHistory { .. } | Input::GatewayPort { .. } | Input::DefaultVault { .. } => {
                 let change = self.preference_change(&catalogue, effective)?;
                 (change.commit(&mut catalogue, &_lock, p)?, None)
             }
@@ -2018,7 +2031,7 @@ impl Context {
         };
         if !matches!(
             effective,
-            Input::DefaultVault { .. } | Input::GatewayPort { .. }
+            Input::DefaultVault { .. } | Input::ChatHistory { .. } | Input::GatewayPort { .. }
         ) {
             if !matches!(
                 input,

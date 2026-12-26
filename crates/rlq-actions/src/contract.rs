@@ -90,6 +90,9 @@ pub struct Alternative {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
+    ChatHistory {
+        enabled: Option<bool>,
+    },
     GatewayPort {
         port: Option<u16>,
     },
@@ -221,6 +224,7 @@ impl Input {
             Self::Add { .. } => "add",
             Self::Register => "vault.register",
             Self::Forget { .. } => "vault.forget",
+            Self::ChatHistory { .. } => "settings.history",
             Self::GatewayPort { .. } => "settings.port",
             Self::DefaultVault { .. } => "settings.default_vault",
             Self::Priority { .. } => "settings.priority",
@@ -571,6 +575,10 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Inverse {
+    ChatHistory {
+        previous: Option<bool>,
+        current: Option<bool>,
+    },
     GatewayPort {
         previous: Option<u16>,
         current: Option<u16>,
@@ -600,6 +608,7 @@ pub enum Inverse {
 impl Inverse {
     pub(crate) fn input(&self) -> Input {
         match self {
+            Self::ChatHistory { previous, .. } => Input::ChatHistory { enabled: *previous },
             Self::GatewayPort { previous, .. } => Input::GatewayPort { port: *previous },
             Self::DefaultVault { previous, .. } => Input::DefaultVault {
                 vault: previous.clone(),
@@ -631,7 +640,15 @@ pub struct PortTransition {
 }
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct HistoryTransition {
+    pub(crate) previous: Option<bool>,
+    pub(crate) current: Option<bool>,
+}
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PendingDefault {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) chat_history: Option<HistoryTransition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) port: Option<PortTransition>,
     pub(crate) receipt: String,

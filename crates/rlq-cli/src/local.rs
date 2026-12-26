@@ -180,6 +180,8 @@ fn settings_menu(o: &Options) -> Result<Cmd> {
         "settings-alert-on",
         "settings-alert-off",
         "settings-port",
+        "settings-history-on",
+        "settings-history-off",
     ]
     .map(t);
     let (field, model, value) = match choice(o, &options)? {
@@ -200,6 +202,8 @@ fn settings_menu(o: &Options) -> Result<Cmd> {
         7 => ("source-alerts", "on".into(), None),
         8 => ("source-alerts", "off".into(), None),
         9 => ("port", line("choose-port")?, None),
+        10 => ("history", "on".into(), None),
+        11 => ("history", "off".into(), None),
         _ => return Err(Fault::Cancelled),
     };
     Ok(Cmd::Settings {
@@ -821,7 +825,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             model,
             engine,
             context,
-            no_history: _,
+            no_history,
             connected_drive,
             provider_folder,
             provider_item,
@@ -830,7 +834,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             if stored.is_some() || (o.yes && o.dry_run) {
                 return Err(Fault::Invalid);
             }
-            let report = match engine.as_deref() {
+            let mut report = match engine.as_deref() {
                 Some(e @ ("ollama" | "lmstudio")) => json!(cx.provider_review(
                     &model,
                     context,
@@ -846,6 +850,10 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 }
                 _ => return Err(Fault::Invalid),
             };
+            report.as_object_mut().ok_or(Fault::Invalid)?.insert(
+                "history".into(),
+                json!(cx.chat_history_enabled(no_history)?),
+            );
             if o.dry_run {
                 return Ok((0, success("run", report, &[])));
             }
@@ -895,6 +903,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                         | Input::EmptyTrash { .. }
                         | Input::Undo
                         | Input::DefaultVault { .. }
+                        | Input::ChatHistory { .. }
                         | Input::GatewayPort { .. }
                         | Input::Priority { .. }
                         | Input::PackExport { .. }
@@ -1212,6 +1221,14 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 },
             },
             ("default-vault", None) => cx.default_input(&model)?,
+            ("history", None) => Input::ChatHistory {
+                enabled: match model.as_str() {
+                    "on" => Some(true),
+                    "off" => Some(false),
+                    "default" => None,
+                    _ => return Err(Fault::Invalid),
+                },
+            },
             ("port", None) => Context::port_input(&model)?,
             ("priority", Some(value @ ("high" | "normal"))) => Input::Priority {
                 model,

@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 struct Preferences {
     default_vault: Option<String>,
     port: Option<u16>,
+    history: Option<bool>,
 }
 
 fn parse(text: &str) -> Result<Preferences> {
@@ -28,6 +29,9 @@ fn config(local: &Directory) -> Result<Preferences> {
 pub(super) fn port(local: &Directory) -> Result<Option<u16>> {
     Ok(config(local)?.port)
 }
+pub(super) fn history_flag(local: &Directory) -> Result<Option<bool>> {
+    Ok(config(local)?.history)
+}
 pub fn settings(home: &Path) -> Result<Value> {
     let Some(local) = optional(Directory::absolute(&host_path(home.to_owned())?))? else {
         return Ok(view(Catalogue::default(), Preferences::default()));
@@ -36,12 +40,12 @@ pub fn settings(home: &Path) -> Result<Value> {
     Ok(view(read_catalogue(&local)?, config(&local)?))
 }
 fn view(c: Catalogue, pref: Preferences) -> Value {
-    json!({"port":pref.port.unwrap_or(DEFAULT_PORT),"default_vault":pref.default_vault,"high":c.high,"goals":c.goals,"wishes":c.wishes,"notices":c.notices,"source_alerts":c.source_alerts.keys().collect::<Vec<_>>()})
+    json!({"history":pref.history.unwrap_or(false),"port":pref.port.unwrap_or(DEFAULT_PORT),"default_vault":pref.default_vault,"high":c.high,"goals":c.goals,"wishes":c.wishes,"notices":c.notices,"source_alerts":c.source_alerts.keys().collect::<Vec<_>>()})
 }
 
 // Preserve comments and blank lines. Unknown fields and multi-line assignments
 // are never rewritten by a line-oriented edit.
-fn edit(old: &str, desired: &Preferences, editing_port: bool) -> Result<String> {
+fn edit(old: &str, desired: &Preferences, input: &Input) -> Result<String> {
     let mut result = String::new();
     for line in old.split_inclusive('\n') {
         let trimmed = line.trim();
@@ -50,14 +54,24 @@ fn edit(old: &str, desired: &Preferences, editing_port: bool) -> Result<String> 
             continue;
         }
         let parsed = parse(line)?;
-        if parsed.port.is_some() != editing_port {
+        let replacing = match input {
+            Input::ChatHistory { .. } => parsed.history.is_some(),
+            Input::GatewayPort { .. } => parsed.port.is_some(),
+            Input::DefaultVault { .. } => parsed.default_vault.is_some(),
+            _ => return Err(Fault::Invalid),
+        };
+        if !replacing {
             result.push_str(line);
         } else if let Some((_, comment)) = line.split_once('#') {
             result.push('#');
             result.push_str(comment);
         }
     }
-    let assignment = if editing_port {
+    let assignment = if matches!(input, Input::ChatHistory { .. }) {
+        desired
+            .history
+            .map(|enabled| format!("history = {enabled}\n"))
+    } else if matches!(input, Input::GatewayPort { .. }) {
         desired.port.map(|p| format!("port = {p}\n"))
     } else {
         desired
@@ -84,10 +98,23 @@ pub(super) struct Change {
     before: Option<String>,
     after: String,
     port: Option<PortTransition>,
+    chat_history: Option<HistoryTransition>,
     previous: Option<String>,
     current: Option<String>,
 }
 impl Context {
+    pub fn chat_history_enabled(&self, no_history: bool) -> Result<bool> {
+        if no_history {
+            return Ok(false);
+        }
+        Ok(self
+            .local(false)?
+            .as_ref()
+            .map(history_flag)
+            .transpose()?
+            .flatten()
+            .unwrap_or(false))
+    }
     pub fn gateway_port(&self, override_port: Option<u16>) -> Result<u16> {
         match override_port {
             Some(0) => Err(Fault::Invalid),
@@ -137,7 +164,19 @@ impl Context {
         let before = local.local_config()?;
         let old = before.as_deref().unwrap_or_default();
         let mut parsed = parse(old)?;
+        let mut chat_history = None;
         let (previous, current, port) = match input {
+            Input::ChatHistory { enabled } => {
+                if *enabled == parsed.history {
+                    return Err(Fault::Invalid);
+                }
+                chat_history = Some(HistoryTransition {
+                    previous: parsed.history,
+                    current: *enabled,
+                });
+                parsed.history = *enabled;
+                (None, None, None)
+            }
             Input::GatewayPort { port } => {
                 if *port == Some(0) || *port == parsed.port {
                     return Err(Fault::Invalid);
@@ -170,7 +209,7 @@ impl Context {
             }
             _ => return Err(Fault::Invalid),
         };
-        let after = edit(old, &parsed, port.is_some())?;
+        let after = edit(old, &parsed, input)?;
         v.unchanged()?;
         let baseline = digest(&(
             &before,
@@ -189,6 +228,7 @@ impl Context {
             previous,
             current,
             port,
+            chat_history,
         })
     }
 }
@@ -209,6 +249,7 @@ impl Change {
         let id = records::id(&self.scope).map_err(|_| Fault::Changed)?;
         let pending = PendingDefault {
             port: self.port,
+            chat_history: self.chat_history,
             operation: plan.plan_id.clone(),
             receipt: plan.plan_hash.clone(),
             scope: self.scope,
@@ -253,7 +294,23 @@ pub(super) fn reconcile(c: &mut Catalogue, local: &Directory) -> Result<()> {
     let raw = local.local_config()?;
     let actual = digest(&raw)?;
     let value = parse(raw.as_deref().unwrap_or_default())?;
-    let (inverse, action) = if let Some(change) = p.port {
+    let (inverse, action) = if let Some(HistoryTransition { previous, current }) = p.chat_history {
+        if p.previous.is_some() || p.current.is_some() || p.port.is_some() || previous == current {
+            return Err(Fault::Damage);
+        }
+        if actual == p.before && value.history == previous {
+            return Ok(());
+        }
+        if actual != p.after || raw.is_none() || value.history != current {
+            return Err(Fault::Changed);
+        }
+        c.inverse
+            .retain(|_, i| !matches!(i, Inverse::ChatHistory { .. }));
+        (
+            Inverse::ChatHistory { previous, current },
+            "settings.history",
+        )
+    } else if let Some(change) = p.port {
         let PortTransition { previous, current } = change;
         if p.previous.is_some()
             || p.current.is_some()

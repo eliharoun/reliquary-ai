@@ -68,8 +68,51 @@
         ],
         "type": "object"
       },
+      "HistoryTransition": {
+        "additionalProperties": false,
+        "properties": {
+          "current": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "previous": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "Inverse": {
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "current": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "chat_history",
+                "type": "string"
+              },
+              "previous": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {
@@ -258,6 +301,16 @@
           },
           "before": {
             "type": "string"
+          },
+          "chat_history": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/HistoryTransition"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "current": {
             "type": [
@@ -1452,6 +1505,25 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "chat_history",
+            "type": "string"
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "gateway_port",
             "type": "string"
           },
@@ -2497,6 +2569,25 @@
             "additionalProperties": false,
             "properties": {
               "action": {
+                "const": "chat_history",
+                "type": "string"
+              },
+              "enabled": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
                 "const": "gateway_port",
                 "type": "string"
               },
@@ -3118,6 +3209,31 @@
       },
       "Inverse": {
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "current": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "chat_history",
+                "type": "string"
+              },
+              "previous": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {

@@ -32,6 +32,9 @@ Use `settings set port default` to clear the override. A command's explicit
 `serve --port` wins over the saved value. The setting affects routing previews.
 It never starts a server, changes the bind address or selects a remote service.
 
+Chat history defaults to off. Preview a change with `rlq settings set history on --dry-run`. Use `off` to disable it or `default` to remove the override. `rlq run MODEL --no-history --dry-run` shows the one-session override without changing settings. This preference covers Reliquary-ai on this computer. Other providers may keep their own records. Changing this preference does not erase saved chats or start a model.
+
+
 ## Try a local archive
 
 Build with the pinned Rust toolchain from the workspace root. The commands below use a Unix shell and an existing private directory on a supported local filesystem. Set the example paths to physical absolute paths without links. Keep local records, input and vault separate. The parent of each new folder must exist. macOS tests used APFS. At least 2 GiB of free space must remain after the operation.
