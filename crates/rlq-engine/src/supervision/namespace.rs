@@ -7,8 +7,9 @@ const TOOL: &str = "/usr/bin/unshare";
 const RESTRICT: &str = "/usr/bin/setpriv";
 // unshare must finish writing the user and group mappings first. Use the
 // inherited working directory, never a user-supplied path in the rule.
-const HANDLED: &str = "fs:read-file,execute,write-file,remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,make-fifo,make-block,make-sym,refer,truncate";
-const ALLOWED: &str = "path-beneath:read-file,write-file,remove-file,make-reg,make-sock,truncate:.";
+const HANDLED: &str = "fs:read-dir,read-file,execute,write-file,remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,make-fifo,make-block,make-sym,refer,truncate";
+const ALLOWED: &str =
+    "path-beneath:read-dir,read-file,write-file,remove-file,make-reg,make-sock,truncate:.";
 type Identity = (u64, u64);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -102,9 +103,9 @@ fn fixed_unprivileged_helper() -> io::Result<()> {
         "/usr/bin/setpriv",
         "--no-new-privs",
         "--landlock-access",
-        "fs:read-file,execute,write-file,remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,make-fifo,make-block,make-sym,refer,truncate",
+        "fs:read-dir,read-file,execute,write-file,remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,make-fifo,make-block,make-sym,refer,truncate",
         "--landlock-rule",
-        "path-beneath:read-file,write-file,remove-file,make-reg,make-sock,truncate:.",
+        "path-beneath:read-dir,read-file,write-file,remove-file,make-reg,make-sock,truncate:.",
         "--",
         "/private/a b"
     ]));

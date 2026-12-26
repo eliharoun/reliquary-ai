@@ -314,3 +314,55 @@ pub(super) fn start_worker(
     let (child, method) = landlock::spawn(cmd, expected, policy, None)?;
     Ok((child, method, Some(output)))
 }
+
+// Require a positive listing on the watcher side around each denial.
+// The only entries are the held key and the two disposable controls.
+pub(super) fn inventory(dir: &Directory, key: &Path, write: &str, read: &str) -> io::Result<()> {
+    let parent = key.parent().ok_or(io::ErrorKind::InvalidData)?;
+    let name = key
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or(io::ErrorKind::InvalidData)?;
+    let mut expected = [name, write, read];
+    expected.sort_unstable();
+    let current = Directory::absolute(parent).map_err(|e| e.0)?;
+    if current.identity() != dir.identity()
+        || !dir
+            .entries()
+            .map_err(|e| e.0)?
+            .iter()
+            .map(|(name, is_dir)| (name.as_str(), *is_dir))
+            .eq(expected.map(|s| (s, false)))
+    {
+        return refuse();
+    }
+    Ok(())
+}
+
+#[test]
+fn watcher_requires_the_exact_key_inventory() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::DirBuilderExt;
+    let root = Path::new("/tmp")
+        .canonicalize()?
+        .join(format!("rlq-inventory-{}", std::process::id()));
+    std::fs::DirBuilder::new().mode(0o700).create(&root)?;
+    let dir = Directory::absolute(&root)?;
+    let mut key = dir.engine_file(&"b".repeat(64))?;
+    let check = || {
+        inventory(
+            &dir,
+            &root.join(key.name()),
+            "write-control",
+            "read-control",
+        )
+    };
+    assert!(check().is_err());
+    dir.put_new("write-control", b"marker")?;
+    dir.put_new("read-control", b"marker")?;
+    check()?;
+    dir.put_new("extra", b"marker")?;
+    assert!(check().is_err());
+    key.remove()?;
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}

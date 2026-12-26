@@ -72,6 +72,8 @@ impl Policy {
         if self.worker {
             // These refer to the post-unshare worker itself, never to the
             // watcher. Only the namespace probe reads these procfs files.
+            cmd.arg("--landlock-rule")
+                .arg("path-beneath:read-dir:/proc/self/fd");
             for path in ["uid_map", "gid_map", "net/dev"] {
                 cmd.arg("--landlock-rule")
                     .arg(format!("path-beneath:read-file:/proc/self/{path}"));
@@ -212,5 +214,27 @@ fn read_rules_are_file_specific_and_rechecked() -> Result<(), Box<dyn std::error
     dir.put_new("model with spaces", b"fixture")?;
     assert!(policy.arguments(&mut Command::new("unused")).is_err());
     fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn only_the_worker_can_enumerate_its_own_descriptors() -> io::Result<()> {
+    for worker in [false, true] {
+        let policy = Policy {
+            worker,
+            ..Policy::default()
+        };
+        let mut cmd = Command::new("unused");
+        policy.arguments(&mut cmd)?;
+        let grants: Vec<_> = cmd
+            .get_args()
+            .filter(|s| s.to_string_lossy().contains("read-dir"))
+            .collect();
+        if worker {
+            assert_eq!(grants, ["path-beneath:read-dir:/proc/self/fd"]);
+        } else {
+            assert!(grants.is_empty());
+        }
+    }
     Ok(())
 }

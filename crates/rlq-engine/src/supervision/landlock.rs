@@ -12,7 +12,12 @@ const DENY: io::ErrorKind = io::ErrorKind::PermissionDenied;
 pub(super) fn file_rules() -> io::Result<::landlock::RulesetCreated> {
     Ruleset::default()
         .set_compatibility(CompatLevel::HardRequirement)
-        .handle_access(AccessFs::from_write(ABI::V3) | AccessFs::ReadFile | AccessFs::Execute)
+        .handle_access(
+            AccessFs::from_write(ABI::V3)
+                | AccessFs::ReadDir
+                | AccessFs::ReadFile
+                | AccessFs::Execute,
+        )
         .and_then(Ruleset::create)
         .map_err(|_| DENY.into())
 }
@@ -22,38 +27,45 @@ fn file_policy(
     policy: &linux_files::Policy,
     helpers: bool,
 ) -> io::Result<()> {
-    use AccessFs::{Execute, MakeReg, MakeSock, ReadFile, RemoveFile, Truncate, WriteFile};
+    use AccessFs::{
+        Execute, MakeReg, MakeSock, ReadDir, ReadFile, RemoveFile, Truncate, WriteFile,
+    };
     use rustix::fs::{self, Mode, OFlags};
     // Before unshare, constrain reads and execution only. User namespace
     // mapping requires writes before setpriv installs the final layer.
     let mut rules = if helpers {
-        let mut outer = Ruleset::default()
+        Ruleset::default()
             .set_compatibility(CompatLevel::HardRequirement)
-            .handle_access(ReadFile | Execute)
+            .handle_access(ReadDir | ReadFile | Execute)
             .and_then(Ruleset::create)
             .map_err(|_| DENY)?
-            .add_rule(PathBeneath::new(work, ReadFile))
-            .map_err(|_| DENY)?;
-        if policy.is_worker() {
-            // The child does not exist yet. Its inner rules name only its
-            // own map and interface files. No such grant for the server.
-            let proc = std::fs::File::open("/proc")?;
-            if fs::fstatfs(&proc)?.f_type != fs::PROC_SUPER_MAGIC {
-                return Err(DENY.into());
-            }
-            outer = outer
-                .add_rule(PathBeneath::new(proc, ReadFile))
-                .map_err(|_| DENY)?;
-        }
-        outer
+            .add_rule(PathBeneath::new(work, ReadDir | ReadFile))
+            .map_err(|_| DENY)?
     } else {
         file_rules()?
             .add_rule(PathBeneath::new(
                 work,
-                ReadFile | WriteFile | RemoveFile | MakeReg | MakeSock | Truncate,
+                ReadDir | ReadFile | WriteFile | RemoveFile | MakeReg | MakeSock | Truncate,
             ))
             .map_err(|_| DENY)?
     };
+    if policy.is_worker() {
+        // Only the trusted descriptor inventory needs enumeration here.
+        // The child has no procfs PID yet. In namespace mode setpriv
+        // narrows this again to self/fd and the three fixed file reads.
+        let proc = std::fs::File::open("/proc")?;
+        if fs::fstatfs(&proc)?.f_type != fs::PROC_SUPER_MAGIC {
+            return Err(DENY.into());
+        }
+        let rights = if helpers {
+            ReadDir | ReadFile
+        } else {
+            ReadDir.into()
+        };
+        rules = rules
+            .add_rule(PathBeneath::new(proc, rights))
+            .map_err(|_| DENY)?;
+    }
     for (path, grant) in policy.entries() {
         let held = std::fs::File::from(fs::open(
             path,

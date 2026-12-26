@@ -48,9 +48,9 @@ def system_files():
 def namespace_tool(program, control):
     args = [trusted_tool("unshare"), "--user", "--map-current-user", "--net", "--",
             trusted_tool("setpriv"), "--no-new-privs", "--landlock-access",
-            "fs:read-file,execute,write-file,remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,"
+            "fs:read-dir,read-file,execute,write-file,remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,"
             "make-fifo,make-block,make-sym,refer,truncate",
-            "--landlock-rule", "path-beneath:read-file,write-file,remove-file,make-reg,make-sock,truncate:."]
+            "--landlock-rule", "path-beneath:read-dir,read-file,write-file,remove-file,make-reg,make-sock,truncate:."]
     files = system_files()
     files[Path(program)] = True
     files[control] = False
@@ -59,6 +59,7 @@ def namespace_tool(program, control):
         args.extend(["--landlock-rule", f"path-beneath:{rights}:{path}"])
     for name in ("uid_map", "gid_map", "net/dev"):
         args.extend(["--landlock-rule", f"path-beneath:read-file:/proc/self/{name}"])
+    args.extend(["--landlock-rule", "path-beneath:read-dir:/proc/self/fd"])
     return args + ["--"]
 
 
@@ -194,6 +195,10 @@ def main():
         trial(tool[:7] + ["--"], ports, 1)
         # A worker with an extra read grant must fail before socket contact.
         trial(tool[:-1] + ["--landlock-rule", f"path-beneath:read-file:{private}", "--"],
+              ports, 1)
+        # Listing the credentials must fail even if both file controls work.
+        assert sorted(p.name for p in keys.iterdir()) == ["read-control", "write-control"]
+        trial(tool[:-1] + ["--landlock-rule", f"path-beneath:read-dir:{keys}", "--"],
               ports, 1)
         assert not select.select([sibling], [], [], 0.1)[0]
         sibling_trial(b"p", expected_sibling_status())

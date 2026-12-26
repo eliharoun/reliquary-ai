@@ -811,6 +811,12 @@ fn only_a_single_positive_no_new_privs_field_qualifies() {
 
 #[cfg(target_os = "linux")]
 fn verify_file_access() -> Test {
+    fs::read_dir(".")?.collect::<Result<Vec<_>, _>>()?;
+    for outside in ["..", "../keys", "../private/../keys", "/proc/self/fd", "/"] {
+        assert!(
+            matches!(fs::read_dir(outside), Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
+        );
+    }
     assert!(rustix::thread::no_new_privs()?);
     for relative in [
         "../watch-fixture",

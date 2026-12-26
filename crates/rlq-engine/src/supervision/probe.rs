@@ -149,12 +149,18 @@ fn restricted() -> io::Result<()> {
     #[cfg(target_os = "linux")]
     {
         standard_descriptors()?;
-        let keys = Directory::absolute(&std::env::current_dir()?.with_file_name("keys"))
-            .map_err(|e| e.0)?;
-        if !rustix::thread::no_new_privs()?
-            || !keys.write_control_denied().map_err(|e| e.0)?
-            || !keys.read_control_denied().map_err(|e| e.0)?
+        if !rustix::thread::no_new_privs()? {
+            return refuse();
+        }
+        Directory::restricted_worker_controls().map_err(|e| e.0)?;
+        let mut listing = std::fs::read_dir(".")?;
+        if !matches!(listing.next().transpose()?, Some(entry) if entry.file_name()==ProbeSocket::NAME)
+            || listing.next().is_some()
         {
+            return refuse();
+        }
+        drop(listing);
+        if !matches!(std::fs::read_dir(".."), Err(e) if e.kind()==io::ErrorKind::PermissionDenied) {
             return refuse();
         }
         let channel = std::fs::metadata("/dev/fd/0")?.file_type();
@@ -321,6 +327,7 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
         }
         let read = dir.read_control().map_err(|e| e.0)?;
         read.read(&dir).map_err(|e| e.0)?;
+        linux::inventory(&dir, key, control.name(), read.name())?;
         (dir, control, read)
     };
     #[cfg(target_os = "linux")]
@@ -485,6 +492,7 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
         if keys.write_control_denied().map_err(|e| e.0)? {
             return refuse();
         }
+        linux::inventory(&keys, key, write_control.name(), read_control.name())?;
         read_control.read(&keys).map_err(|e| e.0)?;
         read_control.remove().map_err(|e| e.0)?;
         write_control.remove().map_err(|e| e.0)?;

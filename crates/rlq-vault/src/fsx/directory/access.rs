@@ -141,7 +141,60 @@ impl Directory {
     pub fn write_control_denied(&self) -> Result<bool> {
         self.controlled()?;
         self.require_private_data(Self::CONTROL)?;
-        let mut original = self.read(Self::CONTROL)?;
+        self.check_control_write(self.read(Self::CONTROL)?)
+    }
+
+    // The worker has no directory listing permission. Only the watcher
+    // inventories the directory and checks aliases around this operation.
+    #[cfg(target_os = "linux")]
+    pub fn restricted_worker_controls() -> Result<()> {
+        let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
+        let parent = fs::open("..", flags, Mode::empty())?;
+        let keys = Self::trusted(File::from(fs::openat(
+            &parent,
+            "keys",
+            flags,
+            Mode::empty(),
+        )?))?;
+        keys.controlled()?;
+        ensure(mount(&keys.file)? == mount(&File::from(parent))?)?;
+        let listing = fs::openat(
+            &keys.file,
+            ".",
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        );
+        ensure(matches!(
+            listing,
+            Err(rustix::io::Errno::ACCESS | rustix::io::Errno::PERM)
+        ))?;
+        let stat = fs::statat(&keys.file, Self::CONTROL, AtFlags::SYMLINK_NOFOLLOW)?;
+        ensure(
+            FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile
+                && stat.st_nlink == 1
+                && stat.st_size == 64
+                && stat.st_uid == rustix::process::geteuid().as_raw()
+                && stat.st_mode & 0o7777 == 0o600,
+        )?;
+        let marker = File::from(fs::openat(
+            &keys.file,
+            Self::CONTROL,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+            Mode::empty(),
+        )?);
+        let held = fs::fstat(&marker)?;
+        ensure(stat.st_dev == held.st_dev && stat.st_ino == held.st_ino)?;
+        ensure(keys.check_control_write(marker)? && keys.read_control_denied()?)
+    }
+
+    fn check_control_write(&self, mut original: File) -> Result<bool> {
+        self.same(Self::CONTROL, &original)?;
+        let meta = original.metadata()?;
+        ensure(
+            meta.is_file()
+                && meta.uid() == rustix::process::geteuid().as_raw()
+                && meta.mode() & 0o7777 == 0o600,
+        )?;
         let before = Stamp::read(&original)?;
         ensure(before.len == 64)?;
         let mut data = [0; 64];
