@@ -565,12 +565,41 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 json!({"schema":1,"action":"compare","ok":false,"error":{"code":"COMPARISON_UNAVAILABLE","message":t("compare-preview"),"safe":t("safe"),"next":["rlq engines list"]},"warnings":[]}),
             ));
         }
-        Some(Cmd::Ask { prompt, provider }) => {
+        Some(Cmd::Ask {
+            prompt,
+            provider,
+            local_model,
+            disclose_to,
+            allow_inventory,
+        }) => {
             *action = "ask";
             if stored.is_some() || o.yes {
                 return Err(Fault::Invalid);
             }
             let mut view = ask_status(&prompt, provider.as_deref())?;
+            if let (Some(model), Some(target)) = (local_model, disclose_to) {
+                #[cfg(feature = "https")]
+                return Ok((
+                    0,
+                    success(
+                        "ask",
+                        cx.local_ask(
+                            provider.as_deref().ok_or(Fault::Invalid)?,
+                            &model,
+                            &target,
+                            allow_inventory,
+                            &prompt,
+                            o.dry_run,
+                        )?,
+                        &[],
+                    ),
+                ));
+                #[cfg(not(feature = "https"))]
+                {
+                    let _ = (model, target, allow_inventory);
+                    return Err(Fault::Unsupported);
+                }
+            }
             if o.dry_run && provider.as_deref().unwrap_or("vault") == "vault" {
                 view.as_object_mut()
                     .ok_or(Fault::Invalid)?

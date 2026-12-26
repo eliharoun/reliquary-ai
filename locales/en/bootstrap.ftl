@@ -454,3 +454,11 @@ client-access = Codex will store the local program and vault paths and may launc
 client-inventory = This grants access to model IDs, sizes and previews. The client may send this information elsewhere.
 client-empty = No inventory access is granted. The initial tool list will be empty.
 client-version = Tested client version
+ask-target = Local provider
+ask-trust = The provider can keep or forward requests. Use a trusted service.
+ask-inventory = The provider may read archive details and inspection results.
+ask-read = Completed inspection
+ask-generated = Generated text, unverified
+ask-plan = Preview only. Review changes separately in the terminal.
+ask-stop = The helper stopped. A selected provider may have received data.
+    Check the local model, permissions and connection before trying again.

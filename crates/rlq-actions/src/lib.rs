@@ -104,3 +104,4 @@ fn f24_fixed_assets() {
 pub async fn browser_chat(model: &str) -> std::io::Result<rlq_engine::chat::http::Browser> {
     rlq_engine::chat::http::Browser::bind(model, chat_asset).await
 }
+pub mod brain;

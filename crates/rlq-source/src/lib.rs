@@ -389,3 +389,6 @@ pub mod web;
 
 #[cfg(feature = "https")]
 pub mod hub;
+
+#[cfg(feature = "https")]
+pub mod local_chat;

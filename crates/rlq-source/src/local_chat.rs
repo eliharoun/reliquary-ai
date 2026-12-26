@@ -1,0 +1,55 @@
+//! Loopback only. Never accept a URL, credentials, redirects or an ambient proxy.
+use super::{Error, Result};
+use reqwest::{Client, header};
+use serde_json::Value;
+use std::time::Duration;
+
+pub fn exchange(endpoint: &str, body: Option<&Value>) -> Result<Vec<u8>> {
+    match (endpoint, body.is_some()) {
+        ("http://127.0.0.1:11434/api/ps" | "http://127.0.0.1:1234/api/v1/models", false)
+        | ("http://127.0.0.1:11434/api/chat" | "http://127.0.0.1:1234/v1/chat/completions", true) =>
+            {}
+        _ => return Err(Error::Restricted),
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| Error::Unavailable)?;
+    rt.block_on(async {
+        let client = Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .http1_only()
+            .connect_timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(90))
+            .build()
+            .map_err(|_| Error::Unavailable)?;
+        let request = match body {
+            Some(doc) => client.post(endpoint).json(doc),
+            None => client.get(endpoint),
+        };
+        let mut response = request.send().await.map_err(|_| Error::Unavailable)?;
+        let limit = if body.is_some() { 65536 } else { 1 << 20 };
+        if response.status() != reqwest::StatusCode::OK
+            || response.headers().contains_key(header::CONTENT_ENCODING)
+            || response.content_length().is_some_and(|n| n > limit as u64)
+            || !response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.split(';').next())
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case("application/json"))
+        {
+            return Err(Error::Unavailable);
+        }
+        let mut out = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| Error::Unavailable)? {
+            if chunk.len() > limit - out.len() {
+                return Err(Error::Unavailable);
+            }
+            out.extend_from_slice(&chunk)
+        }
+        Ok(out)
+    })
+}

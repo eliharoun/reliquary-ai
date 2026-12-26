@@ -63,3 +63,134 @@ impl Context {
         )
     }
 }
+
+#[cfg(feature = "https")]
+impl Context {
+    pub fn local_ask(
+        &self,
+        provider: &str,
+        model: &str,
+        recipient: &str,
+        inventory: bool,
+        prompt: &str,
+        preview: bool,
+    ) -> Result<Value> {
+        use crate::brain::{Provider, dialogue};
+        use rlq_source::local_chat::exchange;
+        let (brain, endpoint) = match (provider, recipient) {
+            ("ollama", "127.0.0.1:11434") => (Provider::Ollama, "http://127.0.0.1:11434/api/ps"),
+            ("lmstudio", "127.0.0.1:1234") => {
+                (Provider::LmStudio, "http://127.0.0.1:1234/api/v1/models")
+            }
+            _ => return Err(Fault::Restricted),
+        };
+        if self.caller != "cli" {
+            return Err(Fault::Restricted);
+        }
+        brain.request(model, &Value::Null)?;
+        let scope = Look::new(self.home.clone(), self.vault.clone(), inventory)?;
+        let mut out = json!({"provider":provider,"model":model,"recipient":recipient,"inventory":inventory,"disclosed":false,"execution":false,"qualified":false,"untrusted":true});
+        if preview {
+            return Ok(out);
+        }
+        if self.offline {
+            return Err(Fault::Offline);
+        }
+        let mut inspections = vec![];
+        let mut identity = None;
+        let reply = dialogue(
+            &scope,
+            brain,
+            model,
+            prompt,
+            |request| {
+                let raw = exchange(endpoint, None).map_err(|_| Fault::Offline)?;
+                let doc = records::parse(&raw).map_err(|_| Fault::Invalid)?;
+                let current = loaded(provider, model, &doc)?;
+                if identity.get_or_insert_with(|| current.clone()) != &current {
+                    return Err(Fault::Changed);
+                }
+                let bytes =
+                    exchange(request.endpoint, Some(&request.body)).map_err(|_| Fault::Offline)?;
+                if let Ok(response) = crate::strict_object(&bytes)
+                    && (response.get("model").and_then(Value::as_str) != Some(model)
+                        || remote(&response))
+                {
+                    return Err(Fault::Restricted);
+                }
+                Ok(bytes)
+            },
+            &mut inspections,
+        )?;
+        let fields = out.as_object_mut().ok_or(Fault::Invalid)?;
+        fields.insert("disclosed".into(), json!(true));
+        fields.insert("execution".into(), json!(true));
+        fields.insert("inspections".into(), json!(inspections));
+        fields.insert("reply".into(), json!(reply));
+        Ok(out)
+    }
+}
+
+#[cfg(feature = "https")]
+fn remote(item: &Value) -> bool {
+    [
+        "remote_host",
+        "remote_model",
+        "remote",
+        "cloud",
+        "remoteHost",
+        "remoteModel",
+    ]
+    .iter()
+    .any(|k| item.get(*k).is_some())
+}
+#[cfg(feature = "https")]
+fn loaded(provider: &str, model: &str, doc: &Value) -> Result<String> {
+    let mut found = None;
+    for item in doc
+        .get("models")
+        .and_then(Value::as_array)
+        .ok_or(Fault::Invalid)?
+    {
+        let identity = if provider == "ollama" {
+            if item.get("model").and_then(Value::as_str) != Some(model) {
+                continue;
+            }
+            item.get("digest")
+                .and_then(Value::as_str)
+                .filter(|s| {
+                    s.len() == 64
+                        && s.bytes().all(|b| b.is_ascii_hexdigit())
+                        && item
+                            .get("size")
+                            .and_then(Value::as_u64)
+                            .is_some_and(|n| n > 0)
+                })
+                .ok_or(Fault::Restricted)?
+        } else {
+            let mut instances = item
+                .get("loaded_instances")
+                .and_then(Value::as_array)
+                .ok_or(Fault::Invalid)?
+                .iter()
+                .filter(|v| v.get("id").and_then(Value::as_str) == Some(model));
+            let Some(instance) = instances.next() else {
+                continue;
+            };
+            if instances.next().is_some()
+                || remote(instance)
+                || item.get("type").and_then(Value::as_str) != Some("llm")
+            {
+                return Err(Fault::Restricted);
+            }
+            item.get("key")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or(Fault::Restricted)?
+        };
+        if remote(item) || found.replace(identity.to_owned()).is_some() {
+            return Err(Fault::Restricted);
+        }
+    }
+    found.ok_or(Fault::Restricted)
+}

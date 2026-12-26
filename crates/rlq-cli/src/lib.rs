@@ -107,6 +107,12 @@ enum Cmd {
     },
     Ask {
         prompt: String,
+        #[arg(long, requires = "disclose_to", requires = "provider")]
+        local_model: Option<String>,
+        #[arg(long, requires = "local_model")]
+        disclose_to: Option<String>,
+        #[arg(long, requires = "local_model")]
+        allow_inventory: bool,
         #[arg(long = "with")]
         provider: Option<String>,
     },
@@ -525,6 +531,40 @@ fn text(data: &Value) -> String {
         }
         return lines.join("\n");
     }
+    if let Some(recipient) = data.get("recipient").and_then(Value::as_str)
+        && data.get("provider").is_some()
+    {
+        let mut lines = vec![
+            format!("{}  {}", t("ask-target"), safe(recipient)),
+            t("ask-trust"),
+        ];
+        if data.get("inventory").and_then(Value::as_bool) == Some(true) {
+            lines.push(t("ask-inventory"))
+        }
+        if let Some(actions) = data.get("inspections").and_then(Value::as_array) {
+            for inspection in actions {
+                if let Some(action) = inspection.get("action").and_then(Value::as_str) {
+                    lines.push(format!("{}  {}", t("ask-read"), safe(action)));
+                }
+                if let Some(result) = inspection.get("result")
+                    && result.get("preview_only").and_then(Value::as_bool) == Some(true)
+                {
+                    lines.push(t("ask-plan"));
+                    lines.push(safe_json(result));
+                }
+            }
+        }
+        for key in ["answer", "question"] {
+            if let Some(text) = data
+                .get("reply")
+                .and_then(|v| v.get(key))
+                .and_then(Value::as_str)
+            {
+                lines.push(format!("{}  {}", t("ask-generated"), safe(text)));
+            }
+        }
+        return lines.join("\n");
+    }
     if data.get("provider").is_some() && data.get("qualified") == Some(&Value::Bool(false)) {
         let mut lines = vec![t("ask-unavailable")];
         if let Some(items) = data
@@ -824,7 +864,9 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
         Fault::Replay => "used",
         Fault::Cancelled => "cancelled",
     });
-    let msg = if action == "pack.export" && f == Fault::Unsupported {
+    let msg = if action == "ask" && !matches!(f, Fault::Invalid | Fault::Unsupported) {
+        t("ask-stop")
+    } else if action == "pack.export" && f == Fault::Unsupported {
         t("pack-local")
     } else {
         msg

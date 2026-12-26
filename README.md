@@ -432,3 +432,16 @@ these options. Each exposes additional data to the client.
 The client cannot change those paths. A changed source requires a new
 session. A shrink preview is blocked until verified tools are available.
 None of these flags grants access to apply, execute or contact a network.
+
+### Ask a local provider
+
+Use an already loaded model and a service you trust. Check the exact model identifier and port in your local service. Run a preview first.
+
+```sh
+rlq ask "Which saved models fit?" --with ollama --local-model demo:latest --disclose-to 127.0.0.1:11434 --allow-inventory --dry-run
+rlq ask "What is a GGUF file?" --with lmstudio --local-model owner/demo --disclose-to 127.0.0.1:1234 --dry-run
+```
+
+Replace the example identifiers. Removing `--dry-run` sends the request to the selected local port. The provider can log or forward it. Disable cloud features and verify the listener first. Reliquary checks the [Ollama running models](https://docs.ollama.com/api/ps) or [LM Studio loaded instances](https://lmstudio.ai/docs/developer/rest/list) before each exchange. These checks rely on the provider's own report. No credential, proxy, redirect or automatic fallback is used. Offline mode refuses this connection.
+
+Only add `--allow-inventory` to share read-only details of the selected vault, including identifiers, sizes, fit estimates and change previews. Previews can read an entire model. Replies are untrusted text. No model reply can approve a change. Installed provider qualification remains pending.

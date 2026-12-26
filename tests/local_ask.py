@@ -1,0 +1,118 @@
+"""Isolated local chat contracts. Bind each provider before invoking the CLI."""
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from threading import Thread
+import json
+import subprocess
+import tempfile
+
+
+def trial(root,provider,port,inventory,chat):
+    endpoint=f"127.0.0.1:{port}"
+    model="demo:latest" if provider=="ollama" else "owner/demo"
+    requests=[]
+    mode="answer"
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args):
+            pass
+        def send(self,doc):
+            body=json.dumps(doc).encode()
+            self.send_response(200)
+            self.send_header("Content-Type","application/json")
+            self.send_header("Content-Length",str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        def do_GET(self):
+            requests.append((self.path,None))
+            assert self.path==inventory
+            key="other" if mode=="unknown" else model
+            item={"model":key,"size":200,"digest":"a"*64} if provider=="ollama" else {
+                "type":"llm","key":key,"loaded_instances":[{"id":key}]}
+            if mode=="changed" and len(requests)>1:
+                item.update(digest="b"*64,key="changed")
+            if mode=="remote":
+                item["remote_host"]="external"
+            self.send({"models":[item]})
+        def do_POST(self):
+            assert self.path==chat
+            assert not self.headers.get("Authorization") and not self.headers.get("Cookie")
+            doc=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            assert doc["model"]==model and doc["stream"] is False
+            assert (doc.get("options") or doc)["temperature"]==0
+            assert doc.get("format") or doc["response_format"]["type"]=="json_schema"
+            ctx=json.loads(doc["messages"][1]["content"])
+            assert ctx["request"]=="sentinel" and str(root) not in str(doc)
+            requests.append((self.path,ctx))
+            if mode=="redirect":
+                self.send_response(307)
+                self.send_header("Location",f"http://{endpoint}/elsewhere")
+                self.end_headers()
+                return
+            if mode=="oversize":
+                self.send({"data":"x"*66000})
+                return
+            reply={"answer":"ok\u001b\u202e"}
+            if mode=="deny":
+                reply={"action":"apply_plan","input":{}}
+            if mode in ("inventory","changed") and not ctx["observations"]:
+                reply={"action":"list_models","input":{}}
+            msg={"role":"assistant","content":json.dumps(reply)}
+            self.send({"model":model,"done":True,"message":msg} if provider=="ollama" else
+                {"model":model,"choices":[{"finish_reason":"stop","message":msg}]})
+
+    with HTTPServer(("127.0.0.1",port),Handler) as server:
+        Thread(target=server.serve_forever,daemon=True).start()
+        cmd=["target/debug/rlq","--vault",root/"vault","--json","ask","sentinel","--with",provider,
+             "--local-model",model,"--disclose-to",endpoint]
+        env=dict(RELIQUARY_HOME=str(root/"home"),HTTP_PROXY="http://127.0.0.1:1",HF_TOKEN="fake")
+        def run(*args,code=0):
+            requests.clear()
+            p=subprocess.run([*cmd,*args],env=env,capture_output=True,timeout=15)
+            assert p.returncode==code,(p.returncode,p.stdout[:400],p.stderr[:180])
+            assert b"sentinel" not in p.stdout+p.stderr
+            return json.loads(p.stdout).get("data")
+        assert not run("--dry-run")["disclosed"] and not requests
+        run("--offline",code=5)
+        assert not requests
+        run("--yes",code=2)
+        assert not requests
+        cmd[-1]="localhost:8888"
+        run(code=10)
+        assert not requests
+        cmd[-1]=endpoint
+        for mode in ("unknown","remote"):
+            run(code=10)
+            assert requests==[(inventory,None)]
+        mode="answer"
+        assert run()["reply"]=={"answer":"ok"}
+        assert len(requests)==2 and not requests[1][1]["permitted"]
+        mode="inventory"
+        result=run("--allow-inventory")
+        assert result["inspections"][0]["action"]=="list_models" and result["disclosed"]
+        assert requests[-1][1]["observations"][0]["action"]=="list_models"
+        mode="changed"
+        run("--allow-inventory",code=4)
+        assert [r[0] for r in requests]==[inventory,chat,inventory]
+        mode="deny"
+        run(code=10)
+        assert len([r for r in requests if r[0]==chat])==2
+        mode="redirect"
+        run(code=5)
+        assert len(requests)==2
+        mode="oversize"
+        run(code=5)
+        assert len(requests)==2
+        server.shutdown()
+        print(provider,"scope, local selection, read-only inspection, retry, redirects and bounds passed")
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp).resolve()
+    subprocess.run(["target/debug/rlq","--vault",root/"vault","vault","create","--yes"],
+        env=dict(RELIQUARY_HOME=str(root/"home")),check=True,capture_output=True)
+    def snapshot():
+        return {p:p.stat().st_mtime_ns for p in root.rglob("*")}
+    before=snapshot()
+    trial(root,"ollama",11434,"/api/ps","/api/chat")
+    trial(root,"lmstudio",1234,"/api/v1/models","/v1/chat/completions")
+    assert before==snapshot()

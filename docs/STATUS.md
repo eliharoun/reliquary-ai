@@ -693,3 +693,7 @@ Source, actions, CLI, English, README, CI and tests updated. Private TLS passed 
 ### 4.2 Install a reviewed look-only Codex entry through exact plans
 
 Updated actions, CLI, vault file handling, locale, schemas, README, CI and client tests. Installed Codex 0.138.0 parsed matching commands and arguments from the two isolated registrations and removed both. One initial apply returned CHECK_INCOMPLETE during concurrent checks. Cause unresolved. The isolated rerun and three successive expanded trials passed, including locked and nonprivate file refusal. MCP, language, terminal, ask, delegation, format, policy, schema, Clippy, build, 137 default tests, cargo deny, offline CLI Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. Claude Code remains preview-only and live routing awaits a verified runtime.
+
+### 4.4 Connect scoped local requests to loaded Ollama and LM Studio models
+
+Actions, agent, CLI, source, locale, README, CI and tests updated. Synthetic loopback tests for both protocols passed scope, inventory, changed identity, remote and missing model refusal, no writes, one invalid retry, redirect and byte bounds. Offline ask, terminal, language, MCP, format, policy, schema, Clippy, locked build, 137 default tests, deny, offline CLI Clippy, four target checks and diff exited 0. Ten opt-in tests excluded. No installed inference or helper qualification, and external client prompts remain disabled.
