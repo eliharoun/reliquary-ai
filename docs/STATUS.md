@@ -503,3 +503,7 @@ This is a development snapshot on Apple Silicon. The ordered pass from 9582129 t
 ### 1.11 Reject ambiguous validators and screen fragmented HTTPS challenges
 
 The private HTTPS fixture including a BOM-prefixed gate and malformed tags passed. Formatting, policy, schema, Clippy, locked build, 123 default tests, cargo deny and diff checks exited 0. Screening is bounded and live alternative qualification remains pending.
+
+### 2.4 Bound loopback HTTP ingress and restrict gateway inputs to text
+
+The private socket test separately passed seven routes, SSE framing, revoked and ambiguous credentials, origin and query refusal. Formatting, policy, schema, Clippy, locked build, 123 default tests, cargo deny and diff checks exited 0. The stable v1.2.0 inventory still only lists nightly-tag.txt. Runtime supervision, persistent key scope, live adapters and CLI serving remain pending.

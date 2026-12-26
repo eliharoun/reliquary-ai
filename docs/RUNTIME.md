@@ -82,3 +82,15 @@ From Stage 2, vault create and copy include signed programs for all supported di
 ## Recovery drill
 
 `check --drill` forces offline operation, checks the collection fully and reports each model as failed verification, archive-only, too large, unsupported, missing runtime, isolation unavailable, opened or capability-tested. For each eligible model enforce isolation, run a bounded test, stop it and record results. A model can have a successful offline launch on a disconnected host without satisfying enforced isolation. Never conflate these outcomes. Generate text and JSON reports in the vault with approval, or provide results on stdout or an approved alternate location for read-only media. No user prompts in reports. Exit 6 if any required check, isolation requirement or eligible capability fails. A skipped model never earns proof.
+
+### Development transport qualification
+
+With the gateway-http feature, Listener::bind uses IPv4 loopback exclusively. The caller must own the authorised session and supply an independently verified route list and backend. Each serve_one accepts one HTTP/1 connection, handles one request and closes the connection. The header deadline is five seconds, the body deadline ten seconds and the connection deadline five minutes. Dropping the future drops the connection. A backend must tie its work to the response stream and cancel on drop. Its only input is the validated dispatch with the private engine credential. It must never log credentials or client content.
+
+The current text subset accepts a prompt string for completions, an input string for embeddings and responses, and plain role/content messages for chat, messages and token counting. Reject unrecognised fields and nested media or tool inputs. The socket fixture exercises synthetic JSON and event-stream responses. Run it on an isolated host with loopback enabled.
+
+```sh
+cargo test --locked -p rlq-engine --features gateway-http socket_policy -- --ignored
+```
+
+The fixture gives no evidence for a particular upstream model, client or engine. Keep CLI serving disabled until verified runtime supervision, local key ownership and native route compatibility are available.

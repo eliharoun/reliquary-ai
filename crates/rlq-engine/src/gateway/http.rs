@@ -1,0 +1,206 @@
+//! Single-flight HTTP/1 transport. Dropping the serving future cancels the
+//! connection and the owned backend response stream. No detached workers.
+use super::{Denied, Dispatch, Gateway};
+use axum::body::{Body, to_bytes};
+use hyper::{
+    Request, Response, StatusCode, body::Incoming, server::conn::http1, service::service_fn,
+};
+use hyper_util::rt::TokioIo;
+use std::{convert::Infallible, net::Ipv4Addr, time::Duration};
+use tokio::{net::TcpListener, time::timeout};
+
+pub enum Reply {
+    Json(Body),
+    Events(Body),
+}
+
+pub struct Listener {
+    socket: TcpListener,
+    pub gateway: Gateway,
+}
+impl Listener {
+    pub async fn bind(port: u16, model: &str) -> std::io::Result<Self> {
+        let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+        let gateway = Gateway::new(socket.local_addr()?.port(), model)
+            .map_err(|_| std::io::ErrorKind::InvalidInput)?;
+        Ok(Self { socket, gateway })
+    }
+    pub async fn serve_one(
+        &mut self,
+        supported: &[&str],
+        backend: impl AsyncFn(Dispatch<'_>) -> Result<Reply, Denied>,
+    ) -> std::io::Result<()> {
+        let (socket, peer) = self.socket.accept().await?;
+        if peer.ip() != Ipv4Addr::LOCALHOST {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        let gateway = &self.gateway;
+        let service = service_fn(|request: Request<Incoming>| async {
+            let result =
+                match timeout(Duration::from_secs(10), decode(gateway, request, supported)).await {
+                    Ok(Ok(dispatch)) => backend(dispatch).await,
+                    Ok(Err(error)) => Err(error),
+                    Err(_) => Err(Denied::Limit),
+                };
+            let (status, mime, body) = match result {
+                Ok(Reply::Json(b)) => (StatusCode::OK, "application/json", b),
+                Ok(Reply::Events(b)) => (StatusCode::OK, "text/event-stream", b),
+                Err(error) => {
+                    let code = match error {
+                        Denied::Forbidden => StatusCode::FORBIDDEN,
+                        Denied::Limit => StatusCode::PAYLOAD_TOO_LARGE,
+                        Denied::Unsupported => StatusCode::NOT_IMPLEMENTED,
+                        Denied::Entropy => StatusCode::INTERNAL_SERVER_ERROR,
+                        Denied::BadRequest => StatusCode::BAD_REQUEST,
+                    };
+                    (code, "application/json", Body::empty())
+                }
+            };
+            let mut response = Response::new(body);
+            *response.status_mut() = status;
+            let headers = response.headers_mut();
+            headers.insert(
+                "content-type",
+                hyper::header::HeaderValue::from_static(mime),
+            );
+            headers.insert(
+                "cache-control",
+                hyper::header::HeaderValue::from_static("no-store"),
+            );
+            headers.insert(
+                "x-content-type-options",
+                hyper::header::HeaderValue::from_static("nosniff"),
+            );
+            Ok::<_, Infallible>(response)
+        });
+        let mut builder = http1::Builder::new();
+        builder
+            .timer(hyper_util::rt::TokioTimer::new())
+            .header_read_timeout(Duration::from_secs(5))
+            .keep_alive(false)
+            .max_buf_size(32768)
+            .max_headers(64);
+        timeout(
+            Duration::from_secs(300),
+            builder.serve_connection(TokioIo::new(socket), service),
+        )
+        .await
+        .map_err(|_| std::io::ErrorKind::TimedOut)?
+        .map_err(|_| std::io::ErrorKind::InvalidData.into())
+    }
+}
+
+async fn decode<'a>(
+    gateway: &'a Gateway,
+    request: Request<Incoming>,
+    supported: &[&str],
+) -> Result<Dispatch<'a>, Denied> {
+    let (parts, body) = request.into_parts();
+    if parts.uri.authority().is_some()
+        || parts.uri.query().is_some()
+        || parts.headers.contains_key("expect")
+        || parts.headers.contains_key("transfer-encoding")
+        || parts.headers.contains_key("trailer")
+    {
+        return Err(Denied::BadRequest);
+    }
+    let headers = parts
+        .headers
+        .iter()
+        .map(|(k, v)| Ok((k.as_str(), v.to_str().map_err(|_| Denied::BadRequest)?)))
+        .collect::<Result<Vec<_>, Denied>>()?;
+    let bytes = to_bytes(Body::new(body), 4 * 1024 * 1024)
+        .await
+        .map_err(|_| Denied::Limit)?;
+    gateway.validate(
+        parts.method.as_str(),
+        parts.uri.path(),
+        &headers,
+        &bytes,
+        supported,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    #[test]
+    #[ignore = "requires disposable loopback sockets"]
+    fn socket_policy() -> std::io::Result<()> {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(async {
+                let mut server = Listener::bind(0, "demo").await?;
+                let address = server.gateway.bind_address();
+                let key = server
+                    .gateway
+                    .private_key()
+                    .ok_or(std::io::ErrorKind::InvalidData)?
+                    .to_owned();
+                for (path,fields) in [
+                    ("/v1/chat/completions",r#""messages":[{"role":"user","content":"hi"}],"stream":true"#),
+                    ("/v1/messages",r#""messages":[{"role":"user","content":"hi"}],"max_tokens":10"#),
+                    ("/v1/messages/count_tokens",r#""messages":[{"role":"user","content":"hi"}]"#),
+                    ("/v1/completions",r#""prompt":"hi""#),
+                    ("/v1/responses",r#""input":"hi""#),
+                    ("/v1/embeddings",r#""input":"hi""#),
+                ] {
+                    let body=format!(r#"{{"model":"demo",{fields}}}"#);
+                    let input=format!("POST {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {key}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",body.len());
+                    let client=tokio::spawn(async move {
+                        let mut stream=tokio::net::TcpStream::connect(address).await?;
+                        stream.write_all(input.as_bytes()).await?;
+                        let mut out=String::new();
+                        stream.read_to_string(&mut out).await?;
+                        Ok::<_,std::io::Error>(out)
+                    });
+                    server.serve_one(&[path],async |call|{
+                        assert_eq!(call.route,path);
+                        assert_ne!(call.upstream_key,key);
+                        if call.body.and_then(|v|v.get("stream")?.as_bool())==Some(true){
+                            Ok(Reply::Events(Body::from("data: {}\n\ndata: [DONE]\n\n")))
+                        }else{Ok(Reply::Json(Body::from("{}")))}
+                    }).await?;
+                    let out=client.await??;
+                    assert!(out.starts_with("HTTP/1.1 200 "));
+                    assert_eq!(out.contains("text/event-stream") && out.ends_with("[DONE]\n\n"),fields.contains("stream"));
+                }
+                for (path, extra, status) in [
+                    ("/v1/models", "", 200),
+                    ("/v1/models", "Origin: null\r\n", 403),
+                    ("/v1/models?url=file", "", 400),
+                    ("/v1/models", "Authorization: Bearer x\r\n", 400),
+                    ("/v1/other", "", 501),
+                    ("/v1/models", "", 403),
+                ] {
+                    if status == 403 && extra.is_empty() {
+                        server.gateway.revoke();
+                    }
+                    let input = format!(
+                        "GET {path} HTTP/1.1\r\nHost: {address}\r\nX-Api-Key: {key}\r\n{extra}\r\n"
+                    );
+                    let client = tokio::spawn(async move {
+                        let mut stream = tokio::net::TcpStream::connect(address).await?;
+                        stream.write_all(input.as_bytes()).await?;
+                        let mut out = String::new();
+                        stream.read_to_string(&mut out).await?;
+                        Ok::<_, std::io::Error>(out)
+                    });
+                    server
+                        .serve_one(&["/v1/models"], async |call| {
+                            assert_eq!(status, 200);
+                            assert_ne!(call.upstream_key, key);
+                            Ok(Reply::Json(Body::from("[]")))
+                        })
+                        .await?;
+                    let out = client.await??;
+                    assert!(out.starts_with(&format!("HTTP/1.1 {status} ")));
+                    assert!(!out.contains(&key) && !out.contains("access-control-allow-origin"));
+                    assert_eq!(out.ends_with("[]"), status == 200);
+                }
+                Ok(())
+            })
+    }
+}

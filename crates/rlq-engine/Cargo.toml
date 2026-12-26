@@ -15,3 +15,26 @@ serde_json = "1"
 sha2 = "0.11"
 getrandom = "0.4"
 subtle = {version="2",default-features=false}
+
+[features]
+gateway-http = ["dep:axum", "dep:hyper", "dep:hyper-util", "dep:tokio"]
+
+[dependencies.axum]
+version = "0.8"
+default-features = false
+optional = true
+
+[dependencies.hyper]
+version = "1"
+features = ["server", "http1"]
+optional = true
+
+[dependencies.hyper-util]
+version = "0.1"
+features = ["tokio"]
+optional = true
+
+[dependencies.tokio]
+version = "1"
+features = ["net", "time", "rt", "io-util"]
+optional = true

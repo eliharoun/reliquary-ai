@@ -133,6 +133,7 @@ impl Gateway {
             if data.get("model").and_then(serde_json::Value::as_str) != Some(self.model.as_str()) {
                 return Err(Forbidden);
             }
+            validate_text(route, &data)?;
             Some(data)
         };
         Ok(Dispatch {
@@ -152,7 +153,7 @@ fn gateway_rejects_rebinding_and_ambiguous_authority() -> Result<(), Denied> {
         ("Content-Type", "application/json"),
     ];
     let route = "/v1/messages";
-    let body = br#"{"model":"demo"}"#;
+    let body = br#"{"model":"demo","messages":[{"role":"user","content":"hello"}]}"#;
     let call = |h: &[(&str, &str)], b: &[u8]| gateway.validate("POST", route, h, b, &[route]);
     assert_ne!(call(&headers, body)?.upstream_key, key);
     assert!(call(&headers, br#"{"model":"other","model":"demo"}"#).is_err());
@@ -162,6 +163,14 @@ fn gateway_rejects_rebinding_and_ambiguous_authority() -> Result<(), Denied> {
             .validate("POST", route, &headers, body, &[])
             .is_err()
     );
+    for evil in [
+        r#"{"model":"demo","messages":[{"role":"user","content":[{"image_url":"http://example.org"}]}]}"#,
+        r#"{"model":"demo","messages":[{"role":"user","content":"ok"}],"tools":[]}"#,
+        r#"{"model":"demo","messages":[{"role":"user","content":"ok","file":"local"}]}"#,
+        r#"{"model":"demo","input":"wrong route"}"#,
+    ] {
+        assert!(call(&headers, evil.as_bytes()).is_err());
+    }
     for header in [
         ("Origin", "null"),
         ("Origin", "http://localhost:8642.evil"),
@@ -237,5 +246,61 @@ fn bounded_stream_cancel() -> std::io::Result<()> {
     assert_eq!(reader.len(), 49152);
     relay(&mut reader, &mut output, until, || false)?;
     assert_eq!(output, input);
+    Ok(())
+}
+
+#[cfg(feature = "gateway-http")]
+pub mod http;
+
+// Only the text subset has a defined mapping. In particular, never pass
+// engine-specific file readers, media fetches or tool definitions through.
+fn validate_text(route: &str, data: &serde_json::Value) -> Result<(), Denied> {
+    let field = match route {
+        "/v1/completions" => "prompt",
+        "/v1/embeddings" | "/v1/responses" => "input",
+        _ => "messages",
+    };
+    let object = data.as_object().ok_or(BadRequest)?;
+    for (k, v) in object {
+        let allowed = match k.as_str() {
+            "model" => true,
+            k if k == field => {
+                if field == "messages" {
+                    v.as_array().is_some_and(|a| {
+                        !a.is_empty()
+                            && a.len() <= 1024
+                            && a.iter().all(|m| {
+                                m.as_object().is_some_and(|o| o.len() == 2)
+                                    && matches!(
+                                        m.get("role").and_then(|r| r.as_str()),
+                                        Some("system" | "assistant" | "user")
+                                    )
+                                    && m.get("content").is_some_and(|c| c.is_string())
+                            })
+                    })
+                } else {
+                    v.is_string()
+                }
+            }
+            _ if matches!(route, "/v1/embeddings" | "/v1/messages/count_tokens") => false,
+            "stream" => v.is_boolean(),
+            "temperature" => v.as_f64().is_some_and(|n| (0.0..=2.0).contains(&n)),
+            "top_p" => v.as_f64().is_some_and(|n| (0.0..=1.0).contains(&n)),
+            "max_tokens" if route != "/v1/responses" => {
+                v.as_u64().is_some_and(|n| (1..=65536).contains(&n))
+            }
+            "max_output_tokens" if route == "/v1/responses" => {
+                v.as_u64().is_some_and(|n| (1..=65536).contains(&n))
+            }
+            "system" if route == "/v1/messages" => v.is_string(),
+            _ => false,
+        };
+        if !allowed {
+            return Err(Unsupported);
+        }
+    }
+    if !object.contains_key(field) {
+        return Err(BadRequest);
+    }
     Ok(())
 }

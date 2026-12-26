@@ -27,4 +27,4 @@ serde-saphyr = {version="3.2",default-features=false,features=["deserialize"]}
 toml = {version="1",default-features=false,features=["parse","serde","std","display"]}
 
 [features]
-https = ["rlq-source/https"]
+https = ["rlq-source/https", "rlq-engine/gateway-http"]
