@@ -239,7 +239,7 @@ impl Assets {
         }
         let (unit, free) = root.available()?;
         crate::fsx::space([approved.peak_bytes], unit, free, false)
-            .map_err(|_| Failure(io::ErrorKind::StorageFull))?;
+            .map_err(|_| Failure::io(io::ErrorKind::StorageFull))?;
         let mut patches = staging.scratch()?;
         let mut count = 0;
         let report = &approved.report;

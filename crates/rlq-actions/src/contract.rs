@@ -13,6 +13,7 @@ macro_rules! faults {
         pub enum Fault {
             $($name,)+
             ModelAmbiguous(Vec<String>),
+            WriterBusy(rlq_vault::fsx::WriterInfo),
         }
         #[derive(Serialize, JsonSchema)]
         #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -24,6 +25,7 @@ macro_rules! faults {
             fn from(value:Fault)->Self {
                 match value{
                     $(Fault::$name=>Self::$name,)+
+                    Fault::WriterBusy(_)=>Self::Busy,
                     Fault::ModelAmbiguous(_)=>Self::ModelAmbiguous,
                 }
             }
@@ -33,6 +35,16 @@ macro_rules! faults {
 faults! {
     Invalid, Changed, Expired, Busy, Storage, Missing, InsufficientSpace, Damage,
     UnknownIdentity, Offline, Restricted, Paused, Unsupported, Replay, Cancelled, EngineRetained,
+}
+#[test]
+fn writer_info_stays_out_of_generic_errors() {
+    let busy = Fault::WriterBusy(rlq_vault::fsx::WriterInfo {
+        owner: 12345678,
+        started_at: jiff::Timestamp::now(),
+    });
+    assert_eq!(busy.status(), Fault::Busy.status());
+    assert_eq!(serde_json::json!(busy), "BUSY");
+    assert_eq!(format!("{busy:?}"), "WriterBusy(WriterInfo(..))");
 }
 #[test]
 fn ambiguous_fault_keeps_ids_local() {
@@ -53,7 +65,7 @@ impl Fault {
             Self::EngineRetained => (4, "ENGINE_RETAINED"),
             Self::Changed => (4, "PLAN_CHANGED"),
             Self::Expired => (4, "PLAN_EXPIRED"),
-            Self::Busy => (9, "VAULT_BUSY"),
+            Self::Busy | Self::WriterBusy(_) => (9, "VAULT_BUSY"),
             Self::Storage => (6, "CHECK_INCOMPLETE"),
             Self::Missing => (3, "NOT_FOUND"),
             Self::InsufficientSpace => (8, "NOT_ENOUGH_SPACE"),
@@ -72,7 +84,7 @@ impl From<rlq_vault::fsx::Failure> for Fault {
     fn from(e: rlq_vault::fsx::Failure) -> Self {
         use std::io::ErrorKind::*;
         match e.0 {
-            WouldBlock => Self::Busy,
+            WouldBlock => e.1.map_or(Self::Busy, Self::WriterBusy),
             AlreadyExists => Self::Changed,
             NotFound => Self::Missing,
             StorageFull => Self::InsufficientSpace,

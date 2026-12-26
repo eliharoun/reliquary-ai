@@ -1,6 +1,7 @@
 //! Unix descriptor-relative primitives. The root handle must come from an
 //! authorised directory. Do not use on media without reliable exclusion.
 mod access;
+mod contention;
 use super::{Failure, install_named};
 use crate::{paths, records::Identity};
 pub use access::AccessFile;
@@ -13,7 +14,7 @@ use std::{
 use zeroize::Zeroizing;
 
 type Result<T> = std::result::Result<T, Failure>;
-const INVALID: Failure = Failure(io::ErrorKind::InvalidData);
+const INVALID: Failure = Failure::io(io::ErrorKind::InvalidData);
 const PRIVATE: Mode = Mode::RUSR.union(Mode::WUSR);
 fn ensure(ok: bool) -> Result<()> {
     if ok { Ok(()) } else { Err(INVALID) }
@@ -147,7 +148,7 @@ impl Directory {
         self.controlled()?;
         let (unit, free) = self.available()?;
         super::space([bytes.len() as u64], unit, free, false)
-            .map_err(|_| Failure(io::ErrorKind::StorageFull))?;
+            .map_err(|_| Failure::io(io::ErrorKind::StorageFull))?;
         self.put_new(name, bytes)?;
         self.require_private_data(name)?;
         ensure(
@@ -204,7 +205,7 @@ impl Directory {
         ensure(meta.uid() == uid && meta.mode() & 0o077 == 0)?;
         let mut secret = Zeroizing::new([0u8; 32]);
         let file = match self.read("identity.key") {
-            Err(Failure(io::ErrorKind::NotFound)) if create => {
+            Err(Failure(io::ErrorKind::NotFound, ..)) if create => {
                 getrandom::fill(secret.as_mut()).map_err(|_| INVALID)?;
                 self.put_new("identity.key", secret.as_ref())?;
                 self.read("identity.key")?
@@ -218,7 +219,24 @@ impl Directory {
         Ok(Identity(ed25519_dalek::SigningKey::from_bytes(&secret)))
     }
     pub fn lock(&self, host: uuid::Uuid) -> Result<Writer<'_>> {
-        let mut locked = ExclusiveFile::acquire(self.open("lock", OFlags::RDWR | OFlags::CREATE)?)?;
+        self.lock_record(host, false)
+    }
+    pub(crate) fn vault_lock(&self, host: uuid::Uuid) -> Result<Writer<'_>> {
+        self.lock_record(host, true)
+    }
+    fn lock_record(&self, host: uuid::Uuid, vault: bool) -> Result<Writer<'_>> {
+        let file = self.open("lock", OFlags::RDWR | OFlags::CREATE)?;
+        match file.try_lock() {
+            Ok(()) => (),
+            Err(std::fs::TryLockError::WouldBlock) if vault => {
+                return Err(Failure(
+                    io::ErrorKind::WouldBlock,
+                    self.contended_writer(&file).ok(),
+                ));
+            }
+            Err(e) => return Err(io::Error::from(e).into()),
+        }
+        let mut locked = ExclusiveFile(file);
         let handle = &mut locked.0;
         self.same("lock", handle)?;
         let owner = serde_json::json!({"pid":std::process::id(),"host":host,"instance":uuid::Uuid::now_v7(),"started_at":jiff::Timestamp::now().to_string()});
@@ -308,7 +326,7 @@ impl Directory {
     fn read_settings(&self, name: &str, limit: u64) -> Result<Option<String>> {
         self.controlled()?;
         let file = match self.read(name) {
-            Err(Failure(io::ErrorKind::NotFound)) => return Ok(None),
+            Err(Failure(io::ErrorKind::NotFound, ..)) => return Ok(None),
             result => result?,
         };
         let before = Stamp::read(&file)?;
@@ -328,7 +346,7 @@ impl Directory {
     pub fn local_id(&self, create: bool) -> Result<uuid::Uuid> {
         self.private()?;
         let file = match self.read("host.id") {
-            Err(Failure(io::ErrorKind::NotFound)) if create => {
+            Err(Failure(io::ErrorKind::NotFound, ..)) if create => {
                 let id = uuid::Uuid::now_v7();
                 self.put_new("host.id", id.to_string().as_bytes())?;
                 self.read("host.id")?
@@ -342,7 +360,7 @@ impl Directory {
     pub fn pin(&self, vault: uuid::Uuid, model: uuid::Uuid) -> Result<Option<crate::records::Pin>> {
         self.private()?;
         let file = match self.read(&format!("{vault}-{model}.pin")) {
-            Err(Failure(io::ErrorKind::NotFound)) => return Ok(None),
+            Err(Failure(io::ErrorKind::NotFound, ..)) => return Ok(None),
             result => result?,
         };
         let meta = file.metadata()?;
@@ -477,7 +495,7 @@ impl Directory {
         let mut dir = self.copy_handle()?;
         for part in path.split('/') {
             dir = match dir.child(part) {
-                Err(Failure(io::ErrorKind::NotFound)) if create => {
+                Err(Failure(io::ErrorKind::NotFound, ..)) if create => {
                     dir.controlled()?;
                     dir.mkdir(part)?
                 }
@@ -532,7 +550,7 @@ impl Directory {
         self.copy_tracked(path, source, expected, |bytes| {
             if until_check < bytes {
                 if self.available()?.1 < remaining.saturating_add(2 << 30) {
-                    return Err(Failure(io::ErrorKind::StorageFull));
+                    return Err(Failure::io(io::ErrorKind::StorageFull));
                 }
                 until_check = 8 << 20;
             }
@@ -681,7 +699,7 @@ impl Part<'_> {
     pub fn sidecar(&self) -> Result<Option<Vec<u8>>> {
         self.dir.same("data.part", &self.file.0)?;
         let file = match self.dir.read("data.part.json") {
-            Err(Failure(io::ErrorKind::NotFound)) => return Ok(None),
+            Err(Failure(io::ErrorKind::NotFound, ..)) => return Ok(None),
             r => r?,
         };
         let mut buf = Vec::new();
@@ -707,7 +725,7 @@ impl Part<'_> {
             free,
             false,
         )
-        .map_err(|_| Failure(io::ErrorKind::StorageFull))?;
+        .map_err(|_| Failure::io(io::ErrorKind::StorageFull))?;
         let replace = self.sidecar()?.is_some();
         self.file.0.write_all_at(bytes, offset)?;
         #[cfg(test)]
@@ -768,7 +786,7 @@ impl Directory {
         self.controlled()?;
         let replace = match self.read("drives.json") {
             Ok(_) => true,
-            Err(Failure(io::ErrorKind::NotFound)) => false,
+            Err(Failure(io::ErrorKind::NotFound, ..)) => false,
             Err(e) => return Err(e),
         };
         super::install_named(&self.file, "drives.json", data, replace, |_| {})
@@ -855,7 +873,7 @@ impl Directory {
         ensure(paths::component(name) && bytes.len() <= 4096)?;
         let replace = match self.read(name) {
             Ok(_) => true,
-            Err(Failure(io::ErrorKind::NotFound)) => false,
+            Err(Failure(io::ErrorKind::NotFound, ..)) => false,
             Err(e) => return Err(e),
         };
         install_named(&self.file, name, bytes, replace, |_| {})
@@ -880,7 +898,8 @@ impl Directory {
     pub fn private_member(&self, path: &str, size: u64) -> Result<Incoming> {
         self.controlled()?;
         let (unit, free) = self.available()?;
-        super::space([size], unit, free, false).map_err(|_| Failure(io::ErrorKind::StorageFull))?;
+        super::space([size], unit, free, false)
+            .map_err(|_| Failure::io(io::ErrorKind::StorageFull))?;
         let (dir, name) = self.parent_of(path, true)?;
         let file = dir.fresh(name)?;
         Ok(Incoming {
@@ -898,7 +917,7 @@ impl Incoming {
         ensure(offset == self.position && end <= self.size && !bytes.is_empty())?;
         let (unit, free) = self.dir.available()?;
         super::space([bytes.len() as u64], unit, free, false)
-            .map_err(|_| Failure(io::ErrorKind::StorageFull))?;
+            .map_err(|_| Failure::io(io::ErrorKind::StorageFull))?;
         self.dir.controlled()?;
         self.dir.same(&self.name, &self.file)?;
         self.file.write_all(bytes)?;
@@ -1028,7 +1047,7 @@ impl Writer<'_> {
         self.dir.controlled()?;
         let replace = match self.dir.read("usage.json") {
             Ok(_) => true,
-            Err(Failure(io::ErrorKind::NotFound)) => false,
+            Err(Failure(io::ErrorKind::NotFound, ..)) => false,
             Err(e) => return Err(e),
         };
         super::install_named(&self.dir.file, "usage.json", data, replace, |_| {})?;
@@ -1094,7 +1113,7 @@ impl Directory {
         let mut secret = Zeroizing::new([0; 32]);
         let name = "agent-signing.key";
         let file = match self.read(name) {
-            Err(Failure(io::ErrorKind::NotFound)) if create => {
+            Err(Failure(io::ErrorKind::NotFound, ..)) if create => {
                 getrandom::fill(secret.as_mut()).map_err(|_| INVALID)?;
                 self.put_new(name, secret.as_ref())?;
                 self.read(name)?
@@ -1123,7 +1142,7 @@ impl Directory {
             self.verify()?;
             let replace = match self.read(&name) {
                 Ok(_) => true,
-                Err(Failure(io::ErrorKind::NotFound)) => false,
+                Err(Failure(io::ErrorKind::NotFound, ..)) => false,
                 Err(e) => return Err(e),
             };
             install_named(&self.file, &name, &data, replace, |_| {})?;
@@ -1434,7 +1453,7 @@ fn inherited_descriptions_do_not_extend_locks()
     assert!(dir.worker_running(id)?);
     assert!(matches!(
         dir.part(),
-        Err(Failure(io::ErrorKind::WouldBlock))
+        Err(Failure(io::ErrorKind::WouldBlock, ..))
     ));
     drop(worker);
     drop(part);

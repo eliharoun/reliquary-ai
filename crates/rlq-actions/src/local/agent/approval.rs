@@ -666,7 +666,7 @@ impl Meter<'_> {
         if self.total == 0 {
             return match step {
                 disk::TransferStep::Publish => Ok(()),
-                _ => Err(Failure(ErrorKind::InvalidData)),
+                _ => Err(Failure::io(ErrorKind::InvalidData)),
             };
         }
         match step {
@@ -675,7 +675,7 @@ impl Meter<'_> {
                 let next = prior
                     .checked_add(n)
                     .filter(|v| *v <= self.total)
-                    .ok_or(Failure(ErrorKind::InvalidData))?;
+                    .ok_or(Failure::io(ErrorKind::InvalidData))?;
                 self.done.set(next);
                 if prior != 0 && (prior >> 23) == (next >> 23) {
                     return Ok(());
@@ -683,9 +683,11 @@ impl Meter<'_> {
                 self.local
                     .agent_put(self.id, Progress, &next.to_be_bytes())?;
                 match self.local.agent_read(self.id, TransferGate) {
-                    Err(Failure(ErrorKind::NotFound)) => return Ok(()),
+                    Err(Failure(ErrorKind::NotFound, ..)) => return Ok(()),
                     Err(e) => return Err(e),
-                    Ok(value) if value != b"stop" => return Err(Failure(ErrorKind::InvalidData)),
+                    Ok(value) if value != b"stop" => {
+                        return Err(Failure::io(ErrorKind::InvalidData));
+                    }
                     _ => {}
                 }
             }
@@ -700,7 +702,7 @@ impl Meter<'_> {
             }
         }
         self.stopped.set(true);
-        Err(Failure(ErrorKind::Interrupted))
+        Err(Failure::io(ErrorKind::Interrupted))
     }
 }
 

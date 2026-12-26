@@ -26,7 +26,7 @@ fn retire(
             catalogue.engine_recovery.remove(vault);
         }
     }
-    persist_catalogue(local, catalogue).map_err(|_| Failure(ErrorKind::InvalidData))
+    persist_catalogue(local, catalogue).map_err(|_| Failure::io(ErrorKind::InvalidData))
 }
 impl Context {
     pub fn select_engine_removal(

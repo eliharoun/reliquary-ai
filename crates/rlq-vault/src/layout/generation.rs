@@ -34,7 +34,7 @@ fn marker(dir: &Directory, name: &str, max: u64) -> Result<Marker> {
 fn writer(dir: &Directory) -> Result<Option<Marker>> {
     match marker(dir, "lock", 4096) {
         Ok(value) => Ok(Some(value)),
-        Err(Failure(io::ErrorKind::NotFound)) => Ok(None),
+        Err(Failure(io::ErrorKind::NotFound, ..)) => Ok(None),
         Err(e) => Err(e),
     }
 }

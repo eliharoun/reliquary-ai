@@ -1384,6 +1384,22 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
         Fault::Changed => "changed",
         Fault::EngineRetained => "engine-retained",
         Fault::Expired => "expired",
+        Fault::WriterBusy(info) => {
+            let owner = format!("{:016x}", info.owner);
+            let started = info.started_at.to_string();
+            let message = format!(
+                "{}\n{} {}\n{} {}",
+                t("busy"),
+                t("busy-owner"),
+                owner,
+                t("busy-start"),
+                started
+            );
+            return (
+                status,
+                json!({"schema":1,"action":action,"ok":false,"error":{"code":code,"message":message,"owner":owner,"started_at":started,"safe":t("safe"),"next":["rlq log"]},"warnings":[]}),
+            );
+        }
         Fault::Busy => "busy",
         Fault::Storage => "failed",
         Fault::Missing => "not-found",

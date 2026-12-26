@@ -39,7 +39,7 @@ fn inspect(journal: &Directory, report: &mut JournalReport) -> Result<()> {
         remaining = remaining.checked_sub(stamp.len).ok_or(Fault::Unsupported)?;
         let result = replay(std::io::BufReader::new((&file).take(stamp.len)), |event| {
             if event.month()? != *name {
-                return Err(Failure(ErrorKind::InvalidData));
+                return Err(Failure::io(ErrorKind::InvalidData));
             }
             Ok(())
         });
@@ -50,7 +50,7 @@ fn inspect(journal: &Directory, report: &mut JournalReport) -> Result<()> {
         match result {
             Ok(true) => report.torn += 1,
             Ok(false) => (),
-            Err(Failure(ErrorKind::InvalidData)) => report.invalid += 1,
+            Err(Failure(ErrorKind::InvalidData, ..)) => report.invalid += 1,
             Err(e) => return Err(e.into()),
         }
     }

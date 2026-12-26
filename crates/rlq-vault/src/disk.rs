@@ -25,15 +25,15 @@ pub use runtime_removal::{RuntimeCleanup, RuntimeRemoval};
 mod publish;
 pub use publish::{DownloadHint, unfinished};
 type Result<T> = std::result::Result<T, Failure>;
-const BAD: Failure = Failure(io::ErrorKind::InvalidData);
+const BAD: Failure = Failure::io(io::ErrorKind::InvalidData);
 fn ensure(ok: bool) -> Result<()> {
     if ok { Ok(()) } else { Err(BAD) }
 }
 impl From<scan::Error> for Failure {
     fn from(e: scan::Error) -> Self {
         match e {
-            scan::Error::Io(k) => Failure(k),
-            scan::Error::Cancelled => Failure(io::ErrorKind::Interrupted),
+            scan::Error::Io(k) => Failure::io(k),
+            scan::Error::Cancelled => Failure::io(io::ErrorKind::Interrupted),
             _ => BAD,
         }
     }
@@ -46,7 +46,7 @@ impl From<Failure> for scan::Error {
 fn maybe<T>(r: Result<T>) -> Result<Option<T>> {
     match r {
         Ok(v) => Ok(Some(v)),
-        Err(Failure(io::ErrorKind::NotFound)) => Ok(None),
+        Err(Failure(io::ErrorKind::NotFound, ..)) => Ok(None),
         Err(e) => Err(e),
     }
 }
@@ -610,7 +610,7 @@ pub fn cost(plan: &Inventory, unit: u64, available: u64) -> Result<u64> {
         available,
         false,
     )
-    .map_err(|_| Failure(io::ErrorKind::StorageFull))
+    .map_err(|_| Failure::io(io::ErrorKind::StorageFull))
 }
 
 /// Seal an explicitly approved, local archive in an exclusively controlled vault.
@@ -722,7 +722,7 @@ pub fn archive_tracked(
             pin: check.pin,
         });
     }
-    let leaf = available.ok_or(Failure(io::ErrorKind::AlreadyExists))?;
+    let leaf = available.ok_or(Failure::io(io::ErrorKind::AlreadyExists))?;
     let expected_files = plan
         .files
         .iter()
@@ -1056,7 +1056,7 @@ fn repair_locked(
         (raw.len() as u64 + signature.len() as u64 + sums.len() as u64) * 2
     };
     crate::fsx::space([scratch, needed, metadata_space], unit, free, false)
-        .map_err(|_| Failure(io::ErrorKind::StorageFull))?;
+        .map_err(|_| Failure::io(io::ErrorKind::StorageFull))?;
     let mut patches = vault.staging.scratch()?;
     let mut count = 0;
     if report.damaged_blocks != 0 {
@@ -1354,7 +1354,7 @@ fn materialize(
     let mut pending = Vec::<u8>::new();
     pending
         .try_reserve_exact(8 << 20)
-        .map_err(|_| Failure(io::ErrorKind::OutOfMemory))?;
+        .map_err(|_| Failure::io(io::ErrorKind::OutOfMemory))?;
     let mut current = String::new();
     let mut offset = 0;
     let mut flush = |path: &str, start: u64, buf: &mut Vec<u8>| -> Result<()> {

@@ -10,7 +10,7 @@ use uuid::Uuid;
 mod generation;
 pub use generation::Generation;
 type Result<T> = std::result::Result<T, Failure>;
-const INVALID: Failure = Failure(io::ErrorKind::InvalidData);
+const INVALID: Failure = Failure::io(io::ErrorKind::InvalidData);
 
 pub struct Vault {
     pub id: Uuid,
@@ -124,10 +124,10 @@ impl Vault {
     }
     pub fn writer(&self, host: Uuid) -> Result<Transaction<'_>> {
         if self.needs_upgrade() {
-            return Err(Failure(io::ErrorKind::Unsupported));
+            return Err(Failure::io(io::ErrorKind::Unsupported));
         }
         self.unchanged()?;
-        let guard = self.control.lock(host)?;
+        let guard = self.control.vault_lock(host)?;
         self.unchanged()?;
         Ok(Transaction {
             vault: self,
@@ -268,7 +268,7 @@ impl Transaction<'_> {
         fn exists(result: Result<Directory>) -> Result<bool> {
             match result {
                 Ok(_) => Ok(true),
-                Err(Failure(io::ErrorKind::NotFound)) => Ok(false),
+                Err(Failure(io::ErrorKind::NotFound, ..)) => Ok(false),
                 Err(e) => Err(e),
             }
         }

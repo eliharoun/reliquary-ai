@@ -178,7 +178,7 @@ mod apple {
             {"DeviceIdentifier":"disk3","APFSPhysicalStores":[{"DeviceIdentifier":"disk1"},{"DeviceIdentifier":"disk0s3"}],"APFSVolumes":[{"DeviceIdentifier":"disk3s1"}]},
             {"DeviceIdentifier":"disk1"}
         ]});
-        let bad = super::super::Failure(std::io::ErrorKind::InvalidData);
+        let bad = super::super::Failure::io(std::io::ErrorKind::InvalidData);
         let map = parse(&doc).ok_or(bad)?;
         assert!(
             !map.get("disk2s1")

@@ -75,7 +75,7 @@ fn parent(path: &Path) -> Result<(Directory, &str)> {
 fn optional<T>(value: std::result::Result<T, Failure>) -> Result<Option<T>> {
     match value {
         Ok(v) => Ok(Some(v)),
-        Err(Failure(ErrorKind::NotFound)) => Ok(None),
+        Err(Failure(ErrorKind::NotFound, ..)) => Ok(None),
         Err(e) => Err(e.into()),
     }
 }
@@ -2154,7 +2154,7 @@ impl Context {
                         emit("delete-staged", None, 0);
                         disposal::retire(&mut catalogue, &key)
                             .and_then(|_| disposal::persist(&local, &catalogue))
-                            .map_err(|_| Failure(ErrorKind::InvalidData))?;
+                            .map_err(|_| Failure::io(ErrorKind::InvalidData))?;
                         emit("delete-retired", None, 0);
                         Ok(())
                     })?;

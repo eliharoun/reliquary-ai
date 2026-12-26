@@ -940,7 +940,7 @@ impl Snapshot {
         fn folder(parent: &Directory, name: &str) -> Result<Directory> {
             let dir = match parent.child(name) {
                 Ok(d) => d,
-                Err(Failure(io::ErrorKind::NotFound)) => {
+                Err(Failure(io::ErrorKind::NotFound, ..)) => {
                     parent.mkdir(name).map_err(|_| Error::Storage)?
                 }
                 Err(_) => return Err(Error::Storage),
@@ -969,7 +969,7 @@ impl Snapshot {
             let retry = format!("{key}-retry");
             let retry_exists = match result.directory.child(&retry) {
                 Ok(_) => true,
-                Err(Failure(io::ErrorKind::NotFound)) => false,
+                Err(Failure(io::ErrorKind::NotFound, ..)) => false,
                 Err(_) => return Err(Error::Storage),
             };
             let mut attempt = |name: &str| -> Result<(u64, String)> {

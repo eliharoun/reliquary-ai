@@ -171,7 +171,7 @@ fn f14_v11_r03_independent_read() -> Test {
     assert!(parse(br#"{"x":{"k":1,"k":2}}"#).is_err());
     *record
         .get_mut("total_bytes")
-        .ok_or(Failure(std::io::ErrorKind::InvalidData))? = json!(42);
+        .ok_or(Failure::io(std::io::ErrorKind::InvalidData))? = json!(42);
     assert!(identity.sign(record.to_string().as_bytes()).is_err());
     root.mkdir("files")?.put_new("café demo", payload)?;
     root.put_new("SHA256SUMS", sums.as_bytes())?;
@@ -353,7 +353,7 @@ fn higher_reader_refuses_writer() -> Test {
     Ok(())
 }
 fn super_record(bytes: &[u8]) -> Result<serde_json::Value, Failure> {
-    parse(bytes).map_err(|_| Failure(std::io::ErrorKind::InvalidData))
+    parse(bytes).map_err(|_| Failure::io(std::io::ErrorKind::InvalidData))
 }
 
 #[test]
@@ -392,7 +392,7 @@ fn f11_disk_seal_check_and_repair() -> Test {
     let mut broken = bytes.clone();
     broken
         .get_mut(65534..65538)
-        .ok_or(Failure(std::io::ErrorKind::InvalidInput))?
+        .ok_or(Failure::io(std::io::ErrorKind::InvalidInput))?
         .fill(0);
     fs::write(&file, &broken)?;
     fs::remove_file(path.join("files/empty"))?;
@@ -716,5 +716,36 @@ fn reader_generation_never_locks_and_detects_reuse() -> Test {
     fs::remove_file(&lock)?;
     symlink(path.join("old"), &lock)?;
     assert!(v.generation(&path).is_err());
+    Ok(())
+}
+
+#[test]
+fn contention_reports_only_vault_acquisitions() -> Test {
+    use rlq_vault::layout::Vault;
+    let (_tmp, root) = fixture();
+    let profile = root.mkdir("profile")?;
+    let host = profile.local_id(true)?;
+    let v = Vault::create(
+        &root,
+        "drive",
+        "test",
+        &profile.identity_key(true)?,
+        b"fixture",
+    )?;
+    let _private = profile.lock(host)?;
+    assert!(matches!(
+        profile.lock(host),
+        Err(Failure(std::io::ErrorKind::WouldBlock, None))
+    ));
+    let observe = || match v.writer(host) {
+        Err(Failure(std::io::ErrorKind::WouldBlock, Some(info))) => Ok(info),
+        _ => Err(Failure::io(std::io::ErrorKind::InvalidData)),
+    };
+    let guard = v.writer(host)?;
+    let first = observe()?;
+    assert_eq!(first, observe()?);
+    drop(guard);
+    let _next = v.writer(host)?;
+    assert_ne!(first.owner, observe()?.owner);
     Ok(())
 }

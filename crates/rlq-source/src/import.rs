@@ -7,7 +7,7 @@ use std::{
     collections::BTreeMap,
     io::{self, Read},
 };
-const BAD: Failure = Failure(io::ErrorKind::InvalidData);
+const BAD: Failure = Failure::io(io::ErrorKind::InvalidData);
 type Result<T> = std::result::Result<T, Failure>;
 fn ensure(b: bool) -> Result<()> {
     if b { Ok(()) } else { Err(BAD) }
@@ -153,7 +153,7 @@ pub fn candidates(root: &Directory, kind: &str) -> Result<Vec<(String, Option<St
     fn child(d: &Directory, name: &str) -> Result<Option<Directory>> {
         match d.child(name) {
             Ok(dir) => Ok(Some(dir)),
-            Err(Failure(io::ErrorKind::NotFound)) => Ok(None),
+            Err(Failure(io::ErrorKind::NotFound, ..)) => Ok(None),
             Err(e) => Err(e),
         }
     }

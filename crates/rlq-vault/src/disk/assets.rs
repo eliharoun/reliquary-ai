@@ -163,7 +163,7 @@ impl Assets {
         root.require_local_write()?;
         let (unit, free) = root.available()?;
         crate::fsx::space(self.sizes().into_iter().chain([unit]), unit, free, false)
-            .map_err(|_| Failure(io::ErrorKind::StorageFull))?;
+            .map_err(|_| Failure::io(io::ErrorKind::StorageFull))?;
         let payload = if self.source {
             None
         } else {

@@ -17,7 +17,7 @@ pub const TARGETS: [&str; 5] = [
     "x86_64-unknown-linux-musl",
 ];
 type Result<T> = std::result::Result<T, Failure>;
-const BAD: Failure = Failure(io::ErrorKind::InvalidData);
+const BAD: Failure = Failure::io(io::ErrorKind::InvalidData);
 const FILE: &str = "kit.tar.gz";
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -106,7 +106,7 @@ impl Media {
             free,
             false,
         )
-        .map_err(|_| Failure(io::ErrorKind::StorageFull))?;
+        .map_err(|_| Failure::io(io::ErrorKind::StorageFull))?;
         charged.checked_sub(2 << 30).ok_or(BAD)
     }
     fn leaf(&self) -> String {
@@ -128,7 +128,7 @@ impl Media {
                 self.compare(dir)?;
                 Ok(true)
             }
-            Err(Failure(io::ErrorKind::NotFound)) => Ok(false),
+            Err(Failure(io::ErrorKind::NotFound, ..)) => Ok(false),
             Err(e) => Err(e),
         }
     }
@@ -157,7 +157,7 @@ impl Media {
             tx.verify()?;
             let (unit, free) = stage.available()?;
             fsx::space([remaining], unit, free, false)
-                .map_err(|_| Failure(io::ErrorKind::StorageFull))?;
+                .map_err(|_| Failure::io(io::ErrorKind::StorageFull))?;
             let n = remaining.min(buf.len() as u64) as usize;
             let piece = buf.get_mut(..n).ok_or(BAD)?;
             file.read_exact(piece)?;

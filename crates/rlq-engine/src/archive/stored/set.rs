@@ -124,7 +124,7 @@ impl<'a> BundlePlan<'a> {
     fn ready_dir(&self) -> Result<Option<Directory>, Failure> {
         match self.staging.child(&self.ready) {
             Ok(dir) => Ok(Some(dir)),
-            Err(rlq_vault::fsx::Failure(std::io::ErrorKind::NotFound)) => Ok(None),
+            Err(rlq_vault::fsx::Failure(std::io::ErrorKind::NotFound, ..)) => Ok(None),
             Err(err) => Err(err.into()),
         }
     }

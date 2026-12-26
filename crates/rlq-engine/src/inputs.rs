@@ -65,7 +65,7 @@ mod unix {
             context: u64,
             vault_path: &Path,
         ) -> Result<(Self, InputSummary), Failure> {
-            let bad = Failure(ErrorKind::InvalidData);
+            let bad = Failure::io(ErrorKind::InvalidData);
             let valid = || -> Result<(), Failure> {
                 if root.canonicalize()?.as_os_str() != root.as_os_str()
                     || Directory::absolute(root)?.identity() != dir.identity()

@@ -107,4 +107,6 @@ Generate input, output, plan, event and error schemas from the action types into
 | 10 | SOURCE_RESTRICTED | Access requirement, terms or identity restriction |
 | 130 | CANCELLED | User interruption |
 
+On Unix, a contended vault writer can report `error.owner` (a 16-character hexadecimal pseudonym for this acquisition) and `error.started_at` (UTC). Both fields describe the last stable record observed during contention. Treat them as untrusted hints. The file can still show the previous writer briefly during a handoff. Never use this information to signal a process or take ownership. Omit both fields for unreadable, changing or malformed records and for private profile locks. Keep exit 9 in each case.
+
 For batch checks include every model and any unexamined items. If any required verification fails return 6 even when other models pass. For multiple failures return the principal blocking reason and include the rest in data or error details. Never return success for a partially completed request.

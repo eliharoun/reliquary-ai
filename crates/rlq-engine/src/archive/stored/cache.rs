@@ -152,7 +152,7 @@ impl<'a> CachePlan<'a> {
                 plan.cache_present = true;
                 plan.cache_peak_bytes = 0;
             }
-            Err(rlq_vault::fsx::Failure(ErrorKind::NotFound)) => (),
+            Err(rlq_vault::fsx::Failure(ErrorKind::NotFound, ..)) => (),
             Err(_) => return Err(Payload),
         }
         home.verify()?;
@@ -244,7 +244,7 @@ impl<'a> CachePlan<'a> {
             if peak(&data, unit)? != self.cache_peak_bytes
                 || !matches!(
                     home.child(&name),
-                    Err(rlq_vault::fsx::Failure(ErrorKind::NotFound))
+                    Err(rlq_vault::fsx::Failure(ErrorKind::NotFound, ..))
                 )
             {
                 return Err(Payload);

@@ -3,10 +3,25 @@
 use std::{fmt, fs::File, io};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Failure(pub io::ErrorKind);
+pub struct Failure(pub io::ErrorKind, pub Option<WriterInfo>);
+impl Failure {
+    pub const fn io(kind: io::ErrorKind) -> Self {
+        Self(kind, None)
+    }
+}
+impl fmt::Debug for WriterInfo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("WriterInfo(..)")
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct WriterInfo {
+    pub owner: u64,
+    pub started_at: jiff::Timestamp,
+}
 impl From<io::Error> for Failure {
     fn from(e: io::Error) -> Self {
-        Self(e.kind())
+        Self::io(e.kind())
     }
 }
 impl fmt::Display for Failure {
@@ -25,7 +40,7 @@ pub enum Record {
 #[cfg(any(unix, test))]
 fn temporary() -> Result<String, Failure> {
     let mut random = [0u8; 16];
-    getrandom::fill(&mut random).map_err(|_| Failure(io::ErrorKind::Other))?;
+    getrandom::fill(&mut random).map_err(|_| Failure::io(io::ErrorKind::Other))?;
     let bytes = u128::from_le_bytes(random);
     Ok(format!(".rlq-{bytes:032x}.tmp"))
 }
@@ -100,7 +115,7 @@ fn install_named(
             || opened.st_ino != current.st_ino
             || current.st_nlink != 1
         {
-            return Err(Failure(io::ErrorKind::InvalidData));
+            return Err(Failure::io(io::ErrorKind::InvalidData));
         }
         if replace {
             let old = fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
@@ -108,7 +123,7 @@ fn install_named(
                 || old.st_nlink != 1
                 || old.st_dev != opened.st_dev
             {
-                return Err(Failure(io::ErrorKind::InvalidData));
+                return Err(Failure::io(io::ErrorKind::InvalidData));
             }
             fs::renameat(parent, &tmp, parent, name)?;
         } else {
@@ -136,7 +151,7 @@ fn install_named(
 
 #[cfg(not(unix))]
 fn install(_: &File, _: Record, _: &[u8], _: bool, _: impl FnMut(())) -> Result<(), Failure> {
-    Err(Failure(io::ErrorKind::Unsupported))
+    Err(Failure::io(io::ErrorKind::Unsupported))
 }
 #[cfg(test)]
 mod tests;
@@ -204,12 +219,12 @@ pub struct Event {
 impl Event {
     pub fn month(&self) -> Result<String, Failure> {
         if !self.time.ends_with('Z') || self.time.parse::<jiff::Timestamp>().is_err() {
-            return Err(Failure(io::ErrorKind::InvalidData));
+            return Err(Failure::io(io::ErrorKind::InvalidData));
         }
         let month = self
             .time
             .get(..7)
-            .ok_or(Failure(io::ErrorKind::InvalidData))?;
+            .ok_or(Failure::io(io::ErrorKind::InvalidData))?;
         Ok(format!("{month}.jsonl"))
     }
     pub fn line(&self) -> Result<String, Failure> {
@@ -219,14 +234,14 @@ impl Event {
                 || key.len() > 64
                 || !key.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
             {
-                return Err(Failure(io::ErrorKind::InvalidData));
+                return Err(Failure::io(io::ErrorKind::InvalidData));
             }
         }
         if self.inputs.len() > 256 {
-            return Err(Failure(io::ErrorKind::InvalidData));
+            return Err(Failure::io(io::ErrorKind::InvalidData));
         }
         let mut line =
-            serde_json::to_string(self).map_err(|_| Failure(io::ErrorKind::InvalidData))?;
+            serde_json::to_string(self).map_err(|_| Failure::io(io::ErrorKind::InvalidData))?;
         line.push('\n');
         Ok(line)
     }
@@ -237,7 +252,7 @@ pub fn replay(
     mut visit: impl FnMut(Event) -> Result<(), Failure>,
 ) -> Result<bool, Failure> {
     use io::{BufRead, Read};
-    let invalid = Failure(io::ErrorKind::InvalidData);
+    let invalid = Failure::io(io::ErrorKind::InvalidData);
     let mut buf = Vec::new();
     loop {
         buf.clear();
