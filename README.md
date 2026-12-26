@@ -545,8 +545,32 @@ requires the drive to remain attached. The estimate covers weight bytes
 only. On Apple Silicon an Ollama preview also checks the CLI in
 `/Applications/Ollama.app` against the exact build tested with an isolated
 import. A match shows `tested_cli_version`. This check never starts Ollama,
-connects to a server or authorizes an import. Actual imports from Reliquary
-remain unavailable.
+connects to a server or authorizes an import. Use the separate command below to request an import.
+
+### Import into local Ollama
+
+The HTTPS build on Apple Silicon supports the tested Ollama 0.35.1 CLI.
+Start your trusted local service separately. Confirm it listens on
+`127.0.0.1:11434`, cloud forwarding is disabled and the folder is its
+existing private models root on APFS. The service can keep or forward
+weights. Its version response cannot authenticate the listener or establish
+the folder it uses. Only proceed if you trust it with the full model.
+
+Choose one intact, confirmed single-file chat GGUF that fits the host.
+Set `STORE` to the absolute models root and replace `MODEL` with its
+Reliquary ID. Check the destination tag, copy size and peak storage before
+approving. The dry run makes no connection.
+
+```sh
+rlq --json import-ollama MODEL --provider-folder "$STORE" --dry-run > import-plan.json
+rlq --apply-plan import-plan.json --yes import-ollama MODEL --provider-folder "$STORE"
+```
+
+The second command sends a verified private copy to Ollama. The original
+stays in the vault. The result names the new `reliquary/<plan-id>` tag
+after checking the provider manifest, blobs and original. A failed or
+interrupted import can leave provider data. Check the tag before making a
+fresh plan. Offline mode refuses this command. No inference runs.
 
 ### Estimate memory without starting a model
 

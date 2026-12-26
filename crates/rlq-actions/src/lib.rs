@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+pub use rlq_engine::supervision::import_probe_exit;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use rlq_engine::supervision::network_probe_exit;
 mod locale;

@@ -85,7 +85,7 @@ pub(super) fn bounded_descriptors() -> io::Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-fn no_inherited_channels() -> io::Result<()> {
+pub(super) fn no_inherited_channels() -> io::Result<()> {
     for fd in 3..FD_LIMIT {
         // A sandbox denial or an unavailable descriptor filesystem gives
         // no evidence of closure. Require the kernel's bad-descriptor error.

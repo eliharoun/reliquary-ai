@@ -1,0 +1,11 @@
+(version 1)
+(deny default)
+(allow process-exec (literal "/Applications/Ollama.app/Contents/Resources/ollama"))
+(allow sysctl-read file-read-metadata)
+(allow file-read-data file-map-executable
+    (literal "/Applications/Ollama.app/Contents/Resources/ollama")
+    (subpath "/System/Library") (subpath "/usr/lib"))
+(allow file-read-data (literal "/") (literal "/dev/null") (literal "/dev/urandom")
+    (literal (param "ROOT")) (literal (string-append (param "ROOT") "/Modelfile"))
+    (literal (string-append (param "ROOT") "/weights.gguf")))
+(allow network-outbound (remote ip "localhost:PORT_NUMBER"))

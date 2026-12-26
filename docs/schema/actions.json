@@ -2127,6 +2127,38 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "import_ollama",
+            "type": "string"
+          },
+          "folder_digest": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "port": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "model",
+          "folder_digest",
+          "port",
+          "version"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "cache_engine",
             "type": "string"
           },
@@ -3103,6 +3135,12 @@
         },
         "type": "array"
       },
+      "ollama_tag": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "operation_id": {
         "type": "string"
       },
@@ -3613,6 +3651,38 @@
               "signer",
               "commit",
               "missing_digests"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "import_ollama",
+                "type": "string"
+              },
+              "folder_digest": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "port": {
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "model",
+              "folder_digest",
+              "port",
+              "version"
             ],
             "type": "object"
           },

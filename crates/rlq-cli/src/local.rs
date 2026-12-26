@@ -586,6 +586,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             action: EngineCmd::Fetch { .. }
         })
     ) || matches!(&o.command, Some(Cmd::Save(args)) if args.folder.as_ref().is_some_and(|f|!std::path::Path::new(f).is_absolute()))
+        || matches!(&o.command, Some(Cmd::ImportOllama { .. }))
         || stored.as_ref().is_some_and(|p| p.network)
     {
         install_interrupt()?;
@@ -949,6 +950,15 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 6,
                 json!({"schema":1,"action":"open","ok":false,"error":{"code":"NO_VERIFIED_RUNTIME","message":t("open-unavailable"),"inspection":report,"safe":t("safe"),"next":["rlq engines list"]},"warnings":alerts(&cx)}),
             ));
+        }
+        Some(Cmd::ImportOllama {
+            model,
+            provider_folder,
+        }) => {
+            if o.yes && stored.is_none() {
+                return Err(Fault::Invalid);
+            }
+            cx.select_ollama(&model, provider_folder)?
         }
         Some(Cmd::Run {
             model,
@@ -1586,6 +1596,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             }
             warnings
         }
+        Input::ImportOllama { .. } => vec![t("ollama-import-risk")],
         Input::CacheEngine { clear: true, .. } => vec![t("engine-clear-risk")],
         Input::CacheEngine { .. } => vec![t("engine-cache-risk")],
         Input::InstallClient { registration } => vec![
@@ -1733,6 +1744,19 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             if started && matches!(input, Input::Hub { .. } | Input::Web { .. }) =>
         {
             return Ok(resume::stopped(&p, fault));
+        }
+        Err(fault) if started && matches!(input, Input::ImportOllama { .. }) => {
+            let (code, mut value) = error(action, fault);
+            let detail = value
+                .get_mut("error")
+                .and_then(Value::as_object_mut)
+                .ok_or(Fault::Invalid)?;
+            detail.insert("safe".into(), json!(t("ollama-import-partial")));
+            detail.insert(
+                "ollama_tag".into(),
+                json!(format!("reliquary/{}", p.plan_id)),
+            );
+            return Ok((code, value));
         }
         Err(fault) if !sealed.is_empty() => {
             let (code, mut value) = error(action, fault);

@@ -94,6 +94,11 @@ mod namespace;
 #[cfg(target_os = "linux")]
 use namespace::native::Boundary;
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "gateway-http"))]
+mod ollama;
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "gateway-http"))]
+pub use ollama::{import, import_probe_exit};
+
 mod assets;
 use crate::archive::stored::SelectedCode;
 use crate::inputs::SelectedInputs;

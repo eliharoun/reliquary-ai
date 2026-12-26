@@ -19,7 +19,7 @@ def exercise(root, vault, run, report, name, data):
     home = root/"isolated"
     home.mkdir(mode=0o700)
     models = home/"models"
-    models.mkdir()
+    models.mkdir(mode=0o700)
     source, = vault.glob("models/*/*/files/"+name)
     original = source.stat()
     assert source.read_bytes() == data
@@ -77,6 +77,9 @@ def exercise(root, vault, run, report, name, data):
             else:
                 raise TimeoutError()
             assert server.poll() is None and not manifest.exists()
+            assert not (models/"blobs"/("sha256-"+digest)).exists()
+            product_import(root,vault,models,port,source,data,original)
+            assert (models/"blobs"/("sha256-"+digest)).read_bytes()==data
             result=subprocess.run([*command,"create",slug,"-f","Modelfile"],**opts,
                                   capture_output=True,timeout=30)
             assert result.returncode==0,result.stderr[-500:]
@@ -88,7 +91,7 @@ def exercise(root, vault, run, report, name, data):
             except subprocess.TimeoutExpired:
                 server.kill()
                 server.wait(timeout=5)
-            assert source.stat()==original and source.read_bytes()==data
+            assert source.stat().st_ino==original.st_ino and source.read_bytes()==data
     assert sha256(Path(BIN).read_bytes()).hexdigest()==DIGEST
     layer, = [x for x in json.loads(manifest.read_bytes())["layers"]
               if x["mediaType"]=="application/vnd.ollama.image.model"]
@@ -102,3 +105,74 @@ def exercise(root, vault, run, report, name, data):
     run(*args,*flags,code=6)
     assert source.read_bytes()==data
     print("Ollama",version,"isolated create, independent GGUF copy, exact match and tamper refusal passed")
+
+def product_import(root,vault,models,port,source,data,original):
+    env=dict(HOME=str(root),RELIQUARY_HOME=str(root/"state"),RLQ_FIXTURE_OLLAMA=str(port))
+    def cli(*args,code=0,where=models):
+        r=subprocess.run(["target/fixture-rlq","--json","--vault",vault,*args,
+                          "import-ollama","sample","--provider-folder",where],
+                         env=env,capture_output=True,timeout=60)
+        assert r.returncode==code,(r.returncode,r.stdout[:350],r.stderr[-240:])
+        assert str(root).encode() not in r.stdout
+        return json.loads(r.stdout).get("data")
+    with source.open("rb") as extra:
+        probe=subprocess.run(["target/fixture-rlq","--import-channel-probe"],env=env,pass_fds=(extra.fileno(),),timeout=5)
+        assert probe.returncode==1
+    cli("--offline","--dry-run",code=5)
+    cli("--dry-run",where=vault,code=2)
+    before={p:p.stat().st_mtime_ns for p in root.rglob("*")}
+    plan=cli("--dry-run")
+    assert plan["network"] and plan["execution"] and plan["disclosure"]
+    assert plan["copy_bytes"]==len(data) and plan["peak_bytes"]>=2*len(data)
+    assert plan["files"][0]["sha256"]==sha256(data).hexdigest()
+    assert plan["destination"]==f"127.0.0.1:{port}/reliquary/"+plan["plan_id"]
+    cli(code=4)
+    cli("--yes",code=2)
+    assert before=={p:p.stat().st_mtime_ns for p in root.rglob("*")}
+    saved=root/"apply.json"
+    saved.write_text(json.dumps(plan))
+    apply=["--apply-plan",saved,"--yes"]
+    cli(*apply,where=root/"isolated",code=4)
+    # Substitute an empty private directory at the same path before approval.
+    # No request may be sent, and the original plan must still work once restored.
+    moved=models.with_name("prior-models")
+    models.rename(moved)
+    try:
+        models.mkdir(mode=0o700)
+        cli(*apply,code=4)
+        models.rmdir()
+    finally:
+        moved.rename(models)
+    saved.write_text(json.dumps(dict(plan,execution=False)))
+    cli(*apply,code=4)
+    saved.write_text(json.dumps(plan))
+    dest=models/"manifests/registry.ollama.ai/reliquary"/plan["plan_id"]/"latest"
+    dest.parent.mkdir(parents=True,exist_ok=True)
+    dest.write_bytes(b"keep")
+    cli(*apply,code=4)
+    assert dest.read_bytes()==b"keep"
+    dest.unlink()
+    out=cli(*apply)
+    assert out["operation_id"]==plan["plan_id"] and out["ollama_tag"]=="reliquary/"+plan["plan_id"]
+    cli(*apply,code=4)
+    dest=models/"manifests/registry.ollama.ai/reliquary"/plan["plan_id"]/"latest"
+    assert dest.is_file() and source.read_bytes()==data
+    assert not list((root/"state").glob("session-*"))
+    assert source.stat()==original
+    # The digest alone cannot authorize a different source inode.
+    next_plan=cli("--dry-run")
+    saved.write_text(json.dumps(next_plan))
+    held=source.with_name("prior.gguf")
+    source.rename(held)
+    try:
+        source.write_bytes(data)
+        source.chmod(0o600)
+        copy=root/"prior-file"
+        held.rename(copy)
+        cli(*apply,code=4)
+        assert not (root/"state"/(next_plan["plan_id"]+".receipt")).exists()
+        assert not (models/"manifests/registry.ollama.ai/reliquary"/next_plan["plan_id"]).exists()
+    finally:
+        source.unlink()
+        (root/"prior-file").rename(source)
+    print("Approved CLI import, changed source and destination refusal, cleanup and replay passed")

@@ -149,6 +149,12 @@ pub enum Input {
         commit: String,
         missing_digests: Vec<String>,
     },
+    ImportOllama {
+        model: String,
+        folder_digest: String,
+        port: u16,
+        version: String,
+    },
     CacheEngine {
         version: String,
         target: String,
@@ -290,6 +296,7 @@ impl Input {
             Self::RepairEngine { .. } => "engines.repair",
             Self::FetchEngine { .. } => "engines.fetch",
             Self::AddEngine { .. } => "engines.add",
+            Self::ImportOllama { .. } => "ollama.import",
             Self::CacheEngine { clear: true, .. } => "engines.clear-cache",
             Self::CacheEngine { .. } => "engines.cache",
             Self::SaveComparison { .. } => "compare.save",
@@ -676,6 +683,8 @@ pub struct Event {
 }
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Output {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ollama_tag: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub model_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

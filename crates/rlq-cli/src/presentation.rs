@@ -211,6 +211,11 @@ fn summary(p: &Plan) -> String {
                 field(&mut rows, "engine-missing", name);
             }
         }
+        Input::ImportOllama { model, version, .. } => {
+            field(&mut rows, "ollama-import-model", model);
+            field(&mut rows, "provider-tested-cli", version);
+            rows.push(t("ollama-import-risk"));
+        }
         Input::CacheEngine {
             version,
             target,

@@ -99,6 +99,44 @@ impl SessionTree {
         Ok(())
     }
 
+    /// Only a fixed reference to the verified private weight copy is allowed.
+    pub fn ollama_recipe(&mut self) -> Result<()> {
+        ensure(
+            !self.removed
+                && !self.incomplete
+                && self.files.len() == 1
+                && self.files.contains_key("weights.gguf"),
+        )?;
+        self.root.checked_tree(&self.files)?;
+        self.incomplete = true;
+        self.root.put_new("Modelfile", b"FROM ./weights.gguf\n")?;
+        self.root.require_private_data("Modelfile")?;
+        let file = self.root.read("Modelfile")?;
+        let stamp = Stamp::read(&file)?;
+        ensure(
+            stamp.len == 20
+                && crate::records::hex_digest(crate::disk::sha(file)?)
+                    == crate::records::digest(b"FROM ./weights.gguf\n"),
+        )?;
+        self.files.insert("Modelfile".into(), stamp);
+        self.incomplete = false;
+        Ok(())
+    }
+
+    pub fn verify_ollama(&self, path: &std::path::Path) -> Result<()> {
+        self.verify(path)?;
+        ensure(
+            self.files.len() == 2
+                && self.files.contains_key("weights.gguf")
+                && self
+                    .files
+                    .get("Modelfile")
+                    .is_some_and(|stamp| stamp.len == 20)
+                && crate::records::hex_digest(crate::disk::sha(self.root.read("Modelfile")?)?)
+                    == crate::records::digest(b"FROM ./weights.gguf\n"),
+        )
+    }
+
     pub fn verify(&self, path: &std::path::Path) -> Result<()> {
         ensure(
             !self.removed

@@ -46,6 +46,8 @@ help = Reliquary-ai · Local model archives
     check --drill              Verify every model offline and report gaps.
     open                       Show local requirements if chat cannot start.
     shrink MODEL --dry-run     Inspect the precision of the stored weights.
+    import-ollama MODEL --provider-folder PATH --dry-run
+                               Review an import to local Ollama.
     run MODEL --dry-run        Verify the model and inspect launch eligibility.
     fit --remember             Compare and remember this computer locally.
     fit [MODEL]                Estimate memory. Try --on "32GB Mac".
@@ -726,3 +728,8 @@ previous-check-failed = Previous arithmetic check failed
 previous-check-unknown = Previous arithmetic check unrecorded
 provider-tested-cli = Ollama CLI matches the tested import build
 provider-tested-preview = Preview only. Server and model compatibility remain unverified. Nothing was imported or run.
+plan-ollama-import = Import a verified weight into local Ollama
+ollama-import-model = Saved model ID
+ollama-import-risk = Runs Ollama create and sends a private copy of the weights to the local service. Confirm that it uses the selected models folder. The service can store or forward data. A failed import may leave provider files.
+ollama-import-done = Verified the imported weight under Ollama tag
+ollama-import-partial = Check the provider store before retrying. Ollama may have kept a partial import.

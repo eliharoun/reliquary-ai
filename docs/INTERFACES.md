@@ -52,6 +52,7 @@ Expose only working stages. Preserve the command order below for everyday help, 
 | 2 | `run <model> [--engine <name>] [--no-history]` | Local runtime execution. Account for cache, state and optional history writes. |
 | 2 | `serve <model> [--port <n>]` | Change plus program and local listener. Stage 4 adds --for. Stage 5 adds explicitly approved --share. |
 | 4 | `compare <tasks.yaml> [--blind] [--repeat <n>]` | Costly execution with local reports. |
+| 2 | `import-ollama MODEL --provider-folder PATH` | CLI-only costly import to the approved local service. Preview separately. Applying discloses the weights, runs the verified CLI and can leave provider files. |
 | 1 | `add <folder> or add --discover` | Costly import or local inventory Look. Selection may specify --source ollama, lmstudio, hf_cache or folder. |
 | 1 | `remove <model> [--now]` | Change to trash or Permanent. Warn on last checked independent copy. |
 | 4 | `ask <request> [--with <brain>]` | Typed action loop, each effect independently authorised. |

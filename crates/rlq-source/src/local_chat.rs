@@ -11,6 +11,26 @@ pub fn exchange(endpoint: &str, body: Option<&Value>) -> Result<Vec<u8>> {
             {}
         _ => return Err(Error::Restricted),
     }
+    request(endpoint, body)
+}
+
+pub fn ollama_port() -> u16 {
+    #[cfg(all(debug_assertions, feature = "fixture-hub"))]
+    if let Ok(value) = std::env::var("RLQ_FIXTURE_OLLAMA") {
+        return value.parse().ok().filter(|n| *n >= 49152).unwrap_or(0);
+    }
+    11434
+}
+
+pub fn ollama_import_check(tags: bool) -> Result<Vec<u8>> {
+    let route = if tags { "tags" } else { "version" };
+    request(
+        &format!("http://127.0.0.1:{}/api/{route}", ollama_port()),
+        None,
+    )
+}
+
+fn request(endpoint: &str, body: Option<&Value>) -> Result<Vec<u8>> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

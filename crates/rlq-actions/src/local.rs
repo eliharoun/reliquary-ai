@@ -9,6 +9,7 @@ mod engine_release;
 mod engine_remove;
 mod engine_repair;
 mod journal;
+mod ollama;
 mod resume;
 #[cfg(feature = "https")]
 mod reuse;
@@ -53,6 +54,7 @@ use std::{
 use uuid::Uuid;
 
 pub struct Context {
+    provider_folder: Option<PathBuf>,
     engine_evidence: Option<PathBuf>,
     engine_source: Option<PathBuf>,
     engine_key: Option<String>,
@@ -446,6 +448,7 @@ impl Context {
             #[cfg(feature = "https")]
             web: None,
             caller: "cli".into(),
+            provider_folder: None,
             engine_evidence: None,
             engine_source: None,
             engine_key: None,
@@ -932,6 +935,19 @@ impl Context {
                     review.peak,
                 )
             }
+            Input::ImportOllama { .. } => {
+                let review = self.ollama_review(&input, id, None)?;
+                copy_bytes = review.bytes;
+                files = review.files;
+                effect = Effect::Costly;
+                cache_destination = Some(review.destination);
+                (
+                    review.root,
+                    Some(review.vault.to_string()),
+                    review.baseline,
+                    review.peak,
+                )
+            }
             Input::CacheEngine { clear, .. } => {
                 let review = self.cache_review(&input, None)?;
                 copy_bytes = review.bytes;
@@ -1374,7 +1390,9 @@ impl Context {
                 | Input::AddEngine { version, .. } => {
                     format!("VAULT/engines/llama.cpp/{version}")
                 }
-                Input::CacheEngine { .. } => cache_destination.ok_or(Fault::Invalid)?,
+                Input::ImportOllama { .. } | Input::CacheEngine { .. } => {
+                    cache_destination.ok_or(Fault::Invalid)?
+                }
                 Input::SaveComparison { .. } => {
                     format!("RELIQUARY_HOME/{}", compare::delivery::name(id))
                 }
@@ -1399,14 +1417,17 @@ impl Context {
             baseline: digest(&(baseline, self.catalogue()?))?,
             effect,
             offline: self.offline,
-            network: matches!(input, Input::FetchEngine { .. })
-                || !pack_items.is_empty()
+            network: matches!(
+                input,
+                Input::FetchEngine { .. } | Input::ImportOllama { .. }
+            ) || !pack_items.is_empty()
                 || remote.is_some()
                 || matches!(input, Input::Web { .. } | Input::Sources { .. }),
-            execution: false,
+            execution: matches!(input, Input::ImportOllama { .. }),
             disclosure: matches!(
                 input,
-                Input::InstallClient { .. }
+                Input::ImportOllama { .. }
+                    | Input::InstallClient { .. }
                     | Input::ExportEngineRecovery { .. }
                     | Input::Sources { .. }
                     | Input::SourceAlerts { targets: Some(_) }
@@ -1629,6 +1650,12 @@ impl Context {
                     self.bundle_review(effective, Some((p, &mut catalogue, host, id, &local)))?;
                 emit("promoted", None, review.bytes);
                 (review.vault, None)
+            }
+            Input::ImportOllama { model, .. } => {
+                let review =
+                    self.ollama_review(effective, id, Some((p, &catalogue, &local, &_lock)))?;
+                emit("promoted", None, review.bytes);
+                (review.vault, Some(model.clone()))
             }
             Input::CacheEngine { .. } => {
                 let review = self.cache_review(effective, Some((p, &catalogue, &local, &_lock)))?;
@@ -2411,6 +2438,7 @@ impl Context {
             if !matches!(
                 input,
                 Input::InstallClient { .. }
+                    | Input::ImportOllama { .. }
                     | Input::CacheEngine { .. }
                     | Input::FetchEngine { .. }
                     | Input::ExportEngineRecovery { .. }
@@ -2430,6 +2458,8 @@ impl Context {
         persist_catalogue(&local, &catalogue)?;
         emit("finished", None, total);
         Ok(Output {
+            ollama_tag: matches!(input, Input::ImportOllama { .. })
+                .then(|| format!("reliquary/{id}")),
             model_ids,
             newly_fitting,
             observations,

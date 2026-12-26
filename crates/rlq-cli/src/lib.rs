@@ -154,6 +154,11 @@ enum Cmd {
         model: String,
     },
     Open,
+    ImportOllama {
+        model: String,
+        #[arg(long)]
+        provider_folder: PathBuf,
+    },
     Run {
         model: String,
         #[arg(long)]
@@ -1111,6 +1116,9 @@ fn text(data: &Value) -> String {
         }
         return lines.join(" ");
     }
+    if let Some(tag) = data.get("ollama_tag").and_then(Value::as_str) {
+        return format!("{}  {}", t("ollama-import-done"), safe(tag));
+    }
     if let Some(provider) = data.get("provider").filter(|v| v.is_object()) {
         let matched = provider.get("weight_match").and_then(Value::as_bool);
         let mut rows = vec![t(match matched {
@@ -1680,6 +1688,13 @@ fn output(value: &Value, json: bool, details: bool) -> String {
     }
 }
 pub fn main() -> ExitCode {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from("--import-channel-probe")])
+    {
+        return ExitCode::from(import_probe_exit());
+    }
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     if std::env::args_os()
         .skip(1)
