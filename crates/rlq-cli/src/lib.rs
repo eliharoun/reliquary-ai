@@ -1065,6 +1065,20 @@ fn text(data: &Value) -> String {
             (Some(v), Some(target)) => format!("{}  {}\n{message}", safe(v), safe(target)),
             _ => message,
         };
+        if let (Some(hash), Some(count), Some(bytes)) = (
+            data.pointer("/inputs/inputs_sha256")
+                .and_then(Value::as_str),
+            data.pointer("/inputs/weight_files").and_then(Value::as_u64),
+            data.pointer("/inputs/weight_bytes").and_then(Value::as_u64),
+        ) {
+            message.push_str(&format!(
+                "\n{}  {count}\n{}  {bytes}\n{}\n{}",
+                t("run-weight-count"),
+                t("run-weight-size"),
+                t("run-input-digest"),
+                safe(hash)
+            ));
+        }
         if let Some(sample) = data.get("drive_read") {
             drive_summary(&mut message, sample);
         }

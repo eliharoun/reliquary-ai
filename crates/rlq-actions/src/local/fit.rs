@@ -310,7 +310,17 @@ impl Context {
                 }
             }
         };
+        let inputs = if matches!(status, RunStatus::MissingRuntime) {
+            let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
+            let root = self.vault.join("models").join(&model.location);
+            let (_, summary) =
+                rlq_engine::inputs::SelectedInputs::review(&check, vault, &local, dir, &root)?;
+            Some(summary)
+        } else {
+            None
+        };
         Ok(RunCheck {
+            inputs,
             drive_read: None,
             runtime: None,
             model_id: model.id,
@@ -339,6 +349,7 @@ impl Context {
         let local = self.local(false)?;
         let mut outcomes = vec![];
         let failed = |id: String| RunCheck {
+            inputs: None,
             drive_read: None,
             runtime: None,
             model_id: id,

@@ -1055,3 +1055,7 @@ Updated Unix supervision, readiness, subprocess tests and runtime guidance. Miss
 ### 2.3 Derive watcher code files from authenticated runtime roles
 
 The initial preview lacked server_sha256. Signed synthetic previews on both aliases, case-specific byte totals, corrupted library rejection, path binding, cache, Mach-O, ELF, PE, fit, language, terminal, supervised gateway and orphan tests passed. Formatting, policy, regenerated schema, Clippy including offline CLI, locked build, four CLI and three transport type checks, deny, diff and 187 workspace tests passed with 23 ignored. No inventory executable ran and model input binding, protected staging, owner handoff and actual loader checks remain open.
+
+### 2.3 Bind text watcher inputs to verified vault shards
+
+The initial split fixture used incorrect metadata widths. After correction the previous CLI lacked inputs. Synthetic loopback tests passed independent digest comparison for reversed shard order, missing and restored pin, altered last shard, single-file providers, signed runtimes and 256 MiB reads. Fit, terminal, language, comparison, ask, orphan and supervised gateway tests, formatting, policy, regenerated schema, Clippy including offline CLI, locked build, four CLI and three transport checks, deny, diff and 187 workspace tests passed with 23 ignored. CI was edited but not run. No model executed and protected staging, production owner handoff and real loader checks remain pending.

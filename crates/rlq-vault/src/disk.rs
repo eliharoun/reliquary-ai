@@ -16,6 +16,7 @@ use std::{
 };
 use uuid::Uuid;
 pub mod assets;
+mod chat;
 mod rate;
 pub use rate::{SAMPLE_BYTES, inspect_run};
 mod runtime_removal;
@@ -488,7 +489,7 @@ fn archive_text() -> Result<String> {
 /// Validate inert payloads after copying and before signing. A generic
 /// archive makes no structural claims and can preserve unknown formats.
 struct Selected {
-    entry: String,
+    weights: Vec<String>,
     tokenizer: bool,
     template: bool,
 }
@@ -537,39 +538,48 @@ fn verify_selection(
     plan: &Inventory,
     variant: &str,
 ) -> Result<Option<Selected>> {
-    use rlq_model::{Candidate, Role, role};
     if variant == "archive" {
         return Ok(None);
     }
-    let weights = plan.files.keys().filter(|p| role(p, None) == Role::Weights);
     if variant == "original" {
         safetensor_set(
             payload,
             &plan.files.keys().map(String::as_str).collect::<Vec<_>>(),
         )?;
-    } else {
-        let mut candidates = Vec::new();
-        for path in weights {
-            let facts = rlq_model::gguf(payload.read_path(path)?).map_err(|_| BAD)?;
-            ensure(role(path, Some(&facts)) == Role::Weights && facts.tensors > 0)?;
-            candidates.push(Candidate { path, facts });
-        }
-        let variants = rlq_model::variants(&candidates).map_err(|_| BAD)?;
-        ensure(
-            variants.len() == 1
-                && variants
-                    .first()
-                    .is_some_and(|v| v.paths.len() == candidates.len()),
-        )?;
-        let path = variants.first().and_then(|v| v.paths.first()).ok_or(BAD)?;
-        let primary = candidates.iter().find(|c| c.path == *path).ok_or(BAD)?;
-        return Ok(Some(Selected {
-            entry: format!("files/{path}"),
-            tokenizer: primary.facts.tokenizer,
-            template: primary.facts.template,
-        }));
+        return Ok(None);
     }
-    Ok(None)
+    select_gguf(payload, plan.files.keys().map(String::as_str)).map(Some)
+}
+
+fn select_gguf<'a>(payload: &Directory, files: impl Iterator<Item = &'a str>) -> Result<Selected> {
+    use rlq_model::{Candidate, Role, role};
+    let weights = files.filter(|path| role(path, None) == Role::Weights);
+    let mut candidates = Vec::new();
+    for path in weights {
+        let facts = rlq_model::gguf(payload.read_path(path)?).map_err(|_| BAD)?;
+        ensure(role(path, Some(&facts)) == Role::Weights && facts.tensors > 0)?;
+        candidates.push(Candidate { path, facts });
+    }
+    let variants = rlq_model::variants(&candidates).map_err(|_| BAD)?;
+    ensure(
+        variants.len() == 1
+            && variants
+                .first()
+                .is_some_and(|v| v.paths.len() == candidates.len()),
+    )?;
+    let path = variants.first().and_then(|v| v.paths.first()).ok_or(BAD)?;
+    let primary = candidates.iter().find(|c| c.path == *path).ok_or(BAD)?;
+    Ok(Selected {
+        weights: variants
+            .first()
+            .ok_or(BAD)?
+            .paths
+            .iter()
+            .map(|p| format!("files/{p}"))
+            .collect(),
+        tokenizer: primary.facts.tokenizer,
+        template: primary.facts.template,
+    })
 }
 
 pub fn protection(lengths: &[u64]) -> Result<(u64, u64)> {
@@ -813,7 +823,7 @@ pub fn archive_tracked(
         }
         (
             "ready",
-            Some(selected.entry),
+            Some(selected.weights.into_iter().next().ok_or(BAD)?),
             if selected.tokenizer && selected.template {
                 "unknown"
             } else {

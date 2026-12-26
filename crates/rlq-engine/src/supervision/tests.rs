@@ -103,7 +103,7 @@ fn watcher() -> Test {
     let cwd = env::current_dir()?.join("private");
     let expected = Directory::absolute(&cwd)?.identity();
     // Only the disposable fixture derives the program expectation locally.
-    let asset = |path, data: &[u8]| Asset {
+    let asset = |path, data: &[u8]| crate::archive::stored::Asset {
         path,
         size: data.len() as u64,
         digest: rlq_vault::records::digest(data),
@@ -144,7 +144,7 @@ fn watcher() -> Test {
             .map(String::from)
             .into(),
         },
-        inputs: vec![input],
+        inputs: SelectedInputs::fixture(vec![input]),
         payload,
         code: SelectedCode::fixture(server, vec![library]),
         arguments: vec![
@@ -171,7 +171,7 @@ fn watcher() -> Test {
     }
     let watcher = Watcher::arm(parent)?;
     if Path::new("empty").exists() {
-        spec.inputs.clear();
+        spec.inputs = SelectedInputs::fixture(vec![]);
         assert!(matches!(watcher.spawn(spec),Err(e) if e.kind()==io::ErrorKind::PermissionDenied));
         return Ok(());
     }

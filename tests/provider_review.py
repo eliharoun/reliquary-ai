@@ -12,23 +12,28 @@ import threading
 from https_gate import BIN,REPO,REV,tls
 from fit import text
 
-def gguf(elements=1):
+def gguf(elements=1,split=None):
     ints={"llama.block_count":2,"llama.embedding_length":4096,"llama.attention.head_count":32,
           "llama.attention.head_count_kv":8,"llama.context_length":4096}
+    if split is not None:
+        ints.update({"split.no":split,"split.count":2})
     strings={"general.architecture":"llama","tokenizer.ggml.model":"fixture",
              "tokenizer.chat_template":"inert"}
     b=struct.pack("<4sIQQ",b"GGUF",3,1,len(ints)+len(strings))
     for k,v in strings.items():
         b+=text(k)+struct.pack("<I",8)+text(v)
     for k,v in ints.items():
-        b+=text(k)+struct.pack("<II",4,v)
-    b+=text("tensor")+struct.pack("<IQIQ",1,elements,0,0)
+        b+=text(k)+(struct.pack("<IH",2,v) if k.startswith("split.") else struct.pack("<II",4,v))
+    b+=text("tensor"+("" if split is None else str(split)))+struct.pack("<IQIQ",1,elements,0,0)
     return b+bytes(-len(b)%32+4*elements)
 
 NAME="sample-Q4_K_M.gguf"
 LARGE = sys.argv[1:] == ["--read-sample"]
 DATA=gguf(1 << 26 if LARGE else 1)
 HASH=sha256(DATA).hexdigest()
+SPLIT=sys.argv[1:]==["--split"]
+FILES=({f"sample-Q4_K_M-0000{i+1}-of-00002.gguf":gguf(split=i) for i in (1,0)}
+       if SPLIT else {NAME:DATA})
 class Origin(BaseHTTPRequestHandler):
     def log_message(self,*args):
         pass
@@ -36,15 +41,17 @@ class Origin(BaseHTTPRequestHandler):
         assert "Authorization" not in self.headers
         if self.path==f"/api/models/{REPO}/revision/{REV}?blobs=true":
             data=json.dumps(dict(id=REPO,sha=REV,private=False,gated=False,siblings=[
-                dict(rfilename=NAME,size=len(DATA),lfs=dict(size=len(DATA),sha256=HASH))])).encode()
+                dict(rfilename=name,size=len(raw),lfs=dict(size=len(raw),sha256=sha256(raw).hexdigest())) for name,raw in FILES.items()])).encode()
             self.send_response(200)
         else:
-            assert self.path==f"/{REPO}/resolve/{REV}/{NAME}"
+            name=self.path.rsplit("/",1)[-1]
+            assert self.path==f"/{REPO}/resolve/{REV}/{name}"
+            raw=FILES[name]
             first,last=map(int,self.headers["Range"].removeprefix("bytes=").split("-"))
-            assert first>=0 and first % (8<<20)==0 and last+1==min(first+(8<<20),len(DATA))
-            data=memoryview(DATA)[first:last+1]
+            assert first>=0 and first % (8<<20)==0 and last+1==min(first+(8<<20),len(raw))
+            data=memoryview(raw)[first:last+1]
             self.send_response(206)
-            self.send_header("Content-Range",f"bytes {first}-{last}/{len(DATA)}")
+            self.send_header("Content-Range",f"bytes {first}-{last}/{len(raw)}")
         self.send_header("Content-Length",str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -79,6 +86,29 @@ def trial(root):
     before={p:p.lstat().st_mtime_ns for p in root.rglob("*")}
     report=run("run","sample","--dry-run")
     assert report["status"]=="missing_runtime"
+    expected=[["files/"+name,len(data),sha256(data).hexdigest()] for name,data in sorted(FILES.items())]
+    assert report["inputs"]==dict(weight_files=len(expected),weight_bytes=sum(len(v) for v in FILES.values()),
+                                  inputs_sha256=sha256(json.dumps(expected,separators=(",",":")).encode()).hexdigest())
+    assert not any(name in json.dumps(report) for name in FILES)
+    if SPLIT:
+        assert run("check","--drill",code=6)["outcomes"]==[report]
+        human=subprocess.run(["target/debug/reliquary","--vault",vault,"run","sample","--dry-run"],
+                             env=env,capture_output=True,check=True,timeout=30)
+        assert report["inputs"]["inputs_sha256"].encode() in human.stdout
+        assert b"Verified weight files  2" in human.stdout and str(root).encode() not in human.stdout
+        assert before=={p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+        pin,=(root/"state").glob("*.pin")
+        pin.rename(root/"held-pin")
+        unconfirmed,=run("check","--drill",code=6)["outcomes"]
+        assert "inputs" not in unconfirmed
+        (root/"held-pin").rename(pin)
+        assert run("run","sample","--dry-run")==report
+        tail,=vault.glob("models/*/*/files/*00002-of-00002.gguf")
+        tail.write_bytes(tail.read_bytes()[:-1]+b"x")
+        failed,=run("check","--drill",code=6)["outcomes"]
+        assert failed["status"]=="failed_verification" and "inputs" not in failed
+        print("Two ordered signed GGUF shards, input digest, no path leakage and damaged tail rejection passed")
+        return
     if LARGE:
         sample=report["drive_read"]
         assert sample["same_volume"] and isinstance(sample["local_space_sufficient"],bool)

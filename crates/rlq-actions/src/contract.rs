@@ -925,6 +925,8 @@ pub struct DriveRead {
 #[derive(Serialize, JsonSchema)]
 pub struct RunCheck {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<rlq_engine::inputs::InputSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub drive_read: Option<DriveRead>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime: Option<rlq_engine::release::Candidate>,

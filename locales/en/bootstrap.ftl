@@ -640,3 +640,6 @@ compare-runtime-found = Signed engine files match. Launch checks remain pending.
 run-server-hash = Server SHA-256
 run-library-count = Signed libraries
 run-code-size = Server and library bytes
+run-weight-count = Verified weight files
+run-weight-size = Weight bytes
+run-input-digest = Ordered weight list SHA-256

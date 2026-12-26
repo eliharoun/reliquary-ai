@@ -63,6 +63,7 @@ jobs:
           cp target/debug/rlq target/fixture-rlq
           python3 -B tests/delivery.py
           python3 -B tests/provider_review.py
+          python3 -B tests/provider_review.py --split
           python3 -B tests/provider_review.py --read-sample
           python3 -B tests/alerts.py
           python3 -B tests/agent_search.py

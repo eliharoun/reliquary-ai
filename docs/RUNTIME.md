@@ -45,6 +45,12 @@ The verified target manifest supplies exactly one server and all declared librar
 
 The watcher accepts that internal selection, binds its relative paths once below a canonical payload root and rechecks the files. It cannot accept separate program or library overrides. The selection alone does not establish a trusted signer, a protected executable directory or the contents of a loaded process. The production owner handoff remains unavailable.
 
+### Text model inputs
+
+After a full check and a preliminary fit, the local run preview and offline drill recheck the independent local pin, signed copies, directory identity and file stamps against that check. The same GGUF selection rules used during sealing must reproduce the signed entry as the first shard of one complete variant. The first shard must provide tokenizer and chat template metadata. Signed weight roles must agree with classification. The text watcher receives only the ordered weights. It cannot take a caller-defined list of paths. Projectors, adapters, external templates and helper files receive no read permission through this selection.
+
+The preview reports the weight count and total size. Its input digest is SHA-256 over compact UTF-8 JSON containing one array per shard in numeric order, each holding the signed vault-relative path, byte length and SHA-256. Only the aggregate digest appears in the report. The watcher must still hash every selected file before starting the child. No summary can grant execution or replace a current full check.
+
 ## Starting and supervising
 
 - Select the exact proven runtime for this content, compatible target and backend, then the newest verified compatible stored runtime. Report missing support and offer an explicit engine update when online. Never silently replace a pinned runtime. Validate signed record, selected inputs and current model bytes before execution, especially after media changes. Refuse archive-only, incomplete, untrusted or damaged input. Do not compete with a concurrent repair.

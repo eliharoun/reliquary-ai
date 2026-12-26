@@ -30,14 +30,14 @@ impl Held {
 pub(super) struct Assets(Vec<Held>);
 impl Assets {
     pub(super) fn verify(watcher: &Watcher, spec: &Launch) -> io::Result<Self> {
-        if spec.inputs.is_empty() {
+        if spec.inputs.files().is_empty() {
             return Err(DENY.into());
         }
         let mut files = vec![];
         let mut identities = BTreeSet::new();
         let mut buf = vec![0u8; 256 * 1024];
         for (i, asset) in std::iter::once(spec.code.program())
-            .chain(&spec.inputs)
+            .chain(spec.inputs.files())
             .chain(spec.code.libraries())
             .enumerate()
         {

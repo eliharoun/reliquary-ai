@@ -1076,6 +1076,29 @@
         ],
         "type": "object"
       },
+      "InputSummary": {
+        "properties": {
+          "inputs_sha256": {
+            "type": "string"
+          },
+          "weight_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "weight_files": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "weight_files",
+          "weight_bytes",
+          "inputs_sha256"
+        ],
+        "type": "object"
+      },
       "Method": {
         "enum": [
           "none",
@@ -1110,6 +1133,16 @@
           },
           "history": {
             "type": "boolean"
+          },
+          "inputs": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/InputSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "model_id": {
             "type": "string"
@@ -4931,6 +4964,29 @@
         ],
         "type": "object"
       },
+      "InputSummary": {
+        "properties": {
+          "inputs_sha256": {
+            "type": "string"
+          },
+          "weight_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "weight_files": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "weight_files",
+          "weight_bytes",
+          "inputs_sha256"
+        ],
+        "type": "object"
+      },
       "ProviderCost": {
         "properties": {
           "engine": {
@@ -4997,6 +5053,16 @@
       },
       "history": {
         "type": "boolean"
+      },
+      "inputs": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/InputSummary"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "model_id": {
         "type": "string"
@@ -5235,6 +5301,29 @@
         ],
         "type": "object"
       },
+      "InputSummary": {
+        "properties": {
+          "inputs_sha256": {
+            "type": "string"
+          },
+          "weight_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "weight_files": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "weight_files",
+          "weight_bytes",
+          "inputs_sha256"
+        ],
+        "type": "object"
+      },
       "RunStatus": {
         "enum": [
           "failed_verification",
@@ -5266,6 +5355,16 @@
       },
       "history": {
         "type": "boolean"
+      },
+      "inputs": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/InputSummary"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "model_id": {
         "type": "string"

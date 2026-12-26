@@ -80,7 +80,7 @@ def exercise(root):
         assert not shrink["eligible_precision"] and not shrink["execution"]
         run(binary,"shrink","sample","--yes",status=6)
         preview=run(binary,"run","sample","--no-history","--dry-run")
-        assert preview["status"]=="archive_only" and not preview["execution"]
+        assert preview["status"]=="archive_only" and not preview["execution"] and "inputs" not in preview
         run(binary,"run","sample","--yes",status=6)
         run(binary,"run","sample","--engine","../malicious",status=2)
         report=run(binary,"fit","--on","16GB Mac")

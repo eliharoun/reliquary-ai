@@ -38,13 +38,14 @@ mod probe;
 pub use probe::network_probe_exit;
 
 mod assets;
-use crate::archive::stored::{Asset, SelectedCode};
+use crate::archive::stored::SelectedCode;
+use crate::inputs::SelectedInputs;
 use assets::Assets;
 pub struct Launch {
     application_offline: bool,
     #[cfg(feature = "gateway-http")]
     scope: Scope,
-    inputs: Vec<Asset>,
+    inputs: SelectedInputs,
     code: SelectedCode,
     payload: PathBuf,
     arguments: Vec<OsString>,
@@ -112,7 +113,7 @@ fn mac_server(
     // including quotes, remain literal parameter values. Deny aliases.
     let mut seen = std::collections::BTreeSet::new();
     for (kind, paths, permissions) in [
-        ("INPUT", spec.inputs.as_slice(), "file-read-data"),
+        ("INPUT", spec.inputs.files(), "file-read-data"),
         (
             "LIB",
             spec.code.libraries(),
@@ -128,7 +129,7 @@ fn mac_server(
         }
     }
     for path in std::iter::once(spec.code.program())
-        .chain(&spec.inputs)
+        .chain(spec.inputs.files())
         .chain(spec.code.libraries())
         .map(|asset| asset.path.as_path())
         .chain([key])
