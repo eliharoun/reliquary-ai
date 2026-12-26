@@ -114,7 +114,11 @@ impl Assets {
         Ok(assets)
     }
     #[cfg(target_os = "linux")]
-    pub(super) fn read_policy(&self, key: &std::path::Path) -> io::Result<linux_files::Policy> {
+    pub(super) fn read_policy(
+        &self,
+        key: &std::path::Path,
+        credential: &AccessFile,
+    ) -> io::Result<linux_files::Policy> {
         let (mut policy, _) = linux_files::Policy::system()?;
         for (i, held) in self.files.iter().enumerate() {
             held.check()?;
@@ -127,7 +131,7 @@ impl Assets {
                 i == 0,
             )?;
         }
-        policy.add(key, linux_files::object(&key.symlink_metadata()?), false)?;
+        policy.add(key, credential.identity().map_err(|_| DENY)?, false)?;
         Ok(policy)
     }
     pub(super) fn cleanup(&mut self) -> io::Result<()> {

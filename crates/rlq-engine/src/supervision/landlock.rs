@@ -1,4 +1,4 @@
-//! Apply irreversible write and network restrictions on a dedicated spawning thread.
+//! Apply irreversible filesystem and network restrictions on a dedicated spawning thread.
 //! No pre-exec callback and no automatic downgrade from a namespace request.
 use super::*;
 use crate::isolation::Method;
@@ -9,7 +9,7 @@ use ::landlock::{
 
 const DENY: io::ErrorKind = io::ErrorKind::PermissionDenied;
 
-pub(super) fn write_rules() -> io::Result<::landlock::RulesetCreated> {
+pub(super) fn file_rules() -> io::Result<::landlock::RulesetCreated> {
     Ruleset::default()
         .set_compatibility(CompatLevel::HardRequirement)
         .handle_access(AccessFs::from_write(ABI::V3) | AccessFs::ReadFile | AccessFs::Execute)
@@ -17,15 +17,43 @@ pub(super) fn write_rules() -> io::Result<::landlock::RulesetCreated> {
         .map_err(|_| DENY.into())
 }
 
-fn file_policy(work: &std::fs::File, policy: &linux_files::Policy) -> io::Result<()> {
+fn file_policy(
+    work: &std::fs::File,
+    policy: &linux_files::Policy,
+    helpers: bool,
+) -> io::Result<()> {
     use AccessFs::{Execute, MakeReg, MakeSock, ReadFile, RemoveFile, Truncate, WriteFile};
     use rustix::fs::{self, Mode, OFlags};
-    let mut rules = write_rules()?
-        .add_rule(PathBeneath::new(
-            work,
-            ReadFile | WriteFile | RemoveFile | MakeReg | MakeSock | Truncate,
-        ))
-        .map_err(|_| DENY)?;
+    // Before unshare, constrain reads and execution only. User namespace
+    // mapping requires writes before setpriv installs the final layer.
+    let mut rules = if helpers {
+        let mut outer = Ruleset::default()
+            .set_compatibility(CompatLevel::HardRequirement)
+            .handle_access(ReadFile | Execute)
+            .and_then(Ruleset::create)
+            .map_err(|_| DENY)?
+            .add_rule(PathBeneath::new(work, ReadFile))
+            .map_err(|_| DENY)?;
+        if policy.is_worker() {
+            // The child does not exist yet. Its inner rules name only its
+            // own map and interface files. No such grant for the server.
+            let proc = std::fs::File::open("/proc")?;
+            if fs::fstatfs(&proc)?.f_type != fs::PROC_SUPER_MAGIC {
+                return Err(DENY.into());
+            }
+            outer = outer
+                .add_rule(PathBeneath::new(proc, ReadFile))
+                .map_err(|_| DENY)?;
+        }
+        outer
+    } else {
+        file_rules()?
+            .add_rule(PathBeneath::new(
+                work,
+                ReadFile | WriteFile | RemoveFile | MakeReg | MakeSock | Truncate,
+            ))
+            .map_err(|_| DENY)?
+    };
     for (path, grant) in policy.entries() {
         let held = std::fs::File::from(fs::open(
             path,
@@ -72,6 +100,20 @@ fn workplace(cmd: &mut Command, expected: Object) -> io::Result<std::fs::File> {
     {
         return Err(DENY.into());
     }
+    // chdir happens in the child before exec closes this descriptor. Keep
+    // the original handle alive until spawn returns, even across renames.
+    use std::os::fd::AsRawFd;
+    let fd = work.as_raw_fd();
+    let via = PathBuf::from(format!("/proc/self/fd/{fd}"));
+    let proc = std::fs::File::open("/proc/self/fd")?;
+    if fd < 3
+        || fs::fstatfs(&proc)?.f_type != fs::PROC_SUPER_MAGIC
+        || linux_files::object(&via.metadata()?) != expected
+        || !rustix::io::fcntl_getfd(&work)?.contains(rustix::io::FdFlags::CLOEXEC)
+    {
+        return Err(DENY.into());
+    }
+    cmd.current_dir(via);
     // Prepare the output sink before restricting the spawning thread.
     // Never grant general write access to /dev or inherit watcher output.
     let sink = std::fs::File::from(fs::open(
@@ -137,6 +179,24 @@ fn classify(udp: RulesetStatus, status: LandlockStatus) -> io::Result<Method> {
     }
 }
 
+pub(super) fn spawn_namespace(
+    mut cmd: Command,
+    directory: Object,
+    policy: &linux_files::Policy,
+) -> io::Result<Child> {
+    let work = workplace(&mut cmd, directory)?;
+    let policy = namespace::native::helper_policy(policy)?;
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .spawn_scoped(scope, move || {
+                file_policy(&work, &policy, true)?;
+                cmd.spawn()
+            })?
+            .join()
+            .map_err(|_| DENY)?
+    })
+}
+
 pub(super) fn spawn(
     mut cmd: Command,
     directory: Object,
@@ -160,7 +220,7 @@ pub(super) fn spawn(
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .spawn_scoped(scope, move || {
-                file_policy(&work, policy)?;
+                file_policy(&work, policy, false)?;
                 let method = restrict()?;
                 if expected.is_some_and(|m| m != &method) {
                     return Err(DENY.into());
@@ -206,5 +266,81 @@ pub(super) fn check_child(pid: u32) -> io::Result<()> {
     if !no_new_privs(&bytes) {
         return Err(DENY.into());
     }
+    Ok(())
+}
+
+#[test]
+fn workspace_handoff_follows_the_held_directory() -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    let base = std::env::temp_dir()
+        .canonicalize()?
+        .join(format!("rlq-work-{}", std::process::id()));
+    let private = |p: &std::path::Path| std::fs::DirBuilder::new().mode(0o700).create(p);
+    private(&base)?;
+    let path = base.join("work");
+    private(&path)?;
+    let mut cmd = Command::new(std::env::current_exe()?);
+    cmd.current_dir(&path);
+    let id = linux_files::object(&path.metadata()?);
+    let held = workplace(&mut cmd, id)?;
+    std::fs::rename(&path, base.join("original"))?;
+    private(&path)?;
+    assert_eq!(
+        linux_files::object(&cmd.get_current_dir().ok_or(DENY)?.metadata()?),
+        id
+    );
+    assert!(workplace(cmd.current_dir(&path), id).is_err());
+    drop(held);
+    std::fs::remove_dir_all(base)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires native Linux Landlock with filesystem ABI 3"]
+fn namespace_layers_refuse_replacement_after_first_grant() -> Result<(), Box<dyn std::error::Error>>
+{
+    use std::os::unix::fs::DirBuilderExt;
+    let base = std::env::temp_dir()
+        .canonicalize()?
+        .join(format!("rlq-layer-{}", std::process::id()));
+    let private = |p: &std::path::Path| std::fs::DirBuilder::new().mode(0o700).create(p);
+    private(&base)?;
+    private(&base.join("work"))?;
+    let work = std::fs::File::open(base.join("work"))?;
+    let dir = Directory::absolute(&base)?;
+    dir.put_new("input", b"original")?;
+    dir.put_new("stable", b"stable")?;
+    dir.put_new("replacement", b"different")?;
+    let input = base.join("input");
+    let stable = base.join("stable");
+    let grant = || -> io::Result<_> {
+        let mut policy = linux_files::Policy::default();
+        for path in [&input, &stable] {
+            policy.add(path, linux_files::object(&path.metadata()?), false)?;
+        }
+        Ok(policy)
+    };
+    let outer = grant()?;
+    std::fs::rename(&input, base.join("old"))?;
+    std::fs::rename(base.join("replacement"), &input)?;
+    let inner = grant()?;
+    std::fs::rename(&input, base.join("replacement"))?;
+    std::fs::rename(base.join("old"), &input)?;
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| -> io::Result<()> {
+                file_policy(&work, &outer, true)?;
+                assert_eq!(std::fs::read(&input)?, b"original");
+                std::fs::rename(base.join("replacement"), &input)?;
+                file_policy(&work, &inner, false)?;
+                assert_eq!(std::fs::read(&stable)?, b"stable");
+                assert!(matches!(std::fs::File::open(&input),Err(e) if e.kind()==DENY));
+                Ok(())
+            })
+            .join()
+            .map_err(|_| io::Error::from(DENY))?
+    })?;
+    assert_eq!(std::fs::read(input)?, b"different");
+    std::fs::remove_dir_all(base)?;
     Ok(())
 }

@@ -136,7 +136,10 @@ pub(super) mod native {
         require_user()?;
         // Refuse hosts without kernel support for the complete mutation
         // policy, including truncate, before relying on the helper.
-        drop(super::super::landlock::write_rules()?);
+        drop(super::super::landlock::file_rules()?);
+        invocation(program, policy)
+    }
+    pub(in crate::supervision) fn helper_policy(policy: &Policy) -> io::Result<Policy> {
         for tool in [TOOL, RESTRICT] {
             for path in Path::new(tool).ancestors() {
                 let meta = path.symlink_metadata()?;
@@ -151,7 +154,7 @@ pub(super) mod native {
                 }
             }
         }
-        invocation(program, policy)
+        policy.for_helpers([Path::new(TOOL), Path::new(RESTRICT)])
     }
 
     struct Handles {

@@ -324,7 +324,11 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
         (dir, control, read)
     };
     #[cfg(target_os = "linux")]
-    let policy = linux_files::Policy::worker(&worker, &key.with_file_name(write_control.name()))?;
+    let policy = linux_files::Policy::worker(
+        &worker,
+        &key.with_file_name(write_control.name()),
+        &write_control,
+    )?;
     #[cfg(target_os = "linux")]
     let (boundary, mut cmd) = spec.restricted_command(&worker, &policy)?;
     #[cfg(test)]

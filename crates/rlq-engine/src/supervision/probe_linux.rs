@@ -302,7 +302,11 @@ pub(super) fn start_worker(
 ) -> io::Result<(Child, Method, Option<UnixStream>)> {
     use std::os::fd::OwnedFd;
     if boundary.is_some() {
-        return Ok((cmd.spawn()?, Method::Namespace, None));
+        return Ok((
+            landlock::spawn_namespace(cmd, expected, policy)?,
+            Method::Namespace,
+            None,
+        ));
     }
     let (output, input) = UnixStream::pair()?;
     output.set_write_timeout(Some(LIMIT))?;

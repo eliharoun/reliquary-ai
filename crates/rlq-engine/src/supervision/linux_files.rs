@@ -10,7 +10,7 @@ pub(super) struct Grant {
     pub(super) execute: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Policy {
     files: BTreeMap<PathBuf, Grant>,
     worker: bool,
@@ -119,22 +119,57 @@ impl Policy {
         let loader = trusted_system(Path::new(interpreter)).ok_or(DENY)?;
         let mut policy = Self::default();
         policy.add(&loader, regular(&loader)?, true)?;
+        policy.libraries(multiarch, crate::archive::stored::ELF_SYSTEM)?;
+        Ok((policy, loader))
+    }
+    fn libraries(&mut self, multiarch: &str, names: &[&str]) -> io::Result<()> {
         for folder in [multiarch, "/usr/lib64", "/usr/lib", "/lib64", "/lib"] {
-            for name in crate::archive::stored::ELF_SYSTEM {
+            for name in names {
                 if let Some(path) = trusted_system(&Path::new(folder).join(name))
-                    && !policy.files.contains_key(&path)
+                    && !self.files.contains_key(&path)
                 {
-                    policy.add(&path, regular(&path)?, false)?;
+                    self.add(&path, regular(&path)?, false)?;
                 }
             }
         }
-        Ok((policy, loader))
+        Ok(())
     }
-    pub(super) fn worker(program: &Path, control: &Path) -> io::Result<Self> {
+    pub(super) fn for_helpers(&self, tools: [&Path; 2]) -> io::Result<Self> {
+        let mut outer = self.clone();
+        for tool in tools {
+            outer.add(tool, regular(tool)?, true)?;
+        }
+        let multiarch = match std::env::consts::ARCH {
+            "x86_64" => "/usr/lib/x86_64-linux-gnu",
+            "aarch64" => "/usr/lib/aarch64-linux-gnu",
+            _ => return Err(DENY.into()),
+        };
+        // Only the outer layer needs the utilities' dependencies. Never
+        // include these files in server grants or runtime map acceptance.
+        outer.libraries(
+            multiarch,
+            &[
+                "libcap-ng.so.0",
+                "libcap.so.2",
+                "libselinux.so.1",
+                "libpcre2-8.so.0",
+                "libapparmor.so.1",
+                "libmount.so.1",
+                "libblkid.so.1",
+                "libsmartcols.so.1",
+                "liblastlog2.so.2",
+            ],
+        )?;
+        Ok(outer)
+    }
+    pub(super) fn is_worker(&self) -> bool {
+        self.worker
+    }
+    pub(super) fn worker(program: &Path, control: &Path, held: &AccessFile) -> io::Result<Self> {
         let (mut policy, _) = Self::system()?;
         policy.worker = true;
         policy.add(program, object(&fs::metadata("/proc/self/exe")?), true)?;
-        policy.add(control, regular(control)?, false)?;
+        policy.add(control, held.identity().map_err(|_| DENY)?, false)?;
         Ok(policy)
     }
 }

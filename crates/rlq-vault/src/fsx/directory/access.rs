@@ -55,6 +55,11 @@ impl Directory {
     }
 }
 impl AccessFile {
+    /// Bind a launch rule to the already-held file, never a fresh path lookup.
+    pub fn identity(&self) -> Result<Object> {
+        self.verify()?;
+        object(&self.file)
+    }
     pub fn name(&self) -> &str {
         &self.name
     }

@@ -427,7 +427,7 @@ impl Watcher {
         #[cfg(target_os = "macos")]
         let mut command = mac_server(&spec, &path, &spec.code.program().path)?;
         #[cfg(target_os = "linux")]
-        let policy = assets.read_policy(&path)?;
+        let policy = assets.read_policy(&path, &credential.file)?;
         #[cfg(target_os = "linux")]
         let (boundary, mut command) = spec.linux_command(&policy)?;
         #[cfg(target_os = "macos")]
@@ -451,11 +451,12 @@ impl Watcher {
         #[cfg(target_os = "linux")]
         let child = if spec.accepted_landlock {
             landlock::spawn(command, spec.expected, &policy, Some(&evidence.method))?.0
+        } else if boundary.is_some() {
+            landlock::spawn_namespace(command, spec.expected, &policy)?
         } else {
             #[cfg(not(test))]
-            if boundary.is_none() {
-                return Err(io::ErrorKind::PermissionDenied.into());
-            }
+            return Err(io::ErrorKind::PermissionDenied.into());
+            #[cfg(test)]
             command.spawn()?
         };
         let group = Pid::from_child(&child);

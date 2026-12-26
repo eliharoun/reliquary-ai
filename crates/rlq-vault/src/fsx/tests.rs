@@ -223,6 +223,8 @@ fn write_control_is_disposable_and_refuses_substitution() -> Result<(), Box<dyn 
     assert!(!dir.write_control_denied()?);
     assert!(dir.write_control().is_err());
     let path = root.join(probe.name());
+    let original = probe.identity()?;
+    assert_ne!(original, key.identity()?);
     let held = root.join("saved");
     fs::rename(&path, &held)?;
     symlink(&held, &path)?;
@@ -230,6 +232,11 @@ fn write_control_is_disposable_and_refuses_substitution() -> Result<(), Box<dyn 
     assert!(probe.remove().is_err());
     fs::remove_file(&path)?;
     fs::write(&path, [b'x'; 64])?;
+    assert!(probe.identity().is_err());
+    assert_ne!(
+        std::os::unix::fs::MetadataExt::ino(&path.metadata()?),
+        original.inode
+    );
     assert!(dir.write_control_denied().is_err());
     assert!(probe.remove().is_err());
     drop(probe);
