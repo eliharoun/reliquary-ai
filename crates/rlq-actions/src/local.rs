@@ -1105,7 +1105,20 @@ impl Context {
         input: &Input,
         p: &Plan,
         approval: Approval,
+        events: impl FnMut(Event),
+    ) -> Result<Output> {
+        if self.caller != "cli" {
+            return Err(Fault::Restricted);
+        }
+        self.apply_guarded(input, p, approval, events, |_| Ok(()))
+    }
+    fn apply_guarded(
+        &self,
+        input: &Input,
+        p: &Plan,
+        approval: Approval,
         mut events: impl FnMut(Event),
+        before_commit: impl FnOnce(&Directory) -> Result<()>,
     ) -> Result<Output> {
         let now = Timestamp::now().as_second();
         if p.expires_at <= now || p.created_at > now {
@@ -1134,6 +1147,10 @@ impl Context {
         if self.build(input.clone(), id, p.created_at)?.plan_hash != p.plan_hash {
             return Err(Fault::Changed);
         }
+        if Timestamp::now().as_second() >= p.expires_at {
+            return Err(Fault::Expired);
+        }
+        before_commit(&local)?;
         if Timestamp::now().as_second() >= p.expires_at {
             return Err(Fault::Expired);
         }

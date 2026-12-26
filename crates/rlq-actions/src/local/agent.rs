@@ -33,7 +33,16 @@ pub struct ToolSpec {
     pub description: &'static str,
     pub schema: Value,
 }
+impl ToolSpec {
+    pub fn destructive(&self) -> bool {
+        self.name == "apply_plan"
+    }
+    pub fn read_only(&self) -> bool {
+        !matches!(self.name, "apply_plan" | "request_approval" | "cancel_job")
+    }
+}
 pub struct Look {
+    jobs: approval::Jobs,
     plans: Option<approval::Plans>,
     context: Context,
     identity: String,
@@ -50,6 +59,7 @@ impl Look {
             context,
             identity,
             plans: None,
+            jobs: Default::default(),
             inventory,
             log: false,
             source: None,
@@ -238,6 +248,18 @@ impl Look {
         }
         if self.plans.is_some() {
             tools.push(ToolSpec {
+                name: "apply_plan",
+                description: "agent-apply",
+                schema: json!(schemars::schema_for!(approval::PlanId)),
+            });
+            for (name, description) in [("get_job", "agent-job"), ("cancel_job", "agent-cancel")] {
+                tools.push(ToolSpec {
+                    name,
+                    description,
+                    schema: json!(schemars::schema_for!(approval::JobId)),
+                });
+            }
+            tools.push(ToolSpec {
                 name: "request_approval",
                 description: "agent-review",
                 schema: json!(schemars::schema_for!(approval::PlanId)),
@@ -362,6 +384,13 @@ impl Look {
             return Err(Fault::Restricted);
         }
         let result = match name {
+            "apply_plan" => {
+                self.submit(serde_json::from_value(args).map_err(|_| Fault::Invalid)?)?
+            }
+            "get_job" | "cancel_job" => self.jobs.status(
+                serde_json::from_value(args).map_err(|_| Fault::Invalid)?,
+                name == "cancel_job",
+            )?,
             "request_approval" => {
                 self.request(serde_json::from_value(args).map_err(|_| Fault::Invalid)?)?
             }

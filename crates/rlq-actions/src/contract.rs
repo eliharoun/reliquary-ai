@@ -417,6 +417,16 @@ impl Approval {
             hash: plan.plan_hash.clone(),
         })
     }
+    #[cfg(unix)]
+    pub(crate) fn delegated(plan: &Plan) -> Result<Self> {
+        if plan.permanent || !plan.caller.starts_with("mcp.save.") {
+            return Err(Fault::Restricted);
+        }
+        Ok(Self {
+            permanent: false,
+            hash: plan.plan_hash.clone(),
+        })
+    }
     /// Only the trusted script front end may call this after an explicit --yes.
     pub fn script(plan: &Plan) -> Self {
         Self {

@@ -959,12 +959,14 @@ impl Writer<'_> {
 pub enum AgentRecord {
     Request,
     Approved,
+    Claimed,
 }
 impl AgentRecord {
     fn name(self, id: uuid::Uuid) -> String {
         let kind = match self {
             Self::Request => "request",
             Self::Approved => "approved",
+            Self::Claimed => "claimed",
         };
         format!("agent-{id}.{kind}")
     }

@@ -437,3 +437,6 @@ agent-human = Review this agent session, source vault and exact request.
 agent-type = Type this plan ID to approve once. Press Enter to cancel.
 agent-expiry = Approval expires at Unix time
 agent-approved = Approval recorded. No vault changes have been made.
+agent-apply = Start the approved offline action once. It can change the vault.
+agent-job = Read progress for this session’s job.
+agent-cancel = Cancel during preflight. Once writing begins, cancellation is refused.

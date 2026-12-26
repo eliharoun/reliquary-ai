@@ -89,11 +89,13 @@ private state directory from the environment. These shell checks cannot
 authenticate a drive or protect against concurrent replacement. Use an
 independently trusted installation on untrusted media.
 
-### Local MCP inspection
+### Local MCP inspection and offline jobs
 
 Keep untrusted agents confined to the stdio channel. An agent with shell, terminal or private home access could impersonate the operator. On Unix, adding `--level save --allow-inventory` lets the session retain up to 32 previews and submit a signed private request with `request_approval`. In a separate trusted terminal, run `rlq approve PLAN_ID` and review the displayed caller, vault and effects. Enter the exact ID to record a single approval. Press Enter to cancel. Approval alone makes no vault changes.
 
-On a default Unix build, start `rlq mcp --vault /absolute/test/vault --level look` through a trusted stdio client. By default the tool list is empty. Adding `--allow-inventory` discloses confirmed IDs, counts, sizes, estimates and protection warnings to that client. The `plan_check`, `plan_shrink` and `plan_remove` tools may read an entire confirmed model to calculate a preview. Preview IDs are temporary and cannot approve or apply changes. Client software may transmit those results elsewhere. The server has no apply, execution or network tools. `rlq mcp --install codex --vault /absolute/test/vault --dry-run` previews the arguments and leaves client configuration unchanged.
+On a default Unix build, start `rlq mcp --vault /absolute/test/vault --level look` through a trusted stdio client. By default the tool list is empty. Adding `--allow-inventory` discloses confirmed IDs, counts, sizes, estimates and protection warnings to that client. The `plan_check`, `plan_shrink` and `plan_remove` tools may read an entire confirmed model to calculate a preview. Preview IDs are temporary and cannot approve or apply changes. Client software may transmit those results elsewhere. Look sessions have no apply, execution or network tools. `rlq mcp --install codex --vault /absolute/test/vault --dry-run` previews the arguments and leaves client configuration unchanged.
+
+In a save session, use `apply_plan` with the approved plan ID to start an offline check, move to trash, approved folder import or backup copy. Use the returned job ID with `get_job`. Only that session can inspect or cancel the job. Keep the session open until completion. `cancel_job` is available during preflight. Once writing begins, interruption can leave recoverable work and an outstanding quota reservation. A `needs_review` result calls for local inspection before a fresh plan. Transfers above the remaining daily budget are refused.
 
 See the [usability exercise](docs/USABILITY.md) and [helper evaluation guide](evals/ask/README.md) for qualification procedures.
 

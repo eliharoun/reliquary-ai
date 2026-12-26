@@ -23,9 +23,9 @@ impl ServerHandler for Session {
             tools.push(
                 Tool::new(spec.name, t(spec.description), schema.clone()).with_annotations(
                     ToolAnnotations::new()
-                        .read_only(spec.name != "request_approval")
-                        .destructive(false)
-                        .idempotent(spec.name != "request_approval")
+                        .read_only(spec.read_only())
+                        .destructive(spec.destructive())
+                        .idempotent(spec.read_only())
                         .open_world(false),
                 ),
             );

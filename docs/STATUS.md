@@ -661,3 +661,7 @@ The owner inputs under the previous deferred review remain applicable. No real c
 ### 4.1 Bind agent approvals to a separate terminal and exact signed request
 
 Vault, actions, CLI, locale, README, CI and delegation tests updated. Real PTY confirmed exact ID only, rejected blank, yes, script, foreign session, replay, stale catalogue, record swap and tampering. MCP, terminal, language, ask, format, policy, schemas, Clippy, build, 135 default tests, cargo deny, offline CLI Clippy, four target checks and diff exited 0. Ten opt-in tests excluded. Execution, cancellation, network and qualification remain pending.
+
+### 4.1 Execute single-use offline jobs within the approving session
+
+Actions, vault, CLI, locale, README and delegation tests updated. Real stdio and PTY trials passed check and import, seven-byte settlement, changed input, exhausted budget, preflight cancellation, approval substitution, session isolation and replay refusal. MCP, ask, language, format, policy, schemas, Clippy, build, 136 default tests, cargo deny, offline Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. Jobs require an open session. Detached recovery, cancellation during transfers, actual partial-byte reconciliation, over-budget review, network and permanent actions remain pending.

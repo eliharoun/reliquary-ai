@@ -93,6 +93,8 @@ def trial(root):
         for flags in [["--yes"],["--json"],[]]:
             r=subprocess.run([BIN,"approve",plan,*flags],env=env,capture_output=True,stdin=subprocess.DEVNULL)
             assert r.returncode!=0
+        assert tools["apply_plan"]["annotations"]["destructiveHint"]
+        call("apply_plan",args,True)
         approve(env,plan,"yes",130)
         approve(env,plan,"",130)
         approve(env,plan,plan,0)
@@ -100,6 +102,25 @@ def trial(root):
         assert not (home/(plan+".receipt")).exists()
         for item in ("agent-signing.key",f"agent-{plan}.request",f"agent-{plan}.approved"):
             assert (home/item).stat().st_mode & 0o777 == 0o600
+        def finish(job):
+            deadline=time.monotonic()+15
+            while time.monotonic()<deadline:
+                status=call("get_job",job)
+                if status["state"]=="succeeded":return
+                assert status["state"] in ["preflight","applying"],status
+                time.sleep(.02)
+            raise AssertionError(status)
+        call("apply_plan",dict(args,to=str(root)),True)
+        job=call("apply_plan",args)
+        assert list(job)==["job_id"]
+        with client(env,drive,"--level","save") as (foreign,_):
+            for action in ["get_job","cancel_job"]:
+                foreign(action,job,True)
+            foreign("apply_plan",args,True)
+        finish(job)
+        call("cancel_job",job,True)
+        call("apply_plan",args,True)
+        assert (home/(plan+".receipt")).exists()
         swapped=call("plan_check",dict(model_id=model))["plan_id"]
         call("request_approval",dict(plan_id=swapped))
         (home/f"agent-{swapped}.request").write_bytes((home/f"agent-{plan}.approved").read_bytes())
@@ -115,7 +136,55 @@ def trial(root):
         request.write_bytes(raw[:-1]+bytes([raw[-1]^1]))
         assert b"Type this plan ID" not in approve(env,bad,bad,6)
         assert cli("list")["models"][0]["id"]==model
-    print("Separate signed approval, pure preview, replay and session isolation passed")
+    extra=root/"extra"
+    extra.mkdir()
+    (extra/"other.txt").write_bytes(b"1234567")
+    with client(env,drive,"--level","save","--add-from",extra) as (call,_):
+        add=call("plan_add",{})["plan_id"]
+        args=dict(plan_id=add)
+        call("request_approval",args)
+        approve(env,add,add,0)
+        approval=home/f"agent-{add}.approved"
+        original=approval.read_bytes()
+        approval.write_bytes((home/f"agent-{add}.request").read_bytes())
+        call("apply_plan",args,True)
+        approval.write_bytes(original)
+        finish(call("apply_plan",args))
+        usage=json.loads((home/"usage.json").read_text())
+        assert usage["spent"]==7 and not usage["outstanding"],usage
+        assert len(cli("list")["models"])==2
+    large=root/"cancel"
+    large.mkdir()
+    (large/"bytes.bin").write_bytes(b"z"*(8<<20))
+    with client(env,drive,"--level","save","--add-from",large) as (call,_):
+        def authorised():
+            pid=call("plan_add",{})["plan_id"]
+            call("request_approval",dict(plan_id=pid))
+            approve(env,pid,pid,0)
+            return pid
+        pid=authorised()
+        job=call("apply_plan",dict(plan_id=pid))
+        assert call("cancel_job",job)["state"]=="cancelled"
+        assert call("get_job",job)["state"]=="cancelled"
+        assert not (home/(pid+".receipt")).exists()
+        ledger=home/"usage.json"
+        usage["spent"]=50_000_000_000
+        ledger.write_text(json.dumps(usage))
+        for change in (False,True):
+            pid=authorised()
+            if change:
+                usage["spent"]=7
+                ledger.write_text(json.dumps(usage))
+                (large/"new").write_text("stale")
+            job=call("apply_plan",dict(plan_id=pid))
+            deadline=time.monotonic()+10
+            while time.monotonic()<deadline and call("get_job",job)["state"]=="preflight":
+                time.sleep(.02)
+            assert call("get_job",job)["state"]=="failed"
+            assert not (home/(pid+".receipt")).exists()
+            assert json.loads(ledger.read_text())==usage
+            assert len(cli("list")["models"])==2
+    print("Approval, replay, scoped jobs, quota, cancellation and stale input passed")
 
 if __name__=="__main__":
     with tempfile.TemporaryDirectory() as tmp: trial(Path(tmp).resolve())
