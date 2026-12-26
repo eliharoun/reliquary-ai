@@ -15,6 +15,8 @@ help = Reliquary-ai · Local model archives
                                cached token when HF_TOKEN is absent.
                                Use --include or --exclude with path patterns.
     save HTTPS_URL             Save one public binary file [--sha256 DIGEST].
+                               --between requires --sha256, byte ranges
+                               and a strong ETag for safe resumption.
                                --alternative-for OWNER/REPO requires --sha256,
                                --revision COMMIT and one exact --include PATH.
     save FOLDER                Save a local folder. Use its full path.

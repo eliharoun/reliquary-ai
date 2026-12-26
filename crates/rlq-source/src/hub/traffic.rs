@@ -31,10 +31,31 @@ impl Window {
             n >= self.0 || n < self.1
         }
     }
-    fn now(self) -> Result<bool> {
+    fn sample(self, zone: &jiff::tz::TimeZone, at: jiff::Timestamp) -> (bool, Clock) {
+        let t = zone.to_datetime(at);
+        (
+            self.contains(t.hour() as u16 * 60 + t.minute() as u16),
+            Clock {
+                seconds: at.as_second(),
+                offset: zone.to_offset(at).seconds(),
+            },
+        )
+    }
+    fn now(self) -> Result<(bool, Clock)> {
         let zone = jiff::tz::TimeZone::try_system().map_err(|_| Error::Unavailable)?;
-        let t = zone.to_datetime(jiff::Timestamp::now());
-        Ok(self.contains(t.hour() as u16 * 60 + t.minute() as u16))
+        Ok(self.sample(&zone, jiff::Timestamp::now()))
+    }
+}
+#[derive(Clone, Copy)]
+struct Clock {
+    seconds: i64,
+    offset: i32,
+}
+impl Clock {
+    // The minimum closed interval is one minute. A gap this long can
+    // hide a complete boundary crossing while the computer is asleep.
+    fn discontinuity(self, previous: Self) -> bool {
+        previous.offset != self.offset || !(0..60).contains(&(self.seconds - previous.seconds))
     }
 }
 struct Bucket {
@@ -65,6 +86,7 @@ impl Bucket {
 }
 #[derive(Clone)]
 pub(super) struct Traffic {
+    last_sample: Rc<std::cell::Cell<Option<Clock>>>,
     paused: Rc<std::cell::Cell<bool>>,
     window: Option<Window>,
     bucket: Option<Rc<RefCell<Bucket>>>,
@@ -75,9 +97,9 @@ impl Traffic {
             return Ok(None);
         }
         let window = between.map(Window::parse).transpose()?;
-        if let Some(w) = window {
-            w.now()?;
-        }
+        let last_sample = Rc::new(std::cell::Cell::new(
+            window.map(Window::now).transpose()?.map(|(_, clock)| clock),
+        ));
         let bucket = if let Some(s) = limit {
             let rate = s
                 .strip_suffix("MB/s")
@@ -96,6 +118,7 @@ impl Traffic {
         };
         Ok(Some(Self {
             window,
+            last_sample,
             bucket,
             paused: Default::default(),
         }))
@@ -103,7 +126,18 @@ impl Traffic {
     pub(super) fn wait(&self) -> Result<bool> {
         let mut waited = self.paused.replace(false);
         if let Some(w) = self.window {
-            while !w.now()? {
+            loop {
+                let (allowed, clock) = w.now()?;
+                if self
+                    .last_sample
+                    .replace(Some(clock))
+                    .is_some_and(|prior| clock.discontinuity(prior))
+                {
+                    waited = true;
+                }
+                if allowed {
+                    break;
+                }
                 poll()?;
                 waited = true;
                 std::thread::sleep(Duration::from_millis(100));
@@ -122,11 +156,16 @@ impl Traffic {
     pub(super) fn charge(&self, n: u64) -> Result<()> {
         loop {
             poll()?;
-            if let Some(w) = self.window
-                && !w.now()?
-            {
-                self.paused.set(true);
-                return Err(Error::Interrupted);
+            if let Some(w) = self.window {
+                let (allowed, clock) = w.now()?;
+                let gap = self
+                    .last_sample
+                    .replace(Some(clock))
+                    .is_some_and(|prior| clock.discontinuity(prior));
+                if !allowed || gap {
+                    self.paused.set(true);
+                    return Err(Error::Interrupted);
+                }
             }
             let Some(b) = &self.bucket else { return Ok(()) };
             let delay = b.borrow_mut().delay(n, Instant::now());
@@ -175,4 +214,42 @@ fn bounded_credit_after_checkpoint() {
     assert_eq!(bucket.credit, 2_500_000 * 1_000_000_000);
     assert_eq!(bucket.delay(2_500_000, after), 0);
     assert_eq!(bucket.delay(50_000, after), 10_000_000);
+}
+
+#[cfg(unix)]
+#[test]
+fn civil_transitions_and_suspended_reader() -> Result<()> {
+    let ny = jiff::tz::TimeZone::get("America/New_York").map_err(|_| Error::Unavailable)?;
+    let utc = jiff::tz::TimeZone::UTC;
+    let civil = Window::parse("01:00-02:00")?;
+    let sample = |raw: &str| -> Result<_> {
+        Ok(civil.sample(&ny, raw.parse().map_err(|_| Error::Invalid)?))
+    };
+    let (first, a) = sample("2024-11-03T05:59:59Z")?;
+    let (second, b) = sample("2024-11-03T06:00:00Z")?;
+    assert!(first && second && b.discontinuity(a));
+    let (before, c) = sample("2024-03-10T06:59:59Z")?;
+    let (after, d) = sample("2024-03-10T07:00:00Z")?;
+    assert!(before && !after && d.discontinuity(c));
+    let (abroad, e) = civil.sample(
+        &utc,
+        "2024-11-03T06:00:00Z".parse().map_err(|_| Error::Invalid)?,
+    );
+    assert!(!abroad && e.discontinuity(b));
+    assert!(
+        Clock {
+            seconds: b.seconds + 60,
+            ..b
+        }
+        .discontinuity(b)
+    );
+    assert!(a.discontinuity(b));
+    assert!(
+        !Clock {
+            seconds: b.seconds + 1,
+            ..b
+        }
+        .discontinuity(b)
+    );
+    Ok(())
 }

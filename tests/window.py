@@ -1,0 +1,113 @@
+"""Real civil-minute crossing with disposable HTTPS. No system clock changes."""
+from datetime import datetime, timezone, timedelta
+from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import json
+import signal
+import subprocess
+import tempfile
+import threading
+import time
+from https_gate import BIN, tls
+
+chunk = 8 << 20
+data = b"x"*chunk + b"tail"
+digest = sha256(data).hexdigest()
+calls = []
+release = threading.Event()
+def now():
+    return datetime.now(timezone.utc)
+
+class Origin(BaseHTTPRequestHandler):
+    def log_message(self,*args):
+        pass
+
+    def do_HEAD(self):
+        calls.append((self.path,"HEAD",now()))
+        if self.path == "/gate.bin" and now() >= boundary:
+            self.send_error(403)
+            return
+        self.send_response(200)
+        self.send_header("Content-Length",str(len(data)))
+        self.send_header("Content-Type","application/octet-stream")
+        self.send_header("Accept-Ranges","bytes")
+        changed = self.path=="/changed.bin" and now()>=boundary
+        self.send_header("ETag",'"changed"' if changed else '"pin"')
+        self.end_headers()
+
+    def do_GET(self):
+        assert not any(k in self.headers for k in ("Authorization","Cookie"))
+        assert self.headers["If-Range"]=='"pin"'
+        start,end=map(int,self.headers["Range"].removeprefix("bytes=").split("-"))
+        calls.append((self.path,start,now()))
+        self.send_response(206)
+        self.send_header("Content-Length",str(end-start+1))
+        self.send_header("Content-Range",f"bytes {start}-{end}/{len(data)}")
+        self.send_header("Content-Type","application/octet-stream")
+        self.send_header("ETag",'"pin"')
+        self.end_headers()
+        if self.path=="/closing.bin" and start:
+            release.wait(80)
+        self.wfile.write(data[start:end+1])
+
+def trial(root,port):
+    global boundary
+    env=dict(HOME=str(root),TZ="UTC",RLQ_FIXTURE_PORT=str(port),
+             RLQ_FIXTURE_CA=(root/"ca.pem").read_text())
+    def command(name,*args):
+        return [BIN,"--json","--vault",root/name,*args,"--yes"]
+    def private(name):
+        return dict(env,RELIQUARY_HOME=str(root/(name+"-state")))
+    def save(name,window):
+        return command(name,"save",f"https://fixture.invalid/{name}.bin","--sha256",digest,
+                       "--limit","5MB/s","--between",window)
+    names=["closing","changed","gate","opening"]
+    for name in names:
+        subprocess.run(command(name,"vault","create"),env=private(name),check=True,capture_output=True)
+    start=now()
+    boundary=start.replace(second=0,microsecond=0)+timedelta(minutes=1 if start.second<46 else 2)
+    time.sleep(max(0,(boundary-start).total_seconds()-32))
+    closed=f"{boundary-timedelta(hours=1):%H:%M}-{boundary:%H:%M}"
+    opening=f"{boundary:%H:%M}-{boundary+timedelta(hours=1):%H:%M}"
+    jobs={}
+    try:
+        for name in names:
+            jobs[name]=subprocess.Popen(save(name,closed if name=="closing" else opening),
+                env=private(name),stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        while now()<boundary:
+            assert all(p.poll() is None for p in jobs.values()),calls
+            time.sleep(.1)
+        release.set()
+        for name,status in [("gate",10),("changed",4),("opening",0)]:
+            p=jobs[name]
+            out,err=p.communicate(timeout=20)
+            assert p.returncode==status,(out,err,calls)
+            trace=[(kind,t) for path,kind,t in calls if path==f"/{name}.bin"]
+            assert any(k=="HEAD" and t<boundary for k,t in trace),trace
+            assert any(k=="HEAD" and t>=boundary for k,t in trace),trace
+            assert all(k=="HEAD" or (status==0 and t>=boundary) for k,t in trace),trace
+        p=jobs["closing"]
+        p.send_signal(signal.SIGINT)
+        p.communicate(timeout=2)
+        assert p.returncode==130
+        assert not list((root/"closing"/"models").iterdir())
+        result=subprocess.run(save("closing",opening),env=private("closing"),capture_output=True,timeout=25,check=True)
+        assert json.loads(result.stdout)["data"]["reused_bytes"]==chunk
+        assert [k for path,k,t in calls if path=="/closing.bin" and k!="HEAD"]==[0,chunk,chunk],calls
+        print("Real UTC minute boundary passed, paused tail, interrupt, checkpoint reuse, refreshed denial and changed ETag")
+    finally:
+        release.set()
+        for p in jobs.values():
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+
+with tempfile.TemporaryDirectory() as tmp,ThreadingHTTPServer(("127.0.0.1",0),Origin) as server:
+    root=Path(tmp).resolve()
+    server.socket=tls(root).wrap_socket(server.socket,server_side=True)
+    threading.Thread(target=server.serve_forever,daemon=True).start()
+    try:
+        trial(root,server.server_port)
+    finally:
+        server.shutdown()

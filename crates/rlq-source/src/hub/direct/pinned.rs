@@ -8,12 +8,16 @@ use std::{ops::Range, time::SystemTime};
 
 struct Ranges<'a> {
     source: &'a FileSource,
+    on_resume: &'a mut dyn FnMut() -> Result<()>,
     attempts: web::Attempts,
     delay: Option<u64>,
 }
 
 impl RangeSource<()> for Ranges<'_> {
     fn interrupted(&mut self) -> Result<()> {
+        if self.source.traffic.as_ref().is_some_and(|t| t.paused()) {
+            return Ok(());
+        }
         match self
             .attempts
             .decide(0, false, false, self.delay.take(), jitter())
@@ -42,6 +46,23 @@ impl RangeSource<()> for Ranges<'_> {
         let s = self.source;
         if range.start >= range.end || range.end > s.size {
             return Err(Error::Invalid);
+        }
+        if let Some(t) = &s.traffic {
+            while t.wait()? {
+                (self.on_resume)()?;
+                let head = send(
+                    &s.runtime,
+                    s.client
+                        .head(s.url.clone())
+                        .header(h::ACCEPT_ENCODING, "identity"),
+                )?;
+                if validate(&head)? != (s.size, s.etag.clone())
+                    || !header(&head, h::ACCEPT_RANGES)?
+                        .is_some_and(|v| v.eq_ignore_ascii_case("bytes"))
+                {
+                    return Err(Error::Replan);
+                }
+            }
         }
         let tag = s.etag.as_ref().ok_or(Error::Invalid)?;
         let request = s
@@ -126,6 +147,7 @@ impl FileSource {
         &self,
         reference: &str,
         sink: &mut impl Sink,
+        mut on_resume: impl FnMut() -> Result<()>,
         mut verify: impl FnMut() -> Result<()>,
         report: impl FnMut(u64),
     ) -> Result<String> {
@@ -137,6 +159,7 @@ impl FileSource {
         };
         let mut ranges = Ranges {
             source: self,
+            on_resume: &mut on_resume,
             attempts: Default::default(),
             delay: None,
         };

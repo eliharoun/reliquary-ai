@@ -1534,6 +1534,12 @@
               }
             ]
           },
+          "between": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "file": {
             "type": "string"
           },
@@ -2506,6 +2512,12 @@
                   {
                     "type": "null"
                   }
+                ]
+              },
+              "between": {
+                "type": [
+                  "string",
+                  "null"
                 ]
               },
               "file": {

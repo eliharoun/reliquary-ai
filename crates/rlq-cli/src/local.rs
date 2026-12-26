@@ -826,9 +826,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 }
                 let folder = folder.ok_or(Fault::Invalid)?;
                 if (limit.is_some() || between.is_some())
-                    && ((between.is_some() && folder.contains("://"))
-                        || !folder.contains('/')
-                        || std::path::Path::new(&folder).is_absolute())
+                    && (!folder.contains('/') || std::path::Path::new(&folder).is_absolute())
                 {
                     return Err(Fault::Invalid);
                 }
@@ -849,7 +847,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                         (None, []) if revision == "main" => None,
                         _ => return Err(Fault::Invalid),
                     };
-                    cx.web_input(folder, name, sha256, alternative, limit)?
+                    cx.web_input(folder, name, sha256, alternative, limit, between)?
                 } else if sha256.is_some() || alternative_for.is_some() {
                     return Err(Fault::Invalid);
                 } else if !std::path::Path::new(&folder).is_absolute() {

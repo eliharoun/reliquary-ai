@@ -98,6 +98,8 @@ pub enum Input {
     },
     Web {
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        between: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<String>,
         name: String,
         file: String,

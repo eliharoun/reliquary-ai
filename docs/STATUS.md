@@ -628,3 +628,7 @@ Actions, CLI, English, README, schemas, CI and tests updated. Private TLS tests 
 ### 3.3 Preflight and save complete pinned packs with per-entry recovery
 
 Source, actions, CLI, locale, schema, README, CI and tests updated. The initial corrupt-tail retry hit DAMAGED again. The revised TLS trial verified both seals, licence and totals, gate and changed-entry refusal before payloads, replay refusal, retained failed bytes and recovery with no duplicate. Parallel faults initially refused low space. After debug cleanup all seven passed. Private alerts and anonymous public README round trip passed. Format, policy, schemas, Clippy, build, 133 default tests, cargo deny, offline CLI Clippy, four cross-target checks, terminal, wishes, language and diff exited 0. Nine opt-in tests excluded. Native media and crash qualification remain pending.
+
+### 3.4 Schedule resumable direct downloads and revalidate across clock changes
+
+Source, actions, CLI, English, README, CI, schema and tests updated. Real UTC minute crossing on private TLS verified paused tail, interrupt, 8 MiB checkpoint reuse, fresh denial and changed ETag. Measured 32 MiB steady Hub payload at 5.000 MB/s. DST, zone and gap simulations, direct and Hub regressions, gates, token and alternative checks, format, policy, schemas, Clippy, build, 134 default tests, cargo deny, offline CLI Clippy, four cross-target checks, terminal, language and diff exited 0. Nine opt-in tests excluded. Physical sleep and native time zone changes remain pending.

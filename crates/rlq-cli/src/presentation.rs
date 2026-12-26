@@ -48,6 +48,7 @@ fn summary(p: &Plan) -> String {
             field(&mut rows, "saved-as", name);
         }
         Input::Web {
+            between,
             limit,
             file,
             name,
@@ -57,6 +58,9 @@ fn summary(p: &Plan) -> String {
         } => {
             if let Some(n) = limit {
                 field(&mut rows, "rate-limit", n)
+            }
+            if let Some(n) = between {
+                field(&mut rows, "rate-window", n)
             }
             if let Some(original) = alternative {
                 field(&mut rows, "source", &original.repo);

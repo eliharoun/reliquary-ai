@@ -73,7 +73,7 @@ consent. Review local transition history with `rlq settings get --details`.
 No background service runs and no files are fetched automatically beyond
 source metadata.
 
-Use `--limit 5MB/s` on a Hub or direct HTTPS save. The limit applies to payload bytes and allows short bursts after checkpoint writes. Hub saves also accept `--between 22:00-07:00`. Constrained transfers use one stream. The local time window applies to weight transfers. Metadata requests can occur while planning. Keep the process open during a scheduled pause.
+Use `--limit 5MB/s` on a Hub or direct HTTPS save. The limit applies to payload bytes and allows short bursts after checkpoint writes. Hub and resumable direct saves also accept `--between 22:00-07:00`. For a direct save, supply `--sha256 DIGEST` and use a server that supports byte ranges with a strong ETag. The client checks the source again after a time-window pause. Constrained transfers use one stream. The local time window applies to weight transfers. Metadata requests can occur while planning. Keep the process open during a scheduled pause.
 
 `run`, `open`, `shrink` and `serve` provide checks or previews only. No verified runtime is available in this build. Do not run unsigned launcher templates from removable storage.
 The macOS and Linux development templates reject links at the launcher,

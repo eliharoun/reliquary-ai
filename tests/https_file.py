@@ -70,7 +70,11 @@ def run(base, port):
     invoke("--offline", *args, "--dry-run", expected=5)
     invoke("save", url+"file.bin?token=hidden", "--yes", expected=2)
     invoke(*args,"--limit","0MB/s","--dry-run",expected=2)
+    invoke("save",url+"file.bin","--between","00:01-12:00","--dry-run",expected=2)
+    invoke(*args,"--between","12:00-12:00","--dry-run",expected=2)
     assert not requests
+    invoke(*args,"--between","01:00-02:00","--dry-run",expected=2)
+    assert [kind for kind,_ in requests]==["HEAD"]
     for case, status in (("gate", 10), ("redirect", 10), ("unbounded", 2)):
         invoke("save", url+case, "--yes", expected=status)
     assert all(method == "HEAD" for method, _ in requests)

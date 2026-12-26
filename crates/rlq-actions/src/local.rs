@@ -1194,7 +1194,12 @@ impl Context {
             }
             #[cfg(feature = "https")]
             Input::Web {
-                file, name, sha256, ..
+                file,
+                name,
+                sha256,
+                between,
+                alternative,
+                ..
             } => {
                 use rlq_vault::fsx::Phase;
                 let v = self.open()?;
@@ -1216,20 +1221,26 @@ impl Context {
                     {
                         return Err(Fault::Changed);
                     }
-                    if Timestamp::now().as_second() >= p.expires_at {
+                    if (!retry || between.is_none()) && Timestamp::now().as_second() >= p.expires_at
+                    {
                         return Err(Fault::Expired);
                     }
                     if !retry {
                         tx.record(id, Phase::Intent, "download")?;
                     }
                     let mut storage = None;
-                    let (stage, result) = if let Some(reference) =
-                        sha256.as_deref().filter(|_| !retry && web.ranges())
+                    let (stage, result) = if let Some(reference) = sha256
+                        .as_deref()
+                        .filter(|_| (!retry || between.is_some()) && web.ranges())
                     {
                         use rlq_source::Sink;
                         let identity =
                             web.checkpoint_id(reference).map_err(crate::remote::fault)?;
-                        let leaf = format!("web-pinned-{identity}");
+                        let leaf = if retry {
+                            format!("web-retry-{id}")
+                        } else {
+                            format!("web-pinned-{identity}")
+                        };
                         let stage = match optional(v.staging.child(&leaf))? {
                             Some(dir) => dir,
                             None => v.staging.mkdir(&leaf)?,
@@ -1244,6 +1255,23 @@ impl Context {
                         let result = web.resume(
                             reference,
                             &mut part,
+                            || {
+                                tx.verify().map_err(|_| rlq_source::Error::Storage)?;
+                                v.unchanged().map_err(|_| rlq_source::Error::Replan)?;
+                                if let Some(original) = alternative {
+                                    let size = rlq_source::hub::Hub::new(self.offline)?
+                                        .missing_object(
+                                            &original.repo,
+                                            &original.revision,
+                                            &original.path,
+                                            reference,
+                                        )?;
+                                    if size != web.size() {
+                                        return Err(rlq_source::Error::Replan);
+                                    }
+                                }
+                                Ok(())
+                            },
                             || {
                                 tx.verify().map_err(|e| {
                                     storage = Some(Fault::from(e));
@@ -2437,10 +2465,11 @@ impl Context {
         sha256: Option<String>,
         alternative: Option<Alternative>,
         limit: Option<String>,
+        between: Option<String>,
     ) -> Result<Input> {
         #[cfg(not(feature = "https"))]
         {
-            let _ = (url, name, sha256, alternative, limit);
+            let _ = (url, name, sha256, alternative, limit, between);
             Err(Fault::Offline)
         }
         #[cfg(feature = "https")]
@@ -2453,6 +2482,7 @@ impl Context {
             let source_digest = records::digest(url.as_bytes());
             self.web = Some(url);
             Ok(Input::Web {
+                between,
                 limit,
                 name,
                 file,
@@ -2465,6 +2495,7 @@ impl Context {
     #[cfg(feature = "https")]
     fn probe(&self, input: &Input) -> Result<rlq_source::hub::direct::FileSource> {
         let Input::Web {
+            between,
             limit,
             name,
             file,
@@ -2483,6 +2514,9 @@ impl Context {
             return Err(Fault::Changed);
         }
         rlq_source::web::Direct::new(file, 1, 1, sha256.clone()).map_err(crate::remote::fault)?;
+        if between.is_some() && sha256.is_none() {
+            return Err(Fault::Invalid);
+        }
         let expected = if let Some(original) = alternative {
             let hash = sha256.as_deref().ok_or(Fault::Invalid)?;
             if original.path.rsplit('/').next() != Some(file.as_str()) {
@@ -2496,8 +2530,13 @@ impl Context {
         } else {
             None
         };
-        let web = rlq_source::hub::direct::FileSource::limited(url, self.offline, limit.as_deref())
-            .map_err(crate::remote::fault)?;
+        let web = rlq_source::hub::direct::FileSource::scheduled(
+            url,
+            self.offline,
+            limit.as_deref(),
+            between.as_deref(),
+        )
+        .map_err(crate::remote::fault)?;
         if expected.is_some_and(|size| size != web.size()) {
             return Err(Fault::Changed);
         }

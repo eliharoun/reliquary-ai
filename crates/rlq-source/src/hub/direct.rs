@@ -205,7 +205,15 @@ impl FileSource {
         Self::limited(raw, offline, None)
     }
     pub fn limited(raw: &str, offline: bool, limit: Option<&str>) -> Result<Self> {
-        let traffic = super::traffic::Traffic::new(limit, None)?;
+        Self::scheduled(raw, offline, limit, None)
+    }
+    pub fn scheduled(
+        raw: &str,
+        offline: bool,
+        limit: Option<&str>,
+        between: Option<&str>,
+    ) -> Result<Self> {
+        let traffic = super::traffic::Traffic::new(limit, between)?;
         if offline || std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|s| s == "1") {
             return Err(Error::Unavailable);
         }
@@ -277,15 +285,18 @@ impl FileSource {
                 .header(h::ACCEPT_ENCODING, "identity"),
         )?;
         let (size, etag) = validate(&head)?;
+        let ranges = etag.is_some()
+            && header(&head, h::ACCEPT_RANGES)?.is_some_and(|v| v.eq_ignore_ascii_case("bytes"));
+        if between.is_some() && !ranges {
+            return Err(Error::Invalid);
+        }
         Ok(Self {
             traffic,
             client,
             runtime,
             url,
             size,
-            ranges: etag.is_some()
-                && header(&head, h::ACCEPT_RANGES)?
-                    .is_some_and(|v| v.eq_ignore_ascii_case("bytes")),
+            ranges,
             etag,
         })
     }
