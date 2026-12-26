@@ -1,5 +1,24 @@
 use super::*;
 use serde_json::{Value, json};
+fn pinned_entry(manifest: &Value, file: &Value, candidate: &Value) -> bool {
+    let Some(name) = candidate.get("path").and_then(Value::as_str) else {
+        return false;
+    };
+    let path = json!(format!("files/{name}"));
+    manifest.pointer("/variant/purpose") == Some(&json!("ready"))
+        && manifest.pointer("/variant/entry") == Some(&path)
+        && manifest.pointer("/source/repo") == candidate.get("repo")
+        && manifest.pointer("/source/revision") == candidate.get("revision")
+        && manifest.pointer("/capabilities/chat") == Some(&json!("unknown"))
+        && file.get("path") == Some(&path)
+        && file.get("role") == Some(&json!("weights"))
+        && file.get("matched_publisher") == Some(&json!(true))
+        && file.pointer("/publisher_hash/algorithm") == Some(&json!("sha256"))
+        && file.pointer("/publisher_hash/value") == candidate.get("sha256")
+        && file.get("sha256") == candidate.get("sha256")
+        && file.get("size") == candidate.get("weight_bytes")
+}
+
 /// Embedded metadata never authorises installation or execution. Match locally
 /// by verified bytes only, without exposing model names or private locations.
 impl Context {
@@ -11,6 +30,7 @@ impl Context {
             .and_then(Value::as_array_mut)
             .ok_or(Fault::Invalid)?;
         let v = self.open()?;
+        let mut pinned = std::collections::BTreeSet::new();
         let mut checked = std::collections::BTreeSet::new();
         for model in self.list()?.into_iter().filter(|m| m.confirmed) {
             let (a, b) = model.location.split_once('/').ok_or(Fault::Damage)?;
@@ -22,22 +42,37 @@ impl Context {
                 .get("files")
                 .and_then(Value::as_array)
                 .ok_or(Fault::Damage)?;
+            let mut intact = None;
             for item in files {
                 let hash = item
                     .get("sha256")
                     .and_then(Value::as_str)
                     .ok_or(Fault::Damage)?;
-                if candidates.iter().any(|c| {
+                if let Some(candidate) = candidates.iter().find(|c| {
                     c.get("sha256").and_then(Value::as_str) == Some(hash)
                         && c.get("weight_bytes") == item.get("size")
                 }) {
-                    let (_, _, m, scan) = self.scan(&model.id)?;
-                    if m.confirmed && scan.intact() && r.pin() == &scan.pin {
+                    if intact.is_none() {
+                        let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
+                        let scan = disk::inspect(&v, &local, &dir)?;
+                        if scan.pin.model.to_string() != model.id
+                            || scan.pin.content != model.content_id
+                            || r.pin() != &scan.pin
+                        {
+                            return Err(Fault::Changed);
+                        }
+                        intact = Some(scan.intact());
+                    }
+                    if intact == Some(true) {
                         checked.insert(hash.to_owned());
+                        if pinned_entry(&r.manifest().data, item, candidate) {
+                            pinned.insert(hash.to_owned());
+                        }
                     }
                 }
             }
         }
+        let free = v.staging.available()?.1;
         v.unchanged()?;
         for c in candidates {
             let hash = c
@@ -45,6 +80,17 @@ impl Context {
                 .and_then(Value::as_str)
                 .ok_or(Fault::Invalid)?;
             let present = checked.contains(hash);
+            let matched = pinned.contains(hash);
+            let preview = json!([
+                "rlq",
+                "save",
+                c.get("repo"),
+                "--revision",
+                c.get("revision"),
+                "--variant",
+                c.get("path"),
+                "--dry-run"
+            ]);
             let n = c
                 .get("weight_bytes")
                 .and_then(Value::as_u64)
@@ -56,10 +102,22 @@ impl Context {
                 json!(recovery.checked_add(index).ok_or(Fault::Invalid)?),
             );
             fields.insert("weight_verified_locally".into(), json!(present));
+            fields.insert("pinned_entry_verified".into(), json!(matched));
+            let required = pack::transfer_peak(n, n, 1)?
+                .checked_add(2 << 30)
+                .ok_or(Fault::Invalid)?;
+            fields.insert("minimum_free_bytes".into(), json!(required));
+            fields.insert(
+                "minimum_shortfall_bytes".into(),
+                json!(required.saturating_sub(free)),
+            );
+            if !matched && cfg!(feature = "https") {
+                fields.insert("save_preview".into(), preview);
+            }
             fields.insert("qualified".into(), json!(false));
         }
         Ok(
-            json!({"inventory":plan,"suite_sha256":records::digest(include_bytes!("../../../../evals/ask/v1.yaml")),"required_consecutive_cpu_runs":3,"refresh_required":true,"selected":null}),
+            json!({"inventory":plan,"free_bytes":free,"suite_sha256":records::digest(include_bytes!("../../../../evals/ask/v1.yaml")),"required_consecutive_cpu_runs":3,"refresh_required":true,"selected":null}),
         )
     }
 }
@@ -232,4 +290,48 @@ fn loaded(provider: &str, model: &str, doc: &Value) -> Result<String> {
         }
     }
     found.ok_or(Fault::Restricted)
+}
+
+#[test]
+fn archive_or_unrelated_entry_cannot_satisfy_helper_pin() -> Result<()> {
+    let catalog = records::parse(include_bytes!("../../../../data/helpers.json"))
+        .map_err(|_| Fault::Invalid)?;
+    let candidate = catalog.pointer("/candidates/0").ok_or(Fault::Invalid)?;
+    let name = candidate
+        .get("path")
+        .and_then(Value::as_str)
+        .ok_or(Fault::Invalid)?;
+    let entry = format!("files/{name}");
+    let manifest = json!({"variant":{"purpose":"ready","entry":entry},
+        "source":{"repo":candidate.get("repo"),"revision":candidate.get("revision")},
+        "capabilities":{"chat":"unknown"}});
+    let file = json!({"path":entry,"role":"weights","matched_publisher":true,
+        "publisher_hash":{"algorithm":"sha256","value":candidate.get("sha256")},
+        "sha256":candidate.get("sha256"),"size":candidate.get("weight_bytes")});
+    assert!(pinned_entry(&manifest, &file, candidate));
+    for (field, value) in [
+        ("/variant/purpose", json!("archive")),
+        ("/variant/entry", json!("files/other.gguf")),
+        ("/source/repo", json!("another/source")),
+        ("/source/revision", json!("main")),
+        ("/capabilities/chat", json!("incomplete")),
+    ] {
+        let mut other = manifest.clone();
+        *other.pointer_mut(field).ok_or(Fault::Invalid)? = value;
+        assert!(!pinned_entry(&other, &file, candidate));
+    }
+    for (field, value) in [
+        ("/path", json!("files/extra")),
+        ("/role", json!("optional")),
+        ("/matched_publisher", json!(false)),
+        ("/publisher_hash/algorithm", json!("other")),
+        ("/publisher_hash/value", json!("unknown")),
+        ("/size", json!(1)),
+        ("/sha256", json!("other")),
+    ] {
+        let mut other = file.clone();
+        *other.pointer_mut(field).ok_or(Fault::Invalid)? = value;
+        assert!(!pinned_entry(&manifest, &other, candidate));
+    }
+    Ok(())
 }

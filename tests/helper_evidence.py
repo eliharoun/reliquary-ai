@@ -85,6 +85,13 @@ def exercise(root):
         report = check(pin, binary=alias)
         assert report["ranked_first"] == select(original["candidates"]) == catalogue[0]["sha256"]
         assert report["evidence_sha256"] == pin
+        assert report["local"]["pinned_entry_verified"] is False
+        assert report["local"]["runtime"]=="not_checked"
+        assert report["ranked_runtime_sha256"]=="d"*64
+        with_runtime=check(pin,extra=["--runtime-key",public,"--engine-version","v1.2.3"],binary=alias)
+        assert with_runtime["local"]["runtime"]=="missing"
+        check(pin,4,extra=["--runtime-key","bad","--engine-version","v1.2.3"])
+        check(pin,2,extra=["--runtime-key",public,"--engine-version","v1.2.3-rc1"])
         assert all(item["consecutive_passes"]==3 for item in report["results"])
         check(pin, binary=alias, human=True)
     check(pin,2,dry=False)
@@ -157,5 +164,6 @@ def exercise(root):
     print("Signed synthetic CPU history, selection, privacy and refusals passed. No inference.")
 
 
-with tempfile.TemporaryDirectory() as tmp:
-    exercise(Path(tmp).resolve())
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        exercise(Path(tmp).resolve())

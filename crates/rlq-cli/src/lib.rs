@@ -114,6 +114,10 @@ enum Cmd {
         verify_key: Option<String>,
         #[arg(long, requires = "evaluation_from")]
         evaluation_sha256: Option<String>,
+        #[arg(long,requires_all=["evaluation_from","engine_version"])]
+        runtime_key: Option<String>,
+        #[arg(long, requires = "runtime_key")]
+        engine_version: Option<String>,
         #[arg(long, requires = "disclose_to", requires = "provider")]
         local_model: Option<String>,
         #[arg(long, requires = "local_model")]
@@ -947,6 +951,14 @@ fn text(data: &Value) -> String {
             if let Some(hash) = report.get("ranked_first").and_then(Value::as_str) {
                 lines.push(t("helper-first"));
                 lines.push(safe(hash));
+                lines.push(t(
+                    match report.pointer("/local/runtime").and_then(Value::as_str) {
+                        Some("manifest_match") => "helper-runtime-match",
+                        Some("manifest_mismatch") => "helper-runtime-mismatch",
+                        Some("missing") => "helper-runtime-missing",
+                        _ => "helper-runtime-unchecked",
+                    },
+                ));
             } else {
                 lines.push(t("helper-none"));
             }
@@ -962,6 +974,33 @@ fn text(data: &Value) -> String {
                     item.get("weight_bytes").and_then(Value::as_u64),
                 ) {
                     lines.push(format!("{}  {:.2} GB", safe(path), n as f64 / 1e9));
+                    if item.get("pinned_entry_verified") == Some(&Value::Bool(true)) {
+                        lines.push(t("helper-entry"));
+                        continue;
+                    }
+                    if item.get("weight_verified_locally") == Some(&Value::Bool(true)) {
+                        lines.push(t("helper-archive"));
+                    }
+                    for (field, label) in [
+                        ("minimum_free_bytes", "helper-minimum"),
+                        ("minimum_shortfall_bytes", "helper-shortfall"),
+                    ] {
+                        if let Some(bytes) =
+                            item.get(field).and_then(Value::as_u64).filter(|n| *n > 0)
+                        {
+                            lines.push(format!("{}  {}", t(label), memory_size(bytes)));
+                        }
+                    }
+                    if let Some(args) = item.get("save_preview").and_then(Value::as_array) {
+                        lines.push(t("helper-preview-command"));
+                        lines.push(
+                            args.iter()
+                                .filter_map(Value::as_str)
+                                .map(safe)
+                                .collect::<Vec<_>>()
+                                .join(" "),
+                        );
+                    }
                 }
             }
         }

@@ -231,7 +231,7 @@ impl Context {
         Ok(report)
     }
 
-    fn validate_runtime_review(&self, key: &str, pin: Option<&str>) -> Result<()> {
+    pub(super) fn validate_runtime_review(&self, key: &str, pin: Option<&str>) -> Result<()> {
         if self.caller != "cli" || pin.is_some_and(|p| !rlq_engine::release::stable_tag(p)) {
             return Err(Fault::Invalid);
         }
@@ -239,7 +239,7 @@ impl Context {
         Ok(())
     }
 
-    fn native_candidate(
+    pub(super) fn native_candidate(
         &self,
         v: &Vault,
         key: &str,

@@ -78,6 +78,34 @@ def exercise(root, vault, run):
     assert chosen["version"] == "v1.10.0" and chosen["target"] == target and not chosen["pinned"]
     assert not chosen["loader_verified"] and not chosen["launch_authorized"]
     pin = check("--engine-version", "v1.9.0")["runtime"]
+    # A matching runtime cannot stand in for the missing evaluated weights.
+    from helper_evidence import candidate, catalogue, domain, key as observer, public as observer_key
+    evaluation = root/"evaluation"
+    evaluation.mkdir(mode=0o700)
+    histories = list(map(candidate, catalogue))
+    for history in histories:
+        for attempt in history["history"]:
+            attempt["environment"]["runtime_digest"] = chosen["manifest_sha256"]
+    raw = json.dumps(dict(version=1,candidates=histories)).encode()
+    for name, data in [("evaluation.json",raw), ("evaluation.json.sig",b64encode(observer.sign(domain+raw)))]:
+        file=evaluation/name
+        file.write_bytes(data)
+        file.chmod(0o600)
+    def helper(version,code=0):
+        before = {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+        view=run("ask","test","--dry-run","--evaluation-from",evaluation,
+                 "--verify-key",observer_key,"--evaluation-sha256",sha(raw),
+                 "--runtime-key",public,"--engine-version",version,code=code)
+        assert before == {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+        if not code:
+            assert not view["qualified"] and not view["execution"]
+            assert not view["helper"]["selected"]
+            local=view["helper"]["evaluation"]["local"]
+            assert not local["pinned_entry_verified"] and not local["weight_verified_locally"]
+            return local["runtime"]
+    assert helper("v1.10.0")=="manifest_match"
+    assert helper("v1.9.0")=="manifest_mismatch"
+    assert helper("v2.0.0")=="missing"
     assert drill()==auto
     assert drill("--engine-version","v1.9.0")["runtime"]==pin
     assert drill("--engine-version","v2.0.0")["status"]=="missing_runtime"
@@ -114,6 +142,7 @@ def exercise(root, vault, run):
     payload = cache/"payload"/"llama-server"
     original_payload = payload.read_bytes()
     payload.write_bytes(original_payload[::-1])
+    helper("v1.10.0",code=6)
     check(code=6)
     assert drill()["status"]=="runtime_verification_failed"
     assert check("--engine-version","v1.9.0")["runtime"] == pin

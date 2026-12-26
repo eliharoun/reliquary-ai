@@ -31,6 +31,11 @@ with tempfile.TemporaryDirectory() as folder:
                         assert len(e["sha256"])==64 and len(e["revision"])==40
                         assert not e["qualified"] and not e["weight_verified_locally"]
                         assert e["minimum_repair_bytes"]>0
+                        assert not e["pinned_entry_verified"] and e["save_preview"]==[
+                            "rlq","save",e["repo"],"--revision",e["revision"],"--variant",e["path"],"--dry-run"]
+                        minimum=4*e["weight_bytes"]+(64<<20)+262144+(2<<30)
+                        assert e["minimum_free_bytes"]==minimum
+                        assert e["minimum_shortfall_bytes"]==max(0,minimum-plan["free_bytes"])
                 else:
                     assert "helper" not in data
     for provider,version in [("codex","0.138.0"),("claude","2.1.153")]:

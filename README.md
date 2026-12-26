@@ -708,7 +708,11 @@ rlq --offline ask "Review helper candidates" --dry-run \
   --verify-key ed25519:PUBLIC_KEY --evaluation-sha256 SHA256
 ```
 
-This preview checks both candidate histories and ranks passing candidates by installed size. It never selects a running helper or sends the question. A ranking does not prove that a model is available, safe to run or verified on this computer.
+This preview checks both candidate histories and ranks passing candidates by installed size. To compare a signed native runtime with the winning history, add `--runtime-key ed25519:RUNTIME_PUBLIC_KEY --engine-version v1.2.3` using the independent runtime signer and the exact installed release. A manifest match covers the inventory only. The evaluated hardware, settings, loader and isolation still need verification.
+
+The ordinary `rlq --offline ask "Review helper candidates" --dry-run` preview works without histories. For each missing pinned entry, the network-enabled build suggests a separate Hugging Face metadata preview with an exact revision and GGUF filename. Running that command online sends the repository and revision to Hugging Face. Compare its selected weight hash and size against the candidate in `--json` output. Review companions, licence and peak space before approving any download. The local minimum includes the weight, transfer workspace, a retry, metadata allowance and the 2 GiB reserve. Companions and the runtime can require more space.
+
+An intact archive can contain matching bytes without designating that GGUF as its primary chat entry. The stricter check also verifies the repository, revision, entry path, publisher digest and chat metadata against the signed record. The preview never selects a running helper or sends the question. A ranking does not prove that a model is available, safe to run or verified on this computer.
 
 ### Review an external helper
 

@@ -195,20 +195,80 @@ fn rank(evidence: Evidence, pin: &str) -> Result<Value> {
             previous = Some(run);
         }
         if streak >= 3 {
-            passing.push((candidate.installed_bytes, key.clone()));
+            let runtime = previous
+                .ok_or(Fault::Damage)?
+                .environment
+                .runtime_digest
+                .clone();
+            passing.push((candidate.installed_bytes, key.clone(), runtime));
         }
         results.push(
             json!({"content_sha256":key,"installed_bytes":candidate.installed_bytes,
             "runs":candidate.history.len(),"consecutive_passes":streak,"recent":recent}),
         );
     }
+    let first = passing.into_iter().min();
     Ok(
-        json!({"evidence_sha256":pin,"results":results,"ranked_first":passing.into_iter().min().map(|(_,k)|k)}),
+        json!({"evidence_sha256":pin,"results":results,"ranked_first":first.as_ref().map(|(_,k,_)|k),
+        "ranked_runtime_sha256":first.as_ref().map(|(_,_,d)|d)}),
     )
 }
 
 impl Context {
-    pub fn helper_evidence(&self, path: &Path, key: &str, pin: &str) -> Result<Value> {
+    pub fn reviewed_helper(
+        &self,
+        path: &Path,
+        observer: &str,
+        pin: &str,
+        runtime: Option<(&str, &str)>,
+    ) -> Result<Value> {
+        let mut evidence = self.helper_evidence(path, observer, pin)?;
+        let vault = self.open()?;
+        let actual = if let Some((signer, version)) = runtime {
+            self.validate_runtime_review(signer, Some(version))?;
+            self.native_candidate(&vault, signer, Some(version))?
+        } else {
+            None
+        };
+        let mut helper = self.helper_preview()?;
+        if let Some(key) = evidence.get("ranked_first").and_then(Value::as_str) {
+            let candidate = helper
+                .pointer("/inventory/candidates")
+                .and_then(Value::as_array)
+                .and_then(|items| {
+                    items
+                        .iter()
+                        .find(|item| item.get("sha256").and_then(Value::as_str) == Some(key))
+                })
+                .ok_or(Fault::Damage)?;
+            let status = match actual {
+                Some(engine)
+                    if Some(engine.manifest_sha256.as_str())
+                        == evidence
+                            .get("ranked_runtime_sha256")
+                            .and_then(Value::as_str) =>
+                {
+                    "manifest_match"
+                }
+                Some(_) => "manifest_mismatch",
+                None if runtime.is_some() => "missing",
+                None => "not_checked",
+            };
+            let local = json!({"runtime":status,"weight_verified_locally":candidate.get("weight_verified_locally"),
+                "pinned_entry_verified":candidate.get("pinned_entry_verified"),"execution":false});
+            evidence
+                .as_object_mut()
+                .ok_or(Fault::Damage)?
+                .insert("local".into(), local);
+        }
+        vault.unchanged()?;
+        helper
+            .as_object_mut()
+            .ok_or(Fault::Invalid)?
+            .insert("evaluation".into(), evidence);
+        Ok(helper)
+    }
+    fn helper_evidence(&self, path: &Path, key: &str, pin: &str) -> Result<Value> {
         if self.caller != "cli" {
             return Err(Fault::Restricted);
         }

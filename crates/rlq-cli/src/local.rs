@@ -303,6 +303,8 @@ fn ask_menu(o: &mut Options) -> Result<Cmd> {
         evaluation_from: None,
         verify_key: None,
         evaluation_sha256: None,
+        runtime_key: None,
+        engine_version: None,
         provider: provider.map(|(name, _)| name.into()),
         local_model,
         disclose_to: provider.map(|(_, target)| target.into()),
@@ -745,6 +747,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             evaluation_from,
             verify_key,
             evaluation_sha256,
+            runtime_key,
+            engine_version,
             provider,
             local_model,
             disclose_to,
@@ -837,18 +841,16 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 return Err(Fault::Invalid);
             }
             if o.dry_run && provider.as_deref().unwrap_or("vault") == "vault" {
-                let mut helper = cx.helper_preview()?;
-                if let Some(dir) = evaluation_from {
-                    let report = cx.helper_evidence(
+                let helper = if let Some(dir) = evaluation_from {
+                    cx.reviewed_helper(
                         &dir,
                         verify_key.as_deref().ok_or(Fault::Invalid)?,
                         evaluation_sha256.as_deref().ok_or(Fault::Invalid)?,
-                    )?;
-                    helper
-                        .as_object_mut()
-                        .ok_or(Fault::Invalid)?
-                        .insert("evaluation".into(), report);
-                }
+                        runtime_key.as_deref().zip(engine_version.as_deref()),
+                    )?
+                } else {
+                    cx.helper_preview()?
+                };
                 view.as_object_mut()
                     .ok_or(Fault::Invalid)?
                     .insert("helper".into(), helper);
