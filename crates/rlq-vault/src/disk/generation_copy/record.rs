@@ -104,10 +104,11 @@ impl GenerationBinding {
             .as_ref()
             .map(Stamp::read)
             .transpose()?;
+        let previous = limited(&v.state, &name, LIMIT)?;
+        ensure(previous.is_some() == old.is_some())?;
+        let anchor = witness(v, local, self.pin.model, previous.as_deref())?;
         let mut state = match old {
-            Some(_) => {
-                records::parse(&limited(&v.state, &name, LIMIT)?.ok_or(BAD)?).map_err(|_| BAD)?
-            }
+            Some(_) => records::parse(previous.as_deref().ok_or(BAD)?).map_err(|_| BAD)?,
             None => json!({}),
         };
         for field in ["format", "min_reader"] {
@@ -134,6 +135,20 @@ impl GenerationBinding {
                 .last()
                 .is_some_and(|(_, saved)| saved == &row),
         )?;
+        // Never bless an existing unwitnessed prefix on append.
+        if old.is_none() || anchor.is_some() {
+            local.save_witness(
+                v.id,
+                self.pin.model,
+                anchor,
+                records::digest(&bytes).as_bytes(),
+                || {
+                    verify()?;
+                    ensure(limited(&v.state, &name, LIMIT)?.as_ref() == Some(&bytes))
+                },
+            )?;
+            ensure(witness(v, local, self.pin.model, Some(&bytes))?.is_some())?;
+        }
         tx.record(operation, Phase::Completed, "generated_text")
     }
 }

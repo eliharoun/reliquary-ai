@@ -140,7 +140,7 @@ fn signed_generation_handoff() -> Result<(), Box<dyn std::error::Error>> {
         .join("../..")
         .canonicalize()?;
     let result = Command::new("python3")
-        .current_dir(repo)
+        .current_dir(&repo)
         .args([
             "-B",
             "-c",
@@ -225,6 +225,34 @@ print(key,cache)
     assert_eq!(row.version, "v1.10.0");
     assert_eq!(row.template_sha256, rlq_vault::records::digest(b"inert"));
     assert_eq!(row.memory_class_gib, 16);
+    let preview = |version: &str, release: bool| {
+        let mut command = Command::new(repo.join("target/debug/rlq"));
+        command
+            .env("HOME", &root)
+            .env("RELIQUARY_HOME", root.join("state"))
+            .env("RELIQUARY_OFFLINE", "1")
+            .args(["--json", "--vault"])
+            .arg(&path)
+            .args([
+                "engines",
+                "remove",
+                version,
+                "--verify-key",
+                key,
+                "--dry-run",
+            ]);
+        if release {
+            command.arg("--release-retention");
+        }
+        command.output()
+    };
+    let blocked = preview("v1.10.0", false)?;
+    assert_eq!(blocked.status.code(), Some(4), "{blocked:?}");
+    assert!(String::from_utf8_lossy(&blocked.stdout).contains("ENGINE_RETAINED"));
+    for (version, release) in [("v1.10.0", true), ("v1.9.0", false)] {
+        let plan = preview(version, release)?;
+        assert!(plan.status.success(), "{plan:?}");
+    }
     fs::remove_dir_all(root)?;
     Ok(())
 }

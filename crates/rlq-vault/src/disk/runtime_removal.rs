@@ -2,8 +2,10 @@
 //! A staged deletion is never an instruction to resume unlinking.
 use super::*;
 mod cleanup;
+mod retention;
 use crate::layout::Transaction;
 pub use cleanup::{ModelCleanup, RuntimeCleanup};
+use retention::Retention;
 
 pub struct RuntimeRemoval {
     reviewed: bool,
@@ -12,10 +14,10 @@ pub struct RuntimeRemoval {
     root: Directory,
     version: String,
     files: BTreeMap<String, Stamp>,
-    state: BTreeMap<String, Stamp>,
+    state: Retention,
 }
 impl RuntimeRemoval {
-    pub fn capture(v: &Vault, version: &str) -> Result<Self> {
+    pub fn capture(v: &Vault, local: &Directory, version: &str) -> Result<Self> {
         ensure(crate::paths::component(version))?;
         let parent = v.root.child("engines")?.child("llama.cpp")?;
         parent.controlled()?;
@@ -23,7 +25,7 @@ impl RuntimeRemoval {
         let mut files = BTreeMap::new();
         walk(&root, "", &mut files, 64)?;
         root.checked_tree(&files)?;
-        let state = Self::state(v)?;
+        let state = Retention::capture(v, local, version)?;
         Ok(Self {
             reviewed: false,
             hashes: BTreeMap::new(),
@@ -34,22 +36,8 @@ impl RuntimeRemoval {
             state,
         })
     }
-    fn state(v: &Vault) -> Result<BTreeMap<String, Stamp>> {
-        let mut state = BTreeMap::new();
-        for (name, folder) in v.state.entries()? {
-            ensure(!folder)?;
-            if name
-                .strip_suffix(".acceptance.json")
-                .is_some_and(|id| records::id(id).is_ok())
-            {
-                continue;
-            }
-            state.insert(name.clone(), Stamp::read(&v.state.read(&name)?)?);
-        }
-        Ok(state)
-    }
     pub fn retained(&self) -> bool {
-        !self.state.is_empty()
+        self.state.retained
     }
     pub fn binding(&self) -> Result<String> {
         Ok(records::digest(
@@ -90,7 +78,7 @@ impl RuntimeRemoval {
         ensure(v.root.child("engines")?.child("llama.cpp")?.identity() == self.parent.identity())?;
         let staged = format!("remove-engine-{operation}");
         self.root.checked_tree(&self.files)?;
-        ensure(Self::state(v)? == self.state)?;
+        self.state.verify(v)?;
         tx.record(operation, Phase::Intent, "engines_remove")?;
         tx.verify()?;
         self.parent
@@ -100,9 +88,9 @@ impl RuntimeRemoval {
         moved.checked_tree(&self.files)?;
         tx.record(operation, Phase::Promoted, "engines_remove")?;
         tx.verify()?;
-        ensure(Self::state(v)? == self.state)?;
+        self.state.verify(v)?;
         retire()?;
-        ensure(Self::state(v)? == self.state)?;
+        self.state.verify(v)?;
         ensure(maybe(self.parent.child(&self.version))?.is_none())?;
         moved.unlink_checked(&self.files, || tx.verify())?;
         tx.record(operation, Phase::Completed, "engines_remove")
@@ -115,7 +103,8 @@ fn removal_requires_review_and_durable_retirement_before_unlink() -> Result<()> 
     let tmp = std::env::temp_dir().canonicalize()?;
     let fixture = Uuid::now_v7().to_string();
     let base = Directory::absolute(&tmp)?.mkdir(&fixture)?;
-    let key = base.mkdir("host")?.identity_key(true)?;
+    let local = base.mkdir("host")?;
+    let key = local.identity_key(true)?;
     let v = Vault::create(&base, "vault", "Test", &key, b"test")?;
     let versions = v.root.mkdir("engines")?.mkdir("llama.cpp")?;
     let version = "v1.2.3";
@@ -123,7 +112,7 @@ fn removal_requires_review_and_durable_retirement_before_unlink() -> Result<()> 
     dir.put_new("source.tar.gz", b"fixture")?;
     let names = BTreeSet::from(["source.tar.gz".to_string()]);
     let tx = v.writer(Uuid::now_v7())?;
-    let capture = || RuntimeRemoval::capture(&v, version);
+    let capture = || RuntimeRemoval::capture(&v, &local, version);
     assert!(
         capture()?
             .apply(&v, &tx, Uuid::now_v7(), false, || Ok(()))
@@ -149,7 +138,8 @@ fn removal_requires_review_and_durable_retirement_before_unlink() -> Result<()> 
     pending.selection(&dir, &names)?;
     let op = Uuid::now_v7();
     let ticket = pending.ticket(&v, op, "signer", &key)?;
-    let review = |signer, ticket: &str| RuntimeCleanup::review(&v, version, signer, ticket, &key);
+    let review =
+        |signer, ticket: &str| RuntimeCleanup::review(&v, &local, version, signer, ticket, &key);
     assert!(review("signer", &ticket)?.is_none());
     assert!(review("other", &ticket).is_err());
     assert!(review("signer", &format!("{ticket}x")).is_err());

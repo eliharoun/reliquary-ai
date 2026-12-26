@@ -113,9 +113,66 @@ fn signed_runs_preserve_state_and_refuse_conflicts() -> Result<()> {
         assert!(save(runtime()).is_err());
         assert_eq!(std::fs::read(&path)?, bad.as_bytes());
     }
+    let versions = v.root.mkdir("engines")?.mkdir("llama.cpp")?;
+    for version in ["v1.2.3", "v1.2.4", "v1.2.5"] {
+        versions.mkdir(version)?.put_new("fixture", b"x")?;
+    }
+    let review = |version| RuntimeRemoval::capture(&v, &local, version);
+    assert!(review("v1.2.5")?.retained());
     std::fs::remove_file(&path)?;
     save(runtime())?;
     assert_eq!(generations(&v, &local, check.pin.model)?.len(), 1);
+    let first = std::fs::read(&path)?;
+    assert!(review("v1.2.3")?.retained());
+    let mut stale = review("v1.2.4")?;
+    assert!(!stale.retained());
+    stale.selection(
+        &versions.child("v1.2.4")?,
+        &BTreeSet::from(["fixture".into()]),
+    )?;
+    save(MeasuredRun {
+        version: "v1.2.4",
+        ..runtime()
+    })?;
+    assert!(
+        stale
+            .apply(&v, &tx, Uuid::now_v7(), false, || Ok(()))
+            .is_err()
+    );
+    assert!(review("v1.2.3")?.retained());
+    assert!(review("v1.2.4")?.retained());
+    assert!(!review("v1.2.5")?.retained());
+    let dst = Vault::create(&base, "backup", "backup", &key, b"fixture")?;
+    let copy = GenerationCopy::review(&v, &dst, &local, &check.pin)?.ok_or(BAD)?;
+    let pin = Pin {
+        vault: dst.id,
+        ..check.pin.clone()
+    };
+    local.remember(&pin)?;
+    copy.install(&v, &dst, &local, &check.pin)?;
+    assert!(protects(&dst, &local, pin.model, "v1.2.5").is_err());
+    let acceptance = key.acceptance(&pin, &v.public_key).map_err(|_| BAD)?;
+    dst.state
+        .put_new(&format!("{}.acceptance.json", pin.model), &acceptance)?;
+    assert!(!protects(&dst, &local, pin.model, "v1.2.5")?);
+    assert!(protects(&dst, &local, pin.model, "v1.2.4")?);
+    let full = std::fs::read(&path)?;
+    std::fs::write(&path, first)?;
+    assert!(review("v1.2.5")?.retained());
+    assert!(save(runtime()).is_err());
+    std::fs::remove_file(&path)?;
+    assert!(review("v1.2.5")?.retained());
+    assert!(save(runtime()).is_err());
+    std::fs::write(&path, full)?;
+    assert!(!review("v1.2.5")?.retained());
+    std::fs::remove_file(
+        tmp.join(&name)
+            .join("host")
+            .join(format!("{}-{}.runs", v.id, check.pin.model)),
+    )?;
+    assert!(review("v1.2.5")?.retained());
+    save(runtime())?;
+    assert!(review("v1.2.5")?.retained());
     model.child("files")?.put_new("unexpected", b"x")?;
     assert!(save(runtime()).is_err());
     drop(tx);

@@ -72,7 +72,7 @@ impl Directory {
         }
         ensure(object(&self.file)? == self.identity)
     }
-    fn same(&self, name: &str, file: &File) -> Result<()> {
+    pub(crate) fn same(&self, name: &str, file: &File) -> Result<()> {
         #[cfg(target_os = "linux")]
         ensure(mount(&self.file)? == mount(file)?)?;
         let current = fs::statat(&self.file, name, AtFlags::SYMLINK_NOFOLLOW)?;
@@ -164,8 +164,29 @@ impl Directory {
         bytes: &[u8],
         verify: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
+        self.save_observed(format!("{model}.json"), old, bytes, verify)
+    }
+    pub(crate) fn save_witness(
+        &self,
+        vault: uuid::Uuid,
+        model: uuid::Uuid,
+        old: Option<Stamp>,
+        bytes: &[u8],
+        verify: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        ensure(bytes.len() == 64)?;
+        let name = format!("{vault}-{model}.runs");
+        self.save_observed(name.clone(), old, bytes, verify)?;
+        self.require_private_data(&name)
+    }
+    fn save_observed(
+        &self,
+        name: String,
+        old: Option<Stamp>,
+        bytes: &[u8],
+        verify: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         self.controlled()?;
-        let name = format!("{model}.json");
         super::install_guarded(
             &self.file,
             &name,

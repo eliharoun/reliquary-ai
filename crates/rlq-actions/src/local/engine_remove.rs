@@ -95,7 +95,7 @@ impl Context {
             .get(&vault)
             .and_then(|m| m.get(version));
         let staged = match pending {
-            Some(raw) => disk::RuntimeCleanup::review(&v, version, signer, raw, &identity)?,
+            Some(raw) => disk::RuntimeCleanup::review(&v, &home, version, signer, raw, &identity)?,
             None => None,
         };
         let (target, root, cleanup, selected, proof) = if let Some(staged) = staged {
@@ -109,7 +109,7 @@ impl Context {
             let proof = staged.binding()?;
             (Target::Staged(staged), root, Some(path), files, proof)
         } else {
-            let mut target = disk::RuntimeRemoval::capture(&v, version)?;
+            let mut target = disk::RuntimeRemoval::capture(&v, &home, version)?;
             if target.retained() && !release_retention {
                 return Err(Fault::EngineRetained);
             }

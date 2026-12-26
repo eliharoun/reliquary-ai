@@ -38,7 +38,10 @@ fn entries(v: &Vault, local: &Directory, model: Uuid) -> Result<Vec<Entry>> {
     let Some(bytes) = limited(&v.state, &format!("{model}.json"), LIMIT)? else {
         return Ok(vec![]);
     };
-    let Ok(state) = records::parse(&bytes) else {
+    verified(v, local, model, &bytes)
+}
+fn verified(v: &Vault, local: &Directory, model: Uuid, bytes: &[u8]) -> Result<Vec<Entry>> {
+    let Ok(state) = records::parse(bytes) else {
         return Ok(vec![]);
     };
     let Some(rows) = state
@@ -85,6 +88,38 @@ fn entries(v: &Vault, local: &Directory, model: Uuid) -> Result<Vec<Entry>> {
         .collect();
     v.state.verify()?;
     Ok(verified)
+}
+
+fn witness(
+    v: &Vault,
+    local: &Directory,
+    model: Uuid,
+    bytes: Option<&[u8]>,
+) -> Result<Option<Stamp>> {
+    local.require_local_write()?;
+    let name = format!("{}-{model}.runs", v.id);
+    let Some(file) = maybe(local.read(&name))? else {
+        return Ok(None);
+    };
+    let stamp = Stamp::read(&file)?;
+    local.require_private_data(&name)?;
+    ensure(
+        limited(local, &name, 64)?.as_deref()
+            == Some(records::digest(bytes.ok_or(BAD)?).as_bytes()),
+    )?;
+    local.same(&name, &file)?;
+    ensure(Stamp::read(&file)? == stamp)?;
+    Ok(Some(stamp))
+}
+
+pub(super) fn protects(v: &Vault, local: &Directory, model: Uuid, version: &str) -> Result<bool> {
+    let bytes = limited(&v.state, &format!("{model}.json"), LIMIT)?.ok_or(BAD)?;
+    ensure(witness(v, local, model, Some(&bytes))?.is_some())?;
+    let entries = verified(v, local, model, &bytes)?;
+    ensure(!entries.is_empty())?;
+    let rows = entries.iter().map(|(_, row)| row).collect::<Vec<_>>();
+    ensure(serde_json::to_vec(&json!({"generations":rows})).map_err(|_| BAD)? == bytes)?;
+    Ok(entries.iter().any(|(proof, _)| proof.version == version))
 }
 
 pub fn generations(v: &Vault, local: &Directory, model: Uuid) -> Result<Vec<GenerationEvidence>> {
@@ -189,6 +224,23 @@ impl GenerationCopy {
         ensure(fresh.data == self.data)?;
         let name = format!("{}.json", pin.model);
         dst.state.put_new(&name, &self.data)?;
-        ensure(limited(&dst.state, &name, LIMIT)?.as_ref() == Some(&self.data))
+        let verify = || ensure(limited(&dst.state, &name, LIMIT)?.as_ref() == Some(&self.data));
+        verify()?;
+        // Only an exact copy of an independently witnessed history can narrow retention.
+        if matches!(
+            witness(src, local, pin.model, Some(&self.data)),
+            Ok(Some(_))
+        ) && matches!(witness(dst, local, pin.model, None), Ok(None))
+        {
+            local.save_witness(
+                dst.id,
+                pin.model,
+                None,
+                records::digest(&self.data).as_bytes(),
+                verify,
+            )?;
+            ensure(witness(dst, local, pin.model, Some(&self.data))?.is_some())?;
+        }
+        verify()
     }
 }

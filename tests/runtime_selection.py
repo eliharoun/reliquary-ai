@@ -80,6 +80,7 @@ def exercise(root, vault, run, *, budget=False, generation=False):
         return row
 
     if generation:
+        install("v1.9.0","13.3")
         install("v1.10.0","13.3")
         args=["engines","cache","v1.10.0",target,"--verify-key",public]
         cache=run(*args,"--dry-run")["destination"].split("/")[-1]

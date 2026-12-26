@@ -132,12 +132,13 @@ pub struct RuntimeCleanup {
     staging: Object,
     version: String,
     remaining: Remaining,
-    state: BTreeMap<String, Stamp>,
+    state: Retention,
     root: Option<Directory>,
 }
 impl RuntimeCleanup {
     pub fn review(
         v: &Vault,
+        local: &Directory,
         version: &str,
         signer: &str,
         raw: &str,
@@ -167,7 +168,7 @@ impl RuntimeCleanup {
             staging: v.staging.identity(),
             version: version.into(),
             remaining,
-            state: RuntimeRemoval::state(v)?,
+            state: Retention::capture(v, local, version)?,
             root,
         }))
     }
@@ -178,7 +179,7 @@ impl RuntimeCleanup {
         self.root.is_none()
     }
     pub fn retained(&self) -> bool {
-        !self.state.is_empty()
+        self.state.retained
     }
     pub fn anchor(&self, v: &Vault) -> Result<Directory> {
         self.root.as_ref().unwrap_or(&v.staging).copy_handle()
@@ -221,7 +222,7 @@ impl RuntimeCleanup {
                 )?
                 .is_none(),
             )?;
-            ensure(RuntimeRemoval::state(v)? == self.state)
+            self.state.verify(v)
         };
         let check_tree = || {
             verify()?;
