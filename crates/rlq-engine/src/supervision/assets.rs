@@ -181,6 +181,14 @@ impl Job {
         }
         result
     }
+    pub(super) async fn monitor_mappings(&self) -> io::Result<()> {
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            self.check_mappings()
+                .await
+                .map_err(|_| io::ErrorKind::PermissionDenied)?;
+        }
+    }
     pub(super) async fn check_mappings(&self) -> Result<(), Reason> {
         self.checked_identity(self.inspect_images().await)
     }

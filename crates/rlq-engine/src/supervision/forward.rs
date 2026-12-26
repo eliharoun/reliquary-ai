@@ -41,24 +41,7 @@ impl Job {
             .await?
             .map_err(|_| Unavailable)?
             .ok_or(Unavailable)?;
-        let mut types = reply.headers().get_all("content-type").iter();
-        let expected = if events {
-            "text/event-stream"
-        } else {
-            "application/json"
-        };
-        let mime = types
-            .next()
-            .and_then(|v| v.to_str().ok())
-            .ok_or(Unavailable)?;
-        if reply.status() != 200
-            || types.next().is_some()
-            || reply.headers().contains_key("content-encoding")
-            || !(mime.eq_ignore_ascii_case(expected)
-                || mime.eq_ignore_ascii_case(&format!("{expected}; charset=utf-8")))
-        {
-            return Err(Unavailable);
-        }
+        check_response(reply.status(), reply.headers(), events)?;
         if !events {
             let body = self
                 .guarded(end, to_bytes(reply.into_body(), RESPONSE))
@@ -129,7 +112,11 @@ impl Job {
         );
         Ok(Reply::Events(Body::from_stream(events)))
     }
-    async fn guarded<F: Future>(&self, end: Clock, operation: F) -> Result<F::Output, Denied> {
+    pub(super) async fn guarded<F: Future>(
+        &self,
+        end: Clock,
+        operation: F,
+    ) -> Result<F::Output, Denied> {
         let mut operation = std::pin::pin!(operation);
         loop {
             self.alive().map_err(|_| Denied::Unavailable)?;
@@ -146,10 +133,37 @@ impl Job {
         }
     }
 }
+pub(super) fn check_response(
+    status: hyper::StatusCode,
+    headers: &hyper::HeaderMap,
+    events: bool,
+) -> Result<(), Denied> {
+    use Denied::Unavailable;
+    let mut types = headers.get_all("content-type").iter();
+    let expected = if events {
+        "text/event-stream"
+    } else {
+        "application/json"
+    };
+    let mime = types
+        .next()
+        .and_then(|v| v.to_str().ok())
+        .ok_or(Unavailable)?;
+    if status != 200
+        || types.next().is_some()
+        || headers.contains_key("content-encoding")
+        || !(mime.eq_ignore_ascii_case(expected)
+            || mime.eq_ignore_ascii_case(&format!("{expected}; charset=utf-8")))
+    {
+        return Err(Unavailable);
+    }
+
+    Ok(())
+}
 fn invalid() -> io::Error {
     io::ErrorKind::InvalidData.into()
 }
-fn check_json(bytes: &[u8], key: &str) -> Result<serde_json::Value, Denied> {
+pub(super) fn check_json(bytes: &[u8], key: &str) -> Result<serde_json::Value, Denied> {
     let data = rlq_vault::records::parse(bytes).map_err(|_| Denied::Unavailable)?;
     if data.to_string().contains(key) {
         return Err(Denied::Unavailable);

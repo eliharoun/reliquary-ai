@@ -6,6 +6,8 @@ use std::{io::Read, os::unix::net::UnixListener, sync::Arc};
 pub(super) fn serve(socket: UnixListener, key: &str) -> Test {
     if Path::new("../session").exists() {
         routes::upstream(&socket, key)?;
+    } else {
+        generation::serve(&socket, key)?;
     }
     for mode in [
         "plain",
@@ -80,8 +82,15 @@ pub(super) fn serve(socket: UnixListener, key: &str) -> Test {
     }
     Ok(())
 }
-pub(super) async fn exercise(job: Job) -> Test {
+pub(super) async fn exercise(mut job: Job) -> Test {
     use futures_util::StreamExt;
+    let routes = std::mem::take(&mut job.scope.routes);
+    assert!(matches!(job.measure_chat().await, Err(Denied::Unsupported)));
+    job.scope.routes = routes;
+    assert!(matches!(job.measure_chat().await, Err(Denied::Unavailable)));
+    let measurement = job.measure_chat().await.map_err(|_| "no generation")?;
+    assert_eq!(measurement.visible_tokens(), 10);
+    assert!(measurement.passed() && measurement.millitokens_per_second() > 0);
     let job = Arc::new(job);
     let key = &job.credential.as_ref().ok_or("credential")?.key;
     let call = |mode: &str| Dispatch {
@@ -287,4 +296,5 @@ pub(super) async fn session(mut job: Job) -> Test {
     Ok(())
 }
 
+mod generation;
 mod routes;

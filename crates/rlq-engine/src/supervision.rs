@@ -21,6 +21,10 @@ use zeroize::Zeroizing;
 #[cfg(feature = "gateway-http")]
 mod forward;
 #[cfg(feature = "gateway-http")]
+mod generation;
+#[cfg(feature = "gateway-http")]
+pub use generation::ChatMeasurement;
+#[cfg(feature = "gateway-http")]
 mod session;
 #[cfg(feature = "gateway-http")]
 pub use session::{Session, SessionEnd};
