@@ -1047,3 +1047,7 @@ The initial CLI regression lacked eligible_count. Archive-only refusal, mixed se
 ### 2.5 Verify macOS resolver socket denial before supervised startup
 
 The previous CLI probe accepted a profile exposing mDNSResponder. The new probe refused it. Native DNSServiceCreateConnection returned -65563 between two successful controls without a query. macOS client and server isolation fixtures, orphan prevention and supervised gateway, fit, language, format, policy, regenerated schema, Clippy including offline CLI, locked build, four CLI and three transport target checks, deny, diff and 186 workspace tests passed with 23 ignored. Service unavailability is inconclusive for full DNS and real engine isolation remains unqualified.
+
+### 2.3 Verify Unix launch assets and retain their identities during supervision
+
+Updated Unix supervision, readiness, subprocess tests and runtime guidance. Missing input, bad executable digest, equal-size model and library changes, duplicate roles and same-byte replacement during a running job passed refusal and cleanup checks. Supervised gateway, orphan prevention, macOS isolation, formatting, policy, schema, Clippy including offline CLI, locked build, four CLI and three transport type checks, deny, diff and 186 workspace tests passed with 23 ignored. The real owner handoff, protection against transient path swaps, loader verification and native Linux runs remain pending.

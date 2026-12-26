@@ -28,7 +28,7 @@ impl Job {
         if self.child.is_none() || self.exited().map_err(|_| Reason::Exited)? {
             return Err(Reason::Exited);
         }
-        self.verify_key().map_err(|_| Reason::Identity)?;
+        self.verify_launch().map_err(|_| Reason::Identity)?;
         let dir = Directory::absolute(&self.endpoint.0).map_err(|_| Reason::Identity)?;
         dir.require_local_write().map_err(|_| Reason::Identity)?;
         if dir.identity() != self.endpoint.1

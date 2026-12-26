@@ -102,6 +102,12 @@ fn watcher() -> Test {
     let parent = env::var("OWNER")?.parse()?;
     let cwd = env::current_dir()?.join("private");
     let expected = Directory::absolute(&cwd)?.identity();
+    // Only the disposable fixture derives the program expectation locally.
+    let asset = |path, data: &[u8]| Asset {
+        path,
+        size: data.len() as u64,
+        digest: rlq_vault::records::digest(data),
+    };
     let mut spec = Launch {
         application_offline: true,
         #[cfg(feature = "gateway-http")]
@@ -118,11 +124,12 @@ fn watcher() -> Test {
             .map(String::from)
             .into(),
         },
-        #[cfg(target_os = "macos")]
-        inputs: vec![env::current_dir()?.join("watch-fixture")],
-        #[cfg(target_os = "macos")]
-        libraries: vec![env::current_dir()?.join("approved (fixture).dylib")],
-        program: env::current_exe()?,
+        inputs: vec![asset(env::current_dir()?.join("watch-fixture"), b"fixture")],
+        libraries: vec![asset(
+            env::current_dir()?.join("approved (fixture).dylib"),
+            b"inert library",
+        )],
+        program: asset(env::current_exe()?, &fs::read(env::current_exe()?)?),
         arguments: vec![
             "--ignored".into(),
             "--exact".into(),
@@ -146,7 +153,20 @@ fn watcher() -> Test {
         return Ok(());
     }
     let watcher = Watcher::arm(parent)?;
-    #[cfg(target_os = "macos")]
+    if Path::new("empty").exists() {
+        spec.inputs.clear();
+        assert!(matches!(watcher.spawn(spec),Err(e) if e.kind()==io::ErrorKind::PermissionDenied));
+        return Ok(());
+    }
+    if Path::new("digest").exists() {
+        spec.program.digest = "0".repeat(64);
+        assert!(matches!(watcher.spawn(spec),Err(e) if e.kind()==io::ErrorKind::PermissionDenied));
+        return Ok(());
+    }
+    if Path::new("library").exists() || Path::new("model").exists() {
+        assert!(matches!(watcher.spawn(spec),Err(e) if e.kind()==io::ErrorKind::PermissionDenied));
+        return Ok(());
+    }
     if Path::new("duplicate").exists() {
         spec.libraries.extend(spec.inputs.iter().cloned());
         assert!(matches!(watcher.spawn(spec),Err(e) if e.kind()==io::ErrorKind::PermissionDenied));
@@ -158,7 +178,7 @@ fn watcher() -> Test {
         return Ok(());
     }
     if Path::new("missing").exists() {
-        spec.program = env::current_dir()?.join("nonexistent");
+        spec.program.path = env::current_dir()?.join("nonexistent");
         assert!(matches!(watcher.spawn(spec),Err(e) if e.kind()==io::ErrorKind::NotFound));
         return Ok(());
     }
@@ -188,6 +208,15 @@ fn watcher() -> Test {
             Directory::absolute(&env::current_dir()?)?.put_new("stopped", mode.as_bytes())?;
             return Ok(());
         }
+    }
+    if Path::new("swap").exists() {
+        until(|| Path::new("swapped").exists())?;
+        #[cfg(feature = "gateway-http")]
+        assert_eq!(job.alive(), Err(crate::health::Reason::Identity));
+        assert!(job.tick().is_err());
+        job.stop()?;
+        Directory::absolute(&env::current_dir()?)?.put_new("stopped", b"Refused")?;
+        return Ok(());
     }
     if Path::new("replace").exists() {
         until(|| Path::new("swapped").exists())?;
@@ -287,8 +316,12 @@ fn f25_orphan_prevention() -> Test {
         ("replace", "Refused"),
         ("exit", "Exited"),
         ("drop", "Dropped"),
-        #[cfg(target_os = "macos")]
         ("duplicate", "Refused"),
+        ("empty", "Refused"),
+        ("digest", "Refused"),
+        ("library", "Refused"),
+        ("model", "Refused"),
+        ("swap", "Refused"),
         ("extra", "Refused"),
         ("missing", "Refused"),
         ("short", "Refused"),
@@ -323,15 +356,26 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
     let root = Directory::absolute(&tmp)?.mkdir(&name)?;
     for &(mode, expected) in cases {
         let dir = root.mkdir(mode)?;
-        dir.put_new("watch-fixture", b"fixture")?;
+        dir.put_new(
+            "watch-fixture",
+            if mode == "model" {
+                b"fixturE"
+            } else {
+                b"fixture"
+            },
+        )?;
         let path = tmp.join(&name).join(mode);
         dir.mkdir("private")?;
         let keys = dir.mkdir("keys")?;
-        #[cfg(target_os = "macos")]
-        {
-            dir.put_new("unrelated", b"unrelated")?;
-            dir.put_new("approved (fixture).dylib", b"inert library")?;
-        }
+        dir.put_new("unrelated", b"unrelated")?;
+        dir.put_new(
+            "approved (fixture).dylib",
+            if mode == "library" {
+                b"inert librarY"
+            } else {
+                b"inert library"
+            },
+        )?;
         if !matches!(mode, "cancel" | "crash") {
             dir.put_new(mode, b"flag")?;
         }
@@ -343,6 +387,12 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
             assert_eq!(owner.wait()?.code(), Some(37));
         } else {
             let mut job = start(&path)?;
+            if mode == "swap" {
+                until(|| path.join("private/descendant").exists())?;
+                fs::remove_file(path.join("approved (fixture).dylib"))?;
+                dir.put_new("approved (fixture).dylib", b"inert library")?;
+                dir.put_new("swapped", b"flag")?;
+            }
             if mode == "replace" {
                 until(|| path.join("private/descendant").exists())?;
                 let entries = keys.entries()?;
@@ -382,7 +432,17 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
         }
         if matches!(
             mode,
-            "duplicate" | "extra" | "missing" | "partial" | "short" | "invalid" | "early"
+            "duplicate"
+                | "empty"
+                | "digest"
+                | "library"
+                | "model"
+                | "extra"
+                | "missing"
+                | "partial"
+                | "short"
+                | "invalid"
+                | "early"
         ) {
             assert!(dir.child("private")?.entries()?.is_empty());
             continue;

@@ -1,0 +1,102 @@
+//! Expected bytes come from the owner's reviewed inventories. A watcher
+//! cannot grant trust by hashing whatever happens to occupy a path.
+use super::*;
+use rlq_vault::fsx::Stamp;
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeSet, fs::File, io::Read, os::unix::fs::MetadataExt};
+
+#[derive(Clone)]
+pub(super) struct Asset {
+    pub(super) path: PathBuf,
+    pub(super) size: u64,
+    pub(super) digest: String,
+}
+
+struct Held {
+    path: PathBuf,
+    file: File,
+    stamp: Stamp,
+}
+
+const DENY: io::ErrorKind = io::ErrorKind::PermissionDenied;
+impl Held {
+    fn check(&self) -> io::Result<()> {
+        let meta = self.path.symlink_metadata()?;
+        if !meta.is_file()
+            || meta.dev() != self.stamp.device
+            || meta.ino() != self.stamp.inode
+            || self.path.canonicalize()?.as_os_str() != self.path.as_os_str()
+            || Stamp::read(&self.file).map_err(|_| DENY)? != self.stamp
+        {
+            return Err(DENY.into());
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct Assets(Vec<Held>);
+impl Assets {
+    pub(super) fn verify(watcher: &Watcher, spec: &Launch) -> io::Result<Self> {
+        if spec.inputs.is_empty() {
+            return Err(DENY.into());
+        }
+        let mut files = vec![];
+        let mut identities = BTreeSet::new();
+        let mut buf = vec![0u8; 256 * 1024];
+        for (i, asset) in std::iter::once(&spec.program)
+            .chain(&spec.inputs)
+            .chain(&spec.libraries)
+            .enumerate()
+        {
+            watcher.check()?;
+            let path = &asset.path;
+            if !path.is_absolute()
+                || path.starts_with(&spec.cwd)
+                || path.starts_with(spec.cwd.with_file_name("keys"))
+                || path.canonicalize()?.as_os_str() != path.as_os_str()
+                || !valid_key(asset.digest.as_bytes())
+                || asset.size == 0
+            {
+                return Err(DENY.into());
+            }
+            let parent = Directory::absolute(path.parent().ok_or(DENY)?).map_err(|_| DENY)?;
+            let mut file = parent
+                .read(path.file_name().and_then(|s| s.to_str()).ok_or(DENY)?)
+                .map_err(|_| DENY)?;
+            let stamp = Stamp::read(&file).map_err(|_| DENY)?;
+            if !identities.insert((stamp.device, stamp.inode))
+                || stamp.len != asset.size
+                || (i == 0 && file.metadata()?.mode() & 0o111 == 0)
+            {
+                return Err(DENY.into());
+            }
+            let mut digest = Sha256::new();
+            let mut remaining = stamp.len;
+            loop {
+                watcher.check()?;
+                let n = file.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                remaining = remaining.checked_sub(n as u64).ok_or(DENY)?;
+                digest.update(buf.get(..n).ok_or(DENY)?);
+            }
+            if remaining != 0
+                || rlq_vault::records::hex_digest(digest.finalize().into()) != asset.digest
+            {
+                return Err(DENY.into());
+            }
+            files.push(Held {
+                path: path.clone(),
+                file,
+                stamp,
+            });
+        }
+        let assets = Self(files);
+        assets.check()?;
+        Ok(assets)
+    }
+    pub(super) fn check(&self) -> io::Result<()> {
+        self.0.iter().try_for_each(Held::check)
+    }
+}

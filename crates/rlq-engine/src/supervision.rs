@@ -37,15 +37,15 @@ mod probe;
 #[cfg(target_os = "macos")]
 pub use probe::network_probe_exit;
 
+mod assets;
+use assets::{Asset, Assets};
 pub struct Launch {
     application_offline: bool,
     #[cfg(feature = "gateway-http")]
     scope: Scope,
-    #[cfg(target_os = "macos")]
-    inputs: Vec<PathBuf>,
-    #[cfg(target_os = "macos")]
-    libraries: Vec<PathBuf>,
-    program: PathBuf,
+    inputs: Vec<Asset>,
+    libraries: Vec<Asset>,
+    program: Asset,
     arguments: Vec<OsString>,
     cwd: PathBuf,
     expected: Object,
@@ -91,7 +91,7 @@ fn mac_server(
     executable: &std::path::Path,
 ) -> io::Result<Command> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let program = spec.program.symlink_metadata()?;
+    let program = spec.program.path.symlink_metadata()?;
     if !program.is_file() || program.permissions().mode() & 0o111 == 0 {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
@@ -116,7 +116,7 @@ fn mac_server(
     ] {
         for (i, path) in paths.iter().enumerate() {
             let name = format!("RLQ_{kind}_{i}");
-            param(&name, path);
+            param(&name, &path.path);
             profile.push_str(&format!(
                 "(allow {permissions} (literal (param \"{name}\")))\n"
             ));
@@ -125,7 +125,7 @@ fn mac_server(
     for path in std::iter::once(&spec.program)
         .chain(&spec.inputs)
         .chain(&spec.libraries)
-        .map(PathBuf::as_path)
+        .map(|asset| asset.path.as_path())
         .chain([key])
     {
         if !path.is_absolute()
@@ -246,7 +246,7 @@ impl Watcher {
     }
     pub fn spawn(mut self, spec: Launch) -> io::Result<Job> {
         self.check()?;
-        if !spec.program.is_absolute() || !spec.cwd.is_absolute() {
+        if !spec.program.path.is_absolute() || !spec.cwd.is_absolute() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         // A dedicated watcher requires only standard I/O. Account for
@@ -282,6 +282,7 @@ impl Watcher {
         {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
+        let assets = Assets::verify(&self, &spec)?;
         let directory = spec.cwd.with_file_name("keys");
         let keys = Directory::absolute(&directory).map_err(|_| io::ErrorKind::PermissionDenied)?;
         if keys.identity() != spec.keys || keys.identity() == cwd.identity() {
@@ -305,11 +306,13 @@ impl Watcher {
         credential.verify()?;
         self.check()?;
         #[cfg(target_os = "macos")]
-        let mut command = mac_server(&spec, &path, &spec.program)?;
+        let mut command = mac_server(&spec, &path, &spec.program.path)?;
         #[cfg(not(target_os = "macos"))]
-        let mut command = Command::new(&spec.program);
+        let mut command = Command::new(&spec.program.path);
         #[cfg(target_os = "macos")]
         probe::bounded_descriptors()?;
+        assets.check()?;
+        self.check()?;
         let child = command
             .args(spec.arguments)
             .arg("--api-key-file")
@@ -324,6 +327,7 @@ impl Watcher {
             .spawn()?;
         let group = Pid::from_child(&child);
         let job = Job {
+            assets,
             evidence,
             #[cfg(feature = "gateway-http")]
             scope: spec.scope,
@@ -339,7 +343,7 @@ impl Watcher {
             credential: Some(credential),
         };
         job.watch.check()?;
-        job.verify_key()?;
+        job.verify_launch()?;
         if process::getpgid(Some(group))? != group
             || rlq_vault::fsx::Directory::absolute(&spec.cwd)
                 .map_err(|_| io::ErrorKind::PermissionDenied)?
@@ -371,6 +375,7 @@ impl Credential {
     }
 }
 pub struct Job {
+    assets: Assets,
     evidence: crate::isolation::Evidence,
     #[cfg(feature = "gateway-http")]
     scope: Scope,
@@ -401,7 +406,8 @@ impl Job {
     pub fn isolation(&self) -> &crate::isolation::Evidence {
         &self.evidence
     }
-    fn verify_key(&self) -> io::Result<()> {
+    fn verify_launch(&self) -> io::Result<()> {
+        self.assets.check()?;
         self.credential
             .as_ref()
             .ok_or(io::ErrorKind::PermissionDenied)?
@@ -428,7 +434,7 @@ impl Job {
             self.stop()?;
             return Ok(Some(End::Exited));
         }
-        if let Err(error) = self.verify_key() {
+        if let Err(error) = self.verify_launch() {
             self.stop()?;
             return Err(error);
         }
