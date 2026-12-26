@@ -1,4 +1,5 @@
 mod engine_cache;
+mod journal;
 mod storage;
 pub use storage::{StorageHint, storage_hints};
 mod transcripts;

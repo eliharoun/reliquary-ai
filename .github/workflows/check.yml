@@ -55,6 +55,7 @@ jobs:
           python3 -B tests/onboarding.py
           python3 -B tests/model_choice.py
           python3 -B tests/staging.py
+          python3 -B tests/journal.py
           cargo build --locked --offline --profile test -p rlq-cli -p rlq-source --features rlq-source/fixture-hub --bin rlq
           cp target/debug/rlq target/fixture-rlq
           python3 -B tests/delivery.py

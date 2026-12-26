@@ -65,6 +65,9 @@ fn dashboard(path: PathBuf, offline: bool) -> Result<()> {
     for m in &models {
         names.insert(m.id.as_str(), m.name.as_str());
     }
+    for warning in journal_warnings(&json!(cx.journal_report()?)) {
+        emit(true, &warning)?;
+    }
     if !cx.unfinished()?.is_empty() {
         emit(true, &t("unfinished-hint"))?;
     }
@@ -1026,7 +1029,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             models.sort_by_key(|m| order.get(&m.content_id).copied());
             look!(
                 "list",
-                json!({"unfinished":cx.unfinished()?,"evidence":evidence,"models":models,"remembered":c.drives,"high":c.high,"protection":protection,"offline":false})
+                json!({"journal":cx.journal_report()?,"unfinished":cx.unfinished()?,"evidence":evidence,"models":models,"remembered":c.drives,"high":c.high,"protection":protection,"offline":false})
             )
         }
         Some(Cmd::Check {

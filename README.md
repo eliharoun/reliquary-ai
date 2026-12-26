@@ -472,6 +472,14 @@ A retry checks the recorded steps against the original job and verifies
 the files before recording any missing steps. Conflicting journal entries
 or a partial final line in the active month can block the retry. Preserve
 the journal for diagnosis. Do not edit the log to force a retry.
+
+On a connected vault, the dashboard and `rlq list` check monthly journal
+files without changing them. The JSON `journal` report counts files with
+an incomplete last line (`torn`) or a malformed record or month (`invalid`).
+A scan that encounters unsafe or changing files, more than 1,024 monthly
+files or more than 64 MiB of journal data reports `incomplete`. Counts can
+then be partial. These checks cover record structure. The model list still
+comes from vault records and a journal entry never authorises recovery.
 An “Unfinished download” warning identifies the latest approved attempt for
 a selection on this machine. Use `rlq list --offline` to review it without
 network access. Preview the original selection again before approving a

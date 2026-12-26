@@ -540,3 +540,6 @@ clear-chats-risk = This removes local chats and interrupted saves. It cannot be 
 cleared-chats = Local chat files removed
 plan-engines-clear-cache = Permanently remove the selected local runtime copy
 engine-clear-risk = This deletes the reviewed private cache. Keep the original vault connected. Other caches, signing keys and chat history stay in place.
+journal-torn = Preserve the journal before retrying. Files with an incomplete final line
+journal-invalid = Keep the journal for diagnosis. Files with an invalid record or month
+journal-incomplete = Reliquary could not finish checking the journal. The model list comes from the vault records.

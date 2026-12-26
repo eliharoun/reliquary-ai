@@ -2283,6 +2283,31 @@
     "title": "Inspection",
     "type": "object"
   },
+  "journal": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "incomplete": {
+        "type": "boolean"
+      },
+      "invalid": {
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "torn": {
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "torn",
+      "invalid",
+      "incomplete"
+    ],
+    "title": "JournalReport",
+    "type": "object"
+  },
   "list": {
     "$defs": {
       "Model": {

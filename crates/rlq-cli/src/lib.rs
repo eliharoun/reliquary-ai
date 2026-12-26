@@ -412,6 +412,18 @@ fn memory_size(n: u64) -> String {
         format!("{n} B")
     }
 }
+fn journal_warnings(report: &Value) -> Vec<String> {
+    let mut warnings = vec![];
+    for (field, key) in [("torn", "journal-torn"), ("invalid", "journal-invalid")] {
+        if let Some(n) = report.get(field).and_then(Value::as_u64).filter(|n| *n > 0) {
+            warnings.push(format!("{}  {n}", t(key)));
+        }
+    }
+    if report.get("incomplete") == Some(&Value::Bool(true)) {
+        warnings.push(t("journal-incomplete"));
+    }
+    warnings
+}
 fn text(data: &Value) -> String {
     if let Some(removed) = data.get("removed").and_then(Value::as_u64) {
         return format!("{}  {removed}", t("cleared-chats"));
@@ -835,6 +847,11 @@ fn text(data: &Value) -> String {
         };
         if let Some(count) = model_count(models.len()) {
             out.push_str(&format!("\n{count}"));
+        }
+        if let Some(report) = data.get("journal") {
+            for warning in journal_warnings(report) {
+                out.push_str(&format!("\n{warning}"));
+            }
         }
         if let Some(jobs) = data.get("unfinished").and_then(Value::as_array) {
             for job in jobs {
