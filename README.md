@@ -216,9 +216,13 @@ a key found on the drive as the trust anchor. This reads each target's
 signed inventory and checks all bytes and names under `payload/` offline.
 If local state exists, the command also checks the corresponding private
 cache or estimates the space needed for a copy. No cache is created by
-listing. For a thin Apple Silicon Mach-O target the verifier reads declared
-dependencies in each executable and library, checks architecture and minimum
-OS, and resolves supported local references against signed library paths.
+listing. The verifier reads declared dependencies in each executable and
+library for thin Apple Silicon Mach-O, Linux ELF64 and Windows PE32+ images.
+It checks architecture, checks the declared minimum OS for Mach-O, and
+resolves supported local references against signed library paths. Linux
+checks require a recognised interpreter and local RUNPATH for bundled
+dependencies. Windows checks reject unsupported delayed and bound imports,
+forwarded exports and managed images.
 The JSON field `static_dependencies` reports `matched`, `unresolved` or
 `unsupported`. A match covers names in the inspected commands. Dynamically
 requested libraries, actual system files, code signing and loader behaviour

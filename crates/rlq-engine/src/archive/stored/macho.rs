@@ -37,7 +37,7 @@ fn folder(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
 
-fn local(base: &str, suffix: &str) -> Option<String> {
+pub(super) fn local(base: &str, suffix: &str) -> Option<String> {
     let mut parts = base
         .split('/')
         .filter(|s| !s.is_empty())

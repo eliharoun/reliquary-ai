@@ -106,3 +106,8 @@ On macOS with Clang, Python cryptography and a debug workspace build, run
 `python3 -B tests/macho_inventory.py`. It compiles three disposable arm64
 images, signs test inventories, and checks transitive references, path and
 header rejection. The test never launches the generated programs.
+
+Run `python3 -B tests/cross_inventory.py` with Clang, the pinned Rust
+toolchain's rust-lld, Python cryptography and a debug workspace build.
+It links freestanding x64 and ARM64 ELF and PE fixtures and checks signed
+inventories on the host. No target executable or library is loaded.
