@@ -42,7 +42,9 @@ fn signed_archive_roundtrip() -> Result<(), Failure> {
             name,
             directory: pending,
             evidence: proof,
+            protection,
         } = plan.stage()?;
+        protection.verify(&pending)?;
         assert_eq!(pending.identity(), staging.child(&name)?.identity());
         assert!(!proof.execution && proof.files == 2 && proof.bytes == 79812);
         assert_eq!(proof.publisher_digest, target.starts_with("windows"));

@@ -871,3 +871,7 @@ Updated HTTP listener, supervision, runtime notes, status matrix and disposable 
 ### 2.1 Stage authenticated runtime archives as private non-executable data
 
 Updated archive parsers, signed staging, fsx one-shot writer, runtime notes and inert signed fixtures. Both formats passed round trip, permission checks, wrong signer and version refusal and source drift checks. English, terminal, signed inventory and cache tests for five target formats exited 0 on Apple Silicon. Format, policy, schema, Clippy, build, deny, diff, offline CLI Clippy, four target checks and workspace tests exited 0 (156 passed, 18 ignored). Source coverage, repair data, promotion, CLI integration and trusted upstream verification remain open.
+
+### 2.1 Generate and verify recovery data for staged engine payloads
+
+Updated vault asset encoding, stage planning, runtime notes and tests. Recovered two missing blocks including a three-byte tail using the backup index, rejected an extra file and a same-length changed payload and detected tampering with all four generated artifacts. Tar and ZIP stage tests passed. Format, policy, schema, Clippy, build, deny, diff, offline CLI Clippy, four target checks and workspace tests exited 0 (157 passed by suite totals, 18 ignored). Reopening recovery data after process exit needs independent revalidation, and installation, source coverage and live qualification remain open.

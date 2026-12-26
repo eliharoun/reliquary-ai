@@ -2,12 +2,14 @@
 //! signer. A staged directory is never an installed or executable target.
 use super::*;
 use crate::release::Asset;
+use rlq_vault::disk::assets::{AssetProof, Assets};
 use rlq_vault::fsx::{Incoming, space};
 
 pub struct Staged {
     pub name: String,
     pub directory: Directory,
     pub evidence: Evidence,
+    pub protection: AssetProof,
 }
 
 pub struct StagePlan<'a> {
@@ -58,17 +60,26 @@ impl<'a> StagePlan<'a> {
         plan.scan(|_, _| Ok(()))?;
         Ok(plan)
     }
+    fn assets(&self) -> Result<Assets, Failure> {
+        Ok(Assets::new(
+            self.manifest
+                .files
+                .iter()
+                .map(|f| (f.path.clone(), (f.size, f.sha256.clone())))
+                .collect(),
+        )?)
+    }
     fn space(&self) -> Result<u64, Failure> {
         let (unit, free) = self.staging.available()?;
         let dirs = unit
-            .checked_mul(self.inv.directories.len() as u64 + 2)
+            .checked_mul(self.inv.directories.len() as u64 + 3)
             .ok_or(Payload)?;
         let sizes = self.inv.files.values().copied().chain([
             self.raw.len() as u64,
             self.sig.len() as u64,
             dirs,
         ]);
-        space(sizes, unit, free, false).map_err(|_| Failure::Space)
+        space(sizes.chain(self.assets()?.sizes()), unit, free, false).map_err(|_| Failure::Space)
     }
     pub fn required_with_reserve(&self) -> u64 {
         self.peak
@@ -144,6 +155,7 @@ impl<'a> StagePlan<'a> {
         }
         scan?;
         sink.finish()?;
+        let protection = self.assets()?.protect(&root)?;
         let verified = checked(
             &root,
             &self.manifest.release,
@@ -153,14 +165,16 @@ impl<'a> StagePlan<'a> {
         if verified.raw != self.raw
             || verified.sig != self.sig
             || closure(&payload, "", &self.inv, true)? != self.inv.files.len()
-            || root.entries()?.len() != 3
+            || root.entries()?.len() != 5
         {
             return Err(Payload);
         }
         root.require_private_data("engine.json")?;
         root.require_private_data("engine.json.sig")?;
         self.current()?;
+        protection.verify(&root)?;
         Ok(Staged {
+            protection,
             name,
             directory: root,
             evidence: verified.evidence,

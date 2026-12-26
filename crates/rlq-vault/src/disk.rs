@@ -15,6 +15,7 @@ use std::{
     os::unix::fs::FileExt,
 };
 use uuid::Uuid;
+pub mod assets;
 mod publish;
 pub use publish::{DownloadHint, unfinished};
 type Result<T> = std::result::Result<T, Failure>;

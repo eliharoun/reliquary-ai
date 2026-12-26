@@ -1,0 +1,85 @@
+use super::*;
+use rlq_repair::{BLOCK, Shard};
+#[test]
+fn asset_recovery_matches_signed_order() -> Result<()> {
+    let tmp = std::env::temp_dir().canonicalize()?;
+    let name = Uuid::now_v7().to_string();
+    let root = Directory::absolute(&tmp)?.mkdir(&name)?;
+    let payload = root.mkdir("payload")?;
+    let library = vec![7u8; BLOCK + 3];
+    let license = b"inert";
+    payload.put_new("lib.bin", &library)?;
+    payload.put_new("LICENSE", license)?;
+    let assets = || {
+        Assets::new(BTreeMap::from([
+            (
+                "lib.bin".into(),
+                (library.len() as u64, records::digest(&library)),
+            ),
+            (
+                "LICENSE".into(),
+                (license.len() as u64, records::digest(license)),
+            ),
+        ]))
+    };
+    let proof = assets()?.protect(&root)?;
+    assert!(assets()?.protect(&root).is_err());
+    proof.verify(&root)?;
+    let expected = format!(
+        "{}  payload/LICENSE\n{}  payload/lib.bin\n",
+        records::digest(license),
+        records::digest(&library)
+    );
+    assert_eq!(
+        limited(&root, "SHA256SUMS", 1024)?.ok_or(BAD)?,
+        expected.as_bytes()
+    );
+    let mut index = rlq_repair::Index::verify(
+        root.read_path(COPY)?,
+        proof.seal.layout,
+        proof.seal.index_hash,
+    )
+    .map_err(|_| BAD)?;
+    let recovery = root.read_path(scan::RECOVERY)?;
+    let restored = index
+        .window(0)
+        .map_err(|_| BAD)?
+        .restore(|id, out| {
+            match id {
+                Shard::Recovery(i) => recovery.read_exact_at(out, (i * BLOCK) as u64)?,
+                Shard::Data(0) => out
+                    .get_mut(..license.len())
+                    .ok_or(rlq_repair::Error::Invalid)?
+                    .copy_from_slice(license),
+                Shard::Data(_) => return Ok(false),
+            }
+            Ok(true)
+        })
+        .map_err(|_| BAD)?;
+    let [(1, first), (2, last)] = restored.as_slice() else {
+        return Err(BAD);
+    };
+    assert!(first.iter().all(|b| *b == 7));
+    assert_eq!(last.get(..3), Some([7u8; 3].as_slice()));
+    assert!(last.get(3..).ok_or(BAD)?.iter().all(|b| *b == 0));
+    for file in [INDEX, COPY, scan::RECOVERY, "SHA256SUMS"] {
+        let path = tmp.join(&name).join(file);
+        let original = std::fs::read(&path)?;
+        std::fs::write(&path, b"damage")?;
+        assert!(proof.verify(&root).is_err());
+        std::fs::write(&path, original)?;
+        proof.verify(&root)?;
+    }
+    let bad = root.mkdir("bad")?;
+    let bad_payload = bad.mkdir("payload")?;
+    bad_payload.put_new("LICENSE", license)?;
+    bad_payload.put_new("lib.bin", &vec![8u8; library.len()])?;
+    bad_payload.put_new("unlisted", b"unexpected")?;
+    assert!(assets()?.protect(&bad).is_err());
+    assert!(bad.child("repair").is_err());
+    std::fs::remove_file(tmp.join(&name).join("bad/payload/unlisted"))?;
+    assert!(assets()?.protect(&bad).is_err());
+    assert!(bad.read("SHA256SUMS").is_err());
+    std::fs::remove_dir_all(tmp.join(name))?;
+    Ok(())
+}
