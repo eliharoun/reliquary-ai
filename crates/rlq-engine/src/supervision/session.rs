@@ -106,12 +106,26 @@ impl Session {
                 })
                 .await
         });
-        let mut serving = std::pin::pin!(serving);
+        // Keep a single periodic inspection alive across control ticks, even
+        // while a stream is backpressured or no requests arrive. Dropping the
+        // session cancels the inspector along with every connection.
+        let monitor = async {
+            loop {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                if self.job.check_mappings().await.is_err() {
+                    return Err::<(), _>(io::Error::from(io::ErrorKind::PermissionDenied));
+                }
+            }
+        };
+        let mut serving = std::pin::pin!(futures_util::future::try_join(monitor, serving));
         loop {
             if let Some(reason) = self.ended()? {
                 return Ok(reason);
             }
             if let Ok(result) = timeout(Duration::from_millis(100), &mut serving).await {
+                if let Some(reason) = self.ended()? {
+                    return Ok(reason);
+                }
                 result?;
                 return Err(io::ErrorKind::UnexpectedEof.into());
             }

@@ -154,7 +154,7 @@ pub(super) async fn exercise(job: Job) -> Test {
     Ok(())
 }
 
-pub(super) async fn session(job: Job) -> Test {
+pub(super) async fn session(mut job: Job) -> Test {
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpStream,
@@ -173,12 +173,26 @@ pub(super) async fn session(job: Job) -> Test {
         return Ok(());
     }
     let vault = rlq_vault::layout::Vault::open(parent.child("vault")?)?;
+    let unmapped = root.join("unmapped").exists();
+    if unmapped {
+        job.assets.require_unmapped_fixture();
+    }
     let engine_key = job.credential.as_ref().ok_or("credential")?.key.clone();
     let (gateway, file) =
         Session::bind(job, 0, &root.join("profile"), &root.join("vault"), vault).await?;
     let address = gateway.address();
     let key = Zeroizing::new(fs::read_to_string(&file)?);
     assert!(key.as_str() != engine_key.as_str());
+    if unmapped {
+        // No authenticated request triggers another preflight.
+        let _stalled = TcpStream::connect(address).await?;
+        assert!(
+            matches!(gateway.run().await, Err(e) if e.kind() == io::ErrorKind::PermissionDenied)
+        );
+        assert!(!file.try_exists()?);
+        assert!(TcpStream::connect(address).await.is_err());
+        return Ok(());
+    }
     let client = async {
         // An unauthenticated peer has connected but never sent headers.
         let _stalled = TcpStream::connect(address).await?;

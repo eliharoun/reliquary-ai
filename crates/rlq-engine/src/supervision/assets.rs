@@ -149,6 +149,10 @@ impl Assets {
         }
         Ok(())
     }
+    #[cfg(all(test, feature = "gateway-http"))]
+    pub(super) fn require_unmapped_fixture(&mut self) {
+        self.required.insert("/missing/fixture.dylib".into());
+    }
     pub(super) fn check(&self) -> io::Result<()> {
         #[cfg(feature = "gateway-http")]
         if self.rejected.get().is_some() {

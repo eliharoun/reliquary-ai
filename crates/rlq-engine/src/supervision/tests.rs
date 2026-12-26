@@ -485,7 +485,11 @@ fn f25_orphan_prevention() -> Test {
 #[test]
 #[ignore = "requires disposable loopback sockets and child processes"]
 fn socket_policy_supervised_gateway() -> Test {
-    run_cases(&[("foreign", "session"), ("session", "session")])
+    run_cases(&[
+        ("foreign", "session"),
+        ("session", "session"),
+        ("unmapped", "session"),
+    ])
 }
 fn run_cases(cases: &[(&str, &str)]) -> Test {
     let mut nonce = [0; 16];
@@ -527,7 +531,7 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
         if !matches!(mode, "cancel" | "crash") {
             dir.put_new(mode, b"flag")?;
         }
-        if mode == "foreign" {
+        if matches!(mode, "foreign" | "unmapped") {
             dir.put_new("session", b"flag")?;
         }
         if mode == "crash" {
@@ -620,7 +624,7 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
         assert_eq!(fs::read_to_string(path.join("stopped"))?, expected);
         let socket = path.join("private/engine.sock");
         match mode {
-            "health" | "session" | "foreign" | "stalled" | "redirect" => {
+            "health" | "session" | "foreign" | "unmapped" | "stalled" | "redirect" => {
                 assert!(!socket.try_exists()?, "left socket for {mode}")
             }
             "impostor" | "rebind" => assert!(socket.symlink_metadata()?.file_type().is_socket()),
