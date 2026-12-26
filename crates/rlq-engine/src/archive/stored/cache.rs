@@ -1,7 +1,68 @@
 //! Cache signed data only. Neither a matching cache nor a supplied key
 //! establishes release trust, transitive loader safety or launch approval.
 use super::*;
+use rlq_vault::fsx::Object;
 use std::io::ErrorKind;
+
+pub(super) struct Snapshot {
+    home: Object,
+    name: String,
+    folder: Object,
+    payload: Object,
+    stamps: BTreeMap<String, Stamp>,
+    inventory: Inventory,
+}
+
+impl Snapshot {
+    fn check_tree(&self, root: &Directory) -> Result<(), Failure> {
+        root.require_local_write()?;
+        let payload = root.child("payload")?;
+        if root.identity() != self.folder
+            || payload.identity() != self.payload
+            || root.entries()?.len() != 3
+            || closure(&payload, "", &self.inventory, true)? != self.inventory.files.len()
+        {
+            return Err(Payload);
+        }
+        for name in ["engine.json", "engine.json.sig"] {
+            root.require_private_data(name)?;
+        }
+        for (path, stamp) in &self.stamps {
+            if Stamp::read(&root.read_path(path)?)? != *stamp {
+                return Err(Payload);
+            }
+        }
+        if root.child("payload")?.identity() != self.payload {
+            return Err(Payload);
+        }
+        root.verify()?;
+        Ok(())
+    }
+
+    pub(super) fn check_home(&self, home: &Directory) -> Result<(), Failure> {
+        home.require_local_write()?;
+        if home.identity() != self.home {
+            return Err(Payload);
+        }
+        self.check_tree(&home.child(&self.name)?)?;
+        home.verify()?;
+        Ok(())
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(super) fn check_path(&self, path: &std::path::Path) -> Result<(), Failure> {
+        let home = path
+            .parent()
+            .and_then(std::path::Path::parent)
+            .ok_or(Payload)?;
+        if home.join(&self.name).join("payload").as_os_str() != path.as_os_str()
+            || path.canonicalize().map_err(|_| Payload)?.as_os_str() != path.as_os_str()
+        {
+            return Err(Payload);
+        }
+        self.check_home(&Directory::absolute(home)?)
+    }
+}
 
 #[derive(Serialize)]
 pub struct CachePlan<'a> {
@@ -10,6 +71,8 @@ pub struct CachePlan<'a> {
     cache_key: String,
     cache_peak_bytes: u64,
     cache_present: bool,
+    #[serde(skip)]
+    pub(super) snapshot: Option<Box<Snapshot>>,
     #[serde(skip)]
     binding: Binding<'a>,
     #[serde(skip)]
@@ -136,6 +199,7 @@ impl<'a> CachePlan<'a> {
             files,
             cache_peak_bytes: peak(&data, unit)?,
             cache_present: false,
+            snapshot: None,
             originals: data.stamps,
             evidence: data.evidence,
             binding: Binding {
@@ -148,7 +212,7 @@ impl<'a> CachePlan<'a> {
         let Some(home) = home else { return Ok(plan) };
         match home.child(&plan.name()) {
             Ok(existing) => {
-                plan.validate(&existing)?;
+                plan.snapshot = Some(Box::new(plan.validate(&existing)?));
                 plan.cache_present = true;
                 plan.cache_peak_bytes = 0;
             }
@@ -186,7 +250,11 @@ impl<'a> CachePlan<'a> {
     pub fn name(&self) -> String {
         format!("engine-cache-{}", self.cache_key)
     }
-    fn validate(&self, root: &Directory) -> Result<(), Failure> {
+    pub fn duplicate(&self) -> Option<(Object, &BTreeMap<String, Stamp>)> {
+        self.snapshot.as_ref().map(|s| (s.folder, &s.stamps))
+    }
+    fn validate(&self, root: &Directory) -> Result<Snapshot, Failure> {
+        let payload = root.child("payload")?.identity();
         root.require_local_write()?;
         if root.entries()?
             != vec![
@@ -210,17 +278,20 @@ impl<'a> CachePlan<'a> {
         {
             return Err(Payload);
         }
-        if closure(&root.child("payload")?, "", &cached.inv, true)? != cached.inv.files.len()
-            || root.entries()?.len() != 3
-        {
-            return Err(Payload);
-        }
-        root.require_local_write()?;
-        Ok(())
+        let snapshot = Snapshot {
+            home: self.binding.home.ok_or(Payload)?.identity(),
+            name: self.name(),
+            folder: root.identity(),
+            payload,
+            stamps: cached.stamps,
+            inventory: cached.inv,
+        };
+        snapshot.check_tree(root)?;
+        Ok(snapshot)
     }
     /// Consume the reviewed plan after the caller's local write approval.
     /// Publish only a complete, revalidated directory and never overwrite.
-    pub fn materialize(self) -> Result<Evidence, Failure> {
+    pub fn materialize(mut self) -> Result<Evidence, Failure> {
         let Binding {
             source,
             home,
@@ -236,7 +307,9 @@ impl<'a> CachePlan<'a> {
             return Err(Payload);
         }
         let name = self.name();
-        if !self.cache_present {
+        let snapshot = if let Some(snapshot) = self.snapshot.take() {
+            snapshot
+        } else {
             let (unit, free) = home.available()?;
             if !self.space_sufficient(free) {
                 return Err(Failure::Space);
@@ -266,7 +339,7 @@ impl<'a> CachePlan<'a> {
                     data.inv.hashes.get(path).ok_or(Payload)?,
                 )?;
             }
-            self.validate(&pending)?;
+            let pending_snapshot = self.validate(&pending)?;
             let final_source = checked(source, version, &self.evidence.target, signer)?;
             if final_source.raw != data.raw
                 || final_source.sig != data.sig
@@ -276,8 +349,10 @@ impl<'a> CachePlan<'a> {
             }
             home.require_local_write()?;
             home.promote(&stage, pending.identity(), home, &name)?;
-        }
+            Box::new(pending_snapshot)
+        };
         self.validate(&home.child(&name)?)?;
+        snapshot.check_home(home)?;
         Ok(data.evidence)
     }
 }
@@ -320,11 +395,60 @@ fn private_copy_and_revalidation() -> Result<(), Failure> {
     assert!(second.cache_present && second.cache_peak_bytes == 0);
     assert!(!second.materialize()?.execution);
     assert_eq!(home.child(&name_in_cache)?.identity(), existing.identity());
+    let before = review()?;
+    let cache_path = tmp.join(&name).join("local").join(&name_in_cache);
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let snapshot = before.snapshot.as_ref().ok_or(Payload)?;
+        snapshot.check_path(&cache_path.join("payload"))?;
+        assert!(
+            snapshot
+                .check_path(&tmp.join(&name).join("signed/payload"))
+                .is_err()
+        );
+        let other = root.mkdir("profile")?;
+        CachePlan::review(&source, &other, "v1.2.3", "macos-arm64-metal", KEY)?.materialize()?;
+        assert!(
+            snapshot
+                .check_path(
+                    &tmp.join(&name)
+                        .join("profile")
+                        .join(&name_in_cache)
+                        .join("payload")
+                )
+                .is_err()
+        );
+    }
+    let notice = cache_path.join("payload/LICENSE");
+    std::fs::rename(&notice, tmp.join(&name).join("saved-notice")).map_err(|_| Payload)?;
+    existing
+        .child("payload")?
+        .put_new("LICENSE", b"fixture notice")?;
+    assert!(
+        before
+            .snapshot
+            .as_ref()
+            .ok_or(Payload)?
+            .check_home(&home)
+            .is_err()
+    );
+    assert!(
+        before.materialize().is_err(),
+        "a replacement needs a fresh review"
+    );
     let pending = review()?;
     existing
         .child("payload")?
         .child("lib")?
         .put_new("unexpected.dylib", b"extra")?;
+    assert!(
+        pending
+            .snapshot
+            .as_ref()
+            .ok_or(Payload)?
+            .check_home(&home)
+            .is_err()
+    );
     assert!(pending.materialize().is_err());
     assert!(review().is_err());
     let other = root.mkdir("other")?;

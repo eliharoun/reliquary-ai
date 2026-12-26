@@ -117,24 +117,12 @@ impl Context {
                 sha256: sha256.clone(),
             });
         }
-        let removal = if *clear {
-            if *initialize || !cache.present() {
-                return Err(Fault::Missing);
-            }
-            let folder = root.child(&cache.name())?;
-            let id = folder.identity();
-            let mut stamps = std::collections::BTreeMap::new();
-            for entry in &files {
-                stamps.insert(
-                    entry.path.clone(),
-                    rlq_vault::fsx::Stamp::read(&folder.read_path(&entry.path)?)?,
-                );
-            }
-            folder.verify()?;
-            Some((id.device, id.inode, stamps))
-        } else {
-            None
-        };
+        let duplicate = cache
+            .duplicate()
+            .map(|(id, stamps)| (id.device, id.inode, stamps));
+        if *clear && (*initialize || duplicate.is_none()) {
+            return Err(Fault::Missing);
+        }
         let obj = source.identity();
         let baseline = digest(&(
             v.descriptor_digest(),
@@ -142,7 +130,7 @@ impl Context {
             obj.inode,
             &cache,
             &files,
-            &removal,
+            &duplicate,
         ))?;
         let peak = cache
             .peak_bytes()
@@ -166,14 +154,15 @@ impl Context {
             if Timestamp::now().as_second() >= p.expires_at {
                 return Err(Fault::Expired);
             }
-            if let Some((device, inode, stamps)) = removal {
+            if *clear {
+                let (device, inode, stamps) = duplicate.ok_or(Fault::Changed)?;
                 if !p.permanent || p.effect != Effect::Permanent {
                     return Err(Fault::Invalid);
                 }
                 writer.clear_engine_cache(
                     &cache.name(),
                     rlq_vault::fsx::Object { device, inode },
-                    &stamps,
+                    stamps,
                     &source,
                     cache.originals(),
                 )?;

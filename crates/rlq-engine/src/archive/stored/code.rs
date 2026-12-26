@@ -10,7 +10,15 @@ pub(crate) struct Asset {
     pub(crate) digest: String,
 }
 
+enum Location {
+    Missing,
+    Cache(Box<cache::Snapshot>),
+    #[cfg(test)]
+    Fixture,
+}
+
 pub(crate) struct SelectedCode {
+    location: Location,
     server: Asset,
     libraries: Vec<Asset>,
 }
@@ -41,9 +49,29 @@ impl SelectedCode {
             }
         }
         Ok(Self {
+            location: Location::Missing,
             server: server.ok_or(Payload)?,
             libraries,
         })
+    }
+
+    pub(super) fn with_cache(mut self, plan: CachePlan<'_>) -> Self {
+        if let Some(snapshot) = plan.snapshot {
+            self.location = Location::Cache(snapshot);
+        }
+        self
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) fn verify_cache(&self, root: &Path) -> std::io::Result<()> {
+        use std::io::ErrorKind::PermissionDenied;
+        match &self.location {
+            Location::Missing => Err(PermissionDenied.into()),
+            Location::Cache(snapshot) => snapshot
+                .check_path(root)
+                .map_err(|_| PermissionDenied.into()),
+            #[cfg(test)]
+            Location::Fixture => Ok(()),
+        }
     }
 
     pub(crate) fn program(&self) -> &Asset {
@@ -65,6 +93,7 @@ impl SelectedCode {
         if !root.is_absolute() || root.canonicalize()?.as_os_str() != root.as_os_str() {
             return Err(PermissionDenied.into());
         }
+        self.verify_cache(root)?;
         for asset in std::iter::once(&mut self.server).chain(&mut self.libraries) {
             if !asset
                 .path
@@ -81,7 +110,11 @@ impl SelectedCode {
 
     #[cfg(test)]
     pub(crate) fn fixture(server: Asset, libraries: Vec<Asset>) -> Self {
-        Self { server, libraries }
+        Self {
+            server,
+            libraries,
+            location: Location::Fixture,
+        }
     }
 }
 
@@ -98,6 +131,9 @@ fn code_paths_are_relative_and_bound_once() -> std::io::Result<()> {
     for path in ["", "/tmp/unapproved", "../outside", "bin/../other"] {
         assert!(code(path).bind(&root).is_err());
     }
+    let mut missing = code("lib/leaf.dylib");
+    missing.location = Location::Missing;
+    assert!(missing.bind(&root).is_err());
     let mut set = code("lib/leaf.dylib");
     set.bind(&root)?;
     assert_eq!(set.program().path, root.join("bin/llama-server"));

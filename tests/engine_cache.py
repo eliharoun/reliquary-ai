@@ -71,6 +71,16 @@ def exercise_cache(root, vault, version, target, public, inputs):
         call(alias,*args,"--yes")
         assert cached==snapshot(cache)
         victim=cache/"payload"/"LICENSE"
+        stored.write_text(json.dumps(call(alias,*args,"--dry-run")))
+        replacement=state/"replacement"
+        replacement.write_bytes(victim.read_bytes())
+        replacement.chmod(0o600)
+        replacement.replace(victim)
+        cached=snapshot(cache)
+        assert call(alias,*replay,*args,expected=4)["code"]=="PLAN_CHANGED"
+        assert cached==snapshot(cache)
+        call(alias,*args,"--yes")
+        assert cached==snapshot(cache)
         clear=["engines","clear-cache",*args[2:]]
         before=snapshot(root)
         removal=call(alias,*clear,"--dry-run")

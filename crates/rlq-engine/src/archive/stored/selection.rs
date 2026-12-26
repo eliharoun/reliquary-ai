@@ -122,7 +122,7 @@ pub(crate) fn select_files(
                 loader_verified: false,
                 launch_authorized: false,
             },
-            code,
+            code.with_cache(cache),
         ));
         break;
     }

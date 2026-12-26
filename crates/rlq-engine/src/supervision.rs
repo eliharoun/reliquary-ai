@@ -357,6 +357,7 @@ impl Watcher {
         let mut command = Command::new(&spec.code.program().path);
         #[cfg(target_os = "macos")]
         probe::bounded_descriptors()?;
+        spec.code.verify_cache(&spec.payload)?;
         assets.check()?;
         self.check()?;
         #[cfg(test)]
@@ -393,6 +394,7 @@ impl Watcher {
         };
         job.watch.check()?;
         job.verify_launch()?;
+        spec.code.verify_cache(&spec.payload)?;
         if process::getpgid(Some(group))? != group
             || rlq_vault::fsx::Directory::absolute(&spec.cwd)
                 .map_err(|_| io::ErrorKind::PermissionDenied)?
