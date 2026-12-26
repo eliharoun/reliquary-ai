@@ -799,6 +799,32 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     return Err(Fault::Unsupported);
                 }
             }
+            if let Some(external @ ("claude" | "codex")) = provider.as_deref() {
+                #[cfg(feature = "https")]
+                if o.dry_run {
+                    view = cx.external_preview(
+                        external,
+                        &prompt,
+                        AskScope {
+                            inventory: allow_inventory,
+                            log: allow_log,
+                            job: allow_job.as_deref(),
+                            cached_save: cached_save.as_deref(),
+                            source: add_from.as_deref(),
+                            destination: copy_to.as_deref(),
+                        },
+                    )?;
+                }
+                #[cfg(not(feature = "https"))]
+                {
+                    let _ = external;
+                    if allow_inventory {
+                        return Err(Fault::Unsupported);
+                    }
+                }
+            } else if allow_inventory {
+                return Err(Fault::Invalid);
+            }
             if o.dry_run && provider.as_deref().unwrap_or("vault") == "vault" {
                 view.as_object_mut()
                     .ok_or(Fault::Invalid)?

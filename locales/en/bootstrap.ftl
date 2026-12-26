@@ -616,3 +616,9 @@ drive-copy = Reads were below 200 MB/s. A faster local vault may help.
     Preview with rlq copy LOCAL_VAULT --model MODEL --dry-run.
     To clean up, verify the original first. From the local vault, use
     rlq remove MODEL to move only that copy to the trash.
+ask-external = External helper preview. Nothing was sent.
+ask-client = Selected client
+ask-client-version = Tested client version
+ask-recipient-unknown = The remote recipient is unverified. Sending is unavailable.
+ask-review-turn = Each request, retry and inspection result needs separate approval.
+ask-remote = External recipient

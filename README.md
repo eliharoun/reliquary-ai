@@ -698,6 +698,17 @@ The client cannot change those paths. A changed source requires a new
 session. A shrink preview is blocked until verified tools are available.
 None of these flags grants access to apply, execute or contact a network.
 
+### Review an external helper
+
+Use a sample question for a preview. A shell can retain command arguments.
+
+```sh
+rlq --offline ask "What is a GGUF file?" --with claude --dry-run
+rlq --offline ask "Which models fit?" --with codex --allow-inventory --dry-run
+```
+
+The preview shows the client version used in isolated tests and the inspections the helper could request. By default the inspection list is empty. Adding `--allow-inventory` includes access to identifiers, sizes and planning results. Adding `--allow-log` also includes recent action names. No prompt is printed, no client starts and nothing is sent. The version shown does not identify your installation. The CLI refuses remote delivery while the actual recipient and transport are unverified. Neither `--yes` nor an MCP registration grants disclosure permission.
+
 ### Ask a local provider
 
 Use an already loaded model and a service you trust. Check the exact model identifier and port in your local service. Run a preview first.

@@ -112,7 +112,7 @@ enum Cmd {
         local_model: Option<String>,
         #[arg(long, requires = "local_model")]
         disclose_to: Option<String>,
-        #[arg(long, requires = "local_model")]
+        #[arg(long, requires = "provider")]
         allow_inventory: bool,
         #[arg(long, requires = "allow_inventory")]
         allow_log: bool,
@@ -835,11 +835,46 @@ fn text(data: &Value) -> String {
         }
         return lines.join("\n");
     }
+    if data.get("external").and_then(Value::as_bool) == Some(true)
+        && data.get("execution") == Some(&Value::Bool(false))
+    {
+        let mut lines = vec![t("ask-external")];
+        for (field, label) in [
+            ("provider", "ask-client"),
+            ("client_version", "ask-client-version"),
+        ] {
+            if let Some(value) = data.get(field).and_then(Value::as_str) {
+                lines.push(format!("{}  {}", t(label), safe(value)));
+            }
+        }
+        lines.push(t("ask-recipient-unknown"));
+        lines.push(t("ask-review-turn"));
+        if data.get("offline").and_then(Value::as_bool) == Some(true) {
+            lines.push(t("ask-offline"));
+        }
+        if data.get("inventory").and_then(Value::as_bool) == Some(true) {
+            lines.push(t("ask-inventory"));
+        }
+        if let Some(items) = data.get("permitted").and_then(Value::as_array) {
+            for item in items.iter().filter_map(Value::as_str) {
+                lines.push(format!("{}  {}", t("ask-permit"), safe(item)));
+            }
+        }
+        return lines.join("\n");
+    }
     if let Some(recipient) = data.get("recipient").and_then(Value::as_str)
         && data.get("provider").is_some()
     {
         let mut lines = vec![
-            format!("{}  {}", t("ask-target"), safe(recipient)),
+            format!(
+                "{}  {}",
+                t(if data.get("external") == Some(&Value::Bool(true)) {
+                    "ask-remote"
+                } else {
+                    "ask-target"
+                }),
+                safe(recipient)
+            ),
             format!(
                 "{}  {}",
                 t("ask-selected"),

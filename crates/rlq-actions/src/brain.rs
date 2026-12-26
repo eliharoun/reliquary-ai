@@ -141,6 +141,38 @@ fn run(
     mut exchange: impl FnMut(Request) -> Result<Vec<u8>>,
     trace: &mut Trace<'_>,
 ) -> Result<Option<Reply>> {
+    run_dialogue(scope, prompt, trace, |context| {
+        let raw = exchange(provider.request(model, context)?)?;
+        Ok(crate::strict_object(&raw).and_then(|doc| provider.decode(&doc)))
+    })
+}
+
+#[cfg(unix)]
+pub(crate) const MAX_TURNS: u8 = 6;
+
+#[cfg(all(unix, feature = "https"))]
+pub(crate) fn external_dialogue(
+    scope: &crate::Look,
+    prompt: &str,
+    mut exchange: impl FnMut(&Value) -> Result<Vec<u8>>,
+) -> Result<(Option<Reply>, Vec<Value>)> {
+    let mut trace = Trace::default();
+    let reply = run_dialogue(scope, prompt, &mut trace, |context| {
+        let raw = exchange(context)?;
+        Ok(parse_reply(&raw))
+    })?;
+    Ok((reply, trace.inspections))
+}
+
+// The outer result covers transport, scope and consent failures. Only a
+// malformed model reply in the inner result can consume the single retry.
+#[cfg(unix)]
+fn run_dialogue(
+    scope: &crate::Look,
+    prompt: &str,
+    trace: &mut Trace<'_>,
+    mut generate: impl FnMut(&Value) -> Result<Result<Reply>>,
+) -> Result<Option<Reply>> {
     let tools = scope
         .helper_specs()
         .into_iter()
@@ -153,7 +185,7 @@ fn run(
     }
     let mut observations = vec![];
     let mut retried = false;
-    for _ in 0..6 {
+    for _ in 0..MAX_TURNS {
         let mut context = json!({"request":prompt,"permitted":tools,"observations":observations});
         if let Some(binding) = &trace.fixture {
             context
@@ -162,38 +194,33 @@ fn run(
                 .insert("state".into(), binding.state.clone());
         }
         trace.steps += 1;
-        let request = provider.request(model, &context)?;
-        let response = exchange(request)?;
-        let raw = crate::strict_object(&response);
-        let result = raw
-            .and_then(|doc| provider.decode(&doc))
-            .and_then(|reply| match reply {
-                Reply::Action { action, input } => {
-                    if !tools
-                        .iter()
-                        .any(|t| t.get("action").and_then(Value::as_str) == Some(&action))
-                    {
-                        return Err(Fault::Restricted);
-                    }
-                    let raw = Value::Object(input);
-                    let mut value = match &trace.fixture {
-                        Some(binding) => binding.inspect(scope, &action, &raw)?,
-                        None => scope.helper_call(&action, raw.clone())?,
-                    };
-                    trace.inputs.push(raw);
-                    trace
-                        .inspections
-                        .push(json!({"action":action,"result":value}));
-                    if let Some(fields) = value.as_object_mut() {
-                        fields.remove("plan_id");
-                    }
-
-                    observations
-                        .push(json!({"action":action,"result":clean_field(&value.to_string())}));
-                    Ok(None)
+        let result = generate(&context)?.and_then(|reply| match reply {
+            Reply::Action { action, input } => {
+                if !tools
+                    .iter()
+                    .any(|t| t.get("action").and_then(Value::as_str) == Some(&action))
+                {
+                    return Err(Fault::Restricted);
                 }
-                other => Ok(Some(other)),
-            });
+                let raw = Value::Object(input);
+                let mut value = match &trace.fixture {
+                    Some(binding) => binding.inspect(scope, &action, &raw)?,
+                    None => scope.helper_call(&action, raw.clone())?,
+                };
+                trace.inputs.push(raw);
+                trace
+                    .inspections
+                    .push(json!({"action":action,"result":value}));
+                if let Some(fields) = value.as_object_mut() {
+                    fields.remove("plan_id");
+                }
+
+                observations
+                    .push(json!({"action":action,"result":clean_field(&value.to_string())}));
+                Ok(None)
+            }
+            other => Ok(Some(other)),
+        });
         match result {
             Ok(Some(reply)) => return Ok(Some(reply)),
             Ok(None) => (),

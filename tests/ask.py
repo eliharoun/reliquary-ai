@@ -33,5 +33,28 @@ with tempfile.TemporaryDirectory() as folder:
                         assert e["minimum_repair_bytes"]>0
                 else:
                     assert "helper" not in data
+    for provider,version in [("codex","0.138.0"),("claude","2.1.153")]:
+        args=cmd+["ask","prompt-sentinel","--with",provider]
+        for grants in [[],["--allow-inventory"],["--allow-inventory","--allow-log"]]:
+            p=subprocess.run(args+grants+["--dry-run"],env=env,capture_output=True,timeout=10,check=True)
+            assert b"prompt-sentinel" not in p.stdout+p.stderr and str(root).encode() not in p.stdout
+            data=json.loads(p.stdout)["data"]
+            assert not data["execution"] and not data["disclosed"] and not data["qualified"]
+            assert data["client_version"]==version and data["external"] and data["offline"]
+            assert data["recipient"] is None and data["review_each_turn"] and data["max_turns"]==6
+            assert ("list_models" in data["permitted"])==bool(grants)
+            assert ("get_log" in data["permitted"])==("--allow-log" in grants)
+            assert not set(data["permitted"]).intersection({"apply_plan","search_models","approve"})
+            human=subprocess.run(args[:3]+args[4:]+grants+["--dry-run"],env=env,capture_output=True,check=True)
+            assert version.encode() in human.stdout and b"prompt-sentinel" not in human.stdout+human.stderr
+            assert b"recipient" in human.stdout and b"Offline" in human.stdout
+        for extra in [["--allow-inventory"],["--allow-inventory","--yes"],
+                      ["--local-model","fake","--disclose-to","127.0.0.1:11434"]]:
+            p=subprocess.run(args+extra,env=env,capture_output=True,timeout=10)
+            assert p.returncode!=0 and b"prompt-sentinel" not in p.stdout+p.stderr
+    for provider in ["vault","ollama","lmstudio"]:
+        p=subprocess.run(cmd+["ask","request","--with",provider,"--allow-inventory","--dry-run"],
+                         env=env,capture_output=True,timeout=10)
+        assert p.returncode==2
     assert before==snapshot()
     print("All helper paths stayed local and unchanged")

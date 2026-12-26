@@ -1027,3 +1027,7 @@ The first isolated trial failed before dispatch. Signed Claude Code 2.1.153 on A
 ### 4.3 Verify Codex text routing and reject tool calls in streamed replies
 
 The baseline Rust listener rejected the installed client. Signed Codex 0.138.0 and Claude Code 2.1.153 then received synthetic replies in disposable profiles restricted to the selected loopback port. Clippy initially flagged two comparisons. After correction the workspace suite passed 183 with 23 ignored. Both opt-in clients, seven socket regressions, fit, port settings, malformed and interrupted streams, format, policy, schema, Clippy including offline CLI, locked build, deny, four CLI and three gateway target checks and diff exited 0. Runtime compatibility, real tool calls, interactive sessions and independent client isolation remain unqualified.
+
+### 4.4 Review external helper permissions and bind consent to each turn
+
+The initial CLI preview lacked client_version. Both client previews now show scoped permissions with no prompt or path disclosure. In-memory trials covered offline denial, replay, withheld results, changed vault, invalid targets, clock expiry, invalid actions, retry and six-turn limits. Local Ollama and LM Studio fixtures, cached estimates, synthetic scorer, terminal, language, format, policy, schemas, Clippy including offline CLI, locked build, four CLI target checks, deny, diff and 185 workspace tests passed with 23 ignored. Real recipient verification, human approval integration and client execution remain pending. No external prompt or credential was sent.

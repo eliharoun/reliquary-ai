@@ -15,8 +15,12 @@ pub use preferences::settings;
 mod compare;
 pub use compare::{Comparison, Measurement, Reports, Runner, Settings, Tasks};
 mod clients;
+#[cfg(feature = "https")]
+mod disclosure;
 mod helper;
 pub use clients::Client;
+#[cfg(feature = "https")]
+pub use disclosure::{Disclosure, ExternalTarget};
 #[cfg(feature = "https")]
 pub use helper::{AskConsent, AskScope};
 mod agent;
