@@ -93,3 +93,49 @@ fn restart_is_fresh_and_bounded() -> Result<(), Error> {
     assert!(Direct::new("x", 6, 5, None).is_err());
     Ok(())
 }
+
+#[test]
+fn server_throttles_cannot_wrap_or_be_shortened() {
+    let now = UNIX_EPOCH + Duration::from_millis(50_750);
+    for raw in [
+        "18446744073709551616",
+        "18446744073709551615",
+        "18446744073709552",
+        &"9".repeat(4096),
+    ] {
+        let delay = retry_after(raw, now);
+        for status in [0, 408, 429, 503] {
+            assert_eq!(
+                Attempts::default().decide(status, false, false, delay, 123),
+                Decision::Pause
+            );
+        }
+        assert_eq!(
+            Attempts::default().decide(429, true, false, delay, 123),
+            Decision::Denied
+        );
+    }
+    assert_eq!(retry_after("", now), None);
+    assert_eq!(
+        retry_after(&format!("{}120", "0".repeat(128)), now),
+        Some(120)
+    );
+    assert_eq!(retry_after("Thu, 01 Jan 1970 00:02:00 GMT", now), Some(70));
+    assert_eq!(retry_after("Thu, 01 Jan 1970 00:00:00 GMT", now), Some(0));
+    let mut attempts = Attempts::default();
+    for delay in [1, 2, 4, 8, 16, 32, 60, 60, 60] {
+        assert_eq!(
+            attempts.decide(429, false, false, None, 999),
+            Decision::WaitMillis(delay * 1000 + 999)
+        );
+    }
+    assert_eq!(
+        attempts.decide(429, false, false, Some(120), 999),
+        Decision::Pause
+    );
+    attempts.progress();
+    assert_eq!(
+        attempts.decide(429, false, false, Some(120), 999),
+        Decision::WaitMillis(120000)
+    );
+}

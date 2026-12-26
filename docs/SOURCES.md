@@ -42,6 +42,8 @@ Read X-Error-Code and sanitised X-Error-Message. Distinguish GatedRepo, RepoNotF
 | Alternative bytes | Match original trusted checksums. Without comparable evidence require a new, explicitly unverified archive plan. Never substitute it into an existing identity or label it verified. |
 | Mismatch | Discard untrusted progress for that file according to the approved replacement policy. Retry once from the identical version, then stop. |
 
+For transient responses, compare the server delay with exponential backoff plus jitter and wait for the longer interval. Round future HTTP dates up to whole seconds. A decimal delay larger than the parser, millisecond counter or host clock can represent pauses the transfer with exit 5. Do not retry early. A restriction still takes precedence over any delay. A paused transfer needs an explicit resume and the usual source and approval checks.
+
 Direct anonymous HTTPS requests check offline mode before resolving the host. The caller waits up to 12 seconds for the system resolver and polls for cancellation at most every 100 ms during that wait. A lookup that outlives cancellation keeps its slot until the OS returns. Each process permits eight outstanding direct lookups, with no queue. Late answers cannot initiate requests. Only checked public IPv4 addresses on port 443 reach the pinned client.
 
 ## Selection by name and role

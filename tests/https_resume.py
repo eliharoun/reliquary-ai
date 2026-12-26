@@ -58,6 +58,11 @@ class Origin(BaseHTTPRequestHandler):
             self.headers_for(end-start+1)
             self.wfile.write(data[:6<<20])
             return
+        if start and mode=="overflow":
+            self.send_response(429)
+            self.send_header("Retry-After","18446744073709551616")
+            self.end_headers()
+            return
         if start and mode.isdigit():
             self.send_response(int(mode))
             self.end_headers()
@@ -107,7 +112,7 @@ def exercise(root,port):
              RLQ_FIXTURE_CA=(root/"ca.pem").read_text(),HF_TOKEN="secret-sentinel")
     def cli(*args,code=0):
         p=subprocess.run([BIN,"--json","--vault",vault,*args,*([] if "list" in args else ["--yes"])],env=env,
-                         capture_output=True,timeout=90)
+                         capture_output=True,timeout=8 if mode=="overflow" else 90)
         assert b"secret-sentinel" not in p.stdout+p.stderr and b"private-path" not in p.stdout+p.stderr
         assert p.returncode==code,(code,p.returncode,p.stdout[:300],p.stderr[-600:])
         return json.loads(p.stdout).get("data")
@@ -121,7 +126,7 @@ def exercise(root,port):
         assert before == (len(heads), len(requests))
         return result["unfinished"]
     assert not unfinished()
-    for mode,status in (("deny",10),("changed",4),("unsatisfied",4),("swap",4),("wrong",2),
+    for mode,status in (("deny",10),("overflow",5),("changed",4),("unsatisfied",4),("swap",4),("wrong",2),
                         ("401",10),("403",10),("404",5),("410",5),("451",10),
                         ("compressed",2),("shortlength",2),("weak",4),("duplicate",2),
                         ("end",2),("total",2),("407",10),("proxy",10)):

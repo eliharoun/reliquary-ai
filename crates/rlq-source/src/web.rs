@@ -70,15 +70,29 @@ impl Attempts {
                 }
                 let wait =
                     (1u64 << (self.failures - 1)).min(60) * 1000 + u64::from(jitter_ms % 1000);
-                Decision::WaitMillis(wait.max(delay_seconds.unwrap_or(0).saturating_mul(1000)))
+                // A delay that cannot be scheduled must never turn into an
+                // earlier automatic retry, including on narrower host clocks.
+                let Some(ms) = delay_seconds.unwrap_or(0).checked_mul(1000) else {
+                    return Decision::Pause;
+                };
+                let delay = wait.max(ms);
+                if std::time::Instant::now()
+                    .checked_add(std::time::Duration::from_millis(delay))
+                    .is_none()
+                {
+                    return Decision::Pause;
+                }
+                Decision::WaitMillis(delay)
             }
             _ => Decision::Stop,
         }
     }
 }
 pub fn retry_after(raw: &str, now: SystemTime) -> Option<u64> {
-    if raw.bytes().all(|b| b.is_ascii_digit()) {
-        return raw.parse().ok();
+    if !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()) {
+        // An overlong decimal is still a server throttle. Preserve it as
+        // an unschedulable delay instead of treating the header as absent.
+        return Some(raw.parse().unwrap_or(u64::MAX));
     }
     let d = httpdate::parse_http_date(raw)
         .ok()?

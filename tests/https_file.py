@@ -1,4 +1,5 @@
 """F04 direct HTTPS contract against a private, disposable test origin."""
+from email.utils import formatdate
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from https_gate import BIN, tls
@@ -35,6 +36,16 @@ class Handler(BaseHTTPRequestHandler):
         if send:
             times.append(time.monotonic())
         previous = requests.count(("GET",self.path))
+        if self.path.endswith("overflow-head.bin") or (send and self.path.endswith("overflow-get.bin")):
+            self.send_response(429)
+            self.send_header("Retry-After", "9" * 80)
+            self.end_headers()
+            return
+        if send and previous == 1 and self.path.endswith("dated.bin"):
+            self.send_response(503)
+            self.send_header("Retry-After", formatdate(time.time()+4, usegmt=True))
+            self.end_headers()
+            return
         if send and self.path.endswith("pause.bin"):
             self.send_response(429)
             self.send_header("Retry-After","120")
@@ -158,6 +169,17 @@ def run(base, port):
         folder,=(vault/"models"/label).iterdir()
         assert (folder/"files"/(label+".bin")).read_bytes()==body
         assert requests.count(("GET","/private-segment/"+label+".bin"))==(1 if label=="absent" else 2)
+    for phase in ("head", "get"):
+        name = f"overflow-{phase}.bin"
+        result = subprocess.run([BIN,"--json","--vault",vault,"save",url+name,"--yes"],
+                                env=env,capture_output=True,timeout=8)
+        assert result.returncode == 5 and json.loads(result.stdout)["error"]["code"] == "TRANSFER_PAUSED"
+        assert requests.count((phase.upper(), "/private-segment/"+name)) == 1
+        assert b"private-segment" not in result.stdout+result.stderr
+        assert b"synthetic-sentinel" not in result.stdout+result.stderr
+    invoke("save",url+"dated.bin","--name","dated","--yes")
+    assert requests.count(("GET","/private-segment/dated.bin")) == 2
+    assert times[-1]-times[-2] >= 3
     invoke("save",url+"mixed.bin","--name","mixed","--yes")
     assert times[-1]-times[-2]>=2 and times[-2]-times[-3]>=2
     folder,=(vault/"models/mixed").iterdir()

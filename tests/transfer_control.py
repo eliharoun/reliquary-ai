@@ -46,6 +46,11 @@ def run(root):
                 ready.set()
                 done.wait(8)
                 return
+            if mode == "overflow":
+                self.send_response(429)
+                self.send_header("Retry-After", "18446744073709552")
+                self.end_headers()
+                return
             if mode == "throttle":
                 self.send_response(429)
                 self.send_header("Retry-After", "120")
@@ -77,6 +82,10 @@ def run(root):
         args = [*cli, "save", REPO, "--revision", REV, "--yes"]
         try:
             subprocess.run([*cli, "vault", "create", "--yes"], env=env, check=True, capture_output=True)
+            mode = "overflow"
+            result = subprocess.run(args, env=env, capture_output=True, timeout=8)
+            assert result.returncode == 5 and json.loads(result.stdout)["error"]["code"] == "TRANSFER_PAUSED"
+            assert len(trace) == 1 and not ranges
             for mode in ("stall", "throttle"):
                 ready.clear()
                 with subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
