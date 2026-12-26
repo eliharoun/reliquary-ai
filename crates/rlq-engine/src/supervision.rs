@@ -27,7 +27,6 @@ pub struct Launch {
     cwd: PathBuf,
     expected: Object,
     keys: Object,
-    key: Zeroizing<String>,
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum End {
@@ -36,7 +35,24 @@ pub enum End {
     Exited,
 }
 
+fn valid_key(bytes: &[u8]) -> bool {
+    bytes.len() == 64
+        && bytes
+            .iter()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+}
+/// Write the reviewed gateway model's private upstream credential once.
+/// Keep the writer open to maintain ownership. Any subsequent byte cancels.
+pub fn provision(input: &mut std::process::ChildStdin, key: &str) -> io::Result<()> {
+    use std::io::Write;
+    if !valid_key(key.as_bytes()) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    input.write_all(key.as_bytes())
+}
+
 pub struct Watcher {
+    key: Zeroizing<String>,
     owner: Pid,
     #[cfg(target_os = "linux")]
     lost: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -60,13 +76,44 @@ impl Watcher {
             process::set_child_subreaper(Some(Pid::INIT))?;
             flag
         };
-        let watch = Self {
+        let mut watch = Self {
+            key: Zeroizing::new(String::new()),
             owner,
             #[cfg(target_os = "linux")]
             lost,
         };
+        watch.key = watch.receive()?;
         watch.check()?;
         Ok(watch)
+    }
+    fn receive(&self) -> io::Result<Zeroizing<String>> {
+        let start = Instant::now();
+        let mut bytes = Zeroizing::new([0u8; 64]);
+        let mut remaining = bytes.as_mut_slice();
+        while !remaining.is_empty() {
+            if start.elapsed() >= Duration::from_secs(2) {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            let events = self.pipe_events(40)?;
+            if events.is_empty() {
+                continue;
+            }
+            if events != PollFlags::IN {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            // Read exactly the remaining bytes without buffering a following cancellation.
+            match rustix::io::read(io::stdin(), &mut *remaining) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(n) => remaining = remaining.get_mut(n..).ok_or(io::ErrorKind::InvalidData)?,
+                Err(Errno::INTR | Errno::AGAIN) => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        if !valid_key(bytes.as_ref()) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let key = std::str::from_utf8(bytes.as_ref()).map_err(|_| io::ErrorKind::InvalidData)?;
+        Ok(Zeroizing::new(key.to_owned()))
     }
     fn lost(&self) -> bool {
         #[cfg(target_os = "linux")]
@@ -75,9 +122,9 @@ impl Watcher {
         }
         process::getppid() != Some(self.owner)
     }
-    fn control(&self, ms: i64) -> io::Result<Option<End>> {
+    fn pipe_events(&self, ms: i64) -> io::Result<PollFlags> {
         if self.lost() {
-            return Ok(Some(End::OwnerLost));
+            return Ok(PollFlags::HUP);
         }
         let input = io::stdin();
         let mut fds = [PollFd::new(&input, PollFlags::IN)];
@@ -90,8 +137,15 @@ impl Watcher {
             Err(e) => return Err(e.into()),
         }
         let [fd] = fds;
-        let events = fd.revents();
-        Ok(if self.lost() || events.contains(PollFlags::HUP) {
+        Ok(if self.lost() {
+            PollFlags::HUP
+        } else {
+            fd.revents()
+        })
+    }
+    fn control(&self, ms: i64) -> io::Result<Option<End>> {
+        let events = self.pipe_events(ms)?;
+        Ok(if events.contains(PollFlags::HUP) {
             Some(End::OwnerLost)
         } else if !events.is_empty() {
             Some(End::Cancelled)
@@ -105,7 +159,7 @@ impl Watcher {
         }
         Ok(())
     }
-    pub fn spawn(self, spec: Launch) -> io::Result<Job> {
+    pub fn spawn(mut self, spec: Launch) -> io::Result<Job> {
         self.check()?;
         if !spec.program.is_absolute() || !spec.cwd.is_absolute() {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -149,13 +203,13 @@ impl Watcher {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         let file = keys
-            .engine_file(&spec.key)
+            .engine_file(&self.key)
             .map_err(|_| io::ErrorKind::PermissionDenied)?;
         let path = directory.join(file.name());
         let credential = Credential {
             directory,
             file,
-            key: spec.key,
+            key: std::mem::take(&mut self.key),
         };
         credential.verify()?;
         self.check()?;

@@ -101,11 +101,21 @@ fn watcher() -> Test {
             "--".into(),
         ],
         keys: Directory::absolute(&cwd.with_file_name("keys"))?.identity(),
-        key: zeroize::Zeroizing::new(crate::gateway::secret().map_err(|_| "entropy")?),
         cwd,
         expected,
     };
     assert!(Watcher::arm(0).is_err());
+    if Path::new("partial").exists() {
+        assert!(matches!(Watcher::arm(parent),Err(e) if e.kind()==io::ErrorKind::TimedOut));
+        return Ok(());
+    }
+    if ["short", "invalid", "early"]
+        .iter()
+        .any(|flag| Path::new(flag).exists())
+    {
+        assert!(Watcher::arm(parent).is_err());
+        return Ok(());
+    }
     let watcher = Watcher::arm(parent)?;
     if Path::new("extra").exists() {
         let _unrelated = fs::File::open("extra")?;
@@ -151,7 +161,7 @@ fn watcher() -> Test {
     }
 }
 fn start(path: &Path) -> io::Result<Child> {
-    fixture("watcher")?
+    let mut child = fixture("watcher")?
         .current_dir(path)
         .env("OWNER", std::process::id().to_string())
         .env("HF_TOKEN", "fixture-only")
@@ -159,7 +169,50 @@ fn start(path: &Path) -> io::Result<Child> {
         .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .spawn()
+        .spawn()?;
+    let input = child.stdin.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
+    if path.join("short").exists() {
+        input.write_all(b"abc")?;
+        drop(child.stdin.take());
+    } else if path.join("partial").exists() {
+        input.write_all(b"abc")?;
+    } else if path.join("invalid").exists() {
+        input.write_all(&[b'z'; 64])?;
+    } else if path.join("early").exists() {
+        input.write_all(&[b'b'; 65])?;
+    } else {
+        use crate::gateway::Gateway;
+        let gateway = Gateway::new(8642, "demo").map_err(|_| io::ErrorKind::InvalidData)?;
+        let client = gateway.private_key().ok_or(io::ErrorKind::InvalidData)?;
+        let route = "/v1/completions";
+        let call = gateway
+            .validate(
+                "POST",
+                route,
+                &[
+                    ("host", "localhost:8642"),
+                    ("x-api-key", client),
+                    ("content-type", "application/json"),
+                ],
+                br#"{"model":"demo","prompt":"fixture"}"#,
+                &[route],
+            )
+            .map_err(|_| io::ErrorKind::PermissionDenied)?;
+        assert!(provision(input, "bad").is_err());
+        provision(input, call.upstream_key)?;
+        if path.ends_with("cancel") {
+            until(|| path.join("private/descendant").exists())?;
+            let keys =
+                Directory::absolute(&path.join("keys")).map_err(|_| io::ErrorKind::InvalidData)?;
+            let entries = keys.entries().map_err(|_| io::ErrorKind::InvalidData)?;
+            let [(name, _)] = entries.as_slice() else {
+                return Err(io::ErrorKind::InvalidData.into());
+            };
+            let contents = Zeroizing::new(fs::read_to_string(path.join("keys").join(name))?);
+            assert!(contents.as_str() == call.upstream_key && contents.as_str() != client);
+        }
+    }
+    Ok(child)
 }
 #[test]
 #[ignore = "private subprocess for process-tree tests"]
@@ -190,6 +243,10 @@ fn f25_orphan_prevention() -> Test {
         ("drop", "Dropped"),
         ("extra", "Refused"),
         ("missing", "Refused"),
+        ("short", "Refused"),
+        ("partial", "Refused"),
+        ("invalid", "Refused"),
+        ("early", "Refused"),
         ("crash", "OwnerLost"),
         #[cfg(feature = "gateway-http")]
         ("health", "health"),
@@ -253,7 +310,10 @@ fn f25_orphan_prevention() -> Test {
         } else {
             assert!(keys.entries()?.is_empty());
         }
-        if matches!(mode, "extra" | "missing") {
+        if matches!(
+            mode,
+            "extra" | "missing" | "partial" | "short" | "invalid" | "early"
+        ) {
             assert!(dir.child("private")?.entries()?.is_empty());
             continue;
         }
