@@ -48,6 +48,12 @@ def exercise(root):
         assert result.returncode==6, result
         drill=json.loads(result.stdout)["error"]["inspection"]
         assert drill["offline"] and not drill["isolation_verified"] and not drill["capability_passes"]
+        assert drill["protection"]=="missing"
+        coverage=drill["isolation"]
+        assert coverage["application_offline"] and coverage["method"]=="none"
+        assert not coverage["private_ipc"]
+        assert all(coverage[k]=="untested" for k in
+                   ("tcp4","tcp6","udp4","udp6","inherited","dns","unrelated_ipc"))
         assert drill["outcomes"][0]["status"]=="archive_only" and str(root) not in result.stdout.decode()
         run(binary,"check","sample","--drill",status=2)
         proposal=run(binary,"save","--plan","250GB","--for","code,writing")

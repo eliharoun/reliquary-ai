@@ -579,3 +579,7 @@ Updated vault signature verification, engine inventory, actions, CLI, English, R
 ### 2.4 Authenticate gateway headers before accepting request bodies
 
 Engine, dependency declarations, lockfile and CI updated. A header-only unauthenticated request timed out in the new two-second test before the fix. Final socket_policy passed separately in 0.01 s with six POST routes, models, stream, denial and revocation checks. Format, policy, schemas, Clippy, locked build, 130 default tests, cargo deny, offline CLI Clippy, four cross-target checks and diff exited 0. Seven opt-in tests excluded by default. Vault-scoped key persistence, real upstream forwarding and live cancellation qualification remain open.
+
+### 2.5 Require scoped IPC evidence and report untested isolation paths
+
+Engine, actions, schema, English, CI and fixtures updated. Local macOS probe reached the allowed socket, denied its sibling, closed the inherited connection through launcher policy and observed four TCP and UDP denials. DNS untested. Both aliases passed drill, fit and language fixtures. Format, policy, schema regeneration and comparison, Clippy, locked build, 130 default tests, cargo deny, offline CLI Clippy, four cross-target checks and diff exited 0. Seven opt-in tests excluded. Session-specific probes with a verified engine, DNS and native isolation on other platforms remain pending.

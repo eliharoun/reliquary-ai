@@ -712,6 +712,78 @@
   },
   "drill": {
     "$defs": {
+      "Coverage": {
+        "enum": [
+          "untested",
+          "blocked",
+          "reachable"
+        ],
+        "type": "string"
+      },
+      "Evidence": {
+        "properties": {
+          "application_offline": {
+            "type": "boolean"
+          },
+          "dns": {
+            "$ref": "#/$defs/Coverage"
+          },
+          "inherited": {
+            "$ref": "#/$defs/Coverage"
+          },
+          "method": {
+            "$ref": "#/$defs/Method"
+          },
+          "private_ipc": {
+            "type": "boolean"
+          },
+          "tcp4": {
+            "$ref": "#/$defs/Coverage"
+          },
+          "tcp6": {
+            "$ref": "#/$defs/Coverage"
+          },
+          "udp4": {
+            "$ref": "#/$defs/Coverage"
+          },
+          "udp6": {
+            "$ref": "#/$defs/Coverage"
+          },
+          "unrelated_ipc": {
+            "$ref": "#/$defs/Coverage"
+          }
+        },
+        "required": [
+          "application_offline",
+          "method",
+          "private_ipc",
+          "tcp4",
+          "tcp6",
+          "udp4",
+          "udp6",
+          "dns",
+          "inherited",
+          "unrelated_ipc"
+        ],
+        "type": "object"
+      },
+      "Method": {
+        "enum": [
+          "none",
+          "landlock_tcp",
+          "namespace",
+          "mac_sandbox"
+        ],
+        "type": "string"
+      },
+      "Protection": {
+        "enum": [
+          "missing",
+          "partial",
+          "enforced"
+        ],
+        "type": "string"
+      },
       "RunCheck": {
         "properties": {
           "execution": {
@@ -754,6 +826,9 @@
         "minimum": 0,
         "type": "integer"
       },
+      "isolation": {
+        "$ref": "#/$defs/Evidence"
+      },
       "isolation_verified": {
         "type": "boolean"
       },
@@ -765,11 +840,16 @@
           "$ref": "#/$defs/RunCheck"
         },
         "type": "array"
+      },
+      "protection": {
+        "$ref": "#/$defs/Protection"
       }
     },
     "required": [
       "offline",
       "isolation_verified",
+      "isolation",
+      "protection",
       "capability_passes",
       "outcomes"
     ],

@@ -1,5 +1,6 @@
 """macOS qualification experiment. No public endpoints, DNS or model processes."""
 import socket
+import select
 import subprocess
 import sys
 import json
@@ -41,6 +42,61 @@ with socket.socket(socket.AF_INET6 if ":" in sys.argv[1] else socket.AF_INET,
                 return False
             return None
 
+def unrelated_ipc(path,profile):
+    """The single permitted Unix socket must not grant access to its sibling."""
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(path)
+        listener.listen()
+        cmd=[sys.executable,"-ISB","-c","""
+import socket,sys
+with socket.socket(socket.AF_UNIX) as client:
+    client.settimeout(1)
+    try:
+        client.connect(sys.argv[1])
+        client.sendall(b"ipc")
+    except PermissionError:
+        print("denied")
+""",path]
+        subprocess.run(cmd,check=True,env={},timeout=5,close_fds=True)
+        listener.settimeout(1)
+        conn,_=listener.accept()
+        with conn:
+            conn.settimeout(1)
+            assert conn.recv(3)==b"ipc"
+        r=subprocess.run(["/usr/bin/sandbox-exec","-p",profile,*cmd],
+                         check=True,capture_output=True,env={},timeout=5,close_fds=True)
+        assert r.stdout==b"denied\n"
+        assert not select.select([listener],[],[],0.25)[0]
+
+def inherited(profile):
+    """A preconnected disposable descriptor is explicitly inherited only for the control."""
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1",0))
+        listener.listen()
+        listener.settimeout(2)
+        with socket.create_connection(listener.getsockname(),timeout=2) as client:
+            conn,_=listener.accept()
+            with conn:
+                conn.settimeout(1)
+                fd=client.fileno()
+                assert fd>2
+                client.set_inheritable(True)
+                cmd=[sys.executable,"-ISB","-c","""
+import os,errno,sys
+try:
+    os.write(int(sys.argv[1]),b"handle")
+except OSError as e:
+    if e.errno!=errno.EBADF:
+        raise
+    print("closed")
+""",str(fd)]
+                subprocess.run(cmd,check=True,env={},timeout=5,pass_fds=(fd,))
+                assert conn.recv(6,socket.MSG_WAITALL)==b"handle"
+                r=subprocess.run(["/usr/bin/sandbox-exec","-p",profile,*cmd],
+                                 check=True,capture_output=True,env={},timeout=5,close_fds=True)
+                assert r.stdout==b"closed\n"
+                assert not select.select([conn],[],[],0.25)[0]
+
 def private_ipc():
     # Allow just a disposable named IPC endpoint. Pass no extra descriptors.
     with tempfile.TemporaryDirectory(dir="/private/tmp") as tmp, socket.socket(socket.AF_UNIX) as listener:
@@ -57,10 +113,13 @@ def private_ipc():
         with conn:
             conn.settimeout(2)
             assert conn.recv(2)==b"ok"
+        unrelated_ipc(tmp+"/other",profile)
+        inherited(profile)
         loopback(profile)
 
 def loopback(profile):
-    report={"unix_ipc": True}
+    report={"method":"sandbox-exec","unix_ipc":True,"unrelated_ipc":"blocked",
+            "inherited":"closed_by_launcher","dns":"untested","qualification":"partial"}
     for family in (socket.AF_INET,socket.AF_INET6):
         for kind in (socket.SOCK_STREAM,socket.SOCK_DGRAM):
             control=probe(kind,family,None)
@@ -68,7 +127,8 @@ def loopback(profile):
             blocked=probe(kind,family,profile)
             report[family.name+"."+kind.name]="blocked" if blocked is False else "reachable" if blocked else "untested"
     print(json.dumps(report))
-    assert "reachable" not in report.values()
+    assert all(report[f.name+"."+k.name]=="blocked"
+               for f in (socket.AF_INET,socket.AF_INET6) for k in (socket.SOCK_STREAM,socket.SOCK_DGRAM))
 
 if __name__=="__main__":
     assert sys.platform=="darwin"

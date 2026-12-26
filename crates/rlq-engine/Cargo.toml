@@ -19,6 +19,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 tar = { version = "0.4", default-features = false }
 crc32fast = "1"
 zeroize = "1"
+schemars = "1"
 
 [features]
 gateway-http = ["dep:axum", "dep:hyper", "dep:hyper-util", "dep:tokio"]

@@ -710,6 +710,8 @@ pub enum RunStatus {
 pub struct Drill {
     pub offline: bool,
     pub isolation_verified: bool,
+    pub isolation: rlq_engine::isolation::Evidence,
+    pub protection: rlq_engine::isolation::Protection,
     pub capability_passes: u64,
     pub outcomes: Vec<RunCheck>,
 }

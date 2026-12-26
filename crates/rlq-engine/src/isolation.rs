@@ -1,6 +1,6 @@
 //! Evidence for one session only. A disconnected control is inconclusive.
 use serde::Serialize;
-#[derive(Serialize, PartialEq, Eq, Debug, Clone, Copy)]
+#[derive(schemars::JsonSchema, Serialize, PartialEq, Eq, Debug, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
 pub enum Coverage {
     Untested,
@@ -16,14 +16,14 @@ impl Coverage {
         }
     }
 }
-#[derive(Serialize, PartialEq, Eq, Debug)]
+#[derive(schemars::JsonSchema, Serialize, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
 pub enum Protection {
     Missing,
     Partial,
     Enforced,
 }
-#[derive(Serialize, PartialEq, Eq, Debug)]
+#[derive(schemars::JsonSchema, Serialize, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
 pub enum Method {
     None,
@@ -31,7 +31,7 @@ pub enum Method {
     Namespace,
     MacSandbox,
 }
-#[derive(Serialize)]
+#[derive(schemars::JsonSchema, Serialize)]
 pub struct Evidence {
     pub application_offline: bool,
     pub method: Method,
@@ -42,8 +42,24 @@ pub struct Evidence {
     pub udp6: Coverage,
     pub dns: Coverage,
     pub inherited: Coverage,
+    pub unrelated_ipc: Coverage,
 }
 impl Evidence {
+    /// Application mode alone says nothing about IPC or network access.
+    pub fn untested(application_offline: bool) -> Self {
+        Self {
+            application_offline,
+            method: Method::None,
+            private_ipc: false,
+            tcp4: Coverage::Untested,
+            tcp6: Coverage::Untested,
+            udp4: Coverage::Untested,
+            udp6: Coverage::Untested,
+            inherited: Coverage::Untested,
+            dns: Coverage::Untested,
+            unrelated_ipc: Coverage::Untested,
+        }
+    }
     pub fn protection(&self) -> Protection {
         let tests = [
             self.tcp4,
@@ -52,6 +68,7 @@ impl Evidence {
             self.udp6,
             self.dns,
             self.inherited,
+            self.unrelated_ipc,
         ];
         if self.method == Method::None || !self.private_ipc || !tests.contains(&Coverage::Blocked) {
             return Protection::Missing;
@@ -77,12 +94,17 @@ fn f18_disconnected_is_not_isolated() {
         udp6: Blocked,
         dns: Untested,
         inherited: Untested,
+        unrelated_ipc: Untested,
     };
     assert_eq!(e.protection(), Protection::Missing);
     e.method = Method::MacSandbox;
     assert_eq!(e.protection(), Protection::Partial);
     e.inherited = Blocked;
     e.dns = Blocked;
+    assert_eq!(e.protection(), Protection::Partial);
+    e.unrelated_ipc = Reachable;
+    assert_eq!(e.protection(), Protection::Partial);
+    e.unrelated_ipc = Blocked;
     assert_eq!(e.protection(), Protection::Enforced);
     e.method = Method::LandlockTcp;
     assert_eq!(e.protection(), Protection::Partial);

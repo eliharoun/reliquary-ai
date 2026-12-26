@@ -284,9 +284,13 @@ impl Context {
         }
         v.unchanged()?;
         outcomes.sort_by(|a, b| a.model_id.cmp(&b.model_id));
+        let isolation = rlq_engine::isolation::Evidence::untested(self.offline);
+        let protection = isolation.protection();
         Ok(Drill {
-            offline: true,
-            isolation_verified: false,
+            offline: isolation.application_offline,
+            isolation_verified: protection == rlq_engine::isolation::Protection::Enforced,
+            isolation,
+            protection,
             capability_passes: 0,
             outcomes,
         })
