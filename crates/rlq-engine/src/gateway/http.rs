@@ -109,16 +109,14 @@ async fn decode<'a>(
         .iter()
         .map(|(k, v)| Ok((k.as_str(), v.to_str().map_err(|_| Denied::BadRequest)?)))
         .collect::<Result<Vec<_>, Denied>>()?;
-    let bytes = to_bytes(Body::new(body), 4 * 1024 * 1024)
+    let authorized =
+        gateway.authorize(parts.method.as_str(), parts.uri.path(), &headers, supported)?;
+    drop(headers);
+    drop(parts);
+    let bytes = to_bytes(Body::new(body), super::BODY_LIMIT)
         .await
         .map_err(|_| Denied::Limit)?;
-    gateway.validate(
-        parts.method.as_str(),
-        parts.uri.path(),
-        &headers,
-        &bytes,
-        supported,
-    )
+    authorized.finish(&bytes)
 }
 
 #[cfg(test)]
@@ -139,6 +137,29 @@ mod tests {
                     .private_key()
                     .ok_or(std::io::ErrorKind::InvalidData)?
                     .to_owned();
+                // No request body follows these headers. Reject before waiting
+                // for bytes, even when a client claims a large request.
+                for (extra,length,status) in [
+                    (String::new(),4096,403),
+                    (format!("X-Api-Key: {key}\r\nOrigin: null\r\n"),4096,403),
+                    (format!("X-Api-Key: {key}\r\n"),4194305,413),
+                ] {
+                    let path="/v1/completions";
+                    let input=format!("POST {path} HTTP/1.1\r\nHost: {address}\r\n{extra}Content-Type: application/json\r\nContent-Length: {length}\r\n\r\n");
+                    let client=tokio::spawn(async move {
+                        let mut stream=tokio::net::TcpStream::connect(address).await?;
+                        stream.write_all(input.as_bytes()).await?;
+                        let mut out=String::new();
+                        stream.read_to_string(&mut out).await?;
+                        Ok::<_,std::io::Error>(out)
+                    });
+                    timeout(Duration::from_secs(2),server.serve_one(&[path],async |_| {
+                        Err(Denied::Entropy)
+                    })).await.map_err(|_|std::io::ErrorKind::TimedOut)??;
+                    let out=client.await??;
+                    assert!(out.starts_with(&format!("HTTP/1.1 {status} ")));
+                    assert!(!out.contains(&key));
+                }
                 for (path,fields) in [
                     ("/v1/chat/completions",r#""messages":[{"role":"user","content":"hi"}],"stream":true"#),
                     ("/v1/messages",r#""messages":[{"role":"user","content":"hi"}],"max_tokens":10"#),

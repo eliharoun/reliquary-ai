@@ -11,16 +11,23 @@ pub enum Denied {
     Entropy,
 }
 use Denied::*;
+use zeroize::Zeroizing;
+const BODY_LIMIT: usize = 4 * 1024 * 1024;
+struct Authorized<'a> {
+    gateway: &'a Gateway,
+    route: &'static str,
+    length: Option<usize>,
+}
 pub struct Gateway {
     port: u16,
-    key: Option<String>,
-    upstream: String,
+    key: Option<Zeroizing<String>>,
+    upstream: Zeroizing<String>,
     model: String,
 }
 pub(crate) fn secret() -> Result<String, Denied> {
-    let mut bytes = [0; 32];
-    getrandom::fill(&mut bytes).map_err(|_| Entropy)?;
-    Ok(rlq_vault::records::digest(&bytes))
+    let mut bytes = Zeroizing::new([0; 32]);
+    getrandom::fill(bytes.as_mut()).map_err(|_| Entropy)?;
+    Ok(rlq_vault::records::digest(bytes.as_ref()))
 }
 pub struct Dispatch<'a> {
     pub route: &'static str,
@@ -38,8 +45,8 @@ impl Gateway {
         {
             return Err(BadRequest);
         }
-        let key = secret()?;
-        let upstream = secret()?;
+        let key = Zeroizing::new(secret()?);
+        let upstream = Zeroizing::new(secret()?);
         if key == upstream {
             return Err(Entropy);
         }
@@ -57,7 +64,7 @@ impl Gateway {
         self.key = None
     }
     pub fn private_key(&self) -> Option<&str> {
-        self.key.as_deref()
+        self.key.as_deref().map(String::as_str)
     }
     pub fn validate(
         &self,
@@ -67,10 +74,21 @@ impl Gateway {
         body: &[u8],
         supported: &[&str],
     ) -> Result<Dispatch<'_>, Denied> {
-        if body.len() > 4 * 1024 * 1024 || headers.len() > 64 || path.len() > 64 {
+        self.authorize(method, path, headers, supported)?
+            .finish(body)
+    }
+    fn authorize(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        supported: &[&str],
+    ) -> Result<Authorized<'_>, Denied> {
+        if headers.len() > 64 || path.len() > 64 {
             return Err(Limit);
         }
         let (mut host, mut auth, mut origin, mut mime) = (None, None, None, None);
+        let mut length = None;
         for &(key, value) in headers {
             if key.len() > 128
                 || value.len() > 4096
@@ -83,6 +101,7 @@ impl Gateway {
                 "origin" => (&mut origin, value),
                 "authorization" => (&mut auth, value.strip_prefix("Bearer ").ok_or(Forbidden)?),
                 "x-api-key" => (&mut auth, value),
+                "content-length" => (&mut length, value),
                 "content-type" => (&mut mime, value),
                 "transfer-encoding" | "content-encoding" | "upgrade" => return Err(BadRequest),
                 _ => continue,
@@ -120,17 +139,51 @@ impl Gateway {
         if !supported.contains(&route) {
             return Err(Unsupported);
         }
+        let length = length
+            .map(|s| {
+                if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(BadRequest);
+                }
+                let n = s.parse::<usize>().map_err(|_| Limit)?;
+                if n > BODY_LIMIT {
+                    return Err(Limit);
+                }
+                Ok(n)
+            })
+            .transpose()?;
+        if route == "/v1/models" {
+            if method != "GET" || length.is_some_and(|n| n != 0) {
+                return Err(BadRequest);
+            }
+        } else if method != "POST" || mime != Some("application/json") || length == Some(0) {
+            return Err(BadRequest);
+        }
+        Ok(Authorized {
+            gateway: self,
+            route,
+            length,
+        })
+    }
+}
+impl<'a> Authorized<'a> {
+    fn finish(self, body: &[u8]) -> Result<Dispatch<'a>, Denied> {
+        if body.len() > BODY_LIMIT {
+            return Err(Limit);
+        }
+        if self.length.is_some_and(|n| n != body.len()) {
+            return Err(BadRequest);
+        }
+        let route = self.route;
         let body = if route == "/v1/models" {
-            if method != "GET" || !body.is_empty() {
+            if !body.is_empty() {
                 return Err(BadRequest);
             }
             None
         } else {
-            if method != "POST" || mime != Some("application/json") {
-                return Err(BadRequest);
-            }
             let data = rlq_vault::records::parse(body).map_err(|_| BadRequest)?;
-            if data.get("model").and_then(serde_json::Value::as_str) != Some(self.model.as_str()) {
+            if data.get("model").and_then(serde_json::Value::as_str)
+                != Some(self.gateway.model.as_str())
+            {
                 return Err(Forbidden);
             }
             validate_text(route, &data)?;
@@ -139,7 +192,7 @@ impl Gateway {
         Ok(Dispatch {
             route,
             body,
-            upstream_key: &self.upstream,
+            upstream_key: &self.gateway.upstream,
         })
     }
 }
@@ -302,5 +355,30 @@ fn validate_text(route: &str, data: &serde_json::Value) -> Result<(), Denied> {
     if !object.contains_key(field) {
         return Err(BadRequest);
     }
+    Ok(())
+}
+
+#[test]
+fn declared_and_received_lengths_must_agree() -> Result<(), Denied> {
+    let g = Gateway::new(8642, "demo")?;
+    let path = "/v1/completions";
+    let payload = br#"{"model":"demo","prompt":"hi"}"#;
+    let key = g.private_key().ok_or(Entropy)?;
+    let token = format!("Bearer {key}");
+    let mut h = vec![
+        ("host", "localhost:8642"),
+        ("authorization", token.as_str()),
+        ("content-type", "application/json"),
+    ];
+    for n in ["0", "1", "+30", "4194305", "18446744073709551616", "1,1"] {
+        h.push(("content-length", n));
+        assert!(g.validate("POST", path, &h, payload, &[path]).is_err());
+        h.pop();
+    }
+    let n = payload.len().to_string();
+    h.push(("content-length", &n));
+    assert!(g.validate("POST", path, &h, payload, &[path]).is_ok());
+    h.push(("Content-Length", &n));
+    assert!(g.validate("POST", path, &h, payload, &[path]).is_err());
     Ok(())
 }

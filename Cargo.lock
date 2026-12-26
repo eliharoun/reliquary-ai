@@ -1748,6 +1748,7 @@ dependencies = [
  "subtle",
  "tar",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]

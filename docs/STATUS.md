@@ -575,3 +575,7 @@ Updated actions, schema, CLI, English, fit tests and README. Both aliases passed
 ### 2.3 Authenticate stored runtime payloads with independent inventory keys
 
 Updated vault signature verification, engine inventory, actions, CLI, English, README, CI and Python fixture. Both aliases passed read-only checks for substituted keys, altered executable plus checksum, linked or missing libraries, unexpected files and moved targets. Language, formatting, policy, schemas, Clippy, locked build, 129 default tests, cargo deny, offline CLI Clippy, four cross-target checks and diff exited 0. Seven opt-in tests excluded. Production trust, cache staging, loader policy, supervision and execution remain pending.
+
+### 2.4 Authenticate gateway headers before accepting request bodies
+
+Engine, dependency declarations, lockfile and CI updated. A header-only unauthenticated request timed out in the new two-second test before the fix. Final socket_policy passed separately in 0.01 s with six POST routes, models, stream, denial and revocation checks. Format, policy, schemas, Clippy, locked build, 130 default tests, cargo deny, offline CLI Clippy, four cross-target checks and diff exited 0. Seven opt-in tests excluded by default. Vault-scoped key persistence, real upstream forwarding and live cancellation qualification remain open.
