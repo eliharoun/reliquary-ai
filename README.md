@@ -529,7 +529,7 @@ After an interruption, check `rlq --offline engines list` with the installation 
 
 For a confirmed, intact single-file chat GGUF that fits this host, preview
 the weight storage required by a provider. With no folder specified,
-Reliquary skips the provider scan. To compare bytes, choose the exact
+Reliquary skips the provider weight scan. To compare bytes, choose the exact
 external model folder for LM Studio or the models root and relative
 manifest for Ollama.
 
@@ -542,8 +542,11 @@ The check reads model bytes and compares SHA-256. A matching weight does
 not qualify the provider, template or settings. LM Studio defaults to a
 copy estimate. Add `--connected-drive` to preview an external link that
 requires the drive to remain attached. The estimate covers weight bytes
-only. No provider starts, import runs or links are created. Execution
-stays unavailable pending independent installed-version checks.
+only. On Apple Silicon an Ollama preview also checks the CLI in
+`/Applications/Ollama.app` against the exact build tested with an isolated
+import. A match shows `tested_cli_version`. This check never starts Ollama,
+connects to a server or authorizes an import. Actual imports from Reliquary
+remain unavailable.
 
 ### Estimate memory without starting a model
 

@@ -1027,6 +1027,8 @@ pub struct ProviderCost {
     pub weight_copy_bytes: u64,
     pub requires_drive: bool,
     pub installation_checked: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tested_cli_version: Option<String>,
     pub import_approved: bool,
 }
 #[derive(Serialize, JsonSchema)]

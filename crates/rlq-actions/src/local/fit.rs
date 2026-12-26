@@ -819,6 +819,8 @@ impl Context {
         dir.verify()?;
         v.unchanged()?;
         generation.verify().map_err(|_| Fault::Changed)?;
+        let tested_cli_version = rlq_engine::provider::tested_cli(mode).map(str::to_owned);
+        generation.verify().map_err(|_| Fault::Changed)?;
         let existing = weight_match == Some(true);
         Ok(ProviderReview {
             run,
@@ -827,7 +829,8 @@ impl Context {
                 weight_match,
                 weight_copy_bytes: if existing { 0 } else { plan.weight_copy_bytes },
                 requires_drive: !existing && plan.requires_drive,
-                installation_checked: false,
+                installation_checked: tested_cli_version.is_some(),
+                tested_cli_version,
                 import_approved: false,
             }),
         })

@@ -1124,7 +1124,12 @@ fn text(data: &Value) -> String {
         if let Some(n) = provider.get("weight_copy_bytes").and_then(Value::as_u64) {
             rows.push(format!("{}  {}", t("provider-cost"), memory_size(n)));
         }
-        rows.push(t("provider-preview"));
+        if let Some(version) = provider.get("tested_cli_version").and_then(Value::as_str) {
+            rows.push(format!("{}  {}", t("provider-tested-cli"), safe(version)));
+            rows.push(t("provider-tested-preview"));
+        } else {
+            rows.push(t("provider-preview"));
+        }
         rows.push(history_preference(
             data.get("history").and_then(Value::as_bool),
         ));

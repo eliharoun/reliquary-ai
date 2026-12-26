@@ -724,3 +724,5 @@ previous-rate = tokens/s
 previous-check-passed = Previous arithmetic check passed
 previous-check-failed = Previous arithmetic check failed
 previous-check-unknown = Previous arithmetic check unrecorded
+provider-tested-cli = Ollama CLI matches the tested import build
+provider-tested-preview = Preview only. Server and model compatibility remain unverified. Nothing was imported or run.

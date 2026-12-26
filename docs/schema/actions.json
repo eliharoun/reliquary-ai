@@ -5610,6 +5610,12 @@
           "requires_drive": {
             "type": "boolean"
           },
+          "tested_cli_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "weight_copy_bytes": {
             "format": "uint64",
             "minimum": 0,
