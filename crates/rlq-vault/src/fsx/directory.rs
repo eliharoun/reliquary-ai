@@ -282,6 +282,12 @@ impl Directory {
         Ok(value)
     }
     pub fn local_config(&self) -> Result<Option<String>> {
+        self.read_toml(4096)
+    }
+    pub fn client_config(&self) -> Result<Option<String>> {
+        self.read_toml(1 << 20)
+    }
+    fn read_toml(&self, limit: u64) -> Result<Option<String>> {
         self.controlled()?;
         let name = "config.toml";
         let file = match self.read(name) {
@@ -291,12 +297,12 @@ impl Directory {
         let before = Stamp::read(&file)?;
         let meta = file.metadata()?;
         ensure(
-            before.len <= 4096
+            before.len <= limit
                 && meta.uid() == rustix::process::geteuid().as_raw()
                 && meta.mode() & 0o077 == 0,
         )?;
         let mut text = String::new();
-        (&file).take(4097).read_to_string(&mut text)?;
+        (&file).take(limit + 1).read_to_string(&mut text)?;
         self.same(name, &file)?;
         self.controlled()?;
         ensure(text.len() as u64 == before.len && Stamp::read(&file)? == before)?;
@@ -1107,7 +1113,6 @@ impl Directory {
         Ok(running)
     }
 }
-#[cfg(target_os = "macos")]
 pub fn trusted_worker_path() -> Result<std::path::PathBuf> {
     let path = std::env::current_exe()?;
     let me = rustix::process::geteuid().as_raw();
@@ -1124,4 +1129,53 @@ pub fn trusted_worker_path() -> Result<std::path::PathBuf> {
         )?;
     }
     Ok(path)
+}
+
+pub fn trusted_program() -> Result<(std::path::PathBuf, String)> {
+    let path = trusted_worker_path()?;
+    let folder = Directory::absolute(path.parent().ok_or(INVALID)?)?;
+    let name = path.file_name().and_then(|s| s.to_str()).ok_or(INVALID)?;
+    let file = folder.read(name)?;
+    let hash = crate::records::hex_digest(crate::disk::sha(file.try_clone()?)?);
+    folder.same(name, &file)?;
+    Ok((path, hash))
+}
+impl Directory {
+    pub fn append_client_config(
+        &self,
+        profile: &std::path::Path,
+        expected: Option<&str>,
+        text: &str,
+    ) -> Result<()> {
+        let _lock = self.creation_lock()?;
+        self.controlled()?;
+        let name = "config.toml";
+        ensure(text.len() <= 1 << 20 && text.starts_with(expected.unwrap_or_default()))?;
+        let previous = if expected.is_some() {
+            let file = self.read(name)?;
+            file.try_lock()
+                .map_err(|e| Failure::from(io::Error::from(e)))?;
+            Some(file)
+        } else {
+            None
+        };
+        ensure(
+            Self::absolute(profile)?.identity() == self.identity()
+                && self.client_config()?.as_deref() == expected,
+        )?;
+        if let Some(old) = &previous {
+            self.same(name, old)?
+        }
+        install_named(
+            &self.file,
+            name,
+            text.as_bytes(),
+            previous.is_some(),
+            |_| {},
+        )?;
+        ensure(
+            Self::absolute(profile)?.identity() == self.identity()
+                && self.client_config()?.as_deref() == Some(text),
+        )
+    }
 }

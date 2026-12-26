@@ -680,6 +680,10 @@ impl Context {
             }
         }
         let (root, vault_id, baseline, peak) = match &input {
+            Input::InstallClient { registration } => {
+                let review = self.install_review(registration)?;
+                (review.dir, Some(review.vault), review.baseline, review.peak)
+            }
             Input::Restore { .. } => return Err(Fault::Invalid),
             Input::Export { model, to, index } => {
                 let (v, d, m, c) = self.scan(model)?;
@@ -1034,7 +1038,7 @@ impl Context {
         }
         let direct = matches!(input, Input::Web { .. } | Input::PackSave { .. });
         let mut p = Plan {
-            trust_change: kit.is_some(),
+            trust_change: kit.is_some() || matches!(input, Input::InstallClient { .. }),
             kit,
             inverse: None,
             permanent: effect == Effect::Permanent,
@@ -1046,6 +1050,7 @@ impl Context {
             caller: self.caller.clone(),
             private_context: digest(&(&self.home, &self.vault))?,
             destination: match &input {
+                Input::InstallClient { .. } => "CODEX_HOME/config.toml".into(),
                 Input::SourceAlerts { .. } | Input::RememberFit => {
                     self.home.to_str().ok_or(Fault::Invalid)?.into()
                 }
@@ -1067,7 +1072,9 @@ impl Context {
             execution: false,
             disclosure: matches!(
                 input,
-                Input::Sources { .. } | Input::SourceAlerts { targets: Some(_) }
+                Input::InstallClient { .. }
+                    | Input::Sources { .. }
+                    | Input::SourceAlerts { targets: Some(_) }
             ) || matches!(
                 &input,
                 Input::Hub {
@@ -1209,6 +1216,22 @@ impl Context {
         let model_ids = Vec::new();
         let mut newly_fitting = None;
         let (vault_id, model_id) = match effective {
+            Input::InstallClient { registration } => {
+                let review = self.install_review(registration)?;
+                if p.baseline != bound(review.baseline.clone())?
+                    || p.vault_id.as_ref() != Some(&review.vault)
+                    || p.device != review.dir.identity().device
+                    || p.directory != review.dir.identity().inode
+                    || Timestamp::now().as_second() >= p.expires_at
+                {
+                    return Err(Fault::Changed);
+                }
+                review.apply()?;
+                (
+                    records::id(&review.vault).map_err(|_| Fault::Invalid)?,
+                    None,
+                )
+            }
             #[cfg(not(feature = "https"))]
             Input::Web { .. } | Input::Hub { .. } | Input::PackSave { .. } => {
                 return Err(Fault::Offline);
@@ -1877,7 +1900,10 @@ impl Context {
         if !matches!(effective, Input::DefaultVault { .. }) {
             if !matches!(
                 input,
-                Input::Forget { .. } | Input::RememberFit | Input::SourceAlerts { .. }
+                Input::InstallClient { .. }
+                    | Input::Forget { .. }
+                    | Input::RememberFit
+                    | Input::SourceAlerts { .. }
             ) {
                 self.remember(&mut catalogue)?;
             }

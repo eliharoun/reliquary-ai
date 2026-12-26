@@ -520,18 +520,21 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             ..
         }) => {
             *action = "mcp.install";
-            if level != "look" || stored.is_some() || o.yes || !o.dry_run {
-                return Err(Fault::Unsupported);
+            if level != "look" {
+                return Err(Fault::Restricted);
             }
             let client = Client::parse(&client)?;
-            return Ok((
-                0,
-                success(
-                    "mcp.install",
-                    client.registration(allow_inventory),
-                    &[t("client-review")],
-                ),
-            ));
+            let registration = client.registration(allow_inventory);
+            if client == Client::ClaudeCode {
+                if !o.dry_run || o.yes || stored.is_some() {
+                    return Err(Fault::Unsupported);
+                }
+                return Ok((
+                    0,
+                    success("mcp.install", json!(registration), &[t("client-review")]),
+                ));
+            }
+            Input::InstallClient { registration }
         }
         #[cfg(feature = "mcp")]
         Some(Cmd::Mcp { .. } | Cmd::Job { .. } | Cmd::Approve { .. }) => {
@@ -695,24 +698,27 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }) => look!("recovery.verify", verify_evidence(&folder)?),
         None => {
             let p = stored.as_ref().ok_or(Fault::Invalid)?;
-            if !matches!(
-                p.input,
-                Input::Create { .. }
-                    | Input::Check { .. }
-                    | Input::Remove { .. }
-                    | Input::Destroy { .. }
-                    | Input::EmptyTrash { .. }
-                    | Input::Undo
-                    | Input::DefaultVault { .. }
-                    | Input::Priority { .. }
-                    | Input::PackExport { .. }
-                    | Input::PackSave { .. }
-                    | Input::SourceAlerts { .. }
-                    | Input::RememberFit
-                    | Input::Wish { .. }
-                    | Input::Sources { .. }
-                    | Input::CopyGoal { .. }
-            ) {
+            let install = cfg!(feature = "mcp") && matches!(p.input, Input::InstallClient { .. });
+            if !install
+                && !matches!(
+                    p.input,
+                    Input::Create { .. }
+                        | Input::Check { .. }
+                        | Input::Remove { .. }
+                        | Input::Destroy { .. }
+                        | Input::EmptyTrash { .. }
+                        | Input::Undo
+                        | Input::DefaultVault { .. }
+                        | Input::Priority { .. }
+                        | Input::PackExport { .. }
+                        | Input::PackSave { .. }
+                        | Input::SourceAlerts { .. }
+                        | Input::RememberFit
+                        | Input::Wish { .. }
+                        | Input::Sources { .. }
+                        | Input::CopyGoal { .. }
+                )
+            {
                 return Err(Fault::Invalid);
             }
             p.input.clone()
@@ -1039,6 +1045,14 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         return Err(Fault::Invalid);
     }
     let mut warnings = match &input {
+        Input::InstallClient { registration } => vec![
+            t("client-access"),
+            t(if registration.inventory {
+                "client-inventory"
+            } else {
+                "client-empty"
+            }),
+        ],
         Input::SourceAlerts { targets: Some(_) } => vec![t("sources-warning")],
         Input::Sources { .. } => vec![t("sources-warning")],
         Input::Destroy { .. } | Input::EmptyTrash { .. } => vec![t("permanent-risk")],

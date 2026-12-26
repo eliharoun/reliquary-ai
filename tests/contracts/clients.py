@@ -12,7 +12,7 @@ def test(root):
     assert codex
     vault=root/"sample & drive"
     home=root/"codex"
-    home.mkdir()
+    home.mkdir(mode=0o700)
     env=dict(PATH="/usr/bin:/bin:/opt/homebrew/bin",HOME=str(root),CODEX_HOME=str(home),
              RELIQUARY_HOME=str(root/"local"),RELIQUARY_OFFLINE="1")
     def run(*args):
@@ -22,6 +22,9 @@ def test(root):
     for name in ["claude-code","codex"]:
         raw=run(cli,"--vault",vault,"mcp","--install",name,"--dry-run","--json")
         payload=json.loads(raw)["data"]
+        if name=="codex":
+            assert payload["trust_change"] and payload["disclosure"] and not payload["execution"]
+            payload=payload["input"]["registration"]
         assert str(root) not in raw and not payload["installed"]
         assert "--allow-inventory" not in payload["arguments"]
     assert run(codex,"--version").strip()=="codex-cli "+payload["tested_version"]
@@ -34,7 +37,20 @@ def test(root):
     assert entry["args"]==["mcp","--vault",str(vault),"--level","look"]
     run(codex,"mcp","remove","reliquary")
     assert "reliquary" not in tomllib.loads(config.read_text()).get("mcp_servers",{})
-    print("Codex isolated registration and removal passed")
+    assert "--json" in run(codex,"mcp","get","--help")
+    # A second private profile starts with no settings. Only Reliquary
+    # writes the entry. The installed client independently parses it.
+    other=root/"product"
+    other.mkdir(mode=0o700)
+    env["CODEX_HOME"]=str(other)
+    run(cli,"--vault",vault,"mcp","--install","codex","--yes")
+    installed=tomllib.loads((other/"config.toml").read_text())["mcp_servers"]["reliquary"]
+    assert installed==entry
+    live=json.loads(run(codex,"mcp","get","reliquary","--json"))["transport"]
+    assert live["command"]==entry["command"] and live["args"]==entry["args"]
+    run(codex,"mcp","remove","reliquary")
+    assert "reliquary" not in tomllib.loads((other/"config.toml").read_text()).get("mcp_servers",{})
+    print("Installed Codex parsed matching isolated registrations and removed both")
 
 with tempfile.TemporaryDirectory() as folder:
     test(Path(folder).resolve())

@@ -66,6 +66,9 @@ pub struct Alternative {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
+    InstallClient {
+        registration: Registration,
+    },
     PackSave {
         pack: StarterPack,
     },
@@ -173,6 +176,7 @@ pub enum Input {
 impl Input {
     pub fn id(&self) -> &'static str {
         match self {
+            Self::InstallClient { .. } => "mcp.install",
             Self::SourceAlerts { .. } => "settings.source_alerts",
             Self::RememberFit => "fit.remember",
             Self::PackSave { .. } => "pack.save",
@@ -889,4 +893,17 @@ pub struct PackEntry {
     pub variant: String,
     pub notes: Option<String>,
     pub files: Vec<PackFile>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Registration {
+    pub adapter_version: u32,
+    pub client: String,
+    pub tested_version: Option<String>,
+    pub arguments: Vec<String>,
+    pub client_scope: String,
+    pub inventory: bool,
+    pub installed: bool,
+    pub execution: bool,
 }

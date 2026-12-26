@@ -38,6 +38,15 @@ fn summary(p: &Plan) -> String {
     }];
     field(&mut rows, "destination", &p.destination);
     match &p.input {
+        Input::InstallClient { registration } => {
+            rows.push(text(&json!(registration)));
+            if let Some(id) = &p.vault_id {
+                field(&mut rows, "vault-id", id)
+            }
+            if let Some(v) = &registration.tested_version {
+                field(&mut rows, "client-version", v)
+            }
+        }
         Input::Add {
             name, source, item, ..
         } => {

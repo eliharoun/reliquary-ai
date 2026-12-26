@@ -1284,6 +1284,53 @@
         ],
         "type": "object"
       },
+      "Registration": {
+        "additionalProperties": false,
+        "properties": {
+          "adapter_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "arguments": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "client": {
+            "type": "string"
+          },
+          "client_scope": {
+            "type": "string"
+          },
+          "execution": {
+            "type": "boolean"
+          },
+          "installed": {
+            "type": "boolean"
+          },
+          "inventory": {
+            "type": "boolean"
+          },
+          "tested_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "adapter_version",
+          "client",
+          "arguments",
+          "client_scope",
+          "inventory",
+          "installed",
+          "execution"
+        ],
+        "type": "object"
+      },
       "SourceTarget": {
         "additionalProperties": false,
         "properties": {
@@ -1335,6 +1382,23 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "oneOf": [
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "install_client",
+            "type": "string"
+          },
+          "registration": {
+            "$ref": "#/$defs/Registration"
+          }
+        },
+        "required": [
+          "action",
+          "registration"
+        ],
+        "type": "object"
+      },
       {
         "additionalProperties": false,
         "properties": {
@@ -2319,6 +2383,23 @@
             "additionalProperties": false,
             "properties": {
               "action": {
+                "const": "install_client",
+                "type": "string"
+              },
+              "registration": {
+                "$ref": "#/$defs/Registration"
+              }
+            },
+            "required": [
+              "action",
+              "registration"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
                 "const": "pack_save",
                 "type": "string"
               },
@@ -3195,6 +3276,53 @@
           "high_priority",
           "at_risk",
           "independent_backups_confirmed"
+        ],
+        "type": "object"
+      },
+      "Registration": {
+        "additionalProperties": false,
+        "properties": {
+          "adapter_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "arguments": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "client": {
+            "type": "string"
+          },
+          "client_scope": {
+            "type": "string"
+          },
+          "execution": {
+            "type": "boolean"
+          },
+          "installed": {
+            "type": "boolean"
+          },
+          "inventory": {
+            "type": "boolean"
+          },
+          "tested_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "adapter_version",
+          "client",
+          "arguments",
+          "client_scope",
+          "inventory",
+          "installed",
+          "execution"
         ],
         "type": "object"
       },

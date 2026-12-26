@@ -14,7 +14,7 @@ impl Client {
             _ => Err(Fault::Invalid),
         }
     }
-    pub fn registration(self, inventory: bool) -> Value {
+    pub fn registration(self, inventory: bool) -> Registration {
         let (program, version, mut args) = match self {
             Client::Codex => (
                 "codex",
@@ -40,22 +40,30 @@ impl Client {
         if inventory {
             args.push("--allow-inventory")
         }
-        json!({"adapter_version":1,"client":program,"tested_version":version,"arguments":args,"client_scope":"user","inventory":inventory,"installed":false,"execution":false})
+        Registration {
+            adapter_version: 1,
+            client: program.into(),
+            tested_version: version.map(str::to_owned),
+            arguments: args.into_iter().map(str::to_owned).collect(),
+            client_scope: "user".into(),
+            inventory,
+            installed: false,
+            execution: false,
+        }
     }
 }
 #[test]
 fn mcp_installer_review() {
     for c in [Client::Codex, Client::ClaudeCode] {
-        assert!(
-            !c.registration(false)
-                .to_string()
-                .contains("--allow-inventory")
-        );
-        assert!(
-            c.registration(true)
-                .to_string()
-                .contains("--allow-inventory")
-        );
+        for inventory in [false, true] {
+            assert_eq!(
+                c.registration(inventory)
+                    .arguments
+                    .iter()
+                    .any(|s| s == "--allow-inventory"),
+                inventory
+            );
+        }
     }
     assert!(Client::parse("/bin/sh").is_err());
 }
@@ -140,4 +148,110 @@ fn f33_routing_contract() -> Result<()> {
     );
     assert_eq!(a.get("context_warning"), Some(&json!(true)));
     Ok(())
+}
+
+/// Preserve the whole previous document byte for byte. Reject ambiguous
+/// tables and verify the proposed fragment independently before installation.
+fn append_server(before: &str, program: &str, args: &[String]) -> Result<String> {
+    let parse = |text: &str| toml::from_str::<toml::Table>(text).map_err(|_| Fault::Invalid);
+    let mut expected = parse(before)?;
+    let servers = expected
+        .entry("mcp_servers")
+        .or_insert_with(|| toml::Value::Table(Default::default()))
+        .as_table_mut()
+        .ok_or(Fault::Invalid)?;
+    if servers.keys().any(|k| k.eq_ignore_ascii_case("reliquary")) {
+        return Err(Fault::Changed);
+    }
+    let mut entry = toml::Table::new();
+    entry.insert("command".into(), toml::Value::String(program.into()));
+    entry.insert(
+        "args".into(),
+        toml::Value::Array(args.iter().cloned().map(toml::Value::String).collect()),
+    );
+    servers.insert("reliquary".into(), toml::Value::Table(entry.clone()));
+    let fragment = toml::to_string(&entry).map_err(|_| Fault::Invalid)?;
+    let text = format!("{before}\n[mcp_servers.reliquary]\n{fragment}");
+    if text.len() > 1 << 20 || parse(&text)? != expected {
+        return Err(Fault::Invalid);
+    }
+    Ok(text)
+}
+
+pub(super) struct Install {
+    pub dir: Directory,
+    pub vault: String,
+    pub baseline: String,
+    pub peak: u64,
+    path: PathBuf,
+    original: Option<String>,
+    proposed: String,
+}
+impl Install {
+    pub fn apply(&self) -> Result<()> {
+        self.dir
+            .append_client_config(&self.path, self.original.as_deref(), &self.proposed)?;
+        Ok(())
+    }
+}
+impl Context {
+    pub(super) fn install_review(&self, r: &Registration) -> Result<Install> {
+        if self.caller != "cli" || r != &Client::Codex.registration(r.inventory) {
+            return Err(Fault::Restricted);
+        }
+        let path = host_path(match std::env::var_os("CODEX_HOME") {
+            Some(value) => value.into(),
+            None => directories::BaseDirs::new()
+                .ok_or(Fault::Missing)?
+                .home_dir()
+                .join(".codex"),
+        })?;
+        separate(&self.vault, &path)?;
+        separate(&self.home, &path)?;
+        let dir = Directory::absolute(&path)?;
+        let original = dir.client_config()?;
+        let v = self.open()?;
+        let (program, hash) = rlq_vault::fsx::trusted_program()?;
+        let parent = program.parent().ok_or(Fault::Invalid)?;
+        separate(&self.vault, parent)?;
+        let program = program.to_str().ok_or(Fault::Invalid)?;
+        let vault = self.vault.to_str().ok_or(Fault::Invalid)?;
+        let args = r
+            .arguments
+            .iter()
+            .skip_while(|arg| *arg != "<program>")
+            .skip(1)
+            .map(|v| {
+                if v == "<vault>" {
+                    vault.to_owned()
+                } else {
+                    v.clone()
+                }
+            })
+            .collect::<Vec<_>>();
+        if args.is_empty() {
+            return Err(Fault::Invalid);
+        }
+        let proposed = append_server(original.as_deref().unwrap_or_default(), program, &args)?;
+        let baseline = digest(&(
+            &path,
+            program,
+            hash,
+            &original,
+            &proposed,
+            v.id,
+            v.descriptor_digest(),
+            v.root.identity().device,
+            v.root.identity().inode,
+        ))?;
+        Ok(Install {
+            dir,
+            vault: v.id.to_string(),
+            baseline,
+            peak: proposed.len() as u64,
+            path,
+            original,
+            proposed,
+        })
+    }
 }
