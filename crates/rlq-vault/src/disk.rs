@@ -16,6 +16,8 @@ use std::{
 };
 use uuid::Uuid;
 pub mod assets;
+mod rate;
+pub use rate::{SAMPLE_BYTES, inspect_run};
 mod runtime_removal;
 pub use runtime_removal::{RuntimeCleanup, RuntimeRemoval};
 mod publish;
@@ -394,13 +396,14 @@ fn observations(dir: &Directory) -> Result<Vec<Option<Stamp>>> {
     .collect()
 }
 fn examine(vault: &Vault, dir: &Directory, known: Option<&Pin>) -> Result<Check> {
-    examine_progress(vault, dir, known, |_, _, _| Ok(()))
+    examine_progress(vault, dir, known, None, |_, _, _| Ok(()))
 }
 
 fn examine_progress(
     vault: &Vault,
     dir: &Directory,
     known: Option<&Pin>,
+    meter: Option<&std::cell::Cell<rate::Meter>>,
     mut note: impl FnMut(&scan::Damage, &Reference, &str) -> Result<()>,
 ) -> Result<Check> {
     vault.unchanged()?;
@@ -414,7 +417,10 @@ fn examine_progress(
     hash.update(serde_json::to_vec(&tree.files).map_err(|_| BAD)?);
     hash.update(dir.identity().inode.to_le_bytes());
     let report = reference.check(
-        &tree,
+        &rate::Observed {
+            source: &tree,
+            meter,
+        },
         sums.as_deref(),
         [page(dir, INDEX)?, page(dir, COPY)?],
         |damage| {
@@ -932,33 +938,39 @@ fn repair_locked(
     publish::crash("check", "start");
     let mut missing = 0u64;
     let mut deficit = 0u64;
-    let current = examine_progress(vault, dir, Some(pin), |damage, reference, snapshot| {
-        tx.verify()?;
-        ensure(reference.pin() == pin && snapshot == approved.snapshot)?;
-        missing = missing
-            .checked_add(damage.missing.len() as u64)
-            .ok_or(BAD)?;
-        deficit = deficit.checked_add(damage.deficit() as u64).ok_or(BAD)?;
-        let index = reference
-            .manifest()
-            .data
-            .pointer("/repair/index_sha256")
-            .and_then(|v| v.as_str())
-            .ok_or(BAD)?;
-        let state = json!({"v":1,"operation":job,"generation":generation,"record":pin.record,
+    let current = examine_progress(
+        vault,
+        dir,
+        Some(pin),
+        None,
+        |damage, reference, snapshot| {
+            tx.verify()?;
+            ensure(reference.pin() == pin && snapshot == approved.snapshot)?;
+            missing = missing
+                .checked_add(damage.missing.len() as u64)
+                .ok_or(BAD)?;
+            deficit = deficit.checked_add(damage.deficit() as u64).ok_or(BAD)?;
+            let index = reference
+                .manifest()
+                .data
+                .pointer("/repair/index_sha256")
+                .and_then(|v| v.as_str())
+                .ok_or(BAD)?;
+            let state = json!({"v":1,"operation":job,"generation":generation,"record":pin.record,
             "index":index,"device":dir.identity().device,"directory":dir.identity().inode,
             "file_stamps_digest":snapshot,"scanned_windows":damage.window+1,"missing":missing,
             "deficit":deficit,"time":jiff::Timestamp::now().to_string(),"full_pass":false});
-        local.scan_progress(&progress_name, state.to_string().as_bytes())?;
-        #[cfg(test)]
-        {
-            publish::crash("check", "progress");
-            if damage.window > 0 && deficit > 0 {
-                publish::crash("check", "deficit");
+            local.scan_progress(&progress_name, state.to_string().as_bytes())?;
+            #[cfg(test)]
+            {
+                publish::crash("check", "progress");
+                if damage.window > 0 && deficit > 0 {
+                    publish::crash("check", "deficit");
+                }
             }
-        }
-        Ok(())
-    })?;
+            Ok(())
+        },
+    )?;
     ensure(
         current == *approved
             && current.report.identity_confirmed

@@ -966,6 +966,49 @@
         ],
         "type": "string"
       },
+      "DriveRead": {
+        "properties": {
+          "below_threshold": {
+            "type": "boolean"
+          },
+          "bytes_per_second": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "copy_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "copy_peak_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "local_space_sufficient": {
+            "type": "boolean"
+          },
+          "same_volume": {
+            "type": "boolean"
+          },
+          "sample_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sample_bytes",
+          "bytes_per_second",
+          "below_threshold",
+          "copy_bytes",
+          "copy_peak_bytes",
+          "local_space_sufficient",
+          "same_volume"
+        ],
+        "type": "object"
+      },
       "Evidence": {
         "properties": {
           "application_offline": {
@@ -1032,6 +1075,16 @@
       },
       "RunCheck": {
         "properties": {
+          "drive_read": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DriveRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "execution": {
             "type": "boolean"
           },
@@ -4799,6 +4852,49 @@
         ],
         "type": "object"
       },
+      "DriveRead": {
+        "properties": {
+          "below_threshold": {
+            "type": "boolean"
+          },
+          "bytes_per_second": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "copy_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "copy_peak_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "local_space_sufficient": {
+            "type": "boolean"
+          },
+          "same_volume": {
+            "type": "boolean"
+          },
+          "sample_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sample_bytes",
+          "bytes_per_second",
+          "below_threshold",
+          "copy_bytes",
+          "copy_peak_bytes",
+          "local_space_sufficient",
+          "same_volume"
+        ],
+        "type": "object"
+      },
       "ProviderCost": {
         "properties": {
           "engine": {
@@ -4850,6 +4946,16 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
+      "drive_read": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/DriveRead"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "execution": {
         "type": "boolean"
       },
@@ -5034,6 +5140,49 @@
         ],
         "type": "object"
       },
+      "DriveRead": {
+        "properties": {
+          "below_threshold": {
+            "type": "boolean"
+          },
+          "bytes_per_second": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "copy_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "copy_peak_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "local_space_sufficient": {
+            "type": "boolean"
+          },
+          "same_volume": {
+            "type": "boolean"
+          },
+          "sample_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sample_bytes",
+          "bytes_per_second",
+          "below_threshold",
+          "copy_bytes",
+          "copy_peak_bytes",
+          "local_space_sufficient",
+          "same_volume"
+        ],
+        "type": "object"
+      },
       "RunStatus": {
         "enum": [
           "failed_verification",
@@ -5050,6 +5199,16 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
+      "drive_read": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/DriveRead"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "execution": {
         "type": "boolean"
       },

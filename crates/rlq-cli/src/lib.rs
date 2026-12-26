@@ -607,6 +607,53 @@ fn recommendations(data: &Value, lines: &mut Vec<String>) {
     }
 }
 
+fn drive_summary(out: &mut String, sample: &Value) {
+    let Some(speed) = sample.get("bytes_per_second").and_then(Value::as_u64) else {
+        return;
+    };
+    out.push_str(&format!(
+        "\n{}  {} MB/s",
+        t("drive-sampled"),
+        speed / 1_000_000
+    ));
+    if sample.get("below_threshold") != Some(&Value::Bool(true)) {
+        return;
+    }
+    if let Some(bytes) = sample.get("copy_bytes").and_then(Value::as_u64) {
+        out.push_str(&format!(
+            "\n{}  {}",
+            t("drive-copy-size"),
+            memory_size(bytes)
+        ));
+    }
+    let message = if sample.get("same_volume") == Some(&Value::Bool(true)) {
+        "drive-same"
+    } else if sample.get("local_space_sufficient") == Some(&Value::Bool(true)) {
+        "drive-copy"
+    } else {
+        "drive-no-space"
+    };
+    out.push_str(&format!("\n{}", t(message)));
+}
+
+#[test]
+fn drive_advice_depends_on_capacity_and_volume() {
+    for (slow, free, same, key) in [
+        (true, true, false, "drive-copy"),
+        (true, false, false, "drive-no-space"),
+        (true, true, true, "drive-same"),
+        (false, true, false, "drive-sampled"),
+    ] {
+        let mut out = String::new();
+        drive_summary(
+            &mut out,
+            &json!({"bytes_per_second":if slow {199_999_999} else {200_000_000},"below_threshold":slow,"same_volume":same,"local_space_sufficient":free,"copy_bytes":268435456}),
+        );
+        assert!(out.contains(&t(key)));
+        assert_eq!(out.contains("rlq copy"), slow && free && !same);
+    }
+}
+
 fn cache_summary(out: &mut String, item: &Value, flag: &str) {
     if item.get(flag) == Some(&Value::Bool(true)) {
         out.push_str(&format!("\n{}", t("cache-match")));
@@ -907,6 +954,9 @@ fn text(data: &Value) -> String {
             (Some(v), Some(target)) => format!("{}  {}\n{message}", safe(v), safe(target)),
             _ => message,
         };
+        if let Some(sample) = data.get("drive_read") {
+            drive_summary(&mut message, sample);
+        }
         if let Some(runtime) = data.get("runtime") {
             cache_summary(&mut message, runtime, "cache_verified");
         }

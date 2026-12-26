@@ -12,7 +12,7 @@ import threading
 from https_gate import BIN,REPO,REV,tls
 from fit import text
 
-def gguf():
+def gguf(elements=1):
     ints={"llama.block_count":2,"llama.embedding_length":4096,"llama.attention.head_count":32,
           "llama.attention.head_count_kv":8,"llama.context_length":4096}
     strings={"general.architecture":"llama","tokenizer.ggml.model":"fixture",
@@ -22,11 +22,12 @@ def gguf():
         b+=text(k)+struct.pack("<I",8)+text(v)
     for k,v in ints.items():
         b+=text(k)+struct.pack("<II",4,v)
-    b+=text("tensor")+struct.pack("<IQIQ",1,1,0,0)
-    return b+bytes(-len(b)%32+4)
+    b+=text("tensor")+struct.pack("<IQIQ",1,elements,0,0)
+    return b+bytes(-len(b)%32+4*elements)
 
 NAME="sample-Q4_K_M.gguf"
-DATA=gguf()
+LARGE = sys.argv[1:] == ["--read-sample"]
+DATA=gguf(1 << 26 if LARGE else 1)
 HASH=sha256(DATA).hexdigest()
 class Origin(BaseHTTPRequestHandler):
     def log_message(self,*args):
@@ -39,10 +40,11 @@ class Origin(BaseHTTPRequestHandler):
             self.send_response(200)
         else:
             assert self.path==f"/{REPO}/resolve/{REV}/{NAME}"
-            assert self.headers["Range"]==f"bytes=0-{len(DATA)-1}"
-            data=DATA
+            first,last=map(int,self.headers["Range"].removeprefix("bytes=").split("-"))
+            assert first>=0 and first % (8<<20)==0 and last+1==min(first+(8<<20),len(DATA))
+            data=memoryview(DATA)[first:last+1]
             self.send_response(206)
-            self.send_header("Content-Range",f"bytes 0-{len(DATA)-1}/{len(DATA)}")
+            self.send_header("Content-Range",f"bytes {first}-{last}/{len(DATA)}")
         self.send_header("Content-Length",str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -74,7 +76,19 @@ def trial(root):
             server.shutdown()
             thread.join()
     env["RELIQUARY_OFFLINE"]="1"
-    assert run("run","sample","--dry-run")["status"]=="missing_runtime"
+    before={p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+    report=run("run","sample","--dry-run")
+    assert report["status"]=="missing_runtime"
+    if LARGE:
+        sample=report["drive_read"]
+        assert sample["same_volume"] and isinstance(sample["local_space_sufficient"],bool)
+        assert sample["sample_bytes"]==256<<20 and sample["bytes_per_second"]>0
+        assert sample["below_threshold"]==(sample["bytes_per_second"]<200_000_000)
+        assert sample["copy_bytes"]==len(DATA) and sample["copy_peak_bytes"]==2*len(DATA)+(64<<20)
+        assert not report["execution"] and before=={p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+        print("Full 256 MiB read sample, copy estimate and read-only preview passed")
+        return
+    assert "drive_read" not in report
     if sys.argv[1:] == ["--runtime-selection"]:
         from runtime_selection import exercise
         exercise(root, vault, run)

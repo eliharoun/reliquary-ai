@@ -176,8 +176,39 @@ impl Context {
         if context == Some(0) {
             return Err(Fault::Invalid);
         }
-        let (vault, dir, model, check) = self.scan(selector)?;
-        self.assess(&vault, &dir, model, check, context)
+        Ok(self.inspect_run(selector, context)?.2)
+    }
+    fn inspect_run(
+        &self,
+        selector: &str,
+        context: Option<u64>,
+    ) -> Result<(Vault, Directory, RunCheck)> {
+        let (v, dir, model) = self.resolve(selector)?;
+        let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
+        let (check, rate) = disk::inspect_run(&v, &local, &dir)?;
+        if check.pin.model.to_string() != model.id || check.pin.content != model.content_id {
+            return Err(Fault::Changed);
+        }
+        let bytes = model.total_bytes;
+        let mut report = self.assess(&v, &dir, model, check, context)?;
+        if let Some(speed) = rate
+            && matches!(report.status, RunStatus::MissingRuntime)
+        {
+            let peak = fresh_copy_peak(bytes)?;
+            let free = local.available()?.1;
+            report.drive_read = Some(DriveRead {
+                sample_bytes: disk::SAMPLE_BYTES,
+                bytes_per_second: speed,
+                below_threshold: speed < 200_000_000,
+                same_volume: local.identity().device == dir.identity().device,
+                copy_bytes: bytes,
+                copy_peak_bytes: peak,
+                local_space_sufficient: peak.checked_add(2 << 30).is_some_and(|n| n <= free),
+            });
+        }
+        dir.verify()?;
+        v.unchanged()?;
+        Ok((v, dir, report))
     }
     pub fn review_stored_run(
         &self,
@@ -187,8 +218,7 @@ impl Context {
         pin: Option<&str>,
     ) -> Result<RunCheck> {
         self.validate_runtime_review(key, pin)?;
-        let (v, dir, model, check) = self.scan(selector)?;
-        let mut report = self.assess(&v, &dir, model, check, context)?;
+        let (v, dir, mut report) = self.inspect_run(selector, context)?;
         if !matches!(report.status, RunStatus::MissingRuntime) {
             return Ok(report);
         }
@@ -281,6 +311,7 @@ impl Context {
             }
         };
         Ok(RunCheck {
+            drive_read: None,
             runtime: None,
             model_id: model.id,
             status,
@@ -308,6 +339,7 @@ impl Context {
         let local = self.local(false)?;
         let mut outcomes = vec![];
         let failed = |id: String| RunCheck {
+            drive_read: None,
             runtime: None,
             model_id: id,
             status: RunStatus::FailedVerification,

@@ -913,7 +913,19 @@ pub struct ProviderCost {
     pub import_approved: bool,
 }
 #[derive(Serialize, JsonSchema)]
+pub struct DriveRead {
+    pub sample_bytes: u64,
+    pub bytes_per_second: u64,
+    pub below_threshold: bool,
+    pub copy_bytes: u64,
+    pub copy_peak_bytes: u64,
+    pub local_space_sufficient: bool,
+    pub same_volume: bool,
+}
+#[derive(Serialize, JsonSchema)]
 pub struct RunCheck {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drive_read: Option<DriveRead>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime: Option<rlq_engine::release::Candidate>,
     pub model_id: String,

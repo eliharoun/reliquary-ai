@@ -607,3 +607,12 @@ space-engine-peak = Additional peak storage for engines
 space-engine-short = Engine storage shortfall after the reserve
 space-engine-digest = No publisher checksum for
 space-engine-unknown = Engine storage is unknown and excluded from this budget.
+
+drive-sampled = Observed read speed over 256 MiB, including any system cache
+drive-copy-size = Model data for a local copy
+drive-same = Reads were below 200 MB/s. Local storage is on the same volume. A second folder here may not help.
+drive-no-space = Reads were below 200 MB/s. The local volume lacks space for a new copy and the safety reserve.
+drive-copy = Reads were below 200 MB/s. A faster local vault may help.
+    Preview with rlq copy LOCAL_VAULT --model MODEL --dry-run.
+    To clean up, verify the original first. From the local vault, use
+    rlq remove MODEL to move only that copy to the trash.

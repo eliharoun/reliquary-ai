@@ -2543,6 +2543,13 @@ struct Backup {
     baseline: String,
 }
 
+fn fresh_copy_peak(bytes: u64) -> Result<u64> {
+    bytes
+        .checked_mul(2)
+        .and_then(|v| v.checked_add(64 << 20))
+        .ok_or(Fault::Invalid)
+}
+
 impl Backup {
     fn summary(&self, shared_backing_detected: bool) -> Result<BackupItem> {
         let b = self;
@@ -2550,15 +2557,7 @@ impl Backup {
         let (mode, peak, damaged_blocks, damaged_recovery) = match &b.existing {
             None => {
                 copy_bytes = b.m.total_bytes;
-                (
-                    CopyMode::Create,
-                    copy_bytes
-                        .checked_mul(2)
-                        .and_then(|v| v.checked_add(64 << 20))
-                        .ok_or(Fault::Invalid)?,
-                    0,
-                    0,
-                )
+                (CopyMode::Create, fresh_copy_peak(copy_bytes)?, 0, 0)
             }
             Some((c, missing)) => {
                 let mode = if *missing {

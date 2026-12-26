@@ -1011,3 +1011,7 @@ After decoding HTTP chunks the new test reproduced premature success on a Messag
 ### 2.3 Verify private runtime caches in signed run previews and offline drills
 
 The initial preview lacked cache evidence. The private TLS and inert signed Mach-O trial passed exact copy estimates, no-write review, human output, existing duplicate, altered bytes, executable permissions, extra file refusal, pinned isolation and damaged drive refusal. Runtime inventory, cross-format cache trials, terminal, language, engine matrix, regenerated schemas, formatting, policy, workspace and offline CLI Clippy, locked build, four CLI target checks, deny, 177 default tests with 21 ignored and diff passed. No live loader or model was executed and launch remains unavailable.
+
+### 2.3 Measure GGUF read speed during verification and advise on local copies
+
+The large private TLS fixture initially lacked drive_read. Inert 256 MiB and small inputs, split sample boundary, read error, threshold, advice, no-write inspection, provider and signed cache checks passed. Fit, backup, terminal, language, regenerated schemas, policy, formatting, workspace and offline CLI Clippy, locked build, deny, four CLI type checks, diff and 180 default tests passed with 21 ignored. CI was updated but not run. The timing includes filesystem cache effects and does not establish physical device performance or independence.
