@@ -499,3 +499,7 @@ This is a development snapshot on Apple Silicon. The ordered pass from 9582129 t
 - The locked workspace suite at the comparison implementation passed 122 tests. Four opt-in tests were ignored by that invocation. Formatting, policy, schema comparison, workspace Clippy with warnings denied, locked build, dependency checks and diff checks passed.
 - All four opt-in release tests then passed independently. Cargo used its offline dependency cache. The live licence fixture made an anonymous HTTPS request. interrupted_gib passed in 7.34 s, anonymous_pinned_license in 0.26 s, c12_last_window in 9.22 s and vector_two_disk_rescue in 26.28 s with external checksum OK. The rescue directories shared a physical disk.
 - Offline CLI Clippy and type checks passed for the Intel Mac, Windows x64, Linux x64 and Linux ARM64 targets. Only macOS ARM64 was exercised natively in this pass. No production signing, publishing or permanent client registration.
+
+### 1.11 Reject ambiguous validators and screen fragmented HTTPS challenges
+
+The private HTTPS fixture including a BOM-prefixed gate and malformed tags passed. Formatting, policy, schema, Clippy, locked build, 123 default tests, cargo deny and diff checks exited 0. Screening is bounded and live alternative qualification remains pending.

@@ -1,6 +1,7 @@
 //! Explicit, anonymous HTTPS file requests. Only the URL digest is durable.
 use super::{Body, Client, Duration, Error, Response, Result, Runtime, Url, h, header, web};
 use std::{
+    io::Read,
     net::{IpAddr, Ipv4Addr, ToSocketAddrs},
     sync::Arc,
 };
@@ -120,9 +121,35 @@ fn validate(r: &reqwest::Response) -> Result<(u64, Option<String>)> {
         .and_then(|s| s.parse::<u64>().ok())
         .filter(|n| *n > 0)
         .ok_or(Error::Invalid)?;
-    let etag = header(r, h::ETAG)?
-        .filter(|v| v.starts_with('"') && v.ends_with('"') && v.len() >= 2 && v.len() <= 256);
+    let etag = header(r, h::ETAG)?.map(single_tag).transpose()?.flatten();
     Ok((size, etag))
+}
+// An If-Match list could admit a representation other than the reviewed one.
+fn single_tag(raw: String) -> Result<Option<String>> {
+    let tag = raw.strip_prefix("W/").unwrap_or(&raw);
+    let opaque = tag
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .ok_or(Error::Invalid)?;
+    if raw.len() > 256 || !opaque.bytes().all(|b| b.is_ascii_graphic() && b != b'"') {
+        return Err(Error::Invalid);
+    }
+    Ok((raw == tag).then_some(raw))
+}
+fn screened(mut body: impl Read, size: u64) -> Result<impl Read> {
+    let mut prefix = vec![0; size.min(4096) as usize];
+    body.read_exact(&mut prefix)
+        .map_err(|_| Error::Interrupted)?;
+    let text = String::from_utf8_lossy(&prefix).to_ascii_lowercase();
+    if text
+        .trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+        .starts_with('<')
+        || text.contains("sign in to continue")
+        || text.contains("accept the terms")
+    {
+        return Err(Error::Restricted);
+    }
+    Ok(std::io::Cursor::new(prefix).chain(body))
 }
 impl FileSource {
     pub fn probe(raw: &str, offline: bool) -> Result<Self> {
@@ -219,7 +246,7 @@ impl FileSource {
         self,
         name: &str,
         reference: Option<String>,
-        mut write: impl FnMut(u64, &[u8]) -> Result<()>,
+        write: impl FnMut(u64, &[u8]) -> Result<()>,
     ) -> Result<String> {
         let spec = web::Direct::new(name, self.size, self.size, reference)?;
         let mut request = self
@@ -240,7 +267,7 @@ impl FileSource {
             response: r,
             pending: Default::default(),
         };
-        let mut prefix = vec![];
+        let body = screened(body, self.size)?;
         spec.receive(
             Response {
                 status: 200,
@@ -249,25 +276,31 @@ impl FileSource {
                 restriction: false,
                 body: Box::new(body),
             },
-            |pos, bytes| {
-                if prefix.len() < 512 {
-                    prefix.extend(bytes.iter().take(512 - prefix.len()).copied());
-                    let text = String::from_utf8_lossy(&prefix).to_ascii_lowercase();
-                    if text.trim_start().starts_with('<')
-                        || text.contains("sign in to continue")
-                        || text.contains("accept the terms")
-                    {
-                        return Err(Error::Restricted);
-                    }
-                }
-                write(pos, bytes)
-            },
+            write,
         )
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fragmented_challenges_and_short_binaries() -> Result<()> {
+        for i in 0..20 {
+            let page = b"   sign in to continue";
+            let (a, b) = page.split_at(i);
+            assert!(matches!(
+                screened(a.chain(b), page.len() as u64),
+                Err(Error::Restricted)
+            ));
+        }
+        assert!(matches!(screened(&b"abc"[..], 4), Err(Error::Interrupted)));
+        let mut bytes = Vec::new();
+        screened(&b"GGUF"[..], 4)?
+            .read_to_end(&mut bytes)
+            .map_err(|_| Error::Invalid)?;
+        assert_eq!(bytes, b"GGUF");
+        Ok(())
+    }
     #[test]
     fn private_or_ambiguous_links_fail_before_network() {
         for url in [

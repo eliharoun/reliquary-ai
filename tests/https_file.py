@@ -46,7 +46,7 @@ class Handler(BaseHTTPRequestHandler):
                 assert self.headers["If-Match"] == etag
             data = body
             if self.path.endswith("login.bin"):
-                data = b"<html>sign in</html>".ljust(len(body), b" ")
+                data = b"\xef\xbb\xbf  <html>sign in</html>".ljust(len(body), b" ")
             self.wfile.write(data[:1024] if cut and self.path.endswith("file.bin") else data)
 
 
@@ -73,6 +73,9 @@ def run(base, port):
     for case, status in (("gate", 10), ("redirect", 10), ("unbounded", 2)):
         invoke("save", url+case, "--yes", expected=status)
     assert all(method == "HEAD" for method, _ in requests)
+    for etag in ['"first", "second"', '"first", *', 'bare', '"bad space"']:
+        invoke(*args, "--dry-run", expected=2)
+    etag = '"first"'
     plan = invoke(*args, "--dry-run")
     assert plan["network"] and plan["download_bytes"] == len(body)
     assert not plan["execution"] and not plan["disclosure"]
