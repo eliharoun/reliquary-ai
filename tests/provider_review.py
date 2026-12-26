@@ -56,6 +56,11 @@ def trial(root):
         assert r.returncode==code,(args,r.returncode,r.stdout[:480],r.stderr[:200])
         if "run" in args:
             assert str(root).encode() not in r.stdout+r.stderr
+        if "--drill" in args and code == 6:
+            assert str(root).encode() not in r.stdout+r.stderr
+            error=json.loads(r.stdout)["error"]
+            assert error["code"]=="DRILL_INCOMPLETE"
+            return error["inspection"]
         return json.loads(r.stdout).get("data")
     run("vault","create","--yes")
     with ThreadingHTTPServer(("127.0.0.1",0),Origin) as server:

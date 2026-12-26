@@ -579,4 +579,5 @@ engines-unavailable = No matching file is listed for this target.
 engine-cleanup = Removal was interrupted. Review the remaining staged files before deleting them.
 engine-removal-pending = Removal may be unfinished. Review engines remove with --dry-run.
 engine-reuse = Reuse the verified staged version without copying it again.
+run-runtime-failed = Runtime verification failed. Check the trusted signer and engine files before retrying. Nothing ran.
 run-runtime-pending = Signed runtime files match. Loader and launch checks are pending. Nothing ran.

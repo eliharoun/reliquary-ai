@@ -56,7 +56,18 @@ def exercise(root, vault, run):
             assert not result["execution"] and not result["history"]
         return result
 
+    def drill(*opts, signer=public):
+        before = {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+        report = run("check","--drill","--verify-key",signer,*opts,code=6)
+        assert before == {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+        assert signer not in json.dumps(report)
+        assert report["offline"] and not report["isolation_verified"] and report["capability_passes"]==0
+        row, = report["outcomes"]
+        assert not row["execution"] and not row["history"]
+        return row
+
     assert check()["status"] == "missing_runtime"
+    assert drill()["status"]=="missing_runtime"
     for version in ["v1.9.0","v1.10.0"]:
         install(version, "13.3")
     install("v2.0.0", "99.0")
@@ -67,6 +78,13 @@ def exercise(root, vault, run):
     assert chosen["version"] == "v1.10.0" and chosen["target"] == target and not chosen["pinned"]
     assert not chosen["loader_verified"] and not chosen["launch_authorized"]
     pin = check("--engine-version", "v1.9.0")["runtime"]
+    assert drill()==auto
+    assert drill("--engine-version","v1.9.0")["runtime"]==pin
+    assert drill("--engine-version","v2.0.0")["status"]=="missing_runtime"
+    assert drill(signer=OTHER)["status"]=="runtime_verification_failed"
+    run("check","--drill","--engine-version","v1.9.0",code=2)
+    run("check","--drill","--verify-key",public,"--engine-version","v1.0.0-alpha",code=2)
+    run("check","sample","--verify-key",public,code=2)
     assert pin["version"] == "v1.9.0" and pin["pinned"]
     for version in ["v1.0.0","v2.0.0"]:
         assert check("--engine-version",version)["status"] == "missing_runtime"
@@ -80,10 +98,23 @@ def exercise(root, vault, run):
     original = source.read_bytes()
     source.write_bytes(b"replaced")
     check(code=6)
+    assert drill()["status"]=="runtime_verification_failed"
     source.write_bytes(original)
     assert check()["runtime"] == chosen
     server = selected/target/"payload/llama-server"
     server.write_bytes(b"replaced")
     check(code=6)
+    assert drill()["status"]=="runtime_verification_failed"
     assert check("--engine-version","v1.9.0")["runtime"] == pin
-    print("Native static selection, exact pin, numeric ordering, minimum OS, tamper refusal and no launch passed")
+    assert drill("--engine-version","v1.9.0")["runtime"]==pin
+    extra = root/"archive"
+    extra.mkdir()
+    (extra/"notice.txt").write_text("fixture")
+    run("add",extra,"--yes")
+    mixed = run("check","--drill","--verify-key",public,code=6)
+    assert sorted(row["status"] for row in mixed["outcomes"])==["archive_only","runtime_verification_failed"]
+    assert all("runtime" not in row for row in mixed["outcomes"])
+    mixed = run("check","--drill","--verify-key",public,"--engine-version","v1.9.0",code=6)
+    assert sorted(row["status"] for row in mixed["outcomes"])==["archive_only","runtime_checks_pending"]
+    assert [row["runtime"] for row in mixed["outcomes"] if "runtime" in row]==[pin]
+    print("Offline drill, native static selection, exact pin, numeric ordering, minimum OS, tamper refusal and no launch passed")

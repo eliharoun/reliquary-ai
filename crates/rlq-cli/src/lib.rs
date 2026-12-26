@@ -187,6 +187,10 @@ enum Cmd {
         model: Option<String>,
         #[arg(long,conflicts_with_all=["model","no_repair","quick","from","restore_to"])]
         drill: bool,
+        #[arg(long, requires = "drill", conflicts_with_all=["model","sources"])]
+        verify_key: Option<String>,
+        #[arg(long, requires = "verify_key")]
+        engine_version: Option<String>,
         #[arg(long)]
         no_repair: bool,
         #[arg(long,conflicts_with_all=["from","restore_to","no_repair"])]
@@ -735,6 +739,7 @@ fn text(data: &Value) -> String {
             Some("incomplete") => "run-incomplete",
             Some("too_large") => "fit-large",
             Some("missing_runtime") => "run-runtime",
+            Some("runtime_verification_failed") => "run-runtime-failed",
             Some("runtime_checks_pending") => "run-runtime-pending",
             _ => "unsupported",
         });

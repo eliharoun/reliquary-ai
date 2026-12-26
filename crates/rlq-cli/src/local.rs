@@ -324,6 +324,8 @@ fn menu_command(o: &Options, index: usize) -> Result<Option<Cmd>> {
         2 => Some(Cmd::Check {
             model: Some(line("choose-model")?),
             drill: false,
+            verify_key: None,
+            engine_version: None,
             sources: false,
             no_repair: false,
             quick: false,
@@ -1086,12 +1088,19 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Some(Cmd::Check {
             model,
             drill,
+            verify_key,
+            engine_version,
             sources,
             no_repair,
             quick,
             from,
             restore_to,
         }) => {
+            if (!drill && (verify_key.is_some() || engine_version.is_some()))
+                || (engine_version.is_some() && verify_key.is_none())
+            {
+                return Err(Fault::Invalid);
+            }
             if sources {
                 Input::Sources {
                     targets: cx.source_targets()?,
@@ -1102,7 +1111,10 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     if stored.is_some() || o.yes || o.dry_run {
                         return Err(Fault::Invalid);
                     }
-                    let report = cx.drill()?;
+                    let report = match verify_key {
+                        Some(key) => cx.drill_with_runtime(&key, engine_version.as_deref())?,
+                        None => cx.drill()?,
+                    };
                     return Ok((
                         6,
                         json!({"schema":1,"action":"check.drill","ok":false,"error":{"code":"DRILL_INCOMPLETE","message":t("drill-incomplete"),"safe":t("safe"),"next":["rlq engines list"],"inspection":report},"warnings":[]}),

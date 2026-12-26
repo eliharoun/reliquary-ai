@@ -931,6 +931,7 @@ pub enum RunStatus {
     Unsupported,
     MissingRuntime,
     RuntimeChecksPending,
+    RuntimeVerificationFailed,
 }
 
 #[derive(Serialize, JsonSchema)]

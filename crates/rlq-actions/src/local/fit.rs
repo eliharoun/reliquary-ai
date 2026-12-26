@@ -186,30 +186,44 @@ impl Context {
         key: &str,
         pin: Option<&str>,
     ) -> Result<RunCheck> {
-        if self.caller != "cli" || pin.is_some_and(|p| !rlq_engine::release::stable_tag(p)) {
-            return Err(Fault::Invalid);
-        }
-        records::public(key).map_err(|_| Fault::UnknownIdentity)?;
+        self.validate_runtime_review(key, pin)?;
         let (v, dir, model, check) = self.scan(selector)?;
         let mut report = self.assess(&v, &dir, model, check, context)?;
         if !matches!(report.status, RunStatus::MissingRuntime) {
             return Ok(report);
         }
-        let Some((target, os)) = rlq_fit::native_runtime() else {
-            return Ok(report);
-        };
-        if let Some(engines) = optional(v.root.child("engines"))?
-            && let Some(versions) = optional(engines.child("llama.cpp"))?
-            && let Some(candidate) =
-                rlq_engine::archive::stored::select(&versions, target, &os, key, pin)
-                    .map_err(engine_cache::fault)?
-        {
+        if let Some(candidate) = Self::native_candidate(&v, key, pin)? {
             report.runtime = Some(candidate);
             report.status = RunStatus::RuntimeChecksPending;
         }
         dir.verify()?;
         v.unchanged()?;
         Ok(report)
+    }
+
+    fn validate_runtime_review(&self, key: &str, pin: Option<&str>) -> Result<()> {
+        if self.caller != "cli" || pin.is_some_and(|p| !rlq_engine::release::stable_tag(p)) {
+            return Err(Fault::Invalid);
+        }
+        records::public(key).map_err(|_| Fault::UnknownIdentity)?;
+        Ok(())
+    }
+
+    fn native_candidate(
+        v: &Vault,
+        key: &str,
+        pin: Option<&str>,
+    ) -> Result<Option<rlq_engine::release::Candidate>> {
+        let Some((target, os)) = rlq_fit::native_runtime() else {
+            return Ok(None);
+        };
+        if let Some(engines) = optional(v.root.child("engines"))?
+            && let Some(versions) = optional(engines.child("llama.cpp"))?
+        {
+            return rlq_engine::archive::stored::select(&versions, target, &os, key, pin)
+                .map_err(engine_cache::fault);
+        }
+        Ok(None)
     }
     pub(super) fn assess(
         &self,
@@ -276,6 +290,15 @@ impl Context {
 
 impl Context {
     pub fn drill(&self) -> Result<Drill> {
+        self.inspect_drill(None)
+    }
+
+    pub fn drill_with_runtime(&self, key: &str, pin: Option<&str>) -> Result<Drill> {
+        self.validate_runtime_review(key, pin)?;
+        self.inspect_drill(Some((key, pin)))
+    }
+
+    fn inspect_drill(&self, review: Option<(&str, Option<&str>)>) -> Result<Drill> {
         if !self.offline {
             return Err(Fault::Invalid);
         }
@@ -323,6 +346,31 @@ impl Context {
                     Err(_) => failed(id),
                 };
                 outcomes.push(result)
+            }
+        }
+        // One read-only inventory review for this host and backend. Never
+        // promote an ineligible model or treat static evidence as a launch.
+        if let Some((key, pin)) = review {
+            let mut eligible = outcomes
+                .iter_mut()
+                .filter(|r| matches!(r.status, RunStatus::MissingRuntime))
+                .peekable();
+            if eligible.peek().is_some() {
+                match Self::native_candidate(&v, key, pin) {
+                    Ok(Some(candidate)) => {
+                        for row in eligible {
+                            row.runtime = Some(candidate.clone());
+                            row.status = RunStatus::RuntimeChecksPending;
+                        }
+                    }
+                    Ok(None) => (),
+                    Err(Fault::Damage | Fault::UnknownIdentity) => {
+                        for row in eligible {
+                            row.status = RunStatus::RuntimeVerificationFailed;
+                        }
+                    }
+                    Err(fault) => return Err(fault),
+                }
             }
         }
         v.unchanged()?;

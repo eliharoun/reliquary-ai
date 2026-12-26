@@ -1051,7 +1051,8 @@
           "too_large",
           "unsupported",
           "missing_runtime",
-          "runtime_checks_pending"
+          "runtime_checks_pending",
+          "runtime_verification_failed"
         ],
         "type": "string"
       }
@@ -4801,7 +4802,8 @@
           "too_large",
           "unsupported",
           "missing_runtime",
-          "runtime_checks_pending"
+          "runtime_checks_pending",
+          "runtime_verification_failed"
         ],
         "type": "string"
       }
@@ -4980,7 +4982,8 @@
           "too_large",
           "unsupported",
           "missing_runtime",
-          "runtime_checks_pending"
+          "runtime_checks_pending",
+          "runtime_verification_failed"
         ],
         "type": "string"
       }

@@ -224,7 +224,7 @@ mod tests {
 }
 
 /// Static evidence for the requested host only. This is never a launch token.
-#[derive(Serialize, schemars::JsonSchema)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct Candidate {
     pub version: String,
     pub commit: String,

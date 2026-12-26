@@ -56,6 +56,15 @@ def exercise(root):
                    ("tcp4","tcp6","udp4","udp6","inherited","dns","unrelated_ipc"))
         assert drill["outcomes"][0]["status"]=="archive_only" and str(root) not in result.stdout.decode()
         run(binary,"check","sample","--drill",status=2)
+        from runtime_inventory import KEY
+        signed=subprocess.run([Path("target/debug")/binary,"--vault",vault,"--json","check","--drill",
+                               "--verify-key",KEY,"--engine-version","v1.0.0"],
+                              env={"RELIQUARY_HOME":env["RELIQUARY_HOME"]},capture_output=True,timeout=45)
+        assert signed.returncode==6 and json.loads(signed.stdout)["error"]["inspection"]==drill
+        run(binary,"check","--drill","--verify-key","untrusted",status=4)
+        run(binary,"check","--sources","--verify-key",KEY,status=2)
+        run(binary,"check","sample","--verify-key",KEY,"--yes",status=2)
+        run(binary,"check","sample","--engine-version","v1.0.0",status=2)
         proposal=run(binary,"save","--plan","250GB","--for","code,writing")
         assert proposal["uses"]==["coding","writing"] and proposal["refresh_required"]
         assert proposal["copies"][0]["repair_bytes"]>0 and not proposal["destination_verified"]

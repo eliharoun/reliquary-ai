@@ -259,6 +259,15 @@ rlq --offline run MODEL --verify-key KEY --engine-version v1.2.3 --dry-run
 
 An eligible model can return `runtime_checks_pending` with the selected version, target, commit and inventory digests. The preview checks Apple Silicon Metal or a native Ubuntu CPU target. An explicit pin never falls back. A missing target or higher minimum OS can exclude a version. Damaged data or a failed signature stops selection. No program is launched. Loader, operating system trust and isolation checks are still required.
 
+### Check the whole collection offline
+
+```sh
+rlq check --drill --verify-key KEY
+rlq --json check --drill --verify-key KEY --engine-version v1.2.3
+```
+
+Use the same independently verified public key as for a single model. The drill always stays offline. It checks the stored runtime once for eligible models and keeps each model’s verification outcome separate. A wrong signer or damaged runtime produces `runtime_verification_failed` on affected rows. Without a key the drill checks model files alone. The current drill exits 6 because generation and isolation tests are pending. JSON results are under `error.inspection.outcomes`.
+
 ### Store an independently signed runtime set offline
 
 Use an absolute external directory laid out as described in
