@@ -831,3 +831,7 @@ Updated the engine verifier, vault filesystem, actions, CLI, English messages, s
 ### 1.4 Diagnose interrupted and invalid journal records on read-only opening
 
 Updated actions, schema, dashboard, list, English messages, README and CI. Fresh profiles on both aliases preserved files and exposed no fragments in tests/journal.py with malformed records, wrong months, incomplete tails, oversized inputs and links. Formatting, policy, schema, Clippy, build, 151 workspace tests (12 ignored), cargo deny, four cross-target checks, staging, language, terminal, onboarding, picker and model choice exited 0. Diagnostics do not rewrite a damaged journal or authorise blocked operations.
+
+### 1.11 Recheck access and meter retries across direct streams and ranges
+
+Updated HTTPS transport, actions, English, README and private TLS tests. Before the fix a short stream stopped immediately and an alternate 503 retried past a newly restricted original. Loopback alternate gates, ranges, partial prefix and body failures, retry limits, throttling, cancellation, exact bytes, transfer controls and a UTC window crossing exited 0. Six vault tests hit the storage reserve. Clearing generated incremental compiler files restored space and the full workspace rerun exited 0 (151 passed, 12 ignored). Formatting, policy, schema, Clippy, build, deny, four offline target checks and diff checks exited 0. Retained partial streams still use disk space and manual retry guidance needs pinned commands.

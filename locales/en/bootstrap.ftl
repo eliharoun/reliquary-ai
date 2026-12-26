@@ -257,7 +257,7 @@ more-models = Use rlq list to see all saved models.
 alternative-risk = This separate web archive must match the missing public Hub file.
     Check that you trust the alternate website before approving.
 revision = Pinned revision
-warning = The checksum differed. Rechecking access before one fresh download.
+warning = The download could not be verified. Rechecking access before restarting from the beginning.
 kit-trust = Verify the kit public key independently. The archive stays unopened.
     Check that recovery works on your computer before relying on it.
 kit-offer = No recovery kit selected. Add --kit PATH and --kit-key KEY to include one.

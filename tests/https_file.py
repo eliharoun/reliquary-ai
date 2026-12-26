@@ -4,13 +4,17 @@ from pathlib import Path
 from https_gate import BIN, tls
 import hashlib
 import json
+import signal
 import subprocess
 import tempfile
 import threading
+import time
 
 body = b"test-only" * 16384
 digest = hashlib.sha256(body).hexdigest()
 requests = []
+times = []
+throttled=threading.Event()
 etag = '"first"'
 cut = True
 
@@ -27,6 +31,24 @@ class Handler(BaseHTTPRequestHandler):
 
     def reply(self, send):
         requests.append((self.command, self.path))
+        if send:
+            times.append(time.monotonic())
+        previous = requests.count(("GET",self.path))
+        if send and self.path.endswith("pause.bin"):
+            self.send_response(429)
+            self.send_header("Retry-After","120")
+            self.end_headers()
+            throttled.set()
+            return
+        if send and previous==1 and self.path.endswith("mixed.bin"):
+            self.send_response(503)
+            self.send_header("Retry-After","2")
+            self.end_headers()
+            return
+        if not send and previous and self.path.endswith("blocked.bin"):
+            self.send_response(403)
+            self.end_headers()
+            return
         assert not any(h in self.headers for h in ["Authorization", "Cookie", "Range"])
         self.send_response(302 if self.path.endswith("redirect") else 200)
         self.send_header("Content-Type", "application/octet-stream")
@@ -37,7 +59,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.path.endswith("unbounded"):
             self.send_header("Content-Length", str(len(body)))
         if not self.path.endswith("absent.bin"):
-            self.send_header("ETag", 'W/"weak"' if self.path.endswith("weak.bin") else etag)
+            self.send_header("ETag", 'W/"weak"' if self.path.endswith("weak.bin") else ('"changed"' if not send and previous and self.path.endswith("drift.bin") else etag))
         self.end_headers()
         if send:
             if self.path.endswith(("weak.bin","absent.bin")):
@@ -47,7 +69,13 @@ class Handler(BaseHTTPRequestHandler):
             data = body
             if self.path.endswith("login.bin"):
                 data = b"\xef\xbb\xbf  <html>sign in</html>".ljust(4096, b" ")
-            self.wfile.write(data[:1024] if cut and self.path.endswith("file.bin") else data)
+            if cut and self.path.endswith("file.bin"):
+                data=data[:len(data)*3//4]
+            if previous==1 and self.path.endswith(("short.bin","weak.bin","blocked.bin","drift.bin")):
+                data=b"!"*(1024 if self.path.endswith("short.bin") else 8192)
+            if previous==2 and self.path.endswith("mixed.bin"):
+                data=b"!"*8192
+            self.wfile.write(data)
 
 
 def run(base, port):
@@ -93,7 +121,12 @@ def run(base, port):
     assert all(method == "HEAD" for method, _ in requests)
     etag = '"first"'
     invoke("--apply-plan", preview, "--yes", *args, expected=5)
+    assert requests.count(("GET","/private-segment/file.bin"))==2
+    assert times[-1]-times[-2]>=1
     cut = False
+    for label, status in (("blocked",10),("drift",4)):
+        invoke("save",url+label+".bin","--yes",expected=status)
+        assert requests.count(("GET","/private-segment/"+label+".bin"))==1
     invoke("save", url+"login.bin", "--yes", expected=10)
     invoke("save", url+"wrong.bin", "--sha256", "0"*64, "--yes", expected=6)
     assert not list((vault/"models").iterdir())
@@ -104,7 +137,7 @@ def run(base, port):
     record = (folder/"model.json").read_bytes()
     assert b"private-segment" not in record and b"fixture.invalid" not in record
     assert json.loads(record)["source"]["kind"] == "web"
-    assert sum(method == "GET" and path.endswith("file.bin") for method,path in requests)==2
+    assert sum(method == "GET" and path.endswith("file.bin") for method,path in requests)==3
     other = ["save", url+"other.bin", "--name", "other"]
     before = len(requests)
     invoke("--apply-plan", preview, "--yes", *other, expected=4)
@@ -115,9 +148,32 @@ def run(base, port):
     invoke("--apply-plan", preview, "--yes", *other)
     assert invoke("--offline", "check", "other", "--no-repair")["intact"]
     assert requests.count(("GET","/private-segment/wrong.bin")) == 2
-    for label in ("weak","absent"):
+    assert unsigned["web_retry_bytes"]==len(body)
+    for label in ("weak","absent","short"):
         invoke("save",url+label+".bin","--name",label,"--yes")
         assert invoke("--offline","check",label,"--no-repair")["intact"]
+        folder,=(vault/"models"/label).iterdir()
+        assert (folder/"files"/(label+".bin")).read_bytes()==body
+        assert requests.count(("GET","/private-segment/"+label+".bin"))==(1 if label=="absent" else 2)
+    invoke("save",url+"mixed.bin","--name","mixed","--yes")
+    assert times[-1]-times[-2]>=2 and times[-2]-times[-3]>=2
+    folder,=(vault/"models/mixed").iterdir()
+    assert (folder/"files/mixed.bin").read_bytes()==body
+    p=subprocess.Popen([BIN,"--json","--vault",vault,"save",url+"pause.bin","--yes"],
+                       env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    try:
+        assert throttled.wait(10)
+        time.sleep(0.2)
+        start=time.monotonic()
+        p.send_signal(signal.SIGINT)
+        output,errors=p.communicate(timeout=2)
+        assert p.returncode==130 and time.monotonic()-start<2
+        assert b"private-segment" not in output+errors
+        assert requests.count(("GET","/private-segment/pause.bin"))==1
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
     print("Offline denial, gate, redirect, length, ETag, restart, HTML, digest and seal OK")
 
 

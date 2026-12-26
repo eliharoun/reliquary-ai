@@ -852,12 +852,12 @@ impl Context {
                 return Err(Fault::Offline);
             }
             #[cfg(feature = "https")]
-            Input::Web { sha256, .. } => {
+            Input::Web { .. } => {
                 let v = self.open()?;
                 let web = self.probe(&input)?;
                 effect = Effect::Costly;
                 copy_bytes = web.size();
-                web_retry_bytes = sha256.as_ref().map(|_| copy_bytes);
+                web_retry_bytes = Some(copy_bytes);
                 let peak = copy_bytes
                     .checked_mul(3)
                     .and_then(|n| n.checked_add(web_retry_bytes.unwrap_or(0)))
@@ -1428,6 +1428,12 @@ impl Context {
                 let v = self.open()?;
                 let tx = v.writer(host)?;
                 let mut retry = false;
+                let mut transfer = rlq_source::hub::direct::Transfer::new(
+                    p.download_bytes,
+                    p.web_retry_bytes.ok_or(Fault::Changed)?,
+                )
+                .map_err(crate::remote::fault)?;
+                let mut streams = 0u32;
                 let mut hint = None;
                 let (stage, hash) = loop {
                     let web = self.probe(input)?;
@@ -1449,7 +1455,7 @@ impl Context {
                     {
                         return Err(Fault::Expired);
                     }
-                    if !retry {
+                    if hint.is_none() {
                         let selection =
                             digest(&("web", source_digest, file, name, sha256, alternative))?;
                         hint = Some(disk::DownloadHint::begin(&v, &local, id, &selection)?);
@@ -1480,6 +1486,7 @@ impl Context {
                             .last()
                             .map_or(0, |cp| cp.end);
                         let result = web.resume(
+                            &mut transfer,
                             reference,
                             &mut part,
                             || {
@@ -1516,17 +1523,23 @@ impl Context {
                         }
                         (stage, result)
                     } else {
-                        let suffix = if retry { "-retry" } else { "" };
-                        let stage = v.staging.mkdir(&format!("web-{id}{suffix}"))?;
+                        let stage = v.staging.mkdir(&format!("web-{id}-{streams}"))?;
+                        streams = streams.checked_add(1).ok_or(Fault::Invalid)?;
                         let mut incoming = stage.incoming(web.size())?;
-                        let result = web.save(file, sha256.clone(), |offset, bytes| {
-                            tx.verify()
-                                .and_then(|()| incoming.append(offset, bytes))
-                                .map_err(|e| {
-                                    storage = Some(Fault::from(e));
-                                    rlq_source::Error::Storage
-                                })
-                        });
+                        let result =
+                            web.save(file, sha256.clone(), &mut transfer, |offset, bytes| {
+                                tx.verify()
+                                    .and_then(|()| incoming.append(offset, bytes))
+                                    .map_err(|e| {
+                                        storage = Some(Fault::from(e));
+                                        rlq_source::Error::Storage
+                                    })
+                            });
+                        if matches!(result, Err(rlq_source::Error::Interrupted)) {
+                            transfer.interrupted().map_err(crate::remote::fault)?;
+                            emit("warning", Some(1), 0);
+                            continue;
+                        }
                         if result.is_ok() {
                             incoming.finish()?;
                         }
@@ -1537,6 +1550,7 @@ impl Context {
                         Err(rlq_source::Error::Mismatch | rlq_source::Error::Restart)
                     ) && !retry
                         && sha256.is_some()
+                        && transfer.permits_restart()
                         && p.web_retry_bytes == Some(p.download_bytes)
                     {
                         retry = true;

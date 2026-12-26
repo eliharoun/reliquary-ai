@@ -52,6 +52,12 @@ class Origin(BaseHTTPRequestHandler):
         assert self.headers["If-Range"] == tag
         start,end = map(int,raw.removeprefix("bytes=").split("-"))
         assert end == min(start+chunk,len(data))-1
+        if mode=="budget" and len(requests)<=2:
+            self.send_response(206)
+            self.send_header("Content-Range",f"bytes {start}-{end}/{len(data)}")
+            self.headers_for(end-start+1)
+            self.wfile.write(data[:6<<20])
+            return
         if start and mode=="deny":
             self.send_response(503)
             self.send_header("WWW-Authenticate","Bearer")
@@ -127,6 +133,14 @@ def exercise(root,port):
             assert requests[-1][1]==requests[-2][1] and requests[-1][2]-requests[-2][2]>=1
         else:
             assert requests[-1][1] is None
+    mode="budget"
+    requests.clear()
+    save("budget",5)
+    assert len(requests)==2 and all(raw.startswith("bytes=0-") for _,raw,_ in requests)
+    assert not (vault/"models"/"budget").exists()
+    mode="ok"
+    save("budget")
+    assert not unfinished()
     mode="deny"
     old=set(vault.rglob("web-pinned-*"))
     save("corrupt",10)

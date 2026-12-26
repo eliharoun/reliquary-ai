@@ -29,7 +29,7 @@ def run(root):
         def reply(self):
             assert not any(h in self.headers for h in ["Authorization", "Cookie", "Referer"])
             if self.path == f"/api/models/{REPO}/revision/{REV}?blobs=true":
-                content = json.dumps(dict(id=REPO,sha=REV,private=False,gated=mode=="gated" or (mode=="late" and "GET" in contacts),
+                content = json.dumps(dict(id=REPO,sha=REV,private=False,gated=mode=="gated" or (mode in ("late","retrygate","rangegate") and "GET" in contacts),
                     siblings=[dict(rfilename=file, size=len(data),
                     lfs=dict(sha256=digest,size=len(data)))])).encode()
                 self.send_response(200)
@@ -50,9 +50,17 @@ def run(root):
             else:
                 assert self.path == "/separate/model.bin"
                 contacts.append(self.command)
+                if mode in ("retrygate","rangegate") and self.command=="GET" and contacts.count("GET")==1:
+                    assert ("Range" in self.headers)==(mode=="rangegate")
+                    self.send_response(503)
+                    self.end_headers()
+                    return
                 content = data if mode not in ("bad","late") else bytes(len(data))
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")
+                if mode=="rangegate":
+                    self.send_header("ETag",'"original"')
+                    self.send_header("Accept-Ranges","bytes")
             self.send_header("Content-Length", str(len(content)))
             self.end_headers()
             if self.command == "GET":
@@ -98,6 +106,10 @@ def run(root):
             invoke("--apply-plan",saved,"--yes",*args,status=10)
             assert contacts.count("GET")==1 and contacts[-1]=="GET"
             contacts.clear()
+            for mode in ("retrygate","rangegate"):
+                invoke(*args,"--yes",status=10)
+                assert contacts.count("GET")==1 and contacts[-1]=="GET"
+                contacts.clear()
             mode="bad"
             plan=invoke(*args,"--dry-run")
             assert plan["web_retry_bytes"]==len(data)

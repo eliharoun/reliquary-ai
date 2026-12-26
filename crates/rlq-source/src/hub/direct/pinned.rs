@@ -1,7 +1,7 @@
 //! A direct link is eligible only with a strong validator, advertised ranges
 //! and independent whole-object digest. Never save URLs or raw ETags.
 use super::*;
-use crate::hub::{backoff, jitter, poll, wait_for};
+use crate::hub::{poll, wait_for};
 use crate::{Evidence, Pinned, RangeSource, Sink, transfer_pinned};
 use rlq_vault::records;
 use std::{ops::Range, time::SystemTime};
@@ -9,22 +9,20 @@ use std::{ops::Range, time::SystemTime};
 struct Ranges<'a> {
     source: &'a FileSource,
     on_resume: &'a mut dyn FnMut() -> Result<()>,
-    attempts: web::Attempts,
-    delay: Option<u64>,
+    transfer: &'a mut Transfer,
+    remaining: u64,
 }
 
 impl RangeSource<()> for Ranges<'_> {
     fn interrupted(&mut self) -> Result<()> {
-        if self.source.traffic.as_ref().is_some_and(|t| t.paused()) {
+        if !self.transfer.budget.permits(self.remaining) {
+            return Err(Error::Interrupted);
+        }
+        if self.transfer.traffic.as_ref().is_some_and(|t| t.paused()) {
             return Ok(());
         }
-        match self
-            .attempts
-            .decide(0, false, false, self.delay.take(), jitter())
-        {
-            web::Decision::WaitMillis(ms) => backoff(ms),
-            _ => Err(Error::Interrupted),
-        }
+        wait_retry(&mut self.transfer.attempts, self.transfer.delay.take())?;
+        (self.on_resume)()
     }
     fn revalidate(&mut self, _: &()) -> Result<()> {
         let s = self.source;
@@ -39,7 +37,7 @@ impl RangeSource<()> for Ranges<'_> {
         Err(Error::Replan)
     }
     fn committed(&mut self) {
-        self.attempts.progress();
+        self.transfer.attempts.progress();
     }
     fn open(&mut self, _: &(), range: Range<u64>) -> Result<Response<'_>> {
         poll()?;
@@ -47,7 +45,11 @@ impl RangeSource<()> for Ranges<'_> {
         if range.start >= range.end || range.end > s.size {
             return Err(Error::Invalid);
         }
-        if let Some(t) = &s.traffic {
+        self.remaining = s.size - range.start;
+        if !self.transfer.budget.permits(self.remaining) {
+            return Err(Error::Throttled);
+        }
+        if let Some(t) = &self.transfer.traffic {
             while t.wait()? {
                 (self.on_resume)()?;
                 let head = send(
@@ -90,7 +92,7 @@ impl RangeSource<()> for Ranges<'_> {
             206 => (),
             412 | 416 => return Err(Error::Replan),
             408 | 429 | 500..=599 => {
-                self.delay = header(&r, h::RETRY_AFTER)?
+                self.transfer.delay = header(&r, h::RETRY_AFTER)?
                     .and_then(|v| web::retry_after(&v, SystemTime::now()));
                 return Err(Error::Interrupted);
             }
@@ -109,8 +111,8 @@ impl RangeSource<()> for Ranges<'_> {
             return Err(Error::Invalid);
         }
         let body = Body {
-            budget: None,
-            traffic: s.traffic.clone(),
+            budget: Some(self.transfer.budget.clone()),
+            traffic: self.transfer.traffic.clone(),
             runtime: s.runtime.clone(),
             response: r,
             pending: Default::default(),
@@ -146,12 +148,19 @@ impl FileSource {
     }
     pub fn resume(
         &self,
+        transfer: &mut Transfer,
         reference: &str,
         sink: &mut impl Sink,
         mut on_resume: impl FnMut() -> Result<()>,
         mut verify: impl FnMut() -> Result<()>,
         report: impl FnMut(u64),
     ) -> Result<String> {
+        if transfer.size != self.size {
+            return Err(Error::Replan);
+        }
+        if transfer.traffic.is_none() {
+            transfer.traffic = self.traffic.clone()
+        }
         let pinned = Pinned {
             file: &(),
             evidence: &Evidence::Sha256(reference.to_owned()),
@@ -161,8 +170,8 @@ impl FileSource {
         let mut ranges = Ranges {
             source: self,
             on_resume: &mut on_resume,
-            attempts: Default::default(),
-            delay: None,
+            transfer,
+            remaining: self.size,
         };
         transfer_pinned(
             pinned,

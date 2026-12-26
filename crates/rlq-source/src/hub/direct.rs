@@ -169,35 +169,76 @@ fn screened(mut body: impl Read, size: u64) -> Result<impl Read> {
 fn send(runtime: &Runtime, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
     let mut attempts = web::Attempts::default();
     loop {
+        let mut delay = None;
         let next = request.try_clone().ok_or(Error::Invalid)?;
-        let (status, delay) = match super::drive(runtime, async {
-            next.send().await.map_err(|e| {
-                if e.is_timeout() || e.is_connect() {
-                    Error::Interrupted
-                } else {
-                    Error::Unavailable
-                }
-            })
-        }) {
-            Ok(r) => {
-                gate(&r)?;
-                let status = r.status().as_u16();
-                if !matches!(status, 408 | 429 | 500..=599) {
-                    return Ok(r);
-                }
-                (
-                    status,
-                    header(&r, h::RETRY_AFTER)?
-                        .and_then(|v| web::retry_after(&v, std::time::SystemTime::now())),
-                )
-            }
-            Err(Error::Interrupted) => (0, None),
-            Err(e) => return Err(e),
-        };
-        match attempts.decide(status, false, false, delay, super::jitter()) {
-            web::Decision::WaitMillis(ms) => super::backoff(ms)?,
-            _ => return Err(Error::Interrupted),
+        match send_once(runtime, next, &mut delay) {
+            Err(Error::Interrupted) => wait_retry(&mut attempts, delay)?,
+            result => return result,
         }
+    }
+}
+fn wait_retry(attempts: &mut web::Attempts, delay: Option<u64>) -> Result<()> {
+    match attempts.decide(0, false, false, delay, super::jitter()) {
+        web::Decision::WaitMillis(ms) => super::backoff(ms),
+        _ => Err(Error::Interrupted),
+    }
+}
+fn send_once(
+    runtime: &Runtime,
+    request: reqwest::RequestBuilder,
+    delay: &mut Option<u64>,
+) -> Result<reqwest::Response> {
+    let r = super::drive(runtime, async {
+        request.send().await.map_err(|e| {
+            if e.is_timeout() || e.is_connect() {
+                Error::Interrupted
+            } else {
+                Error::Unavailable
+            }
+        })
+    })?;
+    gate(&r)?;
+    if matches!(r.status().as_u16(), 408 | 429 | 500..=599) {
+        *delay = header(&r, h::RETRY_AFTER)?
+            .and_then(|v| web::retry_after(&v, std::time::SystemTime::now()));
+        return Err(Error::Interrupted);
+    }
+    Ok(r)
+}
+/// One reviewed transfer across all ranges and full streams. Even a short prefix consumed by
+/// access screening counts toward the cumulative payload allowance.
+pub struct Transfer {
+    attempts: web::Attempts,
+    delay: Option<u64>,
+    budget: super::PayloadBudget,
+    traffic: Option<super::traffic::Traffic>,
+    size: u64,
+}
+impl Transfer {
+    pub fn new(size: u64, allowance: u64) -> Result<Self> {
+        if size == 0 || allowance > size {
+            return Err(Error::Invalid);
+        }
+        Ok(Self {
+            attempts: Default::default(),
+            delay: None,
+            budget: super::PayloadBudget {
+                max: size.checked_add(allowance).ok_or(Error::Invalid)?,
+                received: Default::default(),
+            },
+            traffic: None,
+            size,
+        })
+    }
+    pub fn permits_restart(&self) -> bool {
+        self.budget.permits(self.size)
+    }
+    pub fn interrupted(&mut self) -> Result<()> {
+        super::poll()?;
+        if !self.permits_restart() {
+            return Err(Error::Interrupted);
+        }
+        wait_retry(&mut self.attempts, self.delay.take())
     }
 }
 impl FileSource {
@@ -315,8 +356,15 @@ impl FileSource {
         self,
         name: &str,
         reference: Option<String>,
+        transfer: &mut Transfer,
         write: impl FnMut(u64, &[u8]) -> Result<()>,
     ) -> Result<String> {
+        if transfer.size != self.size || !transfer.permits_restart() {
+            return Err(Error::Replan);
+        }
+        if transfer.traffic.is_none() {
+            transfer.traffic = self.traffic;
+        }
         let spec = web::Direct::new(name, self.size, self.size, reference)?;
         let mut request = self
             .client
@@ -325,13 +373,13 @@ impl FileSource {
         if let Some(tag) = &self.etag {
             request = request.header(h::IF_MATCH, tag);
         }
-        let r = send(&self.runtime, request)?;
+        let r = send_once(&self.runtime, request, &mut transfer.delay)?;
         if validate(&r)? != (self.size, self.etag) {
             return Err(Error::Replan);
         }
         let body = Body {
-            budget: None,
-            traffic: self.traffic,
+            budget: Some(transfer.budget.clone()),
+            traffic: transfer.traffic.clone(),
             runtime: self.runtime,
             response: r,
             pending: Default::default(),
