@@ -87,7 +87,7 @@ fn allocated(dir: &Directory, unit: u64, depth: u8, left: &mut usize) -> Result<
 }
 impl Context {
     pub fn space_plan(&self, size: &str, uses: &str, broad: bool) -> Result<SpacePlan> {
-        self.space_plan_for(size, uses, broad, None)
+        self.space_plan_for(size, uses, broad, None, None)
     }
     pub fn space_plan_for(
         &self,
@@ -95,6 +95,7 @@ impl Context {
         uses: &str,
         broad: bool,
         to: Option<&str>,
+        request: Option<EngineRequest>,
     ) -> Result<SpacePlan> {
         let capacity_bytes = size
             .strip_suffix("GB")
@@ -129,6 +130,17 @@ impl Context {
                 Ok((dst, unit, free, path))
             })
             .transpose()?;
+        let engine_review = request
+            .map(|req| {
+                let (v, path) = destination
+                    .as_ref()
+                    .map_or((&source, self.vault.as_path()), |(v, _, _, p)| {
+                        (v, Path::new(p))
+                    });
+                self.engine_budget(v, path, req)
+            })
+            .transpose()?;
+        let (engine_bytes, engine) = engine_review.unzip();
         let shared = match &destination {
             Some((dst, ..)) => shared_backing(&source.root, &dst.root)?,
             None => false,
@@ -246,6 +258,9 @@ impl Context {
         let budget = volume
             .as_ref()
             .map_or(capacity_bytes.saturating_sub(RESERVE), |v| v.budget_bytes);
+        let cost = engine_bytes.unwrap_or_default();
+        let engine_shortfall_bytes = cost.saturating_sub(budget);
+        let budget = budget.saturating_sub(cost);
         let mut remaining = budget;
         if !shared && !broad {
             for i in choose(&copies, remaining, true)? {
@@ -314,7 +329,9 @@ impl Context {
                 extra.checked_add(RESERVE).ok_or(Fault::Invalid)?
             },
             refresh_required: true,
-            engine_bytes: None,
+            engine_bytes,
+            engine,
+            engine_shortfall_bytes,
             destination_verified: false,
         })
     }

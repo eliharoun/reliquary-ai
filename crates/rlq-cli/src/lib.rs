@@ -519,6 +519,35 @@ fn recommendations(data: &Value, lines: &mut Vec<String>) {
         field(data, "observed_utc")
     ));
     lines.push(t("space-guide-note"));
+    if let Some(engine) = data.get("engine").filter(|v| v.is_object()) {
+        let status = if engine.get("installed").and_then(Value::as_bool) == Some(true) {
+            "space-engine-installed"
+        } else if engine.get("reuse_staged").and_then(Value::as_bool) == Some(true) {
+            "space-engine-staged"
+        } else {
+            "space-engine-new"
+        };
+        lines.push(format!(
+            "{}  {}  {}",
+            t(status),
+            field(engine, "version"),
+            list(engine, "targets").join(", ")
+        ));
+        for (key, label) in [
+            ("engine_bytes", "space-engine-peak"),
+            ("engine_shortfall_bytes", "space-engine-short"),
+        ] {
+            if let Some(n) = data.get(key).and_then(Value::as_u64).filter(|n| *n > 0) {
+                lines.push(format!("{}  {}", t(label), memory_size(n)));
+            }
+        }
+        for missing in list(engine, "missing_digests") {
+            lines.push(format!("{}  {}", t("space-engine-digest"), missing));
+        }
+    } else {
+        lines.push(t("space-engine-unknown"));
+    }
+
     lines.push(format!(
         "{}  {}",
         t("space-new-peak"),
@@ -1410,6 +1439,16 @@ pub fn recover() -> ExitCode {
 
 #[derive(clap::Args)]
 struct SaveArgs {
+    #[arg(long,requires_all=["plan","verify_key"],conflicts_with_all=["folder","later"])]
+    engine_version: Option<String>,
+    #[arg(long,requires_all=["plan","engine_version"],conflicts_with_all=["folder","later"])]
+    verify_key: Option<String>,
+    #[arg(long,requires="engine_version",conflicts_with_all=["folder","later"])]
+    engine_from: Option<PathBuf>,
+    #[arg(long,requires="engine_version",conflicts_with_all=["folder","later","all_engines"])]
+    engine_target: Option<String>,
+    #[arg(long,requires="engine_version",conflicts_with_all=["folder","later"])]
+    all_engines: bool,
     #[arg(long, requires = "folder")]
     resume_check: Option<String>,
     #[arg(long, requires = "folder")]

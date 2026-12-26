@@ -298,3 +298,84 @@ impl Context {
         })
     }
 }
+
+/// Explicit credentials for a read-only planner check. Never serialised.
+pub struct EngineRequest {
+    pub version: String,
+    pub key: String,
+    pub from: Option<PathBuf>,
+    pub target: Option<String>,
+    pub all: bool,
+}
+impl Context {
+    pub(super) fn engine_budget(
+        &self,
+        v: &Vault,
+        destination: &Path,
+        request: EngineRequest,
+    ) -> Result<(u64, EngineBudget)> {
+        let EngineRequest {
+            version,
+            key,
+            from,
+            target,
+            all,
+        } = request;
+        if self.caller != "cli"
+            || self.kit.is_some()
+            || !rlq_engine::release::stable_tag(&version)
+            || (all && target.is_some())
+        {
+            return Err(Fault::Invalid);
+        }
+        records::public(&key).map_err(|_| Fault::UnknownIdentity)?;
+        if let Some(source) = from {
+            let source = host_path(source)?;
+            for root in [&self.vault, &self.home, destination] {
+                separate(root, &source)?;
+            }
+            Destination::review(v, &version)?;
+            let dir = Directory::absolute(&source)?;
+            let plan = BundlePlan::review(&dir, &v.staging, &version, &key, all, target.as_deref())
+                .map_err(fault)?;
+            dir.verify()?;
+            v.unchanged()?;
+            Ok((
+                plan.peak_bytes,
+                EngineBudget {
+                    version: version.clone(),
+                    commit: plan.source().commit.clone(),
+                    targets: plan.targets().iter().map(|t| t.target.clone()).collect(),
+                    missing_digests: missing(&plan),
+                    installed: false,
+                    reuse_staged: plan.reusing(),
+                },
+            ))
+        } else {
+            let root = existing(&v.root, "engines")?.ok_or(Fault::Damage)?;
+            let releases = existing(&root, "llama.cpp")?.ok_or(Fault::Damage)?;
+            let dir = existing(&releases, &version)?.ok_or(Fault::Damage)?;
+            let set = rlq_engine::archive::stored::review_installed(
+                &dir,
+                &version,
+                &key,
+                all,
+                target.as_deref(),
+            )
+            .map_err(fault)?;
+            dir.verify()?;
+            v.unchanged()?;
+            Ok((
+                0,
+                EngineBudget {
+                    version,
+                    commit: set.commit,
+                    targets: set.targets,
+                    missing_digests: set.missing_digests,
+                    installed: true,
+                    reuse_staged: false,
+                },
+            ))
+        }
+    }
+}

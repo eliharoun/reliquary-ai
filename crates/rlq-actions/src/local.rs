@@ -1,4 +1,5 @@
 mod engine_add;
+pub use engine_add::EngineRequest;
 mod engine_cache;
 mod engine_evidence;
 mod engine_remove;

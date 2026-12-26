@@ -5260,6 +5260,43 @@
         ],
         "type": "string"
       },
+      "EngineBudget": {
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "installed": {
+            "type": "boolean"
+          },
+          "missing_digests": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reuse_staged": {
+            "type": "boolean"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "commit",
+          "targets",
+          "missing_digests",
+          "installed",
+          "reuse_staged"
+        ],
+        "type": "object"
+      },
       "Recommendation": {
         "properties": {
           "additional": {
@@ -5439,6 +5476,16 @@
       "destination_verified": {
         "type": "boolean"
       },
+      "engine": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/EngineBudget"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "engine_bytes": {
         "format": "uint64",
         "minimum": 0,
@@ -5446,6 +5493,11 @@
           "integer",
           "null"
         ]
+      },
+      "engine_shortfall_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
       },
       "extra_device_bytes": {
         "format": "uint64",
@@ -5498,6 +5550,7 @@
       }
     },
     "required": [
+      "engine_shortfall_bytes",
       "observed_utc",
       "recommendations",
       "new_peak_bytes",

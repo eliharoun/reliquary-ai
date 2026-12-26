@@ -76,7 +76,7 @@ Use a separately selected test vault and the current build. Running `cargo build
 | --- | --- |
 | `rlq fit sample --on "32GB Mac"` | Estimate memory without running a model. |
 | `rlq check --drill` | Check signed files offline and report outcomes. Exit 6 means the drill is incomplete. |
-| `rlq save --plan 250GB --for coding,writing` | Review dated model recommendations and backup costs offline. Add `--to /path/to/registered-vault` for checked replica status, volume-loss risks and a budget capped by current free space. A different volume can still share a physical disk. The estimate never counts a proposed copy as verified. Refresh each pinned choice with the displayed dry run in the intended vault. Engine costs remain unknown and excluded. |
+| `rlq save --plan 250GB --for coding,writing` | Review dated model recommendations and backup costs offline. Add `--to /path/to/registered-vault` for checked replica status, volume-loss risks and a budget capped by current free space. A different volume can still share a physical disk. The estimate never counts a proposed copy as verified. Refresh each pinned choice with the displayed dry run in the intended vault. Add a [signed engine estimate](#budget-for-engines) to include runtime costs. |
 | `rlq save --later OWNER/MODEL --dry-run` | Preview a private wish. Approve separately to store it. |
 | `rlq check --sources --dry-run` | Review the repositories and revisions that would be sent for public metadata checks. Approval permits a network request and private history update. |
 | `rlq pack export /absolute/path/pack.toml --dry-run` | Preview export of checked public Hub selections. A local-only entry blocks export. Keep the pack private unless you choose to share it. |
@@ -247,6 +247,15 @@ for both the standard and extended selections. Only a complete selection
 returns candidate assets. A stable release that points to a nightly build
 cannot supply a qualified bundle. Automatic acquisition and launch remain
 unavailable pending compatible stable assets and independent verification.
+
+### Budget for engines
+
+```sh
+rlq --offline save --plan 250GB --for coding,writing --engine-version v1.2.3 --verify-key KEY --engine-from /absolute/external/set
+rlq --offline save --plan 250GB --for vision --engine-version v1.2.3 --verify-key KEY --engine-target macos-arm64-metal
+```
+
+Use an independently verified public key. The first example reserves the additional peak storage for a new standard signed set. Without `--engine-from`, the planner requires a complete installed selection and charges zero additional bytes after verification. Select a single target with `--engine-target` or the extended set with `--all-engines`. Add `--to` to inspect a registered destination instead of the current vault. Without a version and key the cost stays unknown. Run a separate `engines add` preview for installation. No planner option installs or launches a runtime.
 
 ### Check the runtime for a model
 

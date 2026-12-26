@@ -57,6 +57,63 @@ fn selection(all: bool, only: Option<&str>) -> Result<Vec<&'static str>, Failure
             .collect())
     }
 }
+/// An installed target counts as present only with the matching signed
+/// source, exact payload closure and independently recomputed repair sets.
+/// This is storage evidence only. No loader or execution authority follows.
+pub struct StoredSelection {
+    pub commit: String,
+    pub targets: Vec<String>,
+    pub missing_digests: Vec<String>,
+}
+pub fn review_installed(
+    root: &Directory,
+    version: &str,
+    signer: &str,
+    all: bool,
+    only: Option<&str>,
+) -> Result<StoredSelection, Failure> {
+    let ids = selection(all, only)?;
+    root.require_local_write()?;
+    let before = root.entries()?;
+    let source = verify_source(root, version, signer)?;
+    if !source.recovery_verified {
+        return Err(Payload);
+    }
+    let mut missing_digests = Vec::new();
+    if !source.publisher_digest {
+        missing_digests.push("source.tar.gz".into());
+    }
+    let mut targets = Vec::new();
+    for id in ids {
+        let dir = root.child(id)?;
+        dir.require_local_write()?;
+        for name in ["engine.json", "engine.json.sig"] {
+            dir.require_private_data(name)?;
+        }
+        let item = checked(&dir, version, id, signer)?;
+        let e = item.evidence;
+        if e.commit != source.commit
+            || !e.recovery_verified
+            || closure(&dir.child("payload")?, "", &item.inv, true)? != item.inv.files.len()
+        {
+            return Err(Payload);
+        }
+        if !e.publisher_digest {
+            missing_digests.push(e.asset);
+        }
+        targets.push(e.target);
+        dir.verify()?;
+    }
+    if root.entries()? != before {
+        return Err(Payload);
+    }
+    root.verify()?;
+    Ok(StoredSelection {
+        commit: source.commit,
+        targets,
+        missing_digests,
+    })
+}
 impl<'a> BundlePlan<'a> {
     pub fn ready_name(&self) -> &str {
         &self.ready

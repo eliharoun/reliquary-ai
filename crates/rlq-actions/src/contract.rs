@@ -972,7 +972,19 @@ pub struct Recommendation {
     pub peak_bytes: u64,
 }
 #[derive(Serialize, JsonSchema)]
+pub struct EngineBudget {
+    pub version: String,
+    pub commit: String,
+    pub targets: Vec<String>,
+    pub missing_digests: Vec<String>,
+    pub installed: bool,
+    pub reuse_staged: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
 pub struct SpacePlan {
+    pub engine: Option<EngineBudget>,
+    pub engine_shortfall_bytes: u64,
     pub observed_utc: String,
     pub recommendations: Vec<Recommendation>,
     pub new_peak_bytes: u64,

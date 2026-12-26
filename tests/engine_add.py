@@ -65,6 +65,9 @@ def exercise(root):
         return {p: p.lstat().st_mtime_ns for p in root.rglob("*")}
 
     call("vault", "create", "--yes")
+    dest=root/"second"
+    subprocess.run(["target/debug/reliquary","--vault",dest,"--json","vault","create","--yes"],
+                   env=env,capture_output=True,timeout=45,check=True)
     base = ["engines", "add", version, "--from", source, "--verify-key", KEY]
     args = [*base, "--target", target]
     before = snapshot()
@@ -72,6 +75,26 @@ def exercise(root):
     call(*base[:-1], OTHER, "--target", target, "--dry-run", status=4)
     call(*base, "--dry-run", status=6)
     plan = call(*args, "--dry-run")
+    budget=["save","--plan","250GB","--for","coding","--engine-version",version,
+            "--engine-target",target,"--verify-key",KEY]
+    external=[*budget,"--engine-from",source]
+    estimate=call(*external)
+    assert estimate["engine_bytes"]==plan["peak_bytes"] and estimate["engine_shortfall_bytes"]==0
+    assert not estimate["engine"]["installed"] and estimate["engine"]["targets"]==[target]
+    assert estimate["engine"]["missing_digests"]==plan["input"]["missing_digests"]
+    other=call(*external,"--to",dest)
+    assert other["volume"]["proposed_bytes"]+other["new_peak_bytes"]+other["engine_bytes"]<=other["volume"]["budget_bytes"]
+    plain=subprocess.run(["target/debug/reliquary","--vault",vault,"--plain",*external],
+                         env=env,capture_output=True,timeout=45,check=True)
+    assert b"Additional peak storage" in plain.stdout and target.encode() in plain.stdout
+    assert str(source).encode() not in plain.stdout and KEY.encode() not in plain.stdout
+    small=call(*external[:2],"1GB",*external[3:])
+    assert small["engine_shortfall_bytes"]==plan["peak_bytes"] and small["new_peak_bytes"]==0
+    call(*budget[:-1],OTHER,"--engine-from",source,status=4)
+    call(*external,"--all-engines",status=2)
+    call(*external,"--yes",status=2)
+    call("save","sample","--engine-version",version,"--verify-key",KEY,status=2)
+    call("save","--later","test/repo","--verify-key",KEY,status=2)
     assert before == snapshot()
     assert not plan["execution"] and not plan["network"] and plan["trust_change"]
     assert plan["peak_bytes"] > plan["copy_bytes"] > 79800
@@ -83,6 +106,7 @@ def exercise(root):
     call(*replay, status=2)
     archive.write_bytes(original[:-1]+bytes([original[-1]^1]))
     call(*replay, *args, status=6)
+    call(*external,status=6)
     assert not (vault/"engines").exists()
     archive.write_bytes(original)
     call(*replay, *args)
@@ -99,6 +123,13 @@ def exercise(root):
     assert all(len(value) == 172 for value in receipts.values())
     assert all(value.encode() not in saved.read_bytes() for value in receipts.values())
     before = snapshot()
+    present=call(*budget)
+    assert present["engine_bytes"]==0 and present["engine"]["installed"]
+    assert call(*external,"--to",dest)["engine_bytes"]>0
+    call(*budget,"--to",dest,status=6)
+    assert present["engine"]["commit"]==plan["input"]["commit"]
+    call(*budget[:-1],OTHER,status=4)
+    call(*external,status=4)
     call(*replay, *args, status=4)
     call(*args, "--yes", status=4)
     assert before == snapshot()
@@ -110,6 +141,8 @@ def exercise(root):
     installed.rename(stage)
     before = snapshot()
     retry = call(*args, "--dry-run")
+    staged=call(*external)
+    assert staged["engine_bytes"]==retry["peak_bytes"] and staged["engine"]["reuse_staged"]
     assert retry["input"]["reuse_staged"] and retry["copy_bytes"] == 0
     assert retry["peak_bytes"] < plan["peak_bytes"] and retry["files"] == plan["files"]
     assert snapshot() == before
@@ -141,6 +174,7 @@ def exercise(root):
     archive = installed/"source.tar.gz"
     raw = data.read_bytes()
     archive.write_bytes(b"short")
+    call(*budget,status=6)
     data.unlink()
     notice = installed/target/"payload/LICENSE"
     original = notice.read_bytes()
@@ -439,6 +473,11 @@ def matrix(root, interrupt=False):
 
         cli("vault", "create", "--yes")
         args = ["engines", "add", "v1.2.3", "--from", source, "--verify-key", public, *mode]
+        options=["save","--plan","250GB","--for","vision","--engine-version","v1.2.3","--verify-key",public]
+        if mode:
+            options.append("--all-engines")
+        forecast=cli(*options,"--engine-from",source)
+        assert len(forecast["engine"]["targets"])==expected and forecast["engine_bytes"]>0
         path = source/("linux-arm64-cudart" if mode else "linux-x64-vulkan")/"engine.json"
         signed = json.loads(path.read_bytes())
         sign(path, dict(signed, commit="b"*40))
@@ -451,6 +490,9 @@ def matrix(root, interrupt=False):
         else:
             cli(*args, "--yes")
         item, = cli("engines", "list", "--verify-key", public)["engine_versions"]
+        present=cli(*options)
+        assert present["engine"]["installed"] and present["engine_bytes"]==0
+        assert present["engine"]["targets"]==forecast["engine"]["targets"]
         assert len(item["inventories"]) == expected and not item["verified"]
         assert all(i["recovery_verified"] and not i["execution"] for i in item["inventories"])
         descriptor = (vault/".reliquary/vault.json").read_bytes()

@@ -339,6 +339,11 @@ fn menu_command(o: &Options, index: usize) -> Result<Option<Cmd>> {
         4 => Some(settings_menu(o)?),
         5 => None,
         6 => Some(Cmd::Save(Box::new(SaveArgs {
+            engine_version: None,
+            verify_key: None,
+            engine_from: None,
+            engine_target: None,
+            all_engines: false,
             resume_check: None,
             to: None,
             limit: None,
@@ -1192,6 +1197,11 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 return Err(Fault::Changed);
             }
             let SaveArgs {
+                engine_version,
+                verify_key,
+                engine_from,
+                engine_target,
+                all_engines,
                 resume_check: _,
                 limit,
                 between,
@@ -1211,6 +1221,25 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 include,
                 exclude,
             } = *args;
+            let engine = match (engine_version, verify_key) {
+                (Some(version), Some(key))
+                    if plan.is_some() && folder.is_none() && later.is_none() =>
+                {
+                    Some(EngineRequest {
+                        version,
+                        key,
+                        from: engine_from,
+                        target: engine_target,
+                        all: all_engines,
+                    })
+                }
+                (None, None)
+                    if engine_from.is_none() && engine_target.is_none() && !all_engines =>
+                {
+                    None
+                }
+                _ => return Err(Fault::Invalid),
+            };
             if let Some(repo) = later {
                 if revision != "main" {
                     return Err(Fault::Invalid);
@@ -1227,7 +1256,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                             &size,
                             &uses.ok_or(Fault::Invalid)?,
                             broader,
-                            to.as_deref()
+                            to.as_deref(),
+                            engine
                         )?)
                     )
                 }

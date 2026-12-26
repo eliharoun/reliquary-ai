@@ -336,7 +336,7 @@ chat-limit = This conversation has reached its limit. Clear this page to start a
 open-unavailable = No verified runtime is available for chat. Review memory requirements below.
 drill-incomplete = Offline drill incomplete. The app stayed offline. No runtime was launched. Network access, DNS, inherited handles and local sockets remain untested.
 space-preview = Existing backups to consider on a separate drive. Allow more for
-    filesystem overhead. Refresh model ratings and engine sizes before saving.
+    filesystem overhead. Refresh the estimates before saving.
     No second drive has been verified. A projected copy offers no protection yet.
 capacity_bytes = Drive capacity
 reserve_bytes = Safety reserve
@@ -599,3 +599,10 @@ space-why-coding = A compact instruction model designed for code.
 space-why-multilingual = A multilingual instruction model for drafting and translation.
 space-why-vision = A compact image and text model with the matching F16 projector.
 space-refresh = Review online in the intended vault
+space-engine-installed = Signed engine files already stored and checked
+space-engine-staged = Checked staged engine files can be reused with fresh approval
+space-engine-new = Allow for this signed engine set
+space-engine-peak = Additional peak storage for engines
+space-engine-short = Engine storage shortfall after the reserve
+space-engine-digest = No publisher checksum for
+space-engine-unknown = Engine storage is unknown and excluded from this budget.
