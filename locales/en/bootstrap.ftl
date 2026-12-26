@@ -703,3 +703,5 @@ fit-requested = Context exceeds the supported limit. Requested tokens
 fit-maximum = Maximum supported tokens
 fit-weight-files = Weight files in this set
 fit-aux-files = Companion files included
+fit-alternative = Smaller saved chat model at this context
+fit-local-review = Check its estimated fit on this computer before use.

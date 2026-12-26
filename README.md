@@ -571,6 +571,11 @@ When a set cannot support that context, its limit appears alongside
 the other results. If every estimate exceeds its limit, the command
 returns exit code 2 and reports the largest supported context.
 
+When a set is too large, the whole-vault view can suggest a saved
+chat model that needs less memory at the same context. The suggested
+command checks it on this computer. A single-model query stays scoped
+to that model. These estimates cannot establish that a model will run.
+
 On a registered vault, `rlq fit --remember --dry-run` previews a local
 capacity comparison. Approve it with `rlq fit --remember --yes`. The first
 update lists eligible chat models that fit installed memory. Later updates

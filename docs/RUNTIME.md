@@ -45,6 +45,8 @@ Use sysinfo, then an authorised verified engine's --list-devices where present. 
 | Runs, but slowly | Fits usable system plus supported independent graphics allocation with the actual backend and placement. |
 | Too big for this computer | Explain approximate required free memory and offer a smaller saved model or shorter supported context. |
 
+For a whole-vault fit report, suggest the lowest estimated memory requirement among other confirmed, declared chat entries that fit the same budget at exactly the same context. Exclude rough estimates and break ties by model ID. The suggestion concerns memory only. A scoped query must not scan additional models for suggestions.
+
 fit without a model lists all. Parse --on descriptions such as “32GB Mac”, “16GB laptop” and “RTX 4090 + 64GB” using versioned data. Unknown descriptions need clarification. Do not predict tokens per second. Record measured output only. On approved local state update compare a local hardware fingerprint to past capacity and display newly runnable models once on a new or stronger host. Never send or put this fingerprint on a portable journal. Pure read-only openings must remain non-mutating.
 
 ### Hypothetical graphics profiles

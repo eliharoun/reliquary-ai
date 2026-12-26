@@ -1252,6 +1252,24 @@ fn text(data: &Value) -> String {
             if let Some(n) = e.get("shorter_context").and_then(Value::as_u64) {
                 out.push_str(&format!("\n{}  {n}", t("fit-shorter")));
             }
+            if let Some(other) = row.get("smaller_model")
+                && let (Some(name), Some(id), Some(context), Some(bytes)) = (
+                    other.get("name").and_then(Value::as_str),
+                    other.get("model_id").and_then(Value::as_str),
+                    other.get("context").and_then(Value::as_u64),
+                    other.get("minimum_bytes").and_then(Value::as_u64),
+                )
+            {
+                out.push_str(&format!(
+                    "\n{}  {}\n{}  {}\n{}\nrlq fit {} --context {context}",
+                    t("fit-alternative"),
+                    safe(name),
+                    t("fit-memory"),
+                    memory_size(bytes),
+                    t("fit-local-review"),
+                    safe(id)
+                ));
+            }
         }
         return out;
     }

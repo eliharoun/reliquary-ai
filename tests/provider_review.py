@@ -12,9 +12,9 @@ import threading
 from https_gate import BIN,REPO,REV,tls
 from fit import text
 
-def gguf(elements=1,split=None):
-    ints={"llama.block_count":2,"llama.embedding_length":4096,"llama.attention.head_count":32,
-          "llama.attention.head_count_kv":8,"llama.context_length":4096}
+def gguf(elements=1,split=None,layers=2,limit=4096):
+    ints={"llama.block_count":layers,"llama.embedding_length":4096,"llama.attention.head_count":32,
+          "llama.attention.head_count_kv":8,"llama.context_length":limit}
     if split is not None:
         ints.update({"split.no":split,"split.count":2})
     strings={"general.architecture":"llama","tokenizer.ggml.model":"fixture",
@@ -205,6 +205,33 @@ def trial(root):
     assert entry["fingerprint"] not in json.dumps(run("vault","list"))
     assert entry["fingerprint"] not in json.dumps(run("log"))
     assert before==media()
+    # The same vault contains a declared small model and two local archives.
+    for label, layers, limit in [("heavy",256,8192),("tiny",1,4096)]:
+        folder=root/label
+        folder.mkdir()
+        (folder/(label+".gguf")).write_bytes(gguf(32,layers=layers,limit=limit))
+        run("add",folder,"--yes")
+    def compare(*args):
+        rows=run("fit",*args,"--on","4GB")["estimates"]
+        return {r["name"]:r for r in rows}
+    prior=snapshot()
+    opts=["--context","4096"]
+    rows=compare(*opts)
+    large=rows["heavy"]
+    small=rows["sample"]
+    assert large["estimate"]["rating"]=="too_large"
+    assert rows["tiny"]["chat_input"]=="archive_only"
+    assert large["smaller_model"]==dict(model_id=small["model_id"],name="sample",
+        context=4096,minimum_bytes=small["estimate"]["minimum_bytes"])
+    assert "smaller_model" not in small
+    assert "smaller_model" not in compare()["heavy"]
+    assert "smaller_model" not in compare("heavy",*opts)["heavy"]
+    human=subprocess.run([alias,"--vault",vault,"--plain","fit","--on","4GB",*opts],
+                         env=env,capture_output=True,check=True,timeout=30)
+    assert b"Smaller saved chat model" in human.stdout
+    assert ("rlq fit "+small["model_id"]+" --context 4096").encode() in human.stdout
+    assert snapshot()==prior
+    print("Same-context fit suggestions, archive exclusion and scoped read passed")
     print("Approved local fit baseline, one-time notice, no portable writes and replay refusal passed")
     print("Provider checks, same-name mismatch, config-only match refusal and no mutation passed")
 

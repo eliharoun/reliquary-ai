@@ -3,6 +3,44 @@ use rlq_fit::{Hardware, estimate};
 use rlq_model::{Candidate, Role};
 use std::collections::BTreeMap;
 
+// Only compare estimates from the same inventory and hardware snapshot.
+// Each confirmed model has at most one declared entry. Keep the two
+// smallest per context so an archive row can exclude its own model.
+fn suggest_smaller(rows: &mut [FitRow]) {
+    let mut choices = BTreeMap::<u64, Vec<SmallerModel>>::new();
+    for row in rows.iter() {
+        let Some(e) = &row.estimate else { continue };
+        if !matches!(row.chat_input, ChatInput::Declared)
+            || e.qualified
+            || e.rating == rlq_fit::Rating::TooLarge
+        {
+            continue;
+        }
+        let list = choices.entry(e.context).or_default();
+        list.push(SmallerModel {
+            model_id: row.model_id.clone(),
+            name: row.name.clone(),
+            context: e.context,
+            minimum_bytes: e.minimum_bytes,
+        });
+        list.sort_unstable_by(|a, b| {
+            (a.minimum_bytes, &a.model_id).cmp(&(b.minimum_bytes, &b.model_id))
+        });
+        list.truncate(2);
+    }
+    for row in rows {
+        if let Some(e) = &row.estimate
+            && e.rating == rlq_fit::Rating::TooLarge
+            && let Some(list) = choices.get(&e.context)
+        {
+            row.smaller_model = list
+                .iter()
+                .find(|c| c.model_id != row.model_id && c.minimum_bytes < e.minimum_bytes)
+                .cloned();
+        }
+    }
+}
+
 impl Context {
     pub fn fit(
         &self,
@@ -155,6 +193,7 @@ impl Context {
                     )
                 };
                 estimates.push(FitRow {
+                    smaller_model: None,
                     context_exceeded,
                     weight_files: variant.paths.len(),
                     auxiliary_files,
@@ -172,6 +211,7 @@ impl Context {
                     Some(estimate(other, aux, None, context, &host).map_err(|_| Fault::Invalid)?)
                 };
                 estimates.push(FitRow {
+                    smaller_model: None,
                     weight_files: other_files,
                     auxiliary_files,
                     context_exceeded: None,
@@ -192,6 +232,9 @@ impl Context {
                 .max_by_key(|r| r.maximum)
         {
             return Err(Fault::ContextExceeded(limit.clone()));
+        }
+        if selector.is_none() {
+            suggest_smaller(&mut estimates);
         }
         Ok(FitReport {
             hardware: host,
@@ -776,4 +819,42 @@ fn hardware_notices_require_a_transition() {
     assert!(changes(Some(&large), &large).is_empty());
     assert!(changes(Some(&large), &small).is_empty());
     assert!(changes(Some(&small), &state("small", &["a", "c"])).is_empty());
+}
+
+#[test]
+fn suggestions_exclude_uncertain_entries_and_break_ties_by_identity() -> Result<()> {
+    let host = Hardware::parse("4GB").map_err(|_| Fault::Invalid)?;
+    let row = |id: &str, chat_input, weights, qualified| -> Result<FitRow> {
+        let mut memory =
+            estimate(weights, 0, None, Some(512), &host).map_err(|_| Fault::Invalid)?;
+        memory.qualified = qualified;
+        Ok(FitRow {
+            model_id: id.into(),
+            name: "duplicate".into(),
+            variant: None,
+            chat_input,
+            estimate: Some(memory),
+            weight_files: 1,
+            auxiliary_files: 0,
+            context_exceeded: None,
+            smaller_model: None,
+        })
+    };
+    let mut rows = [
+        row("a", ChatInput::ArchiveOnly, 4 << 30, false)?,
+        row("other", ChatInput::Declared, 4 << 30, false)?,
+        row("unknown", ChatInput::Declared, 1, true)?,
+        row("incomplete", ChatInput::Incomplete, 2, false)?,
+        row("unconfirmed", ChatInput::Unconfirmed, 3, false)?,
+        row("c", ChatInput::Declared, 100, false)?,
+        row("b", ChatInput::Declared, 100, false)?,
+        row("a", ChatInput::Declared, 100, false)?,
+    ];
+    suggest_smaller(&mut rows);
+    let suggested = rows
+        .iter()
+        .filter_map(|r| r.smaller_model.as_ref().map(|m| m.model_id.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(suggested, ["b", "a"]);
+    Ok(())
 }

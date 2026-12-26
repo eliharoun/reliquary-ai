@@ -982,8 +982,17 @@ pub struct ContextExceeded {
     pub requested: u64,
     pub maximum: u64,
 }
+#[derive(Clone, Serialize, JsonSchema)]
+pub struct SmallerModel {
+    pub model_id: String,
+    pub name: String,
+    pub context: u64,
+    pub minimum_bytes: u64,
+}
 #[derive(Serialize, JsonSchema)]
 pub struct FitRow {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smaller_model: Option<SmallerModel>,
     pub weight_files: usize,
     pub auxiliary_files: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
