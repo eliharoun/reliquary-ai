@@ -51,6 +51,7 @@ help = Reliquary-ai · Local model archives
     fit [MODEL]                Estimate memory. Try --on "32GB Mac".
                                --context sets the number of tokens.
     engines list               List local engine folders without running them.
+    engines repair VERSION --verify-key KEY
     engines add VERSION --from DIRECTORY --verify-key KEY [--target TARGET | --all]
     engines cache VERSION TARGET --verify-key KEY
                                Copy signed data into private local storage.
@@ -553,3 +554,11 @@ engine-add-risk = Confirm the signing key independently. This stores non-executa
 engine-commit = Source commit
 engine-archive = Reviewed archive
 engine-missing = No publisher checksum
+
+plan-engines-repair = Repair stored engine files and recovery data
+engine-repair-risk = Confirm the original signing key independently. Repair uses signed records on this computer and updates damaged files in the selected version. An interruption can leave repairs unfinished.
+engine-blocks = Damaged data blocks
+engine-parity = Damaged recovery blocks
+engine-intact = All protected files passed verification.
+engine-metadata = Rebuild missing or damaged recovery information.
+engine-repair-blocked = This version cannot be repaired safely with the available data. Keep the originals and locate a verified copy. No repair was started.

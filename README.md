@@ -270,6 +270,25 @@ digests and stores the receipts in its private catalogue. It creates a
 local identity key if needed. Forgetting the vault removes those receipts.
 A completed installation does not establish that a runtime can safely run.
 
+### Repair a stored runtime version
+
+Use the installation computer with its original private catalogue and
+identity. Check the external signing key independently. Review the damage
+report and peak space before approving the second command.
+
+```sh
+rlq --offline --json engines repair VERSION --verify-key KEY --dry-run > repair.json
+rlq --offline --apply-plan repair.json --yes engines repair VERSION --verify-key KEY
+```
+
+A preview checks the source and all installed targets. Exit 6 with a
+block deficit means the affected set lacks enough intact recovery blocks.
+Keep the damaged files and look for a verified copy. Repair also refuses
+extra payload bytes, missing signed manifests and mismatched receipts.
+The command never contacts a model source or runs the stored programs.
+After an interruption obtain a fresh preview. In-place repairs can be
+partly complete.
+
 The Unix supervision tests start disposable copies of the test executable.
 They require permission to create and signal their own process groups.
 Run `cargo test --locked -p rlq-engine f25_orphan_prevention` to exercise

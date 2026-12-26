@@ -231,6 +231,71 @@ fn library(name: &str, target: &str) -> bool {
                 .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
         })
 }
+/// Authenticate the original manifest even if the archive or payload is
+/// missing. A separate host receipt is required before using either index.
+pub struct RepairInventory {
+    pub commit: String,
+    pub manifest_sha256: String,
+    pub assets: rlq_vault::disk::assets::Assets,
+}
+pub fn repair_inventory(
+    root: &Directory,
+    version: &str,
+    target: &str,
+    key: &str,
+) -> Result<RepairInventory, Failure> {
+    let is_source = target == "source";
+    let (name, signature) = if is_source {
+        ("source.json", "source.json.sig")
+    } else {
+        ("engine.json", "engine.json.sig")
+    };
+    let raw = bounded(root, name, 4 << 20)?;
+    let sig = bounded(root, signature, 88)?;
+    records::authenticate_runtime(key, &raw, &sig).map_err(|_| Authentication)?;
+    root.require_private_data(name)?;
+    root.require_private_data(signature)?;
+    let (commit, assets) = if is_source {
+        source::repair(&raw, version)?
+    } else {
+        for (entry, folder) in root.entries()? {
+            if !matches!(
+                (entry.as_str(), folder),
+                ("payload" | "repair", true)
+                    | ("engine.json" | "engine.json.sig" | "SHA256SUMS", false)
+            ) {
+                return Err(Payload);
+            }
+        }
+        let m: Manifest = serde_json::from_value(records::parse(&raw).map_err(|_| Payload)?)
+            .map_err(|_| Payload)?;
+        m.inventory(version, target)?;
+        let assets = m.assets()?;
+        (m.commit, assets)
+    };
+    Ok(RepairInventory {
+        commit,
+        manifest_sha256: records::digest(&raw),
+        assets,
+    })
+}
+pub fn verified_manifest(
+    root: &Directory,
+    version: &str,
+    target: &str,
+    key: &str,
+) -> Result<String, Failure> {
+    let check = checked(root, version, target, key)?;
+    if !check.evidence.recovery_verified
+        || closure(&root.child("payload")?, "", &check.inv, true)? != check.inv.files.len()
+    {
+        return Err(Payload);
+    }
+    for name in ["engine.json", "engine.json.sig"] {
+        root.require_private_data(name)?;
+    }
+    Ok(check.evidence.manifest_sha256)
+}
 pub fn verify(
     root: &Directory,
     version: &str,

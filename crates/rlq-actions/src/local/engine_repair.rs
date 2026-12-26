@@ -1,0 +1,236 @@
+//! A version is the unit of approval. Authenticate and assess every approved
+//! asset set before modifying even the first one.
+use super::*;
+use engine_cache::fault;
+use rlq_engine::archive::stored;
+use rlq_vault::{
+    disk::assets::{AssetCheck, AssetProof},
+    fsx::Phase,
+};
+
+pub(super) struct Review {
+    pub root: Directory,
+    pub vault: Uuid,
+    pub peak: u64,
+    pub baseline: String,
+    pub damage: Vec<EngineDamage>,
+}
+struct Component {
+    target: String,
+    inventory: stored::RepairInventory,
+    proof: AssetProof,
+    check: AssetCheck,
+}
+
+fn with_root<T>(
+    version: &Directory,
+    name: &str,
+    read: impl FnOnce(&Directory) -> Result<T>,
+) -> Result<T> {
+    if name == "source" {
+        read(version)
+    } else {
+        read(&version.child(name)?)
+    }
+}
+fn members(dir: &Directory, receipts: &std::collections::BTreeMap<String, String>) -> Result<()> {
+    if !receipts.contains_key("source") || !(2..=18).contains(&receipts.len()) {
+        return Err(Fault::UnknownIdentity);
+    }
+    let mut count = 1;
+    for (name, folder) in dir.entries()? {
+        match (name.as_str(), folder) {
+            ("source.json" | "source.json.sig" | "source.tar.gz" | "SHA256SUMS", false)
+            | ("repair", true) => (),
+            (_, true) if name != "source" && receipts.contains_key(&name) => count += 1,
+            _ => return Err(Fault::Damage),
+        }
+    }
+    if count != receipts.len() {
+        return Err(Fault::Damage);
+    }
+    dir.verify()?;
+    Ok(())
+}
+impl Context {
+    pub fn select_engine_repair(&mut self, version: String, key: String) -> Result<Input> {
+        if self.caller != "cli" || self.kit.is_some() || !rlq_engine::release::stable_tag(&version)
+        {
+            return Err(Fault::Invalid);
+        }
+        let public = records::public(&key).map_err(|_| Fault::UnknownIdentity)?;
+        self.engine_key = Some(key);
+        Ok(Input::RepairEngine {
+            version,
+            signer: records::digest(public.as_bytes()),
+        })
+    }
+    pub(super) fn runtime_repair(
+        &self,
+        input: &Input,
+        catalogue: &Catalogue,
+        apply: Option<(&Plan, Uuid, Uuid)>,
+    ) -> Result<Review> {
+        let Input::RepairEngine { version, signer } = input else {
+            return Err(Fault::Invalid);
+        };
+        if self.caller != "cli" || self.kit.is_some() || !rlq_engine::release::stable_tag(version) {
+            return Err(Fault::Invalid);
+        }
+        let key = self.engine_key.as_deref().ok_or(Fault::UnknownIdentity)?;
+        if records::digest(
+            records::public(key)
+                .map_err(|_| Fault::UnknownIdentity)?
+                .as_bytes(),
+        ) != *signer
+        {
+            return Err(Fault::UnknownIdentity);
+        }
+        let v = self.open()?;
+        let tx = apply.map(|(_, host, _)| v.writer(host)).transpose()?;
+        let receipts = catalogue
+            .engine_recovery
+            .get(&v.id.to_string())
+            .and_then(|r| r.get(version))
+            .ok_or(Fault::UnknownIdentity)?;
+        let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
+        let host_key = local
+            .identity_key(false)
+            .map_err(|_| Fault::UnknownIdentity)?
+            .public_key();
+        let dir = v
+            .root
+            .child("engines")?
+            .child("llama.cpp")?
+            .child(version)?;
+        members(&dir, receipts)?;
+        let mut parts = vec![];
+        let mut damage = vec![];
+        let mut peak = 0u64;
+        let mut commit = None;
+        for (name, receipt) in receipts {
+            let part = with_root(&dir, name, |root| {
+                let inventory =
+                    stored::repair_inventory(root, version, name, key).map_err(fault)?;
+                let scope = engine_add::recovery_scope(
+                    &v,
+                    version,
+                    signer,
+                    name,
+                    &inventory.manifest_sha256,
+                )?;
+                let proof = inventory
+                    .assets
+                    .authenticate_receipt(&scope, receipt, &host_key)
+                    .map_err(|_| Fault::UnknownIdentity)?;
+                let check = inventory
+                    .assets
+                    .assess(root, &proof)
+                    .map_err(stored::Failure::from)
+                    .map_err(fault)?;
+                Ok(Component {
+                    target: name.clone(),
+                    inventory,
+                    proof,
+                    check,
+                })
+            })?;
+            if commit.as_ref().is_some_and(|s| s != &part.inventory.commit)
+                || (apply.is_some() && !part.check.repairable())
+            {
+                return Err(Fault::Damage);
+            }
+            commit = Some(part.inventory.commit.clone());
+            peak = peak
+                .checked_add(part.check.peak_bytes)
+                .ok_or(Fault::Invalid)?;
+            let r = &part.check.report;
+            damage.push(EngineDamage {
+                target: name.clone(),
+                intact: part.check.intact(),
+                repairable: part.check.repairable(),
+                deficit: r.deficit,
+                long_files: r.long_files,
+                differing_files: r.differing_files,
+                damaged_blocks: r.damaged_blocks,
+                damaged_recovery: r.damaged_recovery,
+                valid_indexes: r.index_valid,
+                sums_match: r.sums_match,
+                lengths_changed: r.lengths_changed,
+                recovery_length_changed: r.recovery_length_changed,
+                manifest_sha256: part.inventory.manifest_sha256.clone(),
+            });
+            parts.push(part);
+        }
+        if damage.iter().any(|d| !d.repairable) {
+            peak = 0;
+        }
+        let observations = parts
+            .iter()
+            .map(|p| &p.check.observation)
+            .collect::<Vec<_>>();
+        let baseline = digest(&(v.descriptor_digest(), &host_key, &damage, observations))?;
+        members(&dir, receipts)?;
+        v.unchanged()?;
+        if let (Some((p, _, id)), Some(tx)) = (apply, tx.as_ref()) {
+            if p.vault_id != Some(v.id.to_string())
+                || p.device != dir.identity().device
+                || p.directory != dir.identity().inode
+                || p.baseline != digest(&(&baseline, catalogue))?
+                || p.peak_bytes != peak
+                || p.engine_damage != damage
+            {
+                return Err(Fault::Changed);
+            }
+            if Timestamp::now().as_second() >= p.expires_at {
+                return Err(Fault::Expired);
+            }
+            let (unit, free) = dir.available()?;
+            rlq_vault::fsx::space([peak], unit, free, false)
+                .map_err(|_| Fault::InsufficientSpace)?;
+            tx.record(id, Phase::Intent, "engines_repair")?;
+            for part in parts {
+                if part.check.intact() {
+                    continue;
+                }
+                tx.verify()?;
+                with_root(&dir, &part.target, |root| {
+                    let current = stored::repair_inventory(root, version, &part.target, key)
+                        .map_err(fault)?;
+                    if current.manifest_sha256 != part.inventory.manifest_sha256 {
+                        return Err(Fault::Changed);
+                    }
+                    part.inventory
+                        .assets
+                        .repair(root, &part.proof, &part.check, tx)
+                        .map_err(stored::Failure::from)
+                        .map_err(fault)
+                })?;
+            }
+            members(&dir, receipts)?;
+            for item in &damage {
+                let current = if item.target == "source" {
+                    stored::verify_source(&dir, version, key)
+                        .map_err(fault)?
+                        .manifest_sha256
+                } else {
+                    let root = dir.child(&item.target)?;
+                    stored::verified_manifest(&root, version, &item.target, key).map_err(fault)?
+                };
+                if current != item.manifest_sha256 {
+                    return Err(Fault::Changed);
+                }
+            }
+            members(&dir, receipts)?;
+            tx.verify()?;
+            tx.record(id, Phase::Completed, "engines_repair")?;
+        }
+        Ok(Review {
+            root: dir,
+            vault: v.id,
+            peak,
+            baseline,
+            damage,
+        })
+    }
+}

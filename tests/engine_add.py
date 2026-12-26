@@ -31,7 +31,7 @@ def exercise(root):
                            env=env, capture_output=True, timeout=45)
         assert r.returncode == status, (args[:2], r.returncode, r.stdout[:500], r.stderr[:250])
         assert KEY.encode() not in r.stdout+r.stderr and str(source).encode() not in r.stdout
-        return json.loads(r.stdout).get("data")
+        return json.loads(r.stdout).get("error" if status else "data")
 
     def snapshot():
         return {p: p.lstat().st_mtime_ns for p in root.rglob("*")}
@@ -74,7 +74,52 @@ def exercise(root):
     call(*replay, *args, status=4)
     call(*args, "--yes", status=4)
     assert before == snapshot()
+    repair = ["engines", "repair", version, "--verify-key", KEY]
+    clean = call(*repair, "--dry-run")
+    assert clean["peak_bytes"] == 0 and all(x["intact"] for x in clean["engine_damage"])
+    assert snapshot() == before
+    data = installed/target/"payload/bin/llama-server"
+    archive = installed/"source.tar.gz"
+    raw = data.read_bytes()
+    archive.write_bytes(b"short")
+    data.unlink()
+    notice = installed/target/"payload/LICENSE"
+    original = notice.read_bytes()
+    notice.write_bytes(bytes(len(original)))
+    before = snapshot()
+    call(*repair[:-1], OTHER, "--yes", status=4)
+    blocked = call(*repair, "--yes", status=6)
+    assert sum(i["deficit"] for i in blocked["inspection"]) == 1
+    assert any(i["repairable"] for i in blocked["inspection"])
+    assert snapshot() == before and archive.read_bytes() == b"short" and not data.exists()
+    notice.write_bytes(original)
+    (installed/target/"repair/index.bin").unlink()
+    before = snapshot()
+    preview = call(*repair, "--dry-run")
+    assert snapshot() == before and preview["peak_bytes"] > 0
+    assert not preview["network"] and not preview["execution"]
+    assert sum(x["damaged_blocks"] for x in preview["engine_damage"]) == 3
+    saved.write_text(json.dumps(preview))
+    archive.write_bytes(b"alter")
+    call(*replay, *repair, status=4)
+    assert archive.read_bytes() == b"alter" and not data.exists()
+    store = root/"state/drives.json"
+    backup = store.read_bytes()
+    receipts[target] = receipts["source"]
+    store.write_text(json.dumps(catalogue))
+    before = snapshot()
+    call(*repair, "--yes", status=4)
+    assert snapshot() == before
+    store.write_bytes(backup)
+    saved.write_text(json.dumps(call(*repair, "--dry-run")))
+    call(*replay, *repair)
+    assert data.read_bytes() == raw and data.stat().st_mode & 0o777 == 0o600
+    assert archive.read_bytes() == (source/"source.tar.gz").read_bytes()
+    assert all(x["intact"] for x in call(*repair, "--dry-run")["engine_damage"])
+    call(*replay, *repair, status=4)
+    call("engines", "list", "--verify-key", KEY)
     call("vault", "forget", vault_id, "--yes")
+    call(*repair, "--dry-run", status=4)
     assert "engine_recovery" not in json.loads((root/"state/drives.json").read_bytes())
 
 
@@ -148,7 +193,7 @@ def matrix(root):
             r = subprocess.run(["target/debug/reliquary", "--vault", vault, "--json", *args],
                                capture_output=True, env=env, timeout=120)
             assert r.returncode == status, (r.returncode, r.stdout[:500], r.stderr[:250])
-            return json.loads(r.stdout).get("data")
+            return json.loads(r.stdout).get("error" if status else "data")
 
         cli("vault", "create", "--yes")
         args = ["engines", "add", "v1.2.3", "--from", source, "--verify-key", public, *mode]
@@ -183,8 +228,23 @@ def matrix(root):
             raw = b64decode(value, validate=True)
             assert raw[:64] == hashes
             verifier.verify(raw[64:], b"Reliquary-ai local runtime recovery v1\n"+binding+checksums+hashes)
+        version = vault/"engines/llama.cpp/v1.2.3"
+        library = (version/"windows-arm64-cudart/payload/cudart64_13.dll" if mode
+                   else version/"windows-x64-cpu/payload/bin/llama-server.exe")
+        reference = library.read_bytes()
+        library.unlink()
+        broken = version/"linux-x64-cpu/repair/index.bin"
+        broken.write_bytes(b"broken")
+        repair = ["engines", "repair", "v1.2.3", "--verify-key", public]
+        preview = cli(*repair, "--dry-run")
+        assert len(preview["engine_damage"]) == expected+1
+        assert sum(not item["intact"] for item in preview["engine_damage"]) == 2
+        cli(*repair, "--yes")
+        assert library.read_bytes() == reference
+        assert broken.read_bytes() == broken.with_name("index.copy.bin").read_bytes()
         logs = list((vault/".reliquary/journal").glob("*.jsonl"))
         events = [json.loads(line) for log in sorted(logs) for line in log.read_text().splitlines()]
+        assert [e["phase"] for e in events if e["action"] == "engines_repair"] == ["intent", "completed"]
         assert [e["phase"] for e in events if e["action"] == "engines_add"] == [
             "intent", "prepared", "promoted", "completed"]
 

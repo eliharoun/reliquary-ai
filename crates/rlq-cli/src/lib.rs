@@ -232,6 +232,11 @@ enum Cmd {
 }
 #[derive(Subcommand)]
 enum EngineCmd {
+    Repair {
+        version: String,
+        #[arg(long)]
+        verify_key: String,
+    },
     Add {
         version: String,
         #[arg(long)]

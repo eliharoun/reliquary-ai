@@ -40,6 +40,29 @@ fn summary(p: &Plan) -> String {
     }];
     field(&mut rows, "destination", &p.destination);
     match &p.input {
+        Input::RepairEngine { version, signer } => {
+            field(&mut rows, "engine-release", version);
+            field(&mut rows, "engine-signer", signer);
+            for item in &p.engine_damage {
+                field(&mut rows, "engine-target", &item.target);
+                if item.intact {
+                    rows.push(t("engine-intact"));
+                } else {
+                    field(&mut rows, "engine-blocks", &item.damaged_blocks.to_string());
+                    field(
+                        &mut rows,
+                        "engine-parity",
+                        &item.damaged_recovery.to_string(),
+                    );
+                    if !item.sums_match
+                        || item.valid_indexes != [true, true]
+                        || item.recovery_length_changed
+                    {
+                        rows.push(t("engine-metadata"));
+                    }
+                }
+            }
+        }
         Input::AddEngine {
             version,
             signer,

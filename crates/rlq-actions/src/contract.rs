@@ -90,6 +90,10 @@ pub struct Alternative {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
+    RepairEngine {
+        version: String,
+        signer: String,
+    },
     AddEngine {
         version: String,
         target: Option<String>,
@@ -227,6 +231,7 @@ pub enum Input {
 impl Input {
     pub fn id(&self) -> &'static str {
         match self {
+            Self::RepairEngine { .. } => "engines.repair",
             Self::AddEngine { .. } => "engines.add",
             Self::CacheEngine { clear: true, .. } => "engines.clear-cache",
             Self::CacheEngine { .. } => "engines.cache",
@@ -388,7 +393,26 @@ pub struct KitPlan {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct EngineDamage {
+    pub repairable: bool,
+    pub deficit: u64,
+    pub long_files: u64,
+    pub differing_files: u64,
+    pub target: String,
+    pub intact: bool,
+    pub damaged_blocks: u64,
+    pub damaged_recovery: u64,
+    pub valid_indexes: [bool; 2],
+    pub sums_match: bool,
+    pub lengths_changed: u64,
+    pub recovery_length_changed: bool,
+    pub manifest_sha256: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Plan {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub engine_damage: Vec<EngineDamage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pack_items: Vec<RemotePlan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1517,6 +1517,27 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "repair_engine",
+            "type": "string"
+          },
+          "signer": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "version",
+          "signer"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "add_engine",
             "type": "string"
           },
@@ -2696,6 +2717,83 @@
         ],
         "type": "string"
       },
+      "EngineDamage": {
+        "additionalProperties": false,
+        "properties": {
+          "damaged_blocks": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "damaged_recovery": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "deficit": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "differing_files": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "intact": {
+            "type": "boolean"
+          },
+          "lengths_changed": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "long_files": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "manifest_sha256": {
+            "type": "string"
+          },
+          "recovery_length_changed": {
+            "type": "boolean"
+          },
+          "repairable": {
+            "type": "boolean"
+          },
+          "sums_match": {
+            "type": "boolean"
+          },
+          "target": {
+            "type": "string"
+          },
+          "valid_indexes": {
+            "items": {
+              "type": "boolean"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          }
+        },
+        "required": [
+          "repairable",
+          "deficit",
+          "long_files",
+          "differing_files",
+          "target",
+          "intact",
+          "damaged_blocks",
+          "damaged_recovery",
+          "valid_indexes",
+          "sums_match",
+          "lengths_changed",
+          "recovery_length_changed",
+          "manifest_sha256"
+        ],
+        "type": "object"
+      },
       "Health": {
         "enum": [
           "changed",
@@ -2708,6 +2806,27 @@
       },
       "Input": {
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "repair_engine",
+                "type": "string"
+              },
+              "signer": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "version",
+              "signer"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {
@@ -4139,6 +4258,12 @@
       },
       "effect": {
         "$ref": "#/$defs/Effect"
+      },
+      "engine_damage": {
+        "items": {
+          "$ref": "#/$defs/EngineDamage"
+        },
+        "type": "array"
       },
       "execution": {
         "type": "boolean"

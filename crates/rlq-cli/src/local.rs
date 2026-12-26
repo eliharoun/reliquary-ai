@@ -914,6 +914,13 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         ),
         Some(Cmd::Engines {
             action:
+                EngineCmd::Repair {
+                    version,
+                    verify_key,
+                },
+        }) => cx.select_engine_repair(version, verify_key)?,
+        Some(Cmd::Engines {
+            action:
                 EngineCmd::Add {
                     version,
                     from,
@@ -1336,6 +1343,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         return Err(Fault::Invalid);
     }
     let mut warnings = match &input {
+        Input::RepairEngine { .. } => vec![t("engine-repair-risk")],
         Input::AddEngine {
             missing_digests, ..
         } => {
@@ -1415,6 +1423,13 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         } else {
             "kit-offer"
         }));
+    }
+    if matches!(input, Input::RepairEngine { .. }) && p.engine_damage.iter().any(|d| !d.repairable)
+    {
+        return Ok((
+            6,
+            json!({"schema":1,"action":action,"ok":false,"error":{"code":"DAMAGED","message":t("engine-repair-blocked"),"safe":t("safe"),"inspection":p.engine_damage,"next":["rlq engines list"]},"warnings":warnings}),
+        ));
     }
     if o.dry_run {
         return Ok((0, success(action, json!(p), &warnings)));

@@ -48,7 +48,7 @@ impl Source {
             self.asset_sha256.clone(),
         )?)
     }
-    fn audit(&self, input: &Directory, version: &str) -> Result<Stamp, Failure> {
+    fn inventory(&self, version: &str) -> Result<Inventory, Failure> {
         if self.version != 1
             || self.release != version
             || !stable_tag(version)
@@ -83,6 +83,10 @@ impl Source {
                 return Err(Payload);
             }
         }
+        Ok(inv)
+    }
+    fn audit(&self, input: &Directory, version: &str) -> Result<Stamp, Failure> {
+        let inv = self.inventory(version)?;
         let file = input.read(NAME)?;
         let stamp = Stamp::read(&file)?;
         if stamp.len != self.asset_bytes {
@@ -212,3 +216,11 @@ pub(super) fn verified(
 }
 #[cfg(test)]
 mod tests;
+
+pub(super) fn repair(raw: &[u8], version: &str) -> Result<(String, Assets), Failure> {
+    let manifest: Source =
+        serde_json::from_value(records::parse(raw).map_err(|_| Payload)?).map_err(|_| Payload)?;
+    manifest.inventory(version)?;
+    let assets = manifest.assets()?;
+    Ok((manifest.commit, assets))
+}

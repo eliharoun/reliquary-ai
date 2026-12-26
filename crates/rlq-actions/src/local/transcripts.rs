@@ -125,6 +125,7 @@ fn snapshot(home: &Directory, data: Option<&[u8]>, id: Uuid, time: i64) -> Resul
         trust_change: false,
         permanent: data.is_none(),
         download_bytes: 0,
+        engine_damage: vec![],
         pack_items: vec![],
         remote: None,
         removal: None,

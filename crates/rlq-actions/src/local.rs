@@ -1,5 +1,6 @@
 mod engine_add;
 mod engine_cache;
+mod engine_repair;
 mod journal;
 mod resume;
 mod storage;
@@ -722,6 +723,7 @@ impl Context {
         {
             return Err(Fault::Invalid);
         }
+        let mut engine_damage = vec![];
         let mut cache_destination = None;
         let mut copy_bytes = 0u64;
         #[cfg(feature = "https")]
@@ -809,6 +811,17 @@ impl Context {
             }
         }
         let (root, vault_id, baseline, peak) = match &input {
+            Input::RepairEngine { .. } => {
+                let review = self.runtime_repair(&input, &catalogue, None)?;
+                engine_damage = review.damage;
+                effect = Effect::Costly;
+                (
+                    review.root,
+                    Some(review.vault.to_string()),
+                    review.baseline,
+                    review.peak,
+                )
+            }
             Input::AddEngine { .. } => {
                 let review = self.bundle_review(&input, None)?;
                 copy_bytes = review.bytes;
@@ -1231,7 +1244,9 @@ impl Context {
             caller: self.caller.clone(),
             private_context: digest(&(&self.home, &self.vault))?,
             destination: match &input {
-                Input::AddEngine { version, .. } => format!("VAULT/engines/llama.cpp/{version}"),
+                Input::RepairEngine { version, .. } | Input::AddEngine { version, .. } => {
+                    format!("VAULT/engines/llama.cpp/{version}")
+                }
                 Input::CacheEngine { .. } => cache_destination.ok_or(Fault::Invalid)?,
                 Input::SaveComparison { .. } => {
                     format!("RELIQUARY_HOME/{}", compare::delivery::name(id))
@@ -1278,6 +1293,7 @@ impl Context {
             } else {
                 remote.as_ref().map_or(0, |r| r.bytes)
             },
+            engine_damage,
             pack_items,
             remote,
             removal,
@@ -1324,6 +1340,9 @@ impl Context {
         }
         if p.input != *input || p.plan_hash != p.digest()? || !approval.matches(p) {
             return Err(Fault::Changed);
+        }
+        if p.engine_damage.iter().any(|d| !d.repairable) {
+            return Err(Fault::Damage);
         }
         let id = records::id(&p.plan_id).map_err(|_| Fault::Invalid)?;
         let key = format!("{}.receipt", p.plan_id);
@@ -1415,6 +1434,13 @@ impl Context {
         let model_ids = Vec::new();
         let mut newly_fitting = None;
         let (vault_id, model_id) = match effective {
+            Input::RepairEngine { .. } => {
+                if p.engine_damage.iter().any(|d| !d.intact) {
+                    emit("repairing", None, 0);
+                }
+                let review = self.runtime_repair(effective, &catalogue, Some((p, host, id)))?;
+                (review.vault, None)
+            }
             Input::AddEngine { .. } => {
                 let review =
                     self.bundle_review(effective, Some((p, &mut catalogue, host, id, &local)))?;
@@ -2720,6 +2746,7 @@ impl Emergency {
             trust_change: false,
             permanent: false,
             download_bytes: 0,
+            engine_damage: vec![],
             pack_items: vec![],
             remote: None,
             removal: None,
