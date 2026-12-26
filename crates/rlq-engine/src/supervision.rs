@@ -39,11 +39,18 @@ mod signature;
 #[cfg(target_os = "macos")]
 pub use probe::network_probe_exit;
 
+#[cfg(any(test, target_os = "linux"))]
+mod namespace;
+#[cfg(target_os = "linux")]
+use namespace::native::Boundary;
+
 mod assets;
 use crate::archive::stored::SelectedCode;
 use crate::inputs::SelectedInputs;
 use assets::Assets;
 pub struct Launch {
+    #[cfg(all(test, target_os = "linux"))]
+    lifecycle_only: bool,
     application_offline: bool,
     #[cfg(feature = "gateway-http")]
     routes: Vec<String>,
@@ -55,6 +62,18 @@ pub struct Launch {
     keys: Object,
 }
 impl Launch {
+    #[cfg(target_os = "linux")]
+    fn linux_command(&self) -> io::Result<(Option<Boundary>, Command)> {
+        #[cfg(test)]
+        if self.lifecycle_only {
+            return Ok((None, Command::new(std::env::current_exe()?)));
+        }
+        Ok((
+            Some(Boundary::new()?),
+            namespace::native::command(&self.code.program().path)?,
+        ))
+    }
+
     // Intended Unix text contract only. No release has yet been qualified.
     // A socket endpoint has no TCP port and must never fall back to TCP.
     fn server_args(&self, key: &std::path::Path) -> io::Result<[OsString; 16]> {
@@ -365,8 +384,8 @@ impl Watcher {
         self.check()?;
         #[cfg(target_os = "macos")]
         let mut command = mac_server(&spec, &path, &spec.code.program().path)?;
-        #[cfg(not(target_os = "macos"))]
-        let mut command = Command::new(&spec.code.program().path);
+        #[cfg(target_os = "linux")]
+        let (boundary, mut command) = spec.linux_command()?;
         #[cfg(target_os = "macos")]
         probe::bounded_descriptors()?;
         spec.code.verify_cache(&spec.payload)?;
@@ -386,6 +405,8 @@ impl Watcher {
             .spawn()?;
         let group = Pid::from_child(&child);
         let job = Job {
+            #[cfg(target_os = "linux")]
+            boundary,
             assets,
             evidence,
             #[cfg(feature = "gateway-http")]
@@ -404,6 +425,16 @@ impl Watcher {
             child: Some(child),
             credential: Some(credential),
         };
+        #[cfg(target_os = "linux")]
+        if let Some(boundary) = &job.boundary {
+            boundary.wait(job.pid(), || {
+                job.watch.check()?;
+                if job.exited()? {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+                Ok(())
+            })?;
+        }
         job.watch.check()?;
         job.verify_launch()?;
         spec.code.verify_cache(&spec.payload)?;
@@ -438,6 +469,8 @@ impl Credential {
     }
 }
 pub struct Job {
+    #[cfg(target_os = "linux")]
+    boundary: Option<Boundary>,
     assets: Assets,
     evidence: crate::isolation::Evidence,
     #[cfg(feature = "gateway-http")]
@@ -470,6 +503,10 @@ impl Job {
         &self.evidence
     }
     fn verify_launch(&self) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        if let Some(boundary) = &self.boundary {
+            boundary.verify(self.pid())?;
+        }
         self.assets.check()?;
         self.credential
             .as_ref()
@@ -494,6 +531,11 @@ impl Job {
     }
     pub fn tick(&mut self) -> io::Result<Option<End>> {
         if self.child.is_none() {
+            self.stop()?;
+            return Ok(Some(End::Exited));
+        }
+        #[cfg(target_os = "linux")]
+        if self.exited()? {
             self.stop()?;
             return Ok(Some(End::Exited));
         }

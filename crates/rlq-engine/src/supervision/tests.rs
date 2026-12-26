@@ -158,6 +158,8 @@ fn watcher() -> Test {
     let generation = rlq_vault::layout::Vault::open(Directory::absolute(&vault_path)?)?
         .generation(&vault_path)?;
     let mut spec = Launch {
+        #[cfg(target_os = "linux")]
+        lifecycle_only: !Path::new("namespace").exists(),
         application_offline: true,
         #[cfg(feature = "gateway-http")]
         routes: [
@@ -356,6 +358,12 @@ fn owner() -> Test {
     std::process::exit(37)
 }
 #[test]
+#[cfg(target_os = "linux")]
+#[ignore = "requires a non-root Linux host with user and network namespaces"]
+fn linux_namespace_launch() -> Test {
+    run_cases(&[("namespace", "Cancelled")])
+}
+#[test]
 fn f25_orphan_prevention() -> Test {
     run_cases(&[
         ("cancel", "Cancelled"),
@@ -469,7 +477,7 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
                 keys.put_new(name, b"preserve")?;
                 dir.put_new("swapped", b"flag")?;
             }
-            if mode == "cancel" || mode == "stalled" {
+            if matches!(mode, "cancel" | "stalled" | "namespace") {
                 let ready = if mode == "stalled" {
                     "private/loading"
                 } else {
