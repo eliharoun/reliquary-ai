@@ -1,3 +1,4 @@
+mod engine_cache;
 mod storage;
 pub use storage::{StorageHint, storage_hints};
 mod transcripts;
@@ -34,6 +35,7 @@ use std::{
 use uuid::Uuid;
 
 pub struct Context {
+    engine_key: Option<String>,
     report: Option<compare::delivery::Bundle>,
     caller: String,
     kit: Option<(PathBuf, String)>,
@@ -424,6 +426,7 @@ impl Context {
             #[cfg(feature = "https")]
             web: None,
             caller: "cli".into(),
+            engine_key: None,
             report: None,
             kit: None,
             home,
@@ -548,7 +551,7 @@ impl Context {
                     .collect::<Vec<_>>();
                 let mut inventories = Vec::new();
                 if let Some(key) = verify_key {
-                    use rlq_engine::archive::stored::{CachePlan, Failure, verify};
+                    use rlq_engine::archive::stored::{CachePlan, verify};
                     let home = self.local(false)?;
                     for name in &targets {
                         let target = dir.child(name)?;
@@ -557,10 +560,7 @@ impl Context {
                                 .map(|p| json!(p)),
                             None => verify(&target, &version, name, key).map(|e| json!(e)),
                         };
-                        inventories.push(inspected.map_err(|e| match e {
-                            Failure::Authentication => Fault::UnknownIdentity,
-                            Failure::Payload => Fault::Damage,
-                        })?);
+                        inventories.push(inspected.map_err(engine_cache::fault)?);
                     }
                     dir.verify()?;
                 }
@@ -690,6 +690,7 @@ impl Context {
         {
             return Err(Fault::Invalid);
         }
+        let mut cache_destination = None;
         let mut copy_bytes = 0u64;
         #[cfg(feature = "https")]
         let mut web_retry_bytes = None;
@@ -776,6 +777,19 @@ impl Context {
             }
         }
         let (root, vault_id, baseline, peak) = match &input {
+            Input::CacheEngine { .. } => {
+                let review = self.cache_review(&input, None)?;
+                copy_bytes = review.bytes;
+                files = review.files;
+                effect = Effect::Costly;
+                cache_destination = Some(review.destination);
+                (
+                    review.root,
+                    Some(review.vault.to_string()),
+                    review.baseline,
+                    review.peak,
+                )
+            }
             Input::SaveComparison { .. } => {
                 let local = self.local(false)?.ok_or(Fault::Missing)?;
                 let (selection, bytes, peak) = self.report_bundle(&input)?.review(&local, id)?;
@@ -1168,6 +1182,7 @@ impl Context {
             caller: self.caller.clone(),
             private_context: digest(&(&self.home, &self.vault))?,
             destination: match &input {
+                Input::CacheEngine { .. } => cache_destination.ok_or(Fault::Invalid)?,
                 Input::SaveComparison { .. } => {
                     format!("RELIQUARY_HOME/{}", compare::delivery::name(id))
                 }
@@ -1271,7 +1286,17 @@ impl Context {
         if current.plan_hash != p.plan_hash {
             return Err(Fault::Changed);
         }
-        let local = self.local(true)?.ok_or(Fault::Storage)?;
+        let local = if matches!(
+            input,
+            Input::CacheEngine {
+                initialize: true,
+                ..
+            }
+        ) {
+            self.create_cache_home(p)?
+        } else {
+            self.local(true)?.ok_or(Fault::Storage)?
+        };
         let host = local.local_id(true)?;
         let _lock = local.lock(host)?;
         if optional(local.read(&key))?.is_some() {
@@ -1340,6 +1365,11 @@ impl Context {
         let model_ids = Vec::new();
         let mut newly_fitting = None;
         let (vault_id, model_id) = match effective {
+            Input::CacheEngine { .. } => {
+                let review = self.cache_review(effective, Some((p, &catalogue, &local)))?;
+                emit("promoted", None, review.bytes);
+                (review.vault, None)
+            }
             Input::SaveComparison { .. } => {
                 let vault = self.open()?;
                 if p.vault_id != Some(vault.id.to_string())
@@ -2063,6 +2093,7 @@ impl Context {
             if !matches!(
                 input,
                 Input::InstallClient { .. }
+                    | Input::CacheEngine { .. }
                     | Input::SaveComparison { .. }
                     | Input::Forget { .. }
                     | Input::RememberFit

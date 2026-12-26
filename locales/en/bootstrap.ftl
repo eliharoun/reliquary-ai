@@ -51,6 +51,8 @@ help = Reliquary-ai · Local model archives
     fit [MODEL]                Estimate memory. Try --on "32GB Mac".
                                --context sets the number of tokens.
     engines list               List local engine folders without running them.
+    engines cache VERSION TARGET --verify-key KEY
+                               Copy signed data into private local storage.
                                --check contacts GitHub for release metadata.
     vault create PATH [--name LABEL]     Set up a new vault.
     vault list | register PATH | forget ID
@@ -508,6 +510,12 @@ ask-prompt = Enter your question. Leave it blank to cancel.
 ask-confirm = Type the displayed address including the port to send, or Enter to cancel.
 ask-selected = Selected model
 ask-offline = Offline mode is on. Only the permission preview is available.
+plan-engines-cache = Check a signed runtime and keep a private local copy
+engine-cache-risk = Use a public key from an independent source. The copy stays non-executable and grants no trust for launch.
+engine-cache-home = Creates private local state on this computer.
+engine-release = Engine version
+engine-target = Engine target
+engine-signer = Public key fingerprint
 cache-match = Private cache data matches this signed inventory.
 cache-space = Estimated space for a private cache copy
 terminal-chat-help = /help for commands, /new to start again, /save to save, /quit to leave

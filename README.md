@@ -235,6 +235,23 @@ does not download binaries. A stable release that points to a nightly build
 cannot supply a qualified bundle. Engine installation and launch remain
 unavailable pending compatible stable assets and independent verification.
 
+To prepare a private data copy, substitute the exact version and target from
+the listing and the independently obtained key. Use a private directory for
+the saved plan, which includes the full file inventory and public fingerprint.
+
+```sh
+rlq --offline --json engines cache VERSION TARGET --verify-key KEY --dry-run > cache-plan.json
+rlq --offline --apply-plan cache-plan.json --yes engines cache VERSION TARGET --verify-key KEY
+```
+
+Review the destination, fingerprint, total bytes and available space before
+running the second command. The key must be supplied again at apply time.
+Unresolved static imports block this action. A matching existing cache is
+checked in place. A changed one stops the operation. The copy lives in
+`RELIQUARY_HOME` with private, non-executable files. The command preserves
+the vault, runs no engine and grants no persistent signer trust. Interrupted
+copies may leave private partial directories. Keep the original vault.
+
 The development verifier reads `engine.json`, its detached `engine.json.sig`
 and a separate `payload/` directory under each version and target. The
 signature is standard base64 Ed25519 over the UTF-8 bytes of

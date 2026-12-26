@@ -1505,6 +1505,35 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "cache_engine",
+            "type": "string"
+          },
+          "initialize": {
+            "type": "boolean"
+          },
+          "signer": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "version",
+          "target",
+          "signer",
+          "initialize"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "save_chat",
             "type": "string"
           }
@@ -2596,6 +2625,35 @@
       },
       "Input": {
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "cache_engine",
+                "type": "string"
+              },
+              "initialize": {
+                "type": "boolean"
+              },
+              "signer": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "version",
+              "target",
+              "signer",
+              "initialize"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {

@@ -60,6 +60,9 @@ def exercise(root):
         assert item["static_dependencies"]=="unresolved"
         assert not item["publisher_digest"] and not item["execution"]
         assert item["cache_present"] is False and item["cache_peak_bytes"] > len(raw)
+        before=stamps()
+        run(binary,"engines","cache","v1.2.3","macos-arm64-metal","--verify-key",KEY,"--yes",status=2)
+        assert before==stamps()
         key=item["cache_key"]
         assert len(key)==64 and set(key)<=set("0123456789abcdef")
         cache=root/"state"/("engine-cache-"+key)

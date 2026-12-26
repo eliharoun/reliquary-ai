@@ -40,6 +40,23 @@ fn summary(p: &Plan) -> String {
     }];
     field(&mut rows, "destination", &p.destination);
     match &p.input {
+        Input::CacheEngine {
+            version,
+            target,
+            signer,
+            initialize,
+        } => {
+            field(&mut rows, "engine-release", version);
+            field(&mut rows, "engine-target", target);
+            field(&mut rows, "engine-signer", signer);
+            field(&mut rows, "selected-files", &p.files.len().to_string());
+            if *initialize {
+                rows.push(t("engine-cache-home"));
+            }
+            if p.copy_bytes == 0 {
+                rows.push(t("cache-match"));
+            }
+        }
         Input::SaveChat => rows.push(t("chat-save-risk")),
         Input::ClearHistory => {
             rows.push(t("clear-chats-risk"));

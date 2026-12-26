@@ -232,6 +232,12 @@ enum Cmd {
 }
 #[derive(Subcommand)]
 enum EngineCmd {
+    Cache {
+        version: String,
+        target: String,
+        #[arg(long)]
+        verify_key: String,
+    },
     List {
         #[arg(long)]
         verify_key: Option<String>,

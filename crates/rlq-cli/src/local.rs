@@ -907,6 +907,14 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             json!(cx.fit(model.as_deref(), on.as_deref(), context)?)
         ),
         Some(Cmd::Engines {
+            action:
+                EngineCmd::Cache {
+                    version,
+                    target,
+                    verify_key,
+                },
+        }) => cx.select_engine_cache(version, target, verify_key)?,
+        Some(Cmd::Engines {
             action: EngineCmd::List { check, verify_key },
         }) => look!("engines.list", cx.engines(check, verify_key.as_deref())?),
         Some(Cmd::Recovery {
@@ -1289,6 +1297,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         return Err(Fault::Invalid);
     }
     let mut warnings = match &input {
+        Input::CacheEngine { .. } => vec![t("engine-cache-risk")],
         Input::InstallClient { registration } => vec![
             t("client-access"),
             t(if registration.inventory {

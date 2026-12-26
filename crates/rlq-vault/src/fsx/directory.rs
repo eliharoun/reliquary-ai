@@ -511,7 +511,15 @@ impl Directory {
         self.controlled()?;
         ensure(Stamp::read(&source)?.len == size)?;
         let mut remaining = size;
+        let mut until_check = 0u64;
         self.copy_tracked(path, source, expected, |bytes| {
+            if until_check < bytes {
+                if self.available()?.1 < remaining.saturating_add(2 << 30) {
+                    return Err(Failure(io::ErrorKind::StorageFull));
+                }
+                until_check = 8 << 20;
+            }
+            until_check = until_check.checked_sub(bytes).ok_or(INVALID)?;
             remaining = remaining.checked_sub(bytes).ok_or(INVALID)?;
             Ok(())
         })?;

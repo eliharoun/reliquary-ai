@@ -63,6 +63,8 @@ def exercise(root):
         review("unresolved")
     mid.write_bytes(clean)
     review("matched")
+    from engine_cache import exercise_cache
+    exercise_cache(root,vault,"v1.2.3","macos-arm64-metal",key,target)
     print("Signed macOS executable, transitive dependencies, missing library, path and version refusal passed")
 
 

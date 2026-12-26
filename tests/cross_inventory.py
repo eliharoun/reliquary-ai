@@ -100,6 +100,8 @@ def trial(root, windows, arm):
     shadow.unlink()
     image.write_bytes(clean)
     review("matched")
+    from engine_cache import exercise_cache
+    exercise_cache(root,vault,"v1.2.3",target,public,engine)
     print(target,"signed imports, missing transitive library, unsafe path, truncation and wrong CPU passed")
 
 

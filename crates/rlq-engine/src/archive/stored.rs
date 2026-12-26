@@ -63,12 +63,17 @@ enum DependencyStatus {
 
 #[derive(Debug)]
 pub enum Failure {
+    Space,
     Authentication,
     Payload,
 }
 impl From<rlq_vault::fsx::Failure> for Failure {
-    fn from(_: rlq_vault::fsx::Failure) -> Self {
-        Self::Payload
+    fn from(error: rlq_vault::fsx::Failure) -> Self {
+        if error.0 == std::io::ErrorKind::StorageFull {
+            Self::Space
+        } else {
+            Self::Payload
+        }
     }
 }
 use Failure::{Authentication, Payload};

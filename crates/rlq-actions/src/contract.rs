@@ -90,6 +90,12 @@ pub struct Alternative {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
+    CacheEngine {
+        version: String,
+        target: String,
+        signer: String,
+        initialize: bool,
+    },
     SaveChat,
     ClearHistory,
     ChatHistory {
@@ -212,6 +218,7 @@ pub enum Input {
 impl Input {
     pub fn id(&self) -> &'static str {
         match self {
+            Self::CacheEngine { .. } => "engines.cache",
             Self::SaveComparison { .. } => "compare.save",
             Self::InstallClient { .. } => "mcp.install",
             Self::SourceAlerts { .. } => "settings.source_alerts",

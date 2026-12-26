@@ -12,11 +12,13 @@ pub struct CachePlan<'a> {
     cache_present: bool,
     #[serde(skip)]
     binding: Binding<'a>,
+    #[serde(skip)]
+    files: BTreeMap<String, (u64, String)>,
 }
 
 struct Binding<'a> {
     source: &'a Directory,
-    home: &'a Directory,
+    home: Option<&'a Directory>,
     version: &'a str,
     signer: &'a str,
 }
@@ -50,7 +52,49 @@ impl<'a> CachePlan<'a> {
         if source.identity() == home.identity() {
             return Err(Payload);
         }
+        Self::prepare(
+            source,
+            Some(home),
+            home.available()?.0,
+            version,
+            target,
+            signer,
+        )
+    }
+
+    /// Space estimate only. No materialization until a private home is opened.
+    pub fn preview_new(
+        source: &'a Directory,
+        unit: u64,
+        version: &'a str,
+        target: &str,
+        signer: &'a str,
+    ) -> Result<Self, Failure> {
+        Self::prepare(source, None, unit, version, target, signer)
+    }
+
+    fn prepare(
+        source: &'a Directory,
+        home: Option<&'a Directory>,
+        unit: u64,
+        version: &'a str,
+        target: &str,
+        signer: &'a str,
+    ) -> Result<Self, Failure> {
         let data = checked(source, version, target, signer)?;
+        let mut files = BTreeMap::new();
+        for (path, size) in &data.inv.files {
+            files.insert(
+                format!("payload/{path}"),
+                (*size, data.inv.hashes.get(path).ok_or(Payload)?.clone()),
+            );
+        }
+        for (name, bytes) in [("engine.json", &data.raw), ("engine.json.sig", &data.sig)] {
+            files.insert(
+                name.to_string(),
+                (bytes.len() as u64, records::digest(bytes)),
+            );
+        }
         // The signed manifest binds all component digests, release, target and backend.
         let cache_key = records::digest(
             &serde_json::to_vec(&(
@@ -64,7 +108,8 @@ impl<'a> CachePlan<'a> {
         );
         let mut plan = Self {
             cache_key,
-            cache_peak_bytes: peak(&data, home.available()?.0)?,
+            files,
+            cache_peak_bytes: peak(&data, unit)?,
             cache_present: false,
             evidence: data.evidence,
             binding: Binding {
@@ -74,6 +119,7 @@ impl<'a> CachePlan<'a> {
                 signer,
             },
         };
+        let Some(home) = home else { return Ok(plan) };
         match home.child(&plan.name()) {
             Ok(existing) => {
                 plan.validate(&existing)?;
@@ -86,7 +132,19 @@ impl<'a> CachePlan<'a> {
         home.verify()?;
         Ok(plan)
     }
-    fn name(&self) -> String {
+    pub fn eligible(&self) -> bool {
+        self.evidence.static_dependencies == DependencyStatus::Matched
+    }
+    pub fn files(&self) -> &BTreeMap<String, (u64, String)> {
+        &self.files
+    }
+    pub fn peak_bytes(&self) -> u64 {
+        self.cache_peak_bytes
+    }
+    pub fn present(&self) -> bool {
+        self.cache_present
+    }
+    pub fn name(&self) -> String {
         format!("engine-cache-{}", self.cache_key)
     }
     fn validate(&self, root: &Directory) -> Result<(), Failure> {
@@ -130,16 +188,21 @@ impl<'a> CachePlan<'a> {
             version,
             signer,
         } = self.binding;
+        let home = home.ok_or(Payload)?;
         home.require_local_write()?;
         let data = checked(source, version, &self.evidence.target, signer)?;
-        if data.evidence.manifest_sha256 != self.evidence.manifest_sha256 {
+        if data.evidence.manifest_sha256 != self.evidence.manifest_sha256
+            || data.evidence.static_dependencies != self.evidence.static_dependencies
+        {
             return Err(Payload);
         }
         let name = self.name();
         if !self.cache_present {
             let (unit, free) = home.available()?;
+            if free < self.cache_peak_bytes.saturating_add(2 << 30) {
+                return Err(Failure::Space);
+            }
             if peak(&data, unit)? != self.cache_peak_bytes
-                || free < self.cache_peak_bytes.saturating_add(2 << 30)
                 || !matches!(
                     home.child(&name),
                     Err(rlq_vault::fsx::Failure(ErrorKind::NotFound))
@@ -165,6 +228,13 @@ impl<'a> CachePlan<'a> {
                 )?;
             }
             self.validate(&pending)?;
+            let final_source = checked(source, version, &self.evidence.target, signer)?;
+            if final_source.raw != data.raw
+                || final_source.sig != data.sig
+                || final_source.evidence.static_dependencies != self.evidence.static_dependencies
+            {
+                return Err(Payload);
+            }
             home.require_local_write()?;
             home.promote(&stage, pending.identity(), home, &name)?;
         }
