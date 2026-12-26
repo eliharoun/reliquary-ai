@@ -66,6 +66,10 @@ pub struct Alternative {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
+    SaveComparison {
+        blind: bool,
+        ranking: Vec<usize>,
+    },
     InstallClient {
         registration: Registration,
     },
@@ -176,6 +180,7 @@ pub enum Input {
 impl Input {
     pub fn id(&self) -> &'static str {
         match self {
+            Self::SaveComparison { .. } => "compare.save",
             Self::InstallClient { .. } => "mcp.install",
             Self::SourceAlerts { .. } => "settings.source_alerts",
             Self::RememberFit => "fit.remember",

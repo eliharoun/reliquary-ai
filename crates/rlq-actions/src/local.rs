@@ -30,6 +30,7 @@ use std::{
 use uuid::Uuid;
 
 pub struct Context {
+    report: Option<compare::delivery::Bundle>,
     caller: String,
     kit: Option<(PathBuf, String)>,
     #[cfg(feature = "https")]
@@ -341,6 +342,7 @@ impl Context {
             #[cfg(feature = "https")]
             web: None,
             caller: "cli".into(),
+            report: None,
             kit: None,
             home,
             vault,
@@ -682,6 +684,18 @@ impl Context {
             }
         }
         let (root, vault_id, baseline, peak) = match &input {
+            Input::SaveComparison { .. } => {
+                let local = self.local(false)?.ok_or(Fault::Missing)?;
+                let (selection, bytes, peak) = self.report_bundle(&input)?.review(&local, id)?;
+                copy_bytes = bytes;
+                files = selection;
+                (
+                    local,
+                    Some(self.open()?.id.to_string()),
+                    digest(&files)?,
+                    peak,
+                )
+            }
             Input::InstallClient { registration } => {
                 let review = self.install_review(registration)?;
                 (review.dir, Some(review.vault), review.baseline, review.peak)
@@ -1052,6 +1066,9 @@ impl Context {
             caller: self.caller.clone(),
             private_context: digest(&(&self.home, &self.vault))?,
             destination: match &input {
+                Input::SaveComparison { .. } => {
+                    format!("RELIQUARY_HOME/{}", compare::delivery::name(id))
+                }
                 Input::InstallClient { .. } => "CODEX_HOME/config.toml".into(),
                 Input::SourceAlerts { .. } | Input::RememberFit => {
                     self.home.to_str().ok_or(Fault::Invalid)?.into()
@@ -1218,6 +1235,17 @@ impl Context {
         let model_ids = Vec::new();
         let mut newly_fitting = None;
         let (vault_id, model_id) = match effective {
+            Input::SaveComparison { .. } => {
+                let vault = self.open()?;
+                if p.vault_id != Some(vault.id.to_string())
+                    || p.baseline != bound(digest(&p.files)?)?
+                {
+                    return Err(Fault::Changed);
+                }
+                self.report_bundle(effective)?.publish(&local, id, p)?;
+                emit("promoted", None, total);
+                (vault.id, None)
+            }
             Input::InstallClient { registration } => {
                 let review = self.install_review(registration)?;
                 if p.baseline != bound(review.baseline.clone())?
@@ -1903,6 +1931,7 @@ impl Context {
             if !matches!(
                 input,
                 Input::InstallClient { .. }
+                    | Input::SaveComparison { .. }
                     | Input::Forget { .. }
                     | Input::RememberFit
                     | Input::SourceAlerts { .. }

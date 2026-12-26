@@ -730,3 +730,7 @@ Actions, scorer, selection, tests, CI and evaluation guide updated. Synthetic re
 ### 4.5 Require an actual read-only inspection for the no-repair intent
 
 Actions, CLI, locale and local provider tests updated. Both isolated protocols inspected an intact fixture and returned DAMAGED with exit 6 for altered bytes. Neither performed a repair or sent a follow-up on damage. The corrected host case, MCP, ask, terminal, language, synthetic scorer, format, policy, schema, Clippy, build, 138 default tests, deny, offline CLI Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. Real helper qualification still requires verified inference and independent observation.
+
+### 4.7 Save private paired reports through an exact approved plan
+
+Actions, action schema, CLI presentation and locale updated. Disposable report tests with synthetic measurements passed forged manifest, missing session, symlink, replay, incomplete ranking, hidden identity, escaping, private permissions and revealed measurements. Comparison CLI no-write previews, language, terminal, MCP, ask, installer, format, policy, schema, Clippy, build, 139 default tests, deny, offline CLI Clippy, four target checks and diff exited 0. Ten opt-in tests excluded. The report action requires the live in-memory draft. Interrupted partial directories can remain private. End-to-end CLI generation, judging and qualification await verified inference.

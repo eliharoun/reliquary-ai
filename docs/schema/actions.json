@@ -1386,6 +1386,32 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "save_comparison",
+            "type": "string"
+          },
+          "blind": {
+            "type": "boolean"
+          },
+          "ranking": {
+            "items": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "action",
+          "blind",
+          "ranking"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "install_client",
             "type": "string"
           },
@@ -2379,6 +2405,32 @@
       },
       "Input": {
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "save_comparison",
+                "type": "string"
+              },
+              "blind": {
+                "type": "boolean"
+              },
+              "ranking": {
+                "items": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "action",
+              "blind",
+              "ranking"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {

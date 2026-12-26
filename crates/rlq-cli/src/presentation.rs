@@ -38,6 +38,16 @@ fn summary(p: &Plan) -> String {
     }];
     field(&mut rows, "destination", &p.destination);
     match &p.input {
+        Input::SaveComparison { blind, ranking } => {
+            rows.push(t(if *blind {
+                "compare-hidden"
+            } else {
+                "compare-identified"
+            }));
+            if !ranking.is_empty() {
+                rows.push(text(&json!(ranking)))
+            }
+        }
         Input::InstallClient { registration } => {
             rows.push(text(&json!(registration)));
             if let Some(id) = &p.vault_id {

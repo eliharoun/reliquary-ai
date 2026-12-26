@@ -468,3 +468,6 @@ ask-permit = Permitted inspection
 ask-job = Inspect the one job selected by the operator.
 ask-cached = Estimate an original archive from a signed cached request.
 ask-check = Check the selected archive fully without repairing or writing files.
+plan-compare-save = Save private JSON and HTML reports with prompts and replies.
+compare-hidden = Keep model identities hidden for judging.
+compare-identified = Include model identities, runtime details and measurements.

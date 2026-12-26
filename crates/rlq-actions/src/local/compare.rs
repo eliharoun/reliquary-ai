@@ -1,5 +1,6 @@
 //! Comparison input is data. The host supplies a separately qualified runner.
 use super::*;
+pub(super) mod delivery;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -177,10 +178,17 @@ impl Context {
 }
 pub struct Reports {
     private: Value,
-    pub judging: Value,
-    pub html: String,
+    blind: bool,
+    judging: Value,
+    html: String,
 }
 impl Reports {
+    pub fn judging(&self) -> &Value {
+        &self.judging
+    }
+    pub fn html(&self) -> &str {
+        &self.html
+    }
     pub fn lock_choices(self, choices: &[usize]) -> Result<Value> {
         let n = self
             .private
@@ -278,6 +286,7 @@ impl Comparison {
         }
         let html = render(&judging)?;
         Ok(Reports {
+            blind: self.blind,
             private,
             judging,
             html,
@@ -411,7 +420,7 @@ fn render(report: &Value) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const RAW: &str = r#"name: Sample
+    pub(super) const RAW: &str = r#"name: Sample
 settings: {temperature: 0, seed: 42, max_tokens: 800}
 tasks:
   - id: summary
@@ -437,7 +446,7 @@ tasks:
         }
     }
     #[derive(Default)]
-    struct Synthetic {
+    pub(super) struct Synthetic {
         loaded: bool,
         seen: Vec<String>,
     }
