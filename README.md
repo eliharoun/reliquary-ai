@@ -248,6 +248,17 @@ returns candidate assets. A stable release that points to a nightly build
 cannot supply a qualified bundle. Automatic acquisition and launch remain
 unavailable pending compatible stable assets and independent verification.
 
+### Check the runtime for a model
+
+Supply the inventory signer's public key through an independent channel. The second command limits inspection to one version.
+
+```sh
+rlq --offline run MODEL --verify-key KEY --dry-run
+rlq --offline run MODEL --verify-key KEY --engine-version v1.2.3 --dry-run
+```
+
+An eligible model can return `runtime_checks_pending` with the selected version, target, commit and inventory digests. The preview checks Apple Silicon Metal or a native Ubuntu CPU target. An explicit pin never falls back. A missing target or higher minimum OS can exclude a version. Damaged data or a failed signature stops selection. No program is launched. Loader, operating system trust and isolation checks are still required.
+
 ### Store an independently signed runtime set offline
 
 Use an absolute external directory laid out as described in

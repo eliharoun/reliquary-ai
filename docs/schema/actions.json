@@ -890,6 +890,54 @@
   },
   "drill": {
     "$defs": {
+      "Candidate": {
+        "description": "Static evidence for the requested host only. This is never a launch token.",
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "launch_authorized": {
+            "type": "boolean"
+          },
+          "loader_verified": {
+            "type": "boolean"
+          },
+          "manifest_sha256": {
+            "type": "string"
+          },
+          "minimum_os": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "signer": {
+            "type": "string"
+          },
+          "source_manifest_sha256": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "commit",
+          "target",
+          "minimum_os",
+          "signer",
+          "manifest_sha256",
+          "source_manifest_sha256",
+          "pinned",
+          "loader_verified",
+          "launch_authorized"
+        ],
+        "type": "object"
+      },
       "Coverage": {
         "enum": [
           "untested",
@@ -973,6 +1021,16 @@
           "model_id": {
             "type": "string"
           },
+          "runtime": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Candidate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "$ref": "#/$defs/RunStatus"
           }
@@ -992,7 +1050,8 @@
           "incomplete",
           "too_large",
           "unsupported",
-          "missing_runtime"
+          "missing_runtime",
+          "runtime_checks_pending"
         ],
         "type": "string"
       }
@@ -4651,6 +4710,54 @@
   },
   "provider_review": {
     "$defs": {
+      "Candidate": {
+        "description": "Static evidence for the requested host only. This is never a launch token.",
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "launch_authorized": {
+            "type": "boolean"
+          },
+          "loader_verified": {
+            "type": "boolean"
+          },
+          "manifest_sha256": {
+            "type": "string"
+          },
+          "minimum_os": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "signer": {
+            "type": "string"
+          },
+          "source_manifest_sha256": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "commit",
+          "target",
+          "minimum_os",
+          "signer",
+          "manifest_sha256",
+          "source_manifest_sha256",
+          "pinned",
+          "loader_verified",
+          "launch_authorized"
+        ],
+        "type": "object"
+      },
       "ProviderCost": {
         "properties": {
           "engine": {
@@ -4693,7 +4800,8 @@
           "incomplete",
           "too_large",
           "unsupported",
-          "missing_runtime"
+          "missing_runtime",
+          "runtime_checks_pending"
         ],
         "type": "string"
       }
@@ -4713,6 +4821,16 @@
         "anyOf": [
           {
             "$ref": "#/$defs/ProviderCost"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "runtime": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Candidate"
           },
           {
             "type": "null"
@@ -4806,6 +4924,54 @@
   },
   "run": {
     "$defs": {
+      "Candidate": {
+        "description": "Static evidence for the requested host only. This is never a launch token.",
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "launch_authorized": {
+            "type": "boolean"
+          },
+          "loader_verified": {
+            "type": "boolean"
+          },
+          "manifest_sha256": {
+            "type": "string"
+          },
+          "minimum_os": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "signer": {
+            "type": "string"
+          },
+          "source_manifest_sha256": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "commit",
+          "target",
+          "minimum_os",
+          "signer",
+          "manifest_sha256",
+          "source_manifest_sha256",
+          "pinned",
+          "loader_verified",
+          "launch_authorized"
+        ],
+        "type": "object"
+      },
       "RunStatus": {
         "enum": [
           "failed_verification",
@@ -4813,7 +4979,8 @@
           "incomplete",
           "too_large",
           "unsupported",
-          "missing_runtime"
+          "missing_runtime",
+          "runtime_checks_pending"
         ],
         "type": "string"
       }
@@ -4828,6 +4995,16 @@
       },
       "model_id": {
         "type": "string"
+      },
+      "runtime": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Candidate"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "status": {
         "$ref": "#/$defs/RunStatus"

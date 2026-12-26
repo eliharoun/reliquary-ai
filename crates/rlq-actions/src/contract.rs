@@ -914,6 +914,8 @@ pub struct ProviderCost {
 }
 #[derive(Serialize, JsonSchema)]
 pub struct RunCheck {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<rlq_engine::release::Candidate>,
     pub model_id: String,
     pub status: RunStatus,
     pub execution: bool,
@@ -928,6 +930,7 @@ pub enum RunStatus {
     TooLarge,
     Unsupported,
     MissingRuntime,
+    RuntimeChecksPending,
 }
 
 #[derive(Serialize, JsonSchema)]

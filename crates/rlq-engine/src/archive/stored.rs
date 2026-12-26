@@ -2,7 +2,9 @@
 //! reusable launch token or evidence of which libraries the OS will load.
 use super::*;
 mod cache;
+mod selection;
 mod set;
+pub use selection::select;
 mod source;
 pub use set::{BundlePlan, PendingVersion};
 mod stage;

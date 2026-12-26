@@ -222,3 +222,18 @@ mod tests {
         Ok(())
     }
 }
+
+/// Static evidence for the requested host only. This is never a launch token.
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct Candidate {
+    pub version: String,
+    pub commit: String,
+    pub target: String,
+    pub minimum_os: String,
+    pub signer: String,
+    pub manifest_sha256: String,
+    pub source_manifest_sha256: String,
+    pub pinned: bool,
+    pub loader_verified: bool,
+    pub launch_authorized: bool,
+}

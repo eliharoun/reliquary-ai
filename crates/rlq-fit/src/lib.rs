@@ -277,3 +277,14 @@ pub fn choose_shrink(
         })
         .max_by_key(|item| (item.measured_well, item.estimate.weights_bytes))
 }
+
+/// Product versions are compared only within the OS family of the asset.
+pub fn native_runtime() -> Option<(&'static str, String)> {
+    let target = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "macos-arm64-metal",
+        ("linux", "x86_64") if sysinfo::System::distribution_id() == "ubuntu" => "linux-x64-cpu",
+        ("linux", "aarch64") if sysinfo::System::distribution_id() == "ubuntu" => "linux-arm64-cpu",
+        _ => return None,
+    };
+    Some((target, sysinfo::System::os_version().ok()?))
+}

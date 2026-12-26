@@ -1,0 +1,89 @@
+"""Signed Mach-O fixtures for selection only. Never execute the programs."""
+from base64 import b64encode
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from engine_add import FIX
+from runtime_inventory import sha, OTHER
+import io
+import json
+import subprocess
+import tarfile
+
+
+def exercise(root, vault, run):
+    key = Ed25519PrivateKey.generate()
+    public = "ed25519:" + b64encode(key.public_key().public_bytes_raw()).decode()
+    binary = root/"stub"
+    subprocess.run(["/usr/bin/clang", "-target", "arm64-apple-macos13.3", "-x", "c", "-",
+                    "-o", binary], input=b"int main(void){return 1;}", check=True, timeout=30)
+    data = {"llama-server": binary.read_bytes(), "LICENSE": b"fixture"}
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.USTAR_FORMAT) as archive:
+        for name, value in data.items():
+            entry = tarfile.TarInfo(name)
+            entry.size = len(value)
+            entry.mode = 0o755 if name == "llama-server" else 0o644
+            archive.addfile(entry, io.BytesIO(value))
+    body = buf.getvalue()
+    target = "macos-arm64-metal"
+
+    def sign(path, record):
+        raw = json.dumps(record, sort_keys=True).encode()
+        path.write_bytes(raw)
+        path.with_suffix(".json.sig").write_bytes(b64encode(key.sign(b"Reliquary-ai runtime inventory v1\n"+raw)))
+
+    def install(version, minimum):
+        source = root/version
+        folder = source/target
+        folder.mkdir(parents=True)
+        metadata = json.loads((FIX/"source/source.json").read_bytes())
+        sign(source/"source.json", dict(metadata, release=version))
+        (source/"source.tar.gz").write_bytes((FIX/"source/source.tar.gz").read_bytes())
+        record = json.loads((FIX/"stage/tar.json").read_bytes())
+        asset = f"llama-{version}-bin-macos-arm64.tar.gz"
+        (folder/asset).write_bytes(body)
+        record.update(release=version, asset=asset, minimum_os=minimum, asset_bytes=len(body),
+                      publisher_sha256=sha(body), asset_sha256=sha(body),
+                      files=[dict(path=k, role="notice" if k=="LICENSE" else "server", size=len(v),
+                                  sha256=sha(v)) for k,v in data.items()])
+        sign(folder/"engine.json", record)
+        run("engines","add",version,"--target",target,"--from",source,"--verify-key",public,"--yes")
+
+    def check(*opts, code=0, signer=public):
+        before = {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+        result = run("run","sample","--dry-run","--verify-key",signer,*opts,code=code)
+        assert before == {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+        if code == 0:
+            assert not result["execution"] and not result["history"]
+        return result
+
+    assert check()["status"] == "missing_runtime"
+    for version in ["v1.9.0","v1.10.0"]:
+        install(version, "13.3")
+    install("v2.0.0", "99.0")
+    auto = check()
+    assert auto["status"] == "runtime_checks_pending", auto
+    assert public not in json.dumps(auto)
+    chosen = auto["runtime"]
+    assert chosen["version"] == "v1.10.0" and chosen["target"] == target and not chosen["pinned"]
+    assert not chosen["loader_verified"] and not chosen["launch_authorized"]
+    pin = check("--engine-version", "v1.9.0")["runtime"]
+    assert pin["version"] == "v1.9.0" and pin["pinned"]
+    for version in ["v1.0.0","v2.0.0"]:
+        assert check("--engine-version",version)["status"] == "missing_runtime"
+    check("--engine-version","v2.0.0-beta",code=2)
+    check("--engine","ollama",code=2)
+    check(signer=OTHER,code=4)
+    run("run","sample","--engine-version","v1.9.0","--dry-run",code=2)
+    run("run","sample","--verify-key",public,"--yes",code=6)
+    selected = vault/"engines/llama.cpp/v1.10.0"
+    source = selected/"source.tar.gz"
+    original = source.read_bytes()
+    source.write_bytes(b"replaced")
+    check(code=6)
+    source.write_bytes(original)
+    assert check()["runtime"] == chosen
+    server = selected/target/"payload/llama-server"
+    server.write_bytes(b"replaced")
+    check(code=6)
+    assert check("--engine-version","v1.9.0")["runtime"] == pin
+    print("Native static selection, exact pin, numeric ordering, minimum OS, tamper refusal and no launch passed")

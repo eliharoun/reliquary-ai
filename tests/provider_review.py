@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
 import struct
+import sys
 import subprocess
 import tempfile
 import threading
@@ -69,6 +70,10 @@ def trial(root):
             thread.join()
     env["RELIQUARY_OFFLINE"]="1"
     assert run("run","sample","--dry-run")["status"]=="missing_runtime"
+    if sys.argv[1:] == ["--runtime-selection"]:
+        from runtime_selection import exercise
+        exercise(root, vault, run)
+        return
     lm=root/"external"
     lm.mkdir()
     file=lm/NAME

@@ -143,6 +143,10 @@ enum Cmd {
     Run {
         model: String,
         #[arg(long)]
+        verify_key: Option<String>,
+        #[arg(long, requires = "verify_key")]
+        engine_version: Option<String>,
+        #[arg(long)]
         engine: Option<String>,
         #[arg(long, requires = "engine")]
         provider_folder: Option<PathBuf>,
@@ -731,8 +735,16 @@ fn text(data: &Value) -> String {
             Some("incomplete") => "run-incomplete",
             Some("too_large") => "fit-large",
             Some("missing_runtime") => "run-runtime",
+            Some("runtime_checks_pending") => "run-runtime-pending",
             _ => "unsupported",
         });
+        let message = match (
+            data.pointer("/runtime/version").and_then(Value::as_str),
+            data.pointer("/runtime/target").and_then(Value::as_str),
+        ) {
+            (Some(v), Some(target)) => format!("{}  {}\n{message}", safe(v), safe(target)),
+            _ => message,
+        };
         return match data.get("history").and_then(Value::as_bool) {
             Some(flag) => format!("{message}\n{}", history_preference(Some(flag))),
             None => message,

@@ -179,6 +179,38 @@ impl Context {
         let (vault, dir, model, check) = self.scan(selector)?;
         self.assess(&vault, &dir, model, check, context)
     }
+    pub fn review_stored_run(
+        &self,
+        selector: &str,
+        context: Option<u64>,
+        key: &str,
+        pin: Option<&str>,
+    ) -> Result<RunCheck> {
+        if self.caller != "cli" || pin.is_some_and(|p| !rlq_engine::release::stable_tag(p)) {
+            return Err(Fault::Invalid);
+        }
+        records::public(key).map_err(|_| Fault::UnknownIdentity)?;
+        let (v, dir, model, check) = self.scan(selector)?;
+        let mut report = self.assess(&v, &dir, model, check, context)?;
+        if !matches!(report.status, RunStatus::MissingRuntime) {
+            return Ok(report);
+        }
+        let Some((target, os)) = rlq_fit::native_runtime() else {
+            return Ok(report);
+        };
+        if let Some(engines) = optional(v.root.child("engines"))?
+            && let Some(versions) = optional(engines.child("llama.cpp"))?
+            && let Some(candidate) =
+                rlq_engine::archive::stored::select(&versions, target, &os, key, pin)
+                    .map_err(engine_cache::fault)?
+        {
+            report.runtime = Some(candidate);
+            report.status = RunStatus::RuntimeChecksPending;
+        }
+        dir.verify()?;
+        v.unchanged()?;
+        Ok(report)
+    }
     pub(super) fn assess(
         &self,
         vault: &Vault,
@@ -233,6 +265,7 @@ impl Context {
             }
         };
         Ok(RunCheck {
+            runtime: None,
             model_id: model.id,
             status,
             execution: false,
@@ -250,6 +283,7 @@ impl Context {
         let local = self.local(false)?;
         let mut outcomes = vec![];
         let failed = |id: String| RunCheck {
+            runtime: None,
             model_id: id,
             status: RunStatus::FailedVerification,
             execution: false,

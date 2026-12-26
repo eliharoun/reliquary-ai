@@ -35,6 +35,12 @@ Use sysinfo, then an authorised verified engine's --list-devices where present. 
 
 fit without a model lists all. Parse --on descriptions such as “32GB Mac”, “16GB laptop” and “RTX 4090 + 64GB” using versioned data. Unknown descriptions need clarification. Do not predict tokens per second. Record measured output only. On approved local state update compare a local hardware fingerprint to past capacity and display newly runnable models once on a new or stronger host. Never send or put this fingerprint on a portable journal. Pure read-only openings must remain non-mutating.
 
+## Static runtime selection
+
+The CLI supports a read-only run check using an independently supplied `--verify-key` and an optional exact `--engine-version`. The model must first pass the normal integrity, readiness and fit checks. The current target policy uses Metal on Apple Silicon and CPU on Ubuntu x64 and arm64. Ubuntu product versions are compared only on Ubuntu. Other distributions, acceleration backends and Windows require separate qualification.
+
+Examine stable versions in descending numeric order or constrain the search to the exact pin. Require private files, the signed target, signed source, matching commit, valid recovery sets, a supported minimum OS and matched static imports. Missing targets and ineligible platforms cannot become candidates. Stop on authentication or integrity failure. Matching static evidence provides no permission to run. The result reports both loader verification and launch authorization as false. A future launch must check the actual bytes again and honor prior generation evidence.
+
 ## Starting and supervising
 
 - Select the exact proven runtime for this content, compatible target and backend, then the newest verified compatible stored runtime. Report missing support and offer an explicit engine update when online. Never silently replace a pinned runtime. Validate signed record, selected inputs and current model bytes before execution, especially after media changes. Refuse archive-only, incomplete, untrusted or damaged input. Do not compete with a concurrent repair.

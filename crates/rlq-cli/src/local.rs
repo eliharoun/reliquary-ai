@@ -863,6 +863,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }
         Some(Cmd::Run {
             model,
+            verify_key,
+            engine_version,
             engine,
             context,
             no_history,
@@ -875,18 +877,29 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 return Err(Fault::Invalid);
             }
             let mut report = match engine.as_deref() {
-                Some(e @ ("ollama" | "lmstudio")) => json!(cx.provider_review(
-                    &model,
-                    context,
-                    e,
-                    connected_drive,
-                    provider_folder.as_deref(),
-                    provider_item.as_deref()
-                )?),
+                Some(e @ ("ollama" | "lmstudio")) if verify_key.is_none() => {
+                    json!(cx.provider_review(
+                        &model,
+                        context,
+                        e,
+                        connected_drive,
+                        provider_folder.as_deref(),
+                        provider_item.as_deref()
+                    )?)
+                }
                 None | Some("llama.cpp")
                     if !connected_drive && provider_folder.is_none() && provider_item.is_none() =>
                 {
-                    json!(cx.run_check(&model, context)?)
+                    if let Some(key) = verify_key {
+                        json!(cx.review_stored_run(
+                            &model,
+                            context,
+                            &key,
+                            engine_version.as_deref()
+                        )?)
+                    } else {
+                        json!(cx.run_check(&model, context)?)
+                    }
                 }
                 _ => return Err(Fault::Invalid),
             };
