@@ -2,9 +2,11 @@
 use super::{Body, Client, Duration, Error, Response, Result, Runtime, Url, h, header, web};
 use std::{
     io::Read,
-    net::{IpAddr, Ipv4Addr, ToSocketAddrs},
+    net::{IpAddr, Ipv4Addr},
     sync::Arc,
 };
+
+mod dns;
 
 fn public(ip: Ipv4Addr) -> bool {
     let [a, b, c, _] = ip.octets();
@@ -291,21 +293,7 @@ impl FileSource {
             builder
         } else {
             // Pin the checked address so connection setup cannot re-resolve it.
-            let mut addresses = Vec::new();
-            for addr in (host, 443)
-                .to_socket_addrs()
-                .map_err(|_| Error::Unavailable)?
-            {
-                if let IpAddr::V4(ip) = addr.ip() {
-                    if !public(ip) {
-                        return Err(Error::Restricted);
-                    }
-                    addresses.push(addr);
-                }
-            }
-            if addresses.is_empty() {
-                return Err(Error::Unavailable);
-            }
+            let addresses = dns::resolve(host)?;
             builder.resolve_to_addrs(host, &addresses)
         };
         let runtime = Arc::new(

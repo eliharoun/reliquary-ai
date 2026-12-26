@@ -42,6 +42,8 @@ Read X-Error-Code and sanitised X-Error-Message. Distinguish GatedRepo, RepoNotF
 | Alternative bytes | Match original trusted checksums. Without comparable evidence require a new, explicitly unverified archive plan. Never substitute it into an existing identity or label it verified. |
 | Mismatch | Discard untrusted progress for that file according to the approved replacement policy. Retry once from the identical version, then stop. |
 
+Direct anonymous HTTPS requests check offline mode before resolving the host. The caller waits up to 12 seconds for the system resolver and polls for cancellation at most every 100 ms during that wait. A lookup that outlives cancellation keeps its slot until the OS returns. Each process permits eight outstanding direct lookups, with no queue. Late answers cannot initiate requests. Only checked public IPv4 addresses on port 443 reach the pinned client.
+
 ## Selection by name and role
 
 1. Accept curated family names such as qwen, explicit publisher/repo, revision, web address or approved local folder. Store alias, maker, uses, trusted uploaders, ready and original repository references, optional role overrides and editorial rationale in data/models.toml. Store plain-language notes and evidence links in data/licences.toml. Treat bundled data as versioned editorial inputs. Live sizes and pinned revisions control the plan.
