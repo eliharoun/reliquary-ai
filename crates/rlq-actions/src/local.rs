@@ -1104,7 +1104,7 @@ impl Context {
             }
             Input::Forget { vault } => {
                 let local = self.local(false)?.ok_or(Fault::Missing)?;
-                if catalogue.engine_removals.contains_key(vault)
+                if catalogue.requires_drive_record(vault)
                     || preferences::read(&local)?.as_ref() == Some(vault)
                 {
                     return Err(Fault::Changed);
@@ -1531,7 +1531,7 @@ impl Context {
                 {
                     return Err(Fault::Changed);
                 }
-                review.target.apply(&tx, id, || {
+                review.target.apply(&v, &tx, id, || {
                     if Timestamp::now().as_second() >= p.expires_at {
                         return Err(Failure::io(ErrorKind::TimedOut));
                     }
@@ -2019,6 +2019,11 @@ impl Context {
                 (change.commit(&mut catalogue, &_lock, p)?, None)
             }
             Input::Forget { vault } => {
+                if catalogue.requires_drive_record(vault)
+                    || bound(digest(&catalogue)?)? != p.baseline
+                {
+                    return Err(Fault::Changed);
+                }
                 catalogue.drives.remove(vault);
                 catalogue.engine_recovery.remove(vault);
                 catalogue.capacity.remove(vault);
@@ -2327,6 +2332,7 @@ impl Context {
                     | Input::CacheEngine { .. }
                     | Input::ExportEngineRecovery { .. }
                     | Input::RemoveEngine { .. }
+                    | Input::FinishDeletion { .. }
                     | Input::SaveComparison { .. }
                     | Input::Forget { .. }
                     | Input::RememberFit

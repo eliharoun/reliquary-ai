@@ -199,7 +199,11 @@ pub(super) fn review(v: &Vault, local: &Directory, c: &Catalogue, model: &str) -
             sha256: sha256.clone(),
         })
         .collect();
-    let destination = format!("VAULT/.reliquary/staging/delete-{op}-{model}");
+    let destination = if target.absent() {
+        "RELIQUARY_HOME/drives.json".into()
+    } else {
+        format!("VAULT/.reliquary/staging/delete-{op}-{model}")
+    };
     let baseline = digest(&(target.binding()?, identity.public_key()))?;
     Ok(Review {
         files,

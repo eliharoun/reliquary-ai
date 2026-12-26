@@ -311,7 +311,8 @@ impl Disposal {
 }
 pub struct ModelCleanup {
     ticket: Ticket,
-    root: Directory,
+    root: Option<Directory>,
+    leaf: String,
     remaining: Remaining,
     staging: Object,
 }
@@ -326,16 +327,18 @@ impl ModelCleanup {
         let ticket = Ticket::verify(raw, key)?;
         ensure(ticket.scope == model_scope(v, model, approval)?)?;
         v.staging.controlled()?;
-        let root = v
-            .staging
-            .child(&format!("delete-{}-{model}", ticket.operation))?;
-        ensure(id(&root) == ticket.root)?;
+        let leaf = format!("delete-{}-{model}", ticket.operation);
+        let root = maybe(v.staging.child(&leaf))?;
         let mut remaining = Remaining::default();
-        remaining.scan(&root, "", 0, &ticket)?;
+        if let Some(dir) = &root {
+            ensure(id(dir) == ticket.root)?;
+            remaining.scan(dir, "", 0, &ticket)?;
+        }
         v.unchanged()?;
         Ok(Self {
             ticket,
             root,
+            leaf,
             remaining,
             staging: v.staging.identity(),
         })
@@ -343,32 +346,45 @@ impl ModelCleanup {
     pub fn operation(&self) -> Uuid {
         self.ticket.operation
     }
+    pub fn absent(&self) -> bool {
+        self.root.is_none()
+    }
     pub fn files(&self) -> &BTreeMap<String, (u64, String)> {
         &self.remaining.files
     }
     pub fn binding(&self) -> Result<String> {
         hash(&(
             &self.ticket,
+            self.absent(),
             &self.remaining.files,
             self.remaining.dirs.keys().collect::<Vec<_>>(),
         ))
     }
     pub fn apply(
         self,
+        v: &Vault,
         tx: &Transaction<'_>,
         operation: Uuid,
         authorize: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
         tx.verify()?;
-        ensure(tx.staging_identity() == self.staging)?;
+        ensure(tx.staging_identity() == self.staging && v.staging.identity() == self.staging)?;
+        let Some(root) = self.root else {
+            // Only the host record can be retired. Never fall through to unlink,
+            // even if a directory appears after this preview.
+            v.staging.controlled()?;
+            ensure(maybe(v.staging.child(&self.leaf))?.is_none())?;
+            authorize()?;
+            tx.verify()?;
+            return ensure(maybe(v.staging.child(&self.leaf))?.is_none());
+        };
         let mut remaining = Remaining::default();
-        self.root.verify()?;
-        remaining.scan(&self.root, "", 0, &self.ticket)?;
+        root.verify()?;
+        remaining.scan(&root, "", 0, &self.ticket)?;
         ensure(remaining == self.remaining)?;
         tx.record(operation, Phase::Intent, "delete_cleanup")?;
         authorize()?;
-        self.root
-            .unlink_reviewed(&remaining.stamps, &remaining.dirs, |_| tx.verify())?;
+        root.unlink_reviewed(&remaining.stamps, &remaining.dirs, |_| tx.verify())?;
         tx.record(operation, Phase::Completed, "delete_cleanup")
     }
 }

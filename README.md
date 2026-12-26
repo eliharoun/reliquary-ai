@@ -687,11 +687,15 @@ the approval receipt and archive identity. It never resumes deletion while
 reading the catalogue. Preview the remaining trash again and approve the new
 selection separately. Leave staged files alone if any evidence conflicts.
 
+Resolve interrupted moves and permanent deletions before forgetting a vault.
 For new removals, `trash list` includes local interrupted deletion hints by
 vault and model ID. A hint can survive a completed unlink. On the original
 host, select that vault and run `trash finish --model ID --dry-run`. Review
 the remaining selection and approve permanent deletion again to finish just
-that staged item. This requires the original private signing identity, signed
+that staged item. If the staging folder is already absent, the preview names
+`RELIQUARY_HOME/drives.json` and clears only the local recovery record on
+approval. A replacement appearing before application invalidates that plan.
+This requires the original private signing identity, signed
 ticket and approval receipt. Missing files are allowed after the catalogue
 update. Extra files, changed contents, substituted directories and unsigned
 older staging are refused. There is no automatic cleanup on restart.

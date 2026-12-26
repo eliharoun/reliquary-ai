@@ -40,6 +40,10 @@ fn summary(p: &Plan) -> String {
     }];
     field(&mut rows, "destination", &p.destination);
     match &p.input {
+        Input::FinishDeletion { model } if p.clears_deletion_hint() => {
+            rows.push(t("model-cleanup-absent"));
+            field(&mut rows, "confirmation-id", model);
+        }
         Input::FinishDeletion { model } => {
             rows.push(t("model-cleanup"));
             field(&mut rows, "delete-id", model);

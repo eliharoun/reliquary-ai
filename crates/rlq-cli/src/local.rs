@@ -1522,6 +1522,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         ],
         Input::SourceAlerts { targets: Some(_) } => vec![t("sources-warning")],
         Input::Sources { .. } => vec![t("sources-warning")],
+        Input::FinishDeletion { .. } if p.clears_deletion_hint() => vec![t("model-cleanup-absent")],
         Input::FinishDeletion { .. } | Input::Destroy { .. } | Input::EmptyTrash { .. } => {
             vec![t("permanent-risk")]
         }
@@ -1625,7 +1626,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     if !approved {
         return Ok((
             4,
-            json!({"schema":1,"action":action,"ok":false,"error":{"code":"NEEDS_APPROVAL","message":t(if p.permanent{"permanent-approval"}else{"approval"}),"safe":t(if p.permanent{"permanent-risk"}else{"approval"}),"plan":p,"next":["reliquary --help"]},"warnings":warnings}),
+            json!({"schema":1,"action":action,"ok":false,"error":{"code":"NEEDS_APPROVAL","message":t(if p.permanent{"permanent-approval"}else{"approval"}),"safe":t(if p.clears_deletion_hint(){"model-cleanup-absent"}else if p.permanent{"permanent-risk"}else{"approval"}),"plan":p,"next":["reliquary --help"]},"warnings":warnings}),
         ));
     }
     let grant = if p.permanent {

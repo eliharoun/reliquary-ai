@@ -650,3 +650,4 @@ session-space = Additional temporary space per session
 session-shortfall = The cache and temporary files together would leave less than 2 GiB free.
 model-cleanup = Review the remaining files and folders from this interrupted permanent deletion. Only this staged item will be removed.
 plan-trash-finish = Finish one interrupted permanent deletion
+model-cleanup-absent = The staging folder is absent. This clears the local recovery record permanently. It deletes no model files.

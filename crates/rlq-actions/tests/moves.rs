@@ -502,14 +502,72 @@ fn permanent_batch_crashes() -> Result<()> {
                     .is_err()
             );
             assert!(Approval::permanent(&fresh, "wrong").is_err());
+            // Exit after the final unlink but before the host catalogue is saved.
+            fs::write(
+                root.join("plan"),
+                serde_json::to_vec(&fresh).map_err(|_| Fault::Invalid)?,
+            )
+            .map_err(io)?;
+            let status = Command::new(std::env::current_exe().map_err(io)?)
+                .args(["--exact", "permanent_batch_crashes"])
+                .env(CHILD, &root)
+                .env("RLQ_TEST_PHASE", "delete-finished")
+                .status()
+                .map_err(io)?;
+            assert_eq!(status.code(), Some(77));
+            assert!(!stage.exists());
+            assert_eq!(cx.catalogue()?.interrupted_deletions().len(), 1);
+            let forget = Input::Forget {
+                vault: p.vault_id.clone().ok_or(Fault::Invalid)?,
+            };
+            let disconnected = Context::new(root.join("local"), root.join("unmounted"), true)?;
+            assert!(matches!(cx.plan(forget.clone()), Err(Fault::Changed)));
+            assert!(matches!(
+                disconnected.plan(forget.clone()),
+                Err(Fault::Changed)
+            ));
+            let stale = cx.plan(finish.clone())?;
+            assert_eq!(stale.destination, "RELIQUARY_HOME/drives.json");
+            assert!(stale.files.is_empty());
+            assert!(stale.clears_deletion_hint());
+            assert!(!fresh.clears_deletion_hint());
+            std::os::unix::fs::symlink(root.join("absent"), &stage).map_err(io)?;
+            assert!(cx.plan(finish.clone()).is_err());
+            fs::remove_file(&stage).map_err(io)?;
+            fs::write(&stage, b"unrelated").map_err(io)?;
+            assert!(cx.plan(finish.clone()).is_err());
+            assert_eq!(fs::read(&stage).map_err(io)?, b"unrelated");
+            fs::remove_file(&stage).map_err(io)?;
+            assert!(
+                cx.apply(&finish, &stale, Approval::script(&stale), |_| {})
+                    .is_err()
+            );
+            fs::create_dir(&stage).map_err(io)?;
+            fs::write(stage.join("new"), b"preserve").map_err(io)?;
+            assert!(
+                cx.apply(
+                    &finish,
+                    &stale,
+                    Approval::permanent(&stale, stale.confirmation()?)?,
+                    |_| {}
+                )
+                .is_err()
+            );
+            assert_eq!(fs::read(stage.join("new")).map_err(io)?, b"preserve");
+            fs::rename(&stage, root.join("replacement")).map_err(io)?;
+            let retry = cx.plan(finish.clone())?;
             cx.apply(
                 &finish,
-                &fresh,
-                Approval::permanent(&fresh, fresh.confirmation()?)?,
+                &retry,
+                Approval::permanent(&retry, retry.confirmation()?)?,
                 |_| {},
             )?;
+            assert!(cx.catalogue()?.interrupted_deletions().is_empty());
             assert!(!stage.exists());
             assert!(cx.plan(finish).is_err());
+            apply(&disconnected, forget)?;
+            assert!(disconnected.catalogue()?.drives.is_empty());
+            assert!(root.join("vault/.reliquary/vault.json").exists());
             fs::remove_dir_all(root).map_err(io)?;
             continue;
         }

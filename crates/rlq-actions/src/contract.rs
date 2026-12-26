@@ -491,6 +491,11 @@ pub struct Plan {
     pub plan_hash: String,
 }
 impl Plan {
+    pub fn clears_deletion_hint(&self) -> bool {
+        matches!(self.input, Input::FinishDeletion { .. })
+            && self.destination == "RELIQUARY_HOME/drives.json"
+            && self.files.is_empty()
+    }
     pub fn confirmation(&self) -> Result<&str> {
         if let Input::FinishDeletion { model } = &self.input {
             if self.caller != "cli" || !self.deletions.is_empty() {
@@ -1153,6 +1158,15 @@ pub struct Registration {
 pub const DEFAULT_PORT: u16 = 8642;
 
 impl Catalogue {
+    pub(crate) fn requires_drive_record(&self, vault: &str) -> bool {
+        self.engine_removals.contains_key(vault)
+            || self.pending.contains_key(vault)
+            || self.retiring.contains_key(vault)
+            || self
+                .model_removals
+                .keys()
+                .any(|key| key.split_once('/').is_some_and(|(id, _)| id == vault))
+    }
     /// Hints only. A fresh review must authenticate the ticket and the staged tree.
     pub fn interrupted_deletions(&self) -> Vec<(&str, &str)> {
         self.model_removals
