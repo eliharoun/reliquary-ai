@@ -547,6 +547,24 @@ specific model. Use `--on "32GB Mac"`, `--on "16GB laptop"` or
 use binary capacities. Mac here means Apple Silicon. Other hosts use
 available system memory until a dedicated graphics allocation is known.
 
+For a hypothetical NVIDIA RTX 40 or 50 series card, an unqualified
+model name selects the desktop profile. Add `laptop` for the mobile
+profile. Where several capacities exist, include the card's size.
+For another card, enter the capacity of one dedicated device directly.
+
+```sh
+rlq fit --on "RTX 4090 + 64GB laptop"
+rlq fit --on "RTX 4060 Ti 16GB + 32GB"
+rlq fit --on "12GB VRAM (6GB free) + 32GB"
+rlq fit --on "integrated + 16GB laptop"
+```
+
+The graphics estimate reserves 1 GiB from the specified free memory,
+or from the card capacity if no free amount is given. Integrated graphics
+share system memory. The estimate never adds several GPUs together.
+These profiles describe hypothetical hardware. They do not probe devices
+or establish that the selected engine supports acceleration.
+
 On a registered vault, `rlq fit --remember --dry-run` previews a local
 capacity comparison. Approve it with `rlq fit --remember --yes`. The first
 update lists eligible chat models that fit installed memory. Later updates

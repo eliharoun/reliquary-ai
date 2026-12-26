@@ -1257,6 +1257,7 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "enum": [
       "INVALID",
+      "HARDWARE_DESCRIPTION",
       "CHANGED",
       "EXPIRED",
       "BUSY",
@@ -1491,6 +1492,15 @@
         ],
         "type": "object"
       },
+      "GraphicsProfile": {
+        "enum": [
+          "desktop",
+          "laptop",
+          "dedicated",
+          "integrated"
+        ],
+        "type": "string"
+      },
       "Hardware": {
         "properties": {
           "available_bytes": {
@@ -1505,6 +1515,24 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "graphics_free_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "graphics_profile": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/GraphicsProfile"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "table_version": {
             "format": "uint32",

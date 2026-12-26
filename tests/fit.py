@@ -90,12 +90,33 @@ def exercise(root):
         assert row["estimate"]["usable_graphics_bytes"]==12<<30
         assert row["estimate"]["usable_system_bytes"]==14<<30
         assert row["estimate"]["shortfall_bytes"]==0
+        for profile,kind,total,usable in [
+            ("RTX 4090 + 64GB laptop","laptop",16,15),
+            ("RTX 4090 + 64GB","desktop",24,23),
+            ("RTX 4060 Ti 16 GB + 32GB","desktop",16,15),
+            ("12GB VRAM (6GB free) + 32GB","dedicated",12,5),
+            ("RTX 5090 (0GB free) + 64GB","desktop",32,0),
+            ("integrated + 16GB laptop","integrated",0,0)]:
+            simulated=run(binary,"fit","sample","--on",profile)
+            hw=simulated["hardware"]
+            assert simulated["hypothetical"] and hw["table_version"]==2
+            assert hw["graphics_profile"]==kind and hw["graphics_bytes"]==total<<30
+            assert simulated["estimates"][0]["estimate"]["usable_graphics_bytes"]==usable<<30
+        for invalid in ["RTX 4060 Ti + 32GB","RTX 4090 24GB + 64GB laptop","unknown private name"]:
+            failure=subprocess.run([Path("target/debug")/binary,"--json","--vault",vault,"fit","--on",invalid],
+                     env=env,capture_output=True,timeout=45)
+            assert failure.returncode==2 and invalid.encode() not in failure.stdout
+            error=json.loads(failure.stdout)["error"]
+            assert error["code"]=="INVALID_INPUT" and "VRAM" in error["message"]
         low=run(binary,"fit","sample","--on","2GB laptop")["estimates"][0]["estimate"]
         assert low["rating"]=="too_large" and low["shortfall_bytes"]==low["minimum_bytes"]
         for host,phrases in [
             ("16GB Mac",("Archive only","Shared graphics allowance","counted once","12.00 GiB","14.00 GiB","Context cache","32.00 MiB")),
             ("2GB laptop",("Additional memory needed","1.03 GiB","smaller model")),
-            ("RTX 4090 + 64GB",("Dedicated graphics allowance","23.00 GiB")),
+            ("RTX 4090 + 64GB",("Desktop","Dedicated graphics allowance","23.00 GiB")),
+            ("RTX 4090 + 64GB laptop",("Laptop","15.00 GiB")),
+            ("12GB VRAM (6GB free) + 32GB",("Free graphics memory","6.00 GiB","5.00 GiB")),
+            ("integrated + 16GB laptop",("Integrated graphics","one pool")),
         ]:
             human=subprocess.run([Path("target/debug")/binary,"--vault",vault,"fit","sample","--on",host],
                                  capture_output=True,env=env,timeout=45)

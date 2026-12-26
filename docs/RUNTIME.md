@@ -45,6 +45,12 @@ Use sysinfo, then an authorised verified engine's --list-devices where present. 
 
 fit without a model lists all. Parse --on descriptions such as “32GB Mac”, “16GB laptop” and “RTX 4090 + 64GB” using versioned data. Unknown descriptions need clarification. Do not predict tokens per second. Record measured output only. On approved local state update compare a local hardware fingerprint to past capacity and display newly runnable models once on a new or stronger host. Never send or put this fingerprint on a portable journal. Pure read-only openings must remain non-mutating.
 
+### Hypothetical graphics profiles
+
+The version 2 description table in `crates/rlq-fit/src/profiles.rs` separates desktop and laptop capacities for the listed RTX 40 and 50 series models. Capacities were checked against the [desktop comparison](https://www.nvidia.com/en-us/geforce/graphics-cards/compare/) and [laptop comparison](https://www.nvidia.com/en-us/geforce/laptops/compare/). An unqualified name defaults to desktop. Use a laptop suffix on the system or a Laptop GPU label on the card for a mobile profile. Unknown models, conflicting form factors and ambiguous capacities require clarification. Explicit VRAM accepts a single device without relying on its name.
+
+The optional `graphics_profile` distinguishes desktop, laptop, dedicated and integrated inputs. The optional `graphics_free_bytes` applies to dedicated memory only and can be zero. The usable amount is capped at total graphics memory before subtracting the reserve. Never pool GPUs or assume split placement. Integrated graphics have no independent memory budget. The Mac heuristic remains separate. Local detection retains the original capacity record so a hypothetical table update alone cannot trigger a hardware-change notice.
+
 ## Static runtime selection
 
 The CLI supports a read-only run check using an independently supplied `--verify-key` and an optional exact `--engine-version`. The model must first pass the normal integrity, readiness and fit checks. The current target policy uses Metal on Apple Silicon and CPU on Ubuntu x64 and arm64. Ubuntu product versions are compared only on Ubuntu. Other distributions, acceleration backends and Windows require separate qualification.

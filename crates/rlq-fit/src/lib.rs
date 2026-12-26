@@ -4,8 +4,10 @@ use rlq_model::Facts;
 use schemars::JsonSchema;
 use serde::Serialize;
 
+mod profiles;
 #[cfg(test)]
 mod tests;
+pub use profiles::GraphicsProfile;
 
 const GIB: u64 = 1 << 30;
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -19,6 +21,10 @@ pub struct Hardware {
     pub total_bytes: u64,
     pub available_bytes: Option<u64>,
     pub graphics_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub graphics_profile: Option<GraphicsProfile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub graphics_free_bytes: Option<u64>,
     pub unified: bool,
     pub table_version: u32,
 }
@@ -34,32 +40,9 @@ impl Hardware {
             total_bytes: total,
             available_bytes: Some(system.available_memory().min(total)),
             graphics_bytes: 0,
+            graphics_profile: None,
+            graphics_free_bytes: None,
             unified: cfg!(all(target_os = "macos", target_arch = "aarch64")),
-            table_version: 1,
-        })
-    }
-    pub fn parse(raw: &str) -> Result<Self, Error> {
-        let low = raw.trim().to_ascii_lowercase();
-        let (capacity, graphics_bytes) = if let Some(rest) = low.strip_prefix("rtx 4090 + ") {
-            (rest, 24 * GIB)
-        } else {
-            (low.as_str(), 0)
-        };
-        let (size, kind) = capacity.split_once("gb").ok_or(Error::Unknown)?;
-        let unified = match kind {
-            "" | " laptop" | " pc" => false,
-            " mac" if graphics_bytes == 0 => true,
-            _ => return Err(Error::Unknown),
-        };
-        let gb = size.trim_end().parse::<u64>().map_err(|_| Error::Invalid)?;
-        if !(1..=65536).contains(&gb) {
-            return Err(Error::Invalid);
-        }
-        Ok(Self {
-            total_bytes: gb * GIB,
-            graphics_bytes,
-            unified,
-            available_bytes: None,
             table_version: 1,
         })
     }
@@ -218,7 +201,10 @@ pub fn estimate(
     let graphics = if host.unified {
         (host.total_bytes - host.total_bytes.div_ceil(4)).min(system)
     } else {
-        host.graphics_bytes.saturating_sub(GIB)
+        host.graphics_free_bytes
+            .unwrap_or(host.graphics_bytes)
+            .min(host.graphics_bytes)
+            .saturating_sub(GIB)
     };
     // No split allocation is assumed without an independently tested backend.
     let capacity = system.max(graphics);

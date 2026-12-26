@@ -11,7 +11,7 @@ impl Context {
         context: Option<u64>,
     ) -> Result<FitReport> {
         let host = match on {
-            Some(s) => Hardware::parse(s).map_err(|_| Fault::Invalid)?,
+            Some(s) => Hardware::parse(s).map_err(|_| Fault::HardwareDescription)?,
             None => Hardware::detect().map_err(|_| Fault::Unsupported)?,
         };
         self.fit_on(selector, context, host, on.is_some())

@@ -689,3 +689,13 @@ plan-engines-fetch = Download signed runtime archives for offline installation
 engine-fetch-prior = Earlier staging folder
 engine-fetch-copy = Copy this verified archive from the earlier folder
 engine-fetch-stage = New staging folder
+fit-description = Specify system memory and, if known, one graphics card.
+    Try --on "16GB laptop" or --on "12GB VRAM + 32GB".
+    For cards with multiple sizes include the capacity, as in
+    --on "RTX 4060 Ti 16GB + 32GB". Add laptop for mobile graphics.
+fit-desktop-card = Desktop graphics card estimate.
+fit-laptop-card = Laptop graphics card estimate.
+fit-integrated-card = Integrated graphics and system memory share one pool.
+fit-explicit-card = Using the dedicated memory you specified.
+fit-card-size = Dedicated graphics memory
+fit-card-free = Free graphics memory before the reserve

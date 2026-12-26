@@ -1145,6 +1145,31 @@ fn text(data: &Value) -> String {
     }
     if let Some(rows) = data.get("estimates").and_then(Value::as_array) {
         let mut out = t("fit-estimate");
+        if let Some(profile) = data
+            .pointer("/hardware/graphics_profile")
+            .and_then(Value::as_str)
+        {
+            let label = match profile {
+                "desktop" => "fit-desktop-card",
+                "laptop" => "fit-laptop-card",
+                "integrated" => "fit-integrated-card",
+                _ => "fit-explicit-card",
+            };
+            out.push_str(&format!("\n{}", t(label)));
+            for (field, key) in [
+                ("graphics_bytes", "fit-card-size"),
+                ("graphics_free_bytes", "fit-card-free"),
+            ] {
+                if let Some(bytes) = data
+                    .get("hardware")
+                    .and_then(|h| h.get(field))
+                    .and_then(Value::as_u64)
+                    && profile != "integrated"
+                {
+                    out.push_str(&format!("\n{}  {}", t(key), memory_size(bytes)));
+                }
+            }
+        }
         if rows.is_empty() {
             out.push_str(&format!("\n{}", t("empty")));
         }
@@ -1420,6 +1445,7 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
             );
         }
         Fault::Invalid => "invalid",
+        Fault::HardwareDescription => "fit-description",
         Fault::Changed => "changed",
         Fault::EngineConflict => "engine-conflict",
         Fault::EngineRetained => "engine-retained",
@@ -1463,6 +1489,7 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
         };
     let next = match (action, f) {
         ("recovery" | "recovery.verify" | "recovery.restore", _) => "rlq-recover --help",
+        ("fit", Fault::HardwareDescription) => "rlq fit --on \"16GB laptop\"",
         ("ask", Fault::Damage) => "rlq check --no-repair",
         ("pack.save", _) => "rlq list",
         ("vault.forget", Fault::Changed) => "rlq settings get",

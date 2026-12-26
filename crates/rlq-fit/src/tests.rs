@@ -114,3 +114,82 @@ fn shorter_context_is_tight_under_current_pressure() -> Result<(), Error> {
     );
     Ok(())
 }
+
+#[test]
+fn f21_portable_graphics_is_a_separate_profile() -> Result<(), Error> {
+    let laptop = Hardware::parse("RTX 4090 + 64GB laptop")?;
+    assert_eq!(laptop.graphics_bytes, 16 * GIB);
+    let desktop = Hardware::parse("RTX 4090 + 64GB")?;
+    assert_eq!(desktop.graphics_bytes, 24 * GIB);
+    assert_eq!(
+        estimate(13 * GIB, 0, None, None, &laptop)?.rating,
+        Rating::System
+    );
+    assert_eq!(
+        estimate(13 * GIB, 0, None, None, &desktop)?.rating,
+        Rating::Graphics
+    );
+    assert_eq!(
+        Hardware::parse("GeForce RTX 4090 Laptop GPU + 64 GB")?.graphics_bytes,
+        16 * GIB
+    );
+    assert_eq!(
+        Hardware::parse("RTX 5070 Ti+32GB laptop")?.graphics_bytes,
+        12 * GIB
+    );
+    assert_eq!(
+        Hardware::parse("RTX 5090 + 32GB PC")?.graphics_bytes,
+        32 * GIB
+    );
+    assert_eq!(
+        Hardware::parse("RTX 4060 Ti 8GB + 32GB")?.graphics_bytes,
+        8 * GIB
+    );
+    assert_eq!(
+        Hardware::parse("RTX 4060 Ti 16GB + 32GB")?.graphics_bytes,
+        16 * GIB
+    );
+    assert_eq!(
+        Hardware::parse("RTX 5070 8GB + 16GB laptop")?.graphics_bytes,
+        8 * GIB
+    );
+    for bad in [
+        "RTX 5070 + 32GB laptop",
+        "RTX 4060 Ti + 32GB",
+        "RTX 5060 Ti + 32GB",
+        "RTX 4090 24GB + 64GB laptop",
+        "RTX 4090 Laptop GPU + 64GB PC",
+        "RTX 4080 + 32GB Mac",
+        "RTX 4090 + RTX 4090 + 64GB",
+        "RTX 4090 + 8GB\nlaptop",
+        "12GB VRAM + 0GB",
+        "16GB VRAM + 16GB Mac",
+    ] {
+        assert!(Hardware::parse(bad).is_err(), "{bad}");
+    }
+    Ok(())
+}
+
+#[test]
+fn f21_explicit_free_memory_never_pools_devices() -> Result<(), Error> {
+    let host = Hardware::parse("24GB VRAM (8GB free) + 16GB laptop")?;
+    let e = estimate(15 * GIB, 0, None, None, &host)?;
+    assert_eq!(e.usable_graphics_bytes, 7 * GIB);
+    assert_eq!(e.shortfall_bytes, 4 * GIB);
+    assert_eq!(e.rating, Rating::TooLarge);
+    let shared = Hardware::parse("Integrated + 16GiB PC")?;
+    assert_eq!(
+        estimate(GIB, 0, None, None, &shared)?.rating,
+        Rating::System
+    );
+    for invalid in [
+        "16GB VRAM (17GB free) + 32GB",
+        "-3GB VRAM + 64GB",
+        "integrated (4GB free) + 32GB",
+        "12GB VRAM + 64GB + 128GB",
+        "RTX 4090 (32GB free) + 64GB",
+    ] {
+        assert!(Hardware::parse(invalid).is_err());
+    }
+    Ok(())
+}
