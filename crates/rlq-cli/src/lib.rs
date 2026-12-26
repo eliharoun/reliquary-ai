@@ -105,6 +105,10 @@ enum Cmd {
         repeat: u8,
         #[arg(long)]
         blind: bool,
+        #[arg(long, requires = "engine_version")]
+        runtime_key: Option<String>,
+        #[arg(long, requires = "runtime_key")]
+        engine_version: Option<String>,
     },
     Ask {
         prompt: String,
@@ -838,10 +842,17 @@ fn text(data: &Value) -> String {
     }
     if data.get("runtime_verified").is_some() && data.get("task_count").is_some() {
         let mut lines = vec![t("compare-preview")];
-        for key in ["model_count", "task_count", "repeat"] {
+        for key in ["model_count", "eligible_count", "task_count", "repeat"] {
             if let Some(n) = data.get(key).and_then(Value::as_u64) {
                 lines.push(format!("{}  {n}", t(key)))
             }
+        }
+        if let Some(found) = data.get("inventory_match").and_then(Value::as_bool) {
+            lines.push(t(if found {
+                "compare-runtime-found"
+            } else {
+                "helper-runtime-missing"
+            }));
         }
         return lines.join("\n");
     }

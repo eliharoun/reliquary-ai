@@ -635,3 +635,5 @@ helper-runtime-match = The signed runtime inventory matches. Launch checks remai
 helper-runtime-mismatch = The signed runtime differs from the evaluated runtime.
 helper-runtime-missing = The requested runtime is unavailable on this computer.
 helper-runtime-unchecked = No runtime was checked against these results.
+eligible_count = Models passing preliminary chat and memory checks
+compare-runtime-found = Signed engine files match. Launch checks remain pending.

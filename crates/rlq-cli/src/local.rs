@@ -728,12 +728,20 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             models,
             repeat,
             blind,
+            runtime_key,
+            engine_version,
         }) => {
             *action = "compare";
             if stored.is_some() || o.yes && o.dry_run {
                 return Err(Fault::Invalid);
             }
-            let view = cx.comparison(&file, &models, repeat, blind)?.preview();
+            let view = cx.comparison_preview(
+                &file,
+                &models,
+                repeat,
+                blind,
+                runtime_key.as_deref().zip(engine_version.as_deref()),
+            )?;
             if o.dry_run {
                 return Ok((0, success("compare", view, &[])));
             }

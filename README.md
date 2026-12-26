@@ -82,7 +82,7 @@ Use a separately selected test vault and the current build. Running `cargo build
 | `rlq pack export /absolute/path/pack.toml --dry-run` | Preview export of checked public Hub selections. A local-only entry blocks export. Keep the pack private unless you choose to share it. |
 | `rlq pack save /absolute/path/pack.toml --dry-run` | Review all pinned entries, licences and total download. Add `--index 1` to select only the first. This requests public metadata. Each model is sealed independently. If a later entry fails, inspect `rlq list` and approve a fresh plan to retry. |
 | `rlq ask "What fits?" --dry-run` | Show unqualified helper candidates without transmitting the request. |
-| `rlq compare tasks.yaml --model first --model second --repeat 2 --blind --dry-run` | Validate the local task file and inspect distinct saved models. No inference or report files. |
+| `rlq compare tasks.yaml --model first --model second --repeat 2 --blind --dry-run` | Validate the local task file and count models passing preliminary chat and memory checks. Add `--runtime-key ed25519:PUBLIC_KEY --engine-version v1.2.3` to check an exact signed inventory. Neither check authorises inference or writes reports. |
 
 Automatic source checks are off by default. In a registered vault, run
 `rlq settings set source-alerts on --dry-run` to review the exact public

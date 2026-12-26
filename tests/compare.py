@@ -33,6 +33,9 @@ tasks:
     before=stamps()
     plan=cli(*args,"--dry-run")
     assert plan["model_count"]==2 and plan["blind"] and not plan["execution"]
+    assert plan["eligible_count"]==0 and "inventory_match" not in plan
+    cli(*args,"--engine-version","v1.0.0","--dry-run",status=2)
+    cli(*args,"--runtime-key","bad","--dry-run",status=2)
     cli(*args,"--yes",status=6)
     cli("compare",file,"--dry-run",status=2)
     for bad in [raw.replace("valid_json","shell"),raw.replace("Test","!include remote"),

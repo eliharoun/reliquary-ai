@@ -173,6 +173,28 @@ def exercise(root, vault, run):
     extra.mkdir()
     (extra/"notice.txt").write_text("fixture")
     run("add",extra,"--yes")
+    tasks = root/"private.yaml"
+    tasks.write_text("""name: Private
+settings: {temperature: 0, seed: 42, max_tokens: 64}
+tasks:
+  - id: trial
+    prompt: "private-sentinel"
+    checks: [{valid_json: true}]
+""")
+    def compare(version,code=0):
+        before = {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+        result = run("compare",tasks,"--blind","--dry-run","--model","sample","--model","archive",
+                     "--runtime-key",public,"--engine-version",version,code=code)
+        assert before == {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+        if not code:
+            assert not result["execution"] and not result["runtime_verified"]
+            assert result["eligible_count"]==1 and result["model_count"]==2
+            assert all(value not in json.dumps(result) for value in
+                       [public, str(root), "sample", "archive", "private-sentinel", pin["manifest_sha256"]])
+            return result["inventory_match"]
+    assert compare("v1.9.0") is True
+    assert compare("v2.0.0") is False
+    compare("v1.10.0",code=6)
     mixed = run("check","--drill","--verify-key",public,code=6)
     assert sorted(row["status"] for row in mixed["outcomes"])==["archive_only","runtime_verification_failed"]
     assert all("runtime" not in row for row in mixed["outcomes"])

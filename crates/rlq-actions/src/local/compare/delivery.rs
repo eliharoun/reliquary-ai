@@ -147,6 +147,7 @@ mod tests {
             tasks: Tasks::parse(super::super::tests::RAW)?,
             identities: vec!["alpha-model".into(), "beta-model".into()],
             labels: BTreeSet::from(["alpha-model".into(), "beta-model".into()]),
+            eligible: 2,
             blind: true,
             repeat: 2,
         };

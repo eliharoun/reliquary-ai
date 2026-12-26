@@ -101,6 +101,7 @@ impl Tasks {
     }
 }
 pub struct Comparison {
+    eligible: usize,
     tasks: Tasks,
     identities: Vec<String>,
     labels: BTreeSet<String>,
@@ -126,6 +127,41 @@ impl Context {
         repeat: u8,
         blind: bool,
     ) -> Result<Comparison> {
+        self.prepare_comparison(file, models, repeat, blind, None)
+            .map(|(run, _)| run)
+    }
+    pub fn comparison_preview(
+        &self,
+        file: &Path,
+        models: &[String],
+        repeat: u8,
+        blind: bool,
+        runtime: Option<(&str, &str)>,
+    ) -> Result<Value> {
+        self.prepare_comparison(file, models, repeat, blind, runtime)
+            .and_then(|(run, vault)| {
+                let mut view = run.preview();
+                if let Some((key, version)) = runtime {
+                    let found = self.native_candidate(&vault, key, Some(version))?.is_some();
+                    view.as_object_mut()
+                        .ok_or(Fault::Invalid)?
+                        .insert("inventory_match".into(), json!(found));
+                }
+                vault.unchanged()?;
+                Ok(view)
+            })
+    }
+    fn prepare_comparison(
+        &self,
+        file: &Path,
+        models: &[String],
+        repeat: u8,
+        blind: bool,
+        runtime: Option<(&str, &str)>,
+    ) -> Result<(Comparison, Vault)> {
+        if let Some((key, version)) = runtime {
+            self.validate_runtime_review(key, Some(version))?;
+        }
         if !(1..=10).contains(&repeat) || !(2..=8).contains(&models.len()) {
             return Err(Fault::Invalid);
         }
@@ -148,16 +184,31 @@ impl Context {
         }
         let mut identities = vec![];
         let mut labels = BTreeSet::new();
+        let mut eligible = 0usize;
+        let mut source: Option<Vault> = None;
         for selector in models {
-            let (_, _, m, c) = self.scan(selector)?;
+            let (vault, dir, m, c) = self.scan(selector)?;
+            if source
+                .as_ref()
+                .is_some_and(|v| v.id != vault.id || v.root.identity() != vault.root.identity())
+            {
+                return Err(Fault::Changed);
+            }
             if !c.intact() || !m.confirmed {
                 return Err(Fault::Damage);
             }
             if identities.contains(&m.content_id) {
                 return Err(Fault::Invalid);
             }
-            labels.extend([m.id, m.name, m.content_id.clone()]);
-            identities.push(m.content_id)
+            labels.extend([m.id.clone(), m.name.clone(), m.content_id.clone()]);
+            identities.push(m.content_id.clone());
+            let check = self.assess(&vault, &dir, m, c, None)?;
+            if matches!(check.status, RunStatus::MissingRuntime) {
+                eligible += 1;
+            }
+            dir.verify()?;
+            vault.unchanged()?;
+            source.get_or_insert(vault);
         }
         if blind {
             let mut shuffled = identities
@@ -167,13 +218,15 @@ impl Context {
             shuffled.sort();
             identities = shuffled.into_iter().map(|(_, id)| id).collect()
         }
-        Ok(Comparison {
+        let run = Comparison {
+            eligible,
             tasks,
             identities,
             labels,
             repeat,
             blind,
-        })
+        };
+        Ok((run, source.ok_or(Fault::Invalid)?))
     }
 }
 pub struct Reports {
@@ -206,9 +259,12 @@ impl Reports {
 }
 impl Comparison {
     pub fn preview(&self) -> Value {
-        json!({"model_count":self.identities.len(),"task_count":self.tasks.tasks.len(),"repeat":self.repeat,"blind":self.blind,"execution":false,"runtime_verified":false})
+        json!({"eligible_count":self.eligible,"model_count":self.identities.len(),"task_count":self.tasks.tasks.len(),"repeat":self.repeat,"blind":self.blind,"execution":false,"runtime_verified":false})
     }
     pub fn evaluate(&self, runner: &mut impl Runner) -> Result<Reports> {
+        if self.eligible != self.identities.len() {
+            return Err(Fault::Unsupported);
+        }
         let mut rows = vec![];
         let mut labels = self.labels.clone();
         let mut used = 0usize;
@@ -489,6 +545,7 @@ tasks:
             tasks: Tasks::parse(RAW)?,
             identities: vec!["first-model".into(), "second-model".into()],
             labels: BTreeSet::from(["first-model".into(), "second-model".into()]),
+            eligible: 2,
             blind: true,
             repeat: 2,
         };
@@ -521,6 +578,14 @@ tasks:
             Some(&json!(10))
         );
         let mut leak = run;
+        leak.eligible = 1;
+        let mut blocked = Synthetic::default();
+        assert!(matches!(
+            leak.evaluate(&mut blocked),
+            Err(Fault::Unsupported)
+        ));
+        assert!(!blocked.loaded && blocked.seen.is_empty());
+        leak.eligible = 2;
         leak.labels.insert("BUDGET".to_string());
         assert!(matches!(leak.evaluate(&mut fake), Err(Fault::Restricted)));
         assert!(!fake.loaded);
