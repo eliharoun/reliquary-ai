@@ -466,6 +466,118 @@ fn journal_warnings(report: &Value) -> Vec<String> {
     }
     warnings
 }
+fn refresh_command(row: &Value) -> Option<String> {
+    let atom = |s: &str| {
+        !s.is_empty()
+            && !s.starts_with('-')
+            && s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-_./".contains(&c))
+    };
+    let repo = row.get("repo")?.as_str()?;
+    let rev = row.get("revision")?.as_str()?;
+    let files = row.get("files")?.as_array()?;
+    let weight = files
+        .iter()
+        .find(|f| f.get("role").and_then(Value::as_str) == Some("weights"))?
+        .get("path")?
+        .as_str()?;
+    if ![repo, rev, weight].iter().all(|v| atom(v)) {
+        return None;
+    }
+    let mut line = format!("rlq save {repo} --revision {rev} --variant {weight}");
+    for file in files
+        .iter()
+        .filter(|f| f.get("role").and_then(Value::as_str) == Some("projector"))
+    {
+        let name = file.get("path")?.as_str()?;
+        if !atom(name) {
+            return None;
+        }
+        line.push_str(&format!(" --include {name}"));
+    }
+    Some(format!("{line} --dry-run"))
+}
+
+fn recommendations(data: &Value, lines: &mut Vec<String>) {
+    let Some(rows) = data.get("recommendations").and_then(Value::as_array) else {
+        return;
+    };
+    let field = |r: &Value, key: &str| safe(r.get(key).and_then(Value::as_str).unwrap_or_default());
+    let list = |r: &Value, k: &str| {
+        r.get(k)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(safe)
+            .collect::<Vec<_>>()
+    };
+    let uses = list(data, "uses");
+    lines.push(format!(
+        "{} {} UTC",
+        t("space-guide"),
+        field(data, "observed_utc")
+    ));
+    lines.push(t("space-guide-note"));
+    lines.push(format!(
+        "{}  {}",
+        t("space-new-peak"),
+        memory_size(
+            data.get("new_peak_bytes")
+                .and_then(Value::as_u64)
+                .unwrap_or_default()
+        )
+    ));
+    for row in rows {
+        let covers = list(row, "covers");
+        let present = row.get("present").and_then(Value::as_bool) == Some(true);
+        let additional = row.get("additional").and_then(Value::as_bool) == Some(true);
+        lines.push(format!("{}  {}", field(row, "repo"), field(row, "licence")));
+        if present {
+            lines.push(t("space-checked"));
+        }
+        if !covers.is_empty() {
+            lines.push(format!("{} {}", t("space-pick"), covers.join(", ")));
+        } else if additional {
+            lines.push(t("space-extra"));
+        } else if !present {
+            lines.push(t(
+                if uses
+                    .iter()
+                    .any(|g| row.get("ratings").and_then(|v| v.get(g)).is_some())
+                {
+                    "space-no-room"
+                } else {
+                    "space-unrelated"
+                },
+            ));
+            continue;
+        }
+        lines.push(t(&format!("space-why-{}", field(row, "reason"))));
+        if !present {
+            for (key, label) in [
+                ("data_bytes", "space-new-data"),
+                ("repair_bytes", "space-new-repair"),
+                ("peak_bytes", "space-new-total"),
+            ] {
+                if let Some(n) = row.get(key).and_then(Value::as_u64) {
+                    lines.push(format!("{}  {}", t(label), memory_size(n)));
+                }
+            }
+        }
+        if !present && let Some(cmd) = refresh_command(row) {
+            lines.push(format!("{}  {}", t("space-refresh"), cmd));
+        }
+        if let Some(n) = row.get("memory_floor_bytes").and_then(Value::as_u64) {
+            lines.push(format!("{}  {}", t("space-memory"), memory_size(n)));
+        }
+    }
+    let missing = list(data, "uncovered");
+    if !missing.is_empty() {
+        lines.push(format!("{} {}", t("space-uncovered"), missing.join(", ")));
+    }
+}
+
 fn text(data: &Value) -> String {
     if let Some(removed) = data.get("removed").and_then(Value::as_u64) {
         return format!("{}  {removed}", t("cleared-chats"));
@@ -573,6 +685,7 @@ fn text(data: &Value) -> String {
                 }));
             }
         }
+        recommendations(data, &mut lines);
         return lines.join("\n");
     }
     if let Some(rows) = data.get("outcomes").and_then(Value::as_array) {

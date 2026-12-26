@@ -1,0 +1,56 @@
+format = 1
+observed_utc = "2026-12-26"
+
+[uses]
+coding = ["code","programming"]
+writing = ["write"]
+translation = ["translate"]
+vision = ["images"]
+small-laptop = ["laptop"]
+
+[[models]]
+repo = "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF"
+revision = "f86cb2c1fa58255f8052cc32aeede1b7482d4361"
+licence = "apache-2.0"
+reason = "coding"
+ratings = { coding = 5, small-laptop = 3 }
+files = [
+  { algorithm = "git-blob-sha1", hash = "6634c8cc3133b3848ec74b9f275acaaa1ea618ab", path = "LICENSE", role = "licence", size = 11343 },
+  { algorithm = "git-blob-sha1", hash = "cdb8668979578511d37ce7bcdd8823feb033806a", path = "README.md", role = "card", size = 4992 },
+  { algorithm = "sha256", hash = "cc324af070c2ecbfd324a30884d2f951a7ff756aba85cb811a6ec436933bb046", path = "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf", role = "weights", size = 1117320768 },
+]
+
+[[models]]
+repo = "Qwen/Qwen2.5-1.5B-Instruct-GGUF"
+revision = "91cad51170dc346986eccefdc2dd33a9da36ead9"
+licence = "apache-2.0"
+reason = "multilingual"
+ratings = { writing = 5, translation = 5, small-laptop = 4 }
+files = [
+  { algorithm = "git-blob-sha1", hash = "6634c8cc3133b3848ec74b9f275acaaa1ea618ab", path = "LICENSE", role = "licence", size = 11343 },
+  { algorithm = "git-blob-sha1", hash = "c6d9d97367083098b753d8960ac8b4a76d81039f", path = "README.md", role = "card", size = 4856 },
+  { algorithm = "sha256", hash = "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e", path = "qwen2.5-1.5b-instruct-q4_k_m.gguf", role = "weights", size = 1117320736 },
+]
+
+[[models]]
+repo = "unsloth/Qwen3.5-2B-GGUF"
+revision = "f6d5376be1edb4d416d56da11e5397a961aca8ae"
+licence = "apache-2.0"
+reason = "general"
+ratings = { writing = 4, coding = 3, translation = 4, small-laptop = 3 }
+files = [
+  { algorithm = "sha256", hash = "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223", path = "Qwen3.5-2B-Q4_K_M.gguf", role = "weights", size = 1280835840 },
+  { algorithm = "git-blob-sha1", hash = "2780db422ff7e0da439d56b040e67cd53d931222", path = "README.md", role = "card", size = 64059 },
+]
+
+[[models]]
+repo = "ggml-org/SmolVLM-500M-Instruct-GGUF"
+revision = "72e986006ef53e37cdd3f6d4241c90b0f01df376"
+licence = "apache-2.0"
+reason = "vision"
+ratings = { vision = 5, small-laptop = 5 }
+files = [
+  { algorithm = "git-blob-sha1", hash = "22533d123a9d10334b32f0a63a9da4f5af438460", path = "README.md", role = "card", size = 268 },
+  { algorithm = "sha256", hash = "9d4612de6a42214499e301494a3ecc2be0abdd9de44e663bda63f1152fad1bf4", path = "SmolVLM-500M-Instruct-Q8_0.gguf", role = "weights", size = 436806912 },
+  { algorithm = "sha256", hash = "4b2fca922e549e9b9608f4ba56f93565dd5220e935ba5570a2a864a0fcc988a6", path = "mmproj-SmolVLM-500M-Instruct-f16.gguf", role = "projector", size = 199468800 },
+]

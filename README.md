@@ -76,7 +76,7 @@ Use a separately selected test vault and the current build. Running `cargo build
 | --- | --- |
 | `rlq fit sample --on "32GB Mac"` | Estimate memory without running a model. |
 | `rlq check --drill` | Check signed files offline and report outcomes. Exit 6 means the drill is incomplete. |
-| `rlq save --plan 250GB --for coding,writing` | Estimate backup space for existing material. Add `--to /path/to/registered-vault` for checked replica status, volume-loss risks and a budget capped by current free space. A different volume can still share a physical disk. The estimate never counts a proposed copy as verified. New model recommendations still need ratings and size evidence. |
+| `rlq save --plan 250GB --for coding,writing` | Review dated model recommendations and backup costs offline. Add `--to /path/to/registered-vault` for checked replica status, volume-loss risks and a budget capped by current free space. A different volume can still share a physical disk. The estimate never counts a proposed copy as verified. Refresh each pinned choice with the displayed dry run in the intended vault. Engine costs remain unknown and excluded. |
 | `rlq save --later OWNER/MODEL --dry-run` | Preview a private wish. Approve separately to store it. |
 | `rlq check --sources --dry-run` | Review the repositories and revisions that would be sent for public metadata checks. Approval permits a network request and private history update. |
 | `rlq pack export /absolute/path/pack.toml --dry-run` | Preview export of checked public Hub selections. A local-only entry blocks export. Keep the pack private unless you choose to share it. |

@@ -2,27 +2,7 @@ use super::*;
 use std::collections::BTreeSet;
 const GB: u64 = 1_000_000_000;
 const RESERVE: u64 = 2 << 30;
-const USES: [(&str, &[&str]); 5] = [
-    ("coding", &["code", "programming"]),
-    ("writing", &["write"]),
-    ("vision", &["images"]),
-    ("translation", &["translate"]),
-    ("small-laptop", &["laptop"]),
-];
-fn goals(input: &str) -> Result<Vec<String>> {
-    let mut goals = BTreeSet::new();
-    for term in input.split(',') {
-        let t = term.trim().to_ascii_lowercase();
-        goals.insert(
-            USES.iter()
-                .find(|(key, aliases)| *key == t || aliases.contains(&t.as_str()))
-                .ok_or(Fault::Invalid)?
-                .0
-                .to_owned(),
-        );
-    }
-    Ok(goals.into_iter().collect())
-}
+mod ratings;
 
 // Select a bounded set of unique backup candidates. The caller sorts by
 // canonical content ID. Rounded costs can never understate actual bytes.
@@ -30,29 +10,49 @@ fn choose(items: &[CopyEstimate], bytes: u64, protection: bool) -> Result<Vec<us
     if items.len() > 128 {
         return Err(Fault::Unsupported);
     }
+    let values = items
+        .iter()
+        .map(|item| {
+            if item.proposed
+                || item
+                    .target_mode
+                    .as_ref()
+                    .is_some_and(|mode| *mode != CopyMode::Create)
+            {
+                None
+            } else {
+                Some((
+                    item.peak_bytes,
+                    if item.high_priority && protection {
+                        129
+                    } else {
+                        1
+                    },
+                ))
+            }
+        })
+        .collect::<Vec<_>>();
+    fill(&values, bytes)
+}
+
+fn fill(values: &[Option<(u64, u32)>], bytes: u64) -> Result<Vec<usize>> {
+    if values.len() > 140 {
+        return Err(Fault::Unsupported);
+    }
     let cap = (bytes / GB).min(4096) as usize;
     let mut dp = vec![(0u32, 0u64, Vec::<usize>::new()); cap + 1];
-    for (i, item) in items.iter().enumerate() {
-        if item
-            .target_mode
-            .as_ref()
-            .is_some_and(|mode| *mode != CopyMode::Create)
-        {
+    for (i, value) in values.iter().enumerate() {
+        let Some((peak, points)) = *value else {
             continue;
-        }
-        let cost = usize::try_from(item.peak_bytes.div_ceil(GB)).map_err(|_| Fault::Invalid)?;
+        };
+        let cost = usize::try_from(peak.div_ceil(GB)).map_err(|_| Fault::Invalid)?;
         if cost == 0 {
             return Err(Fault::Invalid);
         }
         for k in (cost..=cap).rev() {
             let (score, used, mut picked) = dp.get(k - cost).ok_or(Fault::Invalid)?.clone();
-            let utility = score
-                + if item.high_priority && protection {
-                    129
-                } else {
-                    1
-                };
-            let size = used.checked_add(item.peak_bytes).ok_or(Fault::Invalid)?;
+            let utility = score.checked_add(points).ok_or(Fault::Invalid)?;
+            let size = used.checked_add(peak).ok_or(Fault::Invalid)?;
             picked.push(i);
             let best = dp.get_mut(k).ok_or(Fault::Invalid)?;
             if utility > best.0 || (utility == best.0 && (size, &picked) < (best.1, &best.2)) {
@@ -102,7 +102,9 @@ impl Context {
             .filter(|n| (1..=4096).contains(n))
             .ok_or(Fault::Invalid)?
             * GB;
-        let uses = goals(uses)?;
+        let guide = ratings::Guide::load()?;
+        let uses = guide.goals(uses)?;
+        let observed_utc = guide.observed_utc.clone();
         let models = self.list()?;
         let catalogue = self.catalogue()?;
         let source = self.open()?;
@@ -131,6 +133,8 @@ impl Context {
             Some((dst, ..)) => shared_backing(&source.root, &dst.root)?,
             None => false,
         };
+        let mut recommendations =
+            guide.estimates(destination.as_ref().map_or(1, |(_, unit, ..)| *unit))?;
         let protection = self.protection(&models, &catalogue)?;
         let mut copies = vec![];
         let mut extra = 0u64;
@@ -147,6 +151,7 @@ impl Context {
             if *reference.pin() != check.pin {
                 return Err(Fault::Changed);
             }
+            ratings::mark_checked(&mut recommendations, &reference.manifest().data);
             let layout = reference.manifest().layout;
             let index = layout.index_bytes();
             let repair = layout
@@ -241,20 +246,63 @@ impl Context {
         let budget = volume
             .as_ref()
             .map_or(capacity_bytes.saturating_sub(RESERVE), |v| v.budget_bytes);
-        if !shared {
-            for i in choose(&copies, budget, !broad)? {
+        let mut remaining = budget;
+        if !shared && !broad {
+            for i in choose(&copies, remaining, true)? {
                 let item = copies.get_mut(i).ok_or(Fault::Invalid)?;
-                item.proposed = true;
-                if let Some(vol) = &mut volume {
-                    vol.proposed_bytes = vol
-                        .proposed_bytes
-                        .checked_add(item.peak_bytes)
-                        .filter(|n| *n <= budget)
+                if item.high_priority {
+                    item.proposed = true;
+                    remaining = remaining
+                        .checked_sub(item.peak_bytes)
                         .ok_or(Fault::Invalid)?;
                 }
             }
         }
+        let (mut new_peak_bytes, uncovered) =
+            ratings::select(&mut recommendations, &uses, remaining)?;
+        remaining = remaining
+            .checked_sub(new_peak_bytes)
+            .ok_or(Fault::Invalid)?;
+        if !shared {
+            for i in choose(&copies, remaining, !broad)? {
+                let item = copies.get_mut(i).ok_or(Fault::Invalid)?;
+                item.proposed = true;
+                remaining = remaining
+                    .checked_sub(item.peak_bytes)
+                    .ok_or(Fault::Invalid)?;
+            }
+        }
+        // Additional alternatives never double-count the requested uses.
+        let values = recommendations
+            .iter()
+            .map(|row| {
+                let score = uses
+                    .iter()
+                    .filter_map(|g| row.ratings.get(g))
+                    .map(|r| u32::from(*r))
+                    .sum::<u32>();
+                (!row.present && row.covers.is_empty() && score > 0)
+                    .then_some((row.peak_bytes, score))
+            })
+            .collect::<Vec<_>>();
+        for i in fill(&values, remaining)? {
+            let row = recommendations.get_mut(i).ok_or(Fault::Invalid)?;
+            row.additional = true;
+            new_peak_bytes = new_peak_bytes
+                .checked_add(row.peak_bytes)
+                .ok_or(Fault::Invalid)?;
+            remaining = remaining
+                .checked_sub(row.peak_bytes)
+                .ok_or(Fault::Invalid)?;
+        }
+        if let Some(vol) = &mut volume {
+            vol.proposed_bytes = budget - remaining - new_peak_bytes;
+        }
         Ok(SpacePlan {
+            observed_utc,
+            recommendations,
+            new_peak_bytes,
+            uncovered,
             volume,
             capacity_bytes,
             reserve_bytes: RESERVE,
@@ -296,7 +344,8 @@ fn protection_and_rounding() -> Result<()> {
     let mut new = item(GB, false);
     new.target_mode = Some(CopyMode::Create);
     assert_eq!(choose(&[existing, damaged, new], GB, true)?, vec![2]);
-    assert_eq!(goals("code,coding,write")?, ["coding", "writing"]);
-    assert!(goals("shell").is_err());
+    let guide = ratings::Guide::load()?;
+    assert_eq!(guide.goals("code,coding,write")?, ["coding", "writing"]);
+    assert!(guide.goals("shell").is_err());
     Ok(())
 }

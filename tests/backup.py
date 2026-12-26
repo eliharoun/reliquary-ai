@@ -44,6 +44,9 @@ def run(root):
     assert volume["same_volume"] and not proposal["destination_verified"]
     assert volume["available_bytes"]>0 and volume["allocation_unit"]>0
     assert volume["budget_bytes"]==max(0,min(250000000000,volume["available_bytes"])-(2<<30))
+    assert proposal["new_peak_bytes"]+volume["proposed_bytes"]<=volume["budget_bytes"]
+    for r in proposal["recommendations"]:
+        assert r["peak_bytes"]>=4*r["data_bytes"]+(64<<20)+262144*len(r["files"])
     assert volume["proposed_bytes"]==0 and all(not c["proposed"] for c in proposal["copies"])
     assert all(c["target_mode"]=="create" and c["allocated_bytes"]>c["data_bytes"]+c["repair_bytes"]
                and c["allocated_bytes"]%volume["allocation_unit"]==0 for c in proposal["copies"])

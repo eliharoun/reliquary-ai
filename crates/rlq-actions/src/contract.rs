@@ -956,7 +956,27 @@ pub struct VolumeBudget {
     pub proposed_bytes: u64,
 }
 #[derive(Serialize, JsonSchema)]
+pub struct Recommendation {
+    pub repo: String,
+    pub revision: String,
+    pub licence: String,
+    pub reason: String,
+    pub files: Vec<RemoteItem>,
+    pub ratings: BTreeMap<String, u8>,
+    pub covers: Vec<String>,
+    pub additional: bool,
+    pub present: bool,
+    pub data_bytes: u64,
+    pub repair_bytes: u64,
+    pub memory_floor_bytes: u64,
+    pub peak_bytes: u64,
+}
+#[derive(Serialize, JsonSchema)]
 pub struct SpacePlan {
+    pub observed_utc: String,
+    pub recommendations: Vec<Recommendation>,
+    pub new_peak_bytes: u64,
+    pub uncovered: Vec<String>,
     pub volume: Option<VolumeBudget>,
     pub capacity_bytes: u64,
     pub reserve_bytes: u64,

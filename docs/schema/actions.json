@@ -5260,6 +5260,115 @@
         ],
         "type": "string"
       },
+      "Recommendation": {
+        "properties": {
+          "additional": {
+            "type": "boolean"
+          },
+          "covers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "data_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/$defs/RemoteItem"
+            },
+            "type": "array"
+          },
+          "licence": {
+            "type": "string"
+          },
+          "memory_floor_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "peak_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "present": {
+            "type": "boolean"
+          },
+          "ratings": {
+            "additionalProperties": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "repair_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "revision",
+          "licence",
+          "reason",
+          "files",
+          "ratings",
+          "covers",
+          "additional",
+          "present",
+          "data_bytes",
+          "repair_bytes",
+          "memory_floor_bytes",
+          "peak_bytes"
+        ],
+        "type": "object"
+      },
+      "RemoteItem": {
+        "additionalProperties": false,
+        "properties": {
+          "algorithm": {
+            "type": "string"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "size": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "role",
+          "path",
+          "size",
+          "algorithm",
+          "hash"
+        ],
+        "type": "object"
+      },
       "VolumeBudget": {
         "properties": {
           "allocation_unit": {
@@ -5343,6 +5452,20 @@
         "minimum": 0,
         "type": "integer"
       },
+      "new_peak_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "observed_utc": {
+        "type": "string"
+      },
+      "recommendations": {
+        "items": {
+          "$ref": "#/$defs/Recommendation"
+        },
+        "type": "array"
+      },
       "refresh_required": {
         "type": "boolean"
       },
@@ -5350,6 +5473,12 @@
         "format": "uint64",
         "minimum": 0,
         "type": "integer"
+      },
+      "uncovered": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
       },
       "uses": {
         "items": {
@@ -5369,6 +5498,10 @@
       }
     },
     "required": [
+      "observed_utc",
+      "recommendations",
+      "new_peak_bytes",
+      "uncovered",
       "capacity_bytes",
       "reserve_bytes",
       "uses",

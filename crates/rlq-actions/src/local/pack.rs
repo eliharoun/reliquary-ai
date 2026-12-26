@@ -101,11 +101,21 @@ impl StarterPack {
 }
 #[cfg(feature = "https")]
 pub(super) fn peak(details: &RemotePlan) -> Result<u64> {
-    details
-        .bytes
+    transfer_peak(
+        details.bytes,
+        details.retry_allowance_bytes,
+        details.selected.len(),
+    )
+}
+pub(super) fn transfer_peak(bytes: u64, retry: u64, count: usize) -> Result<u64> {
+    let metadata = (count as u64)
+        .checked_mul(262144)
+        .and_then(|n| n.checked_add(64 << 20))
+        .ok_or(Fault::Invalid)?;
+    bytes
         .checked_mul(3)
-        .and_then(|n| n.checked_add(details.retry_allowance_bytes))
-        .and_then(|n| n.checked_add((64 << 20) + 262144 * details.selected.len() as u64))
+        .and_then(|n| n.checked_add(retry))
+        .and_then(|n| n.checked_add(metadata))
         .ok_or(Fault::Invalid)
 }
 impl Context {
