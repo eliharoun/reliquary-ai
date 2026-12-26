@@ -507,3 +507,7 @@ The private HTTPS fixture including a BOM-prefixed gate and malformed tags passe
 ### 2.4 Bound loopback HTTP ingress and restrict gateway inputs to text
 
 The private socket test separately passed seven routes, SSE framing, revoked and ambiguous credentials, origin and query refusal. Formatting, policy, schema, Clippy, locked build, 123 default tests, cargo deny and diff checks exited 0. The stable v1.2.0 inventory still only lists nightly-tag.txt. Runtime supervision, persistent key scope, live adapters and CLI serving remain pending.
+
+### 3.4 Recheck transfer windows on retries and meter direct HTTPS saves
+
+The new private TLS measurement initially expected more progress events than emitted. Measuring the actual first and last checkpoints gave 4.273 MB/s before adjusting credit. The same 32 MiB interval then measured 5.005 and 4.998 MB/s at 5 MB/s. HTTPS, transfer control and alternative fixtures passed. Formatting, policy, schema, Clippy, locked build, 124 default tests, cargo deny and diff checks exited 0. Direct links still refuse scheduled windows because unpinned data cannot be safely spliced. Timezone transitions and host sleep remain pending.

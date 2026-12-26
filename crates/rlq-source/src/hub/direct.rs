@@ -71,6 +71,7 @@ pub fn filename(raw: &str) -> Result<String> {
         .ok_or(Error::Invalid)
 }
 pub struct FileSource {
+    traffic: Option<super::traffic::Traffic>,
     client: Client,
     runtime: Arc<Runtime>,
     url: Url,
@@ -153,6 +154,10 @@ fn screened(mut body: impl Read, size: u64) -> Result<impl Read> {
 }
 impl FileSource {
     pub fn probe(raw: &str, offline: bool) -> Result<Self> {
+        Self::limited(raw, offline, None)
+    }
+    pub fn limited(raw: &str, offline: bool, limit: Option<&str>) -> Result<Self> {
+        let traffic = super::traffic::Traffic::new(limit, None)?;
         if offline || std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|s| s == "1") {
             return Err(Error::Unavailable);
         }
@@ -227,6 +232,7 @@ impl FileSource {
         .map_err(|_| Error::Unavailable)?;
         let (size, etag) = validate(&head)?;
         Ok(Self {
+            traffic,
             client,
             runtime,
             url,
@@ -262,7 +268,7 @@ impl FileSource {
             return Err(Error::Replan);
         }
         let body = Body {
-            traffic: None,
+            traffic: self.traffic,
             runtime: self.runtime,
             response: r,
             pending: Default::default(),

@@ -40,12 +40,16 @@ fn summary(p: &Plan) -> String {
             field(&mut rows, "saved-as", name);
         }
         Input::Web {
+            limit,
             file,
             name,
             sha256,
             alternative,
             ..
         } => {
+            if let Some(n) = limit {
+                field(&mut rows, "rate-limit", n)
+            }
             if let Some(original) = alternative {
                 field(&mut rows, "source", &original.repo);
                 field(&mut rows, "revision", &original.revision);

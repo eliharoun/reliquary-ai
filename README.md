@@ -55,7 +55,7 @@ Use a separately selected test vault and the current build. Running `cargo build
 | `rlq ask "What fits?" --dry-run` | Show unqualified helper candidates without transmitting the request. |
 | `rlq compare tasks.yaml --model first --model second --repeat 2 --blind --dry-run` | Validate the local task file and inspect distinct saved models. No inference or report files. |
 
-Use `--limit 5MB/s` or `--between 22:00-07:00` on a Hub save. Constrained transfers use one stream. The local time window applies to weight transfers. Metadata requests can occur while planning. Keep the process open during a scheduled pause.
+Use `--limit 5MB/s` on a Hub or direct HTTPS save. The limit applies to payload bytes and allows short bursts after checkpoint writes. Hub saves also accept `--between 22:00-07:00`. Constrained transfers use one stream. The local time window applies to weight transfers. Metadata requests can occur while planning. Keep the process open during a scheduled pause.
 
 `run`, `open`, `shrink` and `serve` provide checks or previews only. No verified runtime is available in this build. Do not run unsigned launcher templates from removable storage.
 

@@ -1145,6 +1145,12 @@
           "file": {
             "type": "string"
           },
+          "limit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },
@@ -2026,6 +2032,12 @@
               },
               "file": {
                 "type": "string"
+              },
+              "limit": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "name": {
                 "type": "string"

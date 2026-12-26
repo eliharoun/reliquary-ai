@@ -2119,10 +2119,11 @@ impl Context {
         name: Option<String>,
         sha256: Option<String>,
         alternative: Option<Alternative>,
+        limit: Option<String>,
     ) -> Result<Input> {
         #[cfg(not(feature = "https"))]
         {
-            let _ = (url, name, sha256, alternative);
+            let _ = (url, name, sha256, alternative, limit);
             Err(Fault::Offline)
         }
         #[cfg(feature = "https")]
@@ -2135,6 +2136,7 @@ impl Context {
             let source_digest = records::digest(url.as_bytes());
             self.web = Some(url);
             Ok(Input::Web {
+                limit,
                 name,
                 file,
                 source_digest,
@@ -2146,6 +2148,7 @@ impl Context {
     #[cfg(feature = "https")]
     fn probe(&self, input: &Input) -> Result<rlq_source::hub::direct::FileSource> {
         let Input::Web {
+            limit,
             name,
             file,
             source_digest,
@@ -2176,7 +2179,7 @@ impl Context {
         } else {
             None
         };
-        let web = rlq_source::hub::direct::FileSource::probe(url, self.offline)
+        let web = rlq_source::hub::direct::FileSource::limited(url, self.offline, limit.as_deref())
             .map_err(crate::remote::fault)?;
         if expected.is_some_and(|size| size != web.size()) {
             return Err(Fault::Changed);

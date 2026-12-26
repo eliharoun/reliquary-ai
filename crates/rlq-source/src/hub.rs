@@ -369,6 +369,12 @@ impl Hub {
         let mut hops = 0u8;
 
         loop {
+            // Backoff and redirect resolution may cross the window boundary.
+            if range.is_some()
+                && let Some(t) = &self.traffic
+            {
+                t.charge(0)?;
+            }
             target(&url)?;
             let dest = self.destination(&url, hops)?;
             let mut request = self.client.get(dest).header(h::ACCEPT_ENCODING, "identity");
@@ -695,6 +701,9 @@ impl RangeSource for Hub {
     fn interrupted(&mut self) -> Result<()> {
         self.stream = None;
         poll()?;
+        if self.traffic.as_ref().is_some_and(traffic::Traffic::paused) {
+            return Ok(());
+        }
         match self
             .attempts
             .borrow_mut()
@@ -740,13 +749,22 @@ impl RangeSource for Hub {
             self.stream = None;
             let whole = range.start..file.size;
             let r = loop {
-                if let Some(response) = drive(
+                match drive(
                     &self.runtime,
                     self.fetch(&path, Some(whole.clone()), &self.attempts),
-                )? {
-                    break response;
+                ) {
+                    Ok(Some(response)) => break response,
+                    Ok(None) => self.refresh(&path)?,
+                    Err(Error::Interrupted)
+                        if self.traffic.as_ref().is_some_and(traffic::Traffic::paused) =>
+                    {
+                        if let Some(t) = &self.traffic {
+                            t.wait()?;
+                        }
+                        self.revalidate(file)?;
+                    }
+                    Err(error) => return Err(error),
                 }
-                self.refresh(&path)?;
             };
             let code = r.status().as_u16();
             let actual = header(&r, h::CONTENT_RANGE)?;

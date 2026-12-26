@@ -87,6 +87,8 @@ pub enum Input {
         from: Vec<String>,
     },
     Web {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<String>,
         name: String,
         file: String,
         source_digest: String,

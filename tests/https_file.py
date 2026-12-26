@@ -46,7 +46,7 @@ class Handler(BaseHTTPRequestHandler):
                 assert self.headers["If-Match"] == etag
             data = body
             if self.path.endswith("login.bin"):
-                data = b"\xef\xbb\xbf  <html>sign in</html>".ljust(len(body), b" ")
+                data = b"\xef\xbb\xbf  <html>sign in</html>".ljust(4096, b" ")
             self.wfile.write(data[:1024] if cut and self.path.endswith("file.bin") else data)
 
 
@@ -69,6 +69,7 @@ def run(base, port):
     args = ["save", url+"file.bin", "--name", "trial", "--sha256", digest]
     invoke("--offline", *args, "--dry-run", expected=5)
     invoke("save", url+"file.bin?token=hidden", "--yes", expected=2)
+    invoke(*args,"--limit","0MB/s","--dry-run",expected=2)
     assert not requests
     for case, status in (("gate", 10), ("redirect", 10), ("unbounded", 2)):
         invoke("save", url+case, "--yes", expected=status)
@@ -77,6 +78,8 @@ def run(base, port):
         invoke(*args, "--dry-run", expected=2)
     etag = '"first"'
     plan = invoke(*args, "--dry-run")
+    limited=invoke(*args,"--limit","1MB/s","--dry-run")
+    assert limited["input"]["limit"]=="1MB/s"
     assert plan["network"] and plan["download_bytes"] == len(body)
     assert not plan["execution"] and not plan["disclosure"]
     preview = base/"preview"
@@ -90,7 +93,7 @@ def run(base, port):
     invoke("save", url+"login.bin", "--yes", expected=10)
     invoke("save", url+"wrong.bin", "--sha256", "0"*64, "--yes", expected=6)
     assert not list((vault/"models").iterdir())
-    invoke(*args, "--yes")
+    invoke(*args, "--limit","1MB/s","--yes")
     assert invoke("--offline","check","trial","--no-repair")["intact"]
     folder, = (vault/"models/trial").iterdir()
     assert (folder/"files/file.bin").read_bytes() == body

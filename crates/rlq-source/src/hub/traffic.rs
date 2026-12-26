@@ -50,7 +50,10 @@ impl Bucket {
             .as_nanos()
             .saturating_mul(rate);
         self.last = now;
-        self.credit = self.credit.saturating_add(added).min(65536 * 1_000_000_000);
+        // Retain at most half a second across checkpoint hashing and
+        // fsync, capped at one chunk. Never bank idle time overnight.
+        let capacity = (rate / 2).min(u128::from(crate::CHUNK)) * 1_000_000_000;
+        self.credit = self.credit.saturating_add(added).min(capacity);
         let need = u128::from(n) * 1_000_000_000;
         if self.credit >= need {
             self.credit -= need;
@@ -62,6 +65,7 @@ impl Bucket {
 }
 #[derive(Clone)]
 pub(super) struct Traffic {
+    paused: Rc<std::cell::Cell<bool>>,
     window: Option<Window>,
     bucket: Option<Rc<RefCell<Bucket>>>,
 }
@@ -77,6 +81,7 @@ impl Traffic {
         let bucket = if let Some(s) = limit {
             let rate = s
                 .strip_suffix("MB/s")
+                .filter(|v| v.bytes().all(|b| b.is_ascii_digit()))
                 .and_then(|v| v.parse::<u64>().ok())
                 .filter(|n| (1..=10000).contains(n))
                 .ok_or(Error::Invalid)?
@@ -89,10 +94,14 @@ impl Traffic {
         } else {
             None
         };
-        Ok(Some(Self { window, bucket }))
+        Ok(Some(Self {
+            window,
+            bucket,
+            paused: Default::default(),
+        }))
     }
     pub(super) fn wait(&self) -> Result<bool> {
-        let mut waited = false;
+        let mut waited = self.paused.replace(false);
         if let Some(w) = self.window {
             while !w.now()? {
                 poll()?;
@@ -100,7 +109,15 @@ impl Traffic {
                 std::thread::sleep(Duration::from_millis(100));
             }
         }
+        if waited && let Some(bucket) = &self.bucket {
+            let mut b = bucket.borrow_mut();
+            b.last = Instant::now();
+            b.credit = 0;
+        }
         Ok(waited)
+    }
+    pub(super) fn paused(&self) -> bool {
+        self.paused.get()
     }
     pub(super) fn charge(&self, n: u64) -> Result<()> {
         loop {
@@ -108,6 +125,7 @@ impl Traffic {
             if let Some(w) = self.window
                 && !w.now()?
             {
+                self.paused.set(true);
                 return Err(Error::Interrupted);
             }
             let Some(b) = &self.bucket else { return Ok(()) };
@@ -132,6 +150,8 @@ fn shared_rate_and_civil_boundaries() -> Result<()> {
     assert!(Window::parse("24:00-00:00").is_err());
     let t = Traffic::new(Some("5MB/s"), None)?.ok_or(Error::Invalid)?;
     let sibling = t.clone();
+    sibling.paused.set(true);
+    assert!(t.paused() && t.wait()? && !sibling.wait()?);
     let start = Instant::now();
     for _ in 0..50 {
         t.charge(50000)?;
@@ -140,4 +160,19 @@ fn shared_rate_and_civil_boundaries() -> Result<()> {
     let elapsed = start.elapsed().as_secs_f64();
     assert!((0.909..=1.1112).contains(&elapsed), "{elapsed}");
     Ok(())
+}
+
+#[test]
+fn bounded_credit_after_checkpoint() {
+    let start = Instant::now();
+    let mut bucket = Bucket {
+        last: start,
+        rate: 5_000_000,
+        credit: 0,
+    };
+    let after = start + Duration::from_secs(60);
+    assert_eq!(bucket.delay(0, after), 0);
+    assert_eq!(bucket.credit, 2_500_000 * 1_000_000_000);
+    assert_eq!(bucket.delay(2_500_000, after), 0);
+    assert_eq!(bucket.delay(50_000, after), 10_000_000);
 }
