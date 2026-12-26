@@ -738,3 +738,7 @@ Actions, action schema, CLI presentation and locale updated. Disposable report t
 ### 1.8 Configure the loopback gateway port with reviewed local changes
 
 Actions, client routing preview, CLI settings and menu, schema, locale, CI, README and gateway port tests updated. Initial test found no port field. Both aliases passed override, reset, stale preview, replay, undo, pending receipt, invalid TOML and no-write checks. Default vault, terminal, language, fit, backup, installer, format, policy, schema, Clippy, build, 139 default tests, deny, offline CLI Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. Live gateway startup remains pending.
+
+### 1.10 Choose a connected registered vault with identity revalidation
+
+Actions, CLI, English prompts, README, CI and terminal regression test updated. Both aliases passed connected selection, cancellation, script refusal and directory substitution. Terminal, default vault, port, language, format, policy, schema, Clippy, build, 139 default tests, deny, offline CLI Clippy, four target checks and diff exited 0. Ten opt-in tests excluded. First-use volume suggestions and assistive technology trials remain open.

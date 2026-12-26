@@ -6,7 +6,8 @@ Use `rlq vault list` to see remembered locations without selecting a vault.
 On Unix, `--vault` takes precedence over `RELIQUARY_VAULT`. With neither set,
 the CLI first checks for a registered vault containing the executable,
 then a configured default, then a single connected registration. It checks
-the original ID, key and descriptor. When several match, specify a path. An unavailable location can still have a
+the original ID, key and descriptor. When several match, choose by ID, label and free space in a terminal. Scripts
+receive the candidate IDs and can use an explicit path. A disconnected vault can still have a
 historical inventory. Use physical paths without links for saved plans or
 pass the JSON on standard input with `--apply-plan -`.
 

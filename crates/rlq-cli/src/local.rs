@@ -120,17 +120,20 @@ fn dashboard(path: PathBuf, offline: bool) -> Result<()> {
     Ok(())
 }
 fn choice(o: &Options, options: &[String]) -> Result<usize> {
+    choice_named(o, options, "menu")
+}
+fn choice_named(o: &Options, options: &[String], prompt: &str) -> Result<usize> {
     let index = if o.plain || std::env::var_os("NO_COLOR").is_some() {
         for (i, item) in options.iter().enumerate() {
             emit(true, &format!("{} {item}", i + 1))?;
         }
-        line("menu")?
+        line(prompt)?
             .parse::<usize>()
             .ok()
             .and_then(|n| n.checked_sub(1))
             .ok_or(Fault::Invalid)?
     } else {
-        let selected = inquire::Select::new(&t("menu"), options.to_vec())
+        let selected = inquire::Select::new(&t(prompt), options.to_vec())
             .without_help_message()
             .prompt_skippable()
             .map_err(|_| Fault::Invalid)?
@@ -144,6 +147,26 @@ fn choice(o: &Options, options: &[String]) -> Result<usize> {
         return Err(Fault::Invalid);
     }
     Ok(index)
+}
+fn pick_vault(o: &Options, ids: &[String]) -> Result<PathBuf> {
+    let home = home_path()?;
+    let connected = connected_vaults(&home, ids)?;
+    let mut options = connected
+        .iter()
+        .map(|v| {
+            let label = safe(&v.label)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(18)
+                .collect::<String>();
+            format!("{}  {}  {:.2} GB", v.id, label, v.free_bytes as f64 / 1e9)
+        })
+        .collect::<Vec<_>>();
+    options.push(t("cancel"));
+    let index = choice_named(o, &options, "pick-vault")?;
+    connected.get(index).ok_or(Fault::Cancelled)?.confirm(&home)
 }
 fn settings_menu(o: &Options) -> Result<Cmd> {
     let options = [
@@ -366,21 +389,24 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             if o.vault.is_none() && std::env::var_os("RELIQUARY_VAULT").is_none() {
                 let exe = std::env::current_exe().map_err(|_| Fault::Storage)?;
                 let path = match select_vault(&home_path()?, &exe, false)? {
-                    VaultChoice::Known(path) => path,
-                    VaultChoice::Ambiguous(_) => {
-                        emit(true, &t("multiple-vaults"))?;
-                        PathBuf::from(line("choose-path")?)
+                    VaultChoice::Known(path) => Some(path),
+                    VaultChoice::Ambiguous(ids) => Some(pick_vault(&o, &ids)?),
+                    VaultChoice::None => {
+                        let path = PathBuf::from(line("choose-path")?);
+                        if path.try_exists().map_err(|_| Fault::Storage)? {
+                            Some(path)
+                        } else {
+                            o.command = Some(Cmd::Vault {
+                                action: Drive::Create {
+                                    path: Some(path),
+                                    name: None,
+                                },
+                            });
+                            None
+                        }
                     }
-                    VaultChoice::None => PathBuf::from(line("choose-path")?),
                 };
-                if !path.try_exists().map_err(|_| Fault::Storage)? {
-                    o.command = Some(Cmd::Vault {
-                        action: Drive::Create {
-                            path: Some(path),
-                            name: None,
-                        },
-                    });
-                } else {
+                if let Some(path) = path {
                     o.vault = Some(path);
                     menu(&mut o)?;
                 }
@@ -417,7 +443,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         return Err(Fault::Invalid);
     }
     let mut vault = explicit
-        .or(o.vault)
+        .or_else(|| o.vault.clone())
         .or_else(|| std::env::var_os("RELIQUARY_VAULT").map(PathBuf::from));
     if let Some(Cmd::Add {
         folder,
@@ -488,7 +514,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                             "code":"VAULT_AMBIGUOUS","message":t("multiple-vaults"),"safe":t("safe"),"vault_ids":ids,"next":["rlq vault list"]}}),
                         ));
                     }
-                    VaultChoice::Ambiguous(_) => emit(true, &t("multiple-vaults"))?,
+                    VaultChoice::Ambiguous(ids) => vault = Some(pick_vault(&o, &ids)?),
                     VaultChoice::None => {}
                 }
             }

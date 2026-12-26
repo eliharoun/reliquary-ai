@@ -477,3 +477,4 @@ plan-settings-port = Set the local gateway port on this computer.
 undo-port = Restore the previous local gateway port.
 settings-port = Change the local gateway port (settings set port)
 choose-port = Enter a port from 1 to 65535 or type default for 8642.
+pick-vault = Choose a connected vault by ID, name and available space.

@@ -269,6 +269,62 @@ pub fn historical_checks(
     }
     Ok(rows)
 }
+/// A terminal selection is scoped to the verified registration that was
+/// displayed, including the root directory on this particular attachment.
+pub struct ConnectedVault {
+    pub id: String,
+    pub label: String,
+    pub free_bytes: u64,
+    path: PathBuf,
+    binding: String,
+}
+impl ConnectedVault {
+    fn inspect(c: &Catalogue, id: &str) -> Result<Self> {
+        records::id(id).map_err(|_| Fault::Damage)?;
+        let record = c.drives.get(id).ok_or(Fault::Changed)?;
+        let path = host_path(record.path.clone().into())?;
+        let vault = Vault::open(Directory::absolute(&path)?).map_err(|_| Fault::Damage)?;
+        if vault.needs_upgrade() {
+            return Err(Fault::Unsupported);
+        }
+        if vault.id.to_string() != id
+            || record.key != vault.public_key
+            || record.descriptor.as_deref() != Some(vault.descriptor_digest())
+        {
+            return Err(Fault::Damage);
+        }
+        let root = vault.root.identity();
+        let binding = digest(&(
+            id,
+            &path,
+            vault.descriptor_digest(),
+            root.device,
+            root.inode,
+        ))?;
+        let free_bytes = vault.root.available()?.1;
+        vault.unchanged()?;
+        Ok(Self {
+            id: id.to_string(),
+            label: vault.label.unwrap_or_default(),
+            free_bytes,
+            path,
+            binding,
+        })
+    }
+    pub fn confirm(&self, home: &Path) -> Result<PathBuf> {
+        let current = Self::inspect(&history(home)?, &self.id)?;
+        if current.binding != self.binding {
+            return Err(Fault::Changed);
+        }
+        Ok(current.path)
+    }
+}
+pub fn connected_vaults(home: &Path, ids: &[String]) -> Result<Vec<ConnectedVault>> {
+    let known = history(home)?;
+    ids.iter()
+        .map(|id| ConnectedVault::inspect(&known, id))
+        .collect()
+}
 /// Only an already registered, matching descriptor may supply an implicit vault.
 /// An occupied but invalid path is a conflict, never a reason to choose another.
 pub fn select_vault(home: &Path, executable: &Path, historical: bool) -> Result<VaultChoice> {
