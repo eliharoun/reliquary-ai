@@ -119,6 +119,8 @@ enum Cmd {
         add_from: Option<String>,
         #[arg(long, requires = "allow_inventory")]
         copy_to: Option<String>,
+        #[arg(long, requires = "allow_inventory")]
+        allow_job: Option<String>,
         #[arg(long = "with")]
         provider: Option<String>,
     },
@@ -880,7 +882,7 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
         Fault::Replay => "used",
         Fault::Cancelled => "cancelled",
     });
-    let msg = if action == "ask" && !matches!(f, Fault::Invalid | Fault::Unsupported) {
+    let msg = if action == "ask" && f != Fault::Unsupported {
         t("ask-stop")
     } else if action == "pack.export" && f == Fault::Unsupported {
         t("pack-local")

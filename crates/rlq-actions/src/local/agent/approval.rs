@@ -703,3 +703,43 @@ impl Meter<'_> {
         Err(Failure(ErrorKind::Interrupted))
     }
 }
+
+impl Look {
+    // An operator can select one signed local job. No job or approval
+    // identifier is shared with the model, even in the tool's schema.
+    #[cfg(feature = "https")]
+    pub(in crate::local) fn select_job(mut self, key: Option<&str>) -> Result<Self> {
+        if let Some(id) = key {
+            self.job_preview(id)?;
+            self.selected_job = Some(id.into());
+        }
+        Ok(self)
+    }
+    pub(super) fn job_preview(&self, key: &str) -> Result<Value> {
+        if !self.inventory || self.plans.is_some() || self.context.scope()? != self.identity {
+            return Err(Fault::Restricted);
+        }
+        let review = Review::read_request(self.context.home.clone(), key)?;
+        let plan = review.plan();
+        let selected = self.context.open()?;
+        if review.vault() != self.context.vault
+            // Backup plans store the destination in vault_id. The signed
+            // ticket binds the source descriptor, device and directory.
+            || review.request.scope!=self.identity
+            || plan.plan_id != key
+            || plan.digest()? != plan.plan_hash
+        {
+            return Err(Fault::Restricted);
+        }
+        let local = self.context.local(false)?.ok_or(Fault::Missing)?;
+        let claim = Claim::read(&local, review.id)?;
+        claim.check(&review)?;
+        let mut snapshot = claim.snapshot(&local, review.id, false)?;
+        snapshot
+            .as_object_mut()
+            .ok_or(Fault::Invalid)?
+            .remove("job_id");
+        selected.unchanged()?;
+        Ok(snapshot)
+    }
+}

@@ -701,3 +701,20 @@ Actions, agent, CLI, source, locale, README, CI and tests updated. Synthetic loo
 ### 4.4 Grant separate helper previews and report unresolved inspections
 
 Updated actions, CLI, locale, README and provider tests. Synthetic Ollama and LM Studio trials passed permission separation, add, copy and history previews, no path or file disclosure, no writes and six-step exhaustion. Ask, language, MCP, terminal, synthetic scorer, format, policy, schemas, Clippy, locked build, 137 default tests, deny, offline CLI Clippy, four target checks and diff exited 0. Ten opt-in tests excluded. Job and cached save previews, trace qualification and installed provider trials remain open.
+
+## Deferred qualification update after 6f954ae
+
+This replaces the earlier backlog after 6ec8890. All four gates and hardware-dependent trials remain pending. English is the only requested language.
+
+| Stage | Local progress | Still open |
+| --- | --- | --- |
+| 1 | Local settings and default-vault operations, recovery rehearsal, direct transfer resume and fault checks. | Secure Windows mutations, physical device identity, cleanup and wider fault coverage, remaining settings and accessibility, native installers and independent release checks. |
+| 2 | Runtime archive and inventory checks, lease-based gateway and private browser chat with synthetic data. | Trusted stable assets and installation, verified cache and library loading, supervised live generation, isolation proof, terminal chat and optional history, installed imports and offline drill. |
+| 3 | Backup budgeting, daily opt-in metadata checks, complete pack preflight and saves, direct scheduling, runtime lease routing and conversion preflight. | Curated ratings and recommendations, independent devices, sustained transfers and real sleep and clock changes, live switching, verified conversion and derived seals, screen readers and five consented sessions. |
+| 4 | Terminal approvals, scoped jobs, transfer accounting, cancellation and permanent controls, pinned public search and save grants, isolated Codex registration, local provider protocols and read-only helper previews. | Claude Code installation, real client routing, external helper consent and execution, cached save estimates, trusted helper evaluation, measured comparison reports and all live inference qualification. |
+
+The local provider checks used synthetic responses. No model was run. The helper remains unqualified. The evidence required for selection is still three consecutive complete CPU runs under the frozen suite. The owner and environment inputs under the deferred review after e0b2c1a remain applicable. A repeat Gemma download still needs separate approval.
+
+### 4.4 Bind progress inspection to one selected signed job
+
+Updated actions, CLI, locale, README, status matrix and tests. Both synthetic providers inspected a real approved disposable backup. Wrong-vault refusal preceded any provider request. Invalid selector, missing grant, redaction and no-write assertions passed. Delegation, ask, MCP, terminal, language, format, policy, schemas, Clippy, locked build, 137 default tests, deny, offline CLI Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. Cached repository estimates and helper qualification remain pending.

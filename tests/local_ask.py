@@ -5,6 +5,8 @@ from threading import Thread
 import json
 import subprocess
 import tempfile
+import time
+from delegation import client,approve
 
 
 def trial(root,provider,port,inventory,chat):
@@ -56,6 +58,8 @@ def trial(root,provider,port,inventory,chat):
                 reply={"action":"apply_plan","input":{}}
             if mode in ("inventory","changed") and not ctx["observations"]:
                 reply={"action":"list_models","input":{}}
+            if mode in ("job","foreign") and not any("result" in item for item in ctx["observations"]):
+                reply={"action":"get_job","input":{"job":"current" if mode=="job" else "all"}}
             if mode=="limit":
                 reply={"action":"list_models","input":{}}
             if mode=="previews":
@@ -116,6 +120,19 @@ def trial(root,provider,port,inventory,chat):
         assert [entry["action"] for entry in audit]==["list_models","plan_add","get_log","plan_copy"]
         for entry in [audit[1],audit[3]]:
             assert entry["result"]["preview_only"] and entry["result"]["requires_approval"]
+        mode="job"
+        flags=["--allow-inventory","--allow-job",ticket]
+        run("--allow-inventory",code=10)
+        assert all("get_job" not in [t["action"] for t in ctx["permitted"]] for _,ctx in requests if ctx)
+        cmd[2]=root/"backup"
+        run(*flags,code=10)
+        assert not requests
+        cmd[2]=root/"vault"
+        status=run(*flags)["inspections"][0]["result"]
+        assert status["state"]=="succeeded" and "job_id" not in status
+        assert ticket not in str(requests) and job["job_id"] not in str(requests)
+        mode="foreign"
+        run(*flags,code=2)
         mode="limit"
         limited=run("--allow-inventory")
         assert limited["step_limit"] and limited["reply"] is None and limited["next"]
@@ -143,6 +160,17 @@ with tempfile.TemporaryDirectory() as tmp:
     for vault, args in [("backup",["vault","create"]),("vault",["add",folder])]:
         subprocess.run(["target/debug/rlq","--vault",root/vault,*args,"--yes"],
             env=dict(RELIQUARY_HOME=str(root/"home")),check=True,capture_output=True)
+    env=dict(RELIQUARY_HOME=str(root/"home"),HOME=str(root),RELIQUARY_OFFLINE="1",NO_COLOR="1")
+    with client(env,root/"vault","--level","save","--copy-to",root/"backup") as (call,_):
+        saved,=call("list_models",{})["models"]
+        ticket=call("plan_copy",{"model_id":saved["model_id"]})["plan_id"]
+        call("request_approval",dict(plan_id=ticket))
+        approve(env,ticket,ticket,0)
+        job=call("apply_plan",dict(plan_id=ticket))
+        deadline=time.monotonic()+15
+        while call("get_job",job)["state"]!="succeeded":
+            assert time.monotonic()<deadline
+            time.sleep(.05)
     def snapshot():
         return {p:p.stat().st_mtime_ns for p in root.rglob("*")}
     before=snapshot()

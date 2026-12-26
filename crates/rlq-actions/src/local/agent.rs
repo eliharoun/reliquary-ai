@@ -88,6 +88,7 @@ pub struct Look {
     search: Option<SearchGrant>,
     save: Option<online::Save>,
     jobs: approval::Jobs,
+    selected_job: Option<String>,
     plans: Option<approval::Plans>,
     context: Context,
     identity: String,
@@ -107,6 +108,7 @@ impl Look {
             search: None,
             save: None,
             jobs: Default::default(),
+            selected_job: None,
             inventory,
             log: false,
             source: None,
@@ -319,6 +321,16 @@ impl Look {
                 schema: json!(schemars::schema_for!(Selected)),
             });
         }
+        if self.selected_job.is_some() {
+            tools.push(ToolSpec {
+                name: "get_job",
+                description: "ask-job",
+                schema: json!({
+                    "type":"object","additionalProperties":false,"required":["job"],
+                    "properties":{"job":{"type":"string","const":"current"}}
+                }),
+            });
+        }
         if self.plans.is_some() {
             tools.push(ToolSpec {
                 name: "apply_plan",
@@ -493,6 +505,12 @@ impl Look {
             }
             "apply_plan" => {
                 self.submit(serde_json::from_value(args).map_err(|_| Fault::Invalid)?)?
+            }
+            "get_job" if self.selected_job.is_some() => {
+                if args != json!({"job":"current"}) {
+                    return Err(Fault::Restricted);
+                }
+                self.job_preview(self.selected_job.as_deref().ok_or(Fault::Restricted)?)?
             }
             "get_job" | "cancel_job" => self.jobs.status(
                 &self.context,

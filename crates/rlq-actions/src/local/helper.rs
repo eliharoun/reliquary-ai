@@ -68,6 +68,7 @@ impl Context {
 pub struct AskScope<'a> {
     pub inventory: bool,
     pub log: bool,
+    pub job: Option<&'a str>,
     pub destination: Option<&'a str>,
     pub source: Option<&'a str>,
 }
@@ -97,11 +98,9 @@ impl Context {
         }
         brain.request(model, &Value::Null)?;
         let inventory = permissions.inventory;
-        let scope = Look::new(self.home.clone(), self.vault.clone(), inventory)?.with_previews(
-            permissions.log,
-            permissions.destination,
-            permissions.source,
-        )?;
+        let scope = Look::new(self.home.clone(), self.vault.clone(), inventory)?
+            .with_previews(permissions.log, permissions.destination, permissions.source)?
+            .select_job(permissions.job)?;
         let permitted = scope
             .tools()
             .into_iter()

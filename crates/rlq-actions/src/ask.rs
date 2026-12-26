@@ -43,6 +43,7 @@ pub fn helper_tool(action: &str) -> bool {
             | "plan_copy"
             | "plan_add"
             | "get_log"
+            | "get_job"
     )
 }
 pub fn parse_reply(raw: &[u8]) -> Result<Reply> {
@@ -61,6 +62,9 @@ pub fn parse_reply(raw: &[u8]) -> Result<Reply> {
             }
             let fields = match action.as_str() {
                 "list_models" | "list_drives" | "plan_add" | "get_log" => input.is_empty(),
+                "get_job" => {
+                    input.len() == 1 && input.get("job").and_then(Value::as_str) == Some("current")
+                }
                 "plan_set" => {
                     input.len() == 2
                         && ["size", "uses"]

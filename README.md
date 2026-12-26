@@ -447,3 +447,5 @@ Replace the example identifiers. Removing `--dry-run` sends the request to the s
 Only add `--allow-inventory` to share read-only details of the selected vault, including identifiers, sizes, fit estimates and change previews. Previews can read an entire model. Replies are untrusted text. No model reply can approve a change. Installed provider qualification remains pending.
 
 With inventory access, add `--allow-log` for recent action names, `--add-from /absolute/folder` for a folder preview, or `--copy-to /absolute/backup` for a registered backup vault. Review the permitted inspections with `--dry-run`. Folder and backup paths stay in the host. Counts, sizes, warnings and identifiers can reach the provider. The host lists completed inspections separately from generated text and stops after six steps.
+
+To share progress for one job, add `--allow-inventory --allow-job PLAN_ID`. The host checks the signed request and claim against the selected vault. The provider can request the current state, phase and byte counts. It cannot select another job, receive the job or approval ID from this inspection, or cancel the job.
