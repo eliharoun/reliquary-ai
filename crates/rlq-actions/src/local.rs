@@ -705,7 +705,12 @@ impl Context {
                     .and_then(|n| n.checked_add(web_retry_bytes.unwrap_or(0)))
                     .and_then(|n| n.checked_add(64 << 20))
                     .ok_or(Fault::Invalid)?;
-                let baseline = digest(&(web.size(), web.validator(), v.descriptor_digest()))?;
+                let baseline = digest(&(
+                    web.size(),
+                    web.validator(),
+                    web.ranges(),
+                    v.descriptor_digest(),
+                ))?;
                 (v.root, Some(v.id.to_string()), baseline, peak)
             }
             #[cfg(feature = "https")]
@@ -1122,6 +1127,7 @@ impl Context {
                         != bound(digest(&(
                             web.size(),
                             web.validator(),
+                            web.ranges(),
                             v.descriptor_digest(),
                         ))?)?
                         || web.size() != p.download_bytes
@@ -1137,20 +1143,65 @@ impl Context {
                     if !retry {
                         tx.record(id, Phase::Intent, "download")?;
                     }
-                    let suffix = if retry { "-retry" } else { "" };
-                    let stage = v.staging.mkdir(&format!("web-{id}{suffix}"))?;
-                    let mut incoming = stage.incoming(web.size())?;
                     let mut storage = None;
-                    let result = web.save(file, sha256.clone(), |offset, bytes| {
-                        tx.verify()
-                            .and_then(|()| incoming.append(offset, bytes))
-                            .map_err(|e| {
-                                storage = Some(Fault::from(e));
-                                rlq_source::Error::Storage
-                            })
-                    });
-                    if matches!(result, Err(rlq_source::Error::Mismatch))
-                        && !retry
+                    let (stage, result) = if let Some(reference) =
+                        sha256.as_deref().filter(|_| !retry && web.ranges())
+                    {
+                        use rlq_source::Sink;
+                        let identity =
+                            web.checkpoint_id(reference).map_err(crate::remote::fault)?;
+                        let leaf = format!("web-pinned-{identity}");
+                        let stage = match optional(v.staging.child(&leaf))? {
+                            Some(dir) => dir,
+                            None => v.staging.mkdir(&leaf)?,
+                        };
+                        stage.require_local_write()?;
+                        let mut part = stage.part()?;
+                        let previous = part
+                            .checkpoints()
+                            .map_err(crate::remote::fault)?
+                            .last()
+                            .map_or(0, |cp| cp.end);
+                        let result = web.resume(
+                            reference,
+                            &mut part,
+                            || {
+                                tx.verify().map_err(|e| {
+                                    storage = Some(Fault::from(e));
+                                    rlq_source::Error::Storage
+                                })
+                            },
+                            |n| {
+                                if n < total {
+                                    emit("bytes_done", Some(1), n);
+                                }
+                            },
+                        );
+                        if result.is_ok() {
+                            reused_bytes = Some(previous);
+                        }
+                        (stage, result)
+                    } else {
+                        let suffix = if retry { "-retry" } else { "" };
+                        let stage = v.staging.mkdir(&format!("web-{id}{suffix}"))?;
+                        let mut incoming = stage.incoming(web.size())?;
+                        let result = web.save(file, sha256.clone(), |offset, bytes| {
+                            tx.verify()
+                                .and_then(|()| incoming.append(offset, bytes))
+                                .map_err(|e| {
+                                    storage = Some(Fault::from(e));
+                                    rlq_source::Error::Storage
+                                })
+                        });
+                        if result.is_ok() {
+                            incoming.finish()?;
+                        }
+                        (stage, result)
+                    };
+                    if matches!(
+                        result,
+                        Err(rlq_source::Error::Mismatch | rlq_source::Error::Restart)
+                    ) && !retry
                         && sha256.is_some()
                         && p.web_retry_bytes == Some(p.download_bytes)
                     {
@@ -1161,7 +1212,6 @@ impl Context {
                     let hash =
                         result.map_err(|e| storage.unwrap_or_else(|| crate::remote::fault(e)))?;
                     rlq_source::hub::poll().map_err(crate::remote::fault)?;
-                    incoming.finish()?;
                     break (stage, hash);
                 };
                 emit("bytes_done", Some(1), total);

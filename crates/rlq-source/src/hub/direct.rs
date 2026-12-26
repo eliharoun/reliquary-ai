@@ -77,8 +77,9 @@ pub struct FileSource {
     url: Url,
     size: u64,
     etag: Option<String>,
+    ranges: bool,
 }
-fn validate(r: &reqwest::Response) -> Result<(u64, Option<String>)> {
+fn gate(r: &reqwest::Response) -> Result<()> {
     let status = r.status().as_u16();
     if matches!(status, 301..=308 | 401 | 403 | 451)
         || [
@@ -92,14 +93,27 @@ fn validate(r: &reqwest::Response) -> Result<(u64, Option<String>)> {
     {
         return Err(Error::Restricted);
     }
+    Ok(())
+}
+fn validate(r: &reqwest::Response) -> Result<(u64, Option<String>)> {
+    gate(r)?;
+    let status = r.status().as_u16();
+    if matches!(status, 412 | 416) {
+        return Err(Error::Replan);
+    }
     if status == 429 {
         return Err(Error::Throttled);
     }
     if status != 200 {
         return Err(Error::Unavailable);
     }
-    if r.headers().contains_key(h::CONTENT_RANGE)
-        || r.headers().contains_key(h::TRANSFER_ENCODING)
+    if r.headers().contains_key(h::CONTENT_RANGE) {
+        return Err(Error::Invalid);
+    }
+    representation(r)
+}
+fn representation(r: &reqwest::Response) -> Result<(u64, Option<String>)> {
+    if r.headers().contains_key(h::TRANSFER_ENCODING)
         || header(r, h::CONTENT_ENCODING)?.is_some_and(|v| !v.eq_ignore_ascii_case("identity"))
     {
         return Err(Error::Invalid);
@@ -151,6 +165,40 @@ fn screened(mut body: impl Read, size: u64) -> Result<impl Read> {
         return Err(Error::Restricted);
     }
     Ok(std::io::Cursor::new(prefix).chain(body))
+}
+fn send(runtime: &Runtime, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
+    let mut attempts = web::Attempts::default();
+    loop {
+        let next = request.try_clone().ok_or(Error::Invalid)?;
+        let (status, delay) = match super::drive(runtime, async {
+            next.send().await.map_err(|e| {
+                if e.is_timeout() || e.is_connect() {
+                    Error::Interrupted
+                } else {
+                    Error::Unavailable
+                }
+            })
+        }) {
+            Ok(r) => {
+                gate(&r)?;
+                let status = r.status().as_u16();
+                if !matches!(status, 408 | 429 | 500..=599) {
+                    return Ok(r);
+                }
+                (
+                    status,
+                    header(&r, h::RETRY_AFTER)?
+                        .and_then(|v| web::retry_after(&v, std::time::SystemTime::now())),
+                )
+            }
+            Err(Error::Interrupted) => (0, None),
+            Err(e) => return Err(e),
+        };
+        match attempts.decide(status, false, false, delay, super::jitter()) {
+            web::Decision::WaitMillis(ms) => super::backoff(ms)?,
+            _ => return Err(Error::Interrupted),
+        }
+    }
 }
 impl FileSource {
     pub fn probe(raw: &str, offline: bool) -> Result<Self> {
@@ -222,14 +270,12 @@ impl FileSource {
                 .map_err(|_| Error::Unavailable)?,
         );
         let client = builder.build().map_err(|_| Error::Unavailable)?;
-        let head = super::wait_for(&runtime, async {
+        let head = send(
+            &runtime,
             client
                 .head(url.clone())
-                .header(h::ACCEPT_ENCODING, "identity")
-                .send()
-                .await
-        })
-        .map_err(|_| Error::Unavailable)?;
+                .header(h::ACCEPT_ENCODING, "identity"),
+        )?;
         let (size, etag) = validate(&head)?;
         Ok(Self {
             traffic,
@@ -237,8 +283,14 @@ impl FileSource {
             runtime,
             url,
             size,
+            ranges: etag.is_some()
+                && header(&head, h::ACCEPT_RANGES)?
+                    .is_some_and(|v| v.eq_ignore_ascii_case("bytes")),
             etag,
         })
+    }
+    pub fn ranges(&self) -> bool {
+        self.ranges
     }
     pub fn size(&self) -> u64 {
         self.size
@@ -262,8 +314,7 @@ impl FileSource {
         if let Some(tag) = &self.etag {
             request = request.header(h::IF_MATCH, tag);
         }
-        let r = super::wait_for(&self.runtime, async { request.send().await })
-            .map_err(|_| Error::Unavailable)?;
+        let r = send(&self.runtime, request)?;
         if validate(&r)? != (self.size, self.etag) {
             return Err(Error::Replan);
         }
@@ -344,3 +395,6 @@ mod tests {
         ));
     }
 }
+
+#[cfg(unix)]
+mod pinned;

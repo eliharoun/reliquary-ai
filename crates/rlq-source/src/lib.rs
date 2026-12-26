@@ -137,21 +137,21 @@ pub struct Response<'a> {
     pub range: Option<String>,
     pub body: Box<dyn Read + 'a>,
 }
-pub trait RangeSource {
+pub trait RangeSource<F = RemoteFile> {
     /// Only transports that can reopen the same immutable suffix may retry.
     fn interrupted(&mut self) -> Result<()> {
         Err(Error::Interrupted)
     }
     fn committed(&mut self) {}
     /// A retry directory may have been created by a server ignoring ranges.
-    fn isolated_retry(&mut self, _file: &RemoteFile) -> Result<()> {
+    fn isolated_retry(&mut self, _file: &F) -> Result<()> {
         Ok(())
     }
     /// Only recheck the exact approved revision. Never follow a moving branch.
-    fn revalidate(&mut self, _file: &RemoteFile) -> Result<()> {
+    fn revalidate(&mut self, _file: &F) -> Result<()> {
         Ok(())
     }
-    fn open(&mut self, file: &RemoteFile, range: Range<u64>) -> Result<Response<'_>>;
+    fn open(&mut self, file: &F, range: Range<u64>) -> Result<Response<'_>>;
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -210,14 +210,46 @@ fn transfer_reporting(
     file: &RemoteFile,
     source: &mut impl RangeSource,
     sink: &mut impl Sink,
-    mut poll: impl FnMut() -> Result<()>,
-    mut report: impl FnMut(u64),
+    poll: impl FnMut() -> Result<()>,
+    report: impl FnMut(u64),
 ) -> Result<String> {
     file.request()?;
     let evidence = file.hash.as_ref().ok_or(Error::Restart)?;
     let identity = records::digest(&serde_json::to_vec(file).map_err(|_| Error::Invalid)?);
+    transfer_pinned(
+        Pinned {
+            file,
+            evidence,
+            identity,
+            size: file.size,
+        },
+        source,
+        sink,
+        poll,
+        report,
+    )
+}
+struct Pinned<'a, F> {
+    file: &'a F,
+    evidence: &'a Evidence,
+    identity: String,
+    size: u64,
+}
+fn transfer_pinned<F>(
+    pinned: Pinned<'_, F>,
+    source: &mut impl RangeSource<F>,
+    sink: &mut impl Sink,
+    mut poll: impl FnMut() -> Result<()>,
+    mut report: impl FnMut(u64),
+) -> Result<String> {
+    let Pinned {
+        file,
+        evidence,
+        identity,
+        size,
+    } = pinned;
     let mut local = Sha256::new();
-    let prefix = format!("blob {}\0", file.size);
+    let prefix = format!("blob {}\0", size);
     let mut git1 = sha1::Sha1::new_with_prefix(&prefix);
     let mut git256 = Sha256::new_with_prefix(&prefix);
     let mut consume = |bytes: &[u8]| {
@@ -235,7 +267,7 @@ fn transfer_reporting(
         if part.identity != identity
             || part.start != start
             || part.end <= start
-            || part.end != start.saturating_add(CHUNK).min(file.size)
+            || part.end != start.saturating_add(CHUNK).min(size)
         {
             return Err(Error::Replan);
         }
@@ -250,16 +282,16 @@ fn transfer_reporting(
         start = part.end;
         report(start);
     }
-    while start < file.size {
+    while start < size {
         poll()?;
-        let end = start.saturating_add(CHUNK).min(file.size);
+        let end = start.saturating_add(CHUNK).min(size);
         let bytes = buf
             .get_mut(..(end - start) as usize)
             .ok_or(Error::Invalid)?;
         loop {
             let outcome = (|| {
                 let mut response = source.open(file, start..end)?;
-                validate(&response, start..end, file.size)?;
+                validate(&response, start..end, size)?;
                 for piece in bytes.chunks_mut(65536) {
                     poll()?;
                     response

@@ -559,3 +559,7 @@ Updated actions, fsx, CLI, locale, schema, README and CI. Disposable default-vau
 ### 1.10 Surface signed inventory evidence and expose settings through the keyboard menu
 
 Actions, CLI, schema, locale and PTY tests updated. Both aliases passed menu settings, refusal, detail, evidence and cancellation cases. Standalone recovery errors show plain next steps. Formatting, policy, schemas, Clippy, locked build, 125 default tests, cargo deny, diff, language, default-vault and offline checks for four other targets exited 0. Seven opt-in tests excluded. First-use volume recommendations and native accessibility validation remain pending.
+
+### 1.11 Resume verified direct HTTPS ranges and recheck failed preconditions
+
+Source, actions, README, CI and disposable TLS tests updated. Four loopback suites passed including 8 MiB reuse, checkpoint corruption, changed validators, 416 reprobe, range refusal, retry delay and gate precedence. Formatting, policy, schema comparison, Clippy, locked build, 125 workspace tests, cargo deny, offline CLI Clippy, four cross-target checks and diff checks exited 0. Seven opt-in tests excluded. Live transport and hardware qualification remain pending.

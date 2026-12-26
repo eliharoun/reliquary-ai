@@ -40,6 +40,7 @@ jobs:
           python3 -B tests/parallel_faults.py
           python3 -B tests/transfer_control.py
           python3 -B tests/https_file.py
+          python3 -B tests/https_resume.py
           python3 -B tests/alternative.py
   dependency-probe:
     runs-on: ubuntu-24.04

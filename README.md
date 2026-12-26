@@ -253,7 +253,7 @@ rlq --vault /path/to/vault save https://models.example/weights.bin --name sample
 rlq --vault /path/to/vault save https://models.example/weights.bin --name sample --sha256 "$DIGEST" --yes
 ```
 
-Omit the digest option when no independent checksum exists. In that case an intact seal confirms only the bytes originally received. This saves one file for preservation. It does not fetch companions. Interrupted attempts start over and may leave staged data. Preview and approve each new location separately. Stop at a sign-in, permission or terms requirement and resolve it with the publisher.
+Omit the digest option when no independent checksum exists. In that case an intact seal confirms only the bytes originally received. This saves one file for preservation. It does not fetch companions. With an independent SHA-256, a strong ETag and byte-range support, repeat the save to reuse verified 8 MiB checkpoints. Other interrupted transfers start over. Staged data may remain. Preview and approve each new location separately. Stop at a sign-in, permission or terms requirement and resolve it with the publisher.
 
 A supplied SHA-256 allows one fresh download if the checksum differs. The plan
 shows the extra allowance. A second mismatch leaves both attempts unpublished.
