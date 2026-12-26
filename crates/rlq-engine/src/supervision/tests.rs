@@ -33,7 +33,7 @@ fn descendant() -> Test {
     }
     assert_eq!(env::var_os("HF_TOKEN"), None);
     #[cfg(target_os = "macos")]
-    check_network_denial();
+    check_restrictions();
     let cwd = Directory::absolute(&env::current_dir()?)?;
     cwd.put_new("descendant", std::process::id().to_string().as_bytes())?;
     std::thread::sleep(Duration::from_secs(12));
@@ -61,6 +61,10 @@ fn leader() -> Test {
     );
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(file.metadata()?.permissions().mode() & 0o777, 0o600);
+    #[cfg(target_os = "macos")]
+    assert!(
+        matches!(fs::OpenOptions::new().write(true).open(file),Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
+    );
     let key = zeroize::Zeroizing::new(fs::read_to_string(file)?);
     assert!(key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()));
     assert!(
@@ -71,7 +75,7 @@ fn leader() -> Test {
     let cwd = Directory::absolute(&env::current_dir()?)?;
     assert!(cwd.entries()?.is_empty());
     #[cfg(target_os = "macos")]
-    check_network_denial();
+    check_restrictions();
     cwd.put_new("leader", std::process::id().to_string().as_bytes())?;
     let mut child = fixture("descendant")?.spawn()?;
     until(|| Path::new("descendant").exists())?;
@@ -468,7 +472,21 @@ fn transient_group_denial_is_never_exit_evidence() -> Test {
 }
 
 #[cfg(target_os = "macos")]
-fn check_network_denial() {
+fn check_restrictions() {
+    // The owner must still be able to inspect and clean the key directory.
+    // Neither the engine nor descendants may change it or model data.
+    let denied = |path: &str| {
+        matches!(fs::OpenOptions::new().write(true).open(path),
+        Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
+    };
+    assert_eq!(
+        fs::read("../watch-fixture").ok().as_deref(),
+        Some(b"fixture".as_slice())
+    );
+    assert!(denied("../watch-fixture"));
+    assert!(
+        matches!(fs::OpenOptions::new().create_new(true).write(true).open("../keys/side-effect"),Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
+    );
     use std::net::{TcpListener, UdpSocket};
     use std::os::unix::net::UnixListener;
     for address in ["127.0.0.1:0", "[::1]:0"] {

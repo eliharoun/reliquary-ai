@@ -11,7 +11,8 @@ from pathlib import Path
 def sandbox(profile):
     if isinstance(profile, tuple):
         source, endpoint = profile
-        return ["/usr/bin/sandbox-exec", "-D", "RLQ_SOCKET="+endpoint, "-p", source]
+        return ["/usr/bin/sandbox-exec", "-D", "RLQ_SOCKET="+endpoint,
+                "-D", "RLQ_WORK="+str(Path(endpoint).parent), "-p", source]
     return ["/usr/bin/sandbox-exec", "-p", profile]
 
 
@@ -130,10 +131,24 @@ def server_ipc():
     # unsandboxed gateway initiates the one permitted Unix connection.
     source = (Path(__file__).resolve().parents[1]/"crates/rlq-engine/src/supervision/macos.sb").read_text()
     with tempfile.TemporaryDirectory(dir="/private/tmp", prefix='rlq "test" ') as tmp:
-        path = tmp+"/engine.sock"
+        work = Path(tmp)/"private"
+        work.mkdir(mode=0o700)
+        model = Path(tmp)/"model"
+        model.write_bytes(b"unchanged")
+        (work/"link").symlink_to(model)
+        path = str(work/"engine.sock")
         profile = (source, path)
         child = [sys.executable, "-ISB", "-c", """
 import socket
+from pathlib import Path
+assert Path("../model").read_bytes() == b"unchanged"
+for name in ("../model", "../new", "link"):
+    try:
+        Path(name).write_bytes(b"changed")
+    except PermissionError:
+        continue
+    raise AssertionError("unexpected write")
+Path("local").write_bytes(b"allowed")
 for family,address in [(socket.AF_INET,("127.0.0.1",0)),(socket.AF_INET6,("::1",0)),
                        (socket.AF_UNIX,"sibling.sock")]:
     with socket.socket(family) as listener:
@@ -153,7 +168,7 @@ with socket.socket(socket.AF_UNIX) as listener:
         assert client.recv(4)==b"ping"
         client.sendall(b"pong")
 """]
-        with subprocess.Popen(sandbox(profile)+child, cwd=tmp, env={"LC_ALL":"C"},
+        with subprocess.Popen(sandbox(profile)+child, cwd=work, env={"LC_ALL":"C"},
                               stdout=subprocess.PIPE, close_fds=True) as proc:
             try:
                 assert select.select([proc.stdout], [], [], 4)[0]
@@ -167,6 +182,8 @@ with socket.socket(socket.AF_UNIX) as listener:
             finally:
                 if proc.poll() is None:
                     proc.kill()
+        assert model.read_bytes()==b"unchanged" and not (Path(tmp)/"new").exists()
+        assert (work/"local").read_bytes()==b"allowed"
         unrelated_ipc(tmp+"/other",profile)
         inherited(profile)
         loopback(profile)

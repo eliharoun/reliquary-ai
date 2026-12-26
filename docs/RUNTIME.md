@@ -157,11 +157,13 @@ The subprocess test uses the test executable and a synthetic server. No producti
 
 The owner provisions the dedicated watcher over its anonymous stdin pipe. The watcher accepts exactly 64 lowercase hexadecimal bytes within two seconds. Never place the credential in an environment variable, argument, report or portable file. The owner keeps the sole writer. After the initial handoff any additional byte cancels the job, and loss of the writer or parent also stops it. The child receives null standard input and the private file path.
 
-### macOS watcher network restriction
+### macOS watcher restrictions
 
 The macOS watcher starts the private server through the system sandbox tool using the profile embedded from `crates/rlq-engine/src/supervision/macos.sb`. It denies network operations except binding and receiving on the exact `engine.sock` path. The path is a literal profile parameter. The watcher never retries an unrestricted spawn. This restriction covers the server and descendants. The separate gateway remains responsible for the authenticated loopback listener.
 
-Run `python3 -B tests/isolation.py` on macOS for local comparisons and the server socket exchange. The watcher lifecycle tests additionally require denied TCP, UDP and sibling Unix socket binds from both child and descendant. The supervised gateway test checks communication with that restricted server. These qualification fixtures establish partial network coverage only. The profile does not limit general filesystem access or prove resolver isolation. A real session still needs an independent probe under its own restrictions and verified read-only model access. No offline drill receives credit from fixture outcomes.
+The profile also denies filesystem writes outside the single reviewed, empty private working directory. The watcher owns the separate credential directory and remains responsible for key cleanup. The server can read its key and data but must not modify the key, adjacent files or model data outside its working directory. This restriction does not isolate file reads.
+
+Run `python3 -B tests/isolation.py` on macOS for local comparisons, direct and linked file writes and the server socket exchange. The watcher lifecycle tests additionally require denied TCP, UDP and sibling Unix socket binds from both child and descendant. The supervised gateway test checks communication with that restricted server. These qualification fixtures establish partial network coverage only. The profile does not prove resolver isolation. A real session still needs an independent probe under its own restrictions and verified model and dependency paths outside the writable subtree. No offline drill receives credit from fixture outcomes.
 
 ### Private upstream requests
 

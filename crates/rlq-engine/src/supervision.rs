@@ -83,9 +83,15 @@ fn mac_server(spec: &Launch) -> io::Result<Command> {
     }
     let mut parameter = OsString::from("RLQ_SOCKET=");
     parameter.push(spec.cwd.join("engine.sock"));
+    // The reviewed empty workspace is separate from all models, runtime
+    // files and the credential directory. Never interpolate it into code.
+    let mut work = OsString::from("RLQ_WORK=");
+    work.push(&spec.cwd);
     let mut cmd = Command::new("/usr/bin/sandbox-exec");
     cmd.arg("-D")
         .arg(parameter)
+        .arg("-D")
+        .arg(work)
         .arg("-p")
         .arg(include_str!("supervision/macos.sb"))
         .arg(&spec.program);
