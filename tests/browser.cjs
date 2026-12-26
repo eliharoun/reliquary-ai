@@ -40,12 +40,20 @@ async function test() {
         await page.waitForSelector("#prompt:enabled");
         assert.equal(await page.locator("#messages").textContent(),"sample<img src=x>hello");
         assert.equal(await page.locator("#messages img").count(),0);
+        await page.fill("#prompt","second");
+        await page.click("#send");
+        await page.waitForSelector("#prompt:enabled");
+        assert.equal(await page.locator("#messages p").count(),4);
         await page.click("#clear");
         assert.equal(await page.locator("#messages").textContent(),"");
+        await page.fill("#prompt","reset");
+        await page.click("#send");
+        await page.waitForSelector("#prompt:enabled");
+        assert.equal(await page.locator("#messages p").count(),2);
         await page.goto(link);
         await page.reload();
         await page.waitForSelector("#failure:not([hidden])");
-        assert.deepEqual(statuses,[[204,true,false],[200,true,false],[403,true,false]]);
+        assert.deepEqual(statuses,[[204,true,false],[200,true,false],[200,true,false],[200,true,false],[403,true,false]]);
         assert.equal(external.length,0);
     } finally {
         await browser.close();

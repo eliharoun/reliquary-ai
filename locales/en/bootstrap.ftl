@@ -306,6 +306,7 @@ chat-send = Send
 chat-input = Your message
 chat-failure = Chat stopped. Open a new private link to try again.
 chat-clear = Clear this page
+chat-limit = This conversation has reached its limit. Clear this page to start again.
 open-unavailable = No verified runtime is available for chat. Review memory requirements below.
 drill-incomplete = Offline drill incomplete. The app stayed offline. No runtime was launched. Network access, DNS, inherited handles and local sockets remain untested.
 space-preview = Existing backups to consider on a separate drive. Allow more for

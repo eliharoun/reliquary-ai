@@ -50,13 +50,31 @@ async fn exercise() -> io::Result<()> {
             Duration::from_secs(4),
             server.serve_one(async |call| {
                 assert_eq!(call.route, "/v1/chat/completions");
-                assert_eq!(
-                    call.body
-                        .as_ref()
-                        .and_then(|v| v.pointer("/messages/0/content"))
-                        .and_then(|v| v.as_str()),
-                    Some("sample")
-                );
+                let messages = call
+                    .body
+                    .as_ref()
+                    .and_then(|v| v.get("messages"))
+                    .and_then(|v| v.as_array())
+                    .ok_or(rlq_engine::gateway::Denied::BadRequest)?;
+                match messages
+                    .last()
+                    .and_then(|v| v.get("content"))
+                    .and_then(|v| v.as_str())
+                {
+                    Some("sample" | "reset") => assert_eq!(messages.len(), 1),
+                    Some("second") => assert_eq!(
+                        *messages,
+                        serde_json::json!([
+                            {"role":"user","content":"sample"},
+                            {"role":"assistant","content":"<img src=x>hello"},
+                            {"role":"user","content":"second"}
+                        ])
+                        .as_array()
+                        .ok_or(rlq_engine::gateway::Denied::BadRequest)?
+                        .clone()
+                    ),
+                    _ => return Err(rlq_engine::gateway::Denied::BadRequest),
+                }
                 Ok(futures_util::stream::iter([
                     Ok(serde_json::json!({"choices":[{"delta":{"reasoning_content":"hidden"}}]})),
                     Ok(serde_json::json!({"choices":[{"delta":{"content":"<img src=x>hello"}}]})),

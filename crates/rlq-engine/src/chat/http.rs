@@ -32,7 +32,36 @@ pub struct Browser {
 }
 enum Action {
     Response(Response<Body>),
-    Prompt(String),
+    Prompt(Prompt),
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Prompt {
+    prompt: String,
+    #[serde(default)]
+    turns: Vec<[String; 2]>,
+}
+impl Prompt {
+    fn parse(json: Value) -> Result<Self, Denied> {
+        let p: Self = serde_json::from_value(json).map_err(|_| Denied::BadRequest)?;
+        let valid = |s: &str| !s.trim().is_empty() && s.encode_utf16().count() <= 16384;
+        if !valid(&p.prompt)
+            || p.turns.len() >= 16
+            || p.turns
+                .iter()
+                .any(|[q, a]| !valid(q) || a.trim().is_empty())
+        {
+            return Err(Denied::BadRequest);
+        }
+        if serde_json::to_vec(&p.turns)
+            .map_err(|_| Denied::BadRequest)?
+            .len()
+            > 524288
+        {
+            return Err(Denied::Limit);
+        }
+        Ok(p)
+    }
 }
 fn reply(status: StatusCode, mime: &'static str, body: Body) -> Response<Body> {
     let mut response = Response::new(body);
@@ -184,7 +213,7 @@ impl Browser {
                 return Err(Denied::Forbidden);
             }
         }
-        let limit = if login { 256 } else { 100_000 };
+        let limit = if login { 256 } else { 524_288 + 100_000 };
         if size > limit {
             return Err(Denied::Limit);
         }
@@ -195,32 +224,27 @@ impl Browser {
             return Err(Denied::BadRequest);
         }
         let json = rlq_vault::records::parse(&bytes).map_err(|_| Denied::BadRequest)?;
+        if !login {
+            return Ok(Action::Prompt(Prompt::parse(json)?));
+        }
         let object = json
             .as_object()
             .filter(|o| o.len() == 1)
             .ok_or(Denied::BadRequest)?;
-        if login {
-            let token = object
-                .get("ticket")
-                .and_then(Value::as_str)
-                .ok_or(Denied::BadRequest)?;
-            let cookie = self
-                .session
-                .lock()
-                .map_err(|_| Denied::Forbidden)?
-                .exchange(origin, token, Instant::now())?;
-            let mut response = reply(StatusCode::NO_CONTENT, TEXT, Body::empty());
-            let mut header = HeaderValue::from_str(&cookie).map_err(|_| Denied::Forbidden)?;
-            header.set_sensitive(true);
-            response.headers_mut().insert("set-cookie", header);
-            return Ok(Action::Response(response));
-        }
-        let prompt = object
-            .get("prompt")
+        let token = object
+            .get("ticket")
             .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty() && s.encode_utf16().count() <= 16384)
             .ok_or(Denied::BadRequest)?;
-        Ok(Action::Prompt(prompt.to_owned()))
+        let cookie = self
+            .session
+            .lock()
+            .map_err(|_| Denied::Forbidden)?
+            .exchange(origin, token, Instant::now())?;
+        let mut response = reply(StatusCode::NO_CONTENT, TEXT, Body::empty());
+        let mut header = HeaderValue::from_str(&cookie).map_err(|_| Denied::Forbidden)?;
+        header.set_sensitive(true);
+        response.headers_mut().insert("set-cookie", header);
+        Ok(Action::Response(response))
     }
     pub async fn serve_one<S>(
         &mut self,
@@ -237,13 +261,15 @@ impl Browser {
         let service = service_fn(|req| async {
             let response = match timeout(Duration::from_secs(10), this.decode(req)).await {
                 Ok(Ok(Action::Response(response))) => response,
-                Ok(Ok(Action::Prompt(prompt))) => match this.gateway.chat_request(&prompt) {
-                    Ok(call) => match backend(call).await {
-                        Ok(stream) => reply(StatusCode::OK, TEXT, answers(stream)),
+                Ok(Ok(Action::Prompt(prompt))) => {
+                    match this.gateway.chat_request(&prompt.prompt, &prompt.turns) {
+                        Ok(call) => match backend(call).await {
+                            Ok(stream) => reply(StatusCode::OK, TEXT, answers(stream)),
+                            Err(e) => deny(e),
+                        },
                         Err(e) => deny(e),
-                    },
-                    Err(e) => deny(e),
-                },
+                    }
+                }
                 Ok(Err(error)) => deny(error),
                 Err(_) => deny(Denied::Limit),
             };

@@ -154,3 +154,18 @@ fn bounded_answers_drop_the_producer() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn bounded_turns_do_not_accept_client_roles() {
+    use serde_json::json;
+    for turns in [
+        json!([{"role":"system","content":"no"}]),
+        json!([["user", "assistant", "extra"]]),
+        json!([["user", " "]]),
+        json!(vec![["q", "a"]; 16]),
+        json!([["q", "a".repeat(524288)]]),
+    ] {
+        assert!(Prompt::parse(json!({"prompt":"next","turns":turns})).is_err());
+    }
+    assert!(Prompt::parse(json!({"prompt":"next","turns":[["q","a"]]})).is_ok());
+}

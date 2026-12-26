@@ -102,7 +102,12 @@ the fixed embedded page, a one-minute single-use fragment ticket and a
 session-only HttpOnly cookie. Each prompt goes through the validated chat
 route. The backend supplies structured events. Only visible text deltas
 reach the page, limited to 64 KiB per delta and 1 MiB per response. The
-listener retains no transcript. Closing a session revokes access.
+listener retains no transcript. The page resends complete prior question
+and visible answer pairs from memory. The gateway assigns the roles. The
+page asks for a fresh conversation after 16 completed turns or more than
+512 KiB of encoded prior turns. These transport limits do not predict a
+model's token budget. Clearing the page aborts a pending fetch and drops
+the conversation. Closing the session revokes access.
 
 The socket command above includes the browser protocol fixture. To test
 the real page with synthetic events, use a local Node installation with

@@ -385,10 +385,21 @@ fn declared_and_received_lengths_must_agree() -> Result<(), Denied> {
 
 #[cfg(feature = "gateway-http")]
 impl Gateway {
-    pub(crate) fn chat_request(&self, prompt: &str) -> Result<Dispatch<'_>, Denied> {
+    pub(crate) fn chat_request(
+        &self,
+        prompt: &str,
+        turns: &[[String; 2]],
+    ) -> Result<Dispatch<'_>, Denied> {
         let path = "/v1/chat/completions";
-        let body = serde_json::to_vec(&serde_json::json!({"model":self.model,"stream":true,
-            "messages":[{"role":"user","content":prompt}]}))
+        let mut messages = Vec::new();
+        for [question, answer] in turns {
+            messages.push(serde_json::json!({"role":"user","content":question}));
+            messages.push(serde_json::json!({"role":"assistant","content":answer}));
+        }
+        messages.push(serde_json::json!({"role":"user","content":prompt}));
+        let body = serde_json::to_vec(
+            &serde_json::json!({"model":self.model,"stream":true,"messages":messages}),
+        )
         .map_err(|_| Denied::BadRequest)?;
         self.validate(
             "POST",

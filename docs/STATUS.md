@@ -587,3 +587,7 @@ Engine, actions, schema, English, CI and fixtures updated. Local macOS probe rea
 ### 2.6 Serve private browser chat through an authenticated loopback session
 
 Updated engine, actions, dependency declarations, lockfile, browser tests and RUNTIME.md. Format, policy, schema, Clippy, locked build, 131 default tests, dependency audit, offline CLI Clippy, four target checks and diff exited 0. Nine opt-in tests excluded by default. Two socket tests, Node DOM fixture and real headless Chrome with disposable profile and synthetic events passed separately. Checked replay refusal, no referrer, session cookie, text rendering, hidden reasoning, response limits and producer release. Live inference, native terminal chat, multi-turn context and private history remain pending.
+
+### 2.6 Keep bounded multi-turn context in the private page and cancel on clear
+
+Updated browser assets, engine, gateway, English, RUNTIME.md and tests. Headless Chrome verified exact second-turn context and a clean first request after clearing. Node tested cancellation, no late failure and turn limits. Both socket tests passed independently. Formatting, policy, schemas, Clippy, locked build, 132 default tests, cargo deny, offline CLI Clippy, four cross-target checks and diff exited 0. Nine opt-in tests excluded by default. Model-specific context budgets, real generation, terminal sessions and opt-in history remain pending.
