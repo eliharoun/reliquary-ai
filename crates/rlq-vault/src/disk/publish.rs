@@ -48,7 +48,7 @@ struct WorkRecord {
     device: u64,
     slot: String,
     job: Uuid,
-    inode: u64,
+    inode: Option<u64>,
 }
 
 /// Hints are private metadata only. A new approved operation must rederive
@@ -56,6 +56,7 @@ struct WorkRecord {
 pub fn unfinished(vault: &Vault, local: Option<&Directory>) -> Result<Vec<(Uuid, String)>> {
     vault.unchanged()?;
     let mut jobs = BTreeMap::new();
+    let mut unbound = BTreeSet::new();
     if let Some(local) = local {
         local.controlled()?;
         let prefix = format!("work-{}-", vault.id);
@@ -77,6 +78,9 @@ pub fn unfinished(vault: &Vault, local: Option<&Directory>) -> Result<Vec<(Uuid,
             if item.root == vault.root.identity().inode
                 && item.device == vault.root.identity().device
             {
+                if item.inode.is_none() {
+                    unbound.insert(item.job);
+                }
                 ensure(jobs.insert(item.job, item.action).is_none())?;
             }
         }
@@ -97,6 +101,9 @@ pub fn unfinished(vault: &Vault, local: Option<&Directory>) -> Result<Vec<(Uuid,
             ensure(directory)?;
             let action = jobs.entry(id).or_insert_with(|| "staging".into());
             ensure(action != "delete")?;
+            if unbound.contains(&id) {
+                *action = "staging".into();
+            }
         }
     }
     vault.unchanged()?;
@@ -168,47 +175,69 @@ impl Target<'_> {
                     && root == self.vault.root.identity().inode
                     && device == self.vault.root.identity().device,
             )?;
-            let stage = self.vault.staging.child(&job.to_string())?;
-            stage.controlled()?;
-            ensure(stage.identity().inode == inode)?;
-            if stage.entries()? == [("files".into(), true), ("repair".into(), true)]
-                && stage.child("repair")?.entries()?.is_empty()
-            {
-                let tree = Tree::open(&stage)?;
-                let mut verified = BTreeSet::new();
-                for (name, stamp) in &tree.files {
-                    let (size, hash) = expected.get(name).ok_or(BAD)?;
-                    if stamp.len == *size && hex_digest(sha(stage.read_path(name)?)?) == *hash {
-                        verified.insert(name.clone());
+            ensure(records::id(&job.to_string()).is_ok())?;
+            let phase = self.tx.publication_phase(job, self.action)?;
+            if let Some(inode) = inode {
+                ensure(phase == Some(Phase::Intent))?;
+                let stage = self.vault.staging.child(&job.to_string())?;
+                stage.controlled()?;
+                ensure(stage.identity().inode == inode)?;
+                if stage.entries()? == [("files".into(), true), ("repair".into(), true)]
+                    && stage.child("repair")?.entries()?.is_empty()
+                {
+                    let tree = Tree::open(&stage)?;
+                    let mut verified = BTreeSet::new();
+                    for (name, stamp) in &tree.files {
+                        let (size, hash) = expected.get(name).ok_or(BAD)?;
+                        if stamp.len == *size && hex_digest(sha(stage.read_path(name)?)?) == *hash {
+                            verified.insert(name.clone());
+                        }
+                    }
+                    tree.stable()?;
+                    if verified.len() == tree.files.len() {
+                        return Ok(Work {
+                            job,
+                            stage,
+                            verified,
+                        });
                     }
                 }
-                tree.stable()?;
-                if verified.len() == tree.files.len() {
-                    return Ok(Work {
-                        job,
-                        stage,
-                        verified,
-                    });
+            } else {
+                ensure(matches!(phase, None | Some(Phase::Intent)))?;
+                // The private record precedes creation. Never adopt a folder
+                // that appeared before its identity could be bound.
+                let reserved = job.to_string();
+                if !self
+                    .vault
+                    .staging
+                    .entries()?
+                    .iter()
+                    .any(|(name, _)| name == &reserved)
+                {
+                    return self.create_work(job, phase.is_some());
                 }
             }
         }
         let job = Uuid::now_v7();
-        self.tx.record(job, Phase::Intent, self.action)?;
+        self.register(job, None)?;
+        #[cfg(test)]
+        crash(self.action, "registered");
+        self.create_work(job, false)
+    }
+
+    fn create_work(&self, job: Uuid, recorded: bool) -> Result<Work> {
+        self.tx.verify()?;
+        if !recorded {
+            self.tx.record(job, Phase::Intent, self.action)?;
+        }
+        #[cfg(test)]
+        crash(self.action, "durable");
         let stage = self.vault.staging.mkdir(&job.to_string())?;
         #[cfg(test)]
         crash(self.action, "staging");
         stage.mkdir("files")?;
         stage.mkdir("repair")?;
-        let data = serde_json::to_vec(&WorkRecord {
-            action: self.action.into(),
-            root: self.vault.root.identity().inode,
-            device: self.vault.root.identity().device,
-            slot: self.slot.clone(),
-            job,
-            inode: stage.identity().inode,
-        })
-        .map_err(|_| BAD)?;
-        self.local.publication(&key, &data)?;
+        self.register(job, Some(stage.identity().inode))?;
         #[cfg(test)]
         crash(self.action, "intent");
         Ok(Work {
@@ -216,6 +245,19 @@ impl Target<'_> {
             stage,
             verified: BTreeSet::new(),
         })
+    }
+
+    fn register(&self, job: Uuid, inode: Option<u64>) -> Result<()> {
+        let data = serde_json::to_vec(&WorkRecord {
+            action: self.action.into(),
+            root: self.vault.root.identity().inode,
+            device: self.vault.root.identity().device,
+            slot: self.slot.clone(),
+            job,
+            inode,
+        })
+        .map_err(|_| BAD)?;
+        self.local.publication(&self.work_key(), &data)
     }
 
     pub fn pending(&self) -> Result<Option<Prepared>> {
@@ -260,7 +302,9 @@ impl Target<'_> {
         let known = self.local.pin(self.vault.id, pin.model)?;
         ensure(known.as_ref().is_none_or(|old| old == pin))?;
         let phase = if replay {
-            self.tx.publication_phase(state.job, self.action)?
+            self.tx
+                .publication_phase(state.job, self.action)?
+                .ok_or(BAD)?
         } else {
             Phase::Prepared
         };
@@ -604,6 +648,10 @@ mod tests {
             panic!("missed work boundary")
         }
         for (scenario, alter) in [
+            ("save-durable", false),
+            ("copy-durable", false),
+            ("save-registered", false),
+            ("copy-registered", false),
             ("save-staging", false),
             ("copy-staging", false),
             ("save-intent", false),
@@ -636,6 +684,38 @@ mod tests {
             let dst = Vault::open(root.child(name)?)?;
             assert!(dst.models.entries()?.is_empty());
             let entries = dst.staging.entries()?;
+            if scenario.ends_with("-durable") || scenario.ends_with("-registered") {
+                assert!(entries.is_empty());
+                let hints = unfinished(&dst, Some(&local))?;
+                assert_eq!(hints.len(), 1, "{scenario}");
+                let (job, action) = hints.first().ok_or(BAD)?;
+                assert_eq!(action, if copy { "copy" } else { "save" });
+                assert_eq!(unfinished(&dst, Some(&local))?, hints);
+                assert!(unfinished(&dst, None)?.is_empty());
+                let pin = run(&root, copy)?;
+                assert_eq!(run(&root, copy)?, pin);
+                let mut phases = vec![];
+                for (name, _) in dst.journal.entries()? {
+                    crate::fsx::replay(io::BufReader::new(dst.journal.read(&name)?), |event| {
+                        if event.operation == *job {
+                            phases.push(event.phase);
+                        }
+                        Ok(())
+                    })?;
+                }
+                assert_eq!(
+                    phases,
+                    [
+                        Phase::Intent,
+                        Phase::Prepared,
+                        Phase::Promoted,
+                        Phase::Completed
+                    ]
+                );
+                assert!(unfinished(&dst, Some(&local))?.is_empty());
+                fs::remove_dir_all(tmp)?;
+                continue;
+            }
             assert_eq!(entries.len(), 1);
             let job = &entries.first().ok_or(BAD)?.0;
             let stage = dst.staging.child(job)?;
@@ -646,11 +726,17 @@ mod tests {
                 assert_eq!(hints.first().ok_or(BAD)?.1, "staging");
                 assert_eq!(unfinished(&dst, None)?, hints);
                 assert!(stage.entries()?.is_empty());
+                // A plausible tree appearing before identity registration
+                // must not be attached to the retry, even with correct bytes.
+                let injected = stage.mkdir("files")?;
+                injected.put_new("first.bin", b"payload")?;
+                stage.mkdir("repair")?;
+                let before = Stamp::read(&injected.read("first.bin")?)?;
                 let pin = run(&root, copy)?;
                 assert_eq!(run(&root, copy)?, pin);
                 assert_eq!(unfinished(&dst, Some(&local))?, hints);
                 stage.verify()?;
-                assert!(stage.entries()?.is_empty());
+                assert_eq!(before, Stamp::read(&injected.read("first.bin")?)?);
                 fs::remove_dir_all(tmp)?;
                 continue;
             }

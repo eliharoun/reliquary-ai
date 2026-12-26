@@ -795,3 +795,7 @@ Changed vault, actions, CLI, English messages, README, CI and staging tests. Ini
 ### 1.4 Reconcile missing and completed publication journal entries once
 
 Updated layout, publication, process tests and README. First C10 run reproduced Intent, Prepared, Completed with Promoted absent. Ten forced exits during save and copy from receipt through completion now yield exactly one event per phase on two retries. Nine conflict and partial-line cases preserved staging and journal without adding a pin. Backup, staging, model choice, terminal, format, policy, schema, Clippy, build, workspace tests (146 passed, 10 ignored), deny and diff checks exited 0. A torn active journal month remains preserved and blocks append pending diagnosis.
+
+### 1.4 Resume the original save and copy intent before staging exists
+
+Updated layout, publication, README and subprocess tests. Initial C01 exit immediately after durable intent left zero jobs. Both save and copy now survive exits before and after journal intent, reopen twice and complete one phase sequence under the same operation ID. A plausible injected tree with correct bytes before inode registration stayed untouched and remained an unverified warning. Format, policy, schema, Clippy, build, workspace tests (146 passed, 10 ignored), deny, diff, staging, backup, model choice and terminal checks exited 0. Mid-window process interruption and hardware fault evidence remain separate.

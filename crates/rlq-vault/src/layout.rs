@@ -171,7 +171,7 @@ impl Transaction<'_> {
     /// Detect already recorded facts on publication retry only. The caller
     /// must independently verify the private receipt, location and seal.
     /// A clock adjustment can put adjacent events in different months.
-    pub(crate) fn publication_phase(&self, job: Uuid, action: &str) -> Result<Phase> {
+    pub(crate) fn publication_phase(&self, job: Uuid, action: &str) -> Result<Option<Phase>> {
         use crate::fsx::{Stamp, replay};
         self.verify()?;
         let journal = &self.vault.journal;
@@ -238,10 +238,7 @@ impl Transaction<'_> {
         if !seen.iter().copied().eq(0..seen.len()) {
             return Err(INVALID);
         }
-        seen.last()
-            .and_then(|i| order.get(*i))
-            .copied()
-            .ok_or(INVALID)
+        Ok(seen.last().and_then(|i| order.get(*i)).copied())
     }
 
     pub fn begin(&self) -> Result<(Uuid, Directory)> {
