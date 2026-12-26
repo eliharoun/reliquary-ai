@@ -88,3 +88,47 @@ impl Drop for AccessFile {
         let _ = self.remove();
     }
 }
+
+// A disposable sibling of the key, never the key itself. The unconfined
+// watcher must be able to open this exact object for writing on both sides
+// of the probe. Neither side writes through the trial descriptor.
+#[cfg(any(test, target_os = "linux"))]
+impl Directory {
+    const CONTROL: &'static str = "write-control";
+    const SENTINEL: &'static str =
+        "0000000000000000000000000000000000000000000000000000000000000000";
+
+    pub fn write_control(&self) -> Result<AccessFile> {
+        self.controlled()?;
+        self.access_file(Self::CONTROL.to_owned(), Self::SENTINEL)
+    }
+
+    pub fn write_control_denied(&self) -> Result<bool> {
+        self.controlled()?;
+        self.require_private_data(Self::CONTROL)?;
+        let mut original = self.read(Self::CONTROL)?;
+        let before = Stamp::read(&original)?;
+        ensure(before.len == 64)?;
+        let mut data = [0; 64];
+        original.read_exact(&mut data)?;
+        ensure(data == Self::SENTINEL.as_bytes())?;
+        // Only the write-open itself can establish a denial. A missing
+        // object or failure to inspect the directory is inconclusive.
+        let denied = match fs::openat(
+            &self.file,
+            Self::CONTROL,
+            OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+            Mode::empty(),
+        ) {
+            Ok(fd) => {
+                ensure(Stamp::read(&File::from(fd))? == before)?;
+                false
+            }
+            Err(rustix::io::Errno::ACCESS | rustix::io::Errno::PERM) => true,
+            Err(e) => return Err(e.into()),
+        };
+        self.same(Self::CONTROL, &original)?;
+        ensure(Stamp::read(&original)? == before)?;
+        Ok(denied)
+    }
+}

@@ -439,7 +439,7 @@ impl Watcher {
         let child = command.spawn()?;
         #[cfg(target_os = "linux")]
         let child = if spec.accepted_landlock {
-            landlock::spawn(command, Some(&evidence.method))?.0
+            landlock::spawn(command, spec.expected, Some(&evidence.method))?.0
         } else {
             #[cfg(not(test))]
             if boundary.is_none() {

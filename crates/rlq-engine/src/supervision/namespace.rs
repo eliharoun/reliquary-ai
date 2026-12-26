@@ -3,6 +3,11 @@
 use std::{io, path::Path, process::Command};
 const DENY: io::ErrorKind = io::ErrorKind::PermissionDenied;
 const TOOL: &str = "/usr/bin/unshare";
+const RESTRICT: &str = "/usr/bin/setpriv";
+// unshare must finish writing the user and group mappings first. Use the
+// inherited working directory, never a user-supplied path in the rule.
+const HANDLED: &str = "fs:write-file,remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,make-fifo,make-block,make-sym,refer,truncate";
+const ALLOWED: &str = "path-beneath:write-file,remove-file,make-reg,make-sock,truncate:.";
 type Identity = (u64, u64);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -28,6 +33,15 @@ fn invocation(program: &Path) -> io::Result<Command> {
     let mut cmd = Command::new(TOOL);
     cmd.env_clear()
         .args(["--user", "--map-current-user", "--net", "--"])
+        .args([
+            RESTRICT,
+            "--no-new-privs",
+            "--landlock-access",
+            HANDLED,
+            "--landlock-rule",
+            ALLOWED,
+            "--",
+        ])
         .arg(program);
     Ok(cmd)
 }
@@ -84,6 +98,13 @@ fn fixed_unprivileged_helper() -> io::Result<()> {
         "--map-current-user",
         "--net",
         "--",
+        "/usr/bin/setpriv",
+        "--no-new-privs",
+        "--landlock-access",
+        "fs:write-file,remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,make-fifo,make-block,make-sym,refer,truncate",
+        "--landlock-rule",
+        "path-beneath:write-file,remove-file,make-reg,make-sock,truncate:.",
+        "--",
         "/private/a b"
     ]));
     Ok(())
@@ -112,16 +133,21 @@ pub(super) mod native {
     }
     pub(in crate::supervision) fn command(program: &Path) -> io::Result<Command> {
         require_user()?;
-        for path in Path::new(TOOL).ancestors() {
-            let meta = path.symlink_metadata()?;
-            if !trusted(meta.uid(), meta.mode())
-                || !(if path == Path::new(TOOL) {
-                    meta.is_file()
-                } else {
-                    meta.is_dir()
-                })
-            {
-                return Err(DENY.into());
+        // Refuse hosts without kernel support for the complete mutation
+        // policy, including truncate, before relying on the helper.
+        drop(super::super::landlock::write_rules()?);
+        for tool in [TOOL, RESTRICT] {
+            for path in Path::new(tool).ancestors() {
+                let meta = path.symlink_metadata()?;
+                if !trusted(meta.uid(), meta.mode())
+                    || !(if path == Path::new(tool) {
+                        meta.is_file()
+                    } else {
+                        meta.is_dir()
+                    })
+                {
+                    return Err(DENY.into());
+                }
             }
         }
         invocation(program)
@@ -198,6 +224,7 @@ pub(super) mod native {
                 // During uid mapping procfs access may briefly be unavailable.
                 if let Ok(handles) = Handles::open(pid)
                     && handles.pair()?.separate(parent)
+                    && super::super::landlock::check_child(pid).is_ok()
                 {
                     self.child.set(handles).map_err(|_| DENY)?;
                     return self.verify(pid);
@@ -207,6 +234,7 @@ pub(super) mod native {
         }
         pub(in crate::supervision) fn verify(&self, pid: u32) -> io::Result<()> {
             let matches = || -> io::Result<bool> {
+                super::super::landlock::check_child(pid)?;
                 Ok(self.rejected.get().is_none()
                     && self.host.pair()? == Handles::open(std::process::id())?.pair()?
                     && self.child.get().ok_or(DENY)?.pair()? == Handles::open(pid)?.pair()?)

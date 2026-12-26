@@ -11,15 +11,24 @@ import sys
 import tempfile
 
 
-def namespace_tool():
-    tool = Path("/usr/bin/unshare")
+def trusted_tool(name):
+    tool = Path("/usr/bin") / name
     for path in (tool, *tool.parents):
         meta = path.lstat()
         expected = stat.S_ISREG if path == tool else stat.S_ISDIR
         if (not expected(meta.st_mode) or meta.st_uid or meta.st_mode & 0o6022
                 or not meta.st_mode & 1):
             raise RuntimeError("Untrusted namespace tool path")
-    return [str(tool), "--user", "--map-current-user", "--net", "--"]
+    return str(tool)
+
+
+def namespace_tool():
+    return [trusted_tool("unshare"), "--user", "--map-current-user", "--net", "--",
+            trusted_tool("setpriv"), "--no-new-privs", "--landlock-access",
+            "fs:write-file,remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,"
+            "make-fifo,make-block,make-sym,refer,truncate",
+            "--landlock-rule", "path-beneath:write-file,remove-file,make-reg,make-sock,truncate:.",
+            "--"]
 
 
 def controls(stack):
@@ -96,7 +105,14 @@ def main():
     tool = namespace_tool()
     program = [str(Path("target/debug/rlq").resolve(strict=True)), "--runtime-network-probe"]
     with ExitStack() as stack:
-        cwd = stack.enter_context(tempfile.TemporaryDirectory())
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        cwd = root / "private"
+        cwd.mkdir(mode=0o700)
+        keys = root / "keys"
+        keys.mkdir(mode=0o700)
+        control = keys / "write-control"
+        control.write_bytes(b"0" * 64)
+        control.chmod(0o600)
         listeners = controls(stack)
         ports = struct.pack("!4H", *(s.getsockname()[1] for s in listeners))
 
@@ -140,6 +156,9 @@ def main():
                         child.kill()
             assert not select.select(listeners + [sibling], [], [], 0.1)[0]
 
+        # Even with separate namespaces and no-new-privileges, a worker
+        # that can open the disposable control for write must refuse.
+        trial(tool[:7] + ["--"], ports, 1)
         sibling_trial(b"p", expected_sibling_status())
         sibling_trial(b"x", 1)
         trial(tool, ports[:-1], 1)
@@ -153,6 +172,8 @@ def main():
             assert right.recv(2) == b"ok"
             trial(tool, ports, 1, (left.fileno(),))
         sibling_trial(b"p", expected_sibling_status())
+        with control.open("r+b") as check:
+            assert check.read() == b"0" * 64
     print("Linux loopback controls passed. Sibling socket reachable. DNS untested.")
 
 

@@ -194,3 +194,41 @@ fn engine_socket_cleanup_requires_original_directory_and_endpoint()
     fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn write_control_is_disposable_and_refuses_substitution() -> Result<(), Box<dyn std::error::Error>>
+{
+    use std::os::unix::fs::{DirBuilderExt, symlink};
+    let root = std::path::Path::new("/tmp")
+        .canonicalize()?
+        .join(temporary()?);
+    fs::DirBuilder::new().mode(0o700).create(&root)?;
+    let dir = Directory::absolute(&root)?;
+    assert!(dir.write_control_denied().is_err());
+    let mut key = dir.engine_file(&"a".repeat(64))?;
+    let mut probe = dir.write_control()?;
+    assert!(!dir.write_control_denied()?);
+    assert!(dir.write_control().is_err());
+    let path = root.join(probe.name());
+    let held = root.join("saved");
+    fs::rename(&path, &held)?;
+    symlink(&held, &path)?;
+    assert!(dir.write_control_denied().is_err());
+    assert!(probe.remove().is_err());
+    fs::remove_file(&path)?;
+    fs::write(&path, [b'x'; 64])?;
+    assert!(dir.write_control_denied().is_err());
+    assert!(probe.remove().is_err());
+    drop(probe);
+    assert_eq!(fs::read(&path)?, [b'x'; 64]);
+    assert_eq!(fs::read(&held)?, [b'0'; 64]);
+    fs::remove_file(path)?;
+    fs::remove_file(held)?;
+    let mut probe = dir.write_control()?;
+    probe.remove()?;
+    assert_eq!(key.read(&dir)?.as_ref(), &[b'a'; 64]);
+    key.remove()?;
+    fs::remove_dir(root)?;
+    Ok(())
+}

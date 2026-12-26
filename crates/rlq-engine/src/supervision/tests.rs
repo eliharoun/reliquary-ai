@@ -35,6 +35,10 @@ fn descendant() -> Test {
     #[cfg(target_os = "macos")]
     check_restrictions();
     #[cfg(target_os = "linux")]
+    if Path::new("../landlock").exists() || Path::new("../namespace").exists() {
+        verify_write_denials()?;
+    }
+    #[cfg(target_os = "linux")]
     if Path::new("../landlock").exists() {
         assert!(rustix::thread::no_new_privs()?);
         for host in [
@@ -103,6 +107,13 @@ fn leader() -> Test {
     assert!(
         matches!(fs::OpenOptions::new().write(true).open(file),Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
     );
+    #[cfg(target_os = "linux")]
+    if Path::new("../landlock").exists() || Path::new("../namespace").exists() {
+        verify_write_denials()?;
+        assert!(
+            matches!(fs::OpenOptions::new().write(true).open(file),Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
+        );
+    }
     let key = zeroize::Zeroizing::new(fs::read_to_string(file)?);
     assert!(key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()));
     assert!(
@@ -796,4 +807,27 @@ fn only_a_single_positive_no_new_privs_field_qualifies() {
     assert!(!no_new_privs(
         format!("NoNewPrivs: 1\n{}", "x".repeat(65536)).as_bytes()
     ));
+}
+
+#[cfg(target_os = "linux")]
+fn verify_write_denials() -> Test {
+    assert!(rustix::thread::no_new_privs()?);
+    for relative in [
+        "../watch-fixture",
+        "../approved (fixture).dylib",
+        "../unrelated",
+    ] {
+        assert!(fs::metadata(relative)?.is_file());
+        assert!(
+            matches!(fs::OpenOptions::new().write(true).open(relative),Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
+        );
+    }
+    assert!(
+        matches!(fs::OpenOptions::new().create_new(true).write(true).open("../escape"),Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
+    );
+    assert!(
+        matches!(std::os::unix::fs::symlink("../watch-fixture","link"),Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
+    );
+    assert_eq!(fs::read("../watch-fixture")?, b"fixture");
+    Ok(())
 }

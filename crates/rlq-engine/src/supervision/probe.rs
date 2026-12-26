@@ -149,6 +149,11 @@ fn restricted() -> io::Result<()> {
     #[cfg(target_os = "linux")]
     {
         standard_descriptors()?;
+        let keys = Directory::absolute(&std::env::current_dir()?.with_file_name("keys"))
+            .map_err(|e| e.0)?;
+        if !rustix::thread::no_new_privs()? || !keys.write_control_denied().map_err(|e| e.0)? {
+            return refuse();
+        }
         let channel = std::fs::metadata("/dev/fd/0")?.file_type();
         if channel.is_socket() {
             return linux::landlock_worker();
@@ -301,9 +306,19 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
     #[cfg(target_os = "macos")]
     let mut cmd = mac_server(spec, key, &worker)?;
     #[cfg(target_os = "linux")]
-    let (boundary, mut cmd) = {
-        let _ = key;
-        spec.restricted_command(&worker)?
+    let (boundary, mut cmd) = spec.restricted_command(&worker)?;
+    #[cfg(target_os = "linux")]
+    let (keys, mut write_control) = {
+        let dir = Directory::absolute(key.parent().ok_or(io::ErrorKind::PermissionDenied)?)
+            .map_err(|e| e.0)?;
+        if dir.identity() != spec.keys {
+            return refuse();
+        }
+        let control = dir.write_control().map_err(|e| e.0)?;
+        if dir.write_control_denied().map_err(|e| e.0)? {
+            return refuse();
+        }
+        (dir, control)
     };
     #[cfg(test)]
     cmd.args([
@@ -366,7 +381,7 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
     #[cfg(target_os = "macos")]
     let (mut child, method) = (cmd.spawn()?, Method::MacSandbox);
     #[cfg(target_os = "linux")]
-    let (mut child, method, channel) = linux::start_worker(cmd, boundary.as_ref())?;
+    let (mut child, method, channel) = linux::start_worker(cmd, boundary.as_ref(), spec.expected)?;
     let udp = if method == Method::LandlockTcp {
         Coverage::Reachable
     } else {
@@ -453,6 +468,13 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
         return refuse();
     }
     ipc.finish().map_err(|e| e.0)?;
+    #[cfg(target_os = "linux")]
+    {
+        if keys.write_control_denied().map_err(|e| e.0)? {
+            return refuse();
+        }
+        write_control.remove().map_err(|e| e.0)?;
+    }
     Ok(Evidence {
         #[cfg(target_os = "macos")]
         resolver_socket: Coverage::Blocked,

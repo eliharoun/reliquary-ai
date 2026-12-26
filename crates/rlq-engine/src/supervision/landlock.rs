@@ -1,12 +1,71 @@
-//! Apply irreversible network restrictions on a dedicated spawning thread.
+//! Apply irreversible write and network restrictions on a dedicated spawning thread.
 //! No pre-exec callback and no automatic downgrade from a namespace request.
 use super::*;
 use crate::isolation::Method;
 use ::landlock::{
-    ABI, AccessNet, CompatLevel, Compatible, LandlockStatus, Ruleset, RulesetAttr, RulesetStatus,
+    ABI, AccessFs, AccessNet, CompatLevel, Compatible, LandlockStatus, PathBeneath, Ruleset,
+    RulesetAttr, RulesetCreatedAttr, RulesetStatus,
 };
 
 const DENY: io::ErrorKind = io::ErrorKind::PermissionDenied;
+
+pub(super) fn write_rules() -> io::Result<::landlock::RulesetCreated> {
+    Ruleset::default()
+        .set_compatibility(CompatLevel::HardRequirement)
+        .handle_access(AccessFs::from_write(ABI::V3))
+        .and_then(Ruleset::create)
+        .map_err(|_| DENY.into())
+}
+
+fn write_policy(work: &std::fs::File) -> io::Result<()> {
+    use AccessFs::{MakeReg, MakeSock, RemoveFile, Truncate, WriteFile};
+    let status = write_rules()?
+        .add_rule(PathBeneath::new(
+            work,
+            WriteFile | RemoveFile | MakeReg | MakeSock | Truncate,
+        ))
+        .and_then(|rules| rules.restrict_self())
+        .map_err(|_| DENY)?;
+    if status.ruleset != RulesetStatus::FullyEnforced || !status.no_new_privs || status.all_threads
+    {
+        return Err(DENY.into());
+    }
+    Ok(())
+}
+
+fn workplace(cmd: &mut Command, expected: Object) -> io::Result<std::fs::File> {
+    use rustix::fs::{self, Mode, OFlags};
+    use std::os::unix::fs::MetadataExt;
+    let path = cmd.get_current_dir().ok_or(DENY)?;
+    let flags = OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
+    let work = std::fs::File::from(fs::open(
+        path,
+        flags | OFlags::DIRECTORY | OFlags::RDONLY,
+        Mode::empty(),
+    )?);
+    let meta = work.metadata()?;
+    if meta.uid() != process::geteuid().as_raw()
+        || meta.mode() & 0o077 != 0
+        || meta.dev() != expected.device
+        || meta.ino() != expected.inode
+        || path.canonicalize()? != path
+    {
+        return Err(DENY.into());
+    }
+    // Prepare the output sink before restricting the spawning thread.
+    // Never grant general write access to /dev or inherit watcher output.
+    let sink = std::fs::File::from(fs::open(
+        "/dev/null",
+        flags | OFlags::WRONLY,
+        Mode::empty(),
+    )?);
+    let m = sink.metadata()?;
+    if !m.file_type().is_char_device() || fs::major(m.rdev()) != 1 || fs::minor(m.rdev()) != 3 {
+        return Err(DENY.into());
+    }
+    cmd.stdout(sink.try_clone()?).stderr(sink);
+    Ok(work)
+}
 
 fn restrict() -> io::Result<Method> {
     // An empty allow list denies every handled port. First require all
@@ -58,11 +117,17 @@ fn classify(udp: RulesetStatus, status: LandlockStatus) -> io::Result<Method> {
     }
 }
 
-pub(super) fn spawn(mut cmd: Command, expected: Option<&Method>) -> io::Result<(Child, Method)> {
+pub(super) fn spawn(
+    mut cmd: Command,
+    directory: Object,
+    expected: Option<&Method>,
+) -> io::Result<(Child, Method)> {
     namespace::native::require_user()?;
+    let work = workplace(&mut cmd, directory)?;
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .spawn_scoped(scope, move || {
+                write_policy(&work)?;
                 let method = restrict()?;
                 if expected.is_some_and(|m| m != &method) {
                     return Err(DENY.into());

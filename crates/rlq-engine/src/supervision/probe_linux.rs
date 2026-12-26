@@ -297,6 +297,7 @@ pub(super) fn landlock_worker() -> io::Result<()> {
 pub(super) fn start_worker(
     mut cmd: Command,
     boundary: Option<&Boundary>,
+    expected: Object,
 ) -> io::Result<(Child, Method, Option<UnixStream>)> {
     use std::os::fd::OwnedFd;
     if boundary.is_some() {
@@ -305,6 +306,6 @@ pub(super) fn start_worker(
     let (output, input) = UnixStream::pair()?;
     output.set_write_timeout(Some(LIMIT))?;
     cmd.stdin(Stdio::from(OwnedFd::from(input)));
-    let (child, method) = landlock::spawn(cmd, None)?;
+    let (child, method) = landlock::spawn(cmd, expected, None)?;
     Ok((child, method, Some(output)))
 }
