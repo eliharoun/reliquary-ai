@@ -22,7 +22,7 @@ zeroize = "1"
 schemars = "1"
 
 [features]
-gateway-http = ["dep:axum", "dep:hyper", "dep:hyper-util", "dep:tokio"]
+gateway-http = ["dep:futures-util", "dep:axum", "dep:hyper", "dep:hyper-util", "dep:tokio"]
 
 [dependencies.axum]
 version = "0.8"
@@ -42,4 +42,10 @@ optional = true
 [dependencies.tokio]
 version = "1"
 features = ["net", "time", "rt", "io-util"]
+optional = true
+
+[dependencies.futures-util]
+version = "0.3"
+default-features = false
+features = ["std"]
 optional = true

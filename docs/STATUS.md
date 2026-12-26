@@ -583,3 +583,7 @@ Engine, dependency declarations, lockfile and CI updated. A header-only unauthen
 ### 2.5 Require scoped IPC evidence and report untested isolation paths
 
 Engine, actions, schema, English, CI and fixtures updated. Local macOS probe reached the allowed socket, denied its sibling, closed the inherited connection through launcher policy and observed four TCP and UDP denials. DNS untested. Both aliases passed drill, fit and language fixtures. Format, policy, schema regeneration and comparison, Clippy, locked build, 130 default tests, cargo deny, offline CLI Clippy, four cross-target checks and diff exited 0. Seven opt-in tests excluded. Session-specific probes with a verified engine, DNS and native isolation on other platforms remain pending.
+
+### 2.6 Serve private browser chat through an authenticated loopback session
+
+Updated engine, actions, dependency declarations, lockfile, browser tests and RUNTIME.md. Format, policy, schema, Clippy, locked build, 131 default tests, dependency audit, offline CLI Clippy, four target checks and diff exited 0. Nine opt-in tests excluded by default. Two socket tests, Node DOM fixture and real headless Chrome with disposable profile and synthetic events passed separately. Checked replay refusal, no referrer, session cookie, text rendering, hidden reasoning, response limits and producer release. Live inference, native terminal chat, multi-turn context and private history remain pending.

@@ -28,3 +28,7 @@ toml = {version="1",default-features=false,features=["parse","serde","std","disp
 
 [features]
 https = ["rlq-source/https", "rlq-engine/gateway-http"]
+
+[dev-dependencies]
+tokio = {version="1",features=["net","rt","time"]}
+futures-util = {version="0.3",default-features=false,features=["std"]}

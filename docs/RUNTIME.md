@@ -94,3 +94,26 @@ cargo test --locked -p rlq-engine --features gateway-http socket_policy -- --ign
 ```
 
 The fixture gives no evidence for a particular upstream model, client or engine. Keep CLI serving disabled until verified runtime supervision, local key ownership and native route compatibility are available.
+
+### Private browser transport rehearsal
+
+The development browser listener uses an ephemeral IPv4 loopback port,
+the fixed embedded page, a one-minute single-use fragment ticket and a
+session-only HttpOnly cookie. Each prompt goes through the validated chat
+route. The backend supplies structured events. Only visible text deltas
+reach the page, limited to 64 KiB per delta and 1 MiB per response. The
+listener retains no transcript. Closing a session revokes access.
+
+The socket command above includes the browser protocol fixture. To test
+the real page with synthetic events, use a local Node installation with
+Playwright available to Node and a compatible Chrome or Chromium binary.
+Set RLQ_TEST_CHROME to the absolute browser executable path, then run
+
+```sh
+node tests/chat.mjs
+cargo test --locked --offline -p rlq-actions --features https --test browser private_chat_browser -- --ignored
+```
+
+This test uses a disposable browser profile and passes the one-time link
+on a private pipe. It covers the page, cookie exchange, content display
+and replay refusal. It supplies no inference, model or isolation proof.

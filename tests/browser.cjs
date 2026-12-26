@@ -1,0 +1,55 @@
+// Real browser, fresh temporary profile, one local origin and synthetic chat.
+const {chromium} = require("playwright");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+async function test() {
+    const link = fs.readFileSync(0,"utf8");
+    const {origin, hostname} = new URL(link);
+    assert.equal(hostname,"127.0.0.1");
+    const browser = await chromium.launch({
+        executablePath:process.env.RLQ_TEST_CHROME, headless:true, chromiumSandbox:true,
+        args:["--disable-background-networking","--disable-component-update","--disable-sync",
+              "--no-first-run","--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"]
+    });
+    try {
+        const context=await browser.newContext({serviceWorkers:"block"});
+        const external=[];
+        await context.route("**/*",route=>{
+            if(new URL(route.request().url()).origin===origin)return route.continue();
+            external.push(true);
+            return route.abort();
+        });
+        const page=await context.newPage();
+        page.setDefaultTimeout(7000);
+        const statuses=[];
+        page.on("response",res=>{
+            const url=new URL(res.url());
+            if(url.pathname.startsWith("/chat/")){
+                const h=res.request().headers();
+                statuses.push([res.status(),h.origin===origin,!!h.referer]);
+            }
+        });
+        await page.goto(link);
+        await page.waitForSelector("#prompt:enabled");
+        assert.equal(page.url(),origin+"/");
+        assert.equal(await page.evaluate(()=>document.cookie),"");
+        const [cookie]=await context.cookies();
+        assert(cookie.httpOnly && cookie.sameSite==="Strict" && cookie.path==="/chat");
+        await page.fill("#prompt","sample");
+        await page.click("#send");
+        await page.waitForSelector("#prompt:enabled");
+        assert.equal(await page.locator("#messages").textContent(),"sample<img src=x>hello");
+        assert.equal(await page.locator("#messages img").count(),0);
+        await page.click("#clear");
+        assert.equal(await page.locator("#messages").textContent(),"");
+        await page.goto(link);
+        await page.reload();
+        await page.waitForSelector("#failure:not([hidden])");
+        assert.deepEqual(statuses,[[204,true,false],[200,true,false],[403,true,false]]);
+        assert.equal(external.length,0);
+    } finally {
+        await browser.close();
+    }
+}
+// Never log a URL, ticket or browser trace.
+test().catch(error=>{console.error("Private browser test failed",error.name);process.exitCode=1;});

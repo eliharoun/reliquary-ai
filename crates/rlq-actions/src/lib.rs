@@ -96,3 +96,10 @@ fn f24_fixed_assets() {
     );
     assert!(chat_asset("/../chat.js").is_none());
 }
+
+/// Bind only the embedded assets. The owner must privately deliver the
+/// one-time link and supply an independently authorized inference backend.
+#[cfg(feature = "https")]
+pub async fn browser_chat(model: &str) -> std::io::Result<rlq_engine::chat::http::Browser> {
+    rlq_engine::chat::http::Browser::bind(model, chat_asset).await
+}

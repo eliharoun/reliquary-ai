@@ -2,20 +2,21 @@
 use crate::gateway::{Denied, secret};
 use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq;
+use zeroize::Zeroizing;
 
 pub const HEADERS: [(&str, &str); 4] = [
     (
-        "Content-Security-Policy",
+        "content-security-policy",
         "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'none'",
     ),
-    ("Referrer-Policy", "no-referrer"),
-    ("Cache-Control", "no-store"),
-    ("X-Content-Type-Options", "nosniff"),
+    ("referrer-policy", "no-referrer"),
+    ("cache-control", "no-store"),
+    ("x-content-type-options", "nosniff"),
 ];
 pub struct Session {
     origin: String,
-    ticket: Option<String>,
-    cookie: Option<String>,
+    ticket: Option<Zeroizing<String>>,
+    cookie: Option<Zeroizing<String>>,
     created: Instant,
 }
 impl Session {
@@ -25,13 +26,17 @@ impl Session {
         }
         Ok(Self {
             origin: format!("http://127.0.0.1:{port}"),
-            ticket: Some(secret()?),
+            ticket: Some(Zeroizing::new(secret()?)),
             cookie: None,
             created: now,
         })
     }
     pub fn private_link(&self) -> Option<String> {
-        Some(format!("{}/#{}", self.origin, self.ticket.as_ref()?))
+        Some(format!(
+            "{}/#{}",
+            self.origin,
+            self.ticket.as_ref()?.as_str()
+        ))
     }
     pub fn exchange(&mut self, origin: &str, token: &str, now: Instant) -> Result<String, Denied> {
         if origin != self.origin
@@ -51,7 +56,7 @@ impl Session {
         self.ticket = None;
         let key = secret()?;
         let header = format!("rlq={key}; HttpOnly; SameSite=Strict; Path=/chat");
-        self.cookie = Some(key);
+        self.cookie = Some(Zeroizing::new(key));
         Ok(header)
     }
     pub fn allows(&self, origin: &str, cookie: &str) -> bool {
@@ -128,3 +133,6 @@ fn f24_private_session() -> Result<(), Denied> {
     assert_eq!(visible_delta(&e).as_deref(), Some("�hello"));
     Ok(())
 }
+
+#[cfg(feature = "gateway-http")]
+pub mod http;
