@@ -154,3 +154,41 @@ fn launch_probe_preserves_other_objects() -> Result<(), Box<dyn std::error::Erro
     fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn engine_socket_cleanup_requires_original_directory_and_endpoint()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::{
+        fs::{DirBuilderExt, symlink},
+        net::UnixListener,
+    };
+    let root = std::path::Path::new("/tmp")
+        .canonicalize()?
+        .join(temporary()?);
+    fs::DirBuilder::new().mode(0o700).create(&root)?;
+    let dir = Directory::absolute(&root)?;
+    let path = root.join("engine.sock");
+    let _listener = UnixListener::bind(&path)?;
+    let stamp = dir.engine_socket()?.ok_or("missing socket")?;
+    let other = dir.mkdir("other")?;
+    assert!(other.remove_engine_socket(stamp).is_err());
+    fs::rename(&path, root.join("original"))?;
+    symlink("original", &path)?;
+    assert!(dir.remove_engine_socket(stamp).is_err());
+    assert!(path.is_symlink());
+    fs::remove_file(&path)?;
+    fs::write(&path, b"keep")?;
+    assert!(dir.remove_engine_socket(stamp).is_err());
+    assert_eq!(fs::read(&path)?, b"keep");
+    fs::remove_file(&path)?;
+    dir.remove_engine_socket(stamp)?;
+    let _new = UnixListener::bind(&path)?;
+    let current = dir.engine_socket()?.ok_or("missing new socket")?;
+    assert!(dir.remove_engine_socket(stamp).is_err());
+    dir.remove_engine_socket(current)?;
+    dir.remove_engine_socket(current)?;
+    assert!(!path.try_exists()?);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}

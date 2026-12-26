@@ -330,6 +330,8 @@ impl Watcher {
             #[cfg(feature = "gateway-http")]
             ready: false,
             #[cfg(feature = "gateway-http")]
+            socket: std::sync::OnceLock::new(),
+            #[cfg(feature = "gateway-http")]
             endpoint: (spec.cwd.clone(), spec.expected, Instant::now()),
             watch: self,
             group,
@@ -376,6 +378,8 @@ pub struct Job {
     ready: bool,
     #[cfg(feature = "gateway-http")]
     endpoint: (PathBuf, Object, Instant),
+    #[cfg(feature = "gateway-http")]
+    socket: std::sync::OnceLock<rlq_vault::fsx::EngineSocket>,
     credential: Option<Credential>,
     watch: Watcher,
     group: Pid,
@@ -475,6 +479,13 @@ impl Job {
                         .remove()
                         .map_err(|_| io::ErrorKind::PermissionDenied)?;
                     self.credential = None;
+                }
+                #[cfg(feature = "gateway-http")]
+                if let Some(socket) = self.socket.get() {
+                    Directory::absolute(&self.endpoint.0)
+                        .and_then(|dir| dir.remove_engine_socket(*socket))
+                        .map_err(|_| io::ErrorKind::PermissionDenied)?;
+                    self.socket.take();
                 }
                 return Ok(());
             }

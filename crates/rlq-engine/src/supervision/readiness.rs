@@ -5,7 +5,6 @@ use axum::body::{Body, to_bytes};
 use futures_util::{StreamExt, stream};
 use hyper::{Request, client::conn::http1, header::HeaderValue};
 use hyper_util::rt::TokioIo;
-use std::os::unix::fs::MetadataExt;
 use std::{future::poll_fn, task::Poll};
 use tokio::{
     net::UnixStream,
@@ -14,6 +13,10 @@ use tokio::{
 
 impl Job {
     pub(super) fn alive(&self) -> Result<(), Reason> {
+        self.live_directory().map(drop)
+    }
+
+    fn live_directory(&self) -> Result<Directory, Reason> {
         if self
             .watch
             .control(0)
@@ -28,10 +31,14 @@ impl Job {
         self.verify_key().map_err(|_| Reason::Identity)?;
         let dir = Directory::absolute(&self.endpoint.0).map_err(|_| Reason::Identity)?;
         dir.require_local_write().map_err(|_| Reason::Identity)?;
-        if dir.identity() != self.endpoint.1 {
+        if dir.identity() != self.endpoint.1
+            || self.socket.get().is_some_and(
+                |expected| !matches!(dir.engine_socket(),Ok(Some(current)) if &current == expected),
+            )
+        {
             return Err(Reason::Identity);
         }
-        Ok(())
+        Ok(dir)
     }
 
     pub(super) async fn exchange(
@@ -39,14 +46,12 @@ impl Job {
         request: axum::http::request::Builder,
         body: Body,
     ) -> Result<Option<hyper::Response<Body>>, Reason> {
-        self.alive()?;
+        let dir = self.live_directory()?;
         let path = self.endpoint.0.join("engine.sock");
         let uid = process::geteuid().as_raw();
-        match path.symlink_metadata() {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Ok(meta) if meta.file_type().is_socket() && meta.uid() == uid && meta.nlink() == 1 => {}
-            _ => return Err(Reason::Identity),
-        }
+        let Some(socket) = dir.engine_socket().map_err(|_| Reason::Identity)? else {
+            return Ok(None);
+        };
         let stream = match UnixStream::connect(path).await {
             Ok(s) => s,
             Err(e)
@@ -61,6 +66,13 @@ impl Job {
         };
         let peer = stream.peer_cred().map_err(|_| Reason::Identity)?;
         if peer.pid() != Some(self.group.as_raw_pid()) || peer.uid() != uid {
+            return Err(Reason::Identity);
+        }
+        // Pin only the verified peer’s endpoint. Compare both sides of
+        // connect before disclosing the key.
+        if dir.engine_socket().map_err(|_| Reason::Identity)? != Some(socket)
+            || self.socket.get_or_init(|| socket) != &socket
+        {
             return Err(Reason::Identity);
         }
         self.alive()?;

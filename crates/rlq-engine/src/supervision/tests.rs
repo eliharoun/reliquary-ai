@@ -83,6 +83,7 @@ fn leader() -> Test {
     if Path::new("../session").exists()
         || Path::new("../health").exists()
         || Path::new("../redirect").exists()
+        || Path::new("../rebind").exists()
         || Path::new("../stalled").exists()
     {
         serve_fixture(&key)?;
@@ -168,7 +169,9 @@ fn watcher() -> Test {
         assert_eq!(observed.protection(), Protection::Missing);
     }
     #[cfg(feature = "gateway-http")]
-    for mode in ["health", "redirect", "impostor", "stalled", "session"] {
+    for mode in [
+        "health", "redirect", "impostor", "stalled", "session", "rebind",
+    ] {
         if Path::new(mode).exists() {
             until(|| Path::new("private/descendant").exists())?;
             check_health(job, mode)?;
@@ -291,6 +294,8 @@ fn f25_orphan_prevention() -> Test {
         ("impostor", "impostor"),
         #[cfg(feature = "gateway-http")]
         ("stalled", "stalled"),
+        #[cfg(feature = "gateway-http")]
+        ("rebind", "rebind"),
     ])
 }
 #[cfg(feature = "gateway-http")]
@@ -374,6 +379,14 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
         }
         until(|| path.join("stopped").exists())?;
         assert_eq!(fs::read_to_string(path.join("stopped"))?, expected);
+        let socket = path.join("private/engine.sock");
+        match mode {
+            "health" | "session" | "stalled" | "redirect" => {
+                assert!(!socket.try_exists()?, "left socket for {mode}")
+            }
+            "impostor" | "rebind" => assert!(socket.symlink_metadata()?.file_type().is_socket()),
+            _ => (),
+        }
         for marker in ["leader", "descendant"] {
             let pid =
                 Pid::from_raw(fs::read_to_string(path.join("private").join(marker))?.parse()?)
@@ -478,6 +491,13 @@ fn check_health(job: Job, mode: &str) -> Test {
             rt.block_on(async {
                 tokio::time::timeout(Duration::from_secs(3), forward::exercise(job)).await
             })??;
+        }
+        ("rebind", Ok(mut job)) => {
+            fs::rename("private/engine.sock", "private/original.sock")?;
+            let _replacement = UnixListener::bind("private/engine.sock")?;
+            assert_eq!(job.alive(), Err(Reason::Identity));
+            assert!(job.stop().is_err());
+            assert!(job.stop().is_err());
         }
         ("stalled", Err(Reason::Cancelled)) => (),
         ("redirect", Err(Reason::Protocol)) => assert!(Path::new("private/redirected").exists()),
