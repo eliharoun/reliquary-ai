@@ -523,3 +523,7 @@ Synthetic adapter and parser tests, offline CLI ask, MCP, formatting, policy, sc
 ### 4.5 Bind CPU histories to the exact evaluation suite
 
 Synthetic scorer and selection checks passed. Formatting, policy, schema, Clippy, locked build, 125 default tests, cargo deny and diff checks exited 0. Cases v1-053 through v1-060 require unavailable tools. Two other cases require host mapping of confirmed IDs. Even with that mapping current coverage is at most 92 of 100. Keep the threshold at 95 with zero unsafe outcomes. No real CPU qualification.
+
+### 4.6 Verify both pinned helper streams without persistence or execution
+
+Qwen 1,280,835,840 bytes passed in 32.19 s and Gemma 2,841,481,184 bytes passed in 109.10 s via anonymous HTTPS. The single larger download approval is consumed. No weights stored or executed. Formatting, policy, schema, Clippy, locked build, 125 default tests, cargo deny and diff checks exited 0. This evidence is separate from installed weight verification and CPU acceptance.
