@@ -2,17 +2,18 @@
 use super::*;
 use crate::health::{Monitor, Reason, State};
 use axum::body::{Body, to_bytes};
-use futures_util::future::join;
+use futures_util::{StreamExt, stream};
 use hyper::{Request, client::conn::http1, header::HeaderValue};
 use hyper_util::rt::TokioIo;
 use std::os::unix::fs::MetadataExt;
+use std::{future::poll_fn, task::Poll};
 use tokio::{
     net::UnixStream,
     time::{sleep, timeout},
 };
 
 impl Job {
-    fn alive(&self) -> Result<(), Reason> {
+    pub(super) fn alive(&self) -> Result<(), Reason> {
         if self
             .watch
             .control(0)
@@ -33,7 +34,12 @@ impl Job {
         Ok(())
     }
 
-    async fn probe(&self) -> Result<Option<u16>, Reason> {
+    pub(super) async fn exchange(
+        &self,
+        request: axum::http::request::Builder,
+        body: Body,
+    ) -> Result<Option<hyper::Response<Body>>, Reason> {
+        self.alive()?;
         let path = self.endpoint.0.join("engine.sock");
         let uid = process::geteuid().as_raw();
         match path.symlink_metadata() {
@@ -62,11 +68,11 @@ impl Job {
         let value = Zeroizing::new(format!("Bearer {}", key.as_str()));
         let mut auth = HeaderValue::from_str(&value).map_err(|_| Reason::Identity)?;
         auth.set_sensitive(true);
-        let request = Request::get("/health")
+        let request = request
             .header("host", "localhost")
             .header("connection", "close")
             .header("authorization", auth)
-            .body(Body::empty())
+            .body(body)
             .map_err(|_| Reason::Protocol)?;
         let (mut sender, driver) = http1::Builder::new()
             .max_headers(32)
@@ -74,25 +80,55 @@ impl Job {
             .handshake(TokioIo::new(stream))
             .await
             .map_err(|_| Reason::Protocol)?;
-        let fetch = async move {
-            let reply = sender
-                .send_request(request)
-                .await
-                .map_err(|_| Reason::Protocol)?;
-            let status = reply.status().as_u16();
-            to_bytes(Body::new(reply.into_body()), 16384)
-                .await
-                .map_err(|_| Reason::Protocol)?;
-            Ok(Some(status))
+        // Poll the HTTP driver only alongside its consumer. Dropping either
+        // the request future or the returned body closes the owned socket.
+        let mut driver = Some(Box::pin(driver));
+        let mut drive = move |cx: &mut std::task::Context<'_>| {
+            if let Some(future) = driver.as_mut()
+                && let Poll::Ready(result) = future.as_mut().poll(cx)
+            {
+                driver = None;
+                result.map_err(|_| Reason::Protocol)?;
+            }
+            Ok::<_, Reason>(())
         };
-        let (reply, closed) = join(fetch, driver).await;
-        closed.map_err(|_| Reason::Protocol)?;
-        reply
+        let mut response = std::pin::pin!(sender.send_request(request));
+        let reply = poll_fn(|cx| {
+            drive(cx)?;
+            response.as_mut().poll(cx).map_err(|_| Reason::Protocol)
+        })
+        .await?;
+        let (parts, body) = reply.into_parts();
+        let mut data = Body::new(body).into_data_stream();
+        let body = stream::poll_fn(move |cx| {
+            if drive(cx).is_err() {
+                return Poll::Ready(Some(Err(io::Error::from(io::ErrorKind::InvalidData))));
+            }
+            data.poll_next_unpin(cx)
+                .map(|v| v.map(|s| s.map_err(|_| io::Error::from(io::ErrorKind::InvalidData))))
+        });
+        Ok(Some(hyper::Response::from_parts(
+            parts,
+            Body::from_stream(body),
+        )))
+    }
+    async fn probe(&self) -> Result<Option<u16>, Reason> {
+        let Some(reply) = self
+            .exchange(Request::get("/health"), Body::empty())
+            .await?
+        else {
+            return Ok(None);
+        };
+        let status = reply.status().as_u16();
+        to_bytes(reply.into_body(), 16384)
+            .await
+            .map_err(|_| Reason::Protocol)?;
+        Ok(Some(status))
     }
 
     /// Takes ownership so cancelling the readiness future also tears down
     /// the child. A repeated loading response never advances the deadline.
-    pub async fn wait_ready(self) -> Result<Self, Reason> {
+    pub async fn wait_ready(mut self) -> Result<Self, Reason> {
         let mut monitor = Monitor::local(self.pid(), self.endpoint.1, self.endpoint.2);
         loop {
             self.alive()?;
@@ -114,7 +150,10 @@ impl Job {
                 match monitor.observe(self.pid(), self.endpoint.1, status, 0, Instant::now()) {
                     State::Loading => (),
                     State::Stop(reason) => return Err(reason),
-                    State::Ready => return Ok(self),
+                    State::Ready => {
+                        self.ready = true;
+                        return Ok(self);
+                    }
                 }
             }
             sleep(Duration::from_millis(100)).await;

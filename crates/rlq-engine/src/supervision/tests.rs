@@ -93,6 +93,11 @@ fn watcher() -> Test {
     let cwd = env::current_dir()?.join("private");
     let expected = Directory::absolute(&cwd)?.identity();
     let mut spec = Launch {
+        #[cfg(feature = "gateway-http")]
+        scope: Scope {
+            model: "demo".into(),
+            routes: vec!["/v1/completions".into()],
+        },
         program: env::current_exe()?,
         arguments: vec![
             "--ignored".into(),
@@ -369,8 +374,13 @@ fn serve_fixture(key: &str) -> Test {
                 .as_bytes(),
         )?;
     }
+    if Path::new("../health").exists() {
+        forward::serve(socket, key)?;
+    }
     Ok(())
 }
+#[cfg(feature = "gateway-http")]
+mod forward;
 #[cfg(feature = "gateway-http")]
 fn check_health(job: Job, mode: &str) -> Test {
     use crate::health::Reason;
@@ -393,9 +403,11 @@ fn check_health(job: Job, mode: &str) -> Test {
     let result = rt
         .block_on(async { tokio::time::timeout(Duration::from_secs(3), job.wait_ready()).await })?;
     match (mode, result) {
-        ("health", Ok(mut job)) => {
+        ("health", Ok(job)) => {
             assert!(Path::new("private/loading").exists() && Path::new("private/ready").exists());
-            job.stop()?
+            rt.block_on(async {
+                tokio::time::timeout(Duration::from_secs(3), forward::exercise(job)).await
+            })??;
         }
         ("stalled", Err(Reason::Cancelled)) => (),
         ("redirect", Err(Reason::Protocol)) => assert!(Path::new("private/redirected").exists()),

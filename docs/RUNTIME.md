@@ -150,3 +150,9 @@ The gateway-http build supports a supervised child serving engine.sock in its re
 The subprocess test uses the test executable and a synthetic server. No production launch is enabled. A real release must demonstrate the socket, authentication and health contract before use.
 
 The owner provisions the dedicated watcher over its anonymous stdin pipe. The watcher accepts exactly 64 lowercase hexadecimal bytes within two seconds. Never place the credential in an environment variable, argument, report or portable file. The owner keeps the sole writer. After the initial handoff any additional byte cancels the job, and loss of the writer or parent also stops it. The child receives null standard input and the private file path.
+
+### Private upstream requests
+
+A ready Unix job can forward a validated text dispatch over a fresh connection to its checked socket. It requires the model, route and upstream credential from that launch. Each HTTP request uses a fixed local authority and a new authorization header. Neither client headers nor engine response headers pass through. The consumer drives the connection, so dropping a pending request or body closes the transport. A closed socket alone gives no evidence that a particular runtime stopped computation.
+
+The adapter accepts an HTTP 200 JSON object or a requested event stream. Limits are five minutes, 16 MiB per response and 1 MiB per event. Event data must contain a single JSON object or the completion marker. Chat and text completions require the end marker. The adapter rejects duplicate JSON keys, malformed or truncated events and direct credential echoes, including escaped JSON strings. A verified runtime must still demonstrate each advertised route, completion semantics and cancellation.

@@ -334,11 +334,12 @@ pub mod http;
 
 // Only the text subset has a defined mapping. In particular, never pass
 // engine-specific file readers, media fetches or tool definitions through.
-fn validate_text(route: &str, data: &serde_json::Value) -> Result<(), Denied> {
+pub(crate) fn validate_text(route: &str, data: &serde_json::Value) -> Result<(), Denied> {
     let field = match route {
         "/v1/completions" => "prompt",
         "/v1/embeddings" | "/v1/responses" => "input",
-        _ => "messages",
+        "/v1/chat/completions" | "/v1/messages" | "/v1/messages/count_tokens" => "messages",
+        _ => return Err(Unsupported),
     };
     let object = data.as_object().ok_or(BadRequest)?;
     for (k, v) in object {

@@ -19,9 +19,18 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 #[cfg(feature = "gateway-http")]
+mod forward;
+#[cfg(feature = "gateway-http")]
 mod readiness;
+#[cfg(feature = "gateway-http")]
+struct Scope {
+    model: String,
+    routes: Vec<String>,
+}
 
 pub struct Launch {
+    #[cfg(feature = "gateway-http")]
+    scope: Scope,
     program: PathBuf,
     arguments: Vec<OsString>,
     cwd: PathBuf,
@@ -228,6 +237,10 @@ impl Watcher {
         let group = Pid::from_child(&child);
         let job = Job {
             #[cfg(feature = "gateway-http")]
+            scope: spec.scope,
+            #[cfg(feature = "gateway-http")]
+            ready: false,
+            #[cfg(feature = "gateway-http")]
             endpoint: (spec.cwd.clone(), spec.expected, Instant::now()),
             watch: self,
             group,
@@ -267,6 +280,10 @@ impl Credential {
     }
 }
 pub struct Job {
+    #[cfg(feature = "gateway-http")]
+    scope: Scope,
+    #[cfg(feature = "gateway-http")]
+    ready: bool,
     #[cfg(feature = "gateway-http")]
     endpoint: (PathBuf, Object, Instant),
     credential: Option<Credential>,

@@ -859,3 +859,7 @@ Updated supervision, health monitor, Hyper features, runtime notes and tests. Th
 ### 2.3 Provision supervised engine keys over the owner control pipe
 
 Updated supervision, subprocess tests, runtime and status notes. A validated gateway request delivered its distinct upstream key to the child file. Partial input with an open writer timed out, truncated and malformed input failed and a queued cancellation prevented launch. Offline watcher tests, format, policy, schema, Clippy, build, deny, diff, offline CLI Clippy, four CLI and three gateway-enabled engine target checks and workspace tests exited 0 (154 passed, 17 ignored). The verified owner launcher, runtime support and live request forwarding remain open.
+
+### 2.4 Forward scoped JSON and event streams to the supervised Unix child
+
+Updated gateway, supervision, runtime notes and child tests. Fixed the fixture to observe immediate redirect disconnect. A disposable process passed JSON, duplicate key rejection, wrong key, route and model, redirects, split SSE, credential echo, premature EOF and disconnect tests. Four loopback tests passed. Format, policy, schema, Clippy, build, deny, diff, offline CLI Clippy, four CLI and three gateway-enabled target checks and workspace tests exited 0 (155 passed, 17 ignored). Listener integration and real route and cancellation qualification remain pending.
