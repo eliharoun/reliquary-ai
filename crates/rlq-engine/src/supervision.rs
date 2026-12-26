@@ -18,6 +18,9 @@ use std::{
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
+#[cfg(feature = "gateway-http")]
+mod readiness;
+
 pub struct Launch {
     program: PathBuf,
     arguments: Vec<OsString>,
@@ -170,6 +173,8 @@ impl Watcher {
             .spawn()?;
         let group = Pid::from_child(&child);
         let job = Job {
+            #[cfg(feature = "gateway-http")]
+            endpoint: (spec.cwd.clone(), spec.expected, Instant::now()),
             watch: self,
             group,
             child: Some(child),
@@ -208,6 +213,8 @@ impl Credential {
     }
 }
 pub struct Job {
+    #[cfg(feature = "gateway-http")]
+    endpoint: (PathBuf, Object, Instant),
     credential: Option<Credential>,
     watch: Watcher,
     group: Pid,

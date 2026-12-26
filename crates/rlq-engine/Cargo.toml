@@ -31,7 +31,7 @@ optional = true
 
 [dependencies.hyper]
 version = "1"
-features = ["server", "http1"]
+features = ["client", "server", "http1"]
 optional = true
 
 [dependencies.hyper-util]

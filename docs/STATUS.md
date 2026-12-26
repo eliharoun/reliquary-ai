@@ -851,3 +851,7 @@ Updated engine gateway, vault fsx, socket tests and status matrix. Private deliv
 ### 2.3 Deliver private engine credentials through the Unix watcher
 
 Updated fsx, engine supervision and subprocess fixtures. The Apple Silicon test executable received the actual flag and checked 0600 permissions, an empty working directory and absence of the secret in argv and environment. Cancellation, owner crash, child exit, handle drop, missing executable, substitution and unrelated descriptor refusal passed. Format, policy, schema, Clippy, build, cargo deny, offline CLI Clippy, four target type checks, diff and workspace tests exited 0 (154 passed, 17 ignored). The launch constructor is still private pending verified assets and integration with the owner process.
+
+### 2.3 Authenticate Unix health polls against the supervised child
+
+Updated supervision, health monitor, Hyper features, runtime notes and tests. The initial impostor fixture failed accepting after closure. Concurrent acceptance confirmed zero request bytes. After correcting a Clippy finding, three Apple Silicon repetitions passed 503 then 200, redirect rejection, stalled cancellation and wrong peer denial. Four gateway socket tests passed. Format, policy, schema, Clippy, build, deny, diff, offline CLI Clippy, four CLI and three gateway-enabled engine target checks and workspace tests exited 0 (154 passed by suite totals, 17 ignored). Native Linux, real release health semantics, load telemetry and generation remain pending.

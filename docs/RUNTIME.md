@@ -142,3 +142,9 @@ only before the first event or after complete event boundaries.
 The loopback tests use a synthetic supervisor. No CLI execution is enabled by
 this interface. The production supervisor must still verify installation,
 model inputs, backend, isolation and process lifetime.
+
+### Watcher readiness on Unix
+
+The gateway-http build supports a supervised child serving engine.sock in its reviewed private working directory on macOS and Linux. Each health poll checks the directory, key and child again. The connected socket must report both the expected child PID and effective user before any HTTP request bytes are sent. Only GET /health is sent. Redirects are refused. A 503 leaves the child loading, a 200 signals readiness, and neither response establishes generation. Each exchange is limited to two seconds and a 16 KiB body. Until a verified progress source exists the ten-minute deadline runs from spawn. Losing the owner, cancelling the future or failing the checks drops the supervised job.
+
+The subprocess test uses the test executable and a synthetic server. No production launch is enabled. A real release must demonstrate the socket, authentication and health contract before use.

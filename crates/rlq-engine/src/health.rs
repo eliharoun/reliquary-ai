@@ -16,9 +16,9 @@ pub enum Reason {
     Protocol,
     Identity,
 }
-pub struct Monitor {
+pub struct Monitor<E = std::net::SocketAddrV4> {
     pid: u32,
-    endpoint: std::net::SocketAddrV4,
+    endpoint: E,
     last: Instant,
     progress: u64,
     state: State,
@@ -34,6 +34,23 @@ impl Monitor {
                 state: State::Loading,
             })
     }
+}
+#[cfg(all(
+    feature = "gateway-http",
+    any(target_os = "macos", target_os = "linux")
+))]
+impl Monitor<rlq_vault::fsx::Object> {
+    pub(crate) fn local(pid: u32, endpoint: rlq_vault::fsx::Object, now: Instant) -> Self {
+        Self {
+            pid,
+            endpoint,
+            last: now,
+            progress: 0,
+            state: State::Loading,
+        }
+    }
+}
+impl<E: Copy + Eq> Monitor<E> {
     pub fn stop(&mut self, reason: Reason) -> State {
         if !matches!(self.state, State::Stop(_)) {
             self.state = State::Stop(reason)
@@ -51,7 +68,7 @@ impl Monitor {
     pub fn observe(
         &mut self,
         pid: u32,
-        endpoint: std::net::SocketAddrV4,
+        endpoint: E,
         status: u16,
         loaded: u64,
         now: Instant,

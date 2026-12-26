@@ -1,0 +1,123 @@
+//! A private socket name alone does not establish which child accepted us.
+use super::*;
+use crate::health::{Monitor, Reason, State};
+use axum::body::{Body, to_bytes};
+use futures_util::future::join;
+use hyper::{Request, client::conn::http1, header::HeaderValue};
+use hyper_util::rt::TokioIo;
+use std::os::unix::fs::MetadataExt;
+use tokio::{
+    net::UnixStream,
+    time::{sleep, timeout},
+};
+
+impl Job {
+    fn alive(&self) -> Result<(), Reason> {
+        if self
+            .watch
+            .control(0)
+            .map_err(|_| Reason::Cancelled)?
+            .is_some()
+        {
+            return Err(Reason::Cancelled);
+        }
+        if self.child.is_none() || self.exited().map_err(|_| Reason::Exited)? {
+            return Err(Reason::Exited);
+        }
+        self.verify_key().map_err(|_| Reason::Identity)?;
+        let dir = Directory::absolute(&self.endpoint.0).map_err(|_| Reason::Identity)?;
+        dir.require_local_write().map_err(|_| Reason::Identity)?;
+        if dir.identity() != self.endpoint.1 {
+            return Err(Reason::Identity);
+        }
+        Ok(())
+    }
+
+    async fn probe(&self) -> Result<Option<u16>, Reason> {
+        let path = self.endpoint.0.join("engine.sock");
+        let uid = process::geteuid().as_raw();
+        match path.symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Ok(meta) if meta.file_type().is_socket() && meta.uid() == uid && meta.nlink() == 1 => {}
+            _ => return Err(Reason::Identity),
+        }
+        let stream = match UnixStream::connect(path).await {
+            Ok(s) => s,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(_) => return Err(Reason::Protocol),
+        };
+        let peer = stream.peer_cred().map_err(|_| Reason::Identity)?;
+        if peer.pid() != Some(self.group.as_raw_pid()) || peer.uid() != uid {
+            return Err(Reason::Identity);
+        }
+        self.alive()?;
+        let key = &self.credential.as_ref().ok_or(Reason::Identity)?.key;
+        let value = Zeroizing::new(format!("Bearer {}", key.as_str()));
+        let mut auth = HeaderValue::from_str(&value).map_err(|_| Reason::Identity)?;
+        auth.set_sensitive(true);
+        let request = Request::get("/health")
+            .header("host", "localhost")
+            .header("connection", "close")
+            .header("authorization", auth)
+            .body(Body::empty())
+            .map_err(|_| Reason::Protocol)?;
+        let (mut sender, driver) = http1::Builder::new()
+            .max_headers(32)
+            .max_buf_size(16384)
+            .handshake(TokioIo::new(stream))
+            .await
+            .map_err(|_| Reason::Protocol)?;
+        let fetch = async move {
+            let reply = sender
+                .send_request(request)
+                .await
+                .map_err(|_| Reason::Protocol)?;
+            let status = reply.status().as_u16();
+            to_bytes(Body::new(reply.into_body()), 16384)
+                .await
+                .map_err(|_| Reason::Protocol)?;
+            Ok(Some(status))
+        };
+        let (reply, closed) = join(fetch, driver).await;
+        closed.map_err(|_| Reason::Protocol)?;
+        reply
+    }
+
+    /// Takes ownership so cancelling the readiness future also tears down
+    /// the child. A repeated loading response never advances the deadline.
+    pub async fn wait_ready(self) -> Result<Self, Reason> {
+        let mut monitor = Monitor::local(self.pid(), self.endpoint.1, self.endpoint.2);
+        loop {
+            self.alive()?;
+            let response = {
+                let attempt = timeout(Duration::from_secs(2), self.probe());
+                let mut pinned = std::pin::pin!(attempt);
+                loop {
+                    if let State::Stop(reason) = monitor.tick(Instant::now()) {
+                        return Err(reason);
+                    }
+                    match timeout(Duration::from_millis(40), &mut pinned).await {
+                        Ok(outcome) => break outcome.map_err(|_| Reason::Protocol)??,
+                        Err(_) => self.alive()?,
+                    }
+                }
+            };
+            self.alive()?;
+            if let Some(status) = response {
+                match monitor.observe(self.pid(), self.endpoint.1, status, 0, Instant::now()) {
+                    State::Loading => (),
+                    State::Stop(reason) => return Err(reason),
+                    State::Ready => return Ok(self),
+                }
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+    }
+}

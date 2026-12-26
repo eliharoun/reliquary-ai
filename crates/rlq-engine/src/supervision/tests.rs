@@ -71,6 +71,13 @@ fn leader() -> Test {
     cwd.put_new("leader", std::process::id().to_string().as_bytes())?;
     let mut child = fixture("descendant")?.spawn()?;
     until(|| Path::new("descendant").exists())?;
+    #[cfg(feature = "gateway-http")]
+    if Path::new("../health").exists()
+        || Path::new("../redirect").exists()
+        || Path::new("../stalled").exists()
+    {
+        serve_fixture(&key)?;
+    }
     if !Path::new("../exit").exists() {
         child.wait()?;
     }
@@ -111,6 +118,15 @@ fn watcher() -> Test {
         return Ok(());
     }
     let mut job = watcher.spawn(spec)?;
+    #[cfg(feature = "gateway-http")]
+    for mode in ["health", "redirect", "impostor", "stalled"] {
+        if Path::new(mode).exists() {
+            until(|| Path::new("private/descendant").exists())?;
+            check_health(job, mode)?;
+            Directory::absolute(&env::current_dir()?)?.put_new("stopped", mode.as_bytes())?;
+            return Ok(());
+        }
+    }
     if Path::new("replace").exists() {
         until(|| Path::new("swapped").exists())?;
         assert!(job.tick().is_err());
@@ -163,8 +179,9 @@ fn owner() -> Test {
 fn f25_orphan_prevention() -> Test {
     let mut nonce = [0; 16];
     getrandom::fill(&mut nonce).map_err(|_| io::Error::from(io::ErrorKind::Other))?;
-    let tmp = env::temp_dir().canonicalize()?;
-    let name = rlq_vault::records::digest(&nonce);
+    // Keep Unix socket paths within sockaddr_un even on macOS.
+    let tmp = Path::new("/tmp").canonicalize()?;
+    let name = format!("rlq-{:032x}", u128::from_le_bytes(nonce));
     let root = Directory::absolute(&tmp)?.mkdir(&name)?;
     for (mode, expected) in [
         ("cancel", "Cancelled"),
@@ -174,13 +191,21 @@ fn f25_orphan_prevention() -> Test {
         ("extra", "Refused"),
         ("missing", "Refused"),
         ("crash", "OwnerLost"),
+        #[cfg(feature = "gateway-http")]
+        ("health", "health"),
+        #[cfg(feature = "gateway-http")]
+        ("redirect", "redirect"),
+        #[cfg(feature = "gateway-http")]
+        ("impostor", "impostor"),
+        #[cfg(feature = "gateway-http")]
+        ("stalled", "stalled"),
     ] {
         let dir = root.mkdir(mode)?;
         dir.put_new("watch-fixture", b"fixture")?;
         let path = tmp.join(&name).join(mode);
         dir.mkdir("private")?;
         let keys = dir.mkdir("keys")?;
-        if matches!(mode, "exit" | "extra" | "drop" | "replace" | "missing") {
+        if !matches!(mode, "cancel" | "crash") {
             dir.put_new(mode, b"flag")?;
         }
         if mode == "crash" {
@@ -201,8 +226,13 @@ fn f25_orphan_prevention() -> Test {
                 keys.put_new(name, b"preserve")?;
                 dir.put_new("swapped", b"flag")?;
             }
-            if mode == "cancel" {
-                until(|| path.join("private/descendant").exists())?;
+            if mode == "cancel" || mode == "stalled" {
+                let ready = if mode == "stalled" {
+                    "private/loading"
+                } else {
+                    "private/descendant"
+                };
+                until(|| path.join(ready).exists())?;
                 job.stdin
                     .as_mut()
                     .ok_or(io::Error::from(io::ErrorKind::BrokenPipe))?
@@ -237,5 +267,85 @@ fn f25_orphan_prevention() -> Test {
         }
     }
     fs::remove_dir_all(tmp.join(name))?;
+    Ok(())
+}
+
+#[cfg(feature = "gateway-http")]
+fn serve_fixture(key: &str) -> Test {
+    use std::{io::Read, os::unix::net::UnixListener};
+    let socket = UnixListener::bind("engine.sock")?;
+    let redirect = Path::new("../redirect").exists();
+    for code in if redirect {
+        &["302 Found"][..]
+    } else {
+        &["503 Loading", "200 OK"][..]
+    } {
+        let (mut client, _) = socket.accept()?;
+        client.set_read_timeout(Some(Duration::from_secs(2)))?;
+        let mut bytes = Vec::new();
+        while !bytes.ends_with(b"\r\n\r\n") && bytes.len() < 4096 {
+            let mut one = [0];
+            client.read_exact(&mut one)?;
+            bytes.extend(one);
+        }
+        let req = String::from_utf8(bytes)?;
+        assert!(req.starts_with("GET /health HTTP/1.1\r\n"));
+        assert!(
+            req.lines()
+                .any(|v| v == format!("authorization: Bearer {key}"))
+        );
+        let marker = match *code {
+            "503 Loading" => "loading",
+            "200 OK" => "ready",
+            _ => "redirected",
+        };
+        Directory::absolute(&env::current_dir()?)?.put_new(marker, b"seen")?;
+        if Path::new("../stalled").exists() {
+            std::thread::sleep(Duration::from_secs(6));
+            return Ok(());
+        }
+        client.write_all(
+            format!("HTTP/1.1 {code}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}")
+                .as_bytes(),
+        )?;
+    }
+    Ok(())
+}
+#[cfg(feature = "gateway-http")]
+fn check_health(job: Job, mode: &str) -> Test {
+    use crate::health::Reason;
+    use std::{io::Read, os::unix::net::UnixListener};
+    let other = if mode == "impostor" {
+        let listener = UnixListener::bind("private/engine.sock")?;
+        Some(std::thread::spawn(move || -> io::Result<usize> {
+            let (mut client, _) = listener
+                .accept()
+                .map_err(|e| io::Error::other(format!("accept: {e}")))?;
+            client.set_read_timeout(Some(Duration::from_secs(1)))?;
+            client.read(&mut [0; 1])
+        }))
+    } else {
+        None
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let result = rt
+        .block_on(async { tokio::time::timeout(Duration::from_secs(3), job.wait_ready()).await })?;
+    match (mode, result) {
+        ("health", Ok(mut job)) => {
+            assert!(Path::new("private/loading").exists() && Path::new("private/ready").exists());
+            job.stop()?
+        }
+        ("stalled", Err(Reason::Cancelled)) => (),
+        ("redirect", Err(Reason::Protocol)) => assert!(Path::new("private/redirected").exists()),
+        ("impostor", Err(Reason::Identity)) => {
+            let reader = other.ok_or("missing listener")?;
+            until(|| reader.is_finished())?;
+            assert_eq!(reader.join().map_err(|_| "reader failed")??, 0);
+        }
+        (_, Err(reason)) => return Err(format!("unexpected {reason:?}").into()),
+        _ => return Err("unexpected readiness".into()),
+    }
     Ok(())
 }
