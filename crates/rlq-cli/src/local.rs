@@ -320,6 +320,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         emit(
             true,
             &t(match plan.input {
+                Input::Destroy { .. } => "permanent-risk",
                 Input::Remove { .. } => "risk",
                 Input::Copy { .. } => "independence",
                 Input::Add { .. } => "unknown",
@@ -344,7 +345,16 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         } else {
             None
         };
-        review.approve(&answer, budget, confirmation.as_deref())?;
+        let target = if plan.permanent {
+            emit(
+                true,
+                &format!("{}  {}", t("confirmation-id"), safe(plan.confirmation()?)),
+            )?;
+            Some(line("type-target")?)
+        } else {
+            None
+        };
+        review.approve(&answer, budget, confirmation.as_deref(), target)?;
         return Ok((0, success("approve", json!(t("agent-approved")), &[])));
     }
     let stored = o.apply_plan.as_deref().map(load).transpose()?;

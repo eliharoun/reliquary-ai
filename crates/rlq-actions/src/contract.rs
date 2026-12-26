@@ -418,8 +418,15 @@ impl Approval {
         })
     }
     #[cfg(unix)]
-    pub(crate) fn delegated(plan: &Plan) -> Result<Self> {
-        if plan.permanent || !plan.caller.starts_with("mcp.save.") {
+    pub(crate) fn delegated(plan: &Plan, target: Option<&str>) -> Result<Self> {
+        let full = plan.caller.starts_with("mcp.full.");
+        if let Some(typed) = target {
+            if !full || !matches!(plan.input, Input::Destroy { .. }) || plan.deletions.len() != 1 {
+                return Err(Fault::Restricted);
+            }
+            return Self::permanent(plan, typed);
+        }
+        if plan.permanent || !(full || plan.caller.starts_with("mcp.save.")) {
             return Err(Fault::Restricted);
         }
         Ok(Self {

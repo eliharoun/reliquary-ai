@@ -42,7 +42,7 @@ def client(env,drive,*flags):
             p.terminate()
             p.wait(timeout=3)
 
-def approve(env,plan,answer,expected,budget=None):
+def approve(env,plan,answer,expected,budget=None,target=None):
     m,s=pty.openpty()
     try:
         with subprocess.Popen([BIN,"approve",plan],env=env,stdin=s,stdout=s,stderr=s) as p:
@@ -51,13 +51,18 @@ def approve(env,plan,answer,expected,budget=None):
                 deadline=time.monotonic()+10
                 sent=False
                 confirmed=False
+                targeted=False
                 while time.monotonic()<deadline:
                     if select.select([m],[],[],.1)[0]:
                         data.extend(os.read(m,4096))
                         if not sent and b"Type this plan ID" in data:
-                            assert plan.encode() in data and b"mcp.save." in data
+                            assert plan.encode() in data and (b"mcp.full." if target is not None else b"mcp.save.") in data
                             os.write(m,answer.encode()+b"\n")
                             sent=True
+                        if not targeted and b"Type the displayed confirmation ID" in data:
+                            assert target is not None and b"Permanent deletion cannot be undone" in data
+                            os.write(m,target.encode()+b"\n")
+                            targeted=True
                         if not confirmed and b"Type the combined byte total" in data:
                             assert b"50000000000" in data and budget is not None,data
                             os.write(m,budget.encode()+b"\n")
@@ -65,6 +70,7 @@ def approve(env,plan,answer,expected,budget=None):
                     elif p.poll() is not None:
                         break
                 assert p.poll()==expected,bytes(data)
+                assert targeted==(target is not None),data
                 assert confirmed==(budget is not None),data
                 return bytes(data)
             finally:
@@ -85,6 +91,44 @@ def trial(root):
         return json.loads(p.stdout)["data"]
     cli("vault","create","--yes")
     model=cli("add",source,"--yes")["model_id"]
+    # Only the test model on this disposable vault may be destroyed.
+    scratch=root/"scratch"
+    scratch.mkdir()
+    (scratch/"a.txt").write_bytes(b"disposable")
+    doomed=cli("add",scratch,"--yes")["model_id"]
+    select=dict(model_id=doomed,now=True)
+    for level in ("look","save"):
+        with client(env,drive,"--level",level) as (call,tools):
+            assert "now" not in tools["plan_remove"]["inputSchema"]["properties"]
+            call("plan_remove",select,True)
+    with client(env,drive,"--level","full") as (call,tools):
+        assert "now" in tools["plan_remove"]["inputSchema"]["properties"]
+        assert not call("plan_remove",dict(model_id=doomed))["permanent"]
+        call("plan_remove",dict(select,yes=True),True)
+        call("plan_check",select,True)
+        preview=call("plan_remove",select)
+        assert preview["permanent"] and preview["effect"]=="permanent"
+        assert "irreversible" in preview["warnings"] and preview["delete_bytes"]>=10
+        plan=preview["plan_id"]
+        args=dict(plan_id=plan)
+        call("request_approval",args)
+        call("apply_plan",dict(args,target=doomed),True)
+        for wrong in ("","yes",model,plan):
+            approve(env,plan,plan,130,target=wrong)
+            call("apply_plan",args,True)
+        assert len(cli("list")["models"])==2
+        approve(env,plan,plan,0,target=doomed)
+        assert len(cli("list")["models"])==2
+        with client(env,drive,"--level","full") as (foreign,_):
+            foreign("apply_plan",args,True)
+        job=call("apply_plan",args)
+        deadline=time.monotonic()+15
+        while time.monotonic()<deadline and call("get_job",job)["state"] in ("preflight","applying"):
+            time.sleep(.02)
+        assert call("get_job",job)["state"]=="succeeded"
+        call("apply_plan",args,True)
+        assert [item["id"] for item in cli("list")["models"]]==[model]
+    print("Permanent delegation required full scope, exact model and plan IDs")
     files=lambda:{p:p.stat().st_mtime_ns for p in root.rglob("*")}
     before=files()
     with client(env,drive,"--level","save") as (call,tools):

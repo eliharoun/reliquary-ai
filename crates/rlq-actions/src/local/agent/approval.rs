@@ -22,6 +22,7 @@ struct Ticket {
 struct Grant {
     hash: String,
     excess: Option<Excess>,
+    target: Option<String>,
 }
 pub struct Review {
     request: Ticket,
@@ -29,6 +30,15 @@ pub struct Review {
     id: Uuid,
 }
 fn supported(plan: &Plan) -> bool {
+    if let Input::Destroy { model } = &plan.input {
+        return plan.caller.starts_with("mcp.full.")
+            && plan.permanent
+            && plan.effect == Effect::Permanent
+            && matches!(plan.deletions.as_slice(),[one] if &one.model.id==model);
+    }
+    if plan.permanent || !plan.deletions.is_empty() {
+        return false;
+    }
     matches!(plan.input,Input::Add{ref kind,item:None,..} if kind=="folder")
         || matches!(
             plan.input,
@@ -56,8 +66,13 @@ impl Review {
                 .map_err(|_| Fault::Damage)?;
         let mut context = Context::new(home, request.vault.clone(), true)?;
         let caller = &request.plan.caller;
-        records::id(caller.strip_prefix("mcp.save.").ok_or(Fault::Restricted)?)
-            .map_err(|_| Fault::Restricted)?;
+        records::id(
+            caller
+                .strip_prefix("mcp.save.")
+                .or_else(|| caller.strip_prefix("mcp.full."))
+                .ok_or(Fault::Restricted)?,
+        )
+        .map_err(|_| Fault::Restricted)?;
         context.caller = caller.clone();
         let review = Self {
             request,
@@ -75,7 +90,6 @@ impl Review {
         if !supported(p)
             || p.plan_id != self.id.to_string()
             || p.caller != self.context.caller
-            || p.permanent
             || p.trust_change
             || p.execution
             || p.network
@@ -108,11 +122,21 @@ impl Review {
         typed: &str,
         excess: Option<Excess>,
         confirmation: Option<&str>,
+        target: Option<String>,
     ) -> Result<()> {
         if excess.as_ref().map(|x| x.total.to_string()).as_deref() != confirmation {
             return Err(Fault::Cancelled);
         }
 
+        if self
+            .plan()
+            .permanent
+            .then(|| self.plan().confirmation())
+            .transpose()?
+            != target.as_deref()
+        {
+            return Err(Fault::Cancelled);
+        }
         if typed != self.plan().plan_id {
             return Err(Fault::Cancelled);
         }
@@ -137,6 +161,7 @@ impl Review {
         let grant = Grant {
             hash: self.plan().plan_hash.clone(),
             excess,
+            target,
         };
         local.agent_put(
             self.id,
@@ -148,11 +173,12 @@ impl Review {
 }
 pub(super) struct Plans(Mutex<BTreeMap<String, Plan>>);
 impl Look {
-    pub fn delegated(mut self) -> Result<Self> {
+    pub fn delegated(mut self, full: bool) -> Result<Self> {
         if !self.inventory || self.plans.is_some() {
             return Err(Fault::Restricted);
         }
-        self.context.caller = format!("mcp.save.{}", Uuid::now_v7());
+        let level = if full { "full" } else { "save" };
+        self.context.caller = format!("mcp.{level}.{}", Uuid::now_v7());
         self.plans = Some(Plans(Mutex::new(BTreeMap::new())));
         Ok(self)
     }
@@ -210,7 +236,8 @@ impl Review {
         }
         let raw = local.agent_read(self.id, AgentRecord::Approved)?;
         let grant: Grant = serde_json::from_slice(&raw).map_err(|_| Fault::Damage)?;
-        if grant.hash != plan.plan_hash
+        if grant.target.as_deref() != plan.permanent.then(|| plan.confirmation()).transpose()?
+            || grant.hash != plan.plan_hash
             || local.agent_read(self.id, AgentRecord::Request)?
                 != serde_json::to_vec(&self.request).map_err(|_| Fault::Damage)?
             || optional(local.read(&format!("{}.receipt", self.id)))?.is_some()
@@ -412,7 +439,7 @@ impl Review {
         let result = self.context.apply_guarded(
             &p.input,
             p,
-            Approval::delegated(p)?,
+            Approval::delegated(p, grant.target.as_deref())?,
             |e| {
                 let record = match e.phase.as_str() {
                     "checking" => Checking,

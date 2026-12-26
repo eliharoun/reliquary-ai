@@ -59,7 +59,7 @@ pub(super) fn run(o: &Options) -> Result<()> {
     else {
         return Err(Fault::Invalid);
     };
-    if !matches!(level.as_str(), "look" | "save")
+    if !matches!(level.as_str(), "look" | "save" | "full")
         || o.json
         || o.yes
         || o.dry_run
@@ -76,8 +76,8 @@ pub(super) fn run(o: &Options) -> Result<()> {
         copy_to.as_deref(),
         add_from.as_deref(),
     )?;
-    let server = Session(if level == "save" {
-        session.delegated()?
+    let server = Session(if level != "look" {
+        session.delegated(level == "full")?
     } else {
         session
     });

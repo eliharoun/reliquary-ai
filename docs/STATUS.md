@@ -677,3 +677,7 @@ Vault, actions, locale, README and delegation tests updated. Reproduced the dupl
 ### 4.1 Require separate exact human consent for daily transfer exceptions
 
 Actions, CLI, locale, README and delegation tests updated. Initially the existing plan prompt recorded approval without a distinct exception prompt. The revised disposable ledger and PTY tests passed a one-byte overage, blank and incorrect refusal, replay, changed ledger and budget injection. Unit tests cover rollover, identical totals with different reservations and overflow. MCP, terminal, ask, language, policy, schemas, format, Clippy, build, 137 default tests, cargo deny, offline Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. Network delegation and permanent actions remain pending.
+
+### 4.1 Require a separate typed model ID for permanent full-session removal
+
+Actions, CLI, English, README and delegation tests updated. Full was initially unavailable. Real stdio and terminal trials passed look and save denial, trash default, loss warnings, blank, yes, wrong model and plan substitution refusal, cross-session and replay refusal, and permanent deletion of only one disposable target. MCP, terminal, ask, language, policy, schemas, format, Clippy, build, 137 default tests, cargo deny, offline Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. Scoped external search, save and client integrations remain pending.

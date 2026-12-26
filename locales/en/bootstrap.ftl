@@ -445,3 +445,4 @@ agent-limit = This transfer exceeds the daily limit in bytes (UTC)
 agent-requested = Additional bytes requested
 agent-combined = Combined byte total including active reservations
 agent-overage = Type the combined byte total to allow this exception once. Enter cancels.
+agent-remove-full = Preview moving one model to trash. Setting now requests permanent deletion with separate typed model confirmation.

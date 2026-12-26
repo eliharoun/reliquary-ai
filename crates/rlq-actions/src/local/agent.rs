@@ -17,6 +17,13 @@ struct Selected {
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct RemoveSelection {
+    model_id: String,
+    #[serde(default)]
+    now: bool,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct Fit {
     model_id: String,
     on: String,
@@ -184,6 +191,9 @@ impl Look {
             .collect::<Vec<_>>();
         Ok(json!({"actions":actions}))
     }
+    fn full(&self) -> bool {
+        self.plans.is_some() && self.context.caller.starts_with("mcp.full.")
+    }
     pub fn tools(&self) -> Vec<ToolSpec> {
         if !self.inventory {
             return vec![];
@@ -211,8 +221,16 @@ impl Look {
             },
             ToolSpec {
                 name: "plan_remove",
-                description: "agent-remove",
-                schema: json!(schemars::schema_for!(Selected)),
+                description: if self.full() {
+                    "agent-remove-full"
+                } else {
+                    "agent-remove"
+                },
+                schema: if self.full() {
+                    json!(schemars::schema_for!(RemoveSelection))
+                } else {
+                    json!(schemars::schema_for!(Selected))
+                },
             },
             ToolSpec {
                 name: "plan_set",
@@ -269,7 +287,7 @@ impl Look {
     }
     // Neither selectors by name nor a serialised CLI plan cross this boundary.
     // The preview ID is ephemeral. No receipt or approval is created.
-    fn preview(&self, name: &str, selected: Selected) -> Result<Value> {
+    fn preview(&self, name: &str, selected: Selected, permanent: bool) -> Result<Value> {
         let id = selected.model_id;
         records::id(&id).map_err(|_| Fault::Invalid)?;
         let before = self.context.resolve(&id)?.2;
@@ -307,18 +325,19 @@ impl Look {
                 }
             }
             "plan_check" => Input::Check { model: id.clone() },
+            "plan_remove" if permanent && self.full() => Input::Destroy { model: id.clone() },
             "plan_remove" => Input::Remove { model: id.clone() },
             _ => return Err(Fault::Restricted),
         };
         let plan = self.context.plan(input)?;
-        if plan.permanent
+        if plan.permanent != permanent
             || plan.execution
             || plan.disclosure
             || plan.network
             || plan.trust_change
             || !plan.offline
             || plan.download_bytes != 0
-            || !plan.deletions.is_empty()
+            || plan.deletions.len() != usize::from(permanent)
         {
             return Err(Fault::Restricted);
         }
@@ -349,6 +368,22 @@ impl Look {
                 warnings.push("same_volume")
             }
             warnings.push("independent_copy_unconfirmed");
+        } else if permanent {
+            let target = plan.deletions.first().ok_or(Fault::Changed)?;
+            if target.model.id != id
+                || target.model.content_id != before.content_id
+                || plan.effect != Effect::Permanent
+            {
+                return Err(Fault::Changed);
+            }
+            warnings.extend([
+                "irreversible",
+                "independent_copy_unconfirmed",
+                "remembered_copies_may_be_offline",
+            ]);
+            if target.status != Health::Recent {
+                warnings.push("verification_not_recent")
+            }
         } else if name == "plan_remove" {
             let protection = plan.removal.as_ref().ok_or(Fault::Changed)?;
             if protection.content_id != before.content_id {
@@ -367,6 +402,12 @@ impl Look {
             "effect":plan.effect,"peak_bytes":plan.peak_bytes,"permanent":plan.permanent,
             "warnings":warnings,"requires_approval":true,"preview_only":true
         });
+        if let Some(target) = plan.deletions.first() {
+            result
+                .as_object_mut()
+                .ok_or(Fault::Invalid)?
+                .insert("delete_bytes".into(), json!(target.bytes));
+        }
         if let Some(b) = plan.backup {
             let map = result.as_object_mut().ok_or(Fault::Invalid)?;
             map.insert("mode".into(), json!(b.mode));
@@ -431,9 +472,21 @@ impl Look {
                     self.add_preview()?
                 }
             }
+            "plan_remove" if self.full() => {
+                let r: RemoveSelection =
+                    serde_json::from_value(args).map_err(|_| Fault::Invalid)?;
+                self.preview(
+                    name,
+                    Selected {
+                        model_id: r.model_id,
+                    },
+                    r.now,
+                )?
+            }
             "plan_check" | "plan_remove" | "plan_copy" | "plan_shrink" => self.preview(
                 name,
                 serde_json::from_value(args).map_err(|_| Fault::Invalid)?,
+                false,
             )?,
             "plan_set" => {
                 let s: Set = serde_json::from_value(args).map_err(|_| Fault::Invalid)?;
