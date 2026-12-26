@@ -442,7 +442,11 @@ fn summary(p: &Plan) -> String {
             remote.licence.as_deref(),
             Some(&remote.licence_review),
         );
-        field(&mut rows, "download-size", &size(remote.bytes));
+        field(&mut rows, "download-size", &size(remote.download_bytes()));
+        if let Some(existing) = &remote.reuse {
+            field(&mut rows, "reused-seal", &size(remote.bytes));
+            field(&mut rows, "model-name", &existing.model_id);
+        }
         field(
             &mut rows,
             "retry-budget",

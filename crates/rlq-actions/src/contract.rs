@@ -327,7 +327,16 @@ pub struct LicenceReview {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct SealReuse {
+    pub model_id: String,
+    pub manifest_sha256: String,
+    pub observation: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct RemotePlan {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reuse: Option<SealReuse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator: Option<String>,
     pub licence_review: LicenceReview,
@@ -503,6 +512,11 @@ pub struct Plan {
     pub free_bytes: u64,
     pub files: Vec<Selection>,
     pub plan_hash: String,
+}
+impl RemotePlan {
+    pub fn download_bytes(&self) -> u64 {
+        if self.reuse.is_some() { 0 } else { self.bytes }
+    }
 }
 impl Plan {
     pub fn clears_deletion_hint(&self) -> bool {

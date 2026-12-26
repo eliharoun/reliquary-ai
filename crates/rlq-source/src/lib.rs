@@ -248,18 +248,7 @@ fn transfer_pinned<F>(
         identity,
         size,
     } = pinned;
-    let mut local = Sha256::new();
-    let prefix = format!("blob {}\0", size);
-    let mut git1 = sha1::Sha1::new_with_prefix(&prefix);
-    let mut git256 = Sha256::new_with_prefix(&prefix);
-    let mut consume = |bytes: &[u8]| {
-        local.update(bytes);
-        match evidence {
-            Evidence::Git1(_) => git1.update(bytes),
-            Evidence::Git256(_) => git256.update(bytes),
-            _ => {}
-        }
-    };
+    let mut digests = FileDigests::new(size, evidence);
     let mut buf = vec![0; CHUNK as usize];
     let mut start = 0u64;
     for part in sink.checkpoints()? {
@@ -278,7 +267,7 @@ fn transfer_pinned<F>(
         if records::digest(bytes) != part.sha256 {
             return Err(Error::Restart);
         }
-        consume(bytes);
+        digests.update(bytes);
         start = part.end;
         report(start);
     }
@@ -325,7 +314,7 @@ fn transfer_pinned<F>(
                 }
             }
         }
-        consume(bytes);
+        digests.update(bytes);
         sink.commit(
             Checkpoint {
                 identity: identity.clone(),
@@ -339,22 +328,83 @@ fn transfer_pinned<F>(
         report(end);
         start = end;
     }
-    let digest = hex_digest(local.finalize().into());
-    let matched = match evidence {
-        Evidence::Sha256(s) => s == &digest,
-        Evidence::Git256(s) => s == &hex_digest(git256.finalize().into()),
-        Evidence::Git1(s) => {
-            s == &git1
-                .finalize()
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>()
+    digests.finish()
+}
+
+struct FileDigests<'a> {
+    evidence: &'a Evidence,
+    local: Sha256,
+    git1: sha1::Sha1,
+    git256: Sha256,
+}
+impl<'a> FileDigests<'a> {
+    fn new(size: u64, evidence: &'a Evidence) -> Self {
+        let prefix = format!("blob {size}\0");
+        Self {
+            local: Sha256::new(),
+            git1: sha1::Sha1::new_with_prefix(&prefix),
+            git256: Sha256::new_with_prefix(&prefix),
+            evidence,
         }
-    };
-    if !matched {
-        return Err(Error::Mismatch);
     }
-    Ok(digest)
+    fn update(&mut self, bytes: &[u8]) {
+        self.local.update(bytes);
+        match self.evidence {
+            Evidence::Git1(_) => self.git1.update(bytes),
+            Evidence::Git256(_) => self.git256.update(bytes),
+            _ => {}
+        }
+    }
+    fn finish(self) -> Result<String> {
+        let Self {
+            local,
+            git1,
+            git256,
+            evidence,
+        } = self;
+        let digest = hex_digest(local.finalize().into());
+        let matched = match evidence {
+            Evidence::Sha256(s) => s == &digest,
+            Evidence::Git256(s) => s == &hex_digest(git256.finalize().into()),
+            Evidence::Git1(s) => {
+                s == &git1
+                    .finalize()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            }
+        };
+        if !matched {
+            return Err(Error::Mismatch);
+        }
+        Ok(digest)
+    }
+}
+
+impl RemoteFile {
+    /// Check a sealed file against the same publisher evidence as the
+    /// download, including the Git object header. Return the raw SHA-256.
+    pub fn verify_existing(
+        &self,
+        mut reader: impl Read,
+        mut poll: impl FnMut() -> Result<()>,
+    ) -> Result<String> {
+        let mut digests = FileDigests::new(self.size, self.hash.as_ref().ok_or(Error::Invalid)?);
+        let mut remaining = self.size;
+        let mut buffer = [0; 65536];
+        while remaining > 0 {
+            poll()?;
+            let count = remaining.min(buffer.len() as u64) as usize;
+            let part = buffer.get_mut(..count).ok_or(Error::Invalid)?;
+            reader.read_exact(part).map_err(|_| Error::Storage)?;
+            digests.update(part);
+            remaining -= count as u64;
+        }
+        if reader.read(&mut [0]).map_err(|_| Error::Storage)? != 0 {
+            return Err(Error::Mismatch);
+        }
+        digests.finish()
+    }
 }
 
 #[cfg(unix)]

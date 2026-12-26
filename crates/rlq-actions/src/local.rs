@@ -6,6 +6,8 @@ mod engine_remove;
 mod engine_repair;
 mod journal;
 mod resume;
+#[cfg(feature = "https")]
+mod reuse;
 mod storage;
 pub use storage::{StorageHint, storage_hints};
 mod transcripts;
@@ -1001,7 +1003,9 @@ impl Context {
                 let mut peak = 0u64;
                 let mut remaining = 16usize << 20;
                 for request in crate::remote::batch(&input)? {
-                    let (_, _, details) = crate::remote::resolve(&request, self.offline)?;
+                    let (_, snapshot, mut details) =
+                        crate::remote::resolve(&request, self.offline)?;
+                    self.review_reuse(&v, &catalogue, &request, &snapshot, &mut details)?;
                     if let Input::Family { alias, variant } = &input
                         && variant == "images"
                     {
@@ -1011,7 +1015,7 @@ impl Context {
                         .checked_add(pack::peak(&details)?)
                         .ok_or(Fault::Invalid)?;
                     copy_bytes = copy_bytes
-                        .checked_add(details.bytes)
+                        .checked_add(details.download_bytes())
                         .ok_or(Fault::Invalid)?;
                     remaining = remaining
                         .checked_sub(
@@ -1029,10 +1033,11 @@ impl Context {
             #[cfg(feature = "https")]
             Input::Hub { .. } => {
                 let v = self.open()?;
-                let (_, _, details) =
+                let (_, snapshot, mut details) =
                     crate::remote::resolve_for(&input, self.offline, self.caller != "cli")?;
+                self.review_reuse(&v, &catalogue, &input, &snapshot, &mut details)?;
                 let peak = pack::peak(&details)?;
-                copy_bytes = details.bytes;
+                copy_bytes = details.download_bytes();
                 effect = Effect::Costly;
                 let baseline = digest(&(&details, v.descriptor_digest()))?;
                 remote = Some(details);
@@ -1382,7 +1387,7 @@ impl Context {
             download_bytes: if direct {
                 copy_bytes
             } else {
-                remote.as_ref().map_or(0, |r| r.bytes)
+                remote.as_ref().map_or(0, RemotePlan::download_bytes)
             },
             engine_damage,
             pack_items,
@@ -1835,8 +1840,9 @@ impl Context {
                     };
                     v.unchanged()?;
                     let tx = v.writer(host)?;
-                    let (mut hub, snapshot, details) =
+                    let (mut hub, snapshot, mut details) =
                         crate::remote::resolve_for(request, self.offline, self.caller != "cli")?;
+                    self.review_reuse(&v, &catalogue, request, &snapshot, &mut details)?;
                     if &details != reviewed {
                         return Err(Fault::Changed);
                     }
@@ -1845,6 +1851,15 @@ impl Context {
                     }
                     if pack::peak(reviewed)?.saturating_add(2 << 30) > v.staging.available()?.1 {
                         return Err(Fault::InsufficientSpace);
+                    }
+                    if let Some(existing) = &details.reuse {
+                        tx.verify()?;
+                        reused = reused.checked_add(details.bytes).ok_or(Fault::Invalid)?;
+                        model_ids.push(existing.model_id.clone());
+                        if !matches!(input, Input::Hub { .. }) {
+                            emit("entry-sealed", Some(model_ids.len() as u64), offset);
+                        }
+                        continue;
                     }
                     let download_id = if matches!(input, Input::Hub { .. }) {
                         id

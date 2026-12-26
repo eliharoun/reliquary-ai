@@ -235,6 +235,7 @@ fn select(
         return Err(Fault::Invalid);
     }
     let mut plan = RemotePlan {
+        reuse: None,
         creator: Guide::load()?.creator(&first.repo, &first.revision),
         source_url: format!(
             "https://huggingface.co/{}/tree/{}",

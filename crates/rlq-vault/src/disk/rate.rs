@@ -28,6 +28,7 @@ impl Meter {
 pub(super) struct Observed<'a, S> {
     pub source: &'a S,
     pub meter: Option<&'a Cell<Meter>>,
+    pub cancelled: Option<&'a dyn Fn() -> bool>,
 }
 impl<S: Snapshot> Snapshot for Observed<'_, S> {
     fn payload_names(&self) -> std::result::Result<BTreeSet<String>, scan::Error> {
@@ -42,6 +43,9 @@ impl<S: Snapshot> Snapshot for Observed<'_, S> {
         offset: u64,
         out: &mut [u8],
     ) -> std::result::Result<(), scan::Error> {
+        if self.cancelled.is_some_and(|cancel| cancel()) {
+            return Err(scan::Error::Cancelled);
+        }
         let Some(cell) = self.meter else {
             return self.source.read_exact(path, offset, out);
         };
@@ -76,7 +80,9 @@ pub fn inspect_run(
     let (r, _) = auth(vault, dir, None)?;
     let pin = local.pin(vault.id, r.pin().model)?;
     let meter = Cell::default();
-    let check = examine_progress(vault, dir, pin.as_ref(), Some(&meter), |_, _, _| Ok(()))?;
+    let check = examine_progress(vault, dir, pin.as_ref(), Some(&meter), None, |_, _, _| {
+        Ok(())
+    })?;
     let rate = if check.intact() {
         meter.get().rate()
     } else {
@@ -118,6 +124,7 @@ fn sample_boundary_preserves_tail_and_excludes_other_files() -> Result<()> {
     let sample = Observed {
         source: &tree,
         meter: Some(&meter),
+        cancelled: None,
     };
     let mut bytes = [0u8; 6];
     sample.read_exact("files/notes.txt", 0, &mut bytes)?;

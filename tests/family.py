@@ -73,7 +73,38 @@ def run(root, server):
     assert failure["error"]["code"]=="DAMAGED" and failure["incomplete"]
     assert len(failure["sealed"])==1 and len(cli("list")["data"]["models"])==1
     server.corrupt=False
+    # Evict the first transfer cache without touching the sealed copy.
+    staging=root/"vault/.reliquary/staging"
+    first,=[p for p in staging.glob("transfer-*") if any(f.read_bytes()==fixture() for f in p.rglob("data.part"))]
+    first.rename(root/"evicted")
+    payloads=list(server.payloads)
+    retry=cli(*cmd,"--dry-run")["data"]
+    kept,missing=retry["pack_items"]
+    assert kept["reuse"]["model_id"]==cli("list")["data"]["models"][0]["id"]
+    assert "reuse" not in missing and retry["download_bytes"]==missing["bytes"]
+    assert retry["peak_bytes"]==single["peak_bytes"]
+    assert kept["retry_allowance_bytes"]==0 and kept["bytes"]==len(fixture())
+    assert "Already verified" in cli(*cmd,"--dry-run",plain=True)
+    fresh=root/"retry"
+    fresh.write_text(json.dumps(retry))
+    server.denied=True
+    cli("--apply-plan",fresh,"--yes",code=10)
+    server.denied=False
+    weight,=(root/"vault/models").glob("*/*/files/*.gguf")
+    weight.write_bytes(bytes(len(fixture())))
+    cli("--apply-plan",fresh,"--yes",code=6)
+    assert server.payloads==payloads
+    weight.write_bytes(fixture())
+    cli("--apply-plan",fresh,"--yes",code=4)
+    assert server.payloads==payloads
     result=cli(*cmd,"--yes")["data"]
+    assert result["reused_bytes"]==len(fixture()) and server.payloads==payloads+[server.original]
+    again=cli(*cmd,"--dry-run")["data"]
+    assert again["download_bytes"]==again["peak_bytes"]==0
+    assert all(item["reuse"] for item in again["pack_items"])
+    original=cli("save","qwen","--variant","original","--yes")["data"]
+    assert original["model_ids"]==result["model_ids"][1:]
+    assert server.payloads==payloads+[server.original]
     assert len(set(result["model_ids"]))==2
     assert len(cli("list")["data"]["models"])==2
     cli(*apply,code=4)

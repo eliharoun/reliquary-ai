@@ -101,6 +101,9 @@ impl StarterPack {
 }
 #[cfg(feature = "https")]
 pub(super) fn peak(details: &RemotePlan) -> Result<u64> {
+    if details.reuse.is_some() {
+        return Ok(0);
+    }
     transfer_peak(
         details.bytes,
         details.retry_allowance_bytes,

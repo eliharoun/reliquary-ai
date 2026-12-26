@@ -399,7 +399,7 @@ fn observations(dir: &Directory) -> Result<Vec<Option<Stamp>>> {
     .collect()
 }
 fn examine(vault: &Vault, dir: &Directory, known: Option<&Pin>) -> Result<Check> {
-    examine_progress(vault, dir, known, None, |_, _, _| Ok(()))
+    examine_progress(vault, dir, known, None, None, |_, _, _| Ok(()))
 }
 
 fn examine_progress(
@@ -407,6 +407,7 @@ fn examine_progress(
     dir: &Directory,
     known: Option<&Pin>,
     meter: Option<&std::cell::Cell<rate::Meter>>,
+    cancelled: Option<&dyn Fn() -> bool>,
     mut note: impl FnMut(&scan::Damage, &Reference, &str) -> Result<()>,
 ) -> Result<Check> {
     vault.unchanged()?;
@@ -423,6 +424,7 @@ fn examine_progress(
         &rate::Observed {
             source: &tree,
             meter,
+            cancelled,
         },
         sums.as_deref(),
         [page(dir, INDEX)?, page(dir, COPY)?],
@@ -459,6 +461,26 @@ pub fn inspect(vault: &Vault, local: &Directory, dir: &Directory) -> Result<Chec
     let (r, _) = auth(vault, dir, None)?;
     let pin = local.pin(vault.id, r.pin().model)?;
     examine(vault, dir, pin.as_ref())
+}
+
+/// Reusing a completed download requires an independent local pin and
+/// a complete, unchanged publication, including its recovery files.
+pub fn inspect_reuse(
+    v: &Vault,
+    local: &Directory,
+    dir: &Directory,
+    pin: &Pin,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Check> {
+    ensure(local.pin(v.id, pin.model)?.as_ref() == Some(pin))?;
+    publish::shape(dir)?;
+    let result = examine_progress(v, dir, Some(pin), None, Some(cancelled), |_, _, _| Ok(()))?;
+    publish::shape(dir)?;
+    ensure(
+        result.intact() && result.pin == *pin && local.pin(v.id, pin.model)?.as_ref() == Some(pin),
+    )?;
+    dir.verify()?;
+    Ok(result)
 }
 
 pub struct Sealed {
@@ -956,6 +978,7 @@ fn repair_locked(
         vault,
         dir,
         Some(pin),
+        None,
         None,
         |damage, reference, snapshot| {
             tx.verify()?;

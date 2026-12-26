@@ -368,3 +368,32 @@ fn c05_recheck_finished_part() -> std::result::Result<(), Box<dyn std::error::Er
     fs::remove_dir_all(tmp)?;
     Ok(())
 }
+
+#[test]
+fn existing_payload_requires_exact_length_and_publisher_digest() -> Result<()> {
+    for evidence in [
+        Evidence::Git1("f2ba8f84ab5c1bce84a7b441cb1959cfc7093b7f".into()),
+        Evidence::Git256("c1cf6e465077930e88dc5136641d402f72a229ddd996f627d60e9639eaba35a6".into()),
+        Evidence::Sha256(digest(b"abc")),
+    ] {
+        let file = RemoteFile {
+            repo: "maker/test".into(),
+            revision: "1".repeat(40),
+            path: "README.md".into(),
+            size: 3,
+            hash: Some(evidence),
+        };
+        assert_eq!(
+            file.verify_existing(&b"abc"[..], || Ok(()))?,
+            digest(b"abc")
+        );
+        for bad in ["ab", "abcd", "abd"] {
+            assert!(file.verify_existing(bad.as_bytes(), || Ok(())).is_err());
+        }
+        assert_eq!(
+            file.verify_existing(&b"abc"[..], || Err(Error::Cancelled)),
+            Err(Error::Cancelled)
+        );
+    }
+    Ok(())
+}

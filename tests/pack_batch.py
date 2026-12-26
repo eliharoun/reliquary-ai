@@ -1,6 +1,6 @@
 """Whole-pack approval against two pinned synthetic repositories."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from hashlib import sha256
+from hashlib import sha1, sha256
 from pathlib import Path
 import json
 import subprocess
@@ -36,12 +36,15 @@ class Origin(BaseHTTPRequestHandler):
                 self.send_error(403)
                 return
             digest = sha256(data).hexdigest() if self.server.changed != repo else "f"*64
+            evidence = dict(lfs=dict(size=len(data), sha256=digest))
+            if repo == REPOS[0]:
+                evidence = dict(blobId=sha1(f"blob {len(data)}\0".encode()+data).hexdigest())
             data = json.dumps(dict(id=repo, sha=REV, private=False, gated=False,
                 cardData=dict(license=self.server.label if repo == REPOS[0] else "apache-2.0"),
                 siblings=[dict(rfilename="notes.txt",size=9,lfs=dict(size=9,sha256="0"*64)),
                 dict(rfilename="more.txt",size=12,lfs=dict(size=12,sha256="1"*64)),
                 dict(rfilename="sample.bin",
-                size=len(data), lfs=dict(size=len(data), sha256=digest))])).encode()
+                size=len(data), **evidence)])).encode()
             self.send_response(200)
         else:
             assert self.path == f"/{repo}/resolve/{REV}/sample.bin"
@@ -113,6 +116,19 @@ def trial(root,server):
     run(*apply,fail=True)
     assert sorted(p.read_bytes() for p in (drive/"models").glob("*/*/files/sample.bin"))==list(map(body,REPOS))
     assert len(run("list")["data"]["models"])==2
+    assert run(*save,"--dry-run")["data"]["download_bytes"]==0
+    assert run(*save,"--index","1","--dry-run")["data"]["remote"]["reuse"]
+    individual = ["save",REPOS[0],"--revision",REV,"--include","sample.bin"]
+    assert run(*individual,"--dry-run")["data"]["download_bytes"]==0
+    reused = run(*individual,"--yes")["data"]
+    assert reused["model_id"]==result["model_ids"][0] and reused["reused_bytes"]==len(REPOS[0])
+    bad = root/"bad.toml"
+    bad.write_text(file.read_text().replace(sha256(body(REPOS[0])).hexdigest(),"a"*64))
+    assert "DAMAGED" in str(run("pack","save",bad,"--dry-run",fail=True))
+    server.label = "mit"
+    run(*save,"--dry-run",fail=True)
+    server.label = "custom"
+    assert server.payloads==REPOS
     drive = root/"partial"
     run("vault","create","--yes")
     server.corrupt = REPOS[1]

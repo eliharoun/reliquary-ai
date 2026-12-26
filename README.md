@@ -156,6 +156,8 @@ rlq save smolvlm --variant images --dry-run
 
 The images selection adds the matching F16 projector. Both saves the text chat selection and original files as two separate seals. Review the total space and each revision before approving. If a later transfer fails, check the reported sealed sources and run `rlq list` before retrying with fresh approval. These are file selections. Real chat and image generation remain unqualified.
 
+When you retry a Hub, family or pack save, the CLI still checks access and metadata online. It can skip downloading an exact copy already sealed on this vault, even if you removed the transfer cache. It reads the local files and recovery data again, which can take time. Review the remaining download size and approve a fresh plan. If verification reports damage, check the existing copy before retrying.
+
 For a different revision, filtering, schedules or optional authentication, specify a repository directly.
 
 ```sh

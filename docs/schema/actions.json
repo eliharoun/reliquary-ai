@@ -4549,6 +4549,16 @@
             "minimum": 0,
             "type": "integer"
           },
+          "reuse": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SealReuse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "revision": {
             "type": "string"
           },
@@ -4582,6 +4592,26 @@
           "selected",
           "excluded",
           "bytes"
+        ],
+        "type": "object"
+      },
+      "SealReuse": {
+        "additionalProperties": false,
+        "properties": {
+          "manifest_sha256": {
+            "type": "string"
+          },
+          "model_id": {
+            "type": "string"
+          },
+          "observation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "model_id",
+          "manifest_sha256",
+          "observation"
         ],
         "type": "object"
       },

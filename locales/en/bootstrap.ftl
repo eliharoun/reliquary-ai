@@ -673,3 +673,4 @@ family-unofficial = Unofficial copy. Verify the uploader and the source.
 family-incomplete = The selection is incomplete. Earlier verified entries remain in the vault. Review a fresh preview before retrying.
 family-record = Entries were sealed. Check the vault and catalogue before retrying.
 entry-sealed = Verified and sealed
+reused-seal = Already verified in this vault
