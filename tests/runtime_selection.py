@@ -61,17 +61,17 @@ def exercise(root, vault, run, *, budget=False):
         sign(folder/"engine.json", record)
         run("engines","add",version,"--target",target,"--from",source,"--verify-key",public,"--yes")
 
-    def check(*opts, code=0, signer=public):
+    def check(*opts, code=0, signer=public, where=vault):
         before = {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
-        result = run("run","sample","--dry-run","--verify-key",signer,*opts,code=code)
+        result = run("run","sample","--dry-run","--verify-key",signer,*opts,code=code,where=where)
         assert before == {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
         if code == 0:
             assert not result["execution"] and not result["history"]
         return result
 
-    def drill(*opts, signer=public):
+    def drill(*opts, signer=public, where=vault):
         before = {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
-        report = run("check","--drill","--verify-key",signer,*opts,code=6)
+        report = run("check","--drill","--verify-key",signer,*opts,code=6,where=where)
         assert before == {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
         assert signer not in json.dumps(report)
         assert report["offline"] and not report["isolation_verified"] and report["capability_passes"]==0

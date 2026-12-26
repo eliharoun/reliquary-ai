@@ -39,6 +39,7 @@ def exercise(root, vault, auto, older, check, drill):
     state.write_text(json.dumps(dict(generations=recent+held)))
     assert check()["runtime"]==dict(newest,generated_text=True)
     write(proof)
+    copied_history(root,vault,auto,older,proof,write,state,check,drill)
     dependency=vault/"engines/llama.cpp"/older["version"]/older["target"]/"payload/leaf.dylib"
     original=dependency.read_bytes()
     dependency.write_bytes(original[::-1])
@@ -63,3 +64,62 @@ def exercise(root, vault, auto, older, check, drill):
     assert check()==auto
     state.unlink()
     print("Signed history preference, pin precedence, stale inputs and untrusted record refusal passed")
+
+def copied_history(root,vault,auto,older,proof,write,state,check,drill):
+    backup=root/"generation-backup"
+    env=dict(HOME=str(root),RELIQUARY_HOME=str(root/"state"),RELIQUARY_OFFLINE="1")
+    def cli(where,*args,code=0):
+        r=subprocess.run(["target/debug/rlq","--json","--vault",where,*args],
+                         capture_output=True,env=env,timeout=45)
+        assert r.returncode==code,(r.returncode,r.stdout[:350],r.stderr[:150])
+        return json.loads(r.stdout).get("data")
+
+    cli(backup,"vault","create","--yes")
+    args=["copy",backup,"--model","sample"]
+    saved=json.loads(state.read_bytes())["generations"]
+    write(dict(proof,transcript="private"))
+    private=json.loads(state.read_bytes())["generations"]
+    state.write_text(json.dumps(dict(extra="private",generations=private+saved)))
+    plan=cli(vault,*args,"--dry-run")
+    summary=plan["backup"]["generation_copy"]
+    assert summary["count"]==1 and summary["bytes"]>0
+    assert cli(vault,"copy",backup,"--dry-run")["batch"][0]["backup"]["generation_copy"]==summary
+    path=root/"copy-approval.json"
+    path.write_text(json.dumps(plan))
+    write(dict(proof,visible_tokens=9))
+    cli(vault,"--apply-plan",path,"--yes",*args,code=4)
+    assert not list((backup/"models").iterdir())
+    state.write_text(json.dumps(dict(extra="private",generations=private+saved)))
+    cli(vault,*args,"--yes")
+    dest=backup/".reliquary/state"/state.name
+    assert json.loads(dest.read_bytes())==dict(generations=saved)
+    from hashlib import sha256
+    assert sha256(dest.read_bytes()).hexdigest()==summary["sha256"]
+    assert len(dest.read_bytes())==summary["bytes"]
+    assert plan["copy_bytes"]==auto["inputs"]["weight_bytes"]+summary["bytes"]
+    assert cli(vault,*args,"--dry-run")["copy_bytes"]==0
+    preserved=root/"existing-state"
+    cli(preserved,"vault","create","--yes")
+    existing=preserved/".reliquary/state"/state.name
+    existing.write_bytes(b'{"future_field":true}')
+    assert "generation_copy" not in cli(vault,"copy",preserved,"--dry-run")["batch"][0]["backup"]
+    cli(vault,"copy",preserved,"--yes")
+    assert existing.read_bytes()==b'{"future_field":true}'
+    import shutil
+    shutil.copytree(vault/"engines",backup/"engines")
+    assert check(where=backup)["runtime"]==dict(older,pinned=False,generated_text=True)
+    assert drill(where=backup)==check(where=backup)
+    write(dict(proof,pin=dict(proof["pin"],record="0"*64)))
+    dest.write_bytes(state.read_bytes())
+    assert not drill(where=backup)["runtime"]["generated_text"]
+    assert not check(where=backup)["runtime"]["generated_text"]
+    dest.write_text(json.dumps(dict(generations=saved)))
+    acceptance=dest.with_suffix(".acceptance.json")
+    original=acceptance.read_bytes()
+    acceptance.write_bytes(b"{}")
+    assert not check(where=backup)["runtime"]["generated_text"]
+    acceptance.unlink()
+    assert not check(where=backup)["runtime"]["generated_text"]
+    acceptance.write_bytes(original)
+    write(proof)
+    print("Approved model copy bound signed evidence, excluded private state and required destination acceptance")

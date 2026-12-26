@@ -718,3 +718,4 @@ fit-listing-invalid = Supply a complete device listing on standard input.
 fit-hypothetical = Using the supplied hardware description. No device was probed.
 run-template-digest = Embedded chat template SHA-256
 run-generated-text = Previous run generated text with these inputs and settings. Capability and isolation checks remain separate.
+copy-generation = Includes signed run details such as date, memory class and speed. Chat messages stay private.

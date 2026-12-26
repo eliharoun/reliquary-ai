@@ -3,29 +3,6 @@
 use super::*;
 use rlq_engine::release::Candidate as Runtime;
 
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Evidence {
-    #[serde(rename = "pin")]
-    _pin: records::Pin,
-    date: String,
-    version: String,
-    target: String,
-    backend: String,
-    memory_class_gib: u64,
-    inputs_sha256: String,
-    template_sha256: String,
-    context: u32,
-    test: String,
-    outcome: String,
-    visible_tokens: u32,
-    measured_millitokens_per_second: u64,
-    server_sha256: String,
-    manifest_sha256: String,
-    source_manifest_sha256: String,
-    signer: String,
-}
-
 #[derive(Default)]
 pub(super) struct Reviews(BTreeMap<Option<String>, Option<Runtime>>);
 impl Reviews {
@@ -64,21 +41,12 @@ impl Reviews {
                 .map_err(|_| Fault::UnknownIdentity)?
                 .as_bytes(),
         );
-        let now = jiff::Timestamp::now();
         let mut valid = Vec::new();
-        for raw in history {
-            let Ok(item) = serde_json::from_value::<Evidence>(raw) else {
-                continue;
-            };
+        for item in history {
             let Ok(date) = item.date.parse::<jiff::Timestamp>() else {
                 continue;
             };
-            if date <= now
-                && item.test == "chat-v1"
-                && item.outcome == "generated_text"
-                && item.visible_tokens >= 8
-                && item.measured_millitokens_per_second > 0
-                && item.context == inputs.context
+            if item.context == inputs.context
                 && item.template_sha256 == inputs.template_sha256
                 && item.inputs_sha256 == inputs.inputs_sha256
                 && item.signer == signer

@@ -63,8 +63,8 @@ class Origin(BaseHTTPRequestHandler):
 def trial(root):
     vault=root/"vault"
     env=dict(HOME=str(root),RELIQUARY_HOME=str(root/"state"))
-    def run(*args,code=0,binary=BIN):
-        r=subprocess.run([binary,"--json","--vault",vault,*args],env=env,
+    def run(*args,code=0,binary=BIN,where=vault):
+        r=subprocess.run([binary,"--json","--vault",where,*args],env=env,
                          capture_output=True,timeout=60)
         assert r.returncode==code,(args,r.returncode,r.stdout[:480],r.stderr[:200])
         if "run" in args:

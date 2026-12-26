@@ -17,7 +17,9 @@ use std::{
 use uuid::Uuid;
 pub mod assets;
 mod chat;
-pub use chat::{ChatInputs, generations};
+pub use chat::ChatInputs;
+mod generation_copy;
+pub use generation_copy::{GenerationCopy, GenerationEvidence, generations};
 mod rate;
 pub use rate::{RunReads, SAMPLE_BYTES, inspect_run};
 mod runtime_removal;
@@ -1228,7 +1230,7 @@ pub fn replicate(
         donors,
         dst,
         (local, host),
-        approved,
+        (approved, None),
         (group, leaf),
         &|_| Ok(()),
     )
@@ -1238,7 +1240,7 @@ pub fn replicate_tracked(
     donors: &[Origin<'_>],
     dst: &Vault,
     (local, host): (&Directory, Uuid),
-    approved: &Check,
+    (approved, history): (&Check, Option<&GenerationCopy>),
     (group, leaf): (&str, &str),
     transfer: Transfer<'_>,
 ) -> Result<scan::Rescue> {
@@ -1272,6 +1274,12 @@ pub fn replicate_tracked(
         ..approved.pin.clone()
     };
     let acceptance = key.acceptance(&pin, &src.public_key).map_err(|_| BAD)?;
+    let copy_history = || -> Result<()> {
+        if let Some(history) = history {
+            history.install(src, dst, local, &approved.pin)?;
+        }
+        Ok(())
+    };
     let name = format!("{}.acceptance.json", pin.model);
     for place in [&dst.root, &dst.staging, &dst.models, &dst.state] {
         place.controlled()?;
@@ -1290,6 +1298,8 @@ pub fn replicate_tracked(
             state.pin == pin && limited(&dst.state, &name, 4096)?.as_ref() == Some(&acceptance),
         )?;
         transfer(TransferStep::Publish)?;
+        tx.verify()?;
+        copy_history()?;
         publication.finish(&dst.models.child(group)?, &state, true)?;
         return Ok(scan::Rescue::default());
     }
@@ -1358,6 +1368,8 @@ pub fn replicate_tracked(
         dst.state.put_new(&name, &acceptance)?;
     }
     ensure(limited(&dst.state, &name, 4096)?.as_ref() == Some(&acceptance))?;
+    tx.verify()?;
+    copy_history()?;
     publication.publish(&dest, &stage, job, &pin)?;
     Ok(result)
 }

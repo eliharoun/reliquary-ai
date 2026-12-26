@@ -3155,6 +3155,16 @@
             "minimum": 0,
             "type": "integer"
           },
+          "generation_copy": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/GenerationTransfer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "mode": {
             "$ref": "#/$defs/CopyMode"
           },
@@ -3336,6 +3346,30 @@
           "lengths_changed",
           "recovery_length_changed",
           "manifest_sha256"
+        ],
+        "type": "object"
+      },
+      "GenerationTransfer": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "count": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "count",
+          "bytes",
+          "sha256"
         ],
         "type": "object"
       },

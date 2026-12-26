@@ -2666,7 +2666,13 @@ impl Context {
                 missing.to_string(),
             ]);
         }
+        let history = if existing.is_none() {
+            disk::GenerationCopy::review(&src, &dst, &local, &check.pin)?
+        } else {
+            None
+        };
         Ok(Backup {
+            history,
             existing,
             src,
             dir,
@@ -2679,6 +2685,7 @@ impl Context {
     }
 }
 struct Backup {
+    history: Option<disk::GenerationCopy>,
     existing: Option<(Check, bool)>,
     src: Vault,
     dir: Directory,
@@ -2700,9 +2707,20 @@ impl Backup {
     fn summary(&self, shared_backing_detected: bool) -> Result<BackupItem> {
         let b = self;
         let mut copy_bytes = 0;
+        let generation_copy = b.history.as_ref().map(|history| {
+            let (count, bytes, sha256) = history.summary();
+            GenerationTransfer {
+                count,
+                bytes,
+                sha256,
+            }
+        });
         let (mode, peak, damaged_blocks, damaged_recovery) = match &b.existing {
             None => {
-                copy_bytes = b.m.total_bytes;
+                copy_bytes =
+                    b.m.total_bytes
+                        .checked_add(generation_copy.as_ref().map_or(0, |h| h.bytes))
+                        .ok_or(Fault::Invalid)?;
                 (CopyMode::Create, fresh_copy_peak(copy_bytes)?, 0, 0)
             }
             Some((c, missing)) => {
@@ -2724,6 +2742,7 @@ impl Backup {
             }
         };
         let backup = BackupPlan {
+            generation_copy,
             mode,
             shared_backing_detected,
             same_volume: b.src.root.identity().device == b.dst.root.identity().device,
@@ -2759,7 +2778,7 @@ impl Backup {
                 &b.donors.iter().map(|(v, d)| (v, d)).collect::<Vec<_>>(),
                 &b.dst,
                 (local, host),
-                &b.check,
+                (&b.check, b.history.as_ref()),
                 location,
                 transfer,
             )?;

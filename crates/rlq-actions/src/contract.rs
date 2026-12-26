@@ -395,7 +395,16 @@ pub struct BackupItem {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct GenerationTransfer {
+    pub count: usize,
+    pub bytes: u64,
+    pub sha256: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct BackupPlan {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generation_copy: Option<GenerationTransfer>,
     pub mode: CopyMode,
     pub same_volume: bool,
     /// False leaves physical independence unconfirmed.

@@ -1606,6 +1606,9 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Input::Remove { .. } => vec![t("risk")],
         Input::CopyAll { .. } => {
             let mut warnings = vec![t("independence"), t("copy-all")];
+            if p.batch.iter().any(|e| e.backup.generation_copy.is_some()) {
+                warnings.push(t("copy-generation"));
+            }
             if p.batch.iter().any(|e| e.backup.same_volume) {
                 warnings.push(t("same-volume"));
             } else if p.batch.iter().any(|e| e.backup.shared_backing_detected) {
@@ -1616,6 +1619,9 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Input::Copy { .. } => {
             let mut w = vec![t("independence")];
             if let Some(b) = &p.backup {
+                if b.generation_copy.is_some() {
+                    w.push(t("copy-generation"));
+                }
                 if b.same_volume {
                     w.push(t("same-volume"));
                 } else if b.shared_backing_detected {
