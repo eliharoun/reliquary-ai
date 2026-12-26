@@ -78,6 +78,7 @@ def exercise(root, vault, run, report, name, data):
                 raise TimeoutError()
             assert server.poll() is None and not manifest.exists()
             assert not (models/"blobs"/("sha256-"+digest)).exists()
+            store_probe(models,port)
             product_import(root,vault,models,port,source,data,original)
             assert (models/"blobs"/("sha256-"+digest)).read_bytes()==data
             result=subprocess.run([*command,"create",slug,"-f","Modelfile"],**opts,
@@ -122,6 +123,7 @@ def product_import(root,vault,models,port,source,data,original):
     cli("--dry-run",where=vault,code=2)
     before={p:p.stat().st_mtime_ns for p in root.rglob("*")}
     plan=cli("--dry-run")
+    assert plan["input"]["store_probe_bytes"]==32
     assert plan["network"] and plan["execution"] and plan["disclosure"]
     assert plan["copy_bytes"]==len(data) and plan["peak_bytes"]>=2*len(data)
     assert plan["files"][0]["sha256"]==sha256(data).hexdigest()
@@ -152,11 +154,30 @@ def product_import(root,vault,models,port,source,data,original):
     cli(*apply,code=4)
     assert dest.read_bytes()==b"keep"
     dest.unlink()
+    # A separately approved but incorrect store must fail before any upload.
+    wrong=root/"unused-store"
+    wrong.mkdir(mode=0o700)
+    (wrong/"blobs").mkdir()
+    mismatch=cli("--dry-run",where=wrong)
+    saved.write_text(json.dumps(mismatch))
+    cli(*apply,where=wrong,code=4)
+    assert not list((wrong/"blobs").iterdir())
+    assert not (models/"blobs"/("sha256-"+sha256(data).hexdigest())).exists()
+    assert not list((root/"state").glob("session-*"))
+    saved.write_text(json.dumps(plan))
     out=cli(*apply)
     assert out["operation_id"]==plan["plan_id"] and out["ollama_tag"]=="reliquary/"+plan["plan_id"]
     cli(*apply,code=4)
     dest=models/"manifests/registry.ollama.ai/reliquary"/plan["plan_id"]/"latest"
     assert dest.is_file() and source.read_bytes()==data
+    conn=http.client.HTTPConnection("127.0.0.1",port,timeout=3)
+    try:
+        conn.request("GET","/api/tags")
+        tags=json.loads(conn.getresponse().read(65536))["models"]
+        entry,=[e for e in tags if e["name"]==out["ollama_tag"]+":latest"]
+        assert entry["digest"]==sha256(dest.read_bytes()).hexdigest()
+    finally:
+        conn.close()
     assert not list((root/"state").glob("session-*"))
     assert source.stat()==original
     # The digest alone cannot authorize a different source inode.
@@ -176,3 +197,27 @@ def product_import(root,vault,models,port,source,data,original):
         source.unlink()
         (root/"prior-file").rename(source)
     print("Approved CLI import, changed source and destination refusal, cleanup and replay passed")
+
+def store_probe(models,port):
+    # Establish the installed service's behavior independently of the CLI.
+    import secrets
+    nonce=secrets.token_bytes(32)
+    digest=sha256(nonce).hexdigest()
+    def visible(code):
+        conn=http.client.HTTPConnection("127.0.0.1",port,timeout=3)
+        try:
+            conn.request("HEAD","/api/blobs/sha256:"+digest)
+            response=conn.getresponse()
+            assert response.status==code,response.status
+            assert not response.read(1)
+        finally:
+            conn.close()
+    visible(404)
+    blob=models/"blobs"/("sha256-"+digest)
+    assert blob.parent.is_dir()
+    with blob.open("xb") as out:
+        out.write(nonce)
+    visible(200)
+    blob.unlink()
+    visible(404)
+    print("Ollama blob visibility 404/200/404 passed")

@@ -20,6 +20,7 @@ impl Context {
         let (_, _, model) = self.resolve(selector)?;
         self.provider_folder = Some(folder);
         Ok(Input::ImportOllama {
+            store_probe_bytes: 32,
             model: model.id,
             folder_digest,
             port: port(),
@@ -51,7 +52,7 @@ fn port() -> u16 {
 mod native {
     use super::*;
     use rlq_vault::fsx::{SessionTree, Stamp};
-    fn service(id: Uuid) -> Result<()> {
+    fn service(id: Uuid, imported: bool) -> Result<Option<String>> {
         let get = |tags| {
             let data =
                 rlq_source::local_chat::ollama_import_check(tags).map_err(|_| Fault::Offline)?;
@@ -61,23 +62,32 @@ mod native {
             return Err(Fault::Unsupported);
         }
         let tag = id.to_string();
+        let name = format!("reliquary/{tag}:latest");
+        let mut matched = None;
         let doc = get(true)?;
         for item in doc
             .get("models")
             .and_then(|x| x.as_array())
             .ok_or(Fault::Damage)?
         {
-            if item
+            let current = item
                 .get("name")
                 .and_then(|x| x.as_str())
-                .ok_or(Fault::Damage)?
-                .to_ascii_lowercase()
-                .contains(&tag)
-            {
+                .ok_or(Fault::Damage)?;
+            if !current.to_ascii_lowercase().contains(&tag) {
+                continue;
+            }
+            if !imported || current != name || matched.is_some() {
                 return Err(Fault::Changed);
             }
+            matched = Some(
+                item.get("digest")
+                    .and_then(|x| x.as_str())
+                    .ok_or(Fault::Damage)?
+                    .to_owned(),
+            );
         }
-        Ok(())
+        Ok(matched)
     }
     impl Context {
         pub(in crate::local) fn ollama_review(
@@ -87,6 +97,7 @@ mod native {
             apply: Option<Apply<'_>>,
         ) -> Result<Review> {
             let Input::ImportOllama {
+                store_probe_bytes: 32,
                 model,
                 folder_digest,
                 port: approved,
@@ -109,6 +120,7 @@ mod native {
             home.require_local_write()?;
             let root = Directory::absolute(folder)?;
             root.require_local_write()?;
+            let blobs = root.ollama_store().map_err(|_| Fault::Changed)?;
             let item = format!("manifests/registry.ollama.ai/reliquary/{id}/latest");
             let absent = || -> Result<()> {
                 if Directory::absolute(folder)?.identity() != root.identity()
@@ -175,6 +187,8 @@ mod native {
                 obj.device,
                 obj.inode,
                 &item,
+                blobs.device,
+                blobs.inode,
             ))?;
             let bound = |unit: u64| {
                 bytes
@@ -215,6 +229,9 @@ mod native {
                         return Err(Fault::Cancelled);
                     }
                     lock.verify()?;
+                    if root.ollama_store()? != blobs {
+                        return Err(Fault::Changed);
+                    }
                     generation.verify().map_err(|_| Fault::Changed)?;
                     if Directory::absolute(folder)?.identity() != root.identity()
                         || Stamp::read(&dir.read_path(entry)?)? != stamp
@@ -223,8 +240,17 @@ mod native {
                     }
                     Ok(())
                 };
-                valid()?;
-                service(id)?;
+                let probe = || -> Result<()> {
+                    valid()?;
+                    service(id, false)?;
+                    root.probe_ollama(blobs, |digest| {
+                        valid().ok()?;
+                        rlq_source::local_chat::ollama_blob_visible(digest).ok()
+                    })
+                    .map_err(|_| Fault::Changed)?;
+                    valid()
+                };
+                probe()?;
                 absent()?;
                 if Timestamp::now().as_second() >= p.expires_at {
                     return Err(Fault::Expired);
@@ -238,7 +264,8 @@ mod native {
                 let attempt = (|| -> Result<()> {
                     valid()?;
                     absent()?;
-                    service(id)?;
+                    probe()?;
+                    absent()?;
                     if root.available()?.1 < bound(root.available()?.0)?.saturating_add(2 << 30) {
                         return Err(Fault::InsufficientSpace);
                     }
@@ -250,8 +277,10 @@ mod native {
                         || valid().map_err(|_| std::io::ErrorKind::Interrupted.into()),
                     )
                     .map_err(|_| Fault::Unsupported)?;
-                    if !rlq_source::import::weight_match(&root, "ollama", Some(&item), sum)? {
-                        return Err(Fault::Damage);
+                    let manifest = service(id, true)?.ok_or(Fault::Damage)?;
+                    rlq_source::import::verified_ollama_import(&root, &item, sum, &manifest)?;
+                    if service(id, true)?.as_deref() != Some(&manifest) {
+                        return Err(Fault::Changed);
                     }
                     Ok(())
                 })();

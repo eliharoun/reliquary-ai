@@ -150,6 +150,7 @@ pub enum Input {
         missing_digests: Vec<String>,
     },
     ImportOllama {
+        store_probe_bytes: u64,
         model: String,
         folder_digest: String,
         port: u16,

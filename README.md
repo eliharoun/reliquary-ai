@@ -552,8 +552,8 @@ connects to a server or authorizes an import. Use the separate command below to 
 The HTTPS build on Apple Silicon supports the tested Ollama 0.35.1 CLI.
 Start your trusted local service separately. Confirm it listens on
 `127.0.0.1:11434`, cloud forwarding is disabled and the folder is its
-existing private models root on APFS. The service can keep or forward
-weights. Its version response cannot authenticate the listener or establish
+existing private models root on APFS with a user-owned `blobs` directory.
+The service can keep or forward weights. Its version response cannot authenticate the listener or establish
 the folder it uses. Only proceed if you trust it with the full model.
 
 Choose one intact, confirmed single-file chat GGUF that fits the host.
@@ -566,10 +566,16 @@ rlq --json import-ollama MODEL --provider-folder "$STORE" --dry-run > import-pla
 rlq --apply-plan import-plan.json --yes import-ollama MODEL --provider-folder "$STORE"
 ```
 
-The second command sends a verified private copy to Ollama. The original
+The second command checks the store before staging and again before
+upload. Each check creates a fresh 32-byte random blob and removes it
+after checking whether the service can see it. A mismatch stops the import.
+This helps detect a wrong folder, even for an empty collection. It cannot
+authenticate the listener. A crash may leave the temporary blob behind.
+
+Reliquary then sends a verified private copy to Ollama. The original
 stays in the vault. The result names the new `reliquary/<plan-id>` tag
-after checking the provider manifest, blobs and original. A failed or
-interrupted import can leave provider data. Check the tag before making a
+after matching the tag digest to the stored manifest and checking the
+blobs and original. A failed or interrupted import can leave provider data. Check the tag before making a
 fresh plan. Offline mode refuses this command. No inference runs.
 
 ### Estimate memory without starting a model

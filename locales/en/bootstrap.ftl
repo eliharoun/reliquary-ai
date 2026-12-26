@@ -730,6 +730,6 @@ provider-tested-cli = Ollama CLI matches the tested import build
 provider-tested-preview = Preview only. Server and model compatibility remain unverified. Nothing was imported or run.
 plan-ollama-import = Import a verified weight into local Ollama
 ollama-import-model = Saved model ID
-ollama-import-risk = Runs Ollama create and sends a private copy of the weights to the local service. Confirm that it uses the selected models folder. The service can store or forward data. A failed import may leave provider files.
+ollama-import-risk = Creates and removes a 32-byte test blob twice to check the selected store. Runs Ollama create and sends a private copy of the weights to the local service. Confirm that it uses the selected models folder. The service can store or forward data. A failed import may leave provider files.
 ollama-import-done = Verified the imported weight under Ollama tag
 ollama-import-partial = Check the provider store before retrying. Ollama may have kept a partial import.

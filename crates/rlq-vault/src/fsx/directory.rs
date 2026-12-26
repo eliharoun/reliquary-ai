@@ -2,6 +2,7 @@
 //! authorised directory. Do not use on media without reliable exclusion.
 mod access;
 mod contention;
+mod ollama;
 mod session_tree;
 use super::{Failure, install_named};
 use crate::{paths, records::Identity};

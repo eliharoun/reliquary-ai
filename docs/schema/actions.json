@@ -2142,12 +2142,18 @@
             "minimum": 0,
             "type": "integer"
           },
+          "store_probe_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "version": {
             "type": "string"
           }
         },
         "required": [
           "action",
+          "store_probe_bytes",
           "model",
           "folder_digest",
           "port",
@@ -3673,12 +3679,18 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "store_probe_bytes": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
               "version": {
                 "type": "string"
               }
             },
             "required": [
               "action",
+              "store_probe_bytes",
               "model",
               "folder_digest",
               "port",

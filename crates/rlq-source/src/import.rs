@@ -65,6 +65,20 @@ fn ollama(root: &Directory, item: &str) -> Result<(Inventory, Vec<String>)> {
     }
     Ok((inv, models))
 }
+/// Verify the provider's exact manifest and sole model weight in one scan.
+pub fn verified_ollama_import(
+    root: &Directory,
+    item: &str,
+    weight: &str,
+    manifest: &str,
+) -> Result<()> {
+    let (inv, models) = ollama(root, item)?;
+    ensure(
+        matches!(models.as_slice(),[one] if one==weight)
+            && records::hex_digest(inv.files.get("manifest.json").ok_or(BAD)?.1) == manifest,
+    )
+}
+
 /// Match exactly one model weight. An Ollama config or adapter blob can
 /// never substitute for the model, even if its checksum happens to match.
 pub fn weight_match(
@@ -231,4 +245,33 @@ pub fn candidates(root: &Directory, kind: &str) -> Result<Vec<(String, Option<St
     }
     root.verify()?;
     Ok(out)
+}
+
+#[test]
+fn ollama_import_requires_service_and_disk_agreement() -> Result<()> {
+    use serde_json::json;
+    let tmp = std::env::temp_dir().canonicalize()?;
+    let name = format!("rlq-ollama-import-{}", std::process::id());
+    let root = Directory::absolute(&tmp)?.mkdir(&name)?;
+    let blobs = root.mkdir("blobs")?;
+    let manifest = root.mkdir("manifests")?;
+    let weight = records::digest(b"weight");
+    let config = records::digest(b"{}");
+    blobs.put_new(&format!("sha256-{weight}"), b"weight")?;
+    blobs.put_new(&format!("sha256-{config}"), b"{}")?;
+    let doc = json!({"schemaVersion":2,
+        "config":{"mediaType":"application/vnd.oci.image.config.v1+json","size":2,"digest":format!("sha256:{config}")},
+        "layers":[{"mediaType":"application/vnd.ollama.image.model","size":6,"digest":format!("sha256:{weight}")}]});
+    let raw = serde_json::to_vec(&doc).map_err(|_| BAD)?;
+    manifest.put_new("latest", &raw)?;
+    let expected = records::digest(&raw);
+    let verify = |sum, digest| verified_ollama_import(&root, "manifests/latest", sum, digest);
+    verify(&weight, &expected)?;
+    assert!(verify(&config, &expected).is_err());
+    assert!(verify(&weight, &weight).is_err());
+    let changed = serde_json::to_vec_pretty(&doc).map_err(|_| BAD)?;
+    manifest.put_new("changed", &changed)?;
+    assert!(verified_ollama_import(&root, "manifests/changed", &weight, &expected).is_err());
+    std::fs::remove_dir_all(tmp.join(name))?;
+    Ok(())
 }

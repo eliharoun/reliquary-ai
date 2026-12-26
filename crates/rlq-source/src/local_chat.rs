@@ -73,3 +73,40 @@ fn request(endpoint: &str, body: Option<&Value>) -> Result<Vec<u8>> {
         Ok(out)
     })
 }
+
+/// Ask only about a locally generated probe. Never follow a redirect.
+pub fn ollama_blob_visible(hash: &str) -> Result<bool> {
+    if hash.len() != 64
+        || !hash
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    {
+        return Err(Error::Invalid);
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| Error::Unavailable)?;
+    runtime.block_on(async {
+        let response = Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .http1_only()
+            .timeout(Duration::from_secs(3))
+            .build()
+            .map_err(|_| Error::Unavailable)?
+            .head(format!(
+                "http://127.0.0.1:{}/api/blobs/sha256:{hash}",
+                ollama_port()
+            ))
+            .send()
+            .await
+            .map_err(|_| Error::Unavailable)?;
+        match response.status() {
+            reqwest::StatusCode::OK => Ok(true),
+            reqwest::StatusCode::NOT_FOUND => Ok(false),
+            _ => Err(Error::Unavailable),
+        }
+    })
+}
