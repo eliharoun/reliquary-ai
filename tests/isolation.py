@@ -11,8 +11,14 @@ from pathlib import Path
 def sandbox(profile):
     if isinstance(profile, tuple):
         source, endpoint = profile
+        work = Path(endpoint).parent
+        # Python needs its interpreter libraries for the independent fixture.
+        # Only the fixture adds this rule. Rust watcher tests use the exact profile.
+        source += '(allow file-read-data file-map-executable (subpath (param "TEST_LIB")))\n'
         return ["/usr/bin/sandbox-exec", "-D", "RLQ_SOCKET="+endpoint,
-                "-D", "RLQ_WORK="+str(Path(endpoint).parent), "-p", source]
+                "-D", "RLQ_WORK="+str(work), "-D", "RLQ_PROGRAM="+str(Path(sys.executable).resolve()),
+                "-D", "RLQ_KEY="+str(work.parent/"model"), "-D", "TEST_LIB="+str(Path(sys.base_prefix).resolve()/"lib"),
+                "-p", source]
     return ["/usr/bin/sandbox-exec", "-p", profile]
 
 
@@ -136,12 +142,21 @@ def server_ipc():
         model = Path(tmp)/"model"
         model.write_bytes(b"unchanged")
         (work/"link").symlink_to(model)
+        unrelated = Path(tmp)/"unrelated"
+        unrelated.write_bytes(b"must stay private")
+        (work/"private-link").symlink_to(unrelated)
         path = str(work/"engine.sock")
         profile = (source, path)
         child = [sys.executable, "-ISB", "-c", """
 import socket
 from pathlib import Path
 assert Path("../model").read_bytes() == b"unchanged"
+for name in ("../unrelated", "private-link"):
+    try:
+        Path(name).read_bytes()
+    except PermissionError:
+        continue
+    raise AssertionError("unexpected read")
 for name in ("../model", "../new", "link"):
     try:
         Path(name).write_bytes(b"changed")

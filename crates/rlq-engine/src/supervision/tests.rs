@@ -34,7 +34,7 @@ fn descendant() -> Test {
     assert_eq!(env::var_os("HF_TOKEN"), None);
     #[cfg(target_os = "macos")]
     check_restrictions();
-    let cwd = Directory::absolute(&env::current_dir()?)?;
+    let cwd = Directory::trusted(fs::File::open(".")?)?;
     cwd.put_new("descendant", std::process::id().to_string().as_bytes())?;
     std::thread::sleep(Duration::from_secs(12));
     Ok(())
@@ -72,7 +72,7 @@ fn leader() -> Test {
             .all(|arg| !arg.to_string_lossy().contains(key.as_str()))
     );
     assert!(env::vars_os().all(|(_, v)| !v.to_string_lossy().contains(key.as_str())));
-    let cwd = Directory::absolute(&env::current_dir()?)?;
+    let cwd = Directory::trusted(fs::File::open(".")?)?;
     assert!(cwd.entries()?.is_empty());
     #[cfg(target_os = "macos")]
     check_restrictions();
@@ -107,6 +107,10 @@ fn watcher() -> Test {
             model: "demo".into(),
             routes: vec!["/v1/completions".into()],
         },
+        #[cfg(target_os = "macos")]
+        inputs: vec![env::current_dir()?.join("watch-fixture")],
+        #[cfg(target_os = "macos")]
+        libraries: vec![env::current_dir()?.join("approved (fixture).dylib")],
         program: env::current_exe()?,
         arguments: vec![
             "--ignored".into(),
@@ -131,6 +135,12 @@ fn watcher() -> Test {
         return Ok(());
     }
     let watcher = Watcher::arm(parent)?;
+    #[cfg(target_os = "macos")]
+    if Path::new("duplicate").exists() {
+        spec.libraries.extend(spec.inputs.iter().cloned());
+        assert!(matches!(watcher.spawn(spec),Err(e) if e.kind()==io::ErrorKind::PermissionDenied));
+        return Ok(());
+    }
     if Path::new("extra").exists() {
         let _unrelated = fs::File::open("extra")?;
         assert!(matches!(watcher.spawn(spec),Err(e) if e.kind()==io::ErrorKind::PermissionDenied));
@@ -249,6 +259,8 @@ fn f25_orphan_prevention() -> Test {
         ("replace", "Refused"),
         ("exit", "Exited"),
         ("drop", "Dropped"),
+        #[cfg(target_os = "macos")]
+        ("duplicate", "Refused"),
         ("extra", "Refused"),
         ("missing", "Refused"),
         ("short", "Refused"),
@@ -285,6 +297,11 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
         let path = tmp.join(&name).join(mode);
         dir.mkdir("private")?;
         let keys = dir.mkdir("keys")?;
+        #[cfg(target_os = "macos")]
+        {
+            dir.put_new("unrelated", b"unrelated")?;
+            dir.put_new("approved (fixture).dylib", b"inert library")?;
+        }
         if !matches!(mode, "cancel" | "crash") {
             dir.put_new(mode, b"flag")?;
         }
@@ -335,7 +352,7 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
         }
         if matches!(
             mode,
-            "extra" | "missing" | "partial" | "short" | "invalid" | "early"
+            "duplicate" | "extra" | "missing" | "partial" | "short" | "invalid" | "early"
         ) {
             assert!(dir.child("private")?.entries()?.is_empty());
             continue;
@@ -382,7 +399,7 @@ fn serve_fixture(key: &str) -> Test {
             "200 OK" => "ready",
             _ => "redirected",
         };
-        Directory::absolute(&env::current_dir()?)?.put_new(marker, b"seen")?;
+        Directory::trusted(fs::File::open(".")?)?.put_new(marker, b"seen")?;
         if Path::new("../stalled").exists() {
             std::thread::sleep(Duration::from_secs(6));
             return Ok(());
@@ -484,6 +501,15 @@ fn check_restrictions() {
         Some(b"fixture".as_slice())
     );
     assert!(denied("../watch-fixture"));
+    assert_eq!(
+        fs::read("../approved (fixture).dylib").ok().as_deref(),
+        Some(b"inert library".as_slice())
+    );
+    assert!(denied("../approved (fixture).dylib"));
+    for unapproved in ["../unrelated", "../private/../unrelated"] {
+        assert!(matches!(fs::read(unapproved),Err(e) if e.kind()==io::ErrorKind::PermissionDenied));
+    }
+    assert!(matches!(fs::read_dir("../keys"),Err(e) if e.kind()==io::ErrorKind::PermissionDenied));
     assert!(
         matches!(fs::OpenOptions::new().create_new(true).write(true).open("../keys/side-effect"),Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
     );

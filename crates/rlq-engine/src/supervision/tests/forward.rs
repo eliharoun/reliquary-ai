@@ -72,7 +72,7 @@ pub(super) fn serve(socket: UnixListener, key: &str) -> Test {
         stream.write_all(b.as_bytes())?;
         if mode == "cancel" {
             assert_eq!(stream.read(&mut [0; 1])?, 0);
-            Directory::absolute(&env::current_dir()?)?.put_new("disconnected", b"ok")?;
+            Directory::trusted(fs::File::open(".")?)?.put_new("disconnected", b"ok")?;
         }
     }
     Ok(())

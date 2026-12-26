@@ -5,3 +5,14 @@
     (local unix-socket (literal (param "RLQ_SOCKET"))))
 (deny file-write*)
 (allow file-write* (subpath (param "RLQ_WORK")))
+(deny file-read-data file-map-executable)
+(allow file-read-data file-map-executable
+    (subpath "/System/Library")
+    (subpath "/usr/lib")
+    (literal (param "RLQ_PROGRAM")))
+(allow file-read-data
+    (literal "/")
+    (literal "/dev/null")
+    (literal "/dev/urandom")
+    (literal (param "RLQ_KEY"))
+    (subpath (param "RLQ_WORK")))

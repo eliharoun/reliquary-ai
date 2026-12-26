@@ -35,6 +35,10 @@ struct Scope {
 pub struct Launch {
     #[cfg(feature = "gateway-http")]
     scope: Scope,
+    #[cfg(target_os = "macos")]
+    inputs: Vec<PathBuf>,
+    #[cfg(target_os = "macos")]
+    libraries: Vec<PathBuf>,
     program: PathBuf,
     arguments: Vec<OsString>,
     cwd: PathBuf,
@@ -75,26 +79,57 @@ pub struct Watcher {
 // Keep the socket name out of profile syntax and never fall back to a bare
 // launch if the system sandbox tool or profile is unavailable.
 #[cfg(target_os = "macos")]
-fn mac_server(spec: &Launch) -> io::Result<Command> {
-    use std::os::unix::fs::PermissionsExt;
+fn mac_server(spec: &Launch, key: &std::path::Path) -> io::Result<Command> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let program = spec.program.symlink_metadata()?;
     if !program.is_file() || program.permissions().mode() & 0o111 == 0 {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    let mut parameter = OsString::from("RLQ_SOCKET=");
-    parameter.push(spec.cwd.join("engine.sock"));
-    // The reviewed empty workspace is separate from all models, runtime
-    // files and the credential directory. Never interpolate it into code.
-    let mut work = OsString::from("RLQ_WORK=");
-    work.push(&spec.cwd);
     let mut cmd = Command::new("/usr/bin/sandbox-exec");
-    cmd.arg("-D")
-        .arg(parameter)
-        .arg("-D")
-        .arg(work)
-        .arg("-p")
-        .arg(include_str!("supervision/macos.sb"))
-        .arg(&spec.program);
+    let mut param = |name: &str, path: &std::path::Path| {
+        let mut assignment = OsString::from(name);
+        assignment.push("=");
+        assignment.push(path);
+        cmd.arg("-D").arg(assignment);
+    };
+    param("RLQ_SOCKET", &spec.cwd.join("engine.sock"));
+    param("RLQ_WORK", &spec.cwd);
+    param("RLQ_PROGRAM", &spec.program);
+    param("RLQ_KEY", key);
+    let mut profile = String::from(include_str!("supervision/macos.sb"));
+    // Only internal numeric identifiers enter the policy. File names,
+    // including quotes, remain literal parameter values. Deny aliases.
+    let mut seen = std::collections::BTreeSet::new();
+    for (kind, paths, permissions) in [
+        ("INPUT", &spec.inputs, "file-read-data"),
+        ("LIB", &spec.libraries, "file-read-data file-map-executable"),
+    ] {
+        for (i, path) in paths.iter().enumerate() {
+            let name = format!("RLQ_{kind}_{i}");
+            param(&name, path);
+            profile.push_str(&format!(
+                "(allow {permissions} (literal (param \"{name}\")))\n"
+            ));
+        }
+    }
+    for path in std::iter::once(&spec.program)
+        .chain(&spec.inputs)
+        .chain(&spec.libraries)
+        .map(PathBuf::as_path)
+        .chain([key])
+    {
+        if !path.is_absolute()
+            || path.starts_with(&spec.cwd)
+            || path.canonicalize()?.as_os_str() != path.as_os_str()
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let meta = path.symlink_metadata()?;
+        if !meta.is_file() || meta.nlink() != 1 || !seen.insert((meta.dev(), meta.ino())) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+    }
+    cmd.arg("-p").arg(profile).arg(&spec.program);
     Ok(cmd)
 }
 
@@ -254,7 +289,7 @@ impl Watcher {
         credential.verify()?;
         self.check()?;
         #[cfg(target_os = "macos")]
-        let mut command = mac_server(&spec)?;
+        let mut command = mac_server(&spec, &path)?;
         #[cfg(not(target_os = "macos"))]
         let mut command = Command::new(&spec.program);
         let child = command
