@@ -1,3 +1,4 @@
+mod engine_add;
 mod engine_cache;
 mod journal;
 mod resume;
@@ -37,6 +38,7 @@ use std::{
 use uuid::Uuid;
 
 pub struct Context {
+    engine_source: Option<PathBuf>,
     engine_key: Option<String>,
     report: Option<compare::delivery::Bundle>,
     caller: String,
@@ -428,6 +430,7 @@ impl Context {
             #[cfg(feature = "https")]
             web: None,
             caller: "cli".into(),
+            engine_source: None,
             engine_key: None,
             report: None,
             kit: None,
@@ -806,6 +809,18 @@ impl Context {
             }
         }
         let (root, vault_id, baseline, peak) = match &input {
+            Input::AddEngine { .. } => {
+                let review = self.bundle_review(&input, None)?;
+                copy_bytes = review.bytes;
+                files = review.files;
+                effect = Effect::Costly;
+                (
+                    review.root,
+                    Some(review.vault.to_string()),
+                    review.baseline,
+                    review.peak,
+                )
+            }
             Input::CacheEngine { clear, .. } => {
                 let review = self.cache_review(&input, None)?;
                 copy_bytes = review.bytes;
@@ -1200,6 +1215,7 @@ impl Context {
                 || matches!(
                     input,
                     Input::InstallClient { .. }
+                        | Input::AddEngine { .. }
                         | Input::ChatHistory {
                             enabled: Some(true)
                         }
@@ -1215,6 +1231,7 @@ impl Context {
             caller: self.caller.clone(),
             private_context: digest(&(&self.home, &self.vault))?,
             destination: match &input {
+                Input::AddEngine { version, .. } => format!("VAULT/engines/llama.cpp/{version}"),
                 Input::CacheEngine { .. } => cache_destination.ok_or(Fault::Invalid)?,
                 Input::SaveComparison { .. } => {
                     format!("RELIQUARY_HOME/{}", compare::delivery::name(id))
@@ -1398,6 +1415,11 @@ impl Context {
         let model_ids = Vec::new();
         let mut newly_fitting = None;
         let (vault_id, model_id) = match effective {
+            Input::AddEngine { .. } => {
+                let review = self.bundle_review(effective, Some((p, &catalogue, host, id)))?;
+                emit("promoted", None, review.bytes);
+                (review.vault, None)
+            }
             Input::CacheEngine { .. } => {
                 let review = self.cache_review(effective, Some((p, &catalogue, &local, &_lock)))?;
                 emit(

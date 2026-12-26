@@ -40,6 +40,23 @@ fn summary(p: &Plan) -> String {
     }];
     field(&mut rows, "destination", &p.destination);
     match &p.input {
+        Input::AddEngine {
+            version,
+            signer,
+            commit,
+            missing_digests,
+            ..
+        } => {
+            field(&mut rows, "engine-release", version);
+            field(&mut rows, "engine-commit", commit);
+            field(&mut rows, "engine-signer", signer);
+            for item in &p.files {
+                field(&mut rows, "engine-archive", &item.path);
+            }
+            for name in missing_digests {
+                field(&mut rows, "engine-missing", name);
+            }
+        }
         Input::CacheEngine {
             version,
             target,

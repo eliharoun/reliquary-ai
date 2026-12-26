@@ -242,8 +242,30 @@ field describes the signed record, since the original archive is not read.
 Add `--check` to contact the official
 GitHub release endpoint for metadata. The query sends no credentials and
 does not download binaries. A stable release that points to a nightly build
-cannot supply a qualified bundle. Engine installation and launch remain
+cannot supply a qualified bundle. Automatic acquisition and launch remain
 unavailable pending compatible stable assets and independent verification.
+
+### Store an independently signed runtime set offline
+
+Use an absolute external directory laid out as described in
+[whole-version staging](docs/RUNTIME.md#whole-version-staging). Supply the
+public key through a separate trusted channel. Review the version, commit,
+fingerprint, archive hashes, missing publisher checksums and space estimate
+before approving. Save the plan outside the source and vault.
+
+```sh
+rlq --offline --json engines add VERSION --from DIRECTORY --verify-key KEY --dry-run > add.json
+rlq --offline --apply-plan add.json --yes engines add VERSION --from DIRECTORY --verify-key KEY
+rlq --offline engines list --verify-key KEY
+```
+
+The default requires all five standard targets. Add the same `--target TARGET`
+or `--all` to both add commands for one selected target or the extended set.
+A CUDA target includes its runtime companion. This command stores one new
+version with private non-executable payloads and recovery data. It refuses
+existing versions, including incomplete ones. A failed write may leave
+private staging data. If interrupted, inspect the vault before retrying.
+A completed installation does not establish that a runtime can safely run.
 
 The Unix supervision tests start disposable copies of the test executable.
 They require permission to create and signal their own process groups.

@@ -914,6 +914,16 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         ),
         Some(Cmd::Engines {
             action:
+                EngineCmd::Add {
+                    version,
+                    from,
+                    verify_key,
+                    target,
+                    all,
+                },
+        }) => cx.select_engine_add(version, from, verify_key, target, all)?,
+        Some(Cmd::Engines {
+            action:
                 EngineCmd::Cache {
                     version,
                     target,
@@ -1326,6 +1336,15 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         return Err(Fault::Invalid);
     }
     let mut warnings = match &input {
+        Input::AddEngine {
+            missing_digests, ..
+        } => {
+            let mut warnings = vec![t("engine-add-risk")];
+            if !missing_digests.is_empty() {
+                warnings.push(t("engines-no-digest"));
+            }
+            warnings
+        }
         Input::CacheEngine { clear: true, .. } => vec![t("engine-clear-risk")],
         Input::CacheEngine { .. } => vec![t("engine-cache-risk")],
         Input::InstallClient { registration } => vec![

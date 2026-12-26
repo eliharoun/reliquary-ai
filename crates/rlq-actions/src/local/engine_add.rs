@@ -1,0 +1,212 @@
+//! A command-supplied external signer authorizes data verification only.
+use super::*;
+use engine_cache::{Review, fault};
+use rlq_engine::archive::stored::BundlePlan;
+use rlq_vault::fsx::Phase;
+
+fn missing(plan: &BundlePlan<'_>) -> Vec<String> {
+    let mut names = Vec::new();
+    if !plan.source().publisher_digest {
+        names.push("source.tar.gz".into());
+    }
+    names.extend(
+        plan.targets()
+            .iter()
+            .filter(|t| !t.publisher_digest)
+            .map(|t| t.asset.clone()),
+    );
+    names
+}
+fn identity(dir: &Directory) -> (u64, u64) {
+    (dir.identity().device, dir.identity().inode)
+}
+fn existing(parent: &Directory, name: &str) -> Result<Option<Directory>> {
+    let dir = optional(parent.child(name))?;
+    if let Some(d) = &dir {
+        d.require_local_write()?;
+        if d.identity().device != parent.identity().device {
+            return Err(Fault::Changed);
+        }
+    }
+    Ok(dir)
+}
+
+struct Destination {
+    engines: Option<Directory>,
+    versions: Option<Directory>,
+}
+impl Destination {
+    fn review(v: &Vault, version: &str) -> Result<Self> {
+        let engines = existing(&v.root, "engines")?;
+        let versions = match &engines {
+            Some(root) => existing(root, "llama.cpp")?,
+            None => None,
+        };
+        if let Some(dir) = &versions
+            && dir
+                .entries()?
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(version))
+        {
+            return Err(Fault::Changed);
+        }
+        Ok(Self { engines, versions })
+    }
+    fn binding(&self) -> [Option<(u64, u64)>; 2] {
+        [
+            self.engines.as_ref().map(identity),
+            self.versions.as_ref().map(identity),
+        ]
+    }
+    fn create(self, v: &Vault) -> Result<Directory> {
+        if let Some(dir) = self.versions {
+            dir.verify()?;
+            return Ok(dir);
+        }
+        let root = match self.engines {
+            Some(root) => root,
+            None => v.root.mkdir("engines")?,
+        };
+        root.verify()?;
+        Ok(root.mkdir("llama.cpp")?)
+    }
+}
+
+impl Context {
+    pub fn select_engine_add(
+        &mut self,
+        version: String,
+        source: PathBuf,
+        key: String,
+        target: Option<String>,
+        all: bool,
+    ) -> Result<Input> {
+        if self.caller != "cli" || self.kit.is_some() || !rlq_engine::release::stable_tag(&version)
+        {
+            return Err(Fault::Invalid);
+        }
+        let source = host_path(source)?;
+        separate(&self.vault, &source)?;
+        separate(&self.home, &source)?;
+        let public = records::public(&key).map_err(|_| Fault::UnknownIdentity)?;
+        let signer = records::digest(public.as_bytes());
+        let v = self.open()?;
+        Destination::review(&v, &version)?;
+        let dir = Directory::absolute(&source)?;
+        let plan = BundlePlan::review(&dir, &v.staging, &version, &key, all, target.as_deref())
+            .map_err(fault)?;
+        let commit = plan.source().commit.clone();
+        let missing_digests = missing(&plan);
+        self.engine_source = Some(source);
+        self.engine_key = Some(key);
+        Ok(Input::AddEngine {
+            version,
+            signer,
+            target,
+            all,
+            commit,
+            missing_digests,
+        })
+    }
+    pub(super) fn bundle_review(
+        &self,
+        input: &Input,
+        apply: Option<(&Plan, &Catalogue, Uuid, Uuid)>,
+    ) -> Result<Review> {
+        let Input::AddEngine {
+            version,
+            signer,
+            target,
+            all,
+            commit,
+            missing_digests,
+        } = input
+        else {
+            return Err(Fault::Invalid);
+        };
+        if self.caller != "cli" || self.kit.is_some() || !rlq_engine::release::stable_tag(version) {
+            return Err(Fault::Restricted);
+        }
+        let source = self.engine_source.as_ref().ok_or(Fault::Invalid)?;
+        let key = self.engine_key.as_deref().ok_or(Fault::UnknownIdentity)?;
+        if records::digest(
+            records::public(key)
+                .map_err(|_| Fault::UnknownIdentity)?
+                .as_bytes(),
+        ) != *signer
+        {
+            return Err(Fault::UnknownIdentity);
+        }
+        let v = self.open()?;
+        let tx = apply.map(|(_, _, host, _)| v.writer(host)).transpose()?;
+        let existing = Destination::review(&v, version)?;
+        let dir = Directory::absolute(source)?;
+        let plan = BundlePlan::review(&dir, &v.staging, version, key, *all, target.as_deref())
+            .map_err(fault)?;
+        if plan.source().commit != *commit || missing(&plan) != *missing_digests {
+            return Err(Fault::Changed);
+        }
+        let mut bytes = plan.source().asset_bytes;
+        let mut files = vec![Selection {
+            path: "source.tar.gz".into(),
+            size: bytes,
+            sha256: plan.source().asset_sha256.clone(),
+        }];
+        for t in plan.targets() {
+            bytes = bytes.checked_add(t.expanded_bytes).ok_or(Fault::Invalid)?;
+            files.push(Selection {
+                path: format!("{}/{}", t.target, t.asset),
+                size: t.asset_bytes,
+                sha256: t.asset_sha256.clone(),
+            });
+        }
+        let peak = plan.peak_bytes;
+        let baseline = digest(&(
+            v.descriptor_digest(),
+            source,
+            identity(&dir),
+            identity(&v.staging),
+            existing.binding(),
+            &plan,
+        ))?;
+        dir.verify()?;
+        v.unchanged()?;
+        if let (Some((p, catalogue, _, id)), Some(tx)) = (apply, tx.as_ref()) {
+            if p.baseline != digest(&(&baseline, catalogue))?
+                || p.vault_id != Some(v.id.to_string())
+                || (p.device, p.directory) != identity(&v.root)
+                || p.files != files
+                || p.copy_bytes != bytes
+                || p.peak_bytes != peak
+                || !p.trust_change
+            {
+                return Err(Fault::Changed);
+            }
+            if Timestamp::now().as_second() >= p.expires_at {
+                return Err(Fault::Expired);
+            }
+            tx.record(id, Phase::Intent, "engines_add")?;
+            tx.verify()?;
+            let item = plan.stage().map_err(fault)?;
+            tx.record(id, Phase::Prepared, "engines_add")?;
+            tx.verify()?;
+            let dest = existing.create(&v)?;
+            tx.verify()?;
+            v.staging
+                .promote(&item.name, item.directory.identity(), &dest, version)?;
+            tx.record(id, Phase::Promoted, "engines_add")?;
+            plan.verify(&dest.child(version)?).map_err(fault)?;
+            tx.record(id, Phase::Completed, "engines_add")?;
+        }
+        drop(tx);
+        Ok(Review {
+            root: v.root,
+            vault: v.id,
+            destination: format!("VAULT/engines/llama.cpp/{version}"),
+            files,
+            bytes,
+            peak,
+            baseline,
+        })
+    }
+}

@@ -232,6 +232,17 @@ enum Cmd {
 }
 #[derive(Subcommand)]
 enum EngineCmd {
+    Add {
+        version: String,
+        #[arg(long)]
+        from: PathBuf,
+        #[arg(long)]
+        verify_key: String,
+        #[arg(long, conflicts_with = "all")]
+        target: Option<String>,
+        #[arg(long)]
+        all: bool,
+    },
     ClearCache {
         version: String,
         target: String,

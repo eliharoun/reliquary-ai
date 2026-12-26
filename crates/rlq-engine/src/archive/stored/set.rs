@@ -17,15 +17,15 @@ pub struct BundlePlan<'a> {
     signer: &'a str,
 }
 #[derive(Serialize)]
-struct Target {
-    target: String,
-    manifest_sha256: String,
-    asset: String,
-    asset_bytes: u64,
-    asset_sha256: String,
-    minimum_os: String,
-    publisher_digest: bool,
-    expanded_bytes: u64,
+pub struct Target {
+    pub target: String,
+    pub manifest_sha256: String,
+    pub asset: String,
+    pub asset_bytes: u64,
+    pub asset_sha256: String,
+    pub minimum_os: String,
+    pub publisher_digest: bool,
+    pub expanded_bytes: u64,
 }
 pub struct PendingVersion {
     pub name: String,
@@ -55,6 +55,12 @@ fn selection(all: bool, only: Option<&str>) -> Result<Vec<&'static str>, Failure
     }
 }
 impl<'a> BundlePlan<'a> {
+    pub fn targets(&self) -> &[Target] {
+        &self.targets
+    }
+    pub fn source(&self) -> &SourceEvidence {
+        &self.source
+    }
     pub fn review(
         input: &'a Directory,
         staging: &'a Directory,

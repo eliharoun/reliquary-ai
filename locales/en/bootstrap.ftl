@@ -51,6 +51,7 @@ help = Reliquary-ai · Local model archives
     fit [MODEL]                Estimate memory. Try --on "32GB Mac".
                                --context sets the number of tokens.
     engines list               List local engine folders without running them.
+    engines add VERSION --from DIRECTORY --verify-key KEY [--target TARGET | --all]
     engines cache VERSION TARGET --verify-key KEY
                                Copy signed data into private local storage.
                                --check contacts GitHub for release metadata.
@@ -546,3 +547,9 @@ journal-incomplete = Reliquary could not finish checking the journal. The model 
 download-cancelled = Download interrupted. A new approval is required to continue.
 retry-direct = Select the same vault and set RELIQUARY_SOURCE to the original HTTPS link. Review the new preview before approving. Keep the staged files.
 retry-pinned = Select the same vault. Review the preview for the pinned revision before approving. Verified parts can be reused.
+
+plan-engines-add = Store a signed engine version and its source in this vault
+engine-add-risk = Confirm the signing key independently. This stores non-executable data and recovery files. It does not authorise a launch.
+engine-commit = Source commit
+engine-archive = Reviewed archive
+engine-missing = No publisher checksum

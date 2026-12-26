@@ -1505,6 +1505,48 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "add_engine",
+            "type": "string"
+          },
+          "all": {
+            "type": "boolean"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "missing_digests": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "signer": {
+            "type": "string"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "version",
+          "all",
+          "signer",
+          "commit",
+          "missing_digests"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "cache_engine",
             "type": "string"
           },
@@ -2654,6 +2696,48 @@
       },
       "Input": {
         "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "add_engine",
+                "type": "string"
+              },
+              "all": {
+                "type": "boolean"
+              },
+              "commit": {
+                "type": "string"
+              },
+              "missing_digests": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "signer": {
+                "type": "string"
+              },
+              "target": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "version",
+              "all",
+              "signer",
+              "commit",
+              "missing_digests"
+            ],
+            "type": "object"
+          },
           {
             "additionalProperties": false,
             "properties": {

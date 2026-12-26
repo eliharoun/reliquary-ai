@@ -1,0 +1,172 @@
+"""Disposable signed runtime installation. Never execute the payload."""
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+from runtime_inventory import OTHER
+
+KEY = "ed25519:rpiELS7o7vDCYbcic0caIWZD51vd/p6rpl64r3lPjjc="
+FIX = Path("crates/rlq-engine/src/archive/stored")
+
+
+def exercise(root):
+    vault = root / "vault"
+    source = root / "external"
+    version = "v1.2.3"
+    target = "macos-arm64-metal"
+    folder = source / target
+    folder.mkdir(parents=True)
+    for name in ("source.json", "source.json.sig", "source.tar.gz"):
+        (source/name).write_bytes((FIX/"source"/name).read_bytes())
+    manifest = (FIX/"stage/tar.json").read_bytes()
+    (folder/"engine.json").write_bytes(manifest)
+    (folder/"engine.json.sig").write_bytes((FIX/"source/tar.sig").read_bytes())
+    archive = folder/json.loads(manifest)["asset"]
+    original = (FIX/"stage/tar.bin").read_bytes()
+    archive.write_bytes(original)
+    env = dict(HOME=str(root), RELIQUARY_HOME=str(root/"state"), RELIQUARY_OFFLINE="1")
+
+    def call(*args, status=0):
+        r = subprocess.run(["target/debug/rlq", "--vault", vault, "--json", *args],
+                           env=env, capture_output=True, timeout=45)
+        assert r.returncode == status, (args[:2], r.returncode, r.stdout[:500], r.stderr[:250])
+        assert KEY.encode() not in r.stdout+r.stderr and str(source).encode() not in r.stdout
+        return json.loads(r.stdout).get("data")
+
+    def snapshot():
+        return {p: p.lstat().st_mtime_ns for p in root.rglob("*")}
+
+    call("vault", "create", "--yes")
+    base = ["engines", "add", version, "--from", source, "--verify-key", KEY]
+    args = [*base, "--target", target]
+    before = snapshot()
+    call(*args, status=4)
+    call(*base[:-1], OTHER, "--target", target, "--dry-run", status=4)
+    call(*base, "--dry-run", status=6)
+    plan = call(*args, "--dry-run")
+    assert before == snapshot()
+    assert not plan["execution"] and not plan["network"] and plan["trust_change"]
+    assert plan["peak_bytes"] > plan["copy_bytes"] > 79800
+    assert plan["input"]["commit"] == "a"*40
+    assert json.loads(manifest)["asset"] in plan["input"]["missing_digests"]
+    saved = root/"approval.json"
+    saved.write_text(json.dumps(plan))
+    replay = ["--apply-plan", saved, "--yes"]
+    call(*replay, status=2)
+    archive.write_bytes(original[:-1]+bytes([original[-1]^1]))
+    call(*replay, *args, status=6)
+    assert not (vault/"engines").exists()
+    archive.write_bytes(original)
+    call(*replay, *args)
+    installed = vault/"engines/llama.cpp"/version
+    assert (installed/"source.tar.gz").read_bytes() == (source/"source.tar.gz").read_bytes()
+    assert not (installed/target/"payload/bin/llama-server").stat().st_mode & 0o111
+    entry, = call("engines", "list", "--verify-key", KEY)["engine_versions"]
+    assert not entry["verified"] and entry["source"]["recovery_verified"]
+    assert entry["inventories"][0]["recovery_verified"]
+    before = snapshot()
+    call(*replay, *args, status=4)
+    call(*args, "--yes", status=4)
+    assert before == snapshot()
+
+
+def matrix(root):
+    from base64 import b64encode
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from runtime_inventory import sha
+    import tarfile
+    import zipfile
+    import io
+
+    key = Ed25519PrivateKey.generate()
+    public = "ed25519:" + b64encode(key.public_key().public_bytes_raw()).decode()
+    source = root/"source"
+    source.mkdir()
+
+    def sign(path, record):
+        raw = json.dumps(record, sort_keys=True).encode()
+        path.write_bytes(raw)
+        path.with_suffix(".json.sig").write_bytes(b64encode(key.sign(b"Reliquary-ai runtime inventory v1\n"+raw)))
+
+    sign(source/"source.json", json.loads((FIX/"source/source.json").read_bytes()))
+    (source/"source.tar.gz").write_bytes((FIX/"source/source.tar.gz").read_bytes())
+    targets = {"macos-arm64-metal": "macos-arm64.tar.gz"}
+    for platform, prefix, suffix in [("linux", "ubuntu", "tar.gz"), ("windows", "win", "zip")]:
+        for arch in ["x64", "arm64"]:
+            for backend in ["cpu", "vulkan", "cuda", "cudart"]:
+                variant = {"cpu": "cpu-" if platform == "windows" else "",
+                           "vulkan": "vulkan-"}.get(backend, "cuda-13.5-")
+                targets[f"{platform}-{arch}-{backend}"] = f"{prefix}-{variant}{arch}.{suffix}"
+
+    for target, suffix in targets.items():
+        windows = target.startswith("windows-")
+        stem = "zip" if windows else "tar"
+        folder = source/target
+        folder.mkdir()
+        record = json.loads((FIX/f"stage/{stem}.json").read_bytes())
+        prefix = "llama-v1.2.3-bin-"
+        if target.endswith("-cudart"):
+            prefix = "cudart-llama-bin-" if windows else "cudart-"+prefix
+            lib = "cudart64_13.dll" if windows else "libcudart.so.13"
+            data = {lib: b"inert", "LICENSE": b"fixture notice"}
+            record["files"] = [dict(path=k, role="library" if k == lib else "notice",
+                                    size=len(v), sha256=sha(v)) for k, v in data.items()]
+            buffer = io.BytesIO()
+            if windows:
+                with zipfile.ZipFile(buffer, "w") as archive:
+                    for name, value in data.items():
+                        item = zipfile.ZipInfo(name)
+                        item.external_attr = 0o100600 << 16
+                        archive.writestr(item, value)
+            else:
+                with tarfile.open(fileobj=buffer, mode="w:gz", format=tarfile.USTAR_FORMAT) as archive:
+                    for name, value in data.items():
+                        item = tarfile.TarInfo(name)
+                        item.size = len(value)
+                        archive.addfile(item, io.BytesIO(value))
+            raw = buffer.getvalue()
+        else:
+            raw = (FIX/f"stage/{stem}.bin").read_bytes()
+        record.update(target=target, asset=prefix+suffix, asset_bytes=len(raw),
+                      asset_sha256=sha(raw), publisher_sha256=sha(raw))
+        (folder/record["asset"]).write_bytes(raw)
+        sign(folder/"engine.json", record)
+
+    for mode, expected in [([], 5), (["--all"], 17)]:
+        vault = root/f"vault-{expected}"
+        env = dict(HOME=str(root), RELIQUARY_HOME=str(root/f"home-{expected}"), RELIQUARY_OFFLINE="1")
+
+        def cli(*args, status=0):
+            r = subprocess.run(["target/debug/reliquary", "--vault", vault, "--json", *args],
+                               capture_output=True, env=env, timeout=120)
+            assert r.returncode == status, (r.returncode, r.stdout[:500], r.stderr[:250])
+            return json.loads(r.stdout).get("data")
+
+        cli("vault", "create", "--yes")
+        args = ["engines", "add", "v1.2.3", "--from", source, "--verify-key", public, *mode]
+        path = source/("linux-arm64-cudart" if mode else "linux-x64-vulkan")/"engine.json"
+        signed = json.loads(path.read_bytes())
+        sign(path, dict(signed, commit="b"*40))
+        cli(*args, "--yes", status=6)
+        assert not (vault/"engines").exists()
+        sign(path, signed)
+        cli(*args, "--yes")
+        item, = cli("engines", "list", "--verify-key", public)["engine_versions"]
+        assert len(item["inventories"]) == expected and not item["verified"]
+        assert all(i["recovery_verified"] and not i["execution"] for i in item["inventories"])
+        logs = list((vault/".reliquary/journal").glob("*.jsonl"))
+        events = [json.loads(line) for log in sorted(logs) for line in log.read_text().splitlines()]
+        assert [e["phase"] for e in events if e["action"] == "engines_add"] == [
+            "intent", "prepared", "promoted", "completed"]
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--matrix", action="store_true", help="Sign disposable full sets using Python cryptography")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        exercise(Path(tmp).resolve())
+    if args.matrix:
+        with tempfile.TemporaryDirectory() as tmp:
+            matrix(Path(tmp).resolve())
