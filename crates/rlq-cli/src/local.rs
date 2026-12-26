@@ -487,6 +487,39 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         return Ok((0, success("approve", json!(t("agent-approved")), &[])));
     }
     let stored = o.apply_plan.as_deref().map(load).transpose()?;
+    if matches!(o.command, Some(Cmd::ClearHistory))
+        || (o.command.is_none()
+            && stored
+                .as_ref()
+                .is_some_and(|p| p.input == Input::ClearHistory))
+    {
+        *action = "clear-history";
+        if o.vault.is_some() || o.kit.is_some() {
+            return Err(Fault::Invalid);
+        }
+        let home = home_path()?;
+        let p = clear_history_plan(&home, stored.as_ref())?;
+        let warnings = vec![t("clear-chats-risk")];
+        if o.dry_run {
+            return Ok((0, success(action, json!(p), &warnings)));
+        }
+        let typed = if interactive {
+            emit(true, &presentation::render(&json!(p), o.details))?;
+            line("type-target")?
+        } else if o.yes && o.permanently {
+            p.confirmation()?.to_owned()
+        } else {
+            return Ok((
+                4,
+                json!({"schema":1,"action":action,"ok":false,"error":{"code":"NEEDS_APPROVAL","message":t("permanent-approval"),"safe":t("clear-chats-risk"),"plan":p,"next":["rlq clear-history --dry-run"]},"warnings":[]}),
+            ));
+        };
+        if typed != p.confirmation()? {
+            return Err(Fault::Cancelled);
+        }
+        let grant = Approval::permanent(&p, &typed)?;
+        return Ok((0, success(action, clear_history(&home, &p, grant)?, &[])));
+    }
     let mut first_use = false;
     let from_menu = o.command.is_none() && stored.is_none();
     if from_menu {
@@ -646,6 +679,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }};
     }
     let input = match o.command {
+        Some(Cmd::ClearHistory) => return Err(Fault::Invalid),
         #[cfg(feature = "mcp")]
         Some(Cmd::Mcp {
             install: Some(client),

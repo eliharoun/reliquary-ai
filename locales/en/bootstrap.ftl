@@ -61,6 +61,7 @@ help = Reliquary-ai · Local model archives
     settings set default-vault current|none
     settings set port NUMBER|default
     settings set history on|off|default
+    clear-history --dry-run
     remove MODEL [--now] | trash list | trash empty [--model ID]
     Permanent scripts require --yes and --permanently.
     undo | log | settings get
@@ -515,4 +516,11 @@ chat-history-on = Local chat history is enabled. Saved chats can contain private
 chat-history-off = Local chat history is off. Existing saved chats are unchanged.
 chat-history-default = Reset local chat history to off. Existing saved chats are unchanged.
 settings-history-on = Enable local chat history (settings set history on)
+    clear-history --dry-run
 settings-history-off = Disable local chat history (settings set history off)
+plan-chat-save = Save the current conversation on this computer.
+chat-save-risk = The file includes your questions and the visible answers as plain text.
+plan-clear-history = Permanently clear saved chats for all vaults on this computer.
+clear-chats-risk = This removes local chats and interrupted saves. It cannot be undone.
+    Signing keys, settings and caches are unchanged. Secure erasure is not assured.
+cleared-chats = Local chat files removed

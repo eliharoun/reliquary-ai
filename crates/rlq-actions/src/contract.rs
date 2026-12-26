@@ -90,6 +90,8 @@ pub struct Alternative {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
+    SaveChat,
+    ClearHistory,
     ChatHistory {
         enabled: Option<bool>,
     },
@@ -224,6 +226,8 @@ impl Input {
             Self::Add { .. } => "add",
             Self::Register => "vault.register",
             Self::Forget { .. } => "vault.forget",
+            Self::ClearHistory => "clear-history",
+            Self::SaveChat => "chat.save",
             Self::ChatHistory { .. } => "settings.history",
             Self::GatewayPort { .. } => "settings.port",
             Self::DefaultVault { .. } => "settings.default_vault",
@@ -411,6 +415,14 @@ pub struct Plan {
 }
 impl Plan {
     pub fn confirmation(&self) -> Result<&str> {
+        if matches!(self.input, Input::ClearHistory)
+            && self.caller == "cli"
+            && self.deletions.is_empty()
+            && !self.files.is_empty()
+        {
+            records::id(&self.plan_id).map_err(|_| Fault::Invalid)?;
+            return Ok(&self.plan_id);
+        }
         match self.deletions.as_slice() {
             [] => Err(Fault::Invalid),
             [one] => Ok(&one.model.id),
@@ -448,7 +460,7 @@ impl Approval {
     pub fn permanent(plan: &Plan, typed: &str) -> Result<Self> {
         if !plan.permanent
             || plan.effect != Effect::Permanent
-            || plan.deletions.is_empty()
+            || (plan.deletions.is_empty() && !matches!(plan.input, Input::ClearHistory))
             || typed != plan.confirmation()?
         {
             return Err(Fault::Invalid);

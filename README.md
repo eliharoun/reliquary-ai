@@ -34,6 +34,11 @@ It never starts a server, changes the bind address or selects a remote service.
 
 Chat history defaults to off. Preview a change with `rlq settings set history on --dry-run`. Use `off` to disable it or `default` to remove the override. `rlq run MODEL --no-history --dry-run` shows the one-session override without changing settings. This preference covers Reliquary-ai on this computer. Other providers may keep their own records. Changing this preference does not erase saved chats or start a model.
 
+The terminal chat adapter only saves when history was enabled at session start and you explicitly approve `/save`. Each save includes completed prompts and visible answers in a private plain-text JSON file under `RELIQUARY_HOME/chat-history`. The adapter has been tested with synthetic replies. Live chat still needs a verified runtime.
+
+Use `rlq clear-history --dry-run` to review **all local chat files for all vaults**, including interrupted saves, even with no drive connected. Run `rlq clear-history` and type the displayed confirmation ID to delete them. Scripts require both `--yes` and `--permanently`. No transcript contents are printed. After an interruption, review the remaining files with a new preview. The command leaves history preferences, signing keys, caches, comparison reports and the operations log in place. Deletion cannot guarantee secure erasure.
+
+
 
 ## Try a local archive
 

@@ -1,5 +1,7 @@
 mod storage;
 pub use storage::{StorageHint, storage_hints};
+mod transcripts;
+pub use transcripts::{clear_history, clear_history_plan};
 mod preferences;
 pub use preferences::settings;
 mod compare;
@@ -792,7 +794,9 @@ impl Context {
                 let review = self.install_review(registration)?;
                 (review.dir, Some(review.vault), review.baseline, review.peak)
             }
-            Input::Restore { .. } => return Err(Fault::Invalid),
+            Input::Restore { .. } | Input::SaveChat | Input::ClearHistory => {
+                return Err(Fault::Invalid);
+            }
             Input::Export { model, to, index } => {
                 let (v, d, m, c) = self.scan(model)?;
                 if !c.intact() {
@@ -1802,7 +1806,9 @@ impl Context {
                 }
                 (v.id, Some(m.id))
             }
-            Input::Restore { .. } => return Err(Fault::Invalid),
+            Input::Restore { .. } | Input::SaveChat | Input::ClearHistory => {
+                return Err(Fault::Invalid);
+            }
             Input::Export { model, to, index } => {
                 let (v, d, m, c) = self.scan(model)?;
                 let (dest, leaf) = parent(Path::new(to))?;

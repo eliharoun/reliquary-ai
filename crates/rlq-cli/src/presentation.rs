@@ -40,6 +40,19 @@ fn summary(p: &Plan) -> String {
     }];
     field(&mut rows, "destination", &p.destination);
     match &p.input {
+        Input::SaveChat => rows.push(t("chat-save-risk")),
+        Input::ClearHistory => {
+            rows.push(t("clear-chats-risk"));
+            field(&mut rows, "selected-files", &p.files.len().to_string());
+            field(
+                &mut rows,
+                "delete-size",
+                &size(p.files.iter().fold(0u64, |n, f| n.saturating_add(f.size))),
+            );
+            if let Ok(id) = p.confirmation() {
+                field(&mut rows, "confirmation-id", id)
+            }
+        }
         Input::SaveComparison { blind, ranking } => {
             rows.push(t(if *blind {
                 "compare-hidden"

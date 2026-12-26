@@ -58,6 +58,7 @@ enum PackCommand {
 }
 #[derive(Subcommand)]
 enum Cmd {
+    ClearHistory,
     #[cfg(all(unix, feature = "mcp"))]
     Job {
         plan_id: String,
@@ -400,6 +401,9 @@ fn memory_size(n: u64) -> String {
     }
 }
 fn text(data: &Value) -> String {
+    if let Some(removed) = data.get("removed").and_then(Value::as_u64) {
+        return format!("{}  {removed}", t("cleared-chats"));
+    }
     if let (Some(id), Some(state)) = (
         data.get("job_id").and_then(Value::as_str),
         data.get("state").and_then(Value::as_str),

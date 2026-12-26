@@ -1204,3 +1204,71 @@ impl Directory {
         )
     }
 }
+
+impl Writer<'_> {
+    /// One new private file per explicit save. An interrupted save has its
+    /// own recognisable name so that clearing history includes it.
+    pub fn save_chat(&self, id: uuid::Uuid, data: &[u8], expected: Option<Object>) -> Result<()> {
+        self.verify()?;
+        self.dir.controlled()?;
+        ensure(id.get_version_num() == 7 && !data.is_empty() && data.len() <= 2 << 20)?;
+        let folder = match expected {
+            Some(identity) => {
+                let folder = self.dir.child("chat-history")?;
+                ensure(folder.identity() == identity)?;
+                folder
+            }
+            None => self.dir.mkdir("chat-history")?,
+        };
+        let tmp = format!("chat-{id}.partial");
+        let name = format!("chat-{id}.json");
+        let mut file = folder.fresh(&tmp)?;
+        file.write_all(data)?;
+        folder.finish(&tmp, file)?;
+        folder.require_private_data(&tmp)?;
+        let mut observed = Vec::new();
+        let mut file = folder.read(&tmp)?;
+        let stamp = Stamp::read(&file)?;
+        (&mut file)
+            .take(data.len() as u64 + 1)
+            .read_to_end(&mut observed)?;
+        ensure(observed == data && stamp == Stamp::read(&file)?)?;
+        folder.check_alias(&name)?;
+        self.verify()?;
+        folder.controlled()?;
+        folder.same(&tmp, &file)?;
+        fs::renameat_with(
+            &folder.file,
+            &tmp,
+            &folder.file,
+            &name,
+            RenameFlags::NOREPLACE,
+        )?;
+        folder.file.sync_all()?;
+        folder.same(&name, &file)?;
+        self.verify()
+    }
+
+    /// Restrict permanent cleanup to the dedicated flat transcript directory.
+    pub fn clear_chats(
+        &self,
+        expected: Object,
+        files: &std::collections::BTreeMap<String, Stamp>,
+    ) -> Result<()> {
+        self.verify()?;
+        self.dir.controlled()?;
+        let folder = self.dir.child("chat-history")?;
+        ensure(folder.identity() == expected)?;
+        for path in files.keys() {
+            let id = path
+                .strip_prefix("chat-")
+                .and_then(|p| {
+                    p.strip_suffix(".json")
+                        .or_else(|| p.strip_suffix(".partial"))
+                })
+                .ok_or(INVALID)?;
+            crate::records::id(id).map_err(|_| INVALID)?;
+        }
+        folder.unlink_checked(files, || self.verify())
+    }
+}
