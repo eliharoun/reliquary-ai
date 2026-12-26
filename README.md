@@ -245,6 +245,13 @@ does not download binaries. A stable release that points to a nightly build
 cannot supply a qualified bundle. Engine installation and launch remain
 unavailable pending compatible stable assets and independent verification.
 
+The Unix supervision tests start disposable copies of the test executable.
+They require permission to create and signal their own process groups.
+Run `cargo test --locked -p rlq-engine f25_orphan_prevention` to exercise
+cancellation, leader exit, parent loss and cleanup. The test invokes the
+four private helper cases itself. It does not run a model or prove that a
+child is confined against leaving its group.
+
 To prepare a private data copy, substitute the exact version and target from
 the listing and the independently obtained key. Use a private directory for
 the saved plan, which includes the full file inventory and public fingerprint.

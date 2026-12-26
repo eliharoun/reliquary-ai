@@ -8,3 +8,6 @@ pub mod isolation;
 pub mod pool;
 pub mod provider;
 pub mod release;
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub mod supervision;
