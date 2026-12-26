@@ -37,7 +37,10 @@ def run(root):
                 assert self.command == "HEAD"
                 content = b""
                 self.send_response(int(mode) if mode.isnumeric() else 404)
-                if mode == "ambiguous":
+                if mode == "proxy":
+                    self.send_header("Proxy-Authenticate","Basic")
+                    self.send_header("X-Error-Code","EntryNotFound")
+                elif mode == "ambiguous":
                     self.send_header("WWW-Authenticate", "Bearer")
                 elif mode == "terms":
                     self.send_header("X-Error-Message", "terms")
@@ -88,8 +91,9 @@ def run(root):
             invoke(*args,"--offline","--yes",status=5)
             invoke(*args,"--use-hf-token","--yes",status=2)
             invoke(*args[:-1],"0"*64,"--yes",status=4)
-            for mode in ["401","403","451","gated","ambiguous","terms","hidden","redirect"]:
+            for mode in ["proxy","407","401","403","451","gated","ambiguous","terms","hidden","redirect"]:
                 invoke(*args,"--yes",status=10)
+                assert not contacts, mode
             assert not contacts
             mode="missing"
             invoke(*args,status=4)

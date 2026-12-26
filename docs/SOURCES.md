@@ -29,6 +29,8 @@ Use https://huggingface.co unless HF_ENDPOINT is explicitly set. Resolve branch 
 
 Runtime token order for an authorised request is HF_TOKEN then ~/.cache/huggingface/token. No real credentials in development without owner approval. Scope tokens to the explicitly authorised HTTPS origin. A custom endpoint needs separate opt-in for credentials. Never forward to another origin, fall back to cleartext, expose a token in arguments, persist temporary links, or include secrets in plans, UI, journal, exceptions, headers or traces. Bound redirect hops. Restrict web-source redirects to permitted destinations. A loopback fake server in tests receives only synthetic credentials.
 
+Treat HTTP 407 and the presence of Proxy-Authenticate or WWW-Authenticate as access restrictions before interpreting redirects, retry delays, success or file absence. This includes a 404 with EntryNotFound and an authentication challenge. Stop without contacting another source.
+
 Read X-Error-Code and sanitised X-Error-Message. Distinguish GatedRepo, RepoNotFound, RevisionNotFound and EntryNotFound. A 401 may mean private or missing. Report both possibilities and the official access page. Do not treat absence of information as permission to bypass a restriction.
 
 | Observation | Response |

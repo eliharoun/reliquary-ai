@@ -81,15 +81,11 @@ pub struct FileSource {
 }
 fn gate(r: &reqwest::Response) -> Result<()> {
     let status = r.status().as_u16();
-    if matches!(status, 301..=308 | 401 | 403 | 451)
-        || [
-            "www-authenticate",
-            "x-error-code",
-            "x-error-message",
-            "location",
-        ]
-        .iter()
-        .any(|k| r.headers().contains_key(*k))
+    if super::challenged(r)
+        || matches!(status, 301..=308)
+        || ["x-error-code", "x-error-message", "location"]
+            .iter()
+            .any(|k| r.headers().contains_key(*k))
     {
         return Err(Error::Restricted);
     }

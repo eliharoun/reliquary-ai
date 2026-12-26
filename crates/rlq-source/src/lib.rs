@@ -170,7 +170,7 @@ pub trait Sink {
 const CHUNK: u64 = 8 << 20;
 
 pub fn validate(response: &Response<'_>, range: Range<u64>, size: u64) -> Result<()> {
-    if response.restriction || matches!(response.status, 401 | 403 | 451) {
+    if response.restriction || matches!(response.status, 401 | 403 | 407 | 451) {
         return Err(Error::Restricted);
     }
     if range.start >= range.end || range.end > size {

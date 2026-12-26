@@ -58,6 +58,23 @@ class Origin(BaseHTTPRequestHandler):
             self.headers_for(end-start+1)
             self.wfile.write(data[:6<<20])
             return
+        if start and mode.isdigit():
+            self.send_response(int(mode))
+            self.end_headers()
+            return
+        if start and mode in ("compressed","shortlength","weak","proxy","duplicate","end","total"):
+            self.send_response(206)
+            expected = f"bytes {start}-{end+int(mode=='end')}/{len(data)+int(mode=='total')}"
+            self.send_header("Content-Range",expected)
+            if mode=="compressed":
+                self.send_header("Content-Encoding","gzip")
+            if mode=="duplicate":
+                self.send_header("Content-Range",expected)
+            if mode=="proxy":
+                self.send_header("Proxy-Authenticate","Basic")
+            self.headers_for(end-start+1-int(mode=="shortlength"),"W/"+tag if mode=="weak" else tag)
+            self.wfile.write(data[start:end+1])
+            return
         if start and mode=="deny":
             self.send_response(503)
             self.send_header("WWW-Authenticate","Bearer")
@@ -104,7 +121,10 @@ def exercise(root,port):
         assert before == (len(heads), len(requests))
         return result["unfinished"]
     assert not unfinished()
-    for mode,status in (("deny",10),("changed",4),("unsatisfied",4),("swap",4),("wrong",2)):
+    for mode,status in (("deny",10),("changed",4),("unsatisfied",4),("swap",4),("wrong",2),
+                        ("401",10),("403",10),("404",5),("410",5),("451",10),
+                        ("compressed",2),("shortlength",2),("weak",4),("duplicate",2),
+                        ("end",2),("total",2),("407",10),("proxy",10)):
         requests.clear()
         heads.clear()
         save("sample",status)
@@ -119,6 +139,7 @@ def exercise(root,port):
         if mode=="unsatisfied":
             assert heads[-1] > requests[-1][-1]
         assert len(requests)==(2 if mode=="deny" else 1)
+        assert requests[-1][1]==f"bytes={chunk}-{len(data)-1}",mode
         assert not list((vault/"models").iterdir())
     mode="ok"
     requests.clear()

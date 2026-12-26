@@ -50,6 +50,8 @@ def trial(root, mode, expected, resolves, deliveries):
                     target = "https://unapproved.invalid/blob"
                 self.send_response(403 if mode == "gate" else 302)
                 self.send_header("Location", target)
+                if mode == "proxy":
+                    self.send_header("Proxy-Authenticate","Basic")
                 if mode == "challenge":
                     self.send_header("WWW-Authenticate", "Bearer")
             elif delivery:
@@ -97,7 +99,7 @@ def trial(root, mode, expected, resolves, deliveries):
 if __name__ == "__main__":
     assert b"RLQ_FIXTURE_PORT" in BIN.read_bytes()
     for case in [("expired",0,2,1),("normal",0,1,1),("always",10,2,0),
-                 ("gate",10,1,0),("challenge",10,1,0),("denied",10,1,1),
+                 ("gate",10,1,0),("challenge",10,1,0),("proxy",10,1,0),("denied",10,1,1),
                  ("ambiguous",10,1,0),("outside",10,1,0),("login",10,1,0)]:
         with tempfile.TemporaryDirectory() as tmp:
             trial(Path(tmp).resolve(), *case)

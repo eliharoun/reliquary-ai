@@ -3,7 +3,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 #[test]
 fn gates_win_over_all_other_observations() {
-    for status in [200, 401, 403, 404, 410, 416, 429, 451, 500, 503] {
+    for status in [200, 401, 403, 404, 407, 410, 416, 429, 451, 500, 503] {
         let mut attempt = Attempts::default();
         assert_eq!(
             attempt.decide(status, true, true, None, 0),
@@ -11,6 +11,9 @@ fn gates_win_over_all_other_observations() {
         );
         assert_eq!(attempt.decide(404, false, false, None, 0), Decision::Denied);
     }
+    let mut proxy = Attempts::default();
+    assert_eq!(proxy.decide(407, false, true, None, 0), Decision::Denied);
+    assert_eq!(proxy.decide(410, false, false, None, 0), Decision::Denied);
     let mut attempt = Attempts::default();
     assert_eq!(
         attempt.decide(403, false, true, None, 0),

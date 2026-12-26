@@ -103,6 +103,13 @@ pub fn valid_repo(repo: &str) -> bool {
     repo.split_once('/')
         .is_some_and(|(a, b)| identifier(a) && identifier(b))
 }
+// A challenge takes precedence over success, retry, redirect and absence
+// signals. Never forward credentials or resolve another source in response.
+fn challenged(r: &reqwest::Response) -> bool {
+    matches!(r.status().as_u16(), 401 | 403 | 407 | 451)
+        || r.headers().contains_key(h::WWW_AUTHENTICATE)
+        || r.headers().contains_key(h::PROXY_AUTHENTICATE)
+}
 fn header(r: &reqwest::Response, name: h::HeaderName) -> Result<Option<String>> {
     let mut all = r.headers().get_all(name).iter();
     let first = all
@@ -403,10 +410,10 @@ impl Hub {
             .head(self.destination(&url, 0)?)
             .header(h::ACCEPT_ENCODING, "identity");
         let r = wait_for(&self.runtime, async { request.send().await })?;
-        if r.headers().contains_key(h::LOCATION)
-            || r.headers().contains_key(h::WWW_AUTHENTICATE)
+        if challenged(&r)
+            || r.headers().contains_key(h::LOCATION)
             || r.headers().contains_key("x-error-message")
-            || matches!(r.status().as_u16(), 301..=308 | 401 | 403 | 451)
+            || matches!(r.status().as_u16(), 301..=308)
             || header(&r, h::HeaderName::from_static("x-error-code"))?
                 .is_some_and(|v| v != "EntryNotFound")
             || header(&r, h::CONTENT_TYPE)?.is_some_and(|v| v.to_ascii_lowercase().contains("html"))
@@ -459,7 +466,7 @@ impl Hub {
             let (code, restricted, retry) = match &response {
                 Ok(r) => {
                     let code = r.status().as_u16();
-                    let restricted = matches!(code, 401 | 403 | 451)
+                    let restricted = challenged(r)
                         || r.headers().contains_key("x-error-code")
                             && header(r, h::HeaderName::from_static("x-error-code"))?.is_some_and(
                                 |c| {
@@ -469,7 +476,6 @@ impl Hub {
                                     )
                                 },
                             )
-                        || r.headers().contains_key("www-authenticate")
                         || r.headers().contains_key("x-error-message");
                     if restricted {
                         return Err(Error::Restricted);
@@ -1051,15 +1057,17 @@ pub fn llama_release(offline: bool) -> Result<Vec<u8>> {
             .send()
             .await
             .map_err(|_| Error::Unavailable)?;
+        if challenged(&r) {
+            return Err(Error::Restricted);
+        }
         match r.status().as_u16() {
             200 => (),
-            301..=308 | 401 | 403 | 451 => return Err(Error::Restricted),
+            301..=308 => return Err(Error::Restricted),
             429 => return Err(Error::Throttled),
             _ => return Err(Error::Unavailable),
         }
-        if r.headers().contains_key(h::WWW_AUTHENTICATE)
-            || header(&r, h::CONTENT_TYPE)?
-                .is_none_or(|v| v.split(';').next() != Some("application/json"))
+        if header(&r, h::CONTENT_TYPE)?
+            .is_none_or(|v| v.split(';').next() != Some("application/json"))
         {
             return Err(Error::Restricted);
         }

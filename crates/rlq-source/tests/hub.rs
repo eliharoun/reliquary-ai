@@ -133,6 +133,7 @@ fn f04_r07_gate_and_range() {
         (200, false, Error::Restart),
         (200, true, Error::Restricted),
         (403, false, Error::Restricted),
+        (407, false, Error::Restricted),
         (206, true, Error::Restricted),
         (416, false, Error::Replan),
         (429, false, Error::Throttled),

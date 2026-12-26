@@ -47,7 +47,7 @@ impl Attempts {
         delay_seconds: Option<u64>,
         jitter_ms: u16,
     ) -> Decision {
-        if self.denied || restricted || status == 451 {
+        if self.denied || restricted || matches!(status, 407 | 451) {
             self.denied = true;
             return Decision::Denied;
         }
@@ -130,7 +130,7 @@ impl Direct {
         mut response: Response<'_>,
         mut fresh: impl FnMut(u64, &[u8]) -> Result<()>,
     ) -> Result<String> {
-        if response.restriction || matches!(response.status, 401 | 403 | 451) {
+        if response.restriction || matches!(response.status, 401 | 403 | 407 | 451) {
             return Err(Error::Restricted);
         }
         if response.status != 200
