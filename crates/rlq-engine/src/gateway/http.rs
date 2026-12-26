@@ -1,4 +1,4 @@
-//! Single-flight HTTP/1 transport. Dropping the serving future cancels the
+//! One HTTP/1 connection per serving future. Dropping the serving future cancels the
 //! connection and the owned backend response stream. No detached workers.
 use super::{Denied, Dispatch, Gateway};
 use axum::body::{Body, to_bytes};
@@ -8,6 +8,8 @@ use hyper::{
 use hyper_util::rt::TokioIo;
 use std::{convert::Infallible, net::Ipv4Addr, time::Duration};
 use tokio::{net::TcpListener, time::timeout};
+
+pub mod scheduled;
 
 pub enum Reply {
     Json(Body),
@@ -20,13 +22,16 @@ pub struct Listener {
 }
 impl Listener {
     pub async fn bind(port: u16, model: &str) -> std::io::Result<Self> {
+        Self::bind_scoped(port, &[model]).await
+    }
+    async fn bind_scoped(port: u16, models: &[&str]) -> std::io::Result<Self> {
         let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
-        let gateway = Gateway::new(socket.local_addr()?.port(), model)
+        let gateway = Gateway::scoped(socket.local_addr()?.port(), models)
             .map_err(|_| std::io::ErrorKind::InvalidInput)?;
         Ok(Self { socket, gateway })
     }
     pub async fn serve_one(
-        &mut self,
+        &self,
         supported: &[&str],
         backend: impl AsyncFn(Dispatch<'_>) -> Result<Reply, Denied>,
     ) -> std::io::Result<()> {
@@ -47,6 +52,7 @@ impl Listener {
                 Ok(Reply::Events(b)) => (StatusCode::OK, "text/event-stream", b),
                 Err(error) => {
                     let code = match error {
+                        Denied::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
                         Denied::Forbidden => StatusCode::FORBIDDEN,
                         Denied::Limit => StatusCode::PAYLOAD_TOO_LARGE,
                         Denied::Unsupported => StatusCode::NOT_IMPLEMENTED,
@@ -59,6 +65,9 @@ impl Listener {
             let mut response = Response::new(body);
             *response.status_mut() = status;
             let headers = response.headers_mut();
+            if status == StatusCode::SERVICE_UNAVAILABLE {
+                headers.insert("retry-after", hyper::header::HeaderValue::from_static("5"));
+            }
             headers.insert(
                 "content-type",
                 hyper::header::HeaderValue::from_static(mime),

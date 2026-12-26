@@ -1,0 +1,269 @@
+//! Each router owns a single authorised scope and its supervisor. HTTP
+//! clients select an exact model ID, never a backend, path or resource cost.
+use super::{Body, Denied, Dispatch, Listener, Reply};
+use crate::pool::{Decision, EVENT_STREAM_HEARTBEAT, Pool, Request};
+use futures_util::{StreamExt, stream};
+use std::{
+    collections::BTreeMap,
+    io,
+    net::SocketAddrV4,
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant},
+};
+use tokio::time::{sleep, timeout};
+
+pub struct Target {
+    pub content: String,
+    pub runtime: String,
+    pub context: u64,
+    pub bytes: u64,
+    pub routes: Vec<String>,
+}
+
+/// Implementations own process handles independently of request futures.
+/// Start returns success only after verification and readiness. Stop must
+/// tolerate a repeated call and acknowledge actual exit before returning.
+pub trait Supervisor {
+    fn start(&self, target: &Target, key: &str) -> impl Future<Output = Result<(), Denied>>;
+    fn stop(&self, content: &str) -> impl Future<Output = Result<(), Denied>>;
+    /// Retain the lease until completion or acknowledged cancellation if
+    /// upstream work can survive dropping the returned stream.
+    fn dispatch(
+        &self,
+        target: &Target,
+        call: Dispatch<'_>,
+        lease: Lease,
+    ) -> impl Future<Output = Result<Reply, Denied>>;
+}
+
+struct State {
+    next: u64,
+    pool: Pool,
+}
+type Shared = Arc<Mutex<State>>;
+fn lock(state: &Shared) -> Result<MutexGuard<'_, State>, Denied> {
+    state.lock().map_err(|_| Denied::Unavailable)
+}
+struct Ticket {
+    id: u64,
+    state: Shared,
+}
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        if let Ok(mut state) = lock(&self.state) {
+            state.pool.finish(self.id, Instant::now());
+        }
+    }
+}
+#[derive(Clone)]
+pub struct Lease(Arc<Ticket>);
+impl Lease {
+    pub fn id(&self) -> u64 {
+        self.0.id
+    }
+}
+struct Stopping<'a> {
+    confirmed: bool,
+    state: &'a Shared,
+    content: &'a str,
+}
+impl Drop for Stopping<'_> {
+    fn drop(&mut self) {
+        if !self.confirmed
+            && let Ok(mut state) = lock(self.state)
+        {
+            state.pool.uncertain(self.content)
+        }
+    }
+}
+pub struct Router<S> {
+    listener: Listener,
+    targets: BTreeMap<String, Target>,
+    supervisor: S,
+    state: Shared,
+}
+impl<S: Supervisor> Router<S> {
+    pub async fn bind(
+        port: u16,
+        targets: Vec<Target>,
+        capacity: u64,
+        queue: usize,
+        idle: Option<Duration>,
+        supervisor: S,
+    ) -> io::Result<Self> {
+        let mut approved = BTreeMap::new();
+        if capacity == 0 || queue == 0 || targets.is_empty() || targets.len() > 128 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        for t in targets {
+            if t.bytes == 0
+                || t.context == 0
+                || t.runtime.is_empty()
+                || t.routes.is_empty()
+                || t.routes.len() > 7
+                || t.routes.iter().any(|route| route.len() > 64)
+                || approved.insert(t.content.clone(), t).is_some()
+            {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+        }
+        let names = approved.keys().map(String::as_str).collect::<Vec<_>>();
+        let listener = Listener::bind_scoped(port, &names).await?;
+        let mut pool = Pool::new(capacity, queue);
+        if let Some(idle) = idle {
+            pool.set_timeout(idle);
+        }
+        Ok(Self {
+            listener,
+            targets: approved,
+            supervisor,
+            state: Arc::new(Mutex::new(State { pool, next: 0 })),
+        })
+    }
+    pub fn address(&self) -> SocketAddrV4 {
+        self.listener.gateway.bind_address()
+    }
+    pub fn private_key(&self) -> Option<&str> {
+        self.listener.gateway.private_key()
+    }
+    pub fn revoke(&mut self) {
+        self.listener.gateway.revoke()
+    }
+    async fn stop(&self, content: &str) -> Result<(), Denied> {
+        let mut guard = Stopping {
+            confirmed: false,
+            state: &self.state,
+            content,
+        };
+        self.supervisor.stop(content).await?;
+        if !lock(&self.state)?.pool.stopped(content) {
+            return Err(Denied::Unavailable);
+        }
+        guard.confirmed = true;
+        Ok(())
+    }
+    /// Poll from the supervisor's maintenance loop even without new requests.
+    pub async fn expire_one(&self) -> Result<bool, Denied> {
+        let decision = lock(&self.state)?.pool.expire(Instant::now());
+        if let Decision::Stop(name) = decision {
+            self.stop(&name).await?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+    async fn acquire(&self, t: &Target, key: &str) -> Result<Lease, Denied> {
+        let (id, mut decision) = {
+            let mut state = lock(&self.state)?;
+            state.next = state.next.checked_add(1).ok_or(Denied::Unavailable)?;
+            let id = state.next;
+            let r = Request {
+                id,
+                content: t.content.clone(),
+                runtime: t.runtime.clone(),
+                context: t.context,
+                bytes: t.bytes,
+            };
+            (id, state.pool.submit(r, Instant::now()))
+        };
+        let lease = Lease(Arc::new(Ticket {
+            id,
+            state: self.state.clone(),
+        }));
+        loop {
+            match decision {
+                Decision::Unavailable | Decision::Invalid => return Err(Denied::Unavailable),
+                Decision::Serve => return Ok(lease),
+                Decision::Start => {
+                    self.supervisor.start(t, key).await?;
+                    if !lock(&self.state)?.pool.ready(&t.content, id) {
+                        return Err(Denied::Unavailable);
+                    }
+                    return Ok(lease);
+                }
+                Decision::Stop(ref content) => self.stop(content).await?,
+                Decision::Queued => sleep(Duration::from_millis(25)).await,
+            }
+            let mut state = lock(&self.state)?;
+            decision = if state.pool.front().is_some_and(|r| r.id == id) {
+                state.pool.advance(Instant::now())
+            } else {
+                Decision::Queued
+            };
+        }
+    }
+    async fn route(&self, call: Dispatch<'_>) -> Result<Reply, Denied> {
+        let Some(data) = call.body.as_ref() else {
+            let models = self
+                .targets
+                .keys()
+                .map(|id| serde_json::json!({"id":id,"object":"model"}))
+                .collect::<Vec<_>>();
+            return Ok(Reply::Json(Body::from(
+                serde_json::json!({"object":"list","data":models}).to_string(),
+            )));
+        };
+        let t = data
+            .get("model")
+            .and_then(|m| m.as_str())
+            .and_then(|id| self.targets.get(id))
+            .ok_or(Denied::Forbidden)?;
+        if !t.routes.iter().any(|route| route == call.route) {
+            return Err(Denied::Unsupported);
+        }
+        let events = data
+            .get("stream")
+            .and_then(|s| s.as_bool())
+            .unwrap_or(false);
+        let lease = timeout(Duration::from_secs(60), self.acquire(t, call.upstream_key))
+            .await
+            .map_err(|_| Denied::Unavailable)??;
+        let body = match self.supervisor.dispatch(t, call, lease.clone()).await? {
+            Reply::Events(b) if events => b,
+            Reply::Json(b) if !events => b,
+            _ => return Err(Denied::Unsupported),
+        };
+        let body = held(body, lease, events, Duration::from_secs(10));
+        Ok(if events {
+            Reply::Events(body)
+        } else {
+            Reply::Json(body)
+        })
+    }
+    pub async fn serve_one(&self) -> io::Result<()> {
+        let routes = self
+            .targets
+            .values()
+            .flat_map(|t| t.routes.iter().map(String::as_str))
+            .chain(["/v1/models"])
+            .collect::<Vec<_>>();
+        self.listener
+            .serve_one(&routes, async |call| self.route(call).await)
+            .await
+    }
+}
+
+// Keep the lease through backpressure. Only inject an SSE comment at an
+// event boundary. Never insert bytes inside split UTF-8, JSON or data lines.
+fn held(body: Body, lease: Lease, events: bool, period: Duration) -> Body {
+    Body::from_stream(stream::unfold(
+        (body.into_data_stream(), lease, events),
+        move |(mut stream, lease, boundary)| async move {
+            let item = if boundary {
+                match timeout(period, stream.next()).await {
+                    Ok(item) => item?,
+                    Err(_) => Ok(axum::body::Bytes::from_static(EVENT_STREAM_HEARTBEAT)),
+                }
+            } else {
+                stream.next().await?
+            };
+            let boundary = events
+                && item
+                    .as_ref()
+                    .is_ok_and(|chunk| chunk.ends_with(b"\n\n") || chunk.ends_with(b"\r\n\r\n"));
+            Some((item, (stream, lease, boundary)))
+        },
+    ))
+}
+
+#[cfg(test)]
+mod tests;

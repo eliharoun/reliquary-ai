@@ -632,3 +632,7 @@ Source, actions, CLI, locale, schema, README, CI and tests updated. The initial 
 ### 3.4 Schedule resumable direct downloads and revalidate across clock changes
 
 Source, actions, CLI, English, README, CI, schema and tests updated. Real UTC minute crossing on private TLS verified paused tail, interrupt, 8 MiB checkpoint reuse, fresh denial and changed ETag. Measured 32 MiB steady Hub payload at 5.000 MB/s. DST, zone and gap simulations, direct and Hub regressions, gates, token and alternative checks, format, policy, schemas, Clippy, build, 134 default tests, cargo deny, offline CLI Clippy, four cross-target checks, terminal, language and diff exited 0. Nine opt-in tests excluded. Physical sleep and native time zone changes remain pending.
+
+### 3.5 Route scoped gateway requests through supervised runtime leases
+
+Engine gateway, pool, scheduler tests and RUNTIME.md updated. Two real loopback clients with a synthetic supervisor verified queued disconnect, active lease protection, retry hints, failed start and stop recovery, reuse and idle expiry. Three socket tests and isolated headless Chrome passed. Offline Clippy flagged a redundant field. Removed it and reran offline Clippy, four target checks, sockets and browser. Format, policy, schemas, Clippy, build, 135 default tests, cargo deny and diff exited 0. Ten opt-in tests excluded by default. Production process supervision, verified runtime installation and live switching remain pending.

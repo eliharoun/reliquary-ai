@@ -9,6 +9,7 @@ pub enum Denied {
     Unsupported,
     Limit,
     Entropy,
+    Unavailable,
 }
 use Denied::*;
 use zeroize::Zeroizing;
@@ -21,8 +22,7 @@ struct Authorized<'a> {
 pub struct Gateway {
     port: u16,
     key: Option<Zeroizing<String>>,
-    upstream: Zeroizing<String>,
-    model: String,
+    upstream: std::collections::BTreeMap<String, Zeroizing<String>>,
 }
 pub(crate) fn secret() -> Result<String, Denied> {
     let mut bytes = Zeroizing::new([0; 32]);
@@ -36,25 +36,34 @@ pub struct Dispatch<'a> {
 }
 impl Gateway {
     pub fn new(port: u16, model: &str) -> Result<Self, Denied> {
-        if port == 0
-            || model.is_empty()
-            || model.len() > 128
-            || !model
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-        {
+        Self::scoped(port, &[model])
+    }
+    fn scoped(port: u16, models: &[&str]) -> Result<Self, Denied> {
+        if port == 0 || models.is_empty() || models.len() > 128 {
             return Err(BadRequest);
         }
         let key = Zeroizing::new(secret()?);
-        let upstream = Zeroizing::new(secret()?);
-        if key == upstream {
-            return Err(Entropy);
+        let mut upstream = std::collections::BTreeMap::new();
+        for &model in models {
+            if model.is_empty()
+                || model.len() > 128
+                || !model
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+                || upstream.contains_key(model)
+            {
+                return Err(BadRequest);
+            }
+            let private = Zeroizing::new(secret()?);
+            if private == key || upstream.values().any(|other| other == &private) {
+                return Err(Entropy);
+            }
+            upstream.insert(model.to_owned(), private);
         }
         Ok(Self {
             port,
             key: Some(key),
             upstream,
-            model: model.into(),
         })
     }
     pub fn bind_address(&self) -> SocketAddrV4 {
@@ -174,25 +183,25 @@ impl<'a> Authorized<'a> {
             return Err(BadRequest);
         }
         let route = self.route;
-        let body = if route == "/v1/models" {
+        let (body, upstream_key) = if route == "/v1/models" {
             if !body.is_empty() {
                 return Err(BadRequest);
             }
-            None
+            (None, "")
         } else {
             let data = rlq_vault::records::parse(body).map_err(|_| BadRequest)?;
-            if data.get("model").and_then(serde_json::Value::as_str)
-                != Some(self.gateway.model.as_str())
-            {
-                return Err(Forbidden);
-            }
+            let model = data
+                .get("model")
+                .and_then(serde_json::Value::as_str)
+                .ok_or(Forbidden)?;
+            let private = self.gateway.upstream.get(model).ok_or(Forbidden)?;
             validate_text(route, &data)?;
-            Some(data)
+            (Some(data), private.as_str())
         };
         Ok(Dispatch {
             route,
             body,
-            upstream_key: &self.gateway.upstream,
+            upstream_key,
         })
     }
 }
@@ -390,6 +399,10 @@ impl Gateway {
         prompt: &str,
         turns: &[[String; 2]],
     ) -> Result<Dispatch<'_>, Denied> {
+        if self.upstream.len() != 1 {
+            return Err(Forbidden);
+        }
+        let model = self.upstream.keys().next().ok_or(Forbidden)?;
         let path = "/v1/chat/completions";
         let mut messages = Vec::new();
         for [question, answer] in turns {
@@ -398,7 +411,7 @@ impl Gateway {
         }
         messages.push(serde_json::json!({"role":"user","content":prompt}));
         let body = serde_json::to_vec(
-            &serde_json::json!({"model":self.model,"stream":true,"messages":messages}),
+            &serde_json::json!({"model":model,"stream":true,"messages":messages}),
         )
         .map_err(|_| Denied::BadRequest)?;
         self.validate(

@@ -1,0 +1,212 @@
+use super::*;
+use std::cell::{Cell, RefCell};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+const PATH: &str = "/v1/completions";
+#[derive(Default)]
+struct Fake {
+    trace: RefCell<Vec<String>>,
+    fail_stop: Cell<bool>,
+    fail_start: Cell<bool>,
+    retain: RefCell<Option<Lease>>,
+    keys: RefCell<BTreeMap<String, String>>,
+}
+impl Supervisor for Fake {
+    async fn start(&self, t: &Target, key: &str) -> Result<(), Denied> {
+        self.trace.borrow_mut().push(format!("start {}", t.content));
+        self.keys.borrow_mut().insert(t.content.clone(), key.into());
+        if self.fail_start.replace(false) {
+            return Err(Denied::Unavailable);
+        }
+        Ok(())
+    }
+    async fn stop(&self, content: &str) -> Result<(), Denied> {
+        self.trace.borrow_mut().push(format!("stop {content}"));
+        if self.fail_stop.replace(false) {
+            return Err(Denied::Unavailable);
+        }
+        Ok(())
+    }
+    async fn dispatch(
+        &self,
+        t: &Target,
+        call: Dispatch<'_>,
+        lease: Lease,
+    ) -> Result<Reply, Denied> {
+        assert_eq!(
+            self.keys.borrow().get(&t.content).map(String::as_str),
+            Some(call.upstream_key)
+        );
+        self.trace.borrow_mut().push(format!("serve {}", t.content));
+        if call.body.as_ref().and_then(|b| b.get("prompt")?.as_str()) == Some("hold") {
+            self.retain.replace(Some(lease));
+        }
+        Ok(Reply::Json(Body::from("{}")))
+    }
+}
+fn target(name: &str, bytes: u64) -> Target {
+    Target {
+        content: name.into(),
+        runtime: "cpu".into(),
+        context: 512,
+        bytes,
+        routes: vec![PATH.into()],
+    }
+}
+fn ticket() -> Lease {
+    Lease(Arc::new(Ticket {
+        id: 1,
+        state: Arc::new(Mutex::new(State {
+            next: 1,
+            pool: Pool::new(1, 1),
+        })),
+    }))
+}
+#[test]
+fn heartbeat_never_splits_frames_or_json() -> io::Result<()> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            for events in [false, true] {
+                let lease = ticket();
+                let weak = Arc::downgrade(&lease.0);
+                let bytes = axum::body::Bytes::from_static(b"data: frag");
+                let first = stream::iter([Ok::<_, io::Error>(bytes)]);
+                let body = Body::from_stream(first.chain(stream::pending()));
+                let mut frames =
+                    held(body, lease, events, Duration::from_millis(5)).into_data_stream();
+                assert!(frames.next().await.is_some());
+                assert!(
+                    timeout(Duration::from_millis(30), frames.next())
+                        .await
+                        .is_err()
+                );
+                assert!(weak.upgrade().is_some());
+                drop(frames);
+                assert!(weak.upgrade().is_none());
+            }
+            let pending = Body::from_stream(stream::pending::<io::Result<axum::body::Bytes>>());
+            let mut frames =
+                held(pending, ticket(), true, Duration::from_millis(5)).into_data_stream();
+            let frame = timeout(Duration::from_secs(1), frames.next())
+                .await
+                .map_err(|_| io::ErrorKind::TimedOut)?
+                .ok_or(io::ErrorKind::UnexpectedEof)?
+                .map_err(io::Error::other)?;
+            assert_eq!(frame.as_ref(), EVENT_STREAM_HEARTBEAT);
+            Ok(())
+        })
+}
+
+async fn client(
+    address: SocketAddrV4,
+    key: String,
+    model: &str,
+    prompt: &str,
+) -> io::Result<String> {
+    let body = serde_json::json!({"model":model,"prompt":prompt}).to_string();
+    let request = format!(
+        "POST {PATH} HTTP/1.1\r\nHost: {address}\r\nX-Api-Key: {key}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let mut stream = tokio::net::TcpStream::connect(address).await?;
+    stream.write_all(request.as_bytes()).await?;
+    let mut out = String::new();
+    stream.read_to_string(&mut out).await?;
+    Ok(out)
+}
+async fn send(r: &Router<Fake>, model: &str, prompt: &str, status: u16) -> io::Result<()> {
+    let key = r
+        .private_key()
+        .ok_or(io::ErrorKind::InvalidData)?
+        .to_owned();
+    let pair = futures_util::future::join(
+        r.serve_one(),
+        client(r.address(), key.clone(), model, prompt),
+    );
+    let (result, reply) = timeout(Duration::from_secs(3), pair)
+        .await
+        .map_err(|_| io::ErrorKind::TimedOut)?;
+    result?;
+    let reply = reply?;
+    assert!(reply.starts_with(&format!("HTTP/1.1 {status} ")));
+    assert_eq!(reply.contains("retry-after: 5"), status == 503);
+    assert!(!reply.contains(&key));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires disposable loopback sockets"]
+fn socket_policy_switching() -> io::Result<()> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let r = Router::bind(
+                0,
+                vec![target("a", 10), target("b", 10), target("big", 11)],
+                10,
+                1,
+                Some(Duration::ZERO),
+                Fake::default(),
+            )
+            .await?;
+            let s = &r.supervisor;
+            send(&r, "unknown", "", 403).await?;
+            send(&r, "big", "", 503).await?;
+            assert!(s.trace.borrow().is_empty());
+            send(&r, "a", "hold", 200).await?;
+            assert!(matches!(r.expire_one().await, Ok(false)));
+            let key = r
+                .private_key()
+                .ok_or(io::ErrorKind::InvalidData)?
+                .to_owned();
+            let waiting = tokio::spawn(client(r.address(), key, "b", ""));
+            let mut pending = Box::pin(r.serve_one());
+            assert!(
+                timeout(Duration::from_millis(150), &mut pending)
+                    .await
+                    .is_err()
+            );
+            assert!(lock(&r.state).is_ok_and(|s| s.pool.front().is_some_and(|q| q.content == "b")));
+            send(&r, "b", "", 503).await?;
+            waiting.abort();
+            let _ = waiting.await;
+            assert!(timeout(Duration::from_secs(2), &mut pending).await.is_ok());
+            assert!(lock(&r.state).is_ok_and(|s| s.pool.front().is_none()));
+            drop(pending);
+            assert_eq!(*s.trace.borrow(), ["start a", "serve a"]);
+            let (result, ()) = futures_util::future::join(send(&r, "b", "hold", 200), async {
+                sleep(Duration::from_millis(150)).await;
+                assert!(
+                    lock(&r.state).is_ok_and(|s| s.pool.front().is_some_and(|q| q.content == "b"))
+                );
+                assert_eq!(*s.trace.borrow(), ["start a", "serve a"]);
+                drop(s.retain.take());
+            })
+            .await;
+            result?;
+            assert_ne!(s.keys.borrow().get("a"), s.keys.borrow().get("b"));
+            assert_eq!(
+                *s.trace.borrow(),
+                ["start a", "serve a", "stop a", "start b", "serve b"]
+            );
+            drop(s.retain.take());
+            s.fail_stop.set(true);
+            send(&r, "a", "", 503).await?;
+            s.fail_start.set(true);
+            send(&r, "a", "", 503).await?;
+            send(&r, "a", "", 200).await?;
+            send(&r, "a", "", 200).await?;
+            assert_ne!(s.keys.borrow().get("a"), s.keys.borrow().get("b"));
+            assert!(matches!(r.expire_one().await, Ok(true)));
+            assert_eq!(
+                *s.trace.borrow(),
+                [
+                    "start a", "serve a", "stop a", "start b", "serve b", "stop b", "stop b",
+                    "start a", "stop a", "start a", "serve a", "serve a", "stop a"
+                ]
+            );
+            Ok(())
+        })
+}

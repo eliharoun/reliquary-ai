@@ -122,3 +122,23 @@ cargo test --locked --offline -p rlq-actions --features https --test browser pri
 This test uses a disposable browser profile and passes the one-time link
 on a private pipe. It covers the page, cookie exchange, content display
 and replay refusal. It supplies no inference, model or isolation proof.
+
+### Scheduled gateway integration
+
+The optional HTTP router takes an authorised target list from its supervisor.
+Each exact model ID has its own runtime, context, reserved bytes, permitted
+routes and upstream key. The supervisor supplies a conservative memory budget
+including the supported parallelism. The caller owns the connection futures
+and polls idle expiry. The default idle interval is ten minutes.
+
+A queued connection owns a cancellable ticket. A dispatched request keeps its
+lease until both the response stream and any supervisor-held work release it.
+A supervisor that detaches work must hold its lease until cancellation is
+acknowledged. A failed or interrupted start or stop must be reconciled through
+an idempotent stop before the slot can be reused. The router returns HTTP 503
+with Retry-After on exhausted capacity or queue limits. It inserts SSE comments
+only before the first event or after complete event boundaries.
+
+The loopback tests use a synthetic supervisor. No CLI execution is enabled by
+this interface. The production supervisor must still verify installation,
+model inputs, backend, isolation and process lifetime.

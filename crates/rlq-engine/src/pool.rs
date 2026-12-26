@@ -76,6 +76,10 @@ impl Pool {
             return Decision::Invalid;
         };
         if let Some(slot) = self.slots.get_mut(&r.content) {
+            if !slot.ready && !slot.stopping && slot.active.is_empty() {
+                slot.stopping = true;
+                return Decision::Stop(r.content);
+            }
             if slot.stopping || !slot.ready {
                 return Decision::Queued;
             }
@@ -132,6 +136,17 @@ impl Pool {
     }
     pub fn expire(&mut self, now: Instant) -> Decision {
         self.evict(now, self.timeout)
+    }
+    /// An interrupted stop may have partially executed. Until the supervisor
+    /// confirms exit this slot consumes memory and cannot service a request.
+    #[cfg(feature = "gateway-http")]
+    pub(crate) fn uncertain(&mut self, name: &str) {
+        if let Some(s) = self.slots.get_mut(name)
+            && s.stopping
+        {
+            s.stopping = false;
+            s.ready = false;
+        }
     }
     pub fn stopped(&mut self, name: &str) -> bool {
         if self
