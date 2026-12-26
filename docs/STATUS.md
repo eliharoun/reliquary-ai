@@ -511,3 +511,7 @@ The private socket test separately passed seven routes, SSE framing, revoked and
 ### 3.4 Recheck transfer windows on retries and meter direct HTTPS saves
 
 The new private TLS measurement initially expected more progress events than emitted. Measuring the actual first and last checkpoints gave 4.273 MB/s before adjusting credit. The same 32 MiB interval then measured 5.005 and 4.998 MB/s at 5 MB/s. HTTPS, transfer control and alternative fixtures passed. Formatting, policy, schema, Clippy, locked build, 124 default tests, cargo deny and diff checks exited 0. Direct links still refuse scheduled windows because unpinned data cannot be safely spliced. Timezone transitions and host sleep remain pending.
+
+### 4.1 Expose scoped check and trash previews over read-only MCP
+
+MCP stdio, no-write snapshots, interrupt, redaction and override refusal passed. Formatting, policy, schema, Clippy, locked build, 124 default tests, cargo deny and diff checks exited 0. Offline CLI Clippy and four cross-target type checks passed. Fit, wishes, ask, comparison, walkthrough, language, launcher, chat and scorer checks passed. Authenticated job execution, consent and cancellation remain pending.

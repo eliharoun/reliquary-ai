@@ -49,12 +49,27 @@ def exercise(root):
                     return request("tools/call",{"name":name,"arguments":args},i)
                 listed=call("list_models",{},3)
                 if flags:
-                    assert {t["name"] for t in tools}=={"list_models","list_drives","check_fit","plan_set"}
+                    assert {t["name"] for t in tools}=={"list_models","list_drives","check_fit","plan_set","plan_check","plan_remove"}
                     item,=listed["result"]["structuredContent"]["models"]
                     assert set(item)=={"bytes","model_id"}
                     assert "result" in call("check_fit",{"model_id":item["model_id"],"on":"16GB Mac"},4)
                     assert "result" in call("plan_set",{"size":"4GB","uses":"coding"},5)
+                    for i,action in enumerate(["check","remove"],6):
+                        args={"model_id":item["model_id"]}
+                        preview=call("plan_"+action,args,i)["result"]["structuredContent"]
+                        assert preview["action"]==action and preview["model_id"]==args["model_id"]
+                        assert preview["preview_only"] and preview["requires_approval"]
+                        assert preview["expires_at"]-preview["created_at"]==1800
+                        assert not preview["permanent"] and preview["effect"]=="change"
+                        assert preview["warnings"]==(["independent_copy_unconfirmed"] if action=="remove" else [])
+                        assert set(preview)=={"plan_id","action","model_id","preview_only","requires_approval",
+                            "expires_at","created_at","effect","permanent","peak_bytes","model_bytes","warnings"}
+                        assert "error" in call("plan_"+action,dict(args,permanently=True),i+20)
+                        assert "error" in call("plan_"+action,{"model_id":"../other"},i+30)
+                        assert "error" in call("plan_"+action,{"model_id":"private-name"},i+40)
+                        assert "error" in call("apply_plan",{"plan_id":preview["plan_id"]},i+50)
                 else:
+                    assert "error" in call("plan_remove",{"model_id":"private-name"},8)
                     assert tools==[] and "error" in listed
                 for i,(name,args) in enumerate([("list_models",{"level":"full"}),("apply_plan",{}),
                     ("list_drives",{"vault":str(root)}),("check_fit",{"model_id":"../other"})],10):

@@ -10,6 +10,11 @@ use serde_json::{Value, json};
 struct Empty {}
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct Selected {
+    model_id: String,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct Fit {
     model_id: String,
     on: String,
@@ -62,11 +67,74 @@ impl Look {
                 schema: json!(schemars::schema_for!(Fit)),
             },
             ToolSpec {
+                name: "plan_check",
+                description: "agent-check",
+                schema: json!(schemars::schema_for!(Selected)),
+            },
+            ToolSpec {
+                name: "plan_remove",
+                description: "agent-remove",
+                schema: json!(schemars::schema_for!(Selected)),
+            },
+            ToolSpec {
                 name: "plan_set",
                 description: "agent-plan",
                 schema: json!(schemars::schema_for!(Set)),
             },
         ]
+    }
+    // Neither selectors by name nor a serialised CLI plan cross this boundary.
+    // The preview ID is ephemeral. No receipt or approval is created.
+    fn preview(&self, name: &str, selected: Selected) -> Result<Value> {
+        let id = selected.model_id;
+        records::id(&id).map_err(|_| Fault::Invalid)?;
+        let before = self.context.resolve(&id)?.2;
+        if before.id != id || !before.confirmed {
+            return Err(Fault::Restricted);
+        }
+        let input = match name {
+            "plan_check" => Input::Check { model: id.clone() },
+            "plan_remove" => Input::Remove { model: id.clone() },
+            _ => return Err(Fault::Restricted),
+        };
+        let plan = self.context.plan(input)?;
+        if plan.permanent
+            || plan.execution
+            || plan.disclosure
+            || plan.network
+            || plan.trust_change
+            || !plan.offline
+            || plan.download_bytes != 0
+            || !plan.deletions.is_empty()
+        {
+            return Err(Fault::Restricted);
+        }
+        let after = self.context.resolve(&id)?.2;
+        if !after.confirmed
+            || after.id != id
+            || after.content_id != before.content_id
+            || after.total_bytes != before.total_bytes
+        {
+            return Err(Fault::Changed);
+        }
+        let mut warnings = Vec::new();
+        if name == "plan_remove" {
+            let protection = plan.removal.as_ref().ok_or(Fault::Changed)?;
+            if protection.content_id != before.content_id {
+                return Err(Fault::Changed);
+            }
+            if protection.independent_backups_confirmed == 0 {
+                warnings.push("independent_copy_unconfirmed");
+            }
+        } else if plan.peak_bytes > 0 {
+            warnings.push("repair_space_required");
+        }
+        Ok(json!({
+            "action":plan.input.id(),"model_id":id,"model_bytes":before.total_bytes,
+            "plan_id":plan.plan_id,"created_at":plan.created_at,"expires_at":plan.expires_at,
+            "effect":plan.effect,"peak_bytes":plan.peak_bytes,"permanent":plan.permanent,
+            "warnings":warnings,"requires_approval":true,"preview_only":true
+        }))
     }
     pub fn call(&self, name: &str, args: Value) -> Result<Value> {
         if !self.inventory
@@ -105,6 +173,10 @@ impl Look {
                     .fit(Some(&f.model_id), Some(&f.on), f.context)?;
                 json!({"measured":false,"estimates":fit.estimates.into_iter().map(|e|e.estimate).collect::<Vec<_>>()})
             }
+            "plan_check" | "plan_remove" => self.preview(
+                name,
+                serde_json::from_value(args).map_err(|_| Fault::Invalid)?,
+            )?,
             "plan_set" => {
                 let s: Set = serde_json::from_value(args).map_err(|_| Fault::Invalid)?;
                 let p = self.context.space_plan(&s.size, &s.uses, false)?;

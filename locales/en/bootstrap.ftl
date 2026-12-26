@@ -341,3 +341,5 @@ compare-preview = No qualified runtime is available. No prompts were sent.
 model_count = Selected models
 task_count = Tasks per model
 repeat = Repetitions
+agent-check = Read a confirmed model to preview a check and possible repair. No changes or approval.
+agent-remove = Read a confirmed model to preview moving it to trash and disclose backup risk. No changes or approval.
