@@ -15,6 +15,10 @@ Begin only after Gate 1. Keep engine acquisition, verification, execution and ev
 
 The explicit online inventory checks the stable release metadata before looking up the exact tag under the official repository. A lightweight reference must point directly to the full release commit. An annotated reference requires a matching object ID and tag name, and its immediate target must be that same commit. Nested tags, branch targets, redirects and mismatches stop the check. Construct all request paths locally and ignore URLs inside the reference. Only public version and annotation identifiers enter these requests. The offline inventory never needs this lookup.
 
+With a supplied verification key, compare authenticated inventories for the exact latest version only. Check both source and target commits against the tag. Check each target against the corresponding published archive name, size and available SHA-256, even if another target is unavailable. Reject conflicting evidence with exit 6 and `ALTERED`. Do not infer which side changed. The original package checksum comes from the signed inventory. The comparison never reconstructs a package from extracted files or treats a matching checksum as executable trust.
+
+The result includes `source_commit_matched` when a signed source was compared. Target `release_comparison` values are `sha256_matched`, `no_digest` or `unlisted`. The last two indicate missing evidence. Omit the field for offline, unchecked and other-version inventories. Keep the recorded `publisher_digest` flag independent of the current online result. Incomplete bundles still expose no candidate URLs.
+
 Run `python3 -B tests/runtime_release.py` with the normal HTTPS debug CLI for a disposable live check. Valid metadata can still describe an incomplete release. Independent signing trust and loader checks remain mandatory.
 
 ## Capacity and fit

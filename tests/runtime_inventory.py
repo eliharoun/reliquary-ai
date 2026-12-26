@@ -67,6 +67,7 @@ def exercise(root):
         assert item["static_dependencies"]=="unresolved"
         assert not item["publisher_digest"] and not item["execution"]
         assert item["recovery_verified"] is False
+        assert "release_comparison" not in item
         partial=target/"repair"
         partial.mkdir(mode=0o700)
         check(6)

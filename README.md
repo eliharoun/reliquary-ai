@@ -310,6 +310,19 @@ To use a faster local vault, preview `rlq copy LOCAL_VAULT --model MODEL --dry-r
 
 Both this preview and the signed offline drill recheck the selected runtime's private cache if present. A damaged cache stops the review even when the drive copy is intact. A valid cache cannot replace a damaged drive copy. The JSON runtime report includes `cache_verified`, additional `cache_copy_bytes`, `cache_peak_bytes` and `cache_space_sufficient`. Space estimates allow for the 2 GiB reserve. Creating a copy still requires a separate approved `engines cache` action.
 
+### Compare a stored runtime with the latest release
+
+Run `rlq engines list --verify-key KEY --check` with an independently
+confirmed public key. The CLI checks local signatures and files, then
+compares matching versions with the public release. Other versions stay
+local and receive no online comparison. A conflicting commit, archive
+name, size or checksum stops the check with exit 6. Keep the files for
+inspection and confirm the version and signer independently.
+
+The comparison uses the signed record of the original archive. An
+unlisted archive or missing checksum leaves a gap in the evidence.
+A match grants no permission to launch the runtime.
+
 ### Check the whole collection offline
 
 ```sh

@@ -61,7 +61,6 @@ pub(crate) fn hex(s: &str, len: usize) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
-#[cfg(unix)]
 pub(crate) fn matches_asset(tag: &str, target: &str, name: &str) -> bool {
     stable_tag(tag)
         && STANDARD
@@ -84,6 +83,55 @@ pub struct Inventory<'a> {
     pub without_digest: Vec<&'static str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub candidates: Vec<(&'static str, &'a Asset)>,
+    #[serde(skip)]
+    tag: &'a str,
+    #[serde(skip)]
+    observed: Vec<(&'static str, &'a Asset)>,
+}
+
+impl Inventory<'_> {
+    /// Compare an existing signed record even if other targets are absent.
+    /// Never expose a partial candidate or a download URL through this path.
+    pub fn compare_record(
+        &self,
+        target: &str,
+        name: &str,
+        bytes: u64,
+        sha256: &str,
+    ) -> Result<Comparison, Error> {
+        if !matches_asset(self.tag, target, name)
+            || !hex(sha256, 64)
+            || bytes == 0
+            || bytes > 8 << 30
+        {
+            return Err(Error::Invalid);
+        }
+        let Some((_, asset)) = self.observed.iter().find(|(id, _)| *id == target) else {
+            return if self.missing.contains(&target) {
+                Ok(Comparison::Unlisted)
+            } else {
+                Err(Error::Invalid)
+            };
+        };
+        if asset.name != name || asset.size != bytes {
+            return Err(Error::Invalid);
+        }
+        match &asset.digest {
+            Some(value) if value.strip_prefix("sha256:") == Some(sha256) => {
+                Ok(Comparison::Sha256Matched)
+            }
+            Some(_) => Err(Error::Invalid),
+            None => Ok(Comparison::NoDigest),
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Comparison {
+    Sha256Matched,
+    NoDigest,
+    Unlisted,
 }
 
 impl Release {
@@ -145,11 +193,16 @@ impl Release {
             candidates.push((target, item));
         }
         let complete = missing.is_empty();
-        if !complete {
-            candidates.clear();
-        }
+        let observed = candidates;
+        let candidates = if complete {
+            observed.clone()
+        } else {
+            Vec::new()
+        };
         Ok(Inventory {
             complete,
+            tag: &self.tag_name,
+            observed,
             missing,
             without_digest,
             candidates,

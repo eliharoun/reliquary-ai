@@ -1205,10 +1205,23 @@ fn text(data: &Value) -> String {
             if let Some(tag) = row.get("version").and_then(Value::as_str) {
                 out.push_str(&format!("\n{}", safe(tag)));
             }
+            if row.get("source_commit_matched") == Some(&Value::Bool(true)) {
+                out.push_str(&format!("\n{}", t("engine-source-matched")));
+            }
             if let Some(items) = row.get("inventories").and_then(Value::as_array) {
                 for item in items {
                     if let Some(target) = item.get("target").and_then(Value::as_str) {
                         out.push_str(&format!("\n{}  {}", safe(target), t("engines-payload")));
+                        if let Some(comparison) =
+                            item.get("release_comparison").and_then(Value::as_str)
+                        {
+                            let label = match comparison {
+                                "sha256_matched" => "engine-checksum-matched",
+                                "no_digest" => "engine-checksum-absent",
+                                _ => "engine-unlisted",
+                            };
+                            out.push_str(&format!("\n{}", t(label)));
+                        }
                         let status = match item.get("static_dependencies").and_then(Value::as_str) {
                             Some("matched") => "engine-imports-match",
                             Some("unresolved") => "engine-imports-unresolved",
@@ -1392,6 +1405,7 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
         }
         Fault::Invalid => "invalid",
         Fault::Changed => "changed",
+        Fault::EngineConflict => "engine-conflict",
         Fault::EngineRetained => "engine-retained",
         Fault::Expired => "expired",
         Fault::WriterBusy(info) => {
@@ -1727,4 +1741,30 @@ fn release_gaps_are_visible_with_a_complete_standard_set() {
     assert!(display.contains("windows-x64-cpu"));
     assert!(display.contains(&t("engines-unavailable")));
     assert!(display.contains(&t("engines-no-digest")));
+}
+
+#[test]
+fn release_comparison_distinguishes_unavailable_evidence_and_conflict() {
+    for (status, label) in [
+        ("sha256_matched", "engine-checksum-matched"),
+        ("no_digest", "engine-checksum-absent"),
+        ("unlisted", "engine-unlisted"),
+    ] {
+        let display = text(
+            &serde_json::json!({"engine_versions":[{"version":"v1.2.3","source_commit_matched":true,
+            "inventories":[{"target":"macos-arm64-metal","release_comparison":status,"publisher_digest":true}]}]}),
+        );
+        assert!(display.contains(&t("engine-source-matched")));
+        assert!(display.contains(&t(label)));
+        assert_eq!(
+            display.contains(&t("engine-checksum-matched")),
+            status == "sha256_matched"
+        );
+    }
+    let (exit, report) = error("engines.list", Fault::EngineConflict);
+    assert_eq!(exit, 6);
+    assert_eq!(
+        report.pointer("/error/code").and_then(Value::as_str),
+        Some("ALTERED")
+    );
 }

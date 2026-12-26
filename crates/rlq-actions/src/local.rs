@@ -2,6 +2,8 @@ mod engine_add;
 pub use engine_add::EngineRequest;
 mod engine_cache;
 mod engine_evidence;
+#[cfg(feature = "https")]
+mod engine_release;
 mod engine_remove;
 mod engine_repair;
 mod journal;
@@ -633,17 +635,14 @@ impl Context {
                 let bytes =
                     rlq_source::hub::llama_release(self.offline).map_err(crate::remote::fault)?;
                 let r = release::Release::read(&bytes).map_err(|_| Fault::Damage)?;
-                let bundle = |all| {
-                    r.inventory(all).map_err(|error| match error {
-                        release::Error::Unstable => Fault::Unsupported,
-                        _ => Fault::Damage,
-                    })
-                };
-                let standard = bundle(false)?;
-                let extended = bundle(true)?;
+                let standard = r.inventory(false).map_err(|error| match error {
+                    release::Error::Unstable => Fault::Unsupported,
+                    _ => Fault::Damage,
+                })?;
                 let annotation =
                     rlq_source::hub::llama_tag(self.offline, &r.tag_name, &r.target_commitish)
                         .map_err(crate::remote::fault)?;
+                let extended = engine_release::compare(&mut result, &r)?;
                 result.as_object_mut().ok_or(Fault::Invalid)?.insert(
                     "latest".into(),
                     json!({
