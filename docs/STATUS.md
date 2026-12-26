@@ -467,3 +467,7 @@ Agent crate, actions, schema, CLI, English, lockfile and tests/ask.py. Format, p
 ### 4.5 Score 100 versioned requests and rank consecutive CPU histories
 
 evals/ask, scorer and synthetic selection tests passed. Format, policy, schema, Clippy, build, 120 workspace tests, deny and diff passed. Anonymous Hub revision metadata showed zero GGUF bytes in Qwen/Qwen3.5-2B at 15852e8c16360a2fea060d615a32b45270f8a8fc and google/gemma-4-E2B-it at 4adf15748de9e1a0097b6274cee9c15836c41c37. Both reported ungated apache-2.0. No model downloads, CPU runs, candidate scores or qualifying histories. Host trace capture and independent review remain pending.
+
+### 4.6 Inventory pinned offline helper candidates without granting execution
+
+Actions, CLI, English, data/helpers.json, tests/ask.py and source rehearsal manifest. Anonymous Hub metadata only from unsloth/Qwen3.5-2B-GGUF and ggml-org/gemma-4-E2B-it-GGUF. Format, policy, schema, Clippy, locked build, 120 workspace tests, deny and diff passed. CLI rebuilt and privacy and language tests passed after UTC date correction. No helper download, execution, release rehearsal or CPU qualification. Helper unavailable.

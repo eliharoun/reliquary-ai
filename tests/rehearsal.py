@@ -87,7 +87,7 @@ def prepare():
     for tree in ("crates", "locales", "fuzz/seeds"):
         # Keep the unqualified Windows instructions out of distributed media.
         shutil.copytree(ROOT/tree, SOURCE/tree, ignore=shutil.ignore_patterns("verify-windows.txt"))
-    for file in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "LICENSE",
+    for file in ("data/helpers.json", "evals/ask/v1.yaml", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "LICENSE",
                  "README.md", "SECURITY.md", "CHANGELOG.md", "docs/REPAIR.md", "docs/VAULT-FORMAT.md",
                  "docs/repair-vectors.json", "tests/contracts/llama-2026-12-25.json", "tests/contracts/hub-2026-12-24.jsonl"):
         dst = SOURCE/file

@@ -1,4 +1,5 @@
 mod clients;
+mod helper;
 pub use clients::Client;
 mod agent;
 pub use agent::{Look, Reservation, ToolSpec};

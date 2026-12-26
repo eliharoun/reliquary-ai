@@ -377,7 +377,22 @@ fn text(data: &Value) -> String {
         return lines.join("\n");
     }
     if data.get("provider").is_some() && data.get("qualified") == Some(&Value::Bool(false)) {
-        return t("ask-unavailable");
+        let mut lines = vec![t("ask-unavailable")];
+        if let Some(items) = data
+            .pointer("/helper/inventory/candidates")
+            .and_then(Value::as_array)
+        {
+            lines.push(t("helper-limits"));
+            for item in items {
+                if let (Some(path), Some(n)) = (
+                    item.get("path").and_then(Value::as_str),
+                    item.get("weight_bytes").and_then(Value::as_u64),
+                ) {
+                    lines.push(format!("{}  {:.2} GB", safe(path), n as f64 / 1e9));
+                }
+            }
+        }
+        return lines.join("\n");
     }
     if data.get("installed").is_some() {
         let mut lines = vec![safe(

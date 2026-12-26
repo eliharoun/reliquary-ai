@@ -407,7 +407,12 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             if stored.is_some() || o.yes {
                 return Err(Fault::Invalid);
             }
-            let view = ask_status(&prompt, provider.as_deref())?;
+            let mut view = ask_status(&prompt, provider.as_deref())?;
+            if o.dry_run && provider.as_deref().unwrap_or("vault") == "vault" {
+                view.as_object_mut()
+                    .ok_or(Fault::Invalid)?
+                    .insert("helper".into(), cx.helper_preview()?);
+            }
             if o.dry_run {
                 return Ok((0, success("ask", view, &[])));
             }
