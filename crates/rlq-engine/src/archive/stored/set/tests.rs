@@ -50,6 +50,10 @@ fn version_review_and_atomic_handoff() -> Result<(), Failure> {
     assert!(plan.peak_bytes > single.peak_bytes && stage.entries()?.is_empty());
     let item = plan.stage()?;
     assert!(dest.entries()?.is_empty());
+    assert_eq!(
+        item.proofs.keys().map(String::as_str).collect::<Vec<_>>(),
+        [mac, "source", win]
+    );
     assert!(single.verify(&item.directory).is_err());
     stage.promote(&item.name, item.directory.identity(), &dest, version)?;
     let installed = dest.child(version)?;

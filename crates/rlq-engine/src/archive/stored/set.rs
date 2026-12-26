@@ -30,6 +30,7 @@ pub struct Target {
 pub struct PendingVersion {
     pub name: String,
     pub directory: Directory,
+    pub proofs: BTreeMap<String, (String, rlq_vault::disk::assets::AssetProof)>,
 }
 fn selection(all: bool, only: Option<&str>) -> Result<Vec<&'static str>, Failure> {
     if let Some(id) = only {
@@ -193,8 +194,12 @@ impl<'a> BundlePlan<'a> {
             self.staging
                 .promote(&item.name, item.directory.identity(), &directory, &t.target)?;
         }
-        self.verify(&directory)?;
-        Ok(PendingVersion { name, directory })
+        let proofs = self.proofs(&directory)?;
+        Ok(PendingVersion {
+            name,
+            directory,
+            proofs,
+        })
     }
 }
 #[cfg(test)]

@@ -221,19 +221,22 @@ impl Context {
             tx.record(id, Phase::Intent, "engines_add")?;
             tx.verify()?;
             let item = plan.stage().map_err(fault)?;
-            tx.record(id, Phase::Prepared, "engines_add")?;
+            let sign = |proofs: std::collections::BTreeMap<
+                String,
+                (String, disk::assets::AssetProof),
+            >|
+             -> Result<_> {
+                let mut receipts = std::collections::BTreeMap::new();
+                for (target, (manifest, proof)) in proofs {
+                    let scope = recovery_scope(&v, version, signer, &target, &manifest)?;
+                    receipts.insert(target, proof.receipt(&scope, &local_key)?);
+                }
+                Ok(receipts)
+            };
+            // Persist expectations while the fully authenticated data is still
+            // staged. These receipts assert content only, never installation.
+            let receipts = sign(item.proofs)?;
             tx.verify()?;
-            let dest = existing.create(&v)?;
-            tx.verify()?;
-            v.staging
-                .promote(&item.name, item.directory.identity(), &dest, version)?;
-            tx.record(id, Phase::Promoted, "engines_add")?;
-            let proofs = plan.proofs(&dest.child(version)?).map_err(fault)?;
-            let mut receipts = std::collections::BTreeMap::new();
-            for (target, (manifest, proof)) in proofs {
-                let scope = recovery_scope(&v, version, signer, &target, &manifest)?;
-                receipts.insert(target, proof.receipt(&scope, &local_key)?);
-            }
             if local.identity_key(false)?.public_key() != local_key.public_key() {
                 return Err(Fault::Changed);
             }
@@ -241,8 +244,34 @@ impl Context {
                 .engine_recovery
                 .entry(v.id.to_string())
                 .or_default()
-                .insert(version.clone(), receipts);
+                .insert(version.clone(), receipts.clone());
             persist_catalogue(local, catalogue)?;
+            tx.record(id, Phase::Prepared, "engines_add")?;
+            tx.verify()?;
+            let dest = existing.create(&v)?;
+            tx.verify()?;
+            if Timestamp::now().as_second() >= p.expires_at {
+                return Err(Fault::Expired);
+            }
+            if local.identity_key(false)?.public_key() != local_key.public_key() {
+                return Err(Fault::Changed);
+            }
+            v.staging
+                .promote(&item.name, item.directory.identity(), &dest, version)?;
+            tx.record(id, Phase::Promoted, "engines_add")?;
+            let installed = dest.child(version)?;
+            if installed.identity() != item.directory.identity()
+                || sign(plan.proofs(&installed).map_err(fault)?)? != receipts
+                || local.identity_key(false)?.public_key() != local_key.public_key()
+                || read_catalogue(local)?
+                    .engine_recovery
+                    .get(&v.id.to_string())
+                    .and_then(|versions| versions.get(version))
+                    != Some(&receipts)
+            {
+                return Err(Fault::Changed);
+            }
+            tx.verify()?;
             tx.record(id, Phase::Completed, "engines_add")?;
         }
         drop(tx);

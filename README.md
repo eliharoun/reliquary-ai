@@ -268,8 +268,11 @@ A CUDA target includes its runtime companion. This command stores one new
 version with private non-executable payloads and recovery data. It refuses
 existing versions, including incomplete ones. A failed write may leave
 private staging data. If interrupted, inspect the vault before retrying.
-After verifying the installed files, this computer signs their recovery
-digests and stores the receipts in its private catalogue. It creates a
+After verifying the staged files, this computer signs their recovery
+digests and stores the receipts in its private catalogue before moving
+the version into place. It checks the installed files and receipts again.
+An interrupted add may leave receipts without an installed version. Check
+`engines list --verify-key KEY` before using `engines repair`. The installer creates a
 local identity key if needed. Forgetting the vault removes those receipts.
 A completed installation does not establish that a runtime can safely run.
 

@@ -233,6 +233,30 @@ def exercise(root):
     assert "engine_recovery" not in json.loads((root/"state/drives.json").read_bytes())
 
 
+def interrupt_installation(env, vault, args):
+    import time
+    command = ["target/debug/reliquary", "--vault", vault, "--json", "--yes", *args]
+    version = vault/"engines/llama.cpp/v1.2.3"
+    with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+        try:
+            deadline = time.monotonic() + 120
+            while not version.exists() and child.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.001)
+            if child.poll() is not None:
+                stdout, stderr = child.communicate()
+                raise AssertionError((child.returncode, stdout[:500], stderr[:250]))
+            assert version.is_dir()
+        finally:
+            if child.poll() is None:
+                child.kill()
+            child.communicate(timeout=10)
+        assert child.returncode < 0
+    private = Path(env["RELIQUARY_HOME"])/"drives.json"
+    descriptor = json.loads((vault/".reliquary/vault.json").read_bytes())
+    records = json.loads(private.read_bytes()).get("engine_recovery", {})
+    assert len(records.get(descriptor["vault_id"], {}).get("v1.2.3", {})) == 18, "visible version lacks repair receipts"
+
+
 def interrupt_removal(cli, env, vault, version, remove, vault_id, verifier):
     from base64 import b64decode
     import time
@@ -376,7 +400,11 @@ def matrix(root, interrupt=False):
         cli(*args, "--yes", status=6)
         assert not (vault/"engines").exists()
         sign(path, signed)
-        cli(*args, "--yes")
+        if mode and interrupt:
+            interrupt_installation(env, vault, args)
+            cli(*args, "--yes", status=4)
+        else:
+            cli(*args, "--yes")
         item, = cli("engines", "list", "--verify-key", public)["engine_versions"]
         assert len(item["inventories"]) == expected and not item["verified"]
         assert all(i["recovery_verified"] and not i["execution"] for i in item["inventories"])
@@ -432,15 +460,18 @@ def matrix(root, interrupt=False):
         else:
             assert phases == ["intent", "promoted", "completed"]
         assert [e["phase"] for e in events if e["action"] == "engines_repair"] == ["intent", "completed"]
-        assert [e["phase"] for e in events if e["action"] == "engines_add"] == [
-            "intent", "prepared", "promoted", "completed"]
+        adds = [e["phase"] for e in events if e["action"] == "engines_add"]
+        if mode and interrupt:
+            assert adds in (["intent", "prepared"], ["intent", "prepared", "promoted"])
+        else:
+            assert adds == ["intent", "prepared", "promoted", "completed"]
 
 
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument("--matrix", action="store_true", help="Sign disposable full sets using Python cryptography")
-    parser.add_argument("--interrupt", action="store_true", help="Kill a disposable CLI child after staging removal")
+    parser.add_argument("--interrupt", action="store_true", help="Stop disposable CLI children after installation and removal renames")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         exercise(Path(tmp).resolve())
