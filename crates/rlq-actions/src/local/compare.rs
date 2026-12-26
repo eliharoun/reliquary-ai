@@ -128,7 +128,7 @@ impl Context {
         blind: bool,
     ) -> Result<Comparison> {
         self.prepare_comparison(file, models, repeat, blind, None)
-            .map(|(run, _)| run)
+            .map(|(run, _, _)| run)
     }
     pub fn comparison_preview(
         &self,
@@ -139,7 +139,7 @@ impl Context {
         runtime: Option<(&str, &str)>,
     ) -> Result<Value> {
         self.prepare_comparison(file, models, repeat, blind, runtime)
-            .and_then(|(run, vault)| {
+            .and_then(|(run, vault, generation)| {
                 let mut view = run.preview();
                 if let Some((key, version)) = runtime {
                     let found = self.native_candidate(&vault, key, Some(version))?.is_some();
@@ -148,6 +148,7 @@ impl Context {
                         .insert("inventory_match".into(), json!(found));
                 }
                 vault.unchanged()?;
+                generation.verify().map_err(|_| Fault::Changed)?;
                 Ok(view)
             })
     }
@@ -158,7 +159,7 @@ impl Context {
         repeat: u8,
         blind: bool,
         runtime: Option<(&str, &str)>,
-    ) -> Result<(Comparison, Vault)> {
+    ) -> Result<(Comparison, Vault, rlq_vault::layout::Generation)> {
         if let Some((key, version)) = runtime {
             self.validate_runtime_review(key, Some(version))?;
         }
@@ -185,15 +186,13 @@ impl Context {
         let mut identities = vec![];
         let mut labels = BTreeSet::new();
         let mut eligible = 0usize;
-        let mut source: Option<Vault> = None;
+        let source = self.open()?;
+        let generation = source.generation(&self.vault)?;
         for selector in models {
             let (vault, dir, m, c) = self.scan(selector)?;
-            if source
-                .as_ref()
-                .is_some_and(|v| v.id != vault.id || v.root.identity() != vault.root.identity())
-            {
-                return Err(Fault::Changed);
-            }
+            generation
+                .verify_vault(&vault, &self.vault)
+                .map_err(|_| Fault::Changed)?;
             if !c.intact() || !m.confirmed {
                 return Err(Fault::Damage);
             }
@@ -208,7 +207,7 @@ impl Context {
             }
             dir.verify()?;
             vault.unchanged()?;
-            source.get_or_insert(vault);
+            generation.verify().map_err(|_| Fault::Changed)?;
         }
         if blind {
             let mut shuffled = identities
@@ -226,7 +225,7 @@ impl Context {
             repeat,
             blind,
         };
-        Ok((run, source.ok_or(Fault::Invalid)?))
+        Ok((run, source, generation))
     }
 }
 pub struct Reports {

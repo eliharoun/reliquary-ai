@@ -684,3 +684,37 @@ fn f05_f16_verify_selected_headers_and_revision_collisions() -> Test {
     assert_eq!(vault.models.child("model")?.entries()?.len(), 2);
     Ok(())
 }
+
+#[test]
+fn reader_generation_never_locks_and_detects_reuse() -> Test {
+    use rlq_vault::layout::Vault;
+    let (tmp, root) = fixture();
+    let profile = root.mkdir("profile")?;
+    let key = profile.identity_key(true)?;
+    let host = profile.local_id(true)?;
+    let v = Vault::create(&root, "drive", "test", &key, b"fixture")?;
+    let path = tmp.0.canonicalize()?.join("drive");
+    let initial = v.generation(&path)?;
+    initial.verify()?;
+    assert!(!path.join(".reliquary/lock").exists());
+    let other = Vault::create(&root, "other", "test", &key, b"fixture")?;
+    assert!(initial.verify_vault(&other, &path).is_err());
+    assert!(v.generation(&path.with_file_name("other")).is_err());
+    let writer = v.writer(host)?;
+    assert!(initial.verify().is_err());
+    drop(writer);
+    let prior = v.generation(&path)?;
+    prior.verify()?;
+    drop(v.writer(host)?);
+    assert!(prior.verify().is_err());
+    let fresh = v.generation(&path)?;
+    let lock = path.join(".reliquary/lock");
+    let bytes = fs::read(&lock)?;
+    fs::rename(&lock, path.join("old"))?;
+    v.control.put_new("lock", &bytes)?;
+    assert!(fresh.verify().is_err());
+    fs::remove_file(&lock)?;
+    symlink(path.join("old"), &lock)?;
+    assert!(v.generation(&path).is_err());
+    Ok(())
+}

@@ -16,12 +16,13 @@ mod unix {
     use rlq_vault::{
         disk::Check,
         fsx::{Directory, Failure},
-        layout::Vault,
+        layout::{Generation, Vault},
         records,
     };
     use std::{io::ErrorKind, path::Path};
 
     pub struct SelectedInputs {
+        pub(crate) generation: Generation,
         files: Vec<Asset>,
         alias: String,
         context: std::num::NonZeroU32,
@@ -62,6 +63,7 @@ mod unix {
             dir: &Directory,
             root: &Path,
             context: u64,
+            vault_path: &Path,
         ) -> Result<(Self, InputSummary), Failure> {
             let bad = Failure(ErrorKind::InvalidData);
             let valid = || -> Result<(), Failure> {
@@ -72,11 +74,13 @@ mod unix {
                 }
                 Ok(())
             };
+            let generation = vault.generation(vault_path)?;
             valid()?;
             let selection = check.chat_inputs(vault, local, dir)?;
             let context = settings(&selection.slug, context, selection.context_limit).ok_or(bad)?;
             let files = selection.weights;
             valid()?;
+            generation.verify()?;
             let summary = InputSummary {
                 context: context.get(),
                 weight_files: files.len(),
@@ -96,6 +100,7 @@ mod unix {
                 .collect();
             Ok((
                 Self {
+                    generation,
                     files: assets,
                     alias: selection.slug,
                     context,
@@ -113,8 +118,9 @@ mod unix {
             self.context.get()
         }
         #[cfg(test)]
-        pub(crate) fn fixture(files: Vec<Asset>) -> Self {
+        pub(crate) fn fixture(files: Vec<Asset>, generation: Generation) -> Self {
             Self {
+                generation,
                 files,
                 alias: "demo".into(),
                 context: std::num::NonZeroU32::new(2048).unwrap_or(std::num::NonZeroU32::MIN),

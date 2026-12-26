@@ -148,9 +148,18 @@ pub(super) async fn session(job: Job) -> Test {
     };
     let root = env::current_dir()?;
     let parent = Directory::absolute(&root)?;
-    let profile = parent.mkdir("profile")?;
-    let identity = profile.identity_key(true)?;
-    let vault = rlq_vault::layout::Vault::create(&parent, "vault", "test", &identity, b"fixture")?;
+    let profile = parent.child("profile")?;
+    let identity = profile.identity_key(false)?;
+    if root.join("foreign").exists() {
+        let other =
+            rlq_vault::layout::Vault::create(&parent, "other", "test", &identity, b"fixture")?;
+        let before = profile.entries()?;
+        let result = Session::bind(job, 0, &root.join("profile"), &root.join("other"), other).await;
+        assert!(matches!(result,Err(e) if e.kind()==io::ErrorKind::PermissionDenied));
+        assert_eq!(profile.entries()?, before);
+        return Ok(());
+    }
+    let vault = rlq_vault::layout::Vault::open(parent.child("vault")?)?;
     let engine_key = job.credential.as_ref().ok_or("credential")?.key.clone();
     let (gateway, file) =
         Session::bind(job, 0, &root.join("profile"), &root.join("vault"), vault).await?;

@@ -27,9 +27,13 @@ impl Held {
     }
 }
 
-pub(super) struct Assets(Vec<Held>);
+pub(super) struct Assets {
+    files: Vec<Held>,
+    pub(super) generation: rlq_vault::layout::Generation,
+}
 impl Assets {
     pub(super) fn verify(watcher: &Watcher, spec: &Launch) -> io::Result<Self> {
+        spec.inputs.generation.verify().map_err(|_| DENY)?;
         if spec.inputs.files().is_empty() {
             return Err(DENY.into());
         }
@@ -85,11 +89,15 @@ impl Assets {
                 stamp,
             });
         }
-        let assets = Self(files);
+        let assets = Self {
+            files,
+            generation: spec.inputs.generation.clone(),
+        };
         assets.check()?;
         Ok(assets)
     }
     pub(super) fn check(&self) -> io::Result<()> {
-        self.0.iter().try_for_each(Held::check)
+        self.files.iter().try_for_each(Held::check)?;
+        self.generation.verify().map_err(|_| DENY.into())
     }
 }

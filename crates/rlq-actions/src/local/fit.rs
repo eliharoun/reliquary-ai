@@ -182,8 +182,9 @@ impl Context {
         &self,
         selector: &str,
         context: Option<u64>,
-    ) -> Result<(Vault, Directory, RunCheck)> {
+    ) -> Result<(Vault, Directory, RunCheck, rlq_vault::layout::Generation)> {
         let (v, dir, model) = self.resolve(selector)?;
+        let generation = v.generation(&self.vault)?;
         let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
         let (check, rate) = disk::inspect_run(&v, &local, &dir)?;
         if check.pin.model.to_string() != model.id || check.pin.content != model.content_id {
@@ -208,7 +209,8 @@ impl Context {
         }
         dir.verify()?;
         v.unchanged()?;
-        Ok((v, dir, report))
+        generation.verify().map_err(|_| Fault::Changed)?;
+        Ok((v, dir, report, generation))
     }
     pub fn review_stored_run(
         &self,
@@ -218,7 +220,7 @@ impl Context {
         pin: Option<&str>,
     ) -> Result<RunCheck> {
         self.validate_runtime_review(key, pin)?;
-        let (v, dir, mut report) = self.inspect_run(selector, context)?;
+        let (v, dir, mut report, generation) = self.inspect_run(selector, context)?;
         if !matches!(report.status, RunStatus::MissingRuntime) {
             return Ok(report);
         }
@@ -228,6 +230,7 @@ impl Context {
         }
         dir.verify()?;
         v.unchanged()?;
+        generation.verify().map_err(|_| Fault::Changed)?;
         Ok(report)
     }
 
@@ -317,6 +320,7 @@ impl Context {
                             dir,
                             &root,
                             row.context,
+                            &self.vault,
                         )?;
                         inputs = Some(summary);
                         RunStatus::MissingRuntime
@@ -352,6 +356,7 @@ impl Context {
         }
         let v = self.open()?;
         let local = self.local(false)?;
+        let generation = v.generation(&self.vault)?;
         let mut outcomes = vec![];
         let failed = |id: String| RunCheck {
             inputs: None,
@@ -424,6 +429,7 @@ impl Context {
             }
         }
         v.unchanged()?;
+        generation.verify().map_err(|_| Fault::Changed)?;
         outcomes.sort_by(|a, b| a.model_id.cmp(&b.model_id));
         let isolation = rlq_engine::isolation::Evidence::untested(self.offline);
         let protection = isolation.protection();
@@ -571,8 +577,13 @@ impl Context {
                 Ok(Directory::absolute(&path)?)
             })
             .transpose()?;
+        let generation = self.open()?.generation(&self.vault)?;
         let (v, dir, m, check) = self.scan(selector)?;
+        generation
+            .verify_vault(&v, &self.vault)
+            .map_err(|_| Fault::Changed)?;
         let run = self.assess(&v, &dir, m.clone(), check, context)?;
+        generation.verify().map_err(|_| Fault::Changed)?;
         if !matches!(run.status, RunStatus::MissingRuntime) {
             return Ok(ProviderReview {
                 run,
@@ -637,6 +648,7 @@ impl Context {
         }
         dir.verify()?;
         v.unchanged()?;
+        generation.verify().map_err(|_| Fault::Changed)?;
         let existing = weight_match == Some(true);
         Ok(ProviderReview {
             run,

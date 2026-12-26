@@ -7,6 +7,8 @@ use crate::{
 };
 use std::io::{self, Read};
 use uuid::Uuid;
+mod generation;
+pub use generation::Generation;
 type Result<T> = std::result::Result<T, Failure>;
 const INVALID: Failure = Failure(io::ErrorKind::InvalidData);
 

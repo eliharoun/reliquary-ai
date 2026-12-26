@@ -24,7 +24,11 @@ impl Session {
         path: &Path,
         vault: Vault,
     ) -> io::Result<(Self, PathBuf)> {
-        if !job.ready || job.scope.routes.is_empty() || job.alive().is_err() {
+        if !job.ready
+            || job.scope.routes.is_empty()
+            || job.alive().is_err()
+            || job.assets.generation.verify_vault(&vault, path).is_err()
+        {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         let key = &job

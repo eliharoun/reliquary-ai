@@ -154,6 +154,9 @@ fn watcher() -> Test {
     for asset in [&mut server, &mut library] {
         asset.path = asset.path.strip_prefix(&payload)?.to_owned();
     }
+    let vault_path = env::current_dir()?.join("vault");
+    let generation = rlq_vault::layout::Vault::open(Directory::absolute(&vault_path)?)?
+        .generation(&vault_path)?;
     let mut spec = Launch {
         application_offline: true,
         #[cfg(feature = "gateway-http")]
@@ -167,7 +170,7 @@ fn watcher() -> Test {
         ]
         .map(String::from)
         .into(),
-        inputs: SelectedInputs::fixture(vec![input]),
+        inputs: SelectedInputs::fixture(vec![input], generation.clone()),
         payload,
         code: SelectedCode::fixture(server, vec![library]),
         keys: Directory::absolute(&cwd.with_file_name("keys"))?.identity(),
@@ -188,7 +191,7 @@ fn watcher() -> Test {
     }
     let watcher = Watcher::arm(parent)?;
     if Path::new("empty").exists() {
-        spec.inputs = SelectedInputs::fixture(vec![]);
+        spec.inputs = SelectedInputs::fixture(vec![], generation);
         assert!(matches!(watcher.spawn(spec),Err(e) if e.kind()==io::ErrorKind::PermissionDenied));
         return Ok(());
     }
@@ -240,7 +243,7 @@ fn watcher() -> Test {
             return Ok(());
         }
     }
-    if Path::new("swap").exists() {
+    if Path::new("swap").exists() || Path::new("writer").exists() {
         until(|| Path::new("swapped").exists())?;
         #[cfg(feature = "gateway-http")]
         assert_eq!(job.alive(), Err(crate::health::Reason::Identity));
@@ -353,6 +356,7 @@ fn f25_orphan_prevention() -> Test {
         ("library", "Refused"),
         ("model", "Refused"),
         ("swap", "Refused"),
+        ("writer", "Refused"),
         ("extra", "Refused"),
         ("missing", "Refused"),
         ("short", "Refused"),
@@ -376,7 +380,7 @@ fn f25_orphan_prevention() -> Test {
 #[test]
 #[ignore = "requires disposable loopback sockets and child processes"]
 fn socket_policy_supervised_gateway() -> Test {
-    run_cases(&[("session", "session")])
+    run_cases(&[("foreign", "session"), ("session", "session")])
 }
 fn run_cases(cases: &[(&str, &str)]) -> Test {
     let mut nonce = [0; 16];
@@ -398,6 +402,14 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
         let path = tmp.join(&name).join(mode);
         dir.mkdir("private")?;
         let keys = dir.mkdir("keys")?;
+        let profile = dir.mkdir("profile")?;
+        let vault = rlq_vault::layout::Vault::create(
+            &dir,
+            "vault",
+            "test",
+            &profile.identity_key(true)?,
+            b"fixture",
+        )?;
         dir.put_new("unrelated", b"unrelated")?;
         dir.put_new(
             "approved (fixture).dylib",
@@ -410,6 +422,9 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
         if !matches!(mode, "cancel" | "crash") {
             dir.put_new(mode, b"flag")?;
         }
+        if mode == "foreign" {
+            dir.put_new("session", b"flag")?;
+        }
         if mode == "crash" {
             let mut owner = fixture("owner")?
                 .current_dir(&path)
@@ -418,6 +433,12 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
             assert_eq!(owner.wait()?.code(), Some(37));
         } else {
             let mut job = start(&path)?;
+            if mode == "writer" {
+                until(|| path.join("private/descendant").exists())?;
+                let tx = vault.writer(profile.local_id(true)?)?;
+                tx.record(vault.id, rlq_vault::fsx::Phase::Intent, "engines_repair")?;
+                dir.put_new("swapped", b"flag")?;
+            }
             if mode == "swap" {
                 until(|| path.join("private/descendant").exists())?;
                 fs::remove_file(path.join("approved (fixture).dylib"))?;
@@ -482,7 +503,7 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
         assert_eq!(fs::read_to_string(path.join("stopped"))?, expected);
         let socket = path.join("private/engine.sock");
         match mode {
-            "health" | "session" | "stalled" | "redirect" => {
+            "health" | "session" | "foreign" | "stalled" | "redirect" => {
                 assert!(!socket.try_exists()?, "left socket for {mode}")
             }
             "impostor" | "rebind" => assert!(socket.symlink_metadata()?.file_type().is_socket()),
