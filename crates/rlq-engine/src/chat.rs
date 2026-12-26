@@ -90,6 +90,36 @@ pub fn terminal(line: &str, history: bool) -> Input<'_> {
         _ => Input::Prompt(line),
     }
 }
+/// Shared bounds apply before display or adding generated text to later turns.
+#[derive(Default)]
+pub struct ResponseBudget {
+    frames: usize,
+    bytes: usize,
+}
+impl ResponseBudget {
+    pub fn consume(&mut self, event: &serde_json::Value) -> Result<String, Denied> {
+        self.frames = self.frames.checked_add(1).ok_or(Denied::Limit)?;
+        if self.frames > 65536 {
+            return Err(Denied::Limit);
+        }
+        if event.get("error").is_some() {
+            return Err(Denied::Unavailable);
+        }
+        if let Some(value) = event
+            .pointer("/choices/0/delta/content")
+            .filter(|v| !v.is_null())
+            && value.as_str().ok_or(Denied::BadRequest)?.len() > 65536
+        {
+            return Err(Denied::Limit);
+        }
+        let text = visible_delta(event).unwrap_or_default();
+        self.bytes = self.bytes.checked_add(text.len()).ok_or(Denied::Limit)?;
+        if self.bytes > 1 << 20 {
+            return Err(Denied::Limit);
+        }
+        Ok(text)
+    }
+}
 pub fn visible_delta(event: &serde_json::Value) -> Option<String> {
     let text = event.pointer("/choices/0/delta/content")?.as_str()?;
     Some(

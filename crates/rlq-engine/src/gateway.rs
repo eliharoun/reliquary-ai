@@ -392,9 +392,8 @@ fn declared_and_received_lengths_must_agree() -> Result<(), Denied> {
     Ok(())
 }
 
-#[cfg(feature = "gateway-http")]
 impl Gateway {
-    pub(crate) fn chat_request(
+    pub fn chat_request(
         &self,
         prompt: &str,
         turns: &[[String; 2]],

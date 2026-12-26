@@ -1,6 +1,6 @@
 //! Private, single-session browser transport. Only the fixed asset map and
 //! two session routes are reachable. The browser never sees an API key.
-use super::{HEADERS, Session, visible_delta};
+use super::{HEADERS, ResponseBudget, Session};
 use crate::gateway::{Denied, Dispatch, Gateway};
 use axum::body::{Body, to_bytes};
 use futures_util::{Stream, StreamExt};
@@ -87,30 +87,12 @@ fn deny(error: Denied) -> Response<Body> {
     reply(code, TEXT, Body::empty())
 }
 fn answers(events: impl Stream<Item = Result<Value, Denied>> + Send + 'static) -> Body {
-    let mut bytes = 0usize;
-    let mut frames = 0usize;
+    let mut budget = ResponseBudget::default();
     let chunks = events
         .map(move |event| {
-            frames += 1;
-            if frames > 65536 {
-                return Err(io::ErrorKind::InvalidData.into());
-            }
-            let event = event.map_err(|_| io::ErrorKind::InvalidData)?;
-            if event
-                .pointer("/choices/0/delta/content")
-                .and_then(Value::as_str)
-                .is_some_and(|s| s.len() > 65536)
-            {
-                return Err(io::ErrorKind::InvalidData.into());
-            }
-            let text = visible_delta(&event).unwrap_or_default();
-            bytes = bytes
-                .checked_add(text.len())
-                .ok_or(io::ErrorKind::InvalidData)?;
-            if bytes > 1 << 20 {
-                return Err(io::ErrorKind::InvalidData.into());
-            }
-            Ok::<_, io::Error>(text)
+            event
+                .and_then(|e| budget.consume(&e))
+                .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))
         })
         .filter_map(|item| {
             ready(match item {

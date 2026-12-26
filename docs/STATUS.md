@@ -758,3 +758,20 @@ Actions, CLI, README, locale and PTY tests updated. Initial terminal test reprod
 ### 2.3 Verify private runtime cache data and stage bounded copies
 
 Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated. Initial inventory lacked cache fields. Verified both aliases, permission refusal, altered library, extra file, bad signature, symlink, changed source, competing plans and changed cache. Format, policy, schema, Clippy, build, 142 default tests, deny, offline CLI Clippy, four target checks, diff, fit, terminal, onboarding, model choice, picker and language exited 0. Ten opt-in tests excluded. Interrupted private staging can remain. No execution authority, real release trust, loader proof or approved launch integration yet.
+
+## Deferred engineering review after 606c492
+
+This updates the earlier backlog after 6f954ae. The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+
+| Stage | Current engineering gaps | Deferred qualification |
+| --- | --- | --- |
+| 1 | Secure Windows writes, physical device identity, recovery of interrupted staging, remaining source and transport faults, platform packaging, further accessibility and storage recommendations. Settings now include the gateway port. The terminal handles connected drive selection, estimated volume space, first save and ambiguous model names. | Clean installs, independent portable recovery, separate drives and supervised faults. |
+| 2 | Trusted stable asset installation and repair coverage, executable and transitive loader verification, supervised generation, isolation, gateway startup, persistent opt-in history with clearing, provider imports and integration of the private cache and chat adapters. Cache materialization is a library operation. Inventory inspection never creates the cache. | Independently trusted release material and cross-host offline generation on the target matrix. |
+| 3 | Curated ratings and recommendations, independent storage evidence, live runtime switching, conversion using verified tools and sealing derived outputs. | Sustained transfers, real clock and sleep transitions, accessibility trials and five consenting participants. English only by owner decision. |
+| 4 | Claude Code installation and client routing, external helper consent and execution, monitored model evaluations, live comparisons and judging with approved report delivery. Cached estimates and scoped job inspection are implemented. | Isolated installed clients, real loaded providers, three complete qualifying CPU runs and measured comparison reports. |
+
+The owner and environment inputs under the deferred gate review after e0b2c1a still apply. The single large Gemma verification was already used. No repeat transfer, real credential, change to an installed client or publication is required for ongoing local work.
+
+### 2.6 Stream bounded terminal conversations through the scoped gateway
+
+Actions, gateway, chat, locale, status matrix and synthetic tests updated. The terminal adapter passed help, new, save, quit, history disabled, cancellation, revocation, hidden reasoning, controls, malformed tool events, oversized responses and premature termination. Format, policy, schema, Clippy, locked build, 145 default tests by suite totals, deny, offline CLI Clippy, four target checks, language, terminal, ask, fit, runtime inventory and diff exited 0. Of ten opt-in tests excluded from the default run, three socket tests and the private headless Chrome test passed separately. A synthetic backend and in-memory save callback were used. Verified CLI generation, transport deadlines and local transcript storage and clearing remain open.

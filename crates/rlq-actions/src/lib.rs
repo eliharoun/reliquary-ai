@@ -105,3 +105,5 @@ pub async fn browser_chat(model: &str) -> std::io::Result<rlq_engine::chat::http
     rlq_engine::chat::http::Browser::bind(model, chat_asset).await
 }
 pub mod brain;
+mod terminal_chat;
+pub use terminal_chat::{SaveTranscript, terminal_chat};
