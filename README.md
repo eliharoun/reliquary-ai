@@ -268,6 +268,10 @@ A CUDA target includes its runtime companion. This command stores one new
 version with private non-executable payloads and recovery data. It refuses
 existing versions, including incomplete ones. A failed write may leave
 private staging data. If interrupted, inspect the vault before retrying.
+If the version is absent, preview the same add command again with the
+original files and signer. A new plan with `reuse_staged` set to true
+rechecks a complete staged copy and shows zero new copy bytes. Review
+that plan before approving it. Incomplete extractions remain separate.
 After verifying the staged files, this computer signs their recovery
 digests and stores the receipts in its private catalogue before moving
 the version into place. It checks the installed files and receipts again.

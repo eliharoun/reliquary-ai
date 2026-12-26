@@ -109,6 +109,8 @@ pub enum Input {
     },
     AddEngine {
         version: String,
+        staging: String,
+        reuse_staged: bool,
         target: Option<String>,
         all: bool,
         signer: String,

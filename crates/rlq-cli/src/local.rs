@@ -1377,9 +1377,14 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         } => vec![t("engine-external-risk"), t("engine-repair-risk")],
         Input::RepairEngine { .. } => vec![t("engine-repair-risk")],
         Input::AddEngine {
-            missing_digests, ..
+            missing_digests,
+            reuse_staged,
+            ..
         } => {
             let mut warnings = vec![t("engine-add-risk")];
+            if *reuse_staged {
+                warnings.push(t("engine-reuse"));
+            }
             if !missing_digests.is_empty() {
                 warnings.push(t("engines-no-digest"));
             }

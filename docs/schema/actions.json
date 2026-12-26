@@ -1619,7 +1619,13 @@
             },
             "type": "array"
           },
+          "reuse_staged": {
+            "type": "boolean"
+          },
           "signer": {
+            "type": "string"
+          },
+          "staging": {
             "type": "string"
           },
           "target": {
@@ -1635,6 +1641,8 @@
         "required": [
           "action",
           "version",
+          "staging",
+          "reuse_staged",
           "all",
           "signer",
           "commit",
@@ -2968,7 +2976,13 @@
                 },
                 "type": "array"
               },
+              "reuse_staged": {
+                "type": "boolean"
+              },
               "signer": {
+                "type": "string"
+              },
+              "staging": {
                 "type": "string"
               },
               "target": {
@@ -2984,6 +2998,8 @@
             "required": [
               "action",
               "version",
+              "staging",
+              "reuse_staged",
               "all",
               "signer",
               "commit",

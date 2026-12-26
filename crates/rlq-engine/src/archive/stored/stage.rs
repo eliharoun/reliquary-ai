@@ -31,6 +31,18 @@ impl<'a> StagePlan<'a> {
         target: &str,
         signer: &'a str,
     ) -> Result<Self, Failure> {
+        Self::inspect(source, staging, version, target, signer, true)
+    }
+    // A whole-version plan can reuse verified staging. It checks the
+    // aggregate cost once the exact selection and reuse state are known.
+    pub(super) fn inspect(
+        source: &'a Directory,
+        staging: &'a Directory,
+        version: &str,
+        target: &str,
+        signer: &'a str,
+        allocate: bool,
+    ) -> Result<Self, Failure> {
         staging.require_local_write()?;
         if source.identity() == staging.identity() {
             return Err(Payload);
@@ -56,11 +68,11 @@ impl<'a> StagePlan<'a> {
             stamp,
             peak: 0,
         };
-        plan.peak = plan.space()?;
+        plan.peak = plan.space(allocate)?;
         plan.scan(|_, _| Ok(()))?;
         Ok(plan)
     }
-    fn space(&self) -> Result<u64, Failure> {
+    fn space(&self, allocate: bool) -> Result<u64, Failure> {
         let (unit, free) = self.staging.available()?;
         let dirs = unit
             .checked_mul(self.inv.directories.len() as u64 + 3)
@@ -73,7 +85,7 @@ impl<'a> StagePlan<'a> {
         space(
             sizes.chain(self.manifest.assets()?.sizes()),
             unit,
-            free,
+            if allocate { free } else { u64::MAX },
             false,
         )
         .map_err(|_| Failure::Space)
@@ -125,7 +137,7 @@ impl<'a> StagePlan<'a> {
     /// partial directory. Never expose that directory as a runtime.
     pub fn stage(self) -> Result<Staged, Failure> {
         self.current()?;
-        if self.space()? != self.peak {
+        if self.space(true)? != self.peak {
             return Err(Failure::Space);
         }
         let mut salt = [0; 16];

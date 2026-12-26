@@ -578,3 +578,4 @@ engine-release-risk = This releases retention for this version. Models may lose 
 engines-unavailable = No matching file is listed for this target.
 engine-cleanup = Removal was interrupted. Review the remaining staged files before deleting them.
 engine-removal-pending = Removal may be unfinished. Review engines remove with --dry-run.
+engine-reuse = Reuse the verified staged version without copying it again.

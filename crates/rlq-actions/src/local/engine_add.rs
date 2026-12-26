@@ -113,9 +113,13 @@ impl Context {
             .map_err(fault)?;
         let commit = plan.source().commit.clone();
         let missing_digests = missing(&plan);
+        let reuse_staged = plan.reusing();
+        let staging = plan.ready_name().to_string();
         self.engine_source = Some(source);
         self.engine_key = Some(key);
         Ok(Input::AddEngine {
+            staging,
+            reuse_staged,
             version,
             signer,
             target,
@@ -130,6 +134,8 @@ impl Context {
         apply: Option<(&Plan, &mut Catalogue, Uuid, Uuid, &Directory)>,
     ) -> Result<Review> {
         let Input::AddEngine {
+            staging,
+            reuse_staged,
             version,
             signer,
             target,
@@ -165,6 +171,9 @@ impl Context {
         if plan.source().commit != *commit || missing(&plan) != *missing_digests {
             return Err(Fault::Changed);
         }
+        if plan.ready_name() != staging || plan.reusing() != *reuse_staged {
+            return Err(Fault::Changed);
+        }
         let mut bytes = plan.source().asset_bytes;
         let mut files = vec![Selection {
             path: "source.tar.gz".into(),
@@ -178,6 +187,9 @@ impl Context {
                 size: t.asset_bytes,
                 sha256: t.asset_sha256.clone(),
             });
+        }
+        if plan.reusing() {
+            bytes = 0;
         }
         let peak = plan.peak_bytes;
         let home = self.local(false)?;

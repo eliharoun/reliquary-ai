@@ -106,10 +106,15 @@ fn summary(p: &Plan) -> String {
             signer,
             commit,
             missing_digests,
+            reuse_staged,
+            staging,
             ..
         } => {
             field(&mut rows, "engine-release", version);
             field(&mut rows, "engine-commit", commit);
+            if *reuse_staged {
+                field(&mut rows, "engine-reuse", staging);
+            }
             field(&mut rows, "engine-signer", signer);
             for item in &p.files {
                 field(&mut rows, "engine-archive", &item.path);

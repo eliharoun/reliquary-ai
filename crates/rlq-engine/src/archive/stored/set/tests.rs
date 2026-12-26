@@ -55,7 +55,17 @@ fn version_review_and_atomic_handoff() -> Result<(), Failure> {
         [mac, "source", win]
     );
     assert!(single.verify(&item.directory).is_err());
+    assert!(!plan.reusing());
+    assert!(item.name.ends_with(".ready"));
+    assert!(plan.stage().is_err());
+    let retry = BundlePlan::prepare(&input, &stage, version, KEY, &[mac, win])?;
+    assert!(retry.reusing() && retry.peak_bytes < plan.peak_bytes);
+    assert!(!BundlePlan::review(&input, &stage, version, KEY, false, Some(mac))?.reusing());
+    let reused = retry.stage()?;
+    assert_eq!(reused.directory.identity(), item.directory.identity());
+    assert_eq!(stage.entries()?.len(), 1);
     stage.promote(&item.name, item.directory.identity(), &dest, version)?;
+    assert!(retry.stage().is_err());
     let installed = dest.child(version)?;
     plan.verify(&installed)?;
     installed.child(win)?.put_new("extra", b"bad")?;

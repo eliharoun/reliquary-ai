@@ -102,6 +102,37 @@ def exercise(root):
     call(*replay, *args, status=4)
     call(*args, "--yes", status=4)
     assert before == snapshot()
+    # Recreate the state after complete staging and before the final rename.
+    assert not plan["input"]["reuse_staged"]
+    stage = vault/".reliquary/staging"/plan["input"]["staging"]
+    assert stage.parent == vault/".reliquary/staging" and stage.name.endswith(".ready")
+    old_inode = installed.stat().st_ino
+    installed.rename(stage)
+    before = snapshot()
+    retry = call(*args, "--dry-run")
+    assert retry["input"]["reuse_staged"] and retry["copy_bytes"] == 0
+    assert retry["peak_bytes"] < plan["peak_bytes"] and retry["files"] == plan["files"]
+    assert snapshot() == before
+    saved.write_text(json.dumps(retry))
+    foreign_entry = stage/"unexpected"
+    foreign_entry.write_bytes(b"keep")
+    before = snapshot()
+    call(*replay, *args, status=6)
+    assert before == snapshot()
+    foreign_entry.unlink()
+    staged_payload = stage/target/"payload/bin/llama-server"
+    intact = staged_payload.read_bytes()
+    staged_payload.write_bytes(b"changed")
+    call(*args,"--dry-run",status=6)
+    staged_payload.write_bytes(intact)
+    archive.write_bytes(original[:-1]+bytes([original[-1]^1]))
+    call(*args,"--dry-run",status=6)
+    archive.write_bytes(original)
+    assert not installed.exists()
+    saved.write_text(json.dumps(call(*args, "--dry-run")))
+    call(*replay,*args)
+    assert installed.stat().st_ino == old_inode and not stage.exists()
+    before = snapshot()
     repair = ["engines", "repair", version, "--verify-key", KEY]
     clean = call(*repair, "--dry-run")
     assert clean["peak_bytes"] == 0 and all(x["intact"] for x in clean["engine_damage"])
@@ -233,24 +264,38 @@ def exercise(root):
     assert "engine_recovery" not in json.loads((root/"state/drives.json").read_bytes())
 
 
-def interrupt_installation(env, vault, args):
+def interrupt_installation(cli, env, vault, args):
     import time
     command = ["target/debug/reliquary", "--vault", vault, "--json", "--yes", *args]
     version = vault/"engines/llama.cpp/v1.2.3"
-    with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
-        try:
-            deadline = time.monotonic() + 120
-            while not version.exists() and child.poll() is None and time.monotonic() < deadline:
-                time.sleep(0.001)
-            if child.poll() is not None:
-                stdout, stderr = child.communicate()
-                raise AssertionError((child.returncode, stdout[:500], stderr[:250]))
-            assert version.is_dir()
-        finally:
-            if child.poll() is None:
-                child.kill()
-            child.communicate(timeout=10)
-        assert child.returncode < 0
+    initial = cli(*args, "--dry-run")
+    stage = vault/".reliquary/staging"/initial["input"]["staging"]
+    assert stage.parent == vault/".reliquary/staging" and not initial["input"]["reuse_staged"]
+
+    def stop_on(path):
+        with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            try:
+                deadline = time.monotonic() + 120
+                while not path.exists() and child.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.001)
+                if child.poll() is not None:
+                    stdout, stderr = child.communicate()
+                    raise AssertionError((child.returncode, stdout[:500], stderr[:250]))
+                assert path.is_dir()
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                child.communicate(timeout=10)
+            assert child.returncode < 0
+
+    stop_on(stage)
+    assert not version.exists() and stage.is_dir()
+    original = stage.stat().st_ino
+    retry = cli(*args, "--dry-run")
+    assert retry["input"]["reuse_staged"] and retry["copy_bytes"] == 0
+    assert retry["peak_bytes"] < initial["peak_bytes"]
+    stop_on(version)
+    assert version.stat().st_ino == original and not stage.exists()
     private = Path(env["RELIQUARY_HOME"])/"drives.json"
     descriptor = json.loads((vault/".reliquary/vault.json").read_bytes())
     records = json.loads(private.read_bytes()).get("engine_recovery", {})
@@ -401,7 +446,7 @@ def matrix(root, interrupt=False):
         assert not (vault/"engines").exists()
         sign(path, signed)
         if mode and interrupt:
-            interrupt_installation(env, vault, args)
+            interrupt_installation(cli, env, vault, args)
             cli(*args, "--yes", status=4)
         else:
             cli(*args, "--yes")
@@ -462,7 +507,10 @@ def matrix(root, interrupt=False):
         assert [e["phase"] for e in events if e["action"] == "engines_repair"] == ["intent", "completed"]
         adds = [e["phase"] for e in events if e["action"] == "engines_add"]
         if mode and interrupt:
-            assert adds in (["intent", "prepared"], ["intent", "prepared", "promoted"])
+            assert adds.count("intent") == 2
+            split = adds.index("intent", 1)
+            assert adds[:split] in (["intent"], ["intent", "prepared"])
+            assert adds[split:] in (["intent", "prepared"], ["intent", "prepared", "promoted"])
         else:
             assert adds == ["intent", "prepared", "promoted", "completed"]
 

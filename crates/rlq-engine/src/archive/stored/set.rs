@@ -9,6 +9,8 @@ pub struct BundlePlan<'a> {
     source: SourceEvidence,
     targets: Vec<Target>,
     pub peak_bytes: u64,
+    ready: String,
+    reuse: Option<(u64, u64)>,
     #[serde(skip)]
     input: &'a Directory,
     #[serde(skip)]
@@ -56,6 +58,19 @@ fn selection(all: bool, only: Option<&str>) -> Result<Vec<&'static str>, Failure
     }
 }
 impl<'a> BundlePlan<'a> {
+    pub fn ready_name(&self) -> &str {
+        &self.ready
+    }
+    pub fn reusing(&self) -> bool {
+        self.reuse.is_some()
+    }
+    fn ready_dir(&self) -> Result<Option<Directory>, Failure> {
+        match self.staging.child(&self.ready) {
+            Ok(dir) => Ok(Some(dir)),
+            Err(rlq_vault::fsx::Failure(std::io::ErrorKind::NotFound)) => Ok(None),
+            Err(err) => Err(err.into()),
+        }
+    }
     pub fn targets(&self) -> &[Target] {
         &self.targets
     }
@@ -94,7 +109,7 @@ impl<'a> BundlePlan<'a> {
         let mut targets = Vec::new();
         for id in ids {
             let dir = input.child(id)?;
-            let p = StagePlan::review(&dir, staging, version, id, signer)?;
+            let p = StagePlan::inspect(&dir, staging, version, id, signer, false)?;
             let m = &p.manifest;
             if m.commit != source.commit {
                 return Err(Payload);
@@ -117,9 +132,11 @@ impl<'a> BundlePlan<'a> {
                 expanded_bytes: p.inv.total,
             });
         }
-        rlq_vault::fsx::space([peak_bytes], unit, free, false).map_err(|_| Failure::Space)?;
-        input.verify()?;
-        Ok(Self {
+        let fingerprint = records::digest(
+            &serde_json::to_vec(&(version, signer, &source.manifest_sha256, &targets))
+                .map_err(|_| Payload)?,
+        );
+        let mut bundle = Self {
             input,
             staging,
             version,
@@ -127,7 +144,21 @@ impl<'a> BundlePlan<'a> {
             targets,
             peak_bytes,
             signer,
-        })
+            ready: format!(".version-{fingerprint}.ready"),
+            reuse: None,
+        };
+        // A matching name only locates a candidate. Rebuild all expected
+        // recovery data, verify membership and compare the signed manifests.
+        if let Some(dir) = bundle.ready_dir()? {
+            bundle.verify(&dir)?;
+            let id = dir.identity();
+            bundle.reuse = Some((id.device, id.inode));
+            bundle.peak_bytes = unit.checked_mul(8).ok_or(Failure::Space)?;
+        }
+        rlq_vault::fsx::space([bundle.peak_bytes], unit, free, false)
+            .map_err(|_| Failure::Space)?;
+        input.verify()?;
+        Ok(bundle)
     }
     pub fn verify(&self, root: &Directory) -> Result<(), Failure> {
         self.proofs(root).map(drop)
@@ -179,6 +210,37 @@ impl<'a> BundlePlan<'a> {
         if source.evidence().manifest_sha256 != self.source.manifest_sha256 {
             return Err(Authentication);
         }
+        let previous = self.ready_dir()?;
+        if let Some(expected) = self.reuse {
+            let directory = previous.ok_or(Payload)?;
+            let id = directory.identity();
+            if (id.device, id.inode) != expected {
+                return Err(Payload);
+            }
+            for t in &self.targets {
+                let dir = self.input.child(&t.target)?;
+                let p = StagePlan::inspect(
+                    &dir,
+                    self.staging,
+                    self.version,
+                    &t.target,
+                    self.signer,
+                    false,
+                )?;
+                if records::digest(&p.raw) != t.manifest_sha256 {
+                    return Err(Authentication);
+                }
+            }
+            let proofs = self.proofs(&directory)?;
+            return Ok(PendingVersion {
+                name: self.ready.clone(),
+                directory,
+                proofs,
+            });
+        }
+        if previous.is_some() {
+            return Err(Payload);
+        }
         let mut salt = [0; 16];
         getrandom::fill(&mut salt).map_err(|_| Payload)?;
         let name = format!(".version-{}.partial", records::digest(&salt));
@@ -195,9 +257,15 @@ impl<'a> BundlePlan<'a> {
                 .promote(&item.name, item.directory.identity(), &directory, &t.target)?;
         }
         let proofs = self.proofs(&directory)?;
+        self.staging
+            .promote(&name, directory.identity(), self.staging, &self.ready)?;
+        let ready = self.staging.child(&self.ready)?;
+        if ready.identity() != directory.identity() {
+            return Err(Payload);
+        }
         Ok(PendingVersion {
-            name,
-            directory,
+            name: self.ready.clone(),
+            directory: ready,
             proofs,
         })
     }
