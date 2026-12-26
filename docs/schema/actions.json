@@ -1078,6 +1078,11 @@
       },
       "InputSummary": {
         "properties": {
+          "context": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "inputs_sha256": {
             "type": "string"
           },
@@ -1093,6 +1098,7 @@
           }
         },
         "required": [
+          "context",
           "weight_files",
           "weight_bytes",
           "inputs_sha256"
@@ -4966,6 +4972,11 @@
       },
       "InputSummary": {
         "properties": {
+          "context": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "inputs_sha256": {
             "type": "string"
           },
@@ -4981,6 +4992,7 @@
           }
         },
         "required": [
+          "context",
           "weight_files",
           "weight_bytes",
           "inputs_sha256"
@@ -5303,6 +5315,11 @@
       },
       "InputSummary": {
         "properties": {
+          "context": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "inputs_sha256": {
             "type": "string"
           },
@@ -5318,6 +5335,7 @@
           }
         },
         "required": [
+          "context",
           "weight_files",
           "weight_bytes",
           "inputs_sha256"

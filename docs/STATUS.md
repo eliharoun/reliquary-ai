@@ -1059,3 +1059,7 @@ The initial preview lacked server_sha256. Signed synthetic previews on both alia
 ### 2.3 Bind text watcher inputs to verified vault shards
 
 The initial split fixture used incorrect metadata widths. After correction the previous CLI lacked inputs. Synthetic loopback tests passed independent digest comparison for reversed shard order, missing and restored pin, altered last shard, single-file providers, signed runtimes and 256 MiB reads. Fit, terminal, language, comparison, ask, orphan and supervised gateway tests, formatting, policy, regenerated schema, Clippy including offline CLI, locked build, four CLI and three transport checks, deny, diff and 187 workspace tests passed with 23 ignored. CI was edited but not run. No model executed and protected staging, production owner handoff and real loader checks remain pending.
+
+### 2.3 Construct Unix server arguments from verified chat inputs
+
+The prior preview lacked context. The synthetic child checked the full argument sequence. Default 4096, requested 512, unsupported 4097, hostile slug, provider, signed selection, split GGUF, 256 MiB sample, macOS isolation, orphan, supervised gateway, fit, language, terminal, comparison and ask trials passed. Format, policy, regenerated schema, Clippy including offline CLI, locked build, four CLI and three transport checks, deny, diff and 188 workspace tests passed with 23 ignored. No real llama-server ran and release-specific argument semantics, trusted handoff, protected staging and loader qualification remain pending.

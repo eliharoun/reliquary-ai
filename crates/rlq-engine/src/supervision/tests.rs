@@ -54,6 +54,32 @@ fn leader() -> Test {
         return Err("missing key".into());
     };
     assert_eq!(flag, "--api-key-file");
+    let cwd = env::current_dir()?;
+    let tail = args
+        .splitn(2, |s| s == "--")
+        .nth(1)
+        .ok_or("missing harness separator")?;
+    assert_eq!(
+        tail,
+        [
+            OsString::from("--model"),
+            cwd.with_file_name("watch-fixture").into_os_string(),
+            "--host".into(),
+            cwd.join("engine.sock").into_os_string(),
+            "--cors-origins".into(),
+            "localhost".into(),
+            "--offline".into(),
+            "--no-ui".into(),
+            "--fit".into(),
+            "on".into(),
+            "--ctx-size".into(),
+            "2048".into(),
+            "--alias".into(),
+            "demo".into(),
+            "--api-key-file".into(),
+            key_path.clone(),
+        ]
+    );
     let file = Path::new(key_path);
     assert_eq!(
         file.parent(),
@@ -131,28 +157,19 @@ fn watcher() -> Test {
     let mut spec = Launch {
         application_offline: true,
         #[cfg(feature = "gateway-http")]
-        scope: Scope {
-            model: "demo".into(),
-            routes: [
-                "/v1/completions",
-                "/v1/chat/completions",
-                "/v1/messages",
-                "/v1/messages/count_tokens",
-                "/v1/responses",
-                "/v1/embeddings",
-            ]
-            .map(String::from)
-            .into(),
-        },
+        routes: [
+            "/v1/completions",
+            "/v1/chat/completions",
+            "/v1/messages",
+            "/v1/messages/count_tokens",
+            "/v1/responses",
+            "/v1/embeddings",
+        ]
+        .map(String::from)
+        .into(),
         inputs: SelectedInputs::fixture(vec![input]),
         payload,
         code: SelectedCode::fixture(server, vec![library]),
-        arguments: vec![
-            "--ignored".into(),
-            "--exact".into(),
-            "supervision::tests::leader".into(),
-            "--".into(),
-        ],
         keys: Directory::absolute(&cwd.with_file_name("keys"))?.identity(),
         cwd,
         expected,

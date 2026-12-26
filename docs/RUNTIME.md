@@ -49,7 +49,7 @@ The watcher accepts that internal selection, binds its relative paths once below
 
 After a full check and a preliminary fit, the local run preview and offline drill recheck the independent local pin, signed copies, directory identity and file stamps against that check. The same GGUF selection rules used during sealing must reproduce the signed entry as the first shard of one complete variant. The first shard must provide tokenizer and chat template metadata. Signed weight roles must agree with classification. The text watcher receives only the ordered weights. It cannot take a caller-defined list of paths. Projectors, adapters, external templates and helper files receive no read permission through this selection.
 
-The preview reports the weight count and total size. Its input digest is SHA-256 over compact UTF-8 JSON containing one array per shard in numeric order, each holding the signed vault-relative path, byte length and SHA-256. Only the aggregate digest appears in the report. The watcher must still hash every selected file before starting the child. No summary can grant execution or replace a current full check.
+The preview reports the weight count, total size and context used for the fit estimate. The selected inputs retain that nonzero context, checked against the primary GGUF limit when available, and the authenticated slug. Option-like slugs and contexts outside the 32-bit unsigned range cannot be passed to the watcher. Its input digest is SHA-256 over compact UTF-8 JSON containing one array per shard in numeric order, each holding the signed vault-relative path, byte length and SHA-256. Only the aggregate digest appears in the report. The watcher must still hash every selected file before starting the child. No summary can grant execution or replace a current full check.
 
 ## Starting and supervising
 
@@ -64,6 +64,8 @@ llama-server --model <first-shard> [--mmproj <projector>]
   --api-key-file <private-file> --cors-origins localhost --offline --no-ui
   --fit on --ctx-size <context> --alias <slug>
 ```
+
+The private Unix watcher constructs the text server argument list itself. It uses the first verified model shard, the absolute engine.sock path in its private working directory and the separately created key file. The socket contract has no TCP port or TCP fallback. It fixes the origin to localhost, requests offline operation, disables the server UI and requests fitting. The alias matches the gateway model and comes from the signed slug. Only the selected context is supplied. There is no arbitrary argument field. The synthetic subprocess fixture checks every argument after its test harness separator. It cannot establish release compatibility. The production constructor remains unavailable pending a qualified version, loader checks and trusted handoff.
 
 Poll /health. Treat tested 503 as loading and 200 as ready. Bind readiness to this child and endpoint. Record actual progress, loading errors and memory pressure. Stop if it exits or makes no progress for ten minutes. Translate insufficient memory, unsupported architecture and damaged input into safe next commands. Check shutdown, key deletion and cache isolation.
 

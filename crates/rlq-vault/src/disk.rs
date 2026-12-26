@@ -17,6 +17,7 @@ use std::{
 use uuid::Uuid;
 pub mod assets;
 mod chat;
+pub use chat::ChatInputs;
 mod rate;
 pub use rate::{SAMPLE_BYTES, inspect_run};
 mod runtime_removal;
@@ -489,6 +490,7 @@ fn archive_text() -> Result<String> {
 /// Validate inert payloads after copying and before signing. A generic
 /// archive makes no structural claims and can preserve unknown formats.
 struct Selected {
+    context_limit: Option<u64>,
     weights: Vec<String>,
     tokenizer: bool,
     template: bool,
@@ -570,6 +572,7 @@ fn select_gguf<'a>(payload: &Directory, files: impl Iterator<Item = &'a str>) ->
     let path = variants.first().and_then(|v| v.paths.first()).ok_or(BAD)?;
     let primary = candidates.iter().find(|c| c.path == *path).ok_or(BAD)?;
     Ok(Selected {
+        context_limit: primary.facts.context,
         weights: variants
             .first()
             .ok_or(BAD)?

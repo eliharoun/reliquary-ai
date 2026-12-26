@@ -44,15 +44,54 @@ use assets::Assets;
 pub struct Launch {
     application_offline: bool,
     #[cfg(feature = "gateway-http")]
-    scope: Scope,
+    routes: Vec<String>,
     inputs: SelectedInputs,
     code: SelectedCode,
     payload: PathBuf,
-    arguments: Vec<OsString>,
     cwd: PathBuf,
     expected: Object,
     keys: Object,
 }
+impl Launch {
+    // Intended Unix text contract only. No release has yet been qualified.
+    // A socket endpoint has no TCP port and must never fall back to TCP.
+    fn server_args(&self, key: &std::path::Path) -> io::Result<[OsString; 16]> {
+        let model = &self
+            .inputs
+            .files()
+            .first()
+            .ok_or(io::ErrorKind::PermissionDenied)?
+            .path;
+        let endpoint = self.cwd.join("engine.sock");
+        std::os::unix::net::SocketAddr::from_pathname(&endpoint)?;
+        if !model.is_absolute()
+            || !endpoint.is_absolute()
+            || !key.is_absolute()
+            || key.parent() != Some(self.cwd.with_file_name("keys").as_path())
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok([
+            "--model".into(),
+            model.into(),
+            "--host".into(),
+            endpoint.into(),
+            "--cors-origins".into(),
+            "localhost".into(),
+            "--offline".into(),
+            "--no-ui".into(),
+            "--fit".into(),
+            "on".into(),
+            "--ctx-size".into(),
+            self.inputs.context().to_string().into(),
+            "--alias".into(),
+            self.inputs.alias().into(),
+            "--api-key-file".into(),
+            key.into(),
+        ])
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum End {
     OwnerLost,
@@ -320,10 +359,10 @@ impl Watcher {
         probe::bounded_descriptors()?;
         assets.check()?;
         self.check()?;
+        #[cfg(test)]
+        command.args(["--ignored", "--exact", "supervision::tests::leader", "--"]);
         let child = command
-            .args(spec.arguments)
-            .arg("--api-key-file")
-            .arg(path)
+            .args(spec.server_args(&path)?)
             .current_dir(&spec.cwd)
             .env_clear()
             .env("LC_ALL", "C")
@@ -337,7 +376,10 @@ impl Watcher {
             assets,
             evidence,
             #[cfg(feature = "gateway-http")]
-            scope: spec.scope,
+            scope: Scope {
+                model: spec.inputs.alias().to_owned(),
+                routes: spec.routes,
+            },
             #[cfg(feature = "gateway-http")]
             ready: false,
             #[cfg(feature = "gateway-http")]

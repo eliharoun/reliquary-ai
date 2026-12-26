@@ -1079,6 +1079,9 @@ fn text(data: &Value) -> String {
                 safe(hash)
             ));
         }
+        if let Some(context) = data.pointer("/inputs/context").and_then(Value::as_u64) {
+            message.push_str(&format!("\n{}  {context}", t("fit-context")));
+        }
         if let Some(sample) = data.get("drive_read") {
             drive_summary(&mut message, sample);
         }

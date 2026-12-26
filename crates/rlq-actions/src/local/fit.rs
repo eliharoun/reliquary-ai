@@ -282,6 +282,7 @@ impl Context {
                 .pointer(key)
                 .and_then(|x| x.as_str())
         };
+        let mut inputs = None;
         let status = if field("/variant/purpose") != Some("ready") {
             RunStatus::ArchiveOnly
         } else if field("/capabilities/chat") == Some("incomplete") {
@@ -306,18 +307,22 @@ impl Context {
                 match row.rating {
                     rlq_fit::Rating::TooLarge => RunStatus::TooLarge,
                     _ if row.qualified => RunStatus::Unsupported,
-                    _ => RunStatus::MissingRuntime,
+                    _ => {
+                        let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
+                        let root = self.vault.join("models").join(&model.location);
+                        let (_, summary) = rlq_engine::inputs::SelectedInputs::review(
+                            &check,
+                            vault,
+                            &local,
+                            dir,
+                            &root,
+                            row.context,
+                        )?;
+                        inputs = Some(summary);
+                        RunStatus::MissingRuntime
+                    }
                 }
             }
-        };
-        let inputs = if matches!(status, RunStatus::MissingRuntime) {
-            let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
-            let root = self.vault.join("models").join(&model.location);
-            let (_, summary) =
-                rlq_engine::inputs::SelectedInputs::review(&check, vault, &local, dir, &root)?;
-            Some(summary)
-        } else {
-            None
         };
         Ok(RunCheck {
             inputs,

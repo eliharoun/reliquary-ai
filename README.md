@@ -274,7 +274,7 @@ rlq --offline run MODEL --verify-key KEY --engine-version v1.2.3 --dry-run
 
 An eligible model can return `runtime_checks_pending` with the selected version, target, commit and inventory digests. The preview checks Apple Silicon Metal or a native Ubuntu CPU target. An explicit pin never falls back. A missing target or higher minimum OS can exclude a version. Damaged data or a failed signature stops selection. No program is launched. Loader, operating system trust and isolation checks are still required.
 
-For a text model that passes the preliminary checks, the preview and offline drill show the number of verified weight files, their total size and a SHA-256 for the ordered list. This digest covers the signed file names, lengths and hashes across all shards. The individual paths stay private. A selected engine also shows its server SHA-256, signed library count and combined code size.
+For a text model that passes the preliminary checks, the preview and offline drill show the context in tokens, the number of verified weight files, their total size and a SHA-256 for the ordered list. This digest covers the signed file names, lengths and hashes across all shards. The individual paths stay private. A selected engine also shows its server SHA-256, signed library count and combined code size.
 
 For an eligible stored-model run, the preview times 256 MiB of GGUF reads during verification. Smaller inputs have no speed result. The observed rate can include system cache hits and excludes hashing time. It is session information only. Below 200 MB/s, the preview compares a fresh copy estimate with free space on the local profile volume, preserving 2 GiB. A separate volume may still share a physical drive.
 

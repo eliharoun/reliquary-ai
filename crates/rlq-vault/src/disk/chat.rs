@@ -1,13 +1,19 @@
 //! Reconcile a fully checked snapshot with the current signed weight set.
 use super::*;
 
+pub struct ChatInputs {
+    pub weights: Vec<(String, u64, String)>,
+    pub slug: String,
+    pub context_limit: Option<u64>,
+}
+
 impl Check {
     pub fn chat_inputs(
         &self,
         vault: &Vault,
         local: &Directory,
         dir: &Directory,
-    ) -> Result<Vec<(String, u64, String)>> {
+    ) -> Result<ChatInputs> {
         ensure(self.intact() && self.pin.vault == vault.id)?;
         vault.unchanged()?;
         let tree = Tree::open(dir)?;
@@ -56,6 +62,14 @@ impl Check {
         )?;
         dir.verify()?;
         vault.unchanged()?;
-        Ok(files)
+        Ok(ChatInputs {
+            weights: files,
+            slug: data
+                .get("slug")
+                .and_then(|v| v.as_str())
+                .ok_or(BAD)?
+                .to_owned(),
+            context_limit: selected.context_limit,
+        })
     }
 }

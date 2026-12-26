@@ -1,6 +1,7 @@
 //! A serializable summary is never an input list for a server.
 #[derive(serde::Serialize, schemars::JsonSchema)]
 pub struct InputSummary {
+    pub context: u32,
     pub weight_files: usize,
     pub weight_bytes: u64,
     pub inputs_sha256: String,
@@ -20,7 +21,38 @@ mod unix {
     };
     use std::{io::ErrorKind, path::Path};
 
-    pub struct SelectedInputs(Vec<Asset>);
+    pub struct SelectedInputs {
+        files: Vec<Asset>,
+        alias: String,
+        context: std::num::NonZeroU32,
+    }
+
+    fn settings(slug: &str, context: u64, limit: Option<u64>) -> Option<std::num::NonZeroU32> {
+        if slug.is_empty()
+            || slug.starts_with('-')
+            || slug.len() > 64
+            || !slug
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+            || !rlq_vault::paths::component(slug)
+            || limit.is_some_and(|n| context > n)
+        {
+            return None;
+        }
+        std::num::NonZeroU32::new(context.try_into().ok()?)
+    }
+
+    #[test]
+    fn reject_ambiguous_alias_and_unsupported_context() {
+        for slug in ["", "--host", "a,b", "x y", "..", "demo\n", "a/b"] {
+            assert!(settings(slug, 512, Some(1024)).is_none());
+        }
+        for size in [0, 1025, u64::MAX] {
+            assert!(settings("demo", size, Some(1024)).is_none());
+        }
+        assert!(settings("demo", 1 << 32, None).is_none());
+        assert!(settings("demo-3.5_q4", 1024, Some(1024)).is_some());
+    }
 
     impl SelectedInputs {
         pub fn review(
@@ -29,6 +61,7 @@ mod unix {
             local: &Directory,
             dir: &Directory,
             root: &Path,
+            context: u64,
         ) -> Result<(Self, InputSummary), Failure> {
             let bad = Failure(ErrorKind::InvalidData);
             let valid = || -> Result<(), Failure> {
@@ -40,9 +73,12 @@ mod unix {
                 Ok(())
             };
             valid()?;
-            let files = check.chat_inputs(vault, local, dir)?;
+            let selection = check.chat_inputs(vault, local, dir)?;
+            let context = settings(&selection.slug, context, selection.context_limit).ok_or(bad)?;
+            let files = selection.weights;
             valid()?;
             let summary = InputSummary {
+                context: context.get(),
                 weight_files: files.len(),
                 weight_bytes: files
                     .iter()
@@ -58,14 +94,31 @@ mod unix {
                     digest,
                 })
                 .collect();
-            Ok((Self(assets), summary))
+            Ok((
+                Self {
+                    files: assets,
+                    alias: selection.slug,
+                    context,
+                },
+                summary,
+            ))
         }
         pub(crate) fn files(&self) -> &[Asset] {
-            &self.0
+            &self.files
+        }
+        pub(crate) fn alias(&self) -> &str {
+            &self.alias
+        }
+        pub(crate) fn context(&self) -> u32 {
+            self.context.get()
         }
         #[cfg(test)]
         pub(crate) fn fixture(files: Vec<Asset>) -> Self {
-            Self(files)
+            Self {
+                files,
+                alias: "demo".into(),
+                context: std::num::NonZeroU32::new(2048).unwrap_or(std::num::NonZeroU32::MIN),
+            }
         }
     }
 }
