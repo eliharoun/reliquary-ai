@@ -639,7 +639,18 @@ impl Context {
                         _ => Fault::Damage,
                     })
                 };
-                result.as_object_mut().ok_or(Fault::Invalid)?.insert("latest".into(),json!({"tag":r.tag_name,"commit":r.target_commitish,"standard":bundle(false)?,"extended":bundle(true)?}));
+                let standard = bundle(false)?;
+                let extended = bundle(true)?;
+                let annotation =
+                    rlq_source::hub::llama_tag(self.offline, &r.tag_name, &r.target_commitish)
+                        .map_err(crate::remote::fault)?;
+                result.as_object_mut().ok_or(Fault::Invalid)?.insert(
+                    "latest".into(),
+                    json!({
+                        "tag":r.tag_name,"commit":r.target_commitish,"tag_commit_checked":true,
+                        "annotation_sha":annotation,"standard":standard,"extended":extended
+                    }),
+                );
             }
         }
         v.unchanged()?;

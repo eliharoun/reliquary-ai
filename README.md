@@ -270,9 +270,12 @@ requested libraries, actual system files, code signing and loader behaviour
 still need separate verification. This inspection grants no
 permission to launch, install or trust future reads. The publisher checksum
 field describes the signed record, since the original archive is not read.
-Add `--check` to contact the official
-GitHub release endpoint for metadata. The query sends no credentials and
-does not download binaries. The output identifies unavailable targets and
+Add `--check` to query GitHub for the latest release and its Git tag.
+The CLI checks that the tag resolves to the reported full commit. It makes
+two requests for a lightweight tag or three for an annotated tag, sends no
+credentials and downloads no binaries. JSON includes `tag_commit_checked`
+and `annotation_sha` (null for lightweight tags). These responses all come
+from GitHub and provide no independent proof of the publisher's identity. The output identifies unavailable targets and
 assets lacking a publisher digest. JSON reports `missing` and `without_digest`
 for both the standard and extended selections. Only a complete selection
 returns candidate assets. A stable release that points to a nightly build

@@ -11,6 +11,12 @@ Begin only after Gate 1. Keep engine acquisition, verification, execution and ev
 5. Verify the bundled program, launchers, runtime and transitively loaded libraries against signed manifests whose trust comes from outside the writable drive. Use release verification material in a separately trusted application or an independently confirmed signer. A checksum beside an executable is insufficient. Do not automatically run unverified components. A brand-new host must have an OS-trusted signed entry point or an explicit independent verification step. No script can authenticate itself after launch. Document the trust boundary in START-HERE.txt.
 6. Copy a verified runtime into an isolated user-only local cache to support no-exec or slow media. Reverify manifest, binaries and dependencies before every launch, including cached versions. Restrict search paths and working directory to trusted locations. Never load libraries from a model folder. Cache keys include content digests, target and backend. A cache change invalidates proof.
 
+### Online metadata consistency
+
+The explicit online inventory checks the stable release metadata before looking up the exact tag under the official repository. A lightweight reference must point directly to the full release commit. An annotated reference requires a matching object ID and tag name, and its immediate target must be that same commit. Nested tags, branch targets, redirects and mismatches stop the check. Construct all request paths locally and ignore URLs inside the reference. Only public version and annotation identifiers enter these requests. The offline inventory never needs this lookup.
+
+Run `python3 -B tests/runtime_release.py` with the normal HTTPS debug CLI for a disposable live check. Valid metadata can still describe an incomplete release. Independent signing trust and loader checks remain mandatory.
+
 ## Capacity and fit
 
 Compute with checked arithmetic, bytes and a default headline context of 8,192 tokens capped to supported context. Use actual requested settings for launch. Include all selected weight shards and relevant auxiliary components. Explain working memory, temporary disk and graphics estimates separately.
