@@ -1,3 +1,4 @@
+mod resume;
 use super::*;
 fn line(prompt: &str) -> Result<String> {
     emit(true, &t(prompt))?;
@@ -336,6 +337,7 @@ fn menu_command(o: &Options, index: usize) -> Result<Option<Cmd>> {
         4 => Some(settings_menu(o)?),
         5 => None,
         6 => Some(Cmd::Save(Box::new(SaveArgs {
+            resume_check: None,
             to: None,
             limit: None,
             between: None,
@@ -681,6 +683,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             return Ok((0, success($id, $data, &[])));
         }};
     }
+    let mut resume_check = None;
     let input = match o.command {
         Some(Cmd::ClearHistory) => return Err(Fault::Invalid),
         #[cfg(feature = "mcp")]
@@ -1117,8 +1120,19 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             to: drive,
             from: vec![],
         },
-        Some(Cmd::Save(args)) => {
+        Some(Cmd::Save(mut args)) => {
+            resume_check = args.resume_check.take();
+            if resume_check.is_some()
+                && (stored.is_some()
+                    || args
+                        .folder
+                        .as_deref()
+                        .is_none_or(|f| !f.contains('/') || std::path::Path::new(f).is_absolute()))
+            {
+                return Err(Fault::Changed);
+            }
             let SaveArgs {
+                resume_check: _,
                 limit,
                 between,
                 sha256,
@@ -1302,6 +1316,10 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     *action = input.id();
     let p = match stored {
         Some(p) => p,
+        None if resume_check.is_some() => cx.retry_plan(
+            input.clone(),
+            resume_check.as_deref().ok_or(Fault::Invalid)?,
+        )?,
         None => cx.plan(input.clone())?,
     };
     if o.permanently && !p.permanent {
@@ -1422,11 +1440,20 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     } else {
         Approval::script(&p)
     };
-    let result = cx.apply(&input, &p, grant, |event| {
+    let mut started = false;
+    let result = match cx.apply(&input, &p, grant, |event| {
+        started = true;
         if o.json {
             let _ = emit(true, &json!(event).to_string());
         }
-    })?;
+    }) {
+        Err(fault @ (Fault::Paused | Fault::Cancelled))
+            if started && matches!(input, Input::Hub { .. } | Input::Web { .. }) =>
+        {
+            return Ok(resume::stopped(&p, fault));
+        }
+        other => other?,
+    };
     if first_use {
         emit(true, &t("storage-created"))?;
         let local_home = home_path()?;

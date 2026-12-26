@@ -835,3 +835,7 @@ Updated actions, schema, dashboard, list, English messages, README and CI. Fresh
 ### 1.11 Recheck access and meter retries across direct streams and ranges
 
 Updated HTTPS transport, actions, English, README and private TLS tests. Before the fix a short stream stopped immediately and an alternate 503 retried past a newly restricted original. Loopback alternate gates, ranges, partial prefix and body failures, retry limits, throttling, cancellation, exact bytes, transfer controls and a UTC window crossing exited 0. Six vault tests hit the storage reserve. Clearing generated incremental compiler files restored space and the full workspace rerun exited 0 (151 passed, 12 ignored). Formatting, policy, schema, Clippy, build, deny, four offline target checks and diff checks exited 0. Retained partial streams still use disk space and manual retry guidance needs pinned commands.
+
+### 1.6 Offer a pinned preview after an interrupted remote save
+
+Updated actions, CLI, English, README and disposable TLS fixtures. The initial Hub interruption produced generic help. Both rebuilt download paths passed input and wrong-vault refusal, pinned re-preview, digest drift, fresh approval, no-write direct preview, URL redaction and range regressions. Formatting, policy, schema, Clippy, build, workspace tests (152 passed, 12 ignored), cargo deny, four target checks and diff exited 0. No pinned command is inferred before a transfer starts or after an immediate forced exit.

@@ -148,6 +148,16 @@ time, signature and key ID, the CLI can request the same pinned file once
 more. Both the Hub date and local clock must indicate expiry. A denial,
 sign-in challenge or ambiguous expiry stops the transfer.
 
+If an approved single download pauses or you interrupt it, use the new
+`--dry-run` command in the error message. Select the same vault, using
+`--vault` before `save` if needed. For direct downloads set the shell variable
+`RELIQUARY_SOURCE` to the original HTTPS URL. The command keeps that link
+out of error output. Hub previews request the previously resolved commit.
+The `--resume-check` value checks for accidental changes to the input, local
+profile, vault and reviewed metadata. It grants no authority. Review the
+preview before replacing `--dry-run` with `--yes`. If the check fails, inspect
+the vault and start a new preview using the original pinned source.
+
 Anonymous requests ignore `HF_TOKEN`. For an authorised request, add `--use-hf-token` after `save OWNER/MODEL` in both preview and approval. This sends the environment token to the official Hub immediately for metadata, including during preview. On Unix, also pass `--allow-hf-token-file` to permit the private `~/.cache/huggingface/token` file when the environment variable is absent. The two flags together authorise use during preview. A present but invalid environment token stops the request. Changing the credential source requires a new plan. Redirects receive no token. Keep the token out of arguments and plan files. This option does not enable private archives or accept gated terms.
 
 ## Prepare for recovery

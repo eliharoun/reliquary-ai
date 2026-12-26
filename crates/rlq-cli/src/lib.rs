@@ -1217,6 +1217,8 @@ pub fn recover() -> ExitCode {
 #[derive(clap::Args)]
 struct SaveArgs {
     #[arg(long, requires = "folder")]
+    resume_check: Option<String>,
+    #[arg(long, requires = "folder")]
     limit: Option<String>,
     #[arg(long, requires = "folder")]
     between: Option<String>,

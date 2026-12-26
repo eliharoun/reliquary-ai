@@ -543,3 +543,6 @@ engine-clear-risk = This deletes the reviewed private cache. Keep the original v
 journal-torn = Preserve the journal before retrying. Files with an incomplete final line
 journal-invalid = Keep the journal for diagnosis. Files with an invalid record or month
 journal-incomplete = Reliquary could not finish checking the journal. The model list comes from the vault records.
+download-cancelled = Download interrupted. A new approval is required to continue.
+retry-direct = Select the same vault and set RELIQUARY_SOURCE to the original HTTPS link. Review the new preview before approving. Keep the staged files.
+retry-pinned = Select the same vault. Review the preview for the pinned revision before approving. Verified parts can be reused.

@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import signal
+import shlex
 import subprocess
 import tempfile
 import threading
@@ -24,12 +25,18 @@ def run(root):
     requests = []
     ranges = []
     mode = "stall"
+    trace=[]
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
         def do_GET(self):
+            trace.append(self.path)
+            if mode=="payload" and not self.path.startswith("/api/"):
+                ready.set()
+                done.wait(12)
+                return
             if mode == "auth":
                 assert self.headers.get("Authorization") == "Bearer synthetic-sentinel"
                 requests.append(self.path)
@@ -129,8 +136,44 @@ def run(root):
             check(preview, 10)
             del env["HF_TOKEN"]
             print("Private token opt-in, environment precedence, reapproval and link refusal OK")
+            mode = "payload"
+            done.clear()
+            ready.clear()
+            before=tuple(ranges)
+            with subprocess.Popen([*cli,"save",REPO,"--include","*.bin","--limit","3MB/s","--yes"],
+                                  env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as p:
+                try:
+                    assert ready.wait(10)
+                    p.send_signal(signal.SIGINT)
+                    out,err=p.communicate(timeout=2)
+                    assert p.returncode==130 and not tuple(ranges)
+                    error=json.loads(out)["error"]
+                    command,=error["next"]
+                    assert REV in command and "--dry-run" in command and "--yes" not in command
+                    assert str(root) not in command
+                finally:
+                    done.set()
+                    if p.poll() is None:
+                        p.kill()
+            recover=shlex.split(command)[1:]
+            trace.clear()
+            changed=["main" if arg==REV else arg for arg in recover]
+            assert changed!=recover
+            result=subprocess.run([*cli,*changed],env=env,capture_output=True,timeout=10)
+            assert result.returncode==4 and not trace
+            result=subprocess.run([*cli,*recover],env=env,capture_output=True,timeout=10)
+            assert result.returncode==0,(result.stdout[:300],result.stderr[:300])
+            retry=json.loads(result.stdout)["data"]
+            assert retry["input"]["revision"]==REV and retry["input"]["include"]==["*.bin"]
+            assert retry["input"]["limit"]=="3MB/s"
+            assert tuple(ranges)==before and len(trace)==1 and REV in trace[0]
+            old=meta
+            meta=meta.replace(hashlib.sha256(payload).hexdigest().encode(),b"0"*64)
+            result=subprocess.run([*cli,*recover],env=env,capture_output=True,timeout=10)
+            assert result.returncode==4 and len(trace)==2 and not ranges
+            meta=old
             mode = "cut"
-            r = subprocess.run(args, env=env, capture_output=True, timeout=30)
+            r = subprocess.run([*cli,*["--yes" if arg=="--dry-run" else arg for arg in recover]], env=env, capture_output=True, timeout=30)
             assert r.returncode == 0, (r.returncode, json.loads(r.stdout).get("error"))
             events = [json.loads(line) for line in r.stderr.splitlines()]
             assert [e["sequence"] for e in events] == list(range(1, len(events)+1))

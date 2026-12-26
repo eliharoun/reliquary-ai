@@ -5,6 +5,7 @@ from https_gate import BIN, tls
 import hashlib
 import json
 import signal
+import shlex
 import subprocess
 import tempfile
 import threading
@@ -94,6 +95,8 @@ def run(base, port):
         return result.get("data")
 
     invoke("vault", "create", "--yes")
+    other_vault=base/"other-vault"
+    subprocess.run([BIN,"--json","--vault",other_vault,"vault","create","--yes"],env=env,capture_output=True,check=True)
     args = ["save", url+"file.bin", "--name", "trial", "--sha256", digest]
     invoke("--offline", *args, "--dry-run", expected=5)
     invoke("save", url+"file.bin?token=hidden", "--yes", expected=2)
@@ -168,6 +171,22 @@ def run(base, port):
         p.send_signal(signal.SIGINT)
         output,errors=p.communicate(timeout=2)
         assert p.returncode==130 and time.monotonic()-start<2
+        command,=json.loads(output)["error"]["next"]
+        assert "--yes" not in command and "--dry-run" in command and "RELIQUARY_SOURCE" in command
+        args=shlex.split(command)[1:]
+        previous=len(requests)
+        def substitute(value):
+            return [value if arg=="$RELIQUARY_SOURCE" else arg for arg in args]
+        for value in [url+"other.bin","short",str(base),"other/repo"]:
+            invoke(*substitute(value),expected=4)
+            assert len(requests)==previous
+        same=substitute(url+"pause.bin")
+        refusal=subprocess.run([BIN,"--json","--vault",other_vault,*same],capture_output=True,env=env,timeout=10)
+        assert refusal.returncode==4 and len(requests)==previous
+        before={p:p.lstat().st_mtime_ns for p in base.rglob("*")}
+        assert invoke(*substitute(url+"pause.bin"))["input"]["file"]=="pause.bin"
+        assert before=={p:p.lstat().st_mtime_ns for p in base.rglob("*")}
+        assert len(requests)==previous+1 and requests[-1][0]=="HEAD"
         assert b"private-segment" not in output+errors
         assert requests.count(("GET","/private-segment/pause.bin"))==1
     finally:
