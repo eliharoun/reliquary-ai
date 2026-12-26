@@ -273,3 +273,57 @@ fn socket_policy_file_revocation() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::remove_dir_all(tmp)?;
     Ok(())
 }
+
+#[test]
+#[ignore = "requires disposable loopback sockets"]
+fn socket_policy_idle_maintenance() -> io::Result<()> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let r = Router::bind(
+                0,
+                vec![target("a", 10), target("b", 10)],
+                20,
+                1,
+                Some(Duration::from_millis(50)),
+                Fake::default(),
+            )
+            .await?;
+            let key = r
+                .private_key()
+                .ok_or(io::ErrorKind::InvalidData)?
+                .to_owned();
+            let run = async {
+                let stalled = tokio::net::TcpStream::connect(r.address()).await?;
+                let (a, b) = futures_util::future::join(
+                    client(r.address(), key.clone(), "a", "hold"),
+                    client(r.address(), key, "b", ""),
+                )
+                .await;
+                assert!(a?.starts_with("HTTP/1.1 200"));
+                assert!(b?.starts_with("HTTP/1.1 200"));
+                let s = &r.supervisor;
+                while !s.trace.borrow().iter().any(|v| v == "stop b") {
+                    sleep(Duration::from_millis(20)).await;
+                }
+                assert!(!s.trace.borrow().iter().any(|v| v == "stop a"));
+                s.fail_stop.set(true);
+                drop(s.retain.take());
+                drop(stalled);
+                while s.trace.borrow().iter().filter(|v| *v == "stop a").count() < 2 {
+                    sleep(Duration::from_millis(20)).await;
+                }
+                Ok::<(), io::Error>(())
+            };
+            match timeout(
+                Duration::from_secs(4),
+                futures_util::future::select(Box::pin(run), Box::pin(r.serve())),
+            )
+            .await
+            {
+                Ok(futures_util::future::Either::Left((result, _))) => result,
+                _ => Err(io::ErrorKind::TimedOut.into()),
+            }
+        })
+}

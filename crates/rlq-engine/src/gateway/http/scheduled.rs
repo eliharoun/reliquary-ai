@@ -241,6 +241,47 @@ impl<S: Supervisor> Router<S> {
             Reply::Json(body)
         })
     }
+    /// Bound open connections independently of the model queue. Dropping
+    /// this future cancels all connections and maintenance together.
+    pub async fn serve(&self) -> io::Result<()> {
+        use futures_util::future::{try_join, try_join_all};
+        let connections = try_join_all((0..16).map(|_| async {
+            loop {
+                match self.serve_one().await {
+                    Ok(()) => (),
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::InvalidData
+                                | io::ErrorKind::TimedOut
+                                | io::ErrorKind::ConnectionAborted
+                                | io::ErrorKind::ConnectionReset
+                        ) => {}
+                    Err(e) => return Err::<(), _>(e),
+                }
+                tokio::task::yield_now().await;
+            }
+        }));
+        try_join(connections, self.maintain()).await.map(|_| ())
+    }
+    async fn maintain(&self) -> io::Result<()> {
+        loop {
+            sleep(Duration::from_millis(250)).await;
+            if self.private_key().is_none() {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            // Failed or cancelled stops stay charged and retry next tick.
+            // Bound each sweep even while new slots arrive.
+            for _ in 0..self.targets.len() {
+                if !matches!(
+                    timeout(Duration::from_secs(5), self.expire_one()).await,
+                    Ok(Ok(true))
+                ) {
+                    break;
+                }
+            }
+        }
+    }
     pub async fn serve_one(&self) -> io::Result<()> {
         let routes = self
             .targets
