@@ -56,6 +56,19 @@ def trial(root,provider,port,inventory,chat):
                 reply={"action":"apply_plan","input":{}}
             if mode in ("inventory","changed") and not ctx["observations"]:
                 reply={"action":"list_models","input":{}}
+            if mode=="limit":
+                reply={"action":"list_models","input":{}}
+            if mode=="previews":
+                assert "private-folder" not in str(doc) and "secret data" not in str(doc)
+                assert "private-file" not in str(doc)
+                seen=ctx["observations"]
+                if not seen:
+                    reply={"action":"list_models","input":{}}
+                elif len(seen)<=3:
+                    reply={"action":["plan_add","get_log","plan_copy"][len(seen)-1],"input":{}}
+                    if len(seen)==3:
+                        selected,=json.loads(seen[0]["result"])["models"]
+                        reply["input"]={"model_id":selected["model_id"]}
             msg={"role":"assistant","content":json.dumps(reply)}
             self.send({"model":model,"done":True,"message":msg} if provider=="ollama" else
                 {"model":model,"choices":[{"finish_reason":"stop","message":msg}]})
@@ -93,6 +106,20 @@ def trial(root,provider,port,inventory,chat):
         mode="changed"
         run("--allow-inventory",code=4)
         assert [r[0] for r in requests]==[inventory,chat,inventory]
+        mode="previews"
+        assert not {"get_log","plan_copy","plan_add"} & {tool["action"] for tool in requests[1][1]["permitted"]}
+        flags=["--allow-inventory","--add-from",root/"private-folder","--copy-to",root/"backup","--allow-log"]
+        plan=run(*flags,"--dry-run")
+        assert not requests and str(root) not in str(plan)
+        assert {"get_log","plan_copy","plan_add"} <= set(plan["permitted"])
+        audit=run(*flags)["inspections"]
+        assert [entry["action"] for entry in audit]==["list_models","plan_add","get_log","plan_copy"]
+        for entry in [audit[1],audit[3]]:
+            assert entry["result"]["preview_only"] and entry["result"]["requires_approval"]
+        mode="limit"
+        limited=run("--allow-inventory")
+        assert limited["step_limit"] and limited["reply"] is None and limited["next"]
+        assert len(limited["inspections"])==6 and len(requests)==12
         mode="deny"
         run(code=10)
         assert len([r for r in requests if r[0]==chat])==2
@@ -110,6 +137,12 @@ with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp).resolve()
     subprocess.run(["target/debug/rlq","--vault",root/"vault","vault","create","--yes"],
         env=dict(RELIQUARY_HOME=str(root/"home")),check=True,capture_output=True)
+    folder=root/"private-folder"
+    folder.mkdir()
+    (folder/"private-file").write_text("secret data")
+    for vault, args in [("backup",["vault","create"]),("vault",["add",folder])]:
+        subprocess.run(["target/debug/rlq","--vault",root/vault,*args,"--yes"],
+            env=dict(RELIQUARY_HOME=str(root/"home")),check=True,capture_output=True)
     def snapshot():
         return {p:p.stat().st_mtime_ns for p in root.rglob("*")}
     before=snapshot()

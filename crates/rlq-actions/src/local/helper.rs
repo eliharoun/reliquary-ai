@@ -65,13 +65,21 @@ impl Context {
 }
 
 #[cfg(feature = "https")]
+pub struct AskScope<'a> {
+    pub inventory: bool,
+    pub log: bool,
+    pub destination: Option<&'a str>,
+    pub source: Option<&'a str>,
+}
+
+#[cfg(feature = "https")]
 impl Context {
     pub fn local_ask(
         &self,
         provider: &str,
         model: &str,
         recipient: &str,
-        inventory: bool,
+        permissions: AskScope<'_>,
         prompt: &str,
         preview: bool,
     ) -> Result<Value> {
@@ -88,8 +96,19 @@ impl Context {
             return Err(Fault::Restricted);
         }
         brain.request(model, &Value::Null)?;
-        let scope = Look::new(self.home.clone(), self.vault.clone(), inventory)?;
-        let mut out = json!({"provider":provider,"model":model,"recipient":recipient,"inventory":inventory,"disclosed":false,"execution":false,"qualified":false,"untrusted":true});
+        let inventory = permissions.inventory;
+        let scope = Look::new(self.home.clone(), self.vault.clone(), inventory)?.with_previews(
+            permissions.log,
+            permissions.destination,
+            permissions.source,
+        )?;
+        let permitted = scope
+            .tools()
+            .into_iter()
+            .map(|spec| spec.name)
+            .filter(|name| crate::helper_tool(name))
+            .collect::<Vec<_>>();
+        let mut out = json!({"permitted":permitted,"provider":provider,"model":model,"recipient":recipient,"inventory":inventory,"disclosed":false,"execution":false,"qualified":false,"untrusted":true});
         if preview {
             return Ok(out);
         }
@@ -126,6 +145,10 @@ impl Context {
         fields.insert("disclosed".into(), json!(true));
         fields.insert("execution".into(), json!(true));
         fields.insert("inspections".into(), json!(inspections));
+        fields.insert("step_limit".into(), json!(reply.is_none()));
+        if reply.is_none() {
+            fields.insert("next".into(), json!(["rlq list"]));
+        }
         fields.insert("reply".into(), json!(reply));
         Ok(out)
     }

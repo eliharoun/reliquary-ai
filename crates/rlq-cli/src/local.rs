@@ -571,6 +571,9 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             local_model,
             disclose_to,
             allow_inventory,
+            allow_log,
+            add_from,
+            copy_to,
         }) => {
             *action = "ask";
             if stored.is_some() || o.yes {
@@ -587,7 +590,12 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                             provider.as_deref().ok_or(Fault::Invalid)?,
                             &model,
                             &target,
-                            allow_inventory,
+                            AskScope {
+                                inventory: allow_inventory,
+                                log: allow_log,
+                                source: add_from.as_deref(),
+                                destination: copy_to.as_deref(),
+                            },
                             &prompt,
                             o.dry_run,
                         )?,
@@ -596,7 +604,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 ));
                 #[cfg(not(feature = "https"))]
                 {
-                    let _ = (model, target, allow_inventory);
+                    let _ = (model, target, allow_inventory, allow_log, add_from, copy_to);
                     return Err(Fault::Unsupported);
                 }
             }

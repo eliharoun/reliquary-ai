@@ -113,6 +113,12 @@ enum Cmd {
         disclose_to: Option<String>,
         #[arg(long, requires = "local_model")]
         allow_inventory: bool,
+        #[arg(long, requires = "allow_inventory")]
+        allow_log: bool,
+        #[arg(long, requires = "allow_inventory")]
+        add_from: Option<String>,
+        #[arg(long, requires = "allow_inventory")]
+        copy_to: Option<String>,
         #[arg(long = "with")]
         provider: Option<String>,
     },
@@ -552,6 +558,16 @@ fn text(data: &Value) -> String {
                     lines.push(t("ask-plan"));
                     lines.push(safe_json(result));
                 }
+            }
+        }
+        if data.get("step_limit").and_then(Value::as_bool) == Some(true) {
+            lines.push(t("ask-limit"))
+        }
+        if data.get("disclosed").and_then(Value::as_bool) == Some(false)
+            && let Some(actions) = data.get("permitted").and_then(Value::as_array)
+        {
+            for name in actions.iter().filter_map(Value::as_str) {
+                lines.push(format!("{}  {}", t("ask-permit"), safe(name)))
             }
         }
         for key in ["answer", "question"] {

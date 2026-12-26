@@ -697,3 +697,7 @@ Updated actions, CLI, vault file handling, locale, schemas, README, CI and clien
 ### 4.4 Connect scoped local requests to loaded Ollama and LM Studio models
 
 Actions, agent, CLI, source, locale, README, CI and tests updated. Synthetic loopback tests for both protocols passed scope, inventory, changed identity, remote and missing model refusal, no writes, one invalid retry, redirect and byte bounds. Offline ask, terminal, language, MCP, format, policy, schema, Clippy, locked build, 137 default tests, deny, offline CLI Clippy, four target checks and diff exited 0. Ten opt-in tests excluded. No installed inference or helper qualification, and external client prompts remain disabled.
+
+### 4.4 Grant separate helper previews and report unresolved inspections
+
+Updated actions, CLI, locale, README and provider tests. Synthetic Ollama and LM Studio trials passed permission separation, add, copy and history previews, no path or file disclosure, no writes and six-step exhaustion. Ask, language, MCP, terminal, synthetic scorer, format, policy, schemas, Clippy, locked build, 137 default tests, deny, offline CLI Clippy, four target checks and diff exited 0. Ten opt-in tests excluded. Job and cached save previews, trace qualification and installed provider trials remain open.

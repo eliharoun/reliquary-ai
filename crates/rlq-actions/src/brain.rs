@@ -103,7 +103,8 @@ pub fn ask(
         prompt,
         &mut exchange,
         &mut Vec::new(),
-    )
+    )?
+    .ok_or(Fault::Restricted)
 }
 #[cfg(unix)]
 pub(crate) fn dialogue(
@@ -113,7 +114,7 @@ pub(crate) fn dialogue(
     prompt: &str,
     mut exchange: impl FnMut(Request) -> Result<Vec<u8>>,
     inspections: &mut Vec<Value>,
-) -> Result<Reply> {
+) -> Result<Option<Reply>> {
     let tools = scope
         .tools()
         .into_iter()
@@ -150,7 +151,7 @@ pub(crate) fn dialogue(
                 other => Ok(Some(other)),
             });
         match result {
-            Ok(Some(reply)) => return Ok(reply),
+            Ok(Some(reply)) => return Ok(Some(reply)),
             Ok(None) => (),
             Err(_) if !retried => {
                 retried = true;
@@ -159,7 +160,7 @@ pub(crate) fn dialogue(
             Err(e) => return Err(e),
         }
     }
-    Err(Fault::Restricted)
+    Ok(None)
 }
 #[test]
 fn reject_incomplete_or_ambiguous_envelopes() {
