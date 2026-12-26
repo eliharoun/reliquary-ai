@@ -1,4 +1,4 @@
-//! A look session owns one fixed offline context. No tool takes paths,
+//! Each session owns one fixed vault and explicit capabilities. No tool takes paths,
 //! credentials, caller identity, policy flags or commands.
 mod approval;
 use super::*;
@@ -35,12 +35,43 @@ struct Set {
     size: String,
     uses: String,
 }
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Query {
+    term: String,
+}
+struct SearchGrant {
+    term: String,
+    result: std::sync::OnceLock<Result<Value>>,
+}
+impl SearchGrant {
+    fn fetch(&self) -> Result<Value> {
+        #[cfg(feature = "https")]
+        {
+            let term = self.term.clone();
+            // The Hub owns a blocking Tokio runtime. Never nest that runtime
+            // in the transport executor or inherit a credential capability.
+            let names = std::thread::Builder::new()
+                .spawn(move || rlq_source::hub::Hub::scoped(false)?.search(&term))
+                .map_err(|_| Fault::Busy)?
+                .join()
+                .map_err(|_| Fault::Offline)?
+                .map_err(crate::remote::fault)?;
+            Ok(json!({"repositories":names,"recipient":"huggingface.co","untrusted":true}))
+        }
+        #[cfg(not(feature = "https"))]
+        Err(Fault::Offline)
+    }
+}
 pub struct ToolSpec {
     pub name: &'static str,
     pub description: &'static str,
     pub schema: Value,
 }
 impl ToolSpec {
+    pub fn open_world(&self) -> bool {
+        self.name == "search_models"
+    }
     pub fn destructive(&self) -> bool {
         self.name == "apply_plan"
     }
@@ -49,6 +80,7 @@ impl ToolSpec {
     }
 }
 pub struct Look {
+    search: Option<SearchGrant>,
     jobs: approval::Jobs,
     plans: Option<approval::Plans>,
     context: Context,
@@ -66,12 +98,45 @@ impl Look {
             context,
             identity,
             plans: None,
+            search: None,
             jobs: Default::default(),
             inventory,
             log: false,
             source: None,
             destination: None,
         })
+    }
+    pub fn with_search(
+        self,
+        term: Option<&str>,
+        recipient: Option<&str>,
+        offline: bool,
+    ) -> Result<Self> {
+        let term = match (term, recipient) {
+            (None, None) => return Ok(self),
+            (Some(t), Some("huggingface.co")) => t,
+            _ => return Err(Fault::Restricted),
+        };
+        let search = if offline || std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1") {
+            None
+        } else {
+            #[cfg(feature = "https")]
+            {
+                if !rlq_source::hub::Hub::valid_search(term) {
+                    return Err(Fault::Invalid);
+                }
+                Some(SearchGrant {
+                    term: term.into(),
+                    result: Default::default(),
+                })
+            }
+            #[cfg(not(feature = "https"))]
+            {
+                let _ = term;
+                return Err(Fault::Offline);
+            }
+        };
+        Ok(Self { search, ..self })
     }
     // Only host configuration may widen this session. No argument from
     // the client is ever interpreted as a path or a delegation decision.
@@ -195,10 +260,18 @@ impl Look {
         self.plans.is_some() && self.context.caller.starts_with("mcp.full.")
     }
     pub fn tools(&self) -> Vec<ToolSpec> {
-        if !self.inventory {
-            return vec![];
+        let mut tools = vec![];
+        if self.search.is_some() {
+            tools.push(ToolSpec {
+                name: "search_models",
+                description: "agent-search",
+                schema: json!(schemars::schema_for!(Query)),
+            });
         }
-        let mut tools = vec![
+        if !self.inventory {
+            return tools;
+        }
+        tools.extend([
             ToolSpec {
                 name: "list_models",
                 description: "agent-models",
@@ -242,7 +315,7 @@ impl Look {
                 description: "agent-shrink",
                 schema: json!(schemars::schema_for!(Selected)),
             },
-        ];
+        ]);
         if self.log {
             tools.push(ToolSpec {
                 name: "get_log",
@@ -417,7 +490,7 @@ impl Look {
         Ok(result)
     }
     pub fn call(&self, name: &str, args: Value) -> Result<Value> {
-        if !self.inventory
+        if (!self.inventory && name != "search_models")
             || args.to_string().len() > 4096
             || !args.is_object()
             || self.context.scope()? != self.identity
@@ -425,6 +498,14 @@ impl Look {
             return Err(Fault::Restricted);
         }
         let result = match name {
+            "search_models" => {
+                let Query { term } = serde_json::from_value(args).map_err(|_| Fault::Invalid)?;
+                let grant = self.search.as_ref().ok_or(Fault::Restricted)?;
+                if grant.term != term {
+                    return Err(Fault::Restricted);
+                }
+                grant.result.get_or_init(|| grant.fetch()).clone()?
+            }
             "apply_plan" => {
                 self.submit(serde_json::from_value(args).map_err(|_| Fault::Invalid)?)?
             }

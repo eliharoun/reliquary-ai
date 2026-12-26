@@ -681,3 +681,7 @@ Actions, CLI, locale, README and delegation tests updated. Initially the existin
 ### 4.1 Require a separate typed model ID for permanent full-session removal
 
 Actions, CLI, English, README and delegation tests updated. Full was initially unavailable. Real stdio and terminal trials passed look and save denial, trash default, loss warnings, blank, yes, wrong model and plan substitution refusal, cross-session and replay refusal, and permanent deletion of only one disposable target. MCP, terminal, ask, language, policy, schemas, format, Clippy, build, 137 default tests, cargo deny, offline Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. Scoped external search, save and client integrations remain pending.
+
+### 4.1 Scope external model searches to a reviewed literal and origin
+
+Source, actions, CLI, English, README, CI and tests updated. Before implementation the new session flags failed. Private TLS tests passed exact term, no inventory, no writes, credential omission, offline suppression, substitution, hostile text, cache and redirect refusal. Alerts, delegation, MCP, language, ask, format, policy, schemas, Clippy, build, 137 default tests, cargo deny, offline and MCP-only Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. Network saves and installed client integration remain pending.

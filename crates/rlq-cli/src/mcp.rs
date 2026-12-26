@@ -26,7 +26,7 @@ impl ServerHandler for Session {
                         .read_only(spec.read_only())
                         .destructive(spec.destructive())
                         .idempotent(spec.read_only())
-                        .open_world(false),
+                        .open_world(spec.open_world()),
                 ),
             );
         }
@@ -51,6 +51,8 @@ pub(super) fn run(o: &Options) -> Result<()> {
     let Some(Cmd::Mcp {
         level,
         allow_inventory,
+        allow_search,
+        disclose_to,
         allow_log,
         copy_to,
         add_from,
@@ -71,11 +73,9 @@ pub(super) fn run(o: &Options) -> Result<()> {
         return Err(Fault::Restricted);
     }
     let scope = o.vault.clone().ok_or(Fault::Invalid)?;
-    let session = Look::new(local::home_path()?, scope, *allow_inventory)?.with_previews(
-        *allow_log,
-        copy_to.as_deref(),
-        add_from.as_deref(),
-    )?;
+    let session = Look::new(local::home_path()?, scope, *allow_inventory)?
+        .with_previews(*allow_log, copy_to.as_deref(), add_from.as_deref())?
+        .with_search(allow_search.as_deref(), disclose_to.as_deref(), o.offline)?;
     let server = Session(if level != "look" {
         session.delegated(level == "full")?
     } else {

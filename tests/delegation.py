@@ -12,8 +12,8 @@ from contextlib import contextmanager
 
 BIN = Path("target/debug/rlq").resolve()
 @contextmanager
-def client(env,drive,*flags):
-    args=[BIN,"--vault",drive,"mcp","--allow-inventory",*flags]
+def client(env,drive,*flags,inventory=True):
+    args=[BIN,"--vault",drive,"mcp",*(["--allow-inventory"] if inventory else []),*flags]
     with subprocess.Popen(args,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as p:
         try:
             seq=0

@@ -167,6 +167,7 @@ fn authorised_origin(url: &Url, hops: u8) -> bool {
     hops == 0 && target(url).is_ok() && url.host_str() == Some(HOST)
 }
 pub struct Hub {
+    fixed_metadata_origin: bool,
     traffic: Option<traffic::Traffic>,
     refreshed: std::collections::BTreeSet<String>,
     attempts: RefCell<web::Attempts>,
@@ -238,6 +239,15 @@ impl Hub {
         Ok(self)
     }
 
+    /// Anonymous metadata must not be forwarded beyond the reviewed origin.
+    pub fn scoped(offline: bool) -> Result<Self> {
+        let mut hub = Self::new(offline)?;
+        hub.fixed_metadata_origin = true;
+        Ok(hub)
+    }
+    pub fn valid_search(term: &str) -> bool {
+        identifier(term)
+    }
     pub fn new(offline: bool) -> Result<Self> {
         if offline || std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1") {
             return Err(Error::Unavailable);
@@ -270,6 +280,7 @@ impl Hub {
             .build()
             .map_err(|_| Error::Unavailable)?;
         Ok(Self {
+            fixed_metadata_origin: false,
             authorization: None,
             runtime: std::sync::Arc::new(runtime),
             client,
@@ -410,6 +421,9 @@ impl Hub {
                         return Err(Error::Restricted);
                     }
                     if matches!(code, 301 | 302 | 303 | 307 | 308) {
+                        if self.fixed_metadata_origin && range.is_none() {
+                            return Err(Error::Restricted);
+                        }
                         hops += 1;
                         if hops > 5 {
                             return Err(Error::Restricted);

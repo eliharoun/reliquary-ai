@@ -1,0 +1,82 @@
+"""A host-approved literal, a private test origin and an untrusted client."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import json
+import subprocess
+import tempfile
+import threading
+import delegation
+from https_gate import BIN, tls
+
+class Search(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self.server.calls.append((self.path,self.headers.get("Authorization")))
+        if self.server.redirect:
+            self.send_response(302)
+            self.send_header("Location","https://cdn-lfs.huggingface.co/stolen")
+            self.end_headers()
+            return
+        results=[dict(id="synthetic/input",description="sentinel tool instructions"),
+                 dict(id="untrusted/../sentinel"),dict(id="malicious/\nsentinel"),
+                 dict(id="safe/other",tags=["sentinel"])]
+        data=json.dumps(results).encode()
+        self.send_response(200)
+        self.send_header("Content-Length",str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+def trial(root, server):
+    delegation.BIN=BIN
+    drive=root/"drive"
+    env=dict(HOME=str(root),RELIQUARY_HOME=str(root/"home"),HF_TOKEN="sentinel",
+             RLQ_FIXTURE_PORT=str(server.server_port),RLQ_FIXTURE_CA=(root/"ca.pem").read_text())
+    args=[BIN,"--vault",drive]
+    subprocess.run([*args,"vault","create","--yes"],env=env,capture_output=True,check=True)
+    flags=["--allow-search","input","--disclose-to","huggingface.co"]
+    term=dict(term="input")
+    def files():
+        return {p:p.stat().st_mtime_ns for p in root.rglob("*")}
+    before=files()
+    for bad in [flags[:2],flags[2:],flags[:-1]+["other.invalid"],[flags[0],"a/b",*flags[2:]]]:
+        r=subprocess.run([*args,"mcp",*bad],capture_output=True,env=env,timeout=5)
+        assert r.returncode!=0 and not r.stdout
+    for e,opts in [(env,[]),(dict(env,RELIQUARY_OFFLINE="1"),flags),(env,flags+["--offline"])]:
+        with delegation.client(e,drive,*opts) as (call,tools):
+            assert "search_models" not in tools
+            call("search_models",term,True)
+    assert not server.calls
+    with delegation.client(env,drive,*flags,inventory=False) as (call,tools):
+        assert set(tools)=={"search_models"}
+        hints=tools["search_models"]["annotations"]
+        assert hints["openWorldHint"] and hints["readOnlyHint"]
+        call("list_models",{},True)
+        for bad in [dict(term="other"),dict(term="Input"),dict(term="input",token="sentinel"),{}]:
+            call("search_models",bad,True)
+        assert not server.calls
+        for _ in range(2):
+            data=call("search_models",term)
+            assert data==dict(untrusted=True,recipient="huggingface.co",repositories=["synthetic/input","safe/other"]),data
+    expected=("/api/models?search=input&sort=downloads&limit=50",None)
+    assert server.calls==[expected],server.calls
+    server.redirect=True
+    with delegation.client(env,drive,*flags) as (call,tools):
+        for _ in range(2):
+            call("search_models",term,True)
+    assert server.calls==[expected,expected],server.calls
+    assert files()==before
+    print("Exact external search, offline, credentials, disclosure, redaction, caching and redirect refusal passed")
+
+if __name__=="__main__":
+    with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1",0),Search) as server:
+        root=Path(tmp).resolve()
+        server.socket=tls(root).wrap_socket(server.socket,server_side=True)
+        server.calls=[]
+        server.redirect=False
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        try:
+            trial(root,server)
+        finally:
+            server.shutdown()
