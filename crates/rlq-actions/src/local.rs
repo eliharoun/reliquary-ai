@@ -30,7 +30,7 @@ mod disposal;
 mod fit;
 mod pack;
 pub use pack::pack_input;
-mod planner;
+pub(crate) mod planner;
 mod wishes;
 use crate::contract::*;
 use jiff::Timestamp;
@@ -969,7 +969,10 @@ impl Context {
                 )
             }
             #[cfg(not(feature = "https"))]
-            Input::Web { .. } | Input::Hub { .. } | Input::PackSave { .. } => {
+            Input::Web { .. }
+            | Input::Hub { .. }
+            | Input::PackSave { .. }
+            | Input::Family { .. } => {
                 return Err(Fault::Offline);
             }
             #[cfg(feature = "https")]
@@ -993,12 +996,17 @@ impl Context {
                 (v.root, Some(v.id.to_string()), baseline, peak)
             }
             #[cfg(feature = "https")]
-            Input::PackSave { pack } => {
+            Input::PackSave { .. } | Input::Family { .. } => {
                 let v = self.open()?;
                 let mut peak = 0u64;
                 let mut remaining = 16usize << 20;
-                for request in pack.requests()? {
+                for request in crate::remote::batch(&input)? {
                     let (_, _, details) = crate::remote::resolve(&request, self.offline)?;
+                    if let Input::Family { alias, variant } = &input
+                        && variant == "images"
+                    {
+                        planner::ratings::Guide::verify_image_pair(alias, &details)?;
+                    }
                     peak = peak
                         .checked_add(pack::peak(&details)?)
                         .ok_or(Fault::Invalid)?;
@@ -1289,7 +1297,10 @@ impl Context {
         if peak.saturating_add(2u64 << 30) > free {
             return Err(Fault::InsufficientSpace);
         }
-        let direct = matches!(input, Input::Web { .. } | Input::PackSave { .. });
+        let direct = matches!(
+            input,
+            Input::Web { .. } | Input::PackSave { .. } | Input::Family { .. }
+        );
         let mut p = Plan {
             trust_change: kit.is_some()
                 || matches!(
@@ -1609,7 +1620,10 @@ impl Context {
                 )
             }
             #[cfg(not(feature = "https"))]
-            Input::Web { .. } | Input::Hub { .. } | Input::PackSave { .. } => {
+            Input::Web { .. }
+            | Input::Hub { .. }
+            | Input::PackSave { .. }
+            | Input::Family { .. } => {
                 return Err(Fault::Offline);
             }
             #[cfg(feature = "https")]
@@ -1779,23 +1793,24 @@ impl Context {
                 (v.id, Some(seal.pin.model.to_string()))
             }
             #[cfg(feature = "https")]
-            Input::Hub { .. } | Input::PackSave { .. } => {
+            Input::Hub { .. } | Input::PackSave { .. } | Input::Family { .. } => {
                 use rlq_vault::fsx::Phase;
                 let v = self.open()?;
-                let (requests, approved, scope) = if let Input::PackSave { pack } = input {
-                    (
-                        pack.requests()?,
-                        p.pack_items.as_slice(),
-                        digest(&(&p.pack_items, v.descriptor_digest()))?,
-                    )
-                } else {
-                    let plan = p.remote.as_ref().ok_or(Fault::Changed)?;
-                    (
-                        vec![input.clone()],
-                        std::slice::from_ref(plan),
-                        digest(&(plan, v.descriptor_digest()))?,
-                    )
-                };
+                let (requests, approved, scope) =
+                    if matches!(input, Input::PackSave { .. } | Input::Family { .. }) {
+                        (
+                            crate::remote::batch(input)?,
+                            p.pack_items.as_slice(),
+                            digest(&(&p.pack_items, v.descriptor_digest()))?,
+                        )
+                    } else {
+                        let plan = p.remote.as_ref().ok_or(Fault::Changed)?;
+                        (
+                            vec![input.clone()],
+                            std::slice::from_ref(plan),
+                            digest(&(plan, v.descriptor_digest()))?,
+                        )
+                    };
                 if requests.len() != approved.len()
                     || p.baseline != bound(scope)?
                     || p.vault_id != Some(v.id.to_string())
@@ -1931,16 +1946,22 @@ impl Context {
 
                     hint.complete()?;
                     model_ids.push(seal.pin.model.to_string());
-                    if matches!(input, Input::PackSave { .. }) {
+                    if matches!(input, Input::PackSave { .. } | Input::Family { .. }) {
                         // Each sealed entry survives cancellation of a later one.
                         // Persist its inventory before beginning another transfer.
                         self.remember(&mut catalogue)?;
                         catalogue.history.push((
                             download_id.to_string(),
-                            "pack.entry".into(),
+                            if matches!(input, Input::Family { .. }) {
+                                "family.entry"
+                            } else {
+                                "pack.entry"
+                            }
+                            .into(),
                             v.id.to_string(),
                         ));
                         persist_catalogue(&local, &catalogue)?;
+                        emit("entry-sealed", Some(model_ids.len() as u64), offset);
                     }
                 }
                 reused_bytes = Some(reused);
@@ -3049,15 +3070,20 @@ impl Context {
         Ok(web)
     }
     pub fn search(&self, term: &str) -> Result<Search> {
-        #[cfg(feature = "https")]
-        {
-            crate::remote::search(term, self.offline)
-        }
-        #[cfg(not(feature = "https"))]
-        {
-            let _ = term;
-            Err(Fault::Offline)
-        }
+        search_public(term, self.offline)
+    }
+}
+
+/// A public lookup has no local storage or credential requirements.
+pub fn search_public(term: &str, offline: bool) -> Result<Search> {
+    #[cfg(feature = "https")]
+    {
+        crate::remote::search(term, offline)
+    }
+    #[cfg(not(feature = "https"))]
+    {
+        let _ = (term, offline);
+        Err(Fault::Offline)
     }
 }
 

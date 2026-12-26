@@ -585,6 +585,33 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     {
         install_interrupt()?;
     }
+    if let Some(Cmd::Save(args)) = &o.command
+        && let Some(term) = args.folder.as_deref()
+        && !term.contains('/')
+        && args.variant.is_none()
+    {
+        *action = "search";
+        if stored.is_some()
+            || o.yes
+            || o.dry_run
+            || o.permanently
+            || args.name.is_some()
+            || args.use_hf_token
+            || args.allow_hf_token_file
+            || args.revision != "main"
+            || !args.include.is_empty()
+            || !args.exclude.is_empty()
+            || args.limit.is_some()
+            || args.between.is_some()
+            || args.alternative_for.is_some()
+            || args.sha256.is_some()
+            || args.resume_check.is_some()
+        {
+            return Err(Fault::Invalid);
+        }
+        let search = search_public(term, offline_mode(o.offline))?;
+        return Ok((0, success(action, json!(search), &[])));
+    }
     let home = home_path()?;
     let explicit = match &o.command {
         Some(Cmd::Vault {
@@ -1069,6 +1096,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                         | Input::GatewayPort { .. }
                         | Input::Priority { .. }
                         | Input::PackExport { .. }
+                        | Input::Family { .. }
                         | Input::PackSave { .. }
                         | Input::SourceAlerts { .. }
                         | Input::RememberFit
@@ -1344,27 +1372,32 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     }
                     if !folder.contains('/') {
                         if use_hf_token
-                            || variant.is_some()
+                            || allow_hf_token_file
+                            || name.is_some()
                             || revision != "main"
                             || !include.is_empty()
                             || !exclude.is_empty()
                         {
                             return Err(Fault::Invalid);
                         }
-                        look!("search", json!(cx.search(&folder)?))
-                    }
-                    Input::Hub {
-                        limit,
-                        between,
-                        expected: vec![],
-                        variant,
-                        use_hf_token,
-                        cached_token: select_cached_token(allow_hf_token_file),
-                        name: name.unwrap_or(archive_name(&folder)?),
-                        repo: folder,
-                        revision,
-                        include,
-                        exclude,
+                        Input::Family {
+                            alias: folder.to_ascii_lowercase(),
+                            variant: variant.ok_or(Fault::Invalid)?,
+                        }
+                    } else {
+                        Input::Hub {
+                            limit,
+                            between,
+                            expected: vec![],
+                            variant,
+                            use_hf_token,
+                            cached_token: select_cached_token(allow_hf_token_file),
+                            name: name.unwrap_or(archive_name(&folder)?),
+                            repo: folder,
+                            revision,
+                            include,
+                            exclude,
+                        }
                     }
                 } else {
                     if variant.is_some()
@@ -1569,7 +1602,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Input::Hub {
             use_hf_token: true, ..
         } => vec![t("remote"), t("token")],
-        Input::PackSave { .. } => vec![t("remote"), t("pack-partial")],
+        Input::Family { .. } | Input::PackSave { .. } => vec![t("remote"), t("pack-partial")],
         Input::Hub { .. } => vec![t("remote")],
         Input::Add { .. } => vec![t("unknown")],
         _ => vec![],
@@ -1635,7 +1668,13 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Approval::script(&p)
     };
     let mut started = false;
+    let mut sealed = Vec::new();
     let result = match cx.apply(&input, &p, grant, |event| {
+        if event.phase == "entry-sealed"
+            && let Some(item) = p.pack_items.get(sealed.len())
+        {
+            sealed.push(item.source_url.clone());
+        }
         started = true;
         if o.json {
             let _ = emit(true, &json!(event).to_string());
@@ -1645,6 +1684,22 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             if started && matches!(input, Input::Hub { .. } | Input::Web { .. }) =>
         {
             return Ok(resume::stopped(&p, fault));
+        }
+        Err(fault) if !sealed.is_empty() => {
+            let (code, mut value) = error(action, fault);
+            let map = value.as_object_mut().ok_or(Fault::Invalid)?;
+            let incomplete = sealed.len() < p.pack_items.len();
+            map.insert("incomplete".into(), json!(incomplete));
+            map.insert("sealed".into(), json!(sealed));
+            map.insert(
+                "warnings".into(),
+                json!([t(if incomplete {
+                    "family-incomplete"
+                } else {
+                    "family-record"
+                })]),
+            );
+            return Ok((code, value));
         }
         other => other?,
     };

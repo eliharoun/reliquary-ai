@@ -90,7 +90,7 @@ impl PackEntry {
 }
 #[cfg(feature = "https")]
 impl StarterPack {
-    pub(super) fn requests(&self) -> Result<Vec<Input>> {
+    pub(crate) fn requests(&self) -> Result<Vec<Input>> {
         self.validate()?;
         self.models
             .iter()

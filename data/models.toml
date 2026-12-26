@@ -13,6 +13,11 @@ repo = "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF"
 revision = "f86cb2c1fa58255f8052cc32aeede1b7482d4361"
 licence = "apache-2.0"
 reason = "coding"
+alias = "qwen-coder"
+maker = "Qwen"
+trusted_uploaders = ["Qwen"]
+original = "Qwen/Qwen2.5-Coder-1.5B-Instruct"
+original_revision = "2e1fd397ee46e1388853d2af2c993145b0f1098a"
 ratings = { coding = 5, small-laptop = 3 }
 files = [
   { algorithm = "git-blob-sha1", hash = "6634c8cc3133b3848ec74b9f275acaaa1ea618ab", path = "LICENSE", role = "licence", size = 11343 },
@@ -25,6 +30,11 @@ repo = "Qwen/Qwen2.5-1.5B-Instruct-GGUF"
 revision = "91cad51170dc346986eccefdc2dd33a9da36ead9"
 licence = "apache-2.0"
 reason = "multilingual"
+alias = "qwen"
+maker = "Qwen"
+trusted_uploaders = ["Qwen"]
+original = "Qwen/Qwen2.5-1.5B-Instruct"
+original_revision = "989aa7980e4cf806f80c7fef2b1adb7bc71aa306"
 ratings = { writing = 5, translation = 5, small-laptop = 4 }
 files = [
   { algorithm = "git-blob-sha1", hash = "6634c8cc3133b3848ec74b9f275acaaa1ea618ab", path = "LICENSE", role = "licence", size = 11343 },
@@ -37,6 +47,11 @@ repo = "unsloth/Qwen3.5-2B-GGUF"
 revision = "f6d5376be1edb4d416d56da11e5397a961aca8ae"
 licence = "apache-2.0"
 reason = "general"
+alias = "qwen3.5"
+maker = "Qwen"
+trusted_uploaders = ["unsloth"]
+original = "Qwen/Qwen3.5-2B"
+original_revision = "15852e8c16360a2fea060d615a32b45270f8a8fc"
 ratings = { writing = 4, coding = 3, translation = 4, small-laptop = 3 }
 files = [
   { algorithm = "sha256", hash = "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223", path = "Qwen3.5-2B-Q4_K_M.gguf", role = "weights", size = 1280835840 },
@@ -48,6 +63,11 @@ repo = "ggml-org/SmolVLM-500M-Instruct-GGUF"
 revision = "72e986006ef53e37cdd3f6d4241c90b0f01df376"
 licence = "apache-2.0"
 reason = "vision"
+alias = "smolvlm"
+maker = "HuggingFaceTB"
+trusted_uploaders = ["ggml-org"]
+original = "HuggingFaceTB/SmolVLM-500M-Instruct"
+original_revision = "753c1752602b5e739af7a7fa6947a635051897a3"
 ratings = { vision = 5, small-laptop = 5 }
 files = [
   { algorithm = "git-blob-sha1", hash = "22533d123a9d10334b32f0a63a9da4f5af438460", path = "README.md", role = "card", size = 268 },

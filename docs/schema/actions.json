@@ -2016,6 +2016,27 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "family",
+            "type": "string"
+          },
+          "alias": {
+            "type": "string"
+          },
+          "variant": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "alias",
+          "variant"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "pack_save",
             "type": "string"
           },
@@ -3390,6 +3411,27 @@
             "additionalProperties": false,
             "properties": {
               "action": {
+                "const": "family",
+                "type": "string"
+              },
+              "alias": {
+                "type": "string"
+              },
+              "variant": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "alias",
+              "variant"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
                 "const": "pack_save",
                 "type": "string"
               },
@@ -4444,6 +4486,12 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "creator": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "excluded": {
             "items": {
@@ -5559,14 +5607,43 @@
               "null"
             ]
           },
+          "unofficial": {
+            "type": "boolean"
+          },
           "uploader": {
             "type": "string"
           }
         },
         "required": [
+          "unofficial",
           "repo",
           "uploader",
           "restricted"
+        ],
+        "type": "object"
+      },
+      "FamilyOffer": {
+        "properties": {
+          "alias": {
+            "type": "string"
+          },
+          "both_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "images_extra_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "alias",
+          "both_bytes"
         ],
         "type": "object"
       },
@@ -5596,6 +5673,16 @@
           "$ref": "#/$defs/Choice"
         },
         "type": "array"
+      },
+      "family": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/FamilyOffer"
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "required": [

@@ -1460,6 +1460,11 @@ fn output(value: &Value, json: bool, details: bool) -> String {
         if let Some(v) = value.get("data") {
             lines.push(presentation::render(v, details));
         }
+        if let Some(items) = value.get("sealed").and_then(Value::as_array) {
+            for source in items.iter().filter_map(Value::as_str) {
+                lines.push(format!("{}  {}", t("entry-sealed"), safe(source)));
+            }
+        }
         if let Some(e) = value.get("error") {
             for k in ["code", "message", "safe"] {
                 if let Some(s) = e.get(k).and_then(Value::as_str) {

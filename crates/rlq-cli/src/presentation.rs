@@ -371,6 +371,12 @@ fn summary(p: &Plan) -> String {
                 )
             }
         }
+        Input::Family { alias, variant } => {
+            field(&mut rows, "model-name", alias);
+            field(&mut rows, "selected-variant", variant);
+            field(&mut rows, "download-size", &size(p.download_bytes));
+            rows.push(t("pack-partial"));
+        }
         Input::PackSave { .. } => {
             rows.push(t("pack-partial"));
             field(&mut rows, "pack-total", &size(p.download_bytes));
@@ -422,7 +428,14 @@ fn summary(p: &Plan) -> String {
         field(&mut rows, "pinned-revision", &remote.revision);
         field(&mut rows, "selected-variant", &remote.variant);
         field(&mut rows, "uploader", &remote.uploader);
-        rows.push(t("unknown-maker"));
+        if let Some(maker) = &remote.creator {
+            field(&mut rows, "family-maker", maker);
+        } else {
+            rows.push(t("unknown-maker"))
+        }
+        if remote.creator.as_ref() != Some(&remote.uploader) {
+            rows.push(t("family-unofficial"))
+        }
         field(&mut rows, "source", &remote.source_url);
         licence(
             &mut rows,
@@ -524,12 +537,28 @@ pub(super) fn render(data: &Value, details: bool) -> String {
             Err(_) => return safe_json(data),
         }
     } else if let Some(choices) = data.get("choices").and_then(Value::as_array) {
-        let mut rows = vec![t(if choices.is_empty() {
+        let family = data.get("family");
+        let mut rows = vec![t(if family.is_some() {
+            "family-options"
+        } else if choices.is_empty() {
             "no-choices"
         } else {
             "choose-repo"
         })];
-        for choice in choices {
+        for (index, choice) in choices.iter().enumerate() {
+            if let Some(alias) = family.and_then(|f| f.get("alias")).and_then(Value::as_str) {
+                rows.push(t(if index == 0 {
+                    "family-chat"
+                } else {
+                    "family-original"
+                }));
+                let variant = if index == 0 { "chat" } else { "original" };
+                field(
+                    &mut rows,
+                    "try-command",
+                    &format!("rlq save {alias} --variant {variant} --dry-run"),
+                );
+            }
             if let Some(repo) = choice.get("repo").and_then(Value::as_str) {
                 rows.push(safe(repo))
             }
@@ -543,7 +572,17 @@ pub(super) fn render(data: &Value, details: bool) -> String {
             if let Some(uploader) = choice.get("uploader").and_then(Value::as_str) {
                 field(&mut rows, "uploader", uploader);
             }
-            rows.push(t("unknown-maker"));
+            if let Some(maker) = choice.get("creator").and_then(Value::as_str) {
+                field(&mut rows, "family-maker", maker)
+            } else {
+                rows.push(t("unknown-maker"))
+            }
+            if choice.get("unofficial") == Some(&Value::Bool(true)) {
+                rows.push(t("family-unofficial"))
+            }
+            if let Some(revision) = choice.get("revision").and_then(Value::as_str) {
+                field(&mut rows, "pinned-revision", revision);
+            }
             let review = choice
                 .get("licence_review")
                 .and_then(|r| serde_json::from_value(r.clone()).ok());
@@ -552,6 +591,27 @@ pub(super) fn render(data: &Value, details: bool) -> String {
                 choice.get("licence").and_then(Value::as_str),
                 review.as_ref(),
             );
+        }
+        if let Some(f) = family
+            && let Some(alias) = f.get("alias").and_then(Value::as_str)
+        {
+            if let Some(extra) = f.get("images_extra_bytes").and_then(Value::as_u64) {
+                field(&mut rows, "family-images", &size(extra));
+                field(
+                    &mut rows,
+                    "try-command",
+                    &format!("rlq save {alias} --variant images --dry-run"),
+                );
+            }
+            if let Some(bytes) = f.get("both_bytes").and_then(Value::as_u64) {
+                field(&mut rows, "family-both", &size(bytes));
+                field(
+                    &mut rows,
+                    "try-command",
+                    &format!("rlq save {alias} --variant both --dry-run"),
+                );
+            }
+            rows.push(t("archive-only"));
         }
         rows.join("\n")
     } else if let Some(items) = data.get("candidates").and_then(Value::as_array) {

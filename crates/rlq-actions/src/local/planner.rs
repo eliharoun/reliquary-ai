@@ -2,7 +2,7 @@ use super::*;
 use std::collections::BTreeSet;
 const GB: u64 = 1_000_000_000;
 const RESERVE: u64 = 2 << 30;
-mod ratings;
+pub(crate) mod ratings;
 
 // Select a bounded set of unique backup candidates. The caller sorts by
 // canonical content ID. Rounded costs can never understate actual bytes.

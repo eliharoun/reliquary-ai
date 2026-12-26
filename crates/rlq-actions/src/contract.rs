@@ -151,6 +151,10 @@ pub enum Input {
     InstallClient {
         registration: Registration,
     },
+    Family {
+        alias: String,
+        variant: String,
+    },
     PackSave {
         pack: StarterPack,
     },
@@ -271,6 +275,7 @@ impl Input {
             Self::InstallClient { .. } => "mcp.install",
             Self::SourceAlerts { .. } => "settings.source_alerts",
             Self::RememberFit => "fit.remember",
+            Self::Family { .. } => "save.family",
             Self::PackSave { .. } => "pack.save",
             Self::PackExport { .. } => "pack.export",
             Self::Wish { .. } => "save.later",
@@ -323,6 +328,8 @@ pub struct LicenceReview {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct RemotePlan {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator: Option<String>,
     pub licence_review: LicenceReview,
     pub variant: String,
     pub recovery_bytes: u64,
@@ -676,11 +683,20 @@ pub struct QuickInspection {
     pub last_full: Option<i64>,
 }
 #[derive(Debug, Serialize, JsonSchema)]
+pub struct FamilyOffer {
+    pub alias: String,
+    pub both_bytes: u64,
+    pub images_extra_bytes: Option<u64>,
+}
+#[derive(Debug, Serialize, JsonSchema)]
 pub struct Search {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub family: Option<FamilyOffer>,
     pub choices: Vec<Choice>,
 }
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Choice {
+    pub unofficial: bool,
     pub licence_review: Option<LicenceReview>,
     pub repo: String,
     pub uploader: String,

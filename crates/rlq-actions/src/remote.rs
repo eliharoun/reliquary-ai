@@ -1,4 +1,4 @@
-use crate::contract::*;
+use crate::{contract::*, local::planner::ratings::Guide};
 use rlq_model::{Role, role};
 use rlq_source::{
     Error, Evidence,
@@ -26,10 +26,18 @@ pub fn fault(e: Error) -> Fault {
 }
 pub fn search(term: &str, offline: bool) -> Result<Search> {
     let hub = Hub::new(offline).map_err(fault)?;
+    if let Some(result) = crate::local::planner::ratings::curated(term, offline)? {
+        return Ok(result);
+    }
     let mut choices = Vec::new();
-    for repo in hub.search(term).map_err(fault)? {
+    let guide = Guide::load()?;
+    for repo in hub
+        .ranked_search(term, true, |owner| guide.preferred(owner))
+        .map_err(fault)?
+    {
         let uploader = repo.split_once('/').ok_or(Fault::Invalid)?.0.to_owned();
         let mut choice = Choice {
+            unofficial: true,
             repo,
             uploader,
             creator: None,
@@ -50,13 +58,21 @@ pub fn search(term: &str, offline: bool) -> Result<Search> {
                 choice.licence_review = Some(crate::licences::review(s.licence.as_deref())?);
                 choice.licence = s.licence;
                 choice.revision = s.files.first().map(|f| f.revision.clone());
+                choice.creator = choice
+                    .revision
+                    .as_deref()
+                    .and_then(|rev| guide.creator(&choice.repo, rev));
+                choice.unofficial = choice.creator.as_ref() != Some(&choice.uploader);
             }
             Err(Error::Restricted) => choice.restricted = true,
             Err(e) => return Err(fault(e)),
         }
         choices.push(choice);
     }
-    Ok(Search { choices })
+    Ok(Search {
+        choices,
+        family: None,
+    })
 }
 
 pub fn resolve(input: &Input, offline: bool) -> Result<(Hub, Snapshot, RemotePlan)> {
@@ -219,6 +235,7 @@ fn select(
         return Err(Fault::Invalid);
     }
     let mut plan = RemotePlan {
+        creator: Guide::load()?.creator(&first.repo, &first.revision),
         source_url: format!(
             "https://huggingface.co/{}/tree/{}",
             first.repo, first.revision
@@ -350,6 +367,16 @@ fn select(
         .ok_or(Fault::Invalid)?;
     plan.retry_allowance_bytes = plan.bytes;
     Ok(plan)
+}
+
+pub(crate) fn batch(input: &Input) -> Result<Vec<Input>> {
+    match input {
+        Input::PackSave { pack } => pack.requests(),
+        Input::Family { alias, variant } => {
+            crate::local::planner::ratings::family_requests(alias, variant)
+        }
+        _ => Err(Fault::Invalid),
+    }
 }
 
 #[cfg(test)]

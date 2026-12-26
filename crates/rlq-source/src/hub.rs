@@ -817,30 +817,59 @@ impl Hub {
         )
     }
     pub fn search(&self, term: &str) -> Result<Vec<String>> {
+        self.ranked_search(term, false, |_| false)
+    }
+    pub fn ranked_search(
+        &self,
+        term: &str,
+        gguf: bool,
+        preferred: impl Fn(&str) -> bool,
+    ) -> Result<Vec<String>> {
         if !identifier(term) {
             return Err(Error::Invalid);
         }
+        let filter = if gguf { "&filter=gguf" } else { "" };
         let raw = self.json(&format!(
-            "/api/models?search={term}&sort=downloads&limit=50"
+            "/api/models?search={term}{filter}&sort=downloads&limit=50"
         ))?;
         let wrapper = [b"{\"results\":".as_slice(), &raw, b"}"].concat();
         let doc = records::parse(&wrapper).map_err(|_| Error::Invalid)?;
-        let mut names = doc
+        let rows = doc
             .get("results")
-            .and_then(|x| x.as_array())
-            .ok_or(Error::Invalid)?
-            .iter()
-            .filter_map(|v| v.get("id")?.as_str())
-            .filter(|n| valid_repo(n))
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        names.sort_by_key(|s| {
-            !s.rsplit('/')
-                .next()
-                .is_some_and(|n| n.eq_ignore_ascii_case(term))
-        });
-        names.truncate(3);
-        Ok(names)
+            .and_then(|v| v.as_array())
+            .filter(|a| a.len() <= 50)
+            .ok_or(Error::Invalid)?;
+        let mut ranked = Vec::new();
+        for row in rows {
+            let Some(id) = row
+                .get("id")
+                .and_then(|v| v.as_str())
+                .filter(|id| valid_repo(id))
+            else {
+                continue;
+            };
+            let Some((owner, name)) = id.split_once('/') else {
+                continue;
+            };
+            let downloads = row
+                .get("downloads")
+                .and_then(|n| n.as_u64())
+                .unwrap_or_default();
+            ranked.push((
+                !name.eq_ignore_ascii_case(term),
+                !preferred(owner),
+                std::cmp::Reverse(downloads),
+                id,
+            ));
+        }
+        ranked.sort_unstable();
+        let mut seen = std::collections::BTreeSet::new();
+        Ok(ranked
+            .into_iter()
+            .filter(|(_, _, _, id)| seen.insert(id.to_ascii_lowercase()))
+            .map(|(_, _, _, id)| id.to_owned())
+            .take(3)
+            .collect())
     }
 }
 impl RangeSource for Hub {

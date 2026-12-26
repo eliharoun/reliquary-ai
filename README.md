@@ -135,7 +135,28 @@ See the [usability exercise](docs/USABILITY.md) and [helper evaluation guide](ev
 
 ## Archive files from Hugging Face
 
-Use the existing vault and private home above. Online search sends your query to Hugging Face. A preview requests metadata. Transfer requires approval.
+Search by name without creating a vault. For a curated name, Reliquary requests public metadata for two pinned repositories on Hugging Face. Other names send the search term to the Hub. Search does not use your token or download weights.
+
+| Name | Chat selection | Original publisher |
+| --- | --- | --- |
+| `qwen` | Qwen2.5 1.5B Instruct Q4_K_M | Qwen |
+| `qwen-coder` | Qwen2.5 Coder 1.5B Instruct Q4_K_M | Qwen |
+| `qwen3.5` | Qwen3.5 2B Q4_K_M uploaded by unsloth | Qwen |
+| `smolvlm` | SmolVLM 500M Instruct Q8_0 uploaded by ggml-org | HuggingFaceTB |
+
+Use the existing vault and private home above for saves. Compare the chat and publisher selections, then preview one option.
+
+```sh
+rlq save qwen
+rlq save qwen --variant chat --dry-run
+rlq save qwen --variant original --dry-run
+rlq save qwen --variant both --dry-run
+rlq save smolvlm --variant images --dry-run
+```
+
+The images selection adds the matching F16 projector. Both saves the text chat selection and original files as two separate seals. Review the total space and each revision before approving. If a later transfer fails, check the reported sealed sources and run `rlq list` before retrying with fresh approval. These are file selections. Real chat and image generation remain unqualified.
+
+For a different revision, filtering, schedules or optional authentication, specify a repository directly.
 
 ```sh
 unset RELIQUARY_OFFLINE
