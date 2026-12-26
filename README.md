@@ -147,6 +147,8 @@ Check the uploader, commit, byte counts and paths in the preview. The default ar
 
 Choose a smaller set with `--variant gguf` for one preferred GGUF family, an exact label such as `--variant Q4_K_M`, or an exact GGUF path. Use `--variant original` for the repository’s safetensors and related files. This describes the files in that repository. It does not establish who created them. These selections retain companion files and reject filters that would remove required parts. A missing shard, conflicting GGUF headers or inconsistent safetensors index blocks that selection. Use the default `--variant archive` for inert preservation of incomplete or unrecognised formats.
 
+The preview groups omitted files by reason and shows their combined size. Use `--details` or `--json` for each path and exact byte count. The public reference points to the pinned repository. For Apache 2.0, MIT and CC BY 4.0 labels, the preview includes a local reminder and a link to the licence. No licence site is contacted. For other labels, review the terms in the repository. Make a new preview if an older plan lacks these fields.
+
 Licence labels never filter local saves. Check the terms yourself before use or sharing. Private and gated repositories, unsupported origins and files without usable publisher evidence are unavailable in this build. A selected archive may lack required companions. It carries no execution or compatibility guarantee. Set `RELIQUARY_OFFLINE=1` to disable remote requests or build with `cargo build -p rlq-cli --no-default-features --locked --release` for local use.
 
 When the Hub returns an already expired delivery link with a clear expiry

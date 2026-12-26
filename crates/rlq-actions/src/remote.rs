@@ -33,6 +33,7 @@ pub fn search(term: &str, offline: bool) -> Result<Search> {
             repo,
             uploader,
             creator: None,
+            licence_review: None,
             licence: None,
             revision: None,
             bytes: None,
@@ -46,6 +47,7 @@ pub fn search(term: &str, offline: bool) -> Result<Search> {
                         .try_fold(0u64, |n, f| n.checked_add(f.size))
                         .ok_or(Fault::Invalid)?,
                 );
+                choice.licence_review = Some(crate::licences::review(s.licence.as_deref())?);
                 choice.licence = s.licence;
                 choice.revision = s.files.first().map(|f| f.revision.clone());
             }
@@ -242,6 +244,7 @@ fn select(
         recovery_bytes: 0,
         retry_allowance_bytes: 0,
         revision: first.revision.clone(),
+        licence_review: crate::licences::review(s.licence.as_deref())?,
         licence: s.licence.clone(),
         uploader: first.repo.split_once('/').ok_or(Fault::Invalid)?.0.into(),
         selected: vec![],

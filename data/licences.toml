@@ -1,0 +1,15 @@
+# Local editorial guidance only. The English notes live in locales/en.
+format = 1
+reviewed_utc = "2026-12-26"
+
+[labels."apache-2.0"]
+note = "licence-apache"
+reference = "https://www.apache.org/licenses/LICENSE-2.0"
+
+[labels.mit]
+note = "licence-mit"
+reference = "https://opensource.org/license/mit"
+
+[labels."cc-by-4.0"]
+note = "licence-cc-by"
+reference = "https://creativecommons.org/licenses/by/4.0/"

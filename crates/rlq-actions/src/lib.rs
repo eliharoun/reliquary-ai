@@ -42,6 +42,8 @@ pub fn default_home() -> Result<std::path::PathBuf> {
 }
 
 #[cfg(all(unix, feature = "https"))]
+mod licences;
+#[cfg(all(unix, feature = "https"))]
 mod remote;
 
 #[cfg(feature = "https")]

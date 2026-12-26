@@ -37,7 +37,10 @@ class Origin(BaseHTTPRequestHandler):
                 return
             digest = sha256(data).hexdigest() if self.server.changed != repo else "f"*64
             data = json.dumps(dict(id=repo, sha=REV, private=False, gated=False,
-                cardData=dict(license="custom"), siblings=[dict(rfilename="sample.bin",
+                cardData=dict(license=self.server.label if repo == REPOS[0] else "apache-2.0"),
+                siblings=[dict(rfilename="notes.txt",size=9,lfs=dict(size=9,sha256="0"*64)),
+                dict(rfilename="more.txt",size=12,lfs=dict(size=12,sha256="1"*64)),
+                dict(rfilename="sample.bin",
                 size=len(data), lfs=dict(size=len(data), sha256=digest))])).encode()
             self.send_response(200)
         else:
@@ -52,6 +55,7 @@ class Origin(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 def trial(root,server):
+    server.label = "custom"
     file = root/"pack.toml"
     file.write_text('format=1\nname="trial"\ndescription="local"\n'+''.join(map(entry, REPOS)))
     env = dict(HOME=str(root), RELIQUARY_HOME=str(root/"state"), RLQ_FIXTURE_PORT=str(server.server_port),
@@ -69,11 +73,32 @@ def trial(root,server):
     preview = run(*save,"--dry-run")["data"]
     assert preview["network"] and len(preview["pack_items"])==2
     assert preview["download_bytes"]==sum(map(len,REPOS))
-    assert all(r["licence"]=="custom" for r in preview["pack_items"])
+    left,right = preview["pack_items"]
+    assert left["licence"]=="custom" and right["licence"]=="apache-2.0"
+    assert left["licence_review"]["reference"] is None
+    assert "Custom or unknown" in left["licence_review"]["summary"]
+    assert right["licence_review"]["reference"]=="https://www.apache.org/licenses/LICENSE-2.0"
+    for item in (left,right):
+        assert sorted(item["excluded"])==[["more.txt",12,"unselected"],["notes.txt",9,"unselected"]]
+    for details in ([],["--details"]):
+        text=subprocess.run([BIN,"--plain","--vault",drive,*save,"--dry-run",*details],
+            env=env,capture_output=True,text=True,check=True,timeout=45).stdout
+        assert text.count("Outside the selection  2  21 B")==2, text[:1000]
+        assert ("notes.txt" in text)==bool(details)
+        assert "Custom or unknown licence" in text and right["licence_review"]["reference"] in text
+        assert left["source_url"] in text and right["source_url"] in text
     assert not server.payloads
     plan = root/"plan.json"
     plan.write_text(json.dumps(preview))
     apply = ["--apply-plan",plan,"--yes"]
+    server.label = "mit"
+    run(*apply,fail=True)
+    server.label = "custom"
+    filtered=subprocess.run([BIN,"--plain","--vault",drive,"save",REPOS[0],"--revision",REV,
+                             "--exclude","*.txt","--dry-run"],env=env,capture_output=True,
+                            text=True,check=True,timeout=45).stdout
+    assert "Excluded by filter  2  21 B" in filtered
+    assert "Custom or unknown licence" in filtered
     server.denied = REPOS[1]
     run(*apply,fail=True)
     server.denied = None

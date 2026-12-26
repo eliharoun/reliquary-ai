@@ -4191,6 +4191,24 @@
         ],
         "type": "object"
       },
+      "LicenceReview": {
+        "additionalProperties": false,
+        "properties": {
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "summary"
+        ],
+        "type": "object"
+      },
       "Model": {
         "properties": {
           "confirmed": {
@@ -4459,6 +4477,9 @@
               "null"
             ]
           },
+          "licence_review": {
+            "$ref": "#/$defs/LicenceReview"
+          },
           "missing": {
             "items": {
               "type": "string"
@@ -4500,6 +4521,7 @@
           }
         },
         "required": [
+          "licence_review",
           "variant",
           "recovery_bytes",
           "index_bytes",
@@ -5515,6 +5537,16 @@
               "null"
             ]
           },
+          "licence_review": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/LicenceReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "repo": {
             "type": "string"
           },
@@ -5535,6 +5567,24 @@
           "repo",
           "uploader",
           "restricted"
+        ],
+        "type": "object"
+      },
+      "LicenceReview": {
+        "additionalProperties": false,
+        "properties": {
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "summary"
         ],
         "type": "object"
       }

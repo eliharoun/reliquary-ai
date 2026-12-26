@@ -316,7 +316,14 @@ pub struct Selection {
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct LicenceReview {
+    pub summary: String,
+    pub reference: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct RemotePlan {
+    pub licence_review: LicenceReview,
     pub variant: String,
     pub recovery_bytes: u64,
     pub index_bytes: u64,
@@ -674,6 +681,7 @@ pub struct Search {
 }
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Choice {
+    pub licence_review: Option<LicenceReview>,
     pub repo: String,
     pub uploader: String,
     pub creator: Option<String>,

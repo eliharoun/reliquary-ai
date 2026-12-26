@@ -12,6 +12,43 @@ fn size(bytes: u64) -> String {
 fn field(rows: &mut Vec<String>, label: &str, value: &str) {
     rows.push(format!("{}  {}", t(label), safe(value)));
 }
+fn licence(rows: &mut Vec<String>, label: Option<&str>, review: Option<&LicenceReview>) {
+    if let Some(label) = label {
+        field(rows, "licence-id", label);
+    }
+    if let Some(review) = review
+        && let Some(link) = &review.reference
+    {
+        rows.push(safe(&review.summary));
+        field(rows, "licence-reference", link);
+        rows.push(t("licence-check"));
+    } else {
+        rows.push(t("unknown-licence"));
+    }
+}
+
+fn omissions(rows: &mut Vec<String>, excluded: &[(String, u64, String)]) {
+    field(rows, "omitted-files", &excluded.len().to_string());
+    let mut groups = std::collections::BTreeMap::new();
+    for (_, bytes, reason) in excluded {
+        let key = match reason.as_str() {
+            "excluded" => "omit-excluded",
+            "unselected" => "omit-unselected",
+            "redundant" => "omit-redundant",
+            "other_variant_or_optional" => "omit-other",
+            _ => "omit-unknown",
+        };
+        let (count, total) = groups.entry(key).or_insert((0usize, 0u128));
+        *count += 1;
+        *total += u128::from(*bytes);
+    }
+    for (key, (count, total)) in groups {
+        let bytes = u64::try_from(total)
+            .map(size)
+            .unwrap_or_else(|_| format!("{total} B"));
+        field(rows, key, &format!("{count}  {bytes}"));
+    }
+}
 fn goal(rows: &mut Vec<String>, model: &str, count: Option<u32>) {
     field(rows, "model-name", model);
     if let Some(n) = count {
@@ -386,11 +423,12 @@ fn summary(p: &Plan) -> String {
         field(&mut rows, "selected-variant", &remote.variant);
         field(&mut rows, "uploader", &remote.uploader);
         rows.push(t("unknown-maker"));
-        if let Some(id) = &remote.licence {
-            field(&mut rows, "licence-id", id)
-        } else {
-            rows.push(t("unknown-licence"))
-        }
+        field(&mut rows, "source", &remote.source_url);
+        licence(
+            &mut rows,
+            remote.licence.as_deref(),
+            Some(&remote.licence_review),
+        );
         field(&mut rows, "download-size", &size(remote.bytes));
         field(
             &mut rows,
@@ -414,11 +452,7 @@ fn summary(p: &Plan) -> String {
         for f in remote.selected.iter().take(8) {
             rows.push(format!("  {}  {}", safe(&f.path), size(f.size)))
         }
-        field(
-            &mut rows,
-            "omitted-files",
-            &remote.excluded.len().to_string(),
-        );
+        omissions(&mut rows, &remote.excluded);
         rows.push(t("archive-only"));
     }
     if p.remote.is_none() && p.pack_items.is_empty() && p.copy_bytes > 0 {
@@ -510,11 +544,14 @@ pub(super) fn render(data: &Value, details: bool) -> String {
                 field(&mut rows, "uploader", uploader);
             }
             rows.push(t("unknown-maker"));
-            if let Some(id) = choice.get("licence").and_then(Value::as_str) {
-                field(&mut rows, "licence-id", id)
-            } else {
-                rows.push(t("unknown-licence"))
-            }
+            let review = choice
+                .get("licence_review")
+                .and_then(|r| serde_json::from_value(r.clone()).ok());
+            licence(
+                &mut rows,
+                choice.get("licence").and_then(Value::as_str),
+                review.as_ref(),
+            );
         }
         rows.join("\n")
     } else if let Some(items) = data.get("candidates").and_then(Value::as_array) {
@@ -567,4 +604,26 @@ pub(super) fn render(data: &Value, details: bool) -> String {
         out.push_str(&safe_json(data));
     }
     out
+}
+
+#[test]
+fn omission_totals_do_not_wrap_or_display_untrusted_labels() {
+    let mut rows = Vec::new();
+    omissions(
+        &mut rows,
+        &[
+            ("a".into(), u64::MAX, "excluded".into()),
+            ("b".into(), 1, "excluded".into()),
+            ("c".into(), 5, "redundant".into()),
+            ("d".into(), 6, "other_variant_or_optional".into()),
+            ("e".into(), 7, "untrusted".into()),
+        ],
+    );
+    let text = rows.join("\n");
+    assert_eq!(rows.len(), 5);
+    assert!(text.contains("2  18446744073709551616 B"));
+    for count in ["1  5 B", "1  6 B", "1  7 B"] {
+        assert!(text.contains(count))
+    }
+    assert!(!text.contains("untrusted"));
 }
