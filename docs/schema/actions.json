@@ -956,6 +956,11 @@
           "pinned": {
             "type": "boolean"
           },
+          "required_library_count": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
           "server_sha256": {
             "type": "string"
           },
@@ -980,6 +985,7 @@
         "required": [
           "server_sha256",
           "library_count",
+          "required_library_count",
           "code_bytes",
           "session_peak_bytes",
           "local_space_sufficient",
@@ -5318,6 +5324,11 @@
           "pinned": {
             "type": "boolean"
           },
+          "required_library_count": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
           "server_sha256": {
             "type": "string"
           },
@@ -5342,6 +5353,7 @@
         "required": [
           "server_sha256",
           "library_count",
+          "required_library_count",
           "code_bytes",
           "session_peak_bytes",
           "local_space_sufficient",
@@ -5691,6 +5703,11 @@
           "pinned": {
             "type": "boolean"
           },
+          "required_library_count": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
           "server_sha256": {
             "type": "string"
           },
@@ -5715,6 +5732,7 @@
         "required": [
           "server_sha256",
           "library_count",
+          "required_library_count",
           "code_bytes",
           "session_peak_bytes",
           "local_space_sufficient",

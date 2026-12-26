@@ -12,16 +12,23 @@ import tarfile
 def exercise(root, vault, run, *, budget=False):
     key = Ed25519PrivateKey.generate()
     public = "ed25519:" + b64encode(key.public_key().public_bytes_raw()).decode()
-    binary = root/"stub"
-    subprocess.run(["/usr/bin/clang", "-target", "arm64-apple-macos13.3", "-x", "c", "-",
-                    "-o", binary], input=b"int main(void){return 1;}", check=True, timeout=30)
-    library=root/"leaf.dylib"
-    subprocess.run(["/usr/bin/clang","-target","arm64-apple-macos13.3","-dynamiclib",
-                    "-Wl,-install_name,@loader_path/leaf.dylib","-x","c","-","-o",library],
-                    input=b"int fixture(void){return 1;}",check=True,timeout=30)
-    data = {"llama-server": binary.read_bytes(), "LICENSE": b"fixture",
-            "leaf.dylib":library.read_bytes(), "llama-cli":binary.read_bytes()}
-    roles={"llama-server":"server","llama-cli":"cli","leaf.dylib":"library","LICENSE":"notice"}
+    def build(name, source, *imports):
+        output=root/name
+        flags=["-dynamiclib",f"-Wl,-install_name,@loader_path/{name}"] if name.endswith(".dylib") else []
+        subprocess.run(["/usr/bin/clang","-target","arm64-apple-macos13.3",*flags,
+                        *(root/lib for lib in imports),"-x","c","-","-o",output],
+                       input=source,check=True,timeout=30)
+        return output.read_bytes()
+    data = {
+        "leaf.dylib":build("leaf.dylib",b"int leaf(void){return 1;}"),
+        "middle.dylib":build("middle.dylib",b"int leaf(void); int middle(void){return leaf();}", "leaf.dylib"),
+        "tool.dylib":build("tool.dylib",b"int tool(void){return 2;}"),
+        "llama-server":build("llama-server",b"int middle(void); int main(void){return middle();}", "middle.dylib"),
+        "llama-cli":build("llama-cli",b"int tool(void); int main(void){return tool();}", "tool.dylib"),
+        "LICENSE":b"fixture",
+    }
+    roles={"llama-server":"server","llama-cli":"cli","leaf.dylib":"library",
+           "middle.dylib":"library","tool.dylib":"library","LICENSE":"notice"}
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.USTAR_FORMAT) as archive:
         for name, value in data.items():
@@ -105,9 +112,9 @@ def exercise(root, vault, run, *, budget=False):
     assert chosen["version"] == "v1.10.0" and chosen["target"] == target and not chosen["pinned"]
     assert not chosen["loader_verified"] and not chosen["launch_authorized"]
     assert chosen["server_sha256"]==sha(data["llama-server"])
-    assert chosen["library_count"]==1
-    assert chosen["code_bytes"]==len(data["llama-server"])+len(data["leaf.dylib"])
-    assert "leaf.dylib" not in json.dumps(chosen)
+    assert chosen["library_count"]==3 and chosen["required_library_count"]==2
+    assert chosen["code_bytes"]==sum(len(data[name]) for name,role in roles.items() if role in ("server","library"))
+    assert ".dylib" not in json.dumps(chosen)
     pin = check("--engine-version", "v1.9.0")["runtime"]
     # A matching runtime cannot stand in for the missing evaluated weights.
     from helper_evidence import candidate, catalogue, domain, key as observer, public as observer_key
@@ -165,7 +172,8 @@ def exercise(root, vault, run, *, budget=False):
         assert reply.returncode==0 and message in reply.stdout,reply.returncode
         assert chosen["server_sha256"].encode() in reply.stdout and b"leaf.dylib" not in reply.stdout
         assert b"Additional temporary space per session" in reply.stdout
-        assert b"Signed libraries  1" in reply.stdout and str(chosen["code_bytes"]).encode() in reply.stdout
+        assert b"Required server libraries  2" in reply.stdout
+        assert b"Signed libraries  3" in reply.stdout and str(chosen["code_bytes"]).encode() in reply.stdout
         assert public.encode() not in reply.stdout+reply.stderr and str(root).encode() not in reply.stdout
     human_cache(b"Estimated space for a private cache copy")
     run(*cache_args, "--yes")

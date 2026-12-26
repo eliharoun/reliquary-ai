@@ -35,6 +35,7 @@ fn review(
     pid: u32,
     program: &Path,
     allowed: &BTreeMap<&Path, Identity>,
+    required: &BTreeSet<String>,
 ) -> Option<()> {
     if bytes.len() > MAX || pid == 0 {
         return None;
@@ -77,7 +78,8 @@ fn review(
     }
     (allowed.contains_key(program)
         && seen.contains(program.to_str()?)
-        && seen.contains("/usr/lib/dyld"))
+        && seen.contains("/usr/lib/dyld")
+        && required.iter().all(|p| seen.contains(p.as_str())))
     .then_some(())
 }
 fn field(bytes: &[u8]) -> Option<(&str, &[u8])> {
@@ -175,7 +177,14 @@ impl Job {
             .map(|held| (held.path.as_path(), (held.stamp.device, held.stamp.inode)))
             .collect();
         let bytes = observe(self.pid(), || self.alive()).await?;
-        review(&bytes, self.pid(), &program.path, &allowed).ok_or(Reason::Identity)?;
+        review(
+            &bytes,
+            self.pid(),
+            &program.path,
+            &allowed,
+            &self.assets.required,
+        )
+        .ok_or(Reason::Identity)?;
         self.alive()
     }
 }
@@ -194,9 +203,11 @@ fn mapped_image_contract() {
     let library = "ftxt\0tREG\0D0xf\0i21\0n/private/leaf.dylib\0\n";
     let loader = "ftxt\0tREG\0D0xf\0i22\0n/usr/lib/dyld\0\n";
     let valid = format!("{header}{server}{library}{loader}");
-    let accepts = |s: &str| review(s.as_bytes(), 17, path, &allowed).is_some();
+    let required = BTreeSet::from(["/private/leaf.dylib".to_owned()]);
+    let accepts = |s: &str| review(s.as_bytes(), 17, path, &allowed, &required).is_some();
     assert!(accepts(&valid));
     for bad in [
+        valid.replace(library, ""),
         valid.replace("p17", "p18"),
         valid.replace("i21", "i22"),
         valid.replace("0xf", "0xe"),

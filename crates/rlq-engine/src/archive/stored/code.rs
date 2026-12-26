@@ -21,6 +21,7 @@ pub(crate) struct SelectedCode {
     location: Location,
     server: Asset,
     libraries: Vec<Asset>,
+    required: BTreeSet<usize>,
 }
 
 impl SelectedCode {
@@ -32,6 +33,7 @@ impl SelectedCode {
         }
         let mut server = None;
         let mut libraries = Vec::new();
+        let mut required = BTreeSet::new();
         for file in &data.roles {
             let asset = Asset {
                 path: PathBuf::from(&file.path),
@@ -44,11 +46,20 @@ impl SelectedCode {
                         return Err(Payload);
                     }
                 }
-                Role::Library => libraries.push(asset),
+                Role::Library => {
+                    if data.required.contains(&file.path) {
+                        required.insert(libraries.len());
+                    }
+                    libraries.push(asset);
+                }
                 Role::Cli | Role::Notice => (),
             }
         }
+        if required.len() != data.required.len() {
+            return Err(Payload);
+        }
         Ok(Self {
+            required,
             location: Location::Missing,
             server: server.ok_or(Payload)?,
             libraries,
@@ -79,6 +90,13 @@ impl SelectedCode {
     }
     pub(crate) fn libraries(&self) -> &[Asset] {
         &self.libraries
+    }
+    // Indices survive rebinding from the cache to the disposable session.
+    pub(crate) fn required_libraries(&self) -> impl Iterator<Item = &Asset> {
+        self.libraries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, asset)| self.required.contains(&i).then_some(asset))
     }
     pub(super) fn size(&self) -> Result<u64, Failure> {
         self.libraries
@@ -194,6 +212,7 @@ impl SelectedCode {
         Self {
             server,
             libraries,
+            required: BTreeSet::new(),
             location: Location::Fixture,
         }
     }
@@ -219,7 +238,13 @@ fn code_paths_are_relative_and_bound_once() -> std::io::Result<()> {
     assert_eq!(set.stage_peak(4096, Path::new("")).ok(), Some(5 * 4096));
     assert!(set.stage_peak(0, Path::new("")).is_err());
     assert!(set.stage_peak(u64::MAX, Path::new("")).is_err());
+    set.required.insert(0);
     set.bind(&root)?;
+    assert!(
+        set.required_libraries()
+            .map(|a| &a.path)
+            .eq([&root.join("lib/leaf.dylib")])
+    );
     assert_eq!(set.program().path, root.join("bin/llama-server"));
     assert!(matches!(set.libraries(),[lib] if lib.path==root.join("lib/leaf.dylib")));
     assert!(set.bind(&root).is_err());

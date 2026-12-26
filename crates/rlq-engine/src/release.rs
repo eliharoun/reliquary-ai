@@ -281,6 +281,7 @@ mod tests {
 pub struct Candidate {
     pub server_sha256: String,
     pub library_count: usize,
+    pub required_library_count: usize,
     pub code_bytes: u64,
     pub session_peak_bytes: u64,
     pub local_space_sufficient: bool,

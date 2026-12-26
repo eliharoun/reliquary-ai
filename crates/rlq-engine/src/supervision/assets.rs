@@ -41,6 +41,8 @@ pub(super) struct Assets {
     stage: Stage,
     #[cfg(feature = "gateway-http")]
     rejected: std::sync::OnceLock<()>,
+    #[cfg(feature = "gateway-http")]
+    required: BTreeSet<String>,
     pub(super) generation: rlq_vault::layout::Generation,
 }
 impl Assets {
@@ -106,6 +108,12 @@ impl Assets {
         let assets = Self {
             #[cfg(feature = "gateway-http")]
             rejected: std::sync::OnceLock::new(),
+            #[cfg(feature = "gateway-http")]
+            required: spec
+                .code
+                .required_libraries()
+                .map(|lib| lib.path.to_str().map(str::to_owned).ok_or(DENY))
+                .collect::<Result<_, _>>()?,
             stage,
             files,
             generation: spec.inputs.generation.clone(),

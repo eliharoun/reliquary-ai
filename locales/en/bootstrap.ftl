@@ -647,6 +647,7 @@ eligible_count = Models passing preliminary chat and memory checks
 compare-runtime-found = Signed engine files match. Launch checks remain pending.
 run-server-hash = Server SHA-256
 run-library-count = Signed libraries
+run-required-libraries = Required server libraries
 run-code-size = Server and library bytes
 run-weight-count = Verified weight files
 run-weight-size = Weight bytes

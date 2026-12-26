@@ -113,6 +113,7 @@ pub(crate) fn select_files(
             Candidate {
                 server_sha256: code.program().digest.clone(),
                 library_count: code.libraries().len(),
+                required_library_count: code.required_libraries().count(),
                 code_bytes: code.size()?,
                 session_peak_bytes,
                 local_space_sufficient,

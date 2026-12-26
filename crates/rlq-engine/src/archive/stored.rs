@@ -28,6 +28,7 @@ mod macho;
 pub use cache::CachePlan;
 use rlq_vault::fsx::{Directory, Stamp};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -319,7 +320,41 @@ pub fn verify(
 ) -> Result<Evidence, Failure> {
     Ok(checked(root, version, target, key)?.evidence)
 }
+// Follow only eager imports reachable from the server. The CLI and other
+// signed payloads are verified but cannot add requirements to this process.
+fn server_imports(
+    server: &str,
+    edges: &BTreeMap<&str, BTreeSet<&str>>,
+) -> Option<BTreeSet<String>> {
+    let mut pending = BTreeSet::from([server]);
+    let mut seen = BTreeSet::new();
+    while let Some(image) = pending.pop_first() {
+        if seen.insert(image) {
+            pending.extend(edges.get(image)?.iter().copied());
+        }
+    }
+    seen.remove(server);
+    Some(seen.into_iter().map(str::to_owned).collect())
+}
+#[test]
+fn server_imports_are_transitive_and_cycle_safe() {
+    let mut edges = BTreeMap::from([
+        ("server", BTreeSet::from(["a", "b"])),
+        ("a", BTreeSet::from(["b"])),
+        ("b", BTreeSet::from(["a", "leaf"])),
+        ("cli", BTreeSet::from(["tool"])),
+        ("tool", BTreeSet::new()),
+    ]);
+    assert!(server_imports("server", &edges).is_none());
+    edges.insert("leaf", BTreeSet::new());
+    assert_eq!(
+        server_imports("server", &edges),
+        Some(BTreeSet::from(["a".into(), "b".into(), "leaf".into()]))
+    );
+}
+
 struct Checked {
+    required: BTreeSet<String>,
     roles: Vec<File>,
     proof: Option<rlq_vault::disk::assets::AssetProof>,
     stamps: BTreeMap<String, Stamp>,
@@ -359,6 +394,8 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
         || target.starts_with("linux-")
         || target.starts_with("windows-");
     let mut review = imports::Review::new(&m);
+    let mut edges = BTreeMap::new();
+    let mut remaining_edges = 65536usize;
 
     for (path, size) in &inv.files {
         let file = payload.read_path(path)?;
@@ -368,10 +405,14 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
         }
         inv.verify(path, &file, Some(inv.hashes.get(path).ok_or(Payload)?))
             .map_err(|_| Payload)?;
-        if let Some(parser) = review.as_mut()
-            && parser.inspect(path, &file).is_none()
-        {
-            review = None;
+        if let Some(parser) = review.as_mut() {
+            match parser.inspect(path, &file) {
+                Some(required) if required.len() <= remaining_edges => {
+                    remaining_edges -= required.len();
+                    edges.insert(path.as_str(), required);
+                }
+                _ => review = None,
+            }
         }
         if Stamp::read(&file)? != stamp {
             return Err(Payload);
@@ -421,7 +462,12 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
     } else {
         DependencyStatus::Unsupported
     };
+    let required = match m.files.iter().find(|f| matches!(f.role, Role::Server)) {
+        Some(server) if review.is_some() => server_imports(&server.path, &edges).ok_or(Payload)?,
+        _ => BTreeSet::new(),
+    };
     Ok(Checked {
+        required,
         roles: m.files,
         proof,
         stamps,

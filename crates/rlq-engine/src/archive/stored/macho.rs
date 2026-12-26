@@ -98,6 +98,7 @@ fn system(reference: &str) -> bool {
 pub(super) struct Review<'a> {
     libraries: BTreeSet<&'a str>,
     programs: Vec<&'a str>,
+    server: Option<&'a str>,
     minimum: u32,
     remaining: usize,
 }
@@ -107,6 +108,7 @@ impl<'a> Review<'a> {
         let mut review = Self {
             libraries: BTreeSet::new(),
             programs: Vec::new(),
+            server: None,
             minimum: version(&manifest.minimum_os)?,
             remaining: 16 << 20,
         };
@@ -119,18 +121,26 @@ impl<'a> Review<'a> {
                     }
                     review.libraries.insert(&f.path);
                 }
-                Role::Server | Role::Cli => review.programs.push(&f.path),
+                Role::Server => {
+                    review.server = Some(&f.path);
+                    review.programs.push(&f.path);
+                }
+                Role::Cli => review.programs.push(&f.path),
                 Role::Notice => {}
             }
         }
         Some(review)
     }
 
-    pub(super) fn inspect(&mut self, path: &str, file: &std::fs::File) -> Option<()> {
+    pub(super) fn inspect(
+        &mut self,
+        path: &str,
+        file: &std::fs::File,
+    ) -> Option<BTreeSet<&'a str>> {
         use std::os::unix::fs::FileExt;
         let library = self.libraries.contains(path);
         if !library && !self.programs.contains(&path) {
-            return Some(());
+            return Some(BTreeSet::new());
         }
         let mut header = [0; 32];
         file.read_exact_at(&mut header, 0).ok()?;
@@ -156,8 +166,15 @@ impl<'a> Review<'a> {
         self.commands(path, library, count, &bytes)
     }
 
-    fn commands(&self, path: &str, library: bool, count: u32, mut bytes: &[u8]) -> Option<()> {
-        let mut imports = BTreeSet::new();
+    fn commands(
+        &self,
+        path: &str,
+        library: bool,
+        count: u32,
+        mut bytes: &[u8],
+    ) -> Option<BTreeSet<&'a str>> {
+        let mut imports = std::collections::BTreeMap::new();
+        let mut required = BTreeSet::new();
         let mut paths = BTreeSet::new();
         let (mut id, mut entry, mut linker, mut build) = (false, false, false, false);
         for _ in 0..count {
@@ -170,7 +187,11 @@ impl<'a> Review<'a> {
             bytes = bytes.get(size..)?;
             match kind {
                 0xc | 0x80000018 | 0x8000001f | 0x20 | 0x80000023 => {
-                    if imports.len() >= 512 || !imports.insert(name(cmd, 24)?) {
+                    if imports.len() >= 512
+                        || imports
+                            .insert(name(cmd, 24)?, !matches!(kind, 0x80000018 | 0x20))
+                            .is_some()
+                    {
                         return None;
                     }
                 }
@@ -228,7 +249,7 @@ impl<'a> Review<'a> {
             for p in &paths {
                 roots.insert(expand(p, path, exe)?);
             }
-            for import in &imports {
+            for (import, mandatory) in &imports {
                 if system(import) {
                     continue;
                 }
@@ -248,12 +269,18 @@ impl<'a> Review<'a> {
                 } else {
                     expand(import, path, exe)?
                 };
-                if target == path || !self.libraries.contains(target.as_str()) {
+                let resolved = *self.libraries.get(target.as_str())?;
+                if target == path {
                     return None;
+                }
+                // Validate every load name, including weak and lazy edges.
+                // Only required loads in the server's path context must appear.
+                if *mandatory && Some(*exe) == self.server {
+                    required.insert(resolved);
                 }
             }
         }
-        Some(())
+        Some(required)
     }
 }
 
@@ -295,9 +322,10 @@ mod tests {
 
     #[test]
     fn bounded_load_commands() {
-        let review = Review {
+        let mut review = Review {
             libraries: BTreeSet::new(),
             programs: vec!["app"],
+            server: Some("app"),
             minimum: 0x000d0300,
             remaining: 1024,
         };
@@ -336,6 +364,25 @@ mod tests {
             text(0x80000018, 48, 24, b"missing.dylib"),
         ] {
             assert!(!matches(&[commands.clone(), extra].concat(), 5));
+        }
+        review.libraries.insert("leaf.dylib");
+        for (kind, mandatory) in [
+            (0xc, true),
+            (0x8000001f, true),
+            (0x80000023, true),
+            (0x80000018, false),
+            (0x20, false),
+        ] {
+            let extra = text(kind, 56, 24, b"@loader_path/leaf.dylib");
+            let combined = [commands.clone(), extra].concat();
+            assert_eq!(
+                review.commands("app", false, 5, &combined),
+                Some(if mandatory {
+                    BTreeSet::from(["leaf.dylib"])
+                } else {
+                    BTreeSet::new()
+                })
+            );
         }
     }
 }

@@ -71,6 +71,10 @@ Examine stable versions in descending numeric order or constrain the search to t
 
 The verified target manifest supplies exactly one server and all declared libraries to a private, non-serializable code selection. The optional command-line program and notices still undergo inventory verification and stay outside the watcher’s executable allowlist. The run preview shows the server SHA-256, number of signed libraries and combined server and library bytes. The full cache estimate also includes other verified files. No report can be parsed back into the selection.
 
+Static inspection follows required imports from the server through bundled libraries. These include Mach-O strong, upward and re-exported loads, ELF DT_NEEDED and ordinary PE imports. Weak and lazy Mach-O loads still undergo validation but add no startup requirement. An unresolved graph or more than 65,536 required import edges prevents verified selection. Only the count of required libraries appears in the preview.
+
+The private watcher requires every such library in its mapping observations alongside the server. Linux checks executable mappings. macOS uses file-backed text observations that cannot prove execution permissions. Neither snapshot detects every transient load or establishes OS trust. These checks grant no execution permission.
+
 The watcher accepts that internal selection, binds its relative paths once below a canonical payload root and rechecks the files. It cannot accept separate program or library overrides. The selection alone does not establish a trusted signer, a protected executable directory or the contents of a loaded process. The production owner handoff remains unavailable.
 
 ### Text model inputs

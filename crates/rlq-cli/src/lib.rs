@@ -1155,6 +1155,12 @@ fn text(data: &Value) -> String {
                     t("run-code-size")
                 ));
             }
+            if let Some(required) = runtime
+                .get("required_library_count")
+                .and_then(Value::as_u64)
+            {
+                message.push_str(&format!("\n{}  {required}", t("run-required-libraries")));
+            }
             cache_summary(&mut message, runtime, "cache_verified");
         }
         return match data.get("history").and_then(Value::as_bool) {

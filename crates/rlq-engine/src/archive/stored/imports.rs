@@ -130,7 +130,7 @@ impl<'a> Review<'a> {
         }
         Some(Self::Other(data))
     }
-    pub(super) fn inspect(&mut self, path: &str, file: &File) -> Option<()> {
+    pub(super) fn inspect(&mut self, path: &str, file: &File) -> Option<BTreeSet<&'a str>> {
         let data = match self {
             Self::Apple(a) => return a.inspect(path, file),
             Self::Other(d) => d,
@@ -143,7 +143,7 @@ impl<'a> Review<'a> {
             leaf.to_owned()
         };
         if !program && data.libraries.get(&name).copied() != Some(path) {
-            return Some(());
+            return Some(BTreeSet::new());
         }
         let mut remaining = data.remaining;
         let mut image = Image {
@@ -152,20 +152,20 @@ impl<'a> Review<'a> {
             remaining: &mut remaining,
             segments: vec![],
         };
-        if data.windows {
+        let required = if data.windows {
             data.pe(&mut image, path, program)?
         } else {
             data.elf(&mut image, path, program)?
-        }
+        };
         data.remaining = remaining;
-        Some(())
+        Some(required)
     }
 }
 fn folder(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(p, _)| p)
 }
 
-impl Imports<'_> {
+impl<'a> Imports<'a> {
     fn system(&self, leaf: &str) -> bool {
         if self.windows {
             matches!(
@@ -186,7 +186,7 @@ impl Imports<'_> {
         }
     }
 
-    fn elf(&self, image: &mut Image<'_>, path: &str, program: bool) -> Option<()> {
+    fn elf(&self, image: &mut Image<'_>, path: &str, program: bool) -> Option<BTreeSet<&'a str>> {
         // ELF64 little-endian. Use PT_LOAD and PT_DYNAMIC, never section
         // names or assumed file offsets for virtual addresses.
         let h = image.read(0, 64)?;
@@ -292,6 +292,7 @@ impl Imports<'_> {
             }
         }
         let mut imports = BTreeSet::new();
+        let mut required = BTreeSet::new();
         for n in needed {
             let leaf = lookup(n)?;
             if !imports.insert(leaf) || !rlq_vault::paths::component(leaf) {
@@ -299,17 +300,18 @@ impl Imports<'_> {
             }
             if !self.system(leaf) {
                 let other = *self.libraries.get(leaf)?;
+                required.insert(other);
                 if path == other || !roots.contains(folder(other)) {
                     return None;
                 }
             }
         }
-        Some(())
+        Some(required)
     }
 }
 
-impl Imports<'_> {
-    fn pe(&self, image: &mut Image<'_>, path: &str, program: bool) -> Option<()> {
+impl<'a> Imports<'a> {
+    fn pe(&self, image: &mut Image<'_>, path: &str, program: bool) -> Option<BTreeSet<&'a str>> {
         let dos = image.read(0, 64)?;
         if dos.get(..2)? != b"MZ" {
             return None;
@@ -374,17 +376,18 @@ impl Imports<'_> {
         }
         let (imports, size) = directory(1)?;
         if (imports, size) == (0, 0) {
-            return Some(());
+            return Some(BTreeSet::new());
         }
         if !(20..=513 * 20).contains(&size) || size % 20 != 0 {
             return None;
         }
         let table = image.mapped(imports, size)?;
         let mut seen = BTreeSet::new();
+        let mut required = BTreeSet::new();
         let mut rows = table.chunks_exact(20);
         while let Some(row) = rows.next() {
             if row.iter().all(|b| *b == 0) {
-                return rows.all(|r| r.iter().all(|b| *b == 0)).then_some(());
+                return rows.all(|r| r.iter().all(|b| *b == 0)).then_some(required);
             }
             if word(row, 4)? != 0 || word(row, 8)? != 0 || word(row, 16)? == 0 {
                 return None;
@@ -399,6 +402,7 @@ impl Imports<'_> {
             }
             if !self.system(&name) {
                 let other = *self.libraries.get(&name)?;
+                required.insert(other);
                 if path == other || self.programs.iter().any(|exe| folder(exe) != folder(other)) {
                     return None;
                 }

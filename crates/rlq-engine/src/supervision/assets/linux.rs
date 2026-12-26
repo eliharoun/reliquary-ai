@@ -40,6 +40,7 @@ fn review(
     program: &str,
     loader: &str,
     allowed: &BTreeMap<String, Identity>,
+    required: &BTreeSet<String>,
     x64: bool,
 ) -> Option<()> {
     if bytes.len() > MAX || !bytes.ends_with(b"\n") || bytes.contains(&0) {
@@ -110,7 +111,10 @@ fn review(
             _ => return None,
         }
     }
-    (images.contains(program) && images.contains(loader)).then_some(())
+    (images.contains(program)
+        && images.contains(loader)
+        && required.iter().all(|p| images.contains(p.as_str())))
+    .then_some(())
 }
 
 #[test]
@@ -130,11 +134,13 @@ fn executable_map_contract() {
     let valid = format!(
         "{base}5000-6000 r--p 0000 08:10 24   /model.gguf\n6000-7000 r-xp 0000 00:00 0 [vdso]\nffffffffff600000-ffffffffff601000 --xp 0000 00:00 0 [vsyscall]\n"
     );
-    let accepts = |s: &str| review(s.as_bytes(), app, ld, &allowed, true).is_some();
+    let required = BTreeSet::from([lib.to_owned()]);
+    let accepts = |s: &str| review(s.as_bytes(), app, ld, &allowed, &required, true).is_some();
     assert!(accepts(&valid));
-    assert!(review(base.as_bytes(), app, ld, &allowed, false).is_some());
-    assert!(review(valid.as_bytes(), app, ld, &allowed, false).is_none());
+    assert!(review(base.as_bytes(), app, ld, &allowed, &required, false).is_some());
+    assert!(review(valid.as_bytes(), app, ld, &allowed, &required, false).is_none());
     for bad in [
+        valid.replace(&library, ""),
         base.replace(&loader, ""),
         base.replace(&program, ""),
         base.replace("08:10", "08:11"),
@@ -154,7 +160,7 @@ fn executable_map_contract() {
     ] {
         assert!(!accepts(&bad));
     }
-    assert!(review(&vec![0; MAX + 1], app, ld, &allowed, true).is_none());
+    assert!(review(&vec![0; MAX + 1], app, ld, &allowed, &required, true).is_none());
 }
 
 #[cfg(target_os = "linux")]
@@ -227,6 +233,7 @@ mod native {
                 program.path.to_str()?,
                 loader,
                 &allowed,
+                &self.assets.required,
                 cfg!(target_arch = "x86_64"),
             )?;
             executable()
