@@ -216,7 +216,13 @@ a key found on the drive as the trust anchor. This reads each target's
 signed inventory and checks all bytes and names under `payload/` offline.
 If local state exists, the command also checks the corresponding private
 cache or estimates the space needed for a copy. No cache is created by
-listing. The result covers only inventory bytes at inspection time. It grants no
+listing. For a thin Apple Silicon Mach-O target the verifier reads declared
+dependencies in each executable and library, checks architecture and minimum
+OS, and resolves supported local references against signed library paths.
+The JSON field `static_dependencies` reports `matched`, `unresolved` or
+`unsupported`. A match covers names in the inspected commands. Dynamically
+requested libraries, actual system files, code signing and loader behaviour
+still need separate verification. This inspection grants no
 permission to launch, install or trust future reads. The publisher checksum
 field describes the signed record, since the original archive is not read.
 Add `--check` to contact the official

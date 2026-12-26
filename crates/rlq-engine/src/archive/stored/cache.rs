@@ -108,7 +108,9 @@ impl<'a> CachePlan<'a> {
             &self.evidence.target,
             self.binding.signer,
         )?;
-        if cached.evidence.manifest_sha256 != self.evidence.manifest_sha256 {
+        if cached.evidence.manifest_sha256 != self.evidence.manifest_sha256
+            || cached.evidence.static_dependencies != self.evidence.static_dependencies
+        {
             return Err(Payload);
         }
         if closure(&root.child("payload")?, "", &cached.inv, true)? != cached.inv.files.len()

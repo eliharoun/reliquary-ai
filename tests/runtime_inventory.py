@@ -57,6 +57,7 @@ def exercise(root):
         assert not unchecked["verified"] and not unchecked.get("inventories")
         item,=check()["engine_versions"][0]["inventories"]
         assert item["manifest_sha256"]==sha(raw) and item["files"]==3
+        assert item["static_dependencies"]=="unresolved"
         assert not item["publisher_digest"] and not item["execution"]
         assert item["cache_present"] is False and item["cache_peak_bytes"] > len(raw)
         key=item["cache_key"]

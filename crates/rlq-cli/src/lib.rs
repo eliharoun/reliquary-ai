@@ -773,6 +773,12 @@ fn text(data: &Value) -> String {
                 for item in items {
                     if let Some(target) = item.get("target").and_then(Value::as_str) {
                         out.push_str(&format!("\n{}  {}", safe(target), t("engines-payload")));
+                        let status = match item.get("static_dependencies").and_then(Value::as_str) {
+                            Some("matched") => "engine-imports-match",
+                            Some("unresolved") => "engine-imports-unresolved",
+                            _ => "engine-imports-unsupported",
+                        };
+                        out.push_str(&format!("\n{}", t(status)));
                         if item.get("cache_present") == Some(&Value::Bool(true)) {
                             out.push_str(&format!("\n{}", t("cache-match")));
                         } else if let Some(peak) =

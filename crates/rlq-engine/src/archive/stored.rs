@@ -2,6 +2,7 @@
 //! reusable launch token or evidence of which libraries the OS will load.
 use super::*;
 mod cache;
+mod macho;
 pub use cache::CachePlan;
 use rlq_vault::fsx::{Directory, Stamp};
 use serde::{Deserialize, Serialize};
@@ -49,7 +50,16 @@ pub struct Evidence {
     files: usize,
     bytes: u64,
     execution: bool,
+    static_dependencies: DependencyStatus,
 }
+#[derive(Serialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum DependencyStatus {
+    Matched,
+    Unresolved,
+    Unsupported,
+}
+
 #[derive(Debug)]
 pub enum Failure {
     Authentication,
@@ -210,6 +220,8 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
     if closure(&payload, "", &inv, false)? != inv.files.len() {
         return Err(Payload);
     }
+    let mac = target == "macos-arm64-metal";
+    let mut review = mac.then(|| macho::Review::new(&m)).flatten();
     let mut stamps = BTreeMap::new();
     for (path, size) in &inv.files {
         let file = payload.read_path(path)?;
@@ -219,6 +231,11 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
         }
         inv.verify(path, &file, Some(inv.hashes.get(path).ok_or(Payload)?))
             .map_err(|_| Payload)?;
+        if let Some(parser) = review.as_mut()
+            && parser.inspect(path, &file).is_none()
+        {
+            review = None;
+        }
         if Stamp::read(&file)? != stamp {
             return Err(Payload);
         }
@@ -239,6 +256,13 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
         return Err(Authentication);
     }
     root.verify()?;
+    let static_dependencies = if review.is_some() {
+        DependencyStatus::Matched
+    } else if mac {
+        DependencyStatus::Unresolved
+    } else {
+        DependencyStatus::Unsupported
+    };
     Ok(Checked {
         evidence: Evidence {
             target: m.target,
@@ -252,6 +276,7 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
             files: inv.files.len(),
             bytes: inv.total,
             execution: false,
+            static_dependencies,
         },
         inv,
         raw,

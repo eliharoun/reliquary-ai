@@ -101,3 +101,8 @@ this live trial as part of ordinary CI. Do not use Python optimisation flags.
 - Record the native target and clean-host results separately. This rehearsal
   uses temporary paths and disposable keys. It cannot establish release
   trust, registry installs or compatibility on another target.
+
+On macOS with Clang, Python cryptography and a debug workspace build, run
+`python3 -B tests/macho_inventory.py`. It compiles three disposable arm64
+images, signs test inventories, and checks transitive references, path and
+header rejection. The test never launches the generated programs.
