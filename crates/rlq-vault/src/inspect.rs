@@ -66,10 +66,29 @@ impl Damage {
         self.missing.len().saturating_sub(self.recovery.len())
     }
 }
-struct Entry {
+pub(crate) struct Entry {
     path: String,
     length: u64,
     hash: Hash,
+}
+#[cfg(unix)]
+impl Entry {
+    pub(crate) fn asset(path: String, length: u64, digest: &str) -> Result<Self> {
+        Ok(Self {
+            path,
+            length,
+            hash: hash(digest)?,
+        })
+    }
+}
+// Share the authenticated geometry without giving runtime files model pins.
+pub(crate) struct Integrity<'a> {
+    pub(crate) confirmed: bool,
+    pub(crate) sums: &'a str,
+    pub(crate) layout: rlq_repair::Layout,
+    pub(crate) files: &'a [Entry],
+    pub(crate) index: Hash,
+    pub(crate) recovery: Hash,
 }
 pub struct Reference {
     pin: Pin,
@@ -156,6 +175,27 @@ impl Reference {
     pub fn pin(&self) -> &Pin {
         &self.pin
     }
+    fn integrity(&self) -> Integrity<'_> {
+        Integrity {
+            confirmed: self.confirmed,
+            sums: &self.manifest.sums,
+            layout: self.manifest.layout,
+            files: &self.files,
+            index: self.index,
+            recovery: self.recovery,
+        }
+    }
+    pub fn check<R: Read + Seek>(
+        &self,
+        source: &impl Snapshot,
+        sums: Option<&[u8]>,
+        indexes: [Option<R>; 2],
+        report: impl FnMut(Damage) -> Result<()>,
+    ) -> Result<Assessment> {
+        self.integrity().check(source, sums, indexes, report)
+    }
+}
+impl Integrity<'_> {
     pub fn check<R: Read + Seek>(
         &self,
         source: &impl Snapshot,
@@ -165,13 +205,13 @@ impl Reference {
     ) -> Result<Assessment> {
         let mut result = Assessment {
             identity_confirmed: self.confirmed,
-            sums_match: sums == Some(self.manifest.sums.as_bytes()),
+            sums_match: sums == Some(self.sums.as_bytes()),
             ..Assessment::default()
         };
         let mut chosen = None;
         for (slot, input) in result.index_valid.iter_mut().zip(indexes) {
             let Some(input) = input else { continue };
-            match Index::verify(input, self.manifest.layout, self.index) {
+            match Index::verify(input, self.layout, self.index) {
                 Ok(index) => {
                     *slot = true;
                     if chosen.is_none() {
@@ -184,7 +224,7 @@ impl Reference {
         }
         let mut actual = source.payload_names()?;
         let mut lengths = Vec::new();
-        for entry in &self.files {
+        for entry in self.files {
             let length = source.length(&entry.path)?;
             if actual.remove(&entry.path) != length.is_some() {
                 return Err(Error::Conflict);
@@ -202,8 +242,7 @@ impl Reference {
         }
         result.extra = !actual.is_empty();
         let recovery_size = source.length(RECOVERY)?;
-        result.recovery_length_changed =
-            recovery_size != Some(self.manifest.layout.recovery_bytes());
+        result.recovery_length_changed = recovery_size != Some(self.layout.recovery_bytes());
         let Some(mut index) = chosen else {
             for (entry, len) in self.files.iter().zip(lengths) {
                 if len != Some(entry.length) || whole(source, entry)? != entry.hash {
@@ -225,7 +264,7 @@ impl Reference {
         let mut file_bad = false;
         let mut recovery_sha = Sha256::new();
         let mut recovery_offset = 0u64;
-        for w in 0..self.manifest.layout.windows() {
+        for w in 0..self.layout.windows() {
             let window = index.window(w)?;
             let mut damage = Damage {
                 window: w,
@@ -283,7 +322,7 @@ impl Reference {
             report(damage)?;
         }
         if blocks.next().is_some()
-            || recovery_offset != self.manifest.layout.recovery_bytes()
+            || recovery_offset != self.layout.recovery_bytes()
             || (result.damaged_recovery == 0
                 && Hash::from(recovery_sha.finalize()) != self.recovery)
         {
@@ -325,6 +364,17 @@ impl Reference {
         &self,
         source: &impl Snapshot,
         sums: &[u8],
+        input: R,
+        emit: impl FnMut(Replacement<'_>) -> Result<()>,
+    ) -> Result<Assessment> {
+        self.integrity().reconstruct(source, sums, input, emit)
+    }
+}
+impl Integrity<'_> {
+    pub fn reconstruct<R: Read + Seek>(
+        &self,
+        source: &impl Snapshot,
+        sums: &[u8],
         mut input: R,
         mut emit: impl FnMut(Replacement<'_>) -> Result<()>,
     ) -> Result<Assessment> {
@@ -344,9 +394,9 @@ impl Reference {
         if report.damaged_blocks == 0 {
             return Ok(report);
         }
-        let mut index = Index::verify(input, self.manifest.layout, self.index)?;
+        let mut index = Index::verify(input, self.layout, self.index)?;
         let mut lengths = Vec::new();
-        for entry in &self.files {
+        for entry in self.files {
             lengths.push(source.length(&entry.path)?);
         }
         let recovery = source.length(RECOVERY)?.unwrap_or(0);
@@ -360,7 +410,7 @@ impl Reference {
         let mut restored = 0u64;
         let mut scratch = [0; BLOCK];
         let mut base = 0u64;
-        for w in 0..self.manifest.layout.windows() {
+        for w in 0..self.layout.windows() {
             let window = index.window(w)?;
             let mut rows = Vec::new();
             let mut damaged = false;

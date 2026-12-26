@@ -141,3 +141,86 @@ fn recovery_receipts_bind_scope_key_and_ordered_files() -> Result<()> {
     std::fs::remove_dir_all(tmp.join(name))?;
     Ok(())
 }
+
+#[test]
+fn authenticated_asset_repair_requires_whole_set_preflight() -> Result<()> {
+    let tmp = std::env::temp_dir().canonicalize()?;
+    let name = Uuid::now_v7().to_string();
+    let base = Directory::absolute(&tmp)?.mkdir(&name)?;
+    let key = base.mkdir("local")?.identity_key(true)?;
+    let vault = Vault::create(&base, "vault", "Test", &key, b"test")?;
+    let root = vault
+        .root
+        .mkdir("engines")?
+        .mkdir("llama.cpp")?
+        .mkdir("v1.2.3")?;
+    let target = root.mkdir("example")?;
+    let payload = target.mkdir("payload")?;
+    let bytes = vec![9; BLOCK + 7];
+    let set = || {
+        Assets::new(BTreeMap::from([
+            (
+                "bin/tool".into(),
+                (bytes.len() as u64, records::digest(&bytes)),
+            ),
+            ("NOTICE".into(), (1, records::digest(b"x"))),
+        ]))
+    };
+    payload.mkdir("bin")?.put_new("tool", &bytes)?;
+    payload.put_new("NOTICE", b"x")?;
+    let original = set()?.protect(&target)?;
+    let scope = records::digest(b"test scope");
+    let signature = original.receipt(&scope, &key)?;
+    let proof = set()?.authenticate_receipt(&scope, &signature, &key.public_key())?;
+    let base_path = tmp.join(&name).join("vault/engines/llama.cpp/v1.2.3");
+    let path = base_path.join("example");
+    let tool = path.join("payload/bin/tool");
+    let check = || set()?.assess(&target, &proof);
+    let tx = vault.writer(Uuid::now_v7())?;
+    let apply = |plan: &AssetCheck| set()?.repair(&target, &proof, plan, &tx);
+    assert!(check()?.intact());
+    std::fs::remove_file(&tool)?;
+    std::fs::remove_file(path.join(INDEX))?;
+    let stale = check()?;
+    assert_eq!(stale.report.damaged_blocks, 2);
+    assert_eq!(stale.report.index_valid, [false, true]);
+    std::fs::write(path.join("payload/NOTICE"), b"y")?;
+    let refused = check()?;
+    assert_eq!(refused.report.deficit, 1);
+    assert!(apply(&stale).is_err() && apply(&refused).is_err());
+    assert!(!tool.exists() && !path.join(INDEX).exists());
+    std::fs::write(path.join("payload/NOTICE"), b"x")?;
+    assert!(apply(&stale).is_err());
+    apply(&check()?)?;
+    assert_eq!(std::fs::read(&tool)?, bytes);
+    assert!(check()?.intact());
+    std::fs::write(&tool, [bytes.as_slice(), b"tail"].concat())?;
+    let long = check()?;
+    assert_eq!(long.report.long_files, 1);
+    assert!(apply(&long).is_err());
+    assert!(std::fs::read(&tool)?.ends_with(b"tail"));
+    std::fs::write(&tool, &bytes)?;
+    std::fs::write(path.join(INDEX), b"broken")?;
+    std::fs::write(path.join(COPY), b"broken")?;
+    std::fs::remove_file(path.join(scan::RECOVERY))?;
+    std::fs::remove_file(path.join("SHA256SUMS"))?;
+    std::fs::write(&tool, b"short")?;
+    assert!(apply(&check()?).is_err());
+    assert_eq!(std::fs::read(&tool)?, b"short");
+    std::fs::write(&tool, &bytes)?;
+    apply(&check()?)?;
+    assert!(check()?.intact());
+    payload.mkdir("extra")?;
+    assert!(check().is_err());
+    let source = || Assets::source_archive(bytes.len() as u64, records::digest(&bytes));
+    root.put_new("source.tar.gz", &bytes)?;
+    let seal = source()?.protect(&root)?;
+    std::fs::write(base_path.join("source.tar.gz"), b"short")?;
+    let review = source()?.assess(&root, &seal)?;
+    source()?.repair(&root, &seal, &review, &tx)?;
+    assert_eq!(std::fs::read(base_path.join("source.tar.gz"))?, bytes);
+    assert!(source()?.assess(&root, &seal)?.intact());
+    drop(tx);
+    std::fs::remove_dir_all(tmp.join(name))?;
+    Ok(())
+}

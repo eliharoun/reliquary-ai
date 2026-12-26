@@ -142,6 +142,16 @@ pub struct Transaction<'a> {
 }
 
 impl Transaction<'_> {
+    pub(crate) fn runtime_staging(&self, root: &Directory) -> Result<&Directory> {
+        self.verify()?;
+        let versions = self.vault.root.child("engines")?.child("llama.cpp")?;
+        if root.identity() == versions.identity() {
+            return Err(INVALID);
+        }
+        root.belongs_to(&versions)?;
+        self.vault.staging.require_local_write()?;
+        Ok(&self.vault.staging)
+    }
     pub fn event(&self, operation: Uuid, phase: Phase) -> Result<()> {
         self.record(operation, phase, "save")
     }

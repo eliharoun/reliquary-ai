@@ -2,6 +2,8 @@
 //! Never derive authority from co-located checksums or parity.
 use super::*;
 mod receipt;
+mod repair;
+pub use repair::AssetCheck;
 use rlq_repair::{Layout, Seal};
 
 pub struct Assets {
@@ -117,13 +119,13 @@ impl Assets {
         })
     }
     fn encode(
-        self,
+        &self,
         snapshot: Tree<'_>,
         recovery: &mut impl io::Write,
         index: &mut impl io::Write,
         spool: &mut (impl io::Write + io::Read + io::Seek),
     ) -> Result<AssetProof> {
-        let entries = self.files.into_iter().collect::<Vec<_>>();
+        let entries = self.files.iter().collect::<Vec<_>>();
         let lengths = entries.iter().map(|(_, (n, _))| *n).collect::<Vec<_>>();
         let mut sha = Sha256::new();
         let seal = rlq_repair::encode(
@@ -153,7 +155,7 @@ impl Assets {
         let after = Self::inventory(snapshot.dir, self.source)?;
         ensure(snapshot.files == after)?;
         Ok(AssetProof {
-            sums: self.sums,
+            sums: self.sums.clone(),
             seal,
         })
     }
