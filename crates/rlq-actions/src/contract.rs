@@ -3,28 +3,52 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 pub type Result<T> = std::result::Result<T, Fault>;
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy, Serialize, JsonSchema)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum Fault {
-    Invalid,
-    Changed,
-    Expired,
-    Busy,
-    Storage,
-    Missing,
-    InsufficientSpace,
-    Damage,
-    UnknownIdentity,
-    Offline,
-    Restricted,
-    Paused,
-    Unsupported,
-    Replay,
-    Cancelled,
+// Keep the serialised fault a stable string. Candidate identities belong
+// only in the interactive or script response, never in generic traces.
+macro_rules! faults {
+    ($($name:ident),+ $(,)?) => {
+        #[derive(Debug, PartialEq, Eq, Clone, Serialize, JsonSchema)]
+        #[serde(into = "FaultName")]
+        #[schemars(from = "FaultName")]
+        pub enum Fault {
+            $($name,)+
+            ModelAmbiguous(Vec<String>),
+        }
+        #[derive(Serialize, JsonSchema)]
+        #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+        enum FaultName {
+            $($name,)+
+            ModelAmbiguous,
+        }
+        impl From<Fault> for FaultName {
+            fn from(value:Fault)->Self {
+                match value{
+                    $(Fault::$name=>Self::$name,)+
+                    Fault::ModelAmbiguous(_)=>Self::ModelAmbiguous,
+                }
+            }
+        }
+    };
+}
+faults! {
+    Invalid, Changed, Expired, Busy, Storage, Missing, InsufficientSpace, Damage,
+    UnknownIdentity, Offline, Restricted, Paused, Unsupported, Replay, Cancelled,
+}
+#[test]
+fn ambiguous_fault_keeps_ids_local() {
+    assert_eq!(
+        serde_json::json!(Fault::ModelAmbiguous(vec!["private".into()])),
+        "MODEL_AMBIGUOUS"
+    );
+    assert_eq!(
+        serde_json::json!(Fault::InsufficientSpace),
+        "INSUFFICIENT_SPACE"
+    );
 }
 impl Fault {
-    pub fn status(self) -> (u8, &'static str) {
+    pub fn status(&self) -> (u8, &'static str) {
         match self {
+            Self::ModelAmbiguous(_) => (4, "MODEL_AMBIGUOUS"),
             Self::Invalid => (2, "INVALID_INPUT"),
             Self::Changed => (4, "PLAN_CHANGED"),
             Self::Expired => (4, "PLAN_EXPIRED"),

@@ -852,10 +852,14 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                         .values()
                         .find(|r| std::path::Path::new(&r.path) == vault)
                         .ok_or(Fault::Missing)?;
+                    let selected = model
+                        .as_deref()
+                        .map(|s| select_model(&known.models, s))
+                        .transpose()?;
                     let history = known
                         .models
                         .iter()
-                        .filter(|m| model.as_ref().is_none_or(|s| s == &m.id || s == &m.name))
+                        .filter(|m| selected.as_ref().is_none_or(|s| s == &m.id))
                         .collect::<Vec<_>>();
                     if model.is_some() && history.is_empty() {
                         return Err(Fault::Missing);
@@ -869,7 +873,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             };
             let model_selected = model.is_some();
             if let Some(sel) = model {
-                models.retain(|m| m.name == sel || m.id == sel);
+                let id = select_model(&models, &sel)?;
+                models.retain(|m| m.id == id);
                 if models.is_empty() {
                     return Err(Fault::Missing);
                 }

@@ -746,3 +746,7 @@ Actions, CLI, English prompts, README, CI and terminal regression test updated. 
 ### 1.10 Show local storage estimates and offer a separate first save
 
 Updated actions, CLI, locale, README, CI and onboarding tests. Initial PTY test saw only the path prompt. Both aliases now passed cancellation, creation, decline of separate import and swapped vault refusal. Terminal, vault picker, default vault, language, format, policy, schemas, Clippy, build, 140 default tests, deny, offline CLI Clippy, four target checks and diff exited 0. Ten opt-in tests excluded. Native Linux behaviour, physical media suitability and assistive technology remain unverified.
+
+### 1.10 Refuse ambiguous model names and protect exact selections
+
+Updated actions, schema, CLI, locale, README, CI and model choice test. Reproduced a generic invalid input result before the fix. Both aliases passed ambiguous write refusal without changes, offline history, exact ID selection, same-name shadowing and missing ID refusal. Onboarding, picker, terminal, language, default vault, ask, MCP, both simulated providers, format, policy, schema, Clippy, build, 141 default tests, deny, offline CLI Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. Native terminal and assistive technology qualification remain pending.

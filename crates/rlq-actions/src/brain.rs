@@ -203,7 +203,7 @@ fn run(
                 observations.push(json!({"error":"INVALID_RESPONSE"}));
             }
             Err(e) => {
-                trace.rejections.push(e);
+                trace.rejections.push(e.clone());
                 return Err(e);
             }
         }

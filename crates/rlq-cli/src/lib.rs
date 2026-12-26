@@ -871,6 +871,16 @@ fn success(action: &str, data: Value, warnings: &[String]) -> Value {
 fn error(action: &str, f: Fault) -> (u8, Value) {
     let (status, code) = f.status();
     let msg = t(match f {
+        Fault::ModelAmbiguous(ids) => {
+            let next = ids
+                .iter()
+                .map(|id| format!("rlq list {id}"))
+                .collect::<Vec<_>>();
+            return (
+                status,
+                json!({"schema":1,"action":action,"ok":false,"error":{"code":code,"message":t("multiple-models"),"safe":t("safe"),"model_ids":ids,"next":next},"warnings":[]}),
+            );
+        }
         Fault::Invalid => "invalid",
         Fault::Changed => "changed",
         Fault::Expired => "expired",

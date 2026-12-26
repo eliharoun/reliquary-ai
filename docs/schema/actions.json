@@ -977,7 +977,8 @@
       "PAUSED",
       "UNSUPPORTED",
       "REPLAY",
-      "CANCELLED"
+      "CANCELLED",
+      "MODEL_AMBIGUOUS"
     ],
     "title": "Fault",
     "type": "string"

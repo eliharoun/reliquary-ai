@@ -208,6 +208,27 @@ pub fn history(home: &Path) -> Result<Catalogue> {
     local.require_local_write()?;
     read_catalogue(&local)
 }
+/// A UUID selector must never fall back to an unrelated display name,
+/// even after removal of the original model. Only suggest canonical IDs.
+pub fn select_model(models: &[Model], selector: &str) -> Result<String> {
+    let by_id = records::id(selector).is_ok();
+    let mut ids = Vec::new();
+    for m in models {
+        if (by_id && m.id == selector) || (!by_id && m.name == selector) {
+            records::id(&m.id).map_err(|_| Fault::Damage)?;
+            ids.push(m.id.clone());
+        }
+    }
+    ids.sort();
+    if ids.windows(2).any(|pair| pair.first() == pair.last()) {
+        return Err(Fault::Damage);
+    }
+    match ids.len() {
+        0 => Err(Fault::Missing),
+        1 => ids.pop().ok_or(Fault::Missing),
+        _ => Err(Fault::ModelAmbiguous(ids)),
+    }
+}
 /// Read historical evidence without probing a remembered filesystem path.
 pub fn historical_checks(
     home: &Path,
@@ -232,11 +253,12 @@ pub fn historical_checks(
         let vault = records::id(id).map_err(|_| Fault::Damage)?;
         let public = records::public(&drive.key).map_err(|_| Fault::Damage)?;
         let fingerprint = records::digest(public.as_bytes());
+        let selected = selection
+            .and_then(|(_, s)| s)
+            .map(|s| select_model(&drive.models, s))
+            .transpose()?;
         for model in &drive.models {
-            if !model.confirmed
-                || selection
-                    .is_some_and(|(_, s)| s.is_some_and(|s| s != model.id && s != model.name))
-            {
+            if !model.confirmed || selected.as_ref().is_some_and(|id| id != &model.id) {
                 continue;
             }
             let mid = records::id(&model.id).map_err(|_| Fault::Damage)?;
@@ -603,16 +625,12 @@ impl Context {
         Ok((out, evidence))
     }
     fn resolve(&self, selector: &str) -> Result<(Vault, Directory, Model)> {
-        let matches = self
-            .list()?
+        let models = self.list()?;
+        let id = select_model(&models, selector)?;
+        let model = models
             .into_iter()
-            .filter(|m| m.id == selector || m.name == selector)
-            .collect::<Vec<_>>();
-        let mut iter = matches.into_iter();
-        let model = iter.next().ok_or(Fault::Missing)?;
-        if iter.next().is_some() {
-            return Err(Fault::Invalid);
-        }
+            .find(|m| m.id == id)
+            .ok_or(Fault::Missing)?;
         let v = self.open()?;
         let (name, leaf) = model.location.split_once('/').ok_or(Fault::Invalid)?;
         let dir = v.models.child(name)?.child(leaf)?;
