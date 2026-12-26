@@ -1,0 +1,13 @@
+(version 1)
+(deny default)
+(allow process-exec (literal "/usr/bin/codesign"))
+(allow sysctl-read file-read-metadata)
+(allow file-read-data file-map-executable
+    (literal "/usr/bin/codesign")
+    (subpath "/System/Library")
+    (subpath "/usr/lib"))
+(allow file-read-data
+    (literal "/")
+    (literal "/dev/null")
+    (literal "/dev/urandom")
+    (literal (param "RLQ_IMAGE")))

@@ -35,6 +35,8 @@ struct Scope {
 #[cfg(target_os = "macos")]
 mod probe;
 #[cfg(target_os = "macos")]
+mod signature;
+#[cfg(target_os = "macos")]
 pub use probe::network_probe_exit;
 
 mod assets;
@@ -333,6 +335,11 @@ impl Watcher {
             .verify()
             .map_err(|_| io::ErrorKind::PermissionDenied)?;
         let stage = spec.code.stage(&spec.payload, || self.check().is_err())?;
+        #[cfg(target_os = "macos")]
+        if let Some((tree, root)) = &stage {
+            signature::verify(&spec.code, tree, root, || self.check())?;
+            spec.code.verify_cache(&spec.payload)?;
+        }
         let assets = Assets::verify(&self, &spec, stage)?;
         let directory = spec.cwd.with_file_name("keys");
         let keys = Directory::absolute(&directory).map_err(|_| io::ErrorKind::PermissionDenied)?;
