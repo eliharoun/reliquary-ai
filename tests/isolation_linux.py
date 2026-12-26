@@ -47,6 +47,35 @@ def controls(stack):
     return listeners
 
 
+def expected_sibling_status():
+    # Independently check both fixed local endpoints. No request is written.
+    observations = []
+    for path in ("/run/systemd/resolve/io.systemd.Resolve", "/var/run/nscd/socket"):
+        try:
+            entry = os.lstat(path)
+        except OSError:
+            observations.append("unknown")
+            continue
+        if not stat.S_ISSOCK(entry.st_mode) or entry.st_nlink != 1:
+            observations.append("unknown")
+            continue
+        with socket.socket(socket.AF_UNIX) as probe:
+            probe.setblocking(False)
+            try:
+                probe.connect(path)
+                observations.append("reachable")
+            except PermissionError:
+                observations.append("denied")
+            except OSError:
+                observations.append("unknown")
+    if "reachable" in observations:
+        return 94
+    if observations == ["denied", "denied"]:
+        # Raw worker status only. Watcher requires positive controls too.
+        return 84
+    return 74
+
+
 def main():
     if (not __debug__ or sys.platform != "linux" or not os.geteuid() or not os.getegid()
             or os.getuid() != os.geteuid() or os.getgid() != os.getegid()):
@@ -97,7 +126,7 @@ def main():
                         child.kill()
             assert not select.select(listeners + [sibling], [], [], 0.1)[0]
 
-        sibling_trial(b"p", 74)
+        sibling_trial(b"p", expected_sibling_status())
         sibling_trial(b"x", 1)
         trial(tool, ports[:-1], 1)
         trial(tool, ports + b"x", 1)
@@ -109,7 +138,7 @@ def main():
             left.sendall(b"ok")
             assert right.recv(2) == b"ok"
             trial(tool, ports, 1, (left.fileno(),))
-        sibling_trial(b"p", 74)
+        sibling_trial(b"p", expected_sibling_status())
     print("Linux loopback controls passed. Sibling socket reachable. DNS untested.")
 
 

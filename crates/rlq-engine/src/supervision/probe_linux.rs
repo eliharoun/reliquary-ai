@@ -122,21 +122,61 @@ pub(super) fn wait_for_worker(
 
 const REACHED: u8 = 74;
 
-pub(super) fn observation(code: Option<i32>, acknowledged: bool) -> io::Result<Coverage> {
-    match (code, acknowledged) {
-        (Some(n), false) if n == i32::from(DENIED) => Ok(Coverage::Blocked),
-        (Some(n), true) if n == i32::from(REACHED) => Ok(Coverage::Reachable),
-        _ => refuse(),
+// Preserve the original sibling status when both resolver paths are unknown.
+// Only six private exit codes are valid. A signal never reports coverage.
+pub(super) fn encode(sibling: u8, resolver: Coverage) -> u8 {
+    sibling
+        + match resolver {
+            Coverage::Untested => 0,
+            Coverage::Blocked => 10,
+            Coverage::Reachable => 20,
+        }
+}
+
+pub(super) fn observation(
+    code: Option<i32>,
+    acknowledged: bool,
+) -> io::Result<(Coverage, Coverage)> {
+    let (base, sibling) = if acknowledged {
+        (REACHED, Coverage::Reachable)
+    } else {
+        (DENIED, Coverage::Blocked)
+    };
+    for resolver in [Coverage::Untested, Coverage::Blocked, Coverage::Reachable] {
+        if code == Some(i32::from(encode(base, resolver))) {
+            return Ok((sibling, resolver));
+        }
     }
+    refuse()
 }
 
 #[test]
 fn sibling_outcome_requires_matching_watcher_observation() -> io::Result<()> {
-    assert_eq!(observation(Some(73), false)?, Coverage::Blocked);
-    assert_eq!(observation(Some(74), true)?, Coverage::Reachable);
-    assert!(observation(Some(73), true).is_err());
-    assert!(observation(Some(74), false).is_err());
-    for invalid in [None, Some(0), Some(1), Some(75)] {
+    for (code, resolver) in [
+        (73, Coverage::Untested),
+        (83, Coverage::Blocked),
+        (93, Coverage::Reachable),
+    ] {
+        assert_eq!(
+            observation(Some(code), false)?,
+            (Coverage::Blocked, resolver)
+        );
+        assert_eq!(
+            observation(Some(code + 1), true)?,
+            (Coverage::Reachable, resolver)
+        );
+        assert!(observation(Some(code), true).is_err());
+        assert!(observation(Some(code + 1), false).is_err());
+    }
+    for invalid in [
+        None,
+        Some(0),
+        Some(1),
+        Some(75),
+        Some(95),
+        Some(256),
+        Some(-1),
+    ] {
         assert!(observation(invalid, false).is_err());
         assert!(observation(invalid, true).is_err());
     }

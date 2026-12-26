@@ -8,6 +8,9 @@ use rlq_vault::fsx::ProbeSocket;
 #[cfg(any(test, target_os = "linux"))]
 #[path = "probe_linux.rs"]
 mod linux;
+#[cfg(any(test, target_os = "linux"))]
+#[path = "resolver_linux.rs"]
+mod resolver_linux;
 
 #[cfg(target_os = "linux")]
 const MIN_PORT: u16 = 32768;
@@ -97,7 +100,6 @@ fn no_inherited_channels() -> io::Result<()> {
 
 // Check the system resolver's local IPC path, never submit a query.
 // A missing service, queued connection or timeout is inconclusive.
-#[cfg(target_os = "macos")]
 fn resolver_socket() -> io::Result<UnixStream> {
     let stream = UnixStream::from(socket(AddressFamily::UNIX, SocketType::STREAM, None)?);
     stream.set_nonblocking(true)?;
@@ -194,7 +196,9 @@ pub fn network_probe_exit() -> u8 {
     }
     #[cfg(target_os = "linux")]
     {
-        linux::sibling().unwrap_or(1)
+        linux::sibling()
+            .map(|s| linux::encode(s, resolver_linux::worker()))
+            .unwrap_or(1)
     }
 }
 
@@ -287,6 +291,8 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
     }
     #[cfg(target_os = "macos")]
     resolver_connect(&resolver_socket()?)?;
+    #[cfg(target_os = "linux")]
+    let resolvers = resolver_linux::Controls::start();
     let ipc = ProbeSocket::bind(&spec.cwd, spec.expected).map_err(|e| e.0)?;
     let mut client = UnixStream::connect(spec.cwd.join(ProbeSocket::NAME))?;
     client.set_write_timeout(Some(LIMIT))?;
@@ -365,7 +371,7 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
         child.wait()?;
     }
     #[cfg(target_os = "linux")]
-    let unrelated_ipc = linux::observation(status?.code(), connected)?;
+    let (unrelated_ipc, resolver_result) = linux::observation(status?.code(), connected)?;
     #[cfg(target_os = "macos")]
     if status?.code() != Some(i32::from(DENIED)) {
         return refuse();
@@ -388,6 +394,8 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
     Ok(Evidence {
         #[cfg(target_os = "macos")]
         resolver_socket: Coverage::Blocked,
+        #[cfg(target_os = "linux")]
+        resolver_socket: resolvers.finish(resolver_result),
         #[cfg(target_os = "macos")]
         unrelated_ipc: Coverage::Blocked,
         #[cfg(target_os = "linux")]

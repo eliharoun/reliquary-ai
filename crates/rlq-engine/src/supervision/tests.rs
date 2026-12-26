@@ -234,9 +234,9 @@ fn watcher() -> Test {
             assert_eq!(path, Coverage::Blocked);
         }
         assert_eq!(observed.unrelated_ipc, Coverage::Reachable);
-        for path in [observed.dns, observed.resolver_socket] {
-            assert_eq!(path, Coverage::Untested);
-        }
+        assert_eq!(observed.dns, Coverage::Untested);
+        // A plain network namespace leaves pathname sockets available.
+        assert_ne!(observed.resolver_socket, Coverage::Blocked);
         assert_eq!(observed.protection(), Protection::Missing);
         assert!(job.boundary.is_some());
     }
