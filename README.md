@@ -425,6 +425,13 @@ A retry checks the recorded steps against the original job and verifies
 the files before recording any missing steps. Conflicting journal entries
 or a partial final line in the active month can block the retry. Preserve
 the journal for diagnosis. Do not edit the log to force a retry.
+An “Unfinished download” warning identifies the latest approved attempt for
+a selection on this machine. Use `rlq list --offline` to review it without
+network access. Preview the original selection again before approving a
+retry. A warning alone cannot authorise a transfer or prove any byte is
+reusable. It clears after the matching selection is sealed. Pack entries
+are tracked separately. Local hints store no source URL or credential.
+
 An “Unverified staging folder” warning means this machine has no matching
 save or copy record for a job folder. This can happen on another machine,
 after an early interruption or when a retry needed a fresh folder. Listing

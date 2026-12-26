@@ -814,6 +814,7 @@ fn text(data: &Value) -> String {
         if let Some(jobs) = data.get("unfinished").and_then(Value::as_array) {
             for job in jobs {
                 let label = match job.get("action").and_then(Value::as_str) {
+                    Some("download") => "resume-download",
                     Some("copy") => "resume-copy",
                     Some("save") => "resume-save",
                     Some("delete") => "delete-residual",

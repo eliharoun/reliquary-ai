@@ -93,6 +93,8 @@ def trial(root,server):
     server.corrupt = REPOS[1]
     run(*save,"--yes",fail=True)
     assert server.payloads == REPOS + [REPOS[0],REPOS[1],REPOS[1]]
+    pending, = run("list","--offline")["data"]["unfinished"]
+    assert pending["action"] == "download"
     failed, = drive.rglob("failed-*/data.part")
     assert failed.read_bytes()==bytes(len(REPOS[1]))
     assert [p.read_bytes() for p in (drive/"models").glob("*/*/files/sample.bin")]==[body(REPOS[0])]
@@ -102,6 +104,7 @@ def trial(root,server):
     server.corrupt = None
     run(*save,"--yes")
     assert len(run("list")["data"]["models"])==2
+    assert not run("list","--offline")["data"]["unfinished"]
     assert server.payloads[-1]==REPOS[1] and len(server.payloads)==6
     assert failed.read_bytes()==bytes(len(REPOS[1]))
     print("Whole pack passed totals, restricted and changed preflight, replay, both seals and corrupt tail refusal")

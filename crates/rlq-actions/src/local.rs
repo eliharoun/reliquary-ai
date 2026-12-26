@@ -1377,12 +1377,14 @@ impl Context {
                 sha256,
                 between,
                 alternative,
+                source_digest,
                 ..
             } => {
                 use rlq_vault::fsx::Phase;
                 let v = self.open()?;
                 let tx = v.writer(host)?;
                 let mut retry = false;
+                let mut hint = None;
                 let (stage, hash) = loop {
                     let web = self.probe(input)?;
                     if p.baseline
@@ -1404,6 +1406,9 @@ impl Context {
                         return Err(Fault::Expired);
                     }
                     if !retry {
+                        let selection =
+                            digest(&("web", source_digest, file, name, sha256, alternative))?;
+                        hint = Some(disk::DownloadHint::begin(&v, &local, id, &selection)?);
                         tx.record(id, Phase::Intent, "download")?;
                     }
                     let mut storage = None;
@@ -1514,6 +1519,7 @@ impl Context {
                 tx.record(id, Phase::Completed, "download")?;
                 drop(tx);
                 let seal = disk::archive(&v, &local, host, &stage, &inv, name)?;
+                hint.ok_or(Fault::Changed)?.complete()?;
                 (v.id, Some(seal.pin.model.to_string()))
             }
             #[cfg(feature = "https")]
@@ -1574,6 +1580,15 @@ impl Context {
                     } else {
                         Uuid::now_v7()
                     };
+                    let selection = digest(&(
+                        "hub",
+                        name,
+                        repo,
+                        &details.revision,
+                        &details.selected,
+                        expected,
+                    ))?;
+                    let hint = disk::DownloadHint::begin(&v, &local, download_id, &selection)?;
                     tx.record(download_id, Phase::Intent, "download")?;
                     let budget = if self.caller != "cli" {
                         Some(
@@ -1658,6 +1673,7 @@ impl Context {
                     drop(tx);
                     let seal = disk::archive(&v, &local, host, &staged.directory, &inv, name)?;
 
+                    hint.complete()?;
                     model_ids.push(seal.pin.model.to_string());
                     if matches!(input, Input::PackSave { .. }) {
                         // Each sealed entry survives cancellation of a later one.

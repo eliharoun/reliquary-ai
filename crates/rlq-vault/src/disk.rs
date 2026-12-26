@@ -16,7 +16,7 @@ use std::{
 };
 use uuid::Uuid;
 mod publish;
-pub use publish::unfinished;
+pub use publish::{DownloadHint, unfinished};
 type Result<T> = std::result::Result<T, Failure>;
 const BAD: Failure = Failure(io::ErrorKind::InvalidData);
 fn ensure(ok: bool) -> Result<()> {

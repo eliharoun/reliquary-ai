@@ -83,7 +83,7 @@ def exercise(root,port):
     env=dict(HOME=str(root), RELIQUARY_HOME=str(root/"home"),RLQ_FIXTURE_PORT=str(port),
              RLQ_FIXTURE_CA=(root/"ca.pem").read_text(),HF_TOKEN="secret-sentinel")
     def cli(*args,code=0):
-        p=subprocess.run([BIN,"--json","--vault",vault,*args,"--yes"],env=env,
+        p=subprocess.run([BIN,"--json","--vault",vault,*args,*([] if "list" in args else ["--yes"])],env=env,
                          capture_output=True,timeout=90)
         assert b"secret-sentinel" not in p.stdout+p.stderr and b"private-path" not in p.stdout+p.stderr
         assert p.returncode==code,(code,p.returncode,p.stdout[:300],p.stderr[-600:])
@@ -92,10 +92,24 @@ def exercise(root,port):
     def save(name,code=0):
         return cli("save",f"https://fixture.invalid/private-path/{name}.bin","--name",name,
                    "--sha256",digest,code=code)
+    def unfinished():
+        before = (len(heads), len(requests))
+        result = cli("list","--offline")
+        assert before == (len(heads), len(requests))
+        return result["unfinished"]
+    assert not unfinished()
     for mode,status in (("deny",10),("changed",4),("unsatisfied",4),("swap",4),("wrong",2)):
         requests.clear()
         heads.clear()
         save("sample",status)
+        pending, = unfinished()
+        assert set(pending) == {"operation_id","action"} and pending["action"]=="download"
+        assert unfinished() == [pending]
+        plain = subprocess.run([BIN,"--plain","--vault",vault,"list","--offline"],env=env,
+                               capture_output=True,timeout=20,check=True)
+        assert b"Unfinished download" in plain.stdout
+        assert pending["operation_id"].encode() in plain.stdout
+        assert all(value not in plain.stdout + plain.stderr for value in (b"private-path", b"secret-sentinel"))
         if mode=="unsatisfied":
             assert heads[-1] > requests[-1][-1]
         assert len(requests)==(2 if mode=="deny" else 1)
@@ -103,6 +117,7 @@ def exercise(root,port):
     mode="ok"
     requests.clear()
     assert save("sample")["reused_bytes"]==chunk
+    assert not unfinished()
     assert len(requests)==1 and requests[0][1].startswith(f"bytes={chunk}-")
     for mode in ("cut","ignore"):
         requests.clear()
@@ -115,6 +130,11 @@ def exercise(root,port):
     mode="deny"
     old=set(vault.rglob("web-pinned-*"))
     save("corrupt",10)
+    pending, = unfinished()
+    save("sample")
+    assert unfinished() == [pending]
+    for marker in (root/"home").glob("work-*pending"):
+        assert b"private-path" not in marker.read_bytes() and b"secret-sentinel" not in marker.read_bytes()
     new,=set(vault.rglob("web-pinned-*"))-old
     with (new/"data.part").open("r+b") as partial:
         partial.write(b"!")
@@ -122,6 +142,7 @@ def exercise(root,port):
     heads.clear()
     requests.clear()
     save("corrupt")
+    assert not unfinished()
     assert heads[1]-heads[0]>=2
     assert len(requests)==1 and requests[0][1] is None
     for name in ("sample","cut","ignore","corrupt"):

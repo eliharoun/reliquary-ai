@@ -51,6 +51,39 @@ struct WorkRecord {
     inode: Option<u64>,
 }
 
+/// Local hint only. It cannot select a URL, a credential, or checkpoint
+/// bytes. The action holds the host lock through the approved attempt.
+pub struct DownloadHint<'a> {
+    local: &'a Directory,
+    key: String,
+    data: Vec<u8>,
+}
+impl<'a> DownloadHint<'a> {
+    pub fn begin(vault: &Vault, local: &'a Directory, job: Uuid, selection: &str) -> Result<Self> {
+        vault.unchanged()?;
+        local.controlled()?;
+        ensure(records::id(&job.to_string()).is_ok())?;
+        let slot = slot(vault, ("download", selection))?;
+        let key = format!("work-{}-{slot}", vault.id);
+        let data = serde_json::to_vec(&WorkRecord {
+            action: "download".into(),
+            root: vault.root.identity().inode,
+            device: vault.root.identity().device,
+            slot,
+            job,
+            inode: None,
+        })
+        .map_err(|_| BAD)?;
+        local.publication(&key, &data)?;
+        Ok(Self { local, key, data })
+    }
+
+    pub fn complete(self) -> Result<()> {
+        ensure(limited(self.local, &self.key, 4096)?.as_ref() == Some(&self.data))?;
+        self.local.publication(&self.key, b"done")
+    }
+}
+
 /// Hints are private metadata only. A new approved operation must rederive
 /// its slot and authenticate the actual bytes before any reuse.
 pub fn unfinished(vault: &Vault, local: Option<&Directory>) -> Result<Vec<(Uuid, String)>> {
@@ -73,7 +106,9 @@ pub fn unfinished(vault: &Vault, local: Option<&Directory>) -> Result<Vec<(Uuid,
                 .map_err(|_| BAD)?;
             ensure(
                 file == format!("{prefix}{}", item.slot)
-                    && matches!(item.action.as_str(), "save" | "copy"),
+                    && records::id(&item.job.to_string()).is_ok()
+                    && (matches!(item.action.as_str(), "save" | "copy")
+                        || (item.action == "download" && item.inode.is_none())),
             )?;
             if item.root == vault.root.identity().inode
                 && item.device == vault.root.identity().device

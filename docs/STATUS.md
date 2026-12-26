@@ -803,3 +803,7 @@ Updated layout, publication, README and subprocess tests. Initial C01 exit immed
 ### 1.5 Verify interrupted encoding at the first full recovery window
 
 Updated vault test hooks, process coverage and contributor commands. Corrected the initial test compilation by comparing shards directly. Explicit release C07 passed with 4096 full blocks and a short tail. Verified exactly 205 partial recovery blocks and the unfinished index length, no visible seal, unchanged original and abandoned files, repeat recovery and equal payload, protection and index digests. Explicit release C12 passed again. Format, policy, schema, Clippy, build, default workspace (146 passed, 11 ignored), deny and diff exited 0. These process exits do not establish physical media durability.
+
+### 1.6 Show incomplete direct and Hub downloads offline until sealing
+
+Updated vault, actions, CLI, English, README and HTTPS fixtures. After correcting the test to omit write flags on list, the initial denied range returned zero unfinished jobs. Direct TLS tests now pass offline plain and JSON discovery without network or secrets, separate selection isolation, 8 MiB reuse and warning clearance. Pack tests retained one hint after a corrupt second entry then cleared it on successful retry. Direct file, transfer control, alternative, delegated save, language and staging fixtures, format, policy, schema, Clippy, build, workspace (146 passed, 11 ignored), deny and diff exited 0. Older unregistered caches lack these host-only hints and still require an explicit selection.

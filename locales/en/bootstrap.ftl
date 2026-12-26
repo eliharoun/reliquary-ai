@@ -220,6 +220,7 @@ web-unknown = No published checksum supplied. Source identity is unconfirmed.
     This is an inert archive. Interrupted transfers restart from the beginning.
 reference = Expected SHA-256
 cached-token = This request sends the private cached token only to the official Hugging Face origin.
+resume-download = Unfinished download. Preview and approve the same source and files. Verified parts may be reused.
 resume-save = Unfinished save. Preview and approve the same source and selection to recheck staged files.
 resume-copy = Unfinished copy. Preview and approve the same model and destination to recheck staged files.
 plan-remove-now = Permanently delete a model
