@@ -90,6 +90,14 @@ impl Inventory {
     /// The expected inventory must come from outside this archive. The
     /// returned hashes are observations, never authority to run a program.
     pub fn audit_tar_gz(&self, asset: &Asset, input: impl Read) -> Result<Report, Error> {
+        self.stream_tar_gz(asset, input, |_, _| Ok(()))
+    }
+    pub(crate) fn stream_tar_gz(
+        &self,
+        asset: &Asset,
+        input: impl Read,
+        mut block: impl FnMut(&str, &[u8]) -> Result<(), Error>,
+    ) -> Result<Report, Error> {
         if self.files.is_empty()
             || !asset.name.ends_with(".tar.gz")
             || asset.size == 0
@@ -152,10 +160,11 @@ impl Inventory {
             {
                 return Err(Error::Unsafe);
             }
-            let digest = self.verify(
-                path,
+            let digest = readback_into(
                 (&mut gz).take(size),
+                size,
                 self.hashes.get(path).map(String::as_str),
+                |data| block(path, data),
             )?;
             files.insert(path.to_owned(), digest);
             read_zero(&mut gz, ((512 - size % 512) % 512) as usize)?;

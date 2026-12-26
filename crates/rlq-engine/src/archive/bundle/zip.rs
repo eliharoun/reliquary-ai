@@ -54,7 +54,11 @@ impl Entry {
         r.read_exact(&mut path).map_err(|_| Error::Content)?;
         String::from_utf8(path).map_err(|_| Error::Unsafe)
     }
-    fn data(&self, r: &mut impl Read) -> Result<String, Error> {
+    fn data(
+        &self,
+        r: &mut impl Read,
+        mut block: impl FnMut(&[u8]) -> Result<(), Error>,
+    ) -> Result<String, Error> {
         let mut crc = crc32fast::Hasher::new();
         let mut hash = Sha256::new();
         let mut remaining = u64::from(self.packed);
@@ -97,6 +101,9 @@ impl Entry {
             }
             crc.update(chunk);
             hash.update(chunk);
+            if !chunk.is_empty() {
+                block(chunk)?;
+            }
             if end {
                 break;
             }
@@ -113,6 +120,14 @@ impl Entry {
 }
 impl Inventory {
     pub fn audit_zip(&self, asset: &Asset, input: impl Read) -> Result<Report, Error> {
+        self.stream_zip(asset, input, |_, _| Ok(()))
+    }
+    pub(crate) fn stream_zip(
+        &self,
+        asset: &Asset,
+        input: impl Read,
+        mut block: impl FnMut(&str, &[u8]) -> Result<(), Error>,
+    ) -> Result<Report, Error> {
         if self.files.is_empty()
             || !asset.name.ends_with(".zip")
             || asset.size == 0
@@ -160,7 +175,7 @@ impl Inventory {
                 if files.contains_key(&path) || self.files.get(&path) != Some(&u64::from(e.size)) {
                     return Err(Error::Unsafe);
                 }
-                let digest = e.data(&mut r)?;
+                let digest = e.data(&mut r, |data| block(&path, data))?;
                 if self.hashes.get(&path).is_some_and(|v| v != &digest) {
                     return Err(Error::Content);
                 }

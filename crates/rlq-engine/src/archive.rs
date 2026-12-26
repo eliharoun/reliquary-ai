@@ -113,9 +113,17 @@ impl Inventory {
     }
 }
 pub(crate) fn readback(
+    stream: impl Read,
+    length: u64,
+    expected: Option<&str>,
+) -> Result<String, Error> {
+    readback_into(stream, length, expected, |_| Ok(()))
+}
+fn readback_into(
     mut stream: impl Read,
     length: u64,
     expected: Option<&str>,
+    mut block: impl FnMut(&[u8]) -> Result<(), Error>,
 ) -> Result<String, Error> {
     let mut hash = Sha256::new();
     let mut bounded = (&mut stream).take(length.checked_add(1).ok_or(Error::Limit)?);
@@ -126,7 +134,9 @@ pub(crate) fn readback(
         if read == 0 {
             break;
         }
-        hash.update(buffer.get(..read).ok_or(Error::Content)?);
+        let bytes = buffer.get(..read).ok_or(Error::Content)?;
+        hash.update(bytes);
+        block(bytes)?;
         n = n.checked_add(read as u64).ok_or(Error::Content)?;
     }
     let digest = records::hex_digest(hash.finalize().into());

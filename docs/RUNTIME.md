@@ -162,3 +162,9 @@ The adapter accepts an HTTP 200 JSON object or a requested event stream. Limits 
 With gateway-http, a dedicated watcher can own a ready job and a loopback listener for that job alone. Session::bind requires a reviewed vault and separate private local home. It returns the client key file path through the private delivery channel. Session::run serves one request at a time. The model list comes from the approved scope. Other requests require a permitted route, matching model and current credentials. While accepting or serving, the watcher rechecks the owner, child, working directory and keys every 100 ms. Revocation closes the connection and listener and stops the supervised process group.
 
 The ignored socket_policy_supervised_gateway test runs a loopback client, a temporary vault, a watcher, a test child and a descendant. It exercises the transport and lifecycle only. The separate multi-model router still requires an integrated verified supervisor. The CLI cannot launch a model through this test.
+
+### Local runtime archive staging
+
+StagePlan::review expects a caller-confirmed independent signer, a local source directory with engine.json, engine.json.sig and the named archive, and an existing controlled staging area. It checks the release, target, role inventory, file and archive digests, available publisher digest and allocation including the 2 GiB reserve. Review does not write. Only after write approval, stage repeats the archive checks while streaming the signed file list into fresh 0600 files. Reopening the payload must reproduce the signed inventory. A failed operation can leave a private partial directory. Its presence never establishes an installation or permission to run.
+
+The tar and ZIP fixtures under archive/stored/stage use an ephemeral test signer whose private key was discarded. Both contain inert text. The ZIP fixture also carries a simulated publisher digest. Neither fixture describes an actual upstream release.

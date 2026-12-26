@@ -867,3 +867,7 @@ Updated gateway, supervision, runtime notes and child tests. Fixed the fixture t
 ### 2.4 Serve a supervised Unix job through a vault-bound loopback gateway
 
 Updated HTTP listener, supervision, runtime notes, status matrix and disposable client tests. Three repeated end-to-end sessions passed active key removal with the socket still open, distinct keys, scope refusal, model listing, JSON, SSE, redirects, malformed and reflected responses, shutdown and identity preservation. All five opt-in socket tests passed. Format, policy, schema, Clippy, build, deny, diff, offline CLI Clippy, four CLI and three gateway-enabled target checks and workspace tests exited 0 (155 passed, 18 ignored). This is a single-model library session using a synthetic child, with verified CLI launch and multi-model integration pending.
+
+### 2.1 Stage authenticated runtime archives as private non-executable data
+
+Updated archive parsers, signed staging, fsx one-shot writer, runtime notes and inert signed fixtures. Both formats passed round trip, permission checks, wrong signer and version refusal and source drift checks. English, terminal, signed inventory and cache tests for five target formats exited 0 on Apple Silicon. Format, policy, schema, Clippy, build, deny, diff, offline CLI Clippy, four target checks and workspace tests exited 0 (156 passed, 18 ignored). Source coverage, repair data, promotion, CLI integration and trusted upstream verification remain open.

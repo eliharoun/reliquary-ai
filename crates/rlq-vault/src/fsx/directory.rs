@@ -850,39 +850,50 @@ impl Directory {
 
 /// One-shot input for an uncommitted archive. No offset may be skipped or
 /// repeated. Reopen only after sync, then compare an independent digest.
-pub struct Incoming<'a> {
-    dir: &'a Directory,
+pub struct Incoming {
+    dir: Directory,
+    name: String,
     file: File,
     position: u64,
     size: u64,
 }
 impl Directory {
-    pub fn incoming(&self, size: u64) -> Result<Incoming<'_>> {
+    pub fn incoming(&self, size: u64) -> Result<Incoming> {
+        self.private_member("data.part", size)
+    }
+    /// Write one reviewed regular file below a private staging root.
+    /// Archive permissions and special file types are never propagated.
+    pub fn private_member(&self, path: &str, size: u64) -> Result<Incoming> {
+        self.controlled()?;
         let (unit, free) = self.available()?;
         super::space([size], unit, free, false).map_err(|_| Failure(io::ErrorKind::StorageFull))?;
+        let (dir, name) = self.parent_of(path, true)?;
+        let file = dir.fresh(name)?;
         Ok(Incoming {
-            dir: self,
-            file: self.fresh("data.part")?,
+            dir,
+            name: name.to_owned(),
+            file,
             position: 0,
             size,
         })
     }
 }
-impl Incoming<'_> {
+impl Incoming {
     pub fn append(&mut self, offset: u64, bytes: &[u8]) -> Result<()> {
         let end = offset.checked_add(bytes.len() as u64).ok_or(INVALID)?;
         ensure(offset == self.position && end <= self.size && !bytes.is_empty())?;
         let (unit, free) = self.dir.available()?;
         super::space([bytes.len() as u64], unit, free, false)
             .map_err(|_| Failure(io::ErrorKind::StorageFull))?;
-        self.dir.same("data.part", &self.file)?;
+        self.dir.controlled()?;
+        self.dir.same(&self.name, &self.file)?;
         self.file.write_all(bytes)?;
         self.position = end;
         Ok(())
     }
     pub fn finish(self) -> Result<()> {
         ensure(self.position == self.size && self.file.metadata()?.len() == self.size)?;
-        self.dir.finish("data.part", self.file)
+        self.dir.finish(&self.name, self.file)
     }
 }
 
