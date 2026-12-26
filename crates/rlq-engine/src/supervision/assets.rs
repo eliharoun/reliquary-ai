@@ -5,13 +5,6 @@ use rlq_vault::fsx::Stamp;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fs::File, io::Read, os::unix::fs::MetadataExt};
 
-#[derive(Clone)]
-pub(super) struct Asset {
-    pub(super) path: PathBuf,
-    pub(super) size: u64,
-    pub(super) digest: String,
-}
-
 struct Held {
     path: PathBuf,
     file: File,
@@ -43,9 +36,9 @@ impl Assets {
         let mut files = vec![];
         let mut identities = BTreeSet::new();
         let mut buf = vec![0u8; 256 * 1024];
-        for (i, asset) in std::iter::once(&spec.program)
+        for (i, asset) in std::iter::once(spec.code.program())
             .chain(&spec.inputs)
-            .chain(&spec.libraries)
+            .chain(spec.code.libraries())
             .enumerate()
         {
             watcher.check()?;

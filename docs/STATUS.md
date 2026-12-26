@@ -1051,3 +1051,7 @@ The previous CLI probe accepted a profile exposing mDNSResponder. The new probe 
 ### 2.3 Verify Unix launch assets and retain their identities during supervision
 
 Updated Unix supervision, readiness, subprocess tests and runtime guidance. Missing input, bad executable digest, equal-size model and library changes, duplicate roles and same-byte replacement during a running job passed refusal and cleanup checks. Supervised gateway, orphan prevention, macOS isolation, formatting, policy, schema, Clippy including offline CLI, locked build, four CLI and three transport type checks, deny, diff and 186 workspace tests passed with 23 ignored. The real owner handoff, protection against transient path swaps, loader verification and native Linux runs remain pending.
+
+### 2.3 Derive watcher code files from authenticated runtime roles
+
+The initial preview lacked server_sha256. Signed synthetic previews on both aliases, case-specific byte totals, corrupted library rejection, path binding, cache, Mach-O, ELF, PE, fit, language, terminal, supervised gateway and orphan tests passed. Formatting, policy, regenerated schema, Clippy including offline CLI, locked build, four CLI and three transport type checks, deny, diff and 187 workspace tests passed with 23 ignored. No inventory executable ran and model input binding, protected staging, owner handoff and actual loader checks remain open.

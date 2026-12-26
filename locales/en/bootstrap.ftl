@@ -637,3 +637,6 @@ helper-runtime-missing = The requested runtime is unavailable on this computer.
 helper-runtime-unchecked = No runtime was checked against these results.
 eligible_count = Models passing preliminary chat and memory checks
 compare-runtime-found = Signed engine files match. Launch checks remain pending.
+run-server-hash = Server SHA-256
+run-library-count = Signed libraries
+run-code-size = Server and library bytes

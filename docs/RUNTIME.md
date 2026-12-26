@@ -41,6 +41,10 @@ The CLI supports a read-only run check using an independently supplied `--verify
 
 Examine stable versions in descending numeric order or constrain the search to the exact pin. Require private files, the signed target, signed source, matching commit, valid recovery sets, a supported minimum OS and matched static imports. Missing targets and ineligible platforms cannot become candidates. Stop on authentication or integrity failure. Matching static evidence provides no permission to run. The result reports both loader verification and launch authorization as false. A future launch must check the actual bytes again and honor prior generation evidence.
 
+The verified target manifest supplies exactly one server and all declared libraries to a private, non-serializable code selection. The optional command-line program and notices still undergo inventory verification and stay outside the watcher’s executable allowlist. The run preview shows the server SHA-256, number of signed libraries and combined server and library bytes. The full cache estimate also includes other verified files. No report can be parsed back into the selection.
+
+The watcher accepts that internal selection, binds its relative paths once below a canonical payload root and rechecks the files. It cannot accept separate program or library overrides. The selection alone does not establish a trusted signer, a protected executable directory or the contents of a loaded process. The production owner handoff remains unavailable.
+
 ## Starting and supervising
 
 - Select the exact proven runtime for this content, compatible target and backend, then the newest verified compatible stored runtime. Report missing support and offer an explicit engine update when online. Never silently replace a pinned runtime. Validate signed record, selected inputs and current model bytes before execution, especially after media changes. Refuse archive-only, incomplete, untrusted or damaged input. Do not compete with a concurrent repair.

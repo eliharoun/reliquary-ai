@@ -1069,6 +1069,19 @@ fn text(data: &Value) -> String {
             drive_summary(&mut message, sample);
         }
         if let Some(runtime) = data.get("runtime") {
+            if let (Some(hash), Some(count), Some(bytes)) = (
+                runtime.get("server_sha256").and_then(Value::as_str),
+                runtime.get("library_count").and_then(Value::as_u64),
+                runtime.get("code_bytes").and_then(Value::as_u64),
+            ) {
+                message.push_str(&format!(
+                    "\n{}\n{}\n{}  {count}\n{}  {bytes}",
+                    t("run-server-hash"),
+                    safe(hash),
+                    t("run-library-count"),
+                    t("run-code-size")
+                ));
+            }
             cache_summary(&mut message, runtime, "cache_verified");
         }
         return match data.get("history").and_then(Value::as_bool) {

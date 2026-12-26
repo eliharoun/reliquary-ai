@@ -226,6 +226,9 @@ mod tests {
 /// Static evidence for the requested host only. This is never a launch token.
 #[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct Candidate {
+    pub server_sha256: String,
+    pub library_count: usize,
+    pub code_bytes: u64,
     pub version: String,
     pub commit: String,
     pub target: String,

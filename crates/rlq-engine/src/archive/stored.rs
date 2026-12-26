@@ -2,7 +2,9 @@
 //! reusable launch token or evidence of which libraries the OS will load.
 use super::*;
 mod cache;
-mod selection;
+mod code;
+pub(crate) use code::{Asset, SelectedCode};
+pub(crate) mod selection;
 mod set;
 pub use selection::select;
 mod source;
@@ -307,6 +309,7 @@ pub fn verify(
     Ok(checked(root, version, target, key)?.evidence)
 }
 struct Checked {
+    roles: Vec<File>,
     proof: Option<rlq_vault::disk::assets::AssetProof>,
     stamps: BTreeMap<String, Stamp>,
     evidence: Evidence,
@@ -408,6 +411,7 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
         DependencyStatus::Unsupported
     };
     Ok(Checked {
+        roles: m.files,
         proof,
         stamps,
         evidence: Evidence {

@@ -909,11 +909,21 @@
           "cache_verified": {
             "type": "boolean"
           },
+          "code_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "commit": {
             "type": "string"
           },
           "launch_authorized": {
             "type": "boolean"
+          },
+          "library_count": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
           },
           "loader_verified": {
             "type": "boolean"
@@ -926,6 +936,9 @@
           },
           "pinned": {
             "type": "boolean"
+          },
+          "server_sha256": {
+            "type": "string"
           },
           "signer": {
             "type": "string"
@@ -941,6 +954,9 @@
           }
         },
         "required": [
+          "server_sha256",
+          "library_count",
+          "code_bytes",
           "version",
           "commit",
           "target",
@@ -4807,11 +4823,21 @@
           "cache_verified": {
             "type": "boolean"
           },
+          "code_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "commit": {
             "type": "string"
           },
           "launch_authorized": {
             "type": "boolean"
+          },
+          "library_count": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
           },
           "loader_verified": {
             "type": "boolean"
@@ -4824,6 +4850,9 @@
           },
           "pinned": {
             "type": "boolean"
+          },
+          "server_sha256": {
+            "type": "string"
           },
           "signer": {
             "type": "string"
@@ -4839,6 +4868,9 @@
           }
         },
         "required": [
+          "server_sha256",
+          "library_count",
+          "code_bytes",
           "version",
           "commit",
           "target",
@@ -5095,11 +5127,21 @@
           "cache_verified": {
             "type": "boolean"
           },
+          "code_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "commit": {
             "type": "string"
           },
           "launch_authorized": {
             "type": "boolean"
+          },
+          "library_count": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
           },
           "loader_verified": {
             "type": "boolean"
@@ -5112,6 +5154,9 @@
           },
           "pinned": {
             "type": "boolean"
+          },
+          "server_sha256": {
+            "type": "string"
           },
           "signer": {
             "type": "string"
@@ -5127,6 +5172,9 @@
           }
         },
         "required": [
+          "server_sha256",
+          "library_count",
+          "code_bytes",
           "version",
           "commit",
           "target",

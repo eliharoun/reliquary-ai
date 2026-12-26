@@ -15,13 +15,19 @@ def exercise(root, vault, run):
     binary = root/"stub"
     subprocess.run(["/usr/bin/clang", "-target", "arm64-apple-macos13.3", "-x", "c", "-",
                     "-o", binary], input=b"int main(void){return 1;}", check=True, timeout=30)
-    data = {"llama-server": binary.read_bytes(), "LICENSE": b"fixture"}
+    library=root/"leaf.dylib"
+    subprocess.run(["/usr/bin/clang","-target","arm64-apple-macos13.3","-dynamiclib",
+                    "-Wl,-install_name,@loader_path/leaf.dylib","-x","c","-","-o",library],
+                    input=b"int fixture(void){return 1;}",check=True,timeout=30)
+    data = {"llama-server": binary.read_bytes(), "LICENSE": b"fixture",
+            "leaf.dylib":library.read_bytes(), "llama-cli":binary.read_bytes()}
+    roles={"llama-server":"server","llama-cli":"cli","leaf.dylib":"library","LICENSE":"notice"}
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.USTAR_FORMAT) as archive:
         for name, value in data.items():
             entry = tarfile.TarInfo(name)
             entry.size = len(value)
-            entry.mode = 0o755 if name == "llama-server" else 0o644
+            entry.mode = 0o755 if name in ("llama-server","llama-cli") else 0o644
             archive.addfile(entry, io.BytesIO(value))
     body = buf.getvalue()
     target = "macos-arm64-metal"
@@ -43,7 +49,7 @@ def exercise(root, vault, run):
         (folder/asset).write_bytes(body)
         record.update(release=version, asset=asset, minimum_os=minimum, asset_bytes=len(body),
                       publisher_sha256=sha(body), asset_sha256=sha(body),
-                      files=[dict(path=k, role="notice" if k=="LICENSE" else "server", size=len(v),
+                      files=[dict(path=k, role=roles[k], size=len(v),
                                   sha256=sha(v)) for k,v in data.items()])
         sign(folder/"engine.json", record)
         run("engines","add",version,"--target",target,"--from",source,"--verify-key",public,"--yes")
@@ -77,6 +83,10 @@ def exercise(root, vault, run):
     chosen = auto["runtime"]
     assert chosen["version"] == "v1.10.0" and chosen["target"] == target and not chosen["pinned"]
     assert not chosen["loader_verified"] and not chosen["launch_authorized"]
+    assert chosen["server_sha256"]==sha(data["llama-server"])
+    assert chosen["library_count"]==1
+    assert chosen["code_bytes"]==len(data["llama-server"])+len(data["leaf.dylib"])
+    assert "leaf.dylib" not in json.dumps(chosen)
     pin = check("--engine-version", "v1.9.0")["runtime"]
     # A matching runtime cannot stand in for the missing evaluated weights.
     from helper_evidence import candidate, catalogue, domain, key as observer, public as observer_key
@@ -131,6 +141,8 @@ def exercise(root, vault, run):
                               "--verify-key",public,"--dry-run"],capture_output=True,timeout=30,
                              env=dict(HOME=str(root),RELIQUARY_HOME=str(root/"state")))
         assert reply.returncode==0 and message in reply.stdout,reply.returncode
+        assert chosen["server_sha256"].encode() in reply.stdout and b"leaf.dylib" not in reply.stdout
+        assert b"Signed libraries  1" in reply.stdout and str(chosen["code_bytes"]).encode() in reply.stdout
         assert public.encode() not in reply.stdout+reply.stderr and str(root).encode() not in reply.stdout
     human_cache(b"Estimated space for a private cache copy")
     run(*cache_args, "--yes")
@@ -140,6 +152,13 @@ def exercise(root, vault, run):
     assert drill()["runtime"] == cached
     cache = root/"state"/plan["destination"].split("/")[-1]
     payload = cache/"payload"/"llama-server"
+    cached_lib=cache/"payload"/"leaf.dylib"
+    original_lib=cached_lib.read_bytes()
+    cached_lib.write_bytes(original_lib[::-1])
+    check(code=6)
+    assert drill()["status"]=="runtime_verification_failed"
+    cached_lib.write_bytes(original_lib)
+    assert check()["runtime"]==cached
     original_payload = payload.read_bytes()
     payload.write_bytes(original_payload[::-1])
     helper("v1.10.0",code=6)

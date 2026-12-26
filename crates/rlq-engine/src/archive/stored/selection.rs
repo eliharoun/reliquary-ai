@@ -22,6 +22,17 @@ pub fn select(
     key: &str,
     pin: Option<&str>,
 ) -> Result<Option<Candidate>, Failure> {
+    Ok(select_files(versions, home, target, os, key, pin)?.map(|(candidate, _)| candidate))
+}
+
+pub(crate) fn select_files(
+    versions: &Directory,
+    home: &Directory,
+    target: &str,
+    os: &str,
+    key: &str,
+    pin: Option<&str>,
+) -> Result<Option<(Candidate, SelectedCode)>, Failure> {
     let host = number(os).ok_or(Payload)?;
     let signer = records::digest(records::public(key).map_err(|_| Authentication)?.as_bytes());
     if pin.is_some_and(|v| !stable_tag(v)) {
@@ -77,6 +88,7 @@ pub fn select(
         }
         // Review only the chosen version. An invalid private duplicate is
         // an integrity failure and must not select a different runtime.
+        let code = SelectedCode::from_checked(&item)?;
         let cache = CachePlan::review_checked(&dir, home, version, key, item)?;
         let info = cache.evidence();
         let cache_copy_bytes = if cache.present() {
@@ -90,22 +102,28 @@ pub fn select(
         };
         dir.verify()?;
         root.verify()?;
-        result = Some(Candidate {
-            cache_verified: cache.present(),
-            cache_copy_bytes,
-            cache_peak_bytes: cache.peak_bytes(),
-            cache_space_sufficient: cache.space_sufficient(home.available()?.1),
-            version: version.clone(),
-            commit: info.commit.clone(),
-            target: info.target.clone(),
-            minimum_os: info.minimum_os.clone(),
-            signer,
-            manifest_sha256: info.manifest_sha256.clone(),
-            source_manifest_sha256: source.manifest_sha256,
-            pinned: pin.is_some(),
-            loader_verified: false,
-            launch_authorized: false,
-        });
+        result = Some((
+            Candidate {
+                server_sha256: code.program().digest.clone(),
+                library_count: code.libraries().len(),
+                code_bytes: code.size()?,
+                cache_verified: cache.present(),
+                cache_copy_bytes,
+                cache_peak_bytes: cache.peak_bytes(),
+                cache_space_sufficient: cache.space_sufficient(home.available()?.1),
+                version: version.clone(),
+                commit: info.commit.clone(),
+                target: info.target.clone(),
+                minimum_os: info.minimum_os.clone(),
+                signer,
+                manifest_sha256: info.manifest_sha256.clone(),
+                source_manifest_sha256: source.manifest_sha256,
+                pinned: pin.is_some(),
+                loader_verified: false,
+                launch_authorized: false,
+            },
+            code,
+        ));
         break;
     }
     if entries != versions.entries()? {

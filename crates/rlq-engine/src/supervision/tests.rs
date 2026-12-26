@@ -108,6 +108,26 @@ fn watcher() -> Test {
         size: data.len() as u64,
         digest: rlq_vault::records::digest(data),
     };
+    let mut server = asset(env::current_exe()?, &fs::read(env::current_exe()?)?);
+    if Path::new("digest").exists() {
+        server.digest = "0".repeat(64);
+    }
+    if Path::new("missing").exists() {
+        server.path = env::current_dir()?.join("nonexistent");
+    }
+    let input = asset(env::current_dir()?.join("watch-fixture"), b"fixture");
+    let mut library = if Path::new("duplicate").exists() {
+        input.clone()
+    } else {
+        asset(
+            env::current_dir()?.join("approved (fixture).dylib"),
+            b"inert library",
+        )
+    };
+    let payload = PathBuf::from("/");
+    for asset in [&mut server, &mut library] {
+        asset.path = asset.path.strip_prefix(&payload)?.to_owned();
+    }
     let mut spec = Launch {
         application_offline: true,
         #[cfg(feature = "gateway-http")]
@@ -124,12 +144,9 @@ fn watcher() -> Test {
             .map(String::from)
             .into(),
         },
-        inputs: vec![asset(env::current_dir()?.join("watch-fixture"), b"fixture")],
-        libraries: vec![asset(
-            env::current_dir()?.join("approved (fixture).dylib"),
-            b"inert library",
-        )],
-        program: asset(env::current_exe()?, &fs::read(env::current_exe()?)?),
+        inputs: vec![input],
+        payload,
+        code: SelectedCode::fixture(server, vec![library]),
         arguments: vec![
             "--ignored".into(),
             "--exact".into(),
@@ -159,7 +176,6 @@ fn watcher() -> Test {
         return Ok(());
     }
     if Path::new("digest").exists() {
-        spec.program.digest = "0".repeat(64);
         assert!(matches!(watcher.spawn(spec),Err(e) if e.kind()==io::ErrorKind::PermissionDenied));
         return Ok(());
     }
@@ -168,7 +184,6 @@ fn watcher() -> Test {
         return Ok(());
     }
     if Path::new("duplicate").exists() {
-        spec.libraries.extend(spec.inputs.iter().cloned());
         assert!(matches!(watcher.spawn(spec),Err(e) if e.kind()==io::ErrorKind::PermissionDenied));
         return Ok(());
     }
@@ -178,7 +193,6 @@ fn watcher() -> Test {
         return Ok(());
     }
     if Path::new("missing").exists() {
-        spec.program.path = env::current_dir()?.join("nonexistent");
         assert!(matches!(watcher.spawn(spec),Err(e) if e.kind()==io::ErrorKind::NotFound));
         return Ok(());
     }

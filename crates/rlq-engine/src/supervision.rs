@@ -38,14 +38,15 @@ mod probe;
 pub use probe::network_probe_exit;
 
 mod assets;
-use assets::{Asset, Assets};
+use crate::archive::stored::{Asset, SelectedCode};
+use assets::Assets;
 pub struct Launch {
     application_offline: bool,
     #[cfg(feature = "gateway-http")]
     scope: Scope,
     inputs: Vec<Asset>,
-    libraries: Vec<Asset>,
-    program: Asset,
+    code: SelectedCode,
+    payload: PathBuf,
     arguments: Vec<OsString>,
     cwd: PathBuf,
     expected: Object,
@@ -91,7 +92,7 @@ fn mac_server(
     executable: &std::path::Path,
 ) -> io::Result<Command> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let program = spec.program.path.symlink_metadata()?;
+    let program = spec.code.program().path.symlink_metadata()?;
     if !program.is_file() || program.permissions().mode() & 0o111 == 0 {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
@@ -111,8 +112,12 @@ fn mac_server(
     // including quotes, remain literal parameter values. Deny aliases.
     let mut seen = std::collections::BTreeSet::new();
     for (kind, paths, permissions) in [
-        ("INPUT", &spec.inputs, "file-read-data"),
-        ("LIB", &spec.libraries, "file-read-data file-map-executable"),
+        ("INPUT", spec.inputs.as_slice(), "file-read-data"),
+        (
+            "LIB",
+            spec.code.libraries(),
+            "file-read-data file-map-executable",
+        ),
     ] {
         for (i, path) in paths.iter().enumerate() {
             let name = format!("RLQ_{kind}_{i}");
@@ -122,9 +127,9 @@ fn mac_server(
             ));
         }
     }
-    for path in std::iter::once(&spec.program)
+    for path in std::iter::once(spec.code.program())
         .chain(&spec.inputs)
-        .chain(&spec.libraries)
+        .chain(spec.code.libraries())
         .map(|asset| asset.path.as_path())
         .chain([key])
     {
@@ -244,9 +249,10 @@ impl Watcher {
         }
         Ok(())
     }
-    pub fn spawn(mut self, spec: Launch) -> io::Result<Job> {
+    pub fn spawn(mut self, mut spec: Launch) -> io::Result<Job> {
         self.check()?;
-        if !spec.program.path.is_absolute() || !spec.cwd.is_absolute() {
+        spec.code.bind(&spec.payload)?;
+        if !spec.code.program().path.is_absolute() || !spec.cwd.is_absolute() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         // A dedicated watcher requires only standard I/O. Account for
@@ -306,9 +312,9 @@ impl Watcher {
         credential.verify()?;
         self.check()?;
         #[cfg(target_os = "macos")]
-        let mut command = mac_server(&spec, &path, &spec.program.path)?;
+        let mut command = mac_server(&spec, &path, &spec.code.program().path)?;
         #[cfg(not(target_os = "macos"))]
-        let mut command = Command::new(&spec.program.path);
+        let mut command = Command::new(&spec.code.program().path);
         #[cfg(target_os = "macos")]
         probe::bounded_descriptors()?;
         assets.check()?;
