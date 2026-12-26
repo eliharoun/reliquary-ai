@@ -33,6 +33,7 @@ help = Reliquary-ai · Local model archives
     compare FILE --model A --model B --dry-run    Review local YAML tasks.
     ask REQUEST --dry-run      Check helper availability without sending text.
     serve MODEL --for CLIENT --dry-run   Review local routing.
+    approve PLAN_ID            Review one agent request in a separate terminal.
     mcp --vault PATH           Offline inspection over standard input and output.
                                Add --allow-inventory only for a trusted client.
     pack export FILE           Export checked Hub selections to a new TOML file.
@@ -430,3 +431,9 @@ agent-shrink = Preview weight eligibility and size. Conversion is unavailable.
 agent-log = Disclose up to 50 recent action types in this vault, newest first.
 agent-copy = Preview one model on the approved backup drive. No writes.
 agent-add = Disclose the count and size of files in the approved folder.
+agent-repair = Applying this check may repair damaged files.
+agent-review = Save a private request for separate terminal review. No approval is granted.
+agent-human = Review this agent session, source vault and exact request.
+agent-type = Type this plan ID to approve once. Press Enter to cancel.
+agent-expiry = Approval expires at Unix time
+agent-approved = Approval recorded. No vault changes have been made.

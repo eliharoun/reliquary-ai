@@ -288,6 +288,39 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     {
         return Err(Fault::Invalid);
     }
+    #[cfg(feature = "mcp")]
+    if let Some(Cmd::Approve { plan_id }) = &o.command {
+        *action = "approve";
+        if !interactive
+            || o.yes
+            || o.permanently
+            || o.dry_run
+            || o.apply_plan.is_some()
+            || o.vault.is_some()
+        {
+            return Err(Fault::Invalid);
+        }
+        let review = Review::load(home_path()?, plan_id)?;
+        let plan = review.plan();
+        emit(true, &t("agent-human"))?;
+        emit(true, &safe(&plan.caller))?;
+        emit(true, &safe(review.vault().to_str().ok_or(Fault::Invalid)?))?;
+        emit(true, &presentation::render(&json!(plan), o.details))?;
+        emit(
+            true,
+            &t(match plan.input {
+                Input::Remove { .. } => "risk",
+                Input::Copy { .. } => "independence",
+                Input::Add { .. } => "unknown",
+                _ => "agent-repair",
+            }),
+        )?;
+        emit(true, &format!("{}  {}", t("agent-expiry"), plan.expires_at))?;
+        emit(true, &format!("{}  {}", t("confirmation-id"), plan_id))?;
+        let answer = line("agent-type")?;
+        review.approve(&answer)?;
+        return Ok((0, success("approve", json!(t("agent-approved")), &[])));
+    }
     let stored = o.apply_plan.as_deref().map(load).transpose()?;
     if o.command.is_none() && stored.is_none() {
         if interactive && !o.yes && !o.dry_run {
@@ -464,7 +497,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             ));
         }
         #[cfg(feature = "mcp")]
-        Some(Cmd::Mcp { .. }) => return Err(Fault::Restricted),
+        Some(Cmd::Mcp { .. } | Cmd::Approve { .. }) => return Err(Fault::Restricted),
         Some(Cmd::Pack {
             action: PackCommand::Export { file },
         }) => Input::PackExport { to: file },

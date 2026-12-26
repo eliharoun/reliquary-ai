@@ -59,6 +59,10 @@ enum PackCommand {
 #[derive(Subcommand)]
 enum Cmd {
     #[cfg(all(unix, feature = "mcp"))]
+    Approve {
+        plan_id: String,
+    },
+    #[cfg(all(unix, feature = "mcp"))]
     Mcp {
         #[arg(long)]
         install: Option<String>,

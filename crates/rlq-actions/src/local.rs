@@ -6,7 +6,7 @@ mod clients;
 mod helper;
 pub use clients::Client;
 mod agent;
-pub use agent::{Look, Reservation, ToolSpec};
+pub use agent::{Look, Reservation, Review, ToolSpec};
 mod disposal;
 mod fit;
 mod pack;
@@ -28,6 +28,7 @@ use std::{
 use uuid::Uuid;
 
 pub struct Context {
+    caller: String,
     kit: Option<(PathBuf, String)>,
     #[cfg(feature = "https")]
     web: Option<String>,
@@ -337,6 +338,7 @@ impl Context {
         Ok(Self {
             #[cfg(feature = "https")]
             web: None,
+            caller: "cli".into(),
             kit: None,
             home,
             vault,
@@ -1040,7 +1042,7 @@ impl Context {
             plan_id: id.to_string(),
             created_at: now,
             expires_at: now.checked_add(1800).ok_or(Fault::Invalid)?,
-            caller: "cli".into(),
+            caller: self.caller.clone(),
             private_context: digest(&(&self.home, &self.vault))?,
             destination: match &input {
                 Input::SourceAlerts { .. } | Input::RememberFit => {

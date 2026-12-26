@@ -953,3 +953,74 @@ impl Writer<'_> {
         ensure(self.dir.local_config()?.as_deref() == Some(text))
     }
 }
+
+/// Private orchestration records never share the portable signing identity.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AgentRecord {
+    Request,
+    Approved,
+}
+impl AgentRecord {
+    fn name(self, id: uuid::Uuid) -> String {
+        let kind = match self {
+            Self::Request => "request",
+            Self::Approved => "approved",
+        };
+        format!("agent-{id}.{kind}")
+    }
+}
+impl Directory {
+    fn agent_key(&self, create: bool) -> Result<ed25519_dalek::SigningKey> {
+        self.require_local_write()?;
+        self.private()?;
+        let mut secret = Zeroizing::new([0; 32]);
+        let name = "agent-signing.key";
+        let file = match self.read(name) {
+            Err(Failure(io::ErrorKind::NotFound)) if create => {
+                getrandom::fill(secret.as_mut()).map_err(|_| INVALID)?;
+                self.put_new(name, secret.as_ref())?;
+                self.read(name)?
+            }
+            result => result?,
+        };
+        let meta = file.metadata()?;
+        ensure(
+            meta.uid() == rustix::process::geteuid().as_raw()
+                && meta.mode() & 0o077 == 0
+                && meta.len() == 32,
+        )?;
+        (&file).read_exact(secret.as_mut())?;
+        self.same(name, &file)?;
+        Ok(ed25519_dalek::SigningKey::from_bytes(&secret))
+    }
+    pub fn agent_put(&self, id: uuid::Uuid, kind: AgentRecord, body: &[u8]) -> Result<()> {
+        use ed25519_dalek::Signer;
+        ensure(!body.is_empty() && body.len() <= 16 << 20)?;
+        let key = self.agent_key(kind == AgentRecord::Request)?;
+        let name = kind.name(id);
+        let signed = [b"rlq-agent-v1\0".as_slice(), name.as_bytes(), b"\0", body].concat();
+        let signature = key.sign(&signed).to_bytes();
+        self.put_new(&name, &[signature.as_slice(), body].concat())
+    }
+    pub fn agent_read(&self, id: uuid::Uuid, kind: AgentRecord) -> Result<Vec<u8>> {
+        let key = self.agent_key(false)?.verifying_key();
+        let name = kind.name(id);
+        let file = self.read(&name)?;
+        let meta = file.metadata()?;
+        ensure(
+            meta.uid() == rustix::process::geteuid().as_raw()
+                && meta.mode() & 0o077 == 0
+                && (65..=(16 << 20) + 64).contains(&meta.len()),
+        )?;
+        let mut signature = [0; 64];
+        (&file).read_exact(&mut signature)?;
+        let mut body = vec![];
+        (&file).take((16 << 20) + 1).read_to_end(&mut body)?;
+        ensure(body.len() as u64 + 64 == meta.len())?;
+        self.same(&name, &file)?;
+        let signed = [b"rlq-agent-v1\0".as_slice(), name.as_bytes(), b"\0", &body].concat();
+        key.verify_strict(&signed, &ed25519_dalek::Signature::from_bytes(&signature))
+            .map_err(|_| INVALID)?;
+        Ok(body)
+    }
+}

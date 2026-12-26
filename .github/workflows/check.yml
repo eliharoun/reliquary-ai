@@ -37,6 +37,7 @@ jobs:
           python3 -B tests/fit.py
           python3 -B tests/shrink.py
           python3 -B tests/mcp.py
+          python3 -B tests/delegation.py
           python3 -B tests/runtime_inventory.py
           cargo test --offline --locked -p rlq-engine --features gateway-http socket_policy -- --ignored
           python3 -B tests/backup.py

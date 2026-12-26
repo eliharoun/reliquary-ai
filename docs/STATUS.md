@@ -644,3 +644,20 @@ Model, vault, actions, CLI, English, schema, README, CI and tests updated. Inert
 ### 4.1 Scope copy, folder, shrink and redacted history inspection
 
 Actions, helper grammar, CLI, English, README, CI and MCP tests updated. Stdio passed default silence, permissions, scope substitution, redaction, preview, no writes and sub-400 ms interrupt. Ask, language, format, policy, schemas, Clippy, build, 135 default tests, cargo deny, offline CLI Clippy, four cross-target checks and diff exited 0. Ten opt-in tests excluded. Search and save, authenticated jobs, approval and qualification remain pending.
+
+## Remaining work across Stages 1–4 after 6ec8890
+
+All acceptance gates remain deferred. The later entries supersede the earlier backlog. Hardware and human evidence is separate from engineering.
+
+| Stage | Engineering still open | Qualification still open |
+| --- | --- | --- |
+| 1 | Secure Windows mutations, physical device identity, interruption cleanup and broader source faults, settings and accessibility gaps, native packaging. | Clean installs and recovery across the host matrix, supervised disconnects, independent media, installed provider imports and independent release verification. |
+| 2 | Eligible official stable runtime assets and verified installation, library loading, cache, process isolation and supervision, live gateway, terminal chat, optional history and provider integration. | Independent signing trust and real offline generation across hosts. Gateway tests used synthetic responses. |
+| 3 | Versioned ratings and per-device recommendations, live runtime switching, verified conversion and derived seals. Daily consent checks, aggregate pack saves, direct scheduling and gateway leases have local tests. | Live source changes, sustained transfer, sleep and clock transitions, independent devices, screen readers and five consenting users. English only. |
+| 4 | Scoped network tools, approved job execution, quota enforcement, cancellation and recovery, permanent-action controls, installed client workflows, live helper and blind comparisons. | Isolated Codex and Claude Code, a qualified helper, three consecutive full CPU evaluations and measured comparison reports. |
+
+The owner inputs under the previous deferred review remain applicable. No real credentials, installed configuration changes or publishing are needed for local development.
+
+### 4.1 Bind agent approvals to a separate terminal and exact signed request
+
+Vault, actions, CLI, locale, README, CI and delegation tests updated. Real PTY confirmed exact ID only, rejected blank, yes, script, foreign session, replay, stale catalogue, record swap and tampering. MCP, terminal, language, ask, format, policy, schemas, Clippy, build, 135 default tests, cargo deny, offline CLI Clippy, four target checks and diff exited 0. Ten opt-in tests excluded. Execution, cancellation, network and qualification remain pending.

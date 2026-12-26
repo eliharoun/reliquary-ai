@@ -1,6 +1,8 @@
 //! A look session owns one fixed offline context. No tool takes paths,
 //! credentials, caller identity, policy flags or commands.
+mod approval;
 use super::*;
+pub use approval::Review;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -32,6 +34,7 @@ pub struct ToolSpec {
     pub schema: Value,
 }
 pub struct Look {
+    plans: Option<approval::Plans>,
     context: Context,
     identity: String,
     inventory: bool,
@@ -46,6 +49,7 @@ impl Look {
         Ok(Self {
             context,
             identity,
+            plans: None,
             inventory,
             log: false,
             source: None,
@@ -121,6 +125,7 @@ impl Look {
         {
             return Err(Fault::Changed);
         }
+        self.retain(&plan)?;
         Ok(
             json!({"action":"add","source":"selected","plan_id":plan.plan_id,"created_at":plan.created_at,
         "expires_at":plan.expires_at,"effect":plan.effect,"copy_bytes":plan.copy_bytes,"peak_bytes":plan.peak_bytes,
@@ -231,6 +236,13 @@ impl Look {
                 schema: json!(schemars::schema_for!(Selected)),
             });
         }
+        if self.plans.is_some() {
+            tools.push(ToolSpec {
+                name: "request_approval",
+                description: "agent-review",
+                schema: json!(schemars::schema_for!(approval::PlanId)),
+            });
+        }
         tools
     }
     // Neither selectors by name nor a serialised CLI plan cross this boundary.
@@ -326,6 +338,7 @@ impl Look {
         } else if plan.peak_bytes > 0 {
             warnings.push("repair_space_required");
         }
+        self.retain(&plan)?;
         let mut result = json!({
             "action":plan.input.id(),"model_id":id,"model_bytes":before.total_bytes,
             "plan_id":plan.plan_id,"created_at":plan.created_at,"expires_at":plan.expires_at,
@@ -349,6 +362,9 @@ impl Look {
             return Err(Fault::Restricted);
         }
         let result = match name {
+            "request_approval" => {
+                self.request(serde_json::from_value(args).map_err(|_| Fault::Invalid)?)?
+            }
             "list_models" => {
                 let _: Empty = serde_json::from_value(args).map_err(|_| Fault::Invalid)?;
                 let models = self.context.list()?;

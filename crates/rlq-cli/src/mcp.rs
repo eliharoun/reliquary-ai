@@ -23,9 +23,9 @@ impl ServerHandler for Session {
             tools.push(
                 Tool::new(spec.name, t(spec.description), schema.clone()).with_annotations(
                     ToolAnnotations::new()
-                        .read_only(true)
+                        .read_only(spec.name != "request_approval")
                         .destructive(false)
-                        .idempotent(true)
+                        .idempotent(spec.name != "request_approval")
                         .open_world(false),
                 ),
             );
@@ -59,7 +59,7 @@ pub(super) fn run(o: &Options) -> Result<()> {
     else {
         return Err(Fault::Invalid);
     };
-    if level != "look"
+    if !matches!(level.as_str(), "look" | "save")
         || o.json
         || o.yes
         || o.dry_run
@@ -71,13 +71,16 @@ pub(super) fn run(o: &Options) -> Result<()> {
         return Err(Fault::Restricted);
     }
     let scope = o.vault.clone().ok_or(Fault::Invalid)?;
-    let server = Session(
-        Look::new(local::home_path()?, scope, *allow_inventory)?.with_previews(
-            *allow_log,
-            copy_to.as_deref(),
-            add_from.as_deref(),
-        )?,
-    );
+    let session = Look::new(local::home_path()?, scope, *allow_inventory)?.with_previews(
+        *allow_log,
+        copy_to.as_deref(),
+        add_from.as_deref(),
+    )?;
+    let server = Session(if level == "save" {
+        session.delegated()?
+    } else {
+        session
+    });
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
