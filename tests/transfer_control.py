@@ -46,6 +46,14 @@ def run(root):
                 ready.set()
                 done.wait(8)
                 return
+            if mode in ("too-deep", "too-long"):
+                name = "d/" * 64 + "payload.bin" if mode == "too-deep" else "/".join(["z"*255]*16)
+                content = meta.replace(b"model.bin", name.encode())
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(content)))
+                self.end_headers()
+                self.wfile.write(content)
+                return
             if mode == "overflow":
                 self.send_response(429)
                 self.send_header("Retry-After", "18446744073709552")
@@ -82,6 +90,13 @@ def run(root):
         args = [*cli, "save", REPO, "--revision", REV, "--yes"]
         try:
             subprocess.run([*cli, "vault", "create", "--yes"], env=env, check=True, capture_output=True)
+            for mode in ("too-deep", "too-long"):
+                trace.clear()
+                result = subprocess.run(args, env=env, capture_output=True, timeout=8)
+                assert result.returncode == 2, (mode, result.returncode)
+                assert len(trace)==1 and trace[0].startswith("/api/")
+                assert not list((vault/".reliquary/staging").iterdir())
+            trace.clear()
             mode = "overflow"
             result = subprocess.run(args, env=env, capture_output=True, timeout=8)
             assert result.returncode == 5 and json.loads(result.stdout)["error"]["code"] == "TRANSFER_PAUSED"

@@ -42,7 +42,9 @@ fn object(file: &File) -> Result<Object> {
 pub struct Directory {
     file: File,
     identity: Object,
-    parent: Option<(Box<Directory>, String)>,
+    // Descendants share immutable ancestor handles. Recursive traversal
+    // retains a linear number of descriptors and still verifies every edge.
+    parent: Option<(std::sync::Arc<Directory>, String)>,
 }
 impl Directory {
     pub fn trusted(file: File) -> Result<Self> {
@@ -60,10 +62,7 @@ impl Directory {
         Ok(Self {
             file: self.file.try_clone()?,
             identity: self.identity,
-            parent: match &self.parent {
-                None => None,
-                Some((p, n)) => Some((Box::new(p.copy_handle()?), n.clone())),
-            },
+            parent: self.parent.clone(),
         })
     }
     pub fn verify(&self) -> Result<()> {
@@ -129,7 +128,7 @@ impl Directory {
         Ok(Self {
             identity: object(&file)?,
             file,
-            parent: Some((Box::new(self.copy_handle()?), name.to_owned())),
+            parent: Some((std::sync::Arc::new(self.copy_handle()?), name.to_owned())),
         })
     }
     pub fn mkdir(&self, name: &str) -> Result<Self> {

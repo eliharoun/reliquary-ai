@@ -1,5 +1,4 @@
 use caseless::Caseless;
-use std::collections::BTreeMap;
 use unicode_normalization::UnicodeNormalization;
 
 fn portable(s: &str) -> bool {
@@ -27,38 +26,73 @@ pub fn valid(path: &str) -> bool {
     path.len() <= 4096 && path.split('/').all(component)
 }
 
-#[derive(Default)]
-struct Node<'a> {
-    spelling: &'a str,
-    file: bool,
-    children: BTreeMap<String, Node<'a>>,
-}
+// A flat ordering avoids recursively dropping one tree node per hostile
+// component. NUL sorts before all valid name bytes, keeping descendants
+// adjacent to their parent even when another path starts with "parent-".
 pub fn distinct<'a>(paths: impl IntoIterator<Item = &'a str>) -> bool {
-    let mut root = Node::default();
+    let mut names = Vec::new();
     for path in paths {
-        if !valid(path) {
+        if !valid(path) || names.try_reserve(1).is_err() {
             return false;
         }
-        let mut node = &mut root;
-        for part in path.split('/') {
-            if node.file {
-                return false;
+        let key: String = path
+            .nfkc()
+            .default_case_fold()
+            .nfkc()
+            .map(|c| if c == '/' { '\0' } else { c })
+            .collect();
+        names.push((key, path));
+    }
+    names.sort_unstable();
+    for pair in names.windows(2) {
+        let [(left, a), (right, b)] = pair else {
+            return false;
+        };
+        let mut separate = false;
+        for ((x, y), (original, other)) in left
+            .split('\0')
+            .zip(right.split('\0'))
+            .zip(a.split('/').zip(b.split('/')))
+        {
+            if x != y {
+                separate = true;
+                break;
             }
-            let key = part.nfkc().default_case_fold().nfkc().collect();
-            node = node.children.entry(key).or_insert_with(|| Node {
-                spelling: part,
-                ..Node::default()
-            });
-            if node.spelling != part {
+            if original != other {
                 return false;
             }
         }
-        if node.file || !node.children.is_empty() {
+        if !separate {
+            // Identical paths, or a file in place of a directory.
             return false;
         }
-        node.file = true;
     }
     true
+}
+
+pub(crate) const PAYLOAD_DEPTH: usize = 64;
+
+/// Apply writer limits only to selected payloads. The portable reader can
+/// still validate deeper paths, including names excluded from a download.
+pub fn payload_set<'a>(paths: impl IntoIterator<Item = &'a str>) -> bool {
+    let mut names = Vec::new();
+    let mut space = 16usize << 20;
+    for path in paths {
+        if names.len() >= 65536
+            || path.len() > 4096 - "files/".len()
+            || path.split('/').count() > PAYLOAD_DEPTH
+            || names.try_reserve(1).is_err()
+        {
+            return false;
+        }
+        // One SHA-256 line includes the two spaces, archive prefix and LF.
+        let Some(left) = space.checked_sub(64 + 2 + "files/".len() + path.len() + 1) else {
+            return false;
+        };
+        space = left;
+        names.push(path);
+    }
+    !names.is_empty() && distinct(names)
 }
 
 pub fn slug(name: &str) -> String {

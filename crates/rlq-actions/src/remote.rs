@@ -306,7 +306,9 @@ fn select(
         }
     }
     s.files = selected;
-    if wanted.iter().chain(&skipped).any(|(_, hit)| !*hit) || s.files.is_empty() {
+    if wanted.iter().chain(&skipped).any(|(_, hit)| !*hit)
+        || !rlq_vault::paths::payload_set(s.files.iter().map(|file| file.path.as_str()))
+    {
         return Err(Fault::Invalid);
     }
     for f in &s.files {
@@ -422,6 +424,26 @@ mod variant_tests {
             .collect(),
         }
     }
+    #[test]
+    fn selected_paths_must_fit_the_sealed_tree() -> Result<()> {
+        for bad in [
+            format!("{}weights.bin", "a/".repeat(64)),
+            format!("{}/", "a".repeat(255))
+                .repeat(16)
+                .trim_end_matches('/')
+                .to_owned(),
+        ] {
+            let mut snapshot = sample();
+            snapshot.files.first_mut().ok_or(Fault::Invalid)?.path = bad.clone();
+            let mut all = sample();
+            all.files.first_mut().ok_or(Fault::Invalid)?.path = bad;
+            assert_eq!(select(&mut all, &[], &[], "archive"), Err(Fault::Invalid));
+            let plan = select(&mut snapshot, &["README.md".to_owned()], &[], "archive")?;
+            assert_eq!(plan.selected.len(), 1);
+        }
+        Ok(())
+    }
+
     #[test]
     fn f05_pinned_selection_keeps_roles_and_reports_omissions() -> Result<()> {
         let p = select(&mut sample(), &[], &[], "gguf")?;

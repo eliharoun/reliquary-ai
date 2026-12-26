@@ -65,6 +65,12 @@ Direct anonymous HTTPS requests check offline mode before resolving the host. Th
 7. Accept --variant, repeated --include and --exclude portable glob filters. Apply role defaults, explicit includes then excludes. Show each omitted file and byte count in details and JSON, summarise by reason in plain text. Never deduplicate distinct required paths merely by hash. If a required file is excluded or unavailable, block the claimed capability. An explicit archive-only plan may store a known incomplete collection or unsafe-only format with conspicuous limitations. Never fetch missing dependencies outside the approved plan.
 8. Show exact download, existing reusable bytes, final size, recovery overhead, temporary peak and predicted free space, fit estimate, licence summary and outstanding terms. Unknown licence text gets “Custom or unknown licence. Review the source before sharing.” Include a safe public reference. A matching hash confirms identity only. If there is no evidence for some files, say which ones. No silent capability downgrade after download. Replan when material facts change.
 
+### Selected payload paths
+
+Check the selected names after filtering and before starting a transfer. Repeat the check at staging and when building an inventory. A writable payload has 1 to 65,536 files, at most 64 components per file below `files/`, at most 4096 UTF-8 bytes including that prefix and at most 16 MiB of SHA256SUMS lines. Account for two spaces and the final LF on each line. These are writer limits. A valid name outside those limits may still appear in an exclusion list. Directory traversal retains and rechecks ancestor identities while sharing handles across descendants.
+
+Check portable name collisions using a flat list sorted by normalised, case-folded components. A separator sorting before every valid name byte keeps descendants together. Compare adjacent paths for duplicate names, differing original spellings of the same directory, and file versus directory conflicts. Preserve the original spelling in the archive.
+
 ## Safe parsers
 
 - GGUF v2 and v3. Check magic, supported endianness and version, u64 tensor and key counts, typed key/value pairs, strings, arrays, alignment, tensor names, dimensions, types, strides or encoded block sizes and offsets relative to the aligned data start. Check every multiplication and addition. Reject duplicate/conflicting fields, overlap, truncation and ranges outside the file. Unknown layouts cannot be sent to an engine.

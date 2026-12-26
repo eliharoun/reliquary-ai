@@ -136,3 +136,37 @@ fn collision_names() {
     assert!(names.last().is_some_and(|s| s.ends_with(&"b".repeat(64))));
     assert!(locations("m", None, "../path", "v", &"0".repeat(64)).is_none());
 }
+
+#[test]
+fn deep_paths_and_order_independent_prefix_collisions() {
+    let deep = "x/".repeat(2047);
+    let path = format!("{deep}ab");
+    assert_eq!(path.len(), 4096);
+    assert!(distinct([path.as_str()]));
+    let sibling = format!("{deep}cd");
+    let alias = format!("{deep}AB");
+    assert!(distinct([path.as_str(), &sibling]));
+    assert!(!distinct([path.as_str(), &sibling, &alias]));
+    for names in [
+        ["x", "x-", "x/y"],
+        ["X/1", "X-", "x/2"],
+        ["a/b/c", "a/B/d", "a/c"],
+    ] {
+        assert!(!distinct(names));
+        assert!(!distinct(names.into_iter().rev()));
+    }
+}
+
+#[test]
+fn payload_limits_include_the_archive_prefix() {
+    let path = format!("{}z", "x/".repeat(63));
+    assert!(payload_set([path.as_str()]));
+    assert!(!payload_set([format!("d/{path}").as_str()]));
+    let base = format!("{}/", "a".repeat(255)).repeat(15);
+    let exact = format!("{base}{}", "b".repeat(250));
+    assert_eq!(format!("files/{exact}").len(), 4096);
+    assert!(payload_set([exact.as_str()]));
+    assert!(!payload_set([format!("{exact}x").as_str()]));
+    assert!(!payload_set(["a/b", "A/c"]));
+    assert!(!payload_set([]));
+}

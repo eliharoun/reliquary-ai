@@ -1039,6 +1039,9 @@ impl Snapshot {
             dir.require_local_write().map_err(|_| Error::Storage)?;
             Ok(dir)
         }
+        if !rlq_vault::paths::payload_set(self.files.iter().map(|file| file.path.as_str())) {
+            return Err(Error::Invalid);
+        }
         parent.require_local_write().map_err(|_| Error::Storage)?;
         let raw = serde_json::to_vec(self).map_err(|_| Error::Invalid)?;
         let directory = folder(parent, &format!("transfer-{}", records::digest(&raw)))?;

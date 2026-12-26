@@ -79,14 +79,14 @@ fn walk(
     dir: &Directory,
     prefix: &str,
     out: &mut BTreeMap<String, Stamp>,
-    depth: usize,
+    remaining: usize,
 ) -> Result<()> {
-    ensure(depth < 64)?;
+    let next = remaining.checked_sub(1).ok_or(BAD)?;
     for (name, folder) in dir.entries()? {
         let path = format!("{prefix}{name}");
         ensure(path.len() <= 4096 && out.len() < 65536)?;
         if folder {
-            walk(&dir.child(&name)?, &format!("{path}/"), out, depth + 1)?;
+            walk(&dir.child(&name)?, &format!("{path}/"), out, next)?;
         } else {
             ensure(out.insert(path, Stamp::read(&dir.read(&name)?)?).is_none())?;
         }
@@ -114,7 +114,10 @@ pub struct Inventory {
 impl Inventory {
     pub fn scan(source: &Directory) -> Result<Self> {
         let mut entries = BTreeMap::new();
-        walk(source, "", &mut entries, 0)?;
+        walk(source, "", &mut entries, crate::paths::PAYLOAD_DEPTH)?;
+        ensure(crate::paths::payload_set(
+            entries.keys().map(String::as_str),
+        ))?;
         let mut files = BTreeMap::new();
         for (path, stamp) in entries {
             let f = source.read_path(&path)?;
@@ -138,9 +141,7 @@ impl Inventory {
             matches!(
                 kind,
                 "ollama" | "hf_cache" | "lmstudio" | "huggingface" | "web"
-            ) && !mapping.is_empty()
-                && mapping.len() <= 65536
-                && crate::paths::distinct(mapping.keys().map(String::as_str)),
+            ) && crate::paths::payload_set(mapping.keys().map(String::as_str)),
         )?;
         let mut files = BTreeMap::new();
         for (name, origin) in &mapping {
@@ -216,7 +217,7 @@ impl<'a> Tree<'a> {
     fn open(dir: &'a Directory) -> Result<Self> {
         let mut files = BTreeMap::new();
         if let Some(payload) = maybe(dir.child("files"))? {
-            walk(&payload, "files/", &mut files, 0)?;
+            walk(&payload, "files/", &mut files, crate::paths::PAYLOAD_DEPTH)?;
         }
         if let Some(f) = maybe(dir.read_path(scan::RECOVERY))? {
             files.insert(scan::RECOVERY.to_owned(), Stamp::read(&f)?);
@@ -1829,7 +1830,8 @@ impl Disposal {
         ensure(check.intact())?;
         publish::shape(&dir)?;
         let mut files = BTreeMap::new();
-        walk(&dir, "", &mut files, 0)?;
+        // This walk includes the files/ directory above the payload.
+        walk(&dir, "", &mut files, crate::paths::PAYLOAD_DEPTH + 1)?;
         dir.checked_tree(&files)?;
         let bytes = files
             .values()

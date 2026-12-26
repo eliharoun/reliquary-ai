@@ -99,7 +99,7 @@ impl Assets {
                 Stamp::read(&dir.read("source.tar.gz")?)?,
             );
         } else {
-            walk(dir, "", &mut files, 0)?;
+            walk(dir, "", &mut files, 64)?;
         }
         Ok(files)
     }

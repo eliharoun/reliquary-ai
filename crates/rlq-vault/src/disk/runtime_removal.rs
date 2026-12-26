@@ -21,7 +21,7 @@ impl RuntimeRemoval {
         parent.controlled()?;
         let root = parent.child(version)?;
         let mut files = BTreeMap::new();
-        walk(&root, "", &mut files, 0)?;
+        walk(&root, "", &mut files, 64)?;
         root.checked_tree(&files)?;
         let state = Self::state(v)?;
         Ok(Self {
