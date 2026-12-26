@@ -154,7 +154,6 @@ async fn decode<'a>(
 ) -> Result<Dispatch<'a>, Denied> {
     let (parts, body) = request.into_parts();
     if parts.uri.authority().is_some()
-        || parts.uri.query().is_some()
         || parts.headers.contains_key("expect")
         || parts.headers.contains_key("transfer-encoding")
         || parts.headers.contains_key("trailer")
@@ -166,8 +165,16 @@ async fn decode<'a>(
         .iter()
         .map(|(k, v)| Ok((k.as_str(), v.to_str().map_err(|_| Denied::BadRequest)?)))
         .collect::<Result<Vec<_>, Denied>>()?;
-    let authorized =
-        gateway.authorize(parts.method.as_str(), parts.uri.path(), &headers, supported)?;
+    let authorized = gateway.authorize(
+        parts.method.as_str(),
+        parts
+            .uri
+            .path_and_query()
+            .ok_or(Denied::BadRequest)?
+            .as_str(),
+        &headers,
+        supported,
+    )?;
     drop(headers);
     drop(parts);
     let bytes = to_bytes(Body::new(body), super::BODY_LIMIT)
@@ -296,3 +303,6 @@ mod tests {
             })
     }
 }
+
+#[cfg(all(test, unix))]
+mod client_fixture;

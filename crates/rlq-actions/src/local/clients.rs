@@ -98,12 +98,28 @@ impl Client {
             }
             Self::ClaudeCode => (
                 "claude",
-                vec![],
+                [
+                    "--tools",
+                    "",
+                    "--strict-mcp-config",
+                    "--disable-slash-commands",
+                    "--setting-sources",
+                    "",
+                ]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
                 json!({
                     "ANTHROPIC_BASE_URL":origin,"ANTHROPIC_API_KEY":"",
                     "ANTHROPIC_DEFAULT_OPUS_MODEL":slug,"ANTHROPIC_DEFAULT_SONNET_MODEL":slug,
                     "ANTHROPIC_DEFAULT_HAIKU_MODEL":slug,"CLAUDE_CODE_SUBAGENT_MODEL":slug,
-                    "CLAUDE_CODE_MAX_CONTEXT_TOKENS":context.to_string()
+                    "CLAUDE_CODE_MAX_CONTEXT_TOKENS":context.to_string(),
+                    "CLAUDE_CODE_MAX_OUTPUT_TOKENS":(context/2).clamp(1,8192).to_string(),
+                    "CLAUDE_CODE_EFFORT_LEVEL":"unset","DISABLE_PROMPT_CACHING":"1",
+                    "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS":"1",
+                    "MAX_THINKING_TOKENS":"0","CLAUDE_CODE_DISABLE_THINKING":"1",
+                    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":"1",
+                    "DISABLE_AUTOUPDATER":"1","DISABLE_TELEMETRY":"1","DISABLE_ERROR_REPORTING":"1"
                 }),
                 "ANTHROPIC_AUTH_TOKEN",
             ),
@@ -148,6 +164,17 @@ fn f33_routing_contract() -> Result<()> {
         a.pointer("/child_environment/ANTHROPIC_API_KEY"),
         Some(&json!(""))
     );
+    for (context, limit) in [(1, "1"), (4096, "2048"), (64000, "8192")] {
+        let preview = Client::ClaudeCode.routing("demo", 8642, context)?;
+        assert_eq!(
+            preview.pointer("/child_environment/CLAUDE_CODE_MAX_OUTPUT_TOKENS"),
+            Some(&json!(limit))
+        );
+        assert_eq!(
+            preview.pointer("/child_environment/MAX_THINKING_TOKENS"),
+            Some(&json!("0"))
+        );
+    }
     assert_eq!(a.get("context_warning"), Some(&json!(true)));
     Ok(())
 }

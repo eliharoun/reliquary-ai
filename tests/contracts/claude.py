@@ -29,8 +29,12 @@ with tempfile.TemporaryDirectory() as tmp:
 """
     vault=root/"sample & spaces"
     env.update(RELIQUARY_OFFLINE="1",RELIQUARY_HOME=str(root/"local"))
-    def client(*args):
-        p=subprocess.run(["/usr/bin/sandbox-exec","-D","BIN="+binary,"-D","CLI="+str(cli),"-D","ROOT="+str(root),"-p",policy,binary,*args],cwd=root,env=env,capture_output=True,timeout=20,text=True)
+    def client(*args,extra=None,port=None):
+        active=policy
+        if port is not None:
+            active+=f'(allow network-outbound (remote ip "localhost:{int(port)}"))'
+
+        p=subprocess.run(["/usr/bin/sandbox-exec","-D","BIN="+binary,"-D","CLI="+str(cli),"-D","ROOT="+str(root),"-p",active,binary,*args],cwd=root,env={**env,**(extra or {})},stdin=subprocess.DEVNULL,capture_output=True,timeout=20,text=True)
         assert p.returncode==0,p.returncode
         return p.stdout
     def product(*args):
@@ -39,6 +43,10 @@ with tempfile.TemporaryDirectory() as tmp:
     help_text=client("mcp","add","--help")
     assert "--scope" in help_text and "--transport" in help_text
     product("vault","create","--yes")
+    if sys.argv[2:]==["--route"]:
+        from claude_route import exercise
+        exercise(root,product,client)
+        sys.exit(0)
     for explicit in (True,False):
         if not explicit:
             del env["CLAUDE_CONFIG_DIR"]

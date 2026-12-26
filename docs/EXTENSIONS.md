@@ -97,6 +97,8 @@ The Unix installers write a fixed user-level registration through the vault file
 
 `serve <model> --for claude-code` starts an authorised gateway and launches the client with process-only environment variables. Set ANTHROPIC_BASE_URL to the local gateway origin, ANTHROPIC_AUTH_TOKEN to a scoped gateway secret and ANTHROPIC_API_KEY empty. Set ANTHROPIC_DEFAULT_OPUS_MODEL, ANTHROPIC_DEFAULT_SONNET_MODEL, ANTHROPIC_DEFAULT_HAIKU_MODEL and CLAUDE_CODE_SUBAGENT_MODEL to the slug. Set CLAUDE_CODE_MAX_CONTEXT_TOKENS to the tested context. Do not inherit unrelated credentials.
 
+The current preview targets a text-only Claude Code 2.1.153 session. Its arguments exclude tools, MCP configuration, slash commands and settings sources. It requests no thinking or prompt caching and budgets half the estimated context for output, clamped to 1–8192 tokens. These [client environment settings](https://code.claude.com/docs/en/env-vars) are preferences. Enforce the gateway restrictions independently. Use `python3 -B tests/contracts/claude.py /absolute/path/to/signed/claude --route` on an isolated Apple Silicon test host after a locked workspace build. The trial uses a temporary profile, an ephemeral gateway key delivered over a private Unix socket and a synthetic stream. Only the chosen loopback port is allowed. It tests a single print request without session persistence. No live inference, tool execution or interactive compatibility is established.
+
 `serve <model> --for codex` supplies RELIQUARY_API_KEY only to the child, uses the actual gateway port and passes argument values directly, without a shell or modifications to the user's config.
 
 ```text

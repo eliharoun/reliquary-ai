@@ -97,6 +97,8 @@ Gateway refusals before a response starts return a JSON object with a stable `er
 
 With the gateway-http feature, Listener::bind uses IPv4 loopback exclusively. The caller must own the authorised session and supply an independently verified route list and backend. Each serve_one accepts one HTTP/1 connection, handles one request and closes the connection. The header deadline is five seconds, the body deadline ten seconds and the connection deadline five minutes. Dropping the future drops the connection. A backend must tie its work to the response stream and cancel on drop. Its only input is the validated dispatch with the private engine credential. It must never log credentials or client content.
 
+The only query exception is exactly `POST /v1/messages?beta=true` for the Claude Code text adapter. Require the same authentication, supported Messages route, strict JSON and allowed model as plain Messages. Require streaming, 1–8192 output tokens, an empty tools array and metadata containing only a user ID of 1–4096 bytes. Discard both fields. Accept 1–1024 text blocks in the system prompt and each user or assistant message. Join consecutive blocks within each field using two newlines. Reject extra fields, media and tool blocks. Revalidate the normalized request and forward to the plain route without any query.
+
 The current text subset accepts a prompt string for completions, an input string for embeddings and responses, and plain role/content messages for chat, messages and token counting. Reject unrecognised fields and nested media or tool inputs. The socket fixture exercises synthetic JSON and event-stream responses. Run it on an isolated host with loopback enabled.
 
 ```sh

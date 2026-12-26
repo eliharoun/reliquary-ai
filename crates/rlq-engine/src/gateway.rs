@@ -1,6 +1,7 @@
 //! Validate decoded HTTP requests before dispatch. Never forward client headers.
 #[cfg(unix)]
 mod access;
+mod claude;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use subtle::ConstantTimeEq;
 
@@ -20,6 +21,7 @@ struct Authorized<'a> {
     gateway: &'a Gateway,
     route: &'static str,
     length: Option<usize>,
+    claude_text: bool,
 }
 pub struct Gateway {
     #[cfg(unix)]
@@ -150,6 +152,14 @@ impl Gateway {
             return Err(Forbidden);
         }
         self.private_key().ok_or(Forbidden)?;
+        let claude_text = path == "/v1/messages?beta=true";
+        let path = if claude_text {
+            "/v1/messages"
+        } else if path.contains('?') {
+            return Err(BadRequest);
+        } else {
+            path
+        };
         let route = [
             "/v1/models",
             "/v1/chat/completions",
@@ -186,6 +196,7 @@ impl Gateway {
         }
         Ok(Authorized {
             gateway: self,
+            claude_text,
             route,
             length,
         })
@@ -207,12 +218,15 @@ impl<'a> Authorized<'a> {
             }
             (None, "")
         } else {
-            let data = rlq_vault::records::parse(body).map_err(|_| BadRequest)?;
+            let mut data = rlq_vault::records::parse(body).map_err(|_| BadRequest)?;
             let model = data
                 .get("model")
                 .and_then(serde_json::Value::as_str)
                 .ok_or(Forbidden)?;
             let private = self.gateway.upstream.get(model).ok_or(Forbidden)?;
+            if self.claude_text {
+                claude::normalize(&mut data)?;
+            }
             validate_text(route, &data)?;
             (Some(data), private.as_str())
         };
