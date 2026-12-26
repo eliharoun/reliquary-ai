@@ -50,6 +50,16 @@ def trial(root, mode, expected, resolves, deliveries):
                     target += "&Expires=4102444800"
                 if mode == "login":
                     target = target.replace("/blob?", "/%6Cogin?")
+                if mode == "terms-query":
+                    target += "&%74erms=accept"
+                if mode == "identity-query":
+                    target += "&action=verify%5Fidentity"
+                if mode == "prompt-query":
+                    target += "&prompt=login"
+                if mode == "nested-login":
+                    target = target.replace("/blob?", "/%256Cogin?")
+                if mode == "license-label":
+                    target += "&license=custom"
                 if mode == "outside":
                     target = "https://unapproved.invalid/blob"
                 self.send_response(403 if mode == "gate" else 302)
@@ -103,7 +113,8 @@ def trial(root, mode, expected, resolves, deliveries):
 
 if __name__ == "__main__":
     assert b"RLQ_FIXTURE_PORT" in BIN.read_bytes()
-    for case in [("bodygate",10,1,1),("notice",0,1,1),("expired",0,2,1),("normal",0,1,1),("always",10,2,0),
+    for case in [("terms-query",10,1,0), ("identity-query",10,1,0), ("prompt-query",10,1,0),
+                 ("nested-login",10,1,0), ("license-label",0,1,1), ("bodygate",10,1,1),("notice",0,1,1),("expired",0,2,1),("normal",0,1,1),("always",10,2,0),
                  ("gate",10,1,0),("challenge",10,1,0),("proxy",10,1,0),("denied",10,1,1),
                  ("ambiguous",10,1,0),("outside",10,1,0),("login",10,1,0)]:
         with tempfile.TemporaryDirectory() as tmp:
