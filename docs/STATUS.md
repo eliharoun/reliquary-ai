@@ -527,3 +527,7 @@ Synthetic scorer and selection checks passed. Formatting, policy, schema, Clippy
 ### 4.6 Verify both pinned helper streams without persistence or execution
 
 Qwen 1,280,835,840 bytes passed in 32.19 s and Gemma 2,841,481,184 bytes passed in 109.10 s via anonymous HTTPS. The single larger download approval is consumed. No weights stored or executed. Formatting, policy, schema, Clippy, locked build, 125 default tests, cargo deny and diff checks exited 0. This evidence is separate from installed weight verification and CPU acceptance.
+
+### 4.7 Separate blind judging from locked measurements and render per-task HTML
+
+Synthetic comparison tests and CLI privacy checks passed. Formatting, policy, schema, Clippy, locked build, 125 default tests, cargo deny, diff, offline Clippy and four cross-target type checks exited 0. Both terminal aliases, typed confirmation, backup, fit, walkthrough, wishes, chat, launcher, language, MCP, ask and scorer checks passed. Literal screening can refuse coincidental matches and cannot prevent inferred identities. Live measurements and report delivery remain pending.

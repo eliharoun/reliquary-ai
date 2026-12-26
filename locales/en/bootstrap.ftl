@@ -343,3 +343,7 @@ task_count = Tasks per model
 repeat = Repetitions
 agent-check = Read a confirmed model to preview a check and possible repair. No changes or approval.
 agent-remove = Read a confirmed model to preview moving it to trash and disclose backup risk. No changes or approval.
+comparison-title = Model comparison
+comparison-slot = Model
+comparison-trial = Run
+comparison-distinct = Distinct responses

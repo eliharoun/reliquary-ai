@@ -102,6 +102,7 @@ impl Tasks {
 pub struct Comparison {
     tasks: Tasks,
     identities: Vec<String>,
+    labels: BTreeSet<String>,
     blind: bool,
     repeat: u8,
 }
@@ -145,6 +146,7 @@ impl Context {
             return Err(Fault::Invalid);
         }
         let mut identities = vec![];
+        let mut labels = BTreeSet::new();
         for selector in models {
             let (_, _, m, c) = self.scan(selector)?;
             if !c.intact() || !m.confirmed {
@@ -153,6 +155,7 @@ impl Context {
             if identities.contains(&m.content_id) {
                 return Err(Fault::Invalid);
             }
+            labels.extend([m.id, m.name, m.content_id.clone()]);
             identities.push(m.content_id)
         }
         if blind {
@@ -166,6 +169,7 @@ impl Context {
         Ok(Comparison {
             tasks,
             identities,
+            labels,
             repeat,
             blind,
         })
@@ -198,6 +202,7 @@ impl Comparison {
     }
     pub fn evaluate(&self, runner: &mut impl Runner) -> Result<Reports> {
         let mut rows = vec![];
+        let mut labels = self.labels.clone();
         let mut used = 0usize;
         for (i, content) in self.identities.iter().enumerate() {
             let digest = runner.start(content)?;
@@ -205,6 +210,7 @@ impl Comparison {
                 if digest.len() != 64 || !digest.bytes().all(|c| c.is_ascii_hexdigit()) {
                     return Err(Fault::Invalid);
                 }
+                labels.insert(digest.clone());
                 let mut tasks = vec![];
                 for task in &self.tasks.tasks {
                     let mut runs = vec![];
@@ -238,34 +244,169 @@ impl Comparison {
             runner.stop()?;
             rows.push(row?);
         }
-        let private =
-            json!({"settings":self.tasks.settings,"tasks":self.tasks.tasks,"models":rows});
+        let private = json!({"name":self.tasks.name,"settings":self.tasks.settings,"tasks":self.tasks.tasks,"models":rows});
         let mut judging = private.clone();
         if self.blind {
-            for row in judging
+            // Keep identifying metadata, timings and memory in the locked report.
+            let models = judging
                 .get_mut("models")
                 .and_then(Value::as_array_mut)
-                .ok_or(Fault::Invalid)?
-            {
-                let obj = row.as_object_mut().ok_or(Fault::Invalid)?;
-                obj.remove("model_digest");
-                obj.remove("runtime_digest");
+                .ok_or(Fault::Invalid)?;
+            for model in models {
+                let obj = model.as_object_mut().ok_or(Fault::Invalid)?;
+                obj.retain(|key, _| matches!(key.as_str(), "slot" | "tasks"));
+                for task in obj
+                    .get_mut("tasks")
+                    .and_then(Value::as_array_mut)
+                    .ok_or(Fault::Invalid)?
+                {
+                    for run in task
+                        .get_mut("runs")
+                        .and_then(Value::as_array_mut)
+                        .ok_or(Fault::Invalid)?
+                    {
+                        run.as_object_mut().ok_or(Fault::Invalid)?.retain(|key, _| {
+                            matches!(key.as_str(), "response" | "checks" | "error")
+                        });
+                    }
+                }
+            }
+            // Refuse the whole judging view instead of silently editing a response.
+            if identifies(&judging, &labels) {
+                return Err(Fault::Restricted);
             }
         }
-        let escaped = serde_json::to_string_pretty(&judging)
-            .map_err(|_| Fault::Invalid)?
-            .replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;");
-        let html = format!(
-            r#"<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'"><pre>{escaped}</pre>"#
-        );
+        let html = render(&judging)?;
         Ok(Reports {
             private,
             judging,
             html,
         })
     }
+}
+fn identifies(value: &Value, labels: &BTreeSet<String>) -> bool {
+    match value {
+        Value::String(raw) => {
+            let text = raw.to_lowercase();
+            labels.iter().any(|label| {
+                let key = label.to_lowercase();
+                if key.len() >= 4 {
+                    text.contains(&key)
+                } else {
+                    text.split(|c: char| !c.is_alphanumeric())
+                        .any(|word| !word.is_empty() && word == key)
+                }
+            })
+        }
+        Value::Object(obj) => obj.values().any(|v| identifies(v, labels)),
+        Value::Array(arr) => arr.iter().any(|v| identifies(v, labels)),
+        _ => false,
+    }
+}
+fn escape(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for c in raw.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '\u{061c}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}' => out.push_str(&format!("\\u{{{:04x}}}", c as u32)),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn render(report: &Value) -> Result<String> {
+    let label = |key| {
+        crate::translate(key)
+            .map(|s| escape(&s))
+            .ok_or(Fault::Invalid)
+    };
+    let title = label("comparison-title")?;
+    let slot = label("comparison-slot")?;
+    let trial = label("comparison-trial")?;
+    let distinct = label("comparison-distinct")?;
+    let mut html = format!(
+        r#"<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'"><title>{title}</title><main><h1>{title}</h1>"#
+    );
+    let pretty = |v: &Value| {
+        serde_json::to_string_pretty(v)
+            .map(|s| escape(&s))
+            .map_err(|_| Fault::Invalid)
+    };
+    let models = report
+        .get("models")
+        .and_then(Value::as_array)
+        .ok_or(Fault::Invalid)?;
+    for (i, task) in report
+        .get("tasks")
+        .and_then(Value::as_array)
+        .ok_or(Fault::Invalid)?
+        .iter()
+        .enumerate()
+    {
+        let id = escape(
+            task.get("id")
+                .and_then(Value::as_str)
+                .ok_or(Fault::Invalid)?,
+        );
+        let prompt = escape(
+            task.get("prompt")
+                .and_then(Value::as_str)
+                .ok_or(Fault::Invalid)?,
+        );
+        html.push_str(&format!("<article><h2>{id}</h2><p>{prompt}</p>"));
+        html.push_str(&format!(
+            "<pre>{}</pre>",
+            pretty(task.get("checks").ok_or(Fault::Invalid)?)?
+        ));
+        for (n, model) in models.iter().enumerate() {
+            html.push_str(&format!("<section><h3>{slot} {}</h3>", n + 1));
+            let task = model
+                .get("tasks")
+                .and_then(|v| v.get(i))
+                .ok_or(Fault::Invalid)?;
+            if let Some(n) = task.get("distinct_responses").and_then(Value::as_u64) {
+                html.push_str(&format!("<p>{distinct} {n}</p>"));
+            }
+            for (j, run) in task
+                .get("runs")
+                .and_then(Value::as_array)
+                .ok_or(Fault::Invalid)?
+                .iter()
+                .enumerate()
+            {
+                let mut details = run.clone();
+                html.push_str(&format!("<h4>{trial} {}</h4>", j + 1));
+                if let Some(Value::String(text)) = details
+                    .as_object_mut()
+                    .ok_or(Fault::Invalid)?
+                    .remove("response")
+                {
+                    html.push_str(&format!("<pre>{}</pre>", escape(&text)));
+                }
+                html.push_str(&format!("<pre>{}</pre>", pretty(&details)?));
+            }
+            html.push_str("</section>");
+        }
+        html.push_str("</article>");
+    }
+    let mut metadata = report.clone();
+    if let Some(obj) = metadata.as_object_mut() {
+        obj.remove("tasks");
+        if let Some(rows) = obj.get_mut("models").and_then(Value::as_array_mut) {
+            for row in rows {
+                row.as_object_mut().ok_or(Fault::Invalid)?.remove("tasks");
+            }
+        }
+    }
+    html.push_str(&format!("<pre>{}</pre></main>", pretty(&metadata)?));
+    Ok(html)
 }
 #[cfg(test)]
 mod tests {
@@ -331,9 +472,14 @@ tasks:
     #[test]
     fn f28_blind_inert_repeat() -> Result<()> {
         let mut fake = Synthetic::default();
+        let short = BTreeSet::from(["a".into()]);
+        assert!(!identifies(&json!({"a":"example"}), &short));
+        assert!(identifies(&json!({"answer":"Model A."}), &short));
+        assert_eq!(escape("<\u{202e}>"), "&lt;\\u{202e}&gt;");
         let run = Comparison {
             tasks: Tasks::parse(RAW)?,
             identities: vec!["first-model".into(), "second-model".into()],
+            labels: BTreeSet::from(["first-model".into(), "second-model".into()]),
             blind: true,
             repeat: 2,
         };
@@ -351,7 +497,24 @@ tasks:
             reports.judging.pointer("/models/1/tasks/1/runs/0/checks/0"),
             Some(&json!(true))
         );
+        assert!(!reports.html.contains("tokens_per_second"));
+        assert!(!reports.html.contains("runtime_digest"));
+        assert!(reports.html.contains("<article>"));
+        assert!(
+            reports
+                .judging
+                .pointer("/models/0/tasks/0/runs/0/peak_bytes")
+                .is_none()
+        );
         let locked = reports.lock_choices(&[2, 1])?;
+        assert_eq!(
+            locked.pointer("/report/models/0/tasks/0/runs/0/first_visible_ms"),
+            Some(&json!(10))
+        );
+        let mut leak = run;
+        leak.labels.insert("BUDGET".to_string());
+        assert!(matches!(leak.evaluate(&mut fake), Err(Fault::Restricted)));
+        assert!(!fake.loaded);
         assert_eq!(
             locked.pointer("/report/models/0/model_digest"),
             Some(&json!("first-model"))
