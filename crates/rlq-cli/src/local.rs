@@ -231,7 +231,11 @@ fn menu(o: &mut Options) -> Result<()> {
     ]
     .map(t);
     let index = choice(o, &options)?;
-    o.command = match index {
+    o.command = menu_command(o, index)?;
+    Ok(())
+}
+fn menu_command(o: &Options, index: usize) -> Result<Option<Cmd>> {
+    Ok(match index {
         0 => Some(Cmd::Add {
             folder: Some(line("choose-path")?),
             name: None,
@@ -283,8 +287,34 @@ fn menu(o: &mut Options) -> Result<()> {
         }),
         8 => return Err(Fault::Cancelled),
         _ => return Err(Fault::Invalid),
-    };
-    Ok(())
+    })
+}
+fn first_path() -> Result<PathBuf> {
+    emit(true, &t("storage-heading"))?;
+    for hint in storage_hints() {
+        emit(
+            true,
+            &format!("{}  {:.2} GB", safe(&hint.mount), hint.free as f64 / 1e9),
+        )?;
+    }
+    for key in ["storage-tip", "storage-note", "storage-cancel"] {
+        emit(true, &t(key))?;
+    }
+    let path = line("choose-path")?;
+    if path.is_empty() {
+        return Err(Fault::Cancelled);
+    }
+    Ok(path.into())
+}
+fn first_save(o: &Options) -> Result<Option<Cmd>> {
+    let choices = ["storage-later", "save-local", "save-hub", "save-discover"].map(t);
+    match choice_named(o, &choices, "storage-now") {
+        Ok(0) | Err(Fault::Cancelled) => Ok(None),
+        Ok(1) => menu_command(o, 0),
+        Ok(2) => menu_command(o, 6),
+        Ok(3) => menu_command(o, 7),
+        _ => Err(Fault::Invalid),
+    }
 }
 pub(super) fn load(path: &str) -> Result<Plan> {
     let mut bytes = Vec::new();
@@ -384,6 +414,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         return Ok((0, success("approve", json!(t("agent-approved")), &[])));
     }
     let stored = o.apply_plan.as_deref().map(load).transpose()?;
+    let mut first_use = false;
     if o.command.is_none() && stored.is_none() {
         if interactive && !o.yes && !o.dry_run {
             if o.vault.is_none() && std::env::var_os("RELIQUARY_VAULT").is_none() {
@@ -392,10 +423,11 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     VaultChoice::Known(path) => Some(path),
                     VaultChoice::Ambiguous(ids) => Some(pick_vault(&o, &ids)?),
                     VaultChoice::None => {
-                        let path = PathBuf::from(line("choose-path")?);
+                        let path = first_path()?;
                         if path.try_exists().map_err(|_| Fault::Storage)? {
                             Some(path)
                         } else {
+                            first_use = true;
                             o.command = Some(Cmd::Vault {
                                 action: Drive::Create {
                                     path: Some(path),
@@ -1238,6 +1270,27 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             let _ = emit(true, &json!(event).to_string());
         }
     })?;
+    if first_use {
+        emit(true, &t("storage-created"))?;
+        let local_home = home_path()?;
+        let created = connected_vaults(&local_home, std::slice::from_ref(&result.vault_id))?
+            .pop()
+            .ok_or(Fault::Changed)?;
+        let mut next = Options {
+            plain: o.plain,
+            details: o.details,
+            offline: o.offline,
+            vault: Some(vault),
+            ..Options::default()
+        };
+        if let Some(cmd) = first_save(&next)? {
+            if next.vault.as_ref() != Some(&created.confirm(&local_home)?) {
+                return Err(Fault::Changed);
+            }
+            next.command = Some(cmd);
+            return dispatch(next, action);
+        }
+    }
     Ok((0, success(action, json!(result), &warnings)))
 }
 

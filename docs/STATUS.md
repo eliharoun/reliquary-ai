@@ -742,3 +742,7 @@ Actions, client routing preview, CLI settings and menu, schema, locale, CI, READ
 ### 1.10 Choose a connected registered vault with identity revalidation
 
 Actions, CLI, English prompts, README, CI and terminal regression test updated. Both aliases passed connected selection, cancellation, script refusal and directory substitution. Terminal, default vault, port, language, format, policy, schema, Clippy, build, 139 default tests, deny, offline CLI Clippy, four target checks and diff exited 0. Ten opt-in tests excluded. First-use volume suggestions and assistive technology trials remain open.
+
+### 1.10 Show local storage estimates and offer a separate first save
+
+Updated actions, CLI, locale, README, CI and onboarding tests. Initial PTY test saw only the path prompt. Both aliases now passed cancellation, creation, decline of separate import and swapped vault refusal. Terminal, vault picker, default vault, language, format, policy, schemas, Clippy, build, 140 default tests, deny, offline CLI Clippy, four target checks and diff exited 0. Ten opt-in tests excluded. Native Linux behaviour, physical media suitability and assistive technology remain unverified.

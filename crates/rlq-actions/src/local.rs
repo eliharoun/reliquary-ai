@@ -1,3 +1,5 @@
+mod storage;
+pub use storage::{StorageHint, storage_hints};
 mod preferences;
 pub use preferences::settings;
 mod compare;
