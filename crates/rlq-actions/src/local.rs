@@ -1,3 +1,5 @@
+mod compare;
+pub use compare::{Comparison, Measurement, Reports, Runner, Settings, Tasks};
 mod clients;
 mod helper;
 pub use clients::Client;

@@ -23,6 +23,7 @@ uuid = {version="1",features=["v7"]}
 directories = "6"
 
 [target.'cfg(unix)'.dependencies]
+serde-saphyr = {version="3.2",default-features=false,features=["deserialize"]}
 toml = {version="1",default-features=false,features=["parse","serde","std","display"]}
 
 [features]

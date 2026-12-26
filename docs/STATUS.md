@@ -471,3 +471,7 @@ evals/ask, scorer and synthetic selection tests passed. Format, policy, schema, 
 ### 4.6 Inventory pinned offline helper candidates without granting execution
 
 Actions, CLI, English, data/helpers.json, tests/ask.py and source rehearsal manifest. Anonymous Hub metadata only from unsloth/Qwen3.5-2B-GGUF and ggml-org/gemma-4-E2B-it-GGUF. Format, policy, schema, Clippy, locked build, 120 workspace tests, deny and diff passed. CLI rebuilt and privacy and language tests passed after UTC date correction. No helper download, execution, release rehearsal or CPU qualification. Helper unavailable.
+
+### 4.7 Validate local comparisons and render inert blind reports
+
+Actions, CLI, README, lockfile, English and tests/compare.py. Format, policy, schema, Clippy, locked build, 122 workspace tests, deny and diff passed. Offline Clippy and checks on four cross targets passed. Synthetic runner confirmed task order, repetition, escaped HTML, JSON checks and blind ranking. Final offline smoke covered fit, wishes, walkthrough, language, MCP, ask, compare, private Codex registration, Apple Silicon launcher, chat DOM and scorer. No live inference, persisted reports or judging sessions.

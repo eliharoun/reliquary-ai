@@ -1,6 +1,6 @@
 # Reliquary-ai
 
-This development build saves local folders, checks signed archives and repairs recoverable damage offline. Stage 1 qualification is incomplete. Keep your originals and use disposable copies for testing. Native Windows writes and model execution are unavailable. See [the test ledger](docs/STATUS.md) before relying on this build.
+This development build saves local folders, checks signed archives and repairs recoverable damage offline. Stages 1–4 have development work in place. All four acceptance gates remain open. Keep your originals and use disposable copies for testing. Native Windows writes and model execution are unavailable. See [the test ledger](docs/STATUS.md) before relying on this build.
 
 Use `rlq vault list` to see remembered locations without selecting a vault.
 On Unix, `--vault` takes precedence over `RELIQUARY_VAULT`. With neither set,
@@ -39,6 +39,32 @@ The two main commands are interchangeable. Use `reliquary` if `rlq` is taken, or
 
 A no-repair check exits 6 on detected damage. Preserve the damaged source. Review `check sample --dry-run` before considering `check sample --yes`. Stop if a drive is unreliable. Keep separate verified copies on independent hardware. Create a second vault with the same local identity and use `copy /path/to/second --model sample` to preview the copy. A remembered path or a second directory does not prove physical independence. Removal moves one entry to trash. It releases no space. Preview `undo --dry-run` before approving. It can restore an eligible removal, move a newly imported entry to trash or restore the previous backup priority. It never removes the original imported files. Reusing an existing archive does not create an undo target.
 
+## Local development commands through Stage 4
+
+Use a separately selected test vault and the current build. Running `cargo build --locked --workspace` produces the debug binaries. Existing release binaries may predate these commands.
+
+| Command | Current behaviour |
+| --- | --- |
+| `rlq fit sample --on "32GB Mac"` | Estimate memory without running a model. |
+| `rlq check --drill` | Check signed files offline and report outcomes. Exit 6 means the drill is incomplete. |
+| `rlq save --plan 250GB --for coding,writing` | Estimate backup space for existing material. New model recommendations still need ratings and size evidence. |
+| `rlq save --later OWNER/MODEL --dry-run` | Preview a private wish. Approve separately to store it. |
+| `rlq check --sources --dry-run` | Review the repositories and revisions that would be sent for public metadata checks. Approval permits a network request and private history update. |
+| `rlq pack export /absolute/path/pack.toml --dry-run` | Preview export of checked public Hub selections. A local-only entry blocks export. Keep the pack private unless you choose to share it. |
+| `rlq pack save /absolute/path/pack.toml --index 1 --dry-run` | Review one pinned entry. This requests public metadata. Each entry needs separate approval. |
+| `rlq ask "What fits?" --dry-run` | Show unqualified helper candidates without transmitting the request. |
+| `rlq compare tasks.yaml --model first --model second --repeat 2 --blind --dry-run` | Validate the local task file and inspect distinct saved models. No inference or report files. |
+
+Use `--limit 5MB/s` or `--between 22:00-07:00` on a Hub save. Constrained transfers use one stream. The local time window applies to weight transfers. Metadata requests can occur while planning. Keep the process open during a scheduled pause.
+
+`run`, `open`, `shrink` and `serve` provide checks or previews only. No verified runtime is available in this build. Do not run unsigned launcher templates from removable storage.
+
+### Local MCP inspection
+
+On a default Unix build, start `rlq mcp --vault /absolute/test/vault --level look` through a trusted stdio client. By default the tool list is empty. Adding `--allow-inventory` discloses confirmed IDs, counts, sizes and estimates to that client. Client software may transmit those results elsewhere. The server has no apply, execution or network tools. `rlq mcp --install codex --vault /absolute/test/vault --dry-run` previews the arguments and leaves client configuration unchanged.
+
+See the [usability exercise](docs/USABILITY.md) and [helper evaluation guide](evals/ask/README.md) for qualification procedures.
+
 ## Archive files from Hugging Face
 
 Use the existing vault and private home above. Online search sends your query to Hugging Face. A preview requests metadata. Transfer requires approval.
@@ -49,7 +75,7 @@ target/release/rlq save Qwen3-0.6B
 target/release/rlq save Qwen/Qwen3-0.6B --revision main --dry-run
 ```
 
-Check the uploader, commit, byte counts and paths in the preview. The default archive includes all files, possibly multiple weight formats. Repeat `--include '*.safetensors'` or `--exclude '*.bin'` with different patterns to narrow selection. Exclusions win. A single star matches within a path component, a double star can cross directories and a question mark matches one character within a component. Use the same arguments for approval. Pin the full commit for retries. On Unix press Ctrl+C once to cancel an active remote download (exit 130). A second press stops immediately. Repeat the preview and approve a new plan for the same pinned selection. The previous approval is single-use, and previously synced parts are checked before reuse. A failed publisher check, a corrupted checkpointed range or an ignored resume offset can cause one fresh transfer of that file at the same pinned revision. The plan reserves up to one additional copy for retries. A second failure stops the save. Retained parts consume space. For digest-pinned Hub files above 256 MiB, up to four 8 MiB requests run concurrently for one file at a time. Only complete, validated batches reach the checkpoint writer. A short stream retries from the last synced 8 MiB boundary. A server that ignores a range triggers an isolated single-stream attempt. A 416 response rechecks the pinned revision and requires a new plan. Connection and stream errors share a ten-failure limit between checkpoints. Backoff adds jitter and honours longer server waits. Access restrictions stop the operation.
+Check the uploader, commit, byte counts and paths in the preview. The default archive includes all files, possibly multiple weight formats. Repeat `--include '*.safetensors'` or `--exclude '*.bin'` with different patterns to narrow selection. Exclusions win. A single star matches within a path component, a double star can cross directories and a question mark matches one character within a component. Use the same arguments for approval. Pin the full commit for retries. On Unix press Ctrl+C once to cancel an active remote download (exit 130). A second press stops immediately. Repeat the preview and approve a new plan for the same pinned selection. The previous approval is single-use, and previously synced parts are checked before reuse. A failed publisher check, a corrupted checkpointed range or an ignored resume offset can cause one fresh transfer of that file at the same pinned revision. The plan reserves up to one additional copy for retries. A second failure stops the save. Retained parts consume space. For unconstrained digest-pinned Hub files above 256 MiB, up to four 8 MiB requests run concurrently for one file at a time. Only complete, validated batches reach the checkpoint writer. A short stream retries from the last synced 8 MiB boundary. A server that ignores a range triggers an isolated single-stream attempt. A 416 response rechecks the pinned revision and requires a new plan. Connection and stream errors share a ten-failure limit between checkpoints. Backoff adds jitter and honours longer server waits. Access restrictions stop the operation.
 
 Choose a smaller set with `--variant gguf` for one preferred GGUF family, an exact label such as `--variant Q4_K_M`, or an exact GGUF path. Use `--variant original` for the repository’s safetensors and related files. This describes the files in that repository. It does not establish who created them. These selections retain companion files and reject filters that would remove required parts. A missing shard, conflicting GGUF headers or inconsistent safetensors index blocks that selection. Use the default `--variant archive` for inert preservation of incomplete or unrecognised formats.
 

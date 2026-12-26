@@ -28,6 +28,7 @@ help = Reliquary-ai · Local model archives
 
     More commands
     mcp --install CLIENT --dry-run   Review a client registration.
+    compare FILE --model A --model B --dry-run    Review local YAML tasks.
     ask REQUEST --dry-run      Check helper availability without sending text.
     serve MODEL --for CLIENT --dry-run   Review local routing.
     mcp --vault PATH           Offline inspection over standard input and output.
@@ -336,3 +337,7 @@ ask-unavailable = No qualified helper is connected. Check local Ollama or LM Stu
     availability. Your request stayed here. No action was taken.
 helper-limits = Unqualified candidates. Sizes cover weights only. Allow more
     for repair data, companion files and the runtime. Refresh before saving.
+compare-preview = No qualified runtime is available. No prompts were sent.
+model_count = Selected models
+task_count = Tasks per model
+repeat = Repetitions

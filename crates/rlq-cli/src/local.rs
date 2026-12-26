@@ -402,6 +402,25 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Some(Cmd::Pack {
             action: PackCommand::Save { file, index },
         }) => pack_input(&file, index)?,
+        Some(Cmd::Compare {
+            file,
+            models,
+            repeat,
+            blind,
+        }) => {
+            *action = "compare";
+            if stored.is_some() || o.yes && o.dry_run {
+                return Err(Fault::Invalid);
+            }
+            let view = cx.comparison(&file, &models, repeat, blind)?.preview();
+            if o.dry_run {
+                return Ok((0, success("compare", view, &[])));
+            }
+            return Ok((
+                6,
+                json!({"schema":1,"action":"compare","ok":false,"error":{"code":"COMPARISON_UNAVAILABLE","message":t("compare-preview"),"safe":t("safe"),"next":["rlq engines list"]},"warnings":[]}),
+            ));
+        }
         Some(Cmd::Ask { prompt, provider }) => {
             *action = "ask";
             if stored.is_some() || o.yes {

@@ -71,6 +71,15 @@ enum Cmd {
         #[command(subcommand)]
         action: PackCommand,
     },
+    Compare {
+        file: PathBuf,
+        #[arg(long = "model", required = true)]
+        models: Vec<String>,
+        #[arg(long, default_value_t = 1)]
+        repeat: u8,
+        #[arg(long)]
+        blind: bool,
+    },
     Ask {
         prompt: String,
         #[arg(long = "with")]
@@ -374,6 +383,15 @@ fn text(data: &Value) -> String {
             lines.push(text(check));
         }
         lines.push(safe_json(route));
+        return lines.join("\n");
+    }
+    if data.get("runtime_verified").is_some() && data.get("task_count").is_some() {
+        let mut lines = vec![t("compare-preview")];
+        for key in ["model_count", "task_count", "repeat"] {
+            if let Some(n) = data.get(key).and_then(Value::as_u64) {
+                lines.push(format!("{}  {n}", t(key)))
+            }
+        }
         return lines.join("\n");
     }
     if data.get("provider").is_some() && data.get("qualified") == Some(&Value::Bool(false)) {
