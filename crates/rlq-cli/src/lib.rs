@@ -184,6 +184,8 @@ enum Cmd {
 enum EngineCmd {
     List {
         #[arg(long)]
+        verify_key: Option<String>,
+        #[arg(long)]
         check: bool,
     },
 }
@@ -576,6 +578,16 @@ fn text(data: &Value) -> String {
         for row in rows {
             if let Some(tag) = row.get("version").and_then(Value::as_str) {
                 out.push_str(&format!("\n{}", safe(tag)));
+            }
+            if let Some(items) = row.get("inventories").and_then(Value::as_array) {
+                for item in items {
+                    if let Some(target) = item.get("target").and_then(Value::as_str) {
+                        out.push_str(&format!("\n{}  {}", safe(target), t("engines-payload")));
+                        if item.get("publisher_digest") != Some(&Value::Bool(true)) {
+                            out.push_str(&format!("\n{}", t("engines-no-digest")));
+                        }
+                    }
+                }
             }
         }
         if let Some(tag) = data.pointer("/latest/tag").and_then(Value::as_str) {

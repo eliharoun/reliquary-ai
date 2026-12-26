@@ -439,10 +439,13 @@ impl Context {
             })
             .collect())
     }
-    pub fn engines(&self, check: bool) -> Result<serde_json::Value> {
+    pub fn engines(&self, check: bool, verify_key: Option<&str>) -> Result<serde_json::Value> {
         use rlq_engine::release;
         use serde_json::json;
         let v = self.open()?;
+        if let Some(key) = verify_key {
+            records::public(key).map_err(|_| Fault::UnknownIdentity)?;
+        }
         let mut stored = vec![];
         if let Some(root) = optional(v.root.child("engines"))?
             && let Some(engine) = optional(root.child("llama.cpp"))?
@@ -451,13 +454,27 @@ impl Context {
                 if !dir || !release::stable_tag(&version) {
                     return Err(Fault::Damage);
                 }
-                let targets = engine
-                    .child(&version)?
+                let dir = engine.child(&version)?;
+                let targets = dir
                     .entries()?
                     .into_iter()
                     .filter_map(|(name, d)| d.then_some(name))
                     .collect::<Vec<_>>();
-                stored.push(json!({"version":version,"directories":targets,"verified":false}));
+                let mut inventories = Vec::new();
+                if let Some(key) = verify_key {
+                    use rlq_engine::archive::stored::{Failure, verify};
+                    for name in &targets {
+                        let target = dir.child(name)?;
+                        inventories.push(verify(&target, &version, name, key).map_err(
+                            |e| match e {
+                                Failure::Authentication => Fault::UnknownIdentity,
+                                Failure::Payload => Fault::Damage,
+                            },
+                        )?);
+                    }
+                    dir.verify()?;
+                }
+                stored.push(json!({"version":version,"directories":targets,"verified":false,"inventories":inventories}));
             }
         }
         let result = json!({"engine_versions":stored,"checked_online":check});

@@ -383,3 +383,17 @@ pub(crate) fn verify_acceptance(
         .verify_strict(&bytes, &sig)
         .map_err(|_| Fault::Authentication)
 }
+
+/// Authenticate only an engine inventory, with an independently supplied key.
+/// The different signature domain prevents reusing a kit or model signature.
+pub fn authenticate_runtime(key: &str, raw: &[u8], signature: &[u8]) -> Result<()> {
+    require(raw.len() <= 4 << 20 && signature.len() == 88)?;
+    let decoded = BASE64_STANDARD
+        .decode(signature)
+        .map_err(|_| Fault::Authentication)?;
+    let sig = Signature::from_slice(&decoded).map_err(|_| Fault::Authentication)?;
+    let message = [b"Reliquary-ai runtime inventory v1\n".as_slice(), raw].concat();
+    public(key)?
+        .verify_strict(&message, &sig)
+        .map_err(|_| Fault::Authentication)
+}

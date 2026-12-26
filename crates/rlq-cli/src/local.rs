@@ -562,8 +562,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             json!(cx.fit(model.as_deref(), on.as_deref(), context)?)
         ),
         Some(Cmd::Engines {
-            action: EngineCmd::List { check },
-        }) => look!("engines.list", cx.engines(check)?),
+            action: EngineCmd::List { check, verify_key },
+        }) => look!("engines.list", cx.engines(check, verify_key.as_deref())?),
         Some(Cmd::Recovery {
             action:
                 Recovery::Export {

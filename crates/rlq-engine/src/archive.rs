@@ -192,3 +192,6 @@ mod tests {
 
 #[cfg(test)]
 mod bundle_tests;
+
+#[cfg(unix)]
+pub mod stored;

@@ -146,11 +146,30 @@ With Python 3.11 or newer, the Python cryptography package, OpenSSH signing tool
 ## Stage 2 development
 
 Use `rlq engines list` to inspect engine folders without running anything.
-An existing directory is unverified. Add `--check` to contact the official
+For a development runtime inventory, use `rlq engines list --verify-key KEY`.
+Supply the Ed25519 public key from an independent trusted source. Never use
+a key found on the drive as the trust anchor. This reads each target's
+signed inventory and checks all bytes and names under `payload/` offline.
+The result covers only that payload at inspection time. It grants no
+permission to launch, install or trust future reads. The publisher checksum
+field describes the signed record, since the original archive is not read.
+Add `--check` to contact the official
 GitHub release endpoint for metadata. The query sends no credentials and
 does not download binaries. A stable release that points to a nightly build
 cannot supply a qualified bundle. Engine installation and launch remain
 unavailable pending compatible stable assets and independent verification.
+
+The development verifier reads `engine.json`, its detached `engine.json.sig`
+and a separate `payload/` directory under each version and target. The
+signature is standard base64 Ed25519 over the UTF-8 bytes of
+`Reliquary-ai runtime inventory v1`, a single LF and the exact JSON bytes.
+Version 1 binds the release, commit, target, minimum OS, asset name, byte
+count, SHA-256, optional publisher SHA-256 and a complete list of payload
+paths, roles, sizes and SHA-256 values. The inert example in
+[tests/runtime_inventory.py](tests/runtime_inventory.py) uses a disposable
+test identity. Neither the example key nor its files are release material.
+This inspection excludes repair coverage, OS loader behaviour and source
+archives. It cannot establish compatibility with the current host.
 
 ### Estimate memory without starting a model
 

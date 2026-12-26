@@ -1,0 +1,285 @@
+//! Verify the isolated payload tree on every request. No result is a
+//! reusable launch token or evidence of which libraries the OS will load.
+use super::*;
+use rlq_vault::fsx::{Directory, Stamp};
+use serde::{Deserialize, Serialize};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    version: u8,
+    release: String,
+    commit: String,
+    target: String,
+    minimum_os: String,
+    asset: String,
+    asset_bytes: u64,
+    asset_sha256: String,
+    publisher_sha256: Option<String>,
+    files: Vec<File>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    path: String,
+    role: Role,
+    size: u64,
+    sha256: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Role {
+    Server,
+    Cli,
+    Library,
+    Notice,
+}
+#[derive(Serialize)]
+pub struct Evidence {
+    target: String,
+    minimum_os: String,
+    commit: String,
+    asset: String,
+    asset_bytes: u64,
+    asset_sha256: String,
+    manifest_sha256: String,
+    publisher_digest: bool,
+    files: usize,
+    bytes: u64,
+    execution: bool,
+}
+#[derive(Debug)]
+pub enum Failure {
+    Authentication,
+    Payload,
+}
+impl From<rlq_vault::fsx::Failure> for Failure {
+    fn from(_: rlq_vault::fsx::Failure) -> Self {
+        Self::Payload
+    }
+}
+use Failure::{Authentication, Payload};
+
+fn bounded(d: &Directory, name: &str, max: u64) -> Result<Vec<u8>, Failure> {
+    let file = d.read(name).map_err(|_| Authentication)?;
+    let mut data = Vec::new();
+    file.take(max + 1)
+        .read_to_end(&mut data)
+        .map_err(|_| Authentication)?;
+    if data.len() as u64 > max {
+        return Err(Authentication);
+    }
+    Ok(data)
+}
+fn closure(d: &Directory, prefix: &str, inv: &Inventory) -> Result<usize, Failure> {
+    let mut count = 0;
+    for (name, dir) in d.entries()? {
+        let path = format!("{prefix}{name}");
+        if dir {
+            if inv.directories.get(&path.to_ascii_lowercase()) != Some(&path) {
+                return Err(Payload);
+            }
+            count += closure(&d.child(&name)?, &format!("{path}/"), inv)?;
+        } else if inv.files.contains_key(&path) {
+            count += 1;
+        } else {
+            return Err(Payload);
+        }
+    }
+    d.verify()?;
+    Ok(count)
+}
+impl Manifest {
+    fn inventory(&self, version: &str, target: &str) -> Result<Inventory, Failure> {
+        if self.version != 1
+            || self.release != version
+            || self.target != target
+            || !crate::release::matches_asset(version, target, &self.asset)
+            || !crate::release::hex(&self.commit, 40)
+            || !crate::release::hex(&self.asset_sha256, 64)
+            || self.asset_bytes == 0
+            || self.asset_bytes > 8 << 30
+            || self
+                .publisher_sha256
+                .as_ref()
+                .is_some_and(|s| s != &self.asset_sha256)
+            || self.minimum_os.len() > 32
+            || self.minimum_os.split('.').count() > 4
+            || !self
+                .minimum_os
+                .split('.')
+                .all(|s| s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<u32>().is_ok())
+            || self.files.is_empty()
+            || self.files.len() > 4096
+        {
+            return Err(Payload);
+        }
+        let windows = target.starts_with("windows-");
+        let server_name = if windows {
+            "llama-server.exe"
+        } else {
+            "llama-server"
+        };
+        let cli_name = if windows {
+            "llama-cli.exe"
+        } else {
+            "llama-cli"
+        };
+        let mut inv = Inventory::default();
+        let mut servers = 0;
+        let mut notices = 0;
+        let mut cli = false;
+        for item in &self.files {
+            if item.size == 0 {
+                return Err(Payload);
+            }
+            let leaf = item.path.rsplit('/').next().ok_or(Payload)?;
+            let kind = match item.role {
+                Role::Server if leaf == server_name => {
+                    servers += 1;
+                    Kind::Executable
+                }
+                Role::Cli if !cli && leaf == cli_name => {
+                    cli = true;
+                    Kind::Executable
+                }
+                Role::Library if library(leaf, target) => Kind::File,
+                Role::Notice
+                    if ["LICENSE", "NOTICE", "COPYING", "LICENCE"]
+                        .iter()
+                        .any(|v| leaf.to_ascii_uppercase().starts_with(v))
+                        && !library(leaf, target) =>
+                {
+                    notices += 1;
+                    Kind::File
+                }
+                _ => return Err(Payload),
+            };
+            inv.add_hashed(&item.path, kind, item.size, &item.sha256)
+                .map_err(|_| Payload)?;
+        }
+        if servers != 1 || notices == 0 {
+            return Err(Payload);
+        }
+        Ok(inv)
+    }
+}
+fn library(name: &str, target: &str) -> bool {
+    if target.starts_with("windows-") {
+        return name.to_ascii_lowercase().ends_with(".dll");
+    }
+    if target.starts_with("macos-") {
+        return name.ends_with(".dylib");
+    }
+    name.ends_with(".so")
+        || name.rsplit_once(".so.").is_some_and(|(_, v)| {
+            v.split('.')
+                .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        })
+}
+pub fn verify(
+    root: &Directory,
+    version: &str,
+    target: &str,
+    key: &str,
+) -> Result<Evidence, Failure> {
+    let raw = bounded(root, "engine.json", 4 << 20)?;
+    let sig = bounded(root, "engine.json.sig", 88)?;
+    records::authenticate_runtime(key, &raw, &sig).map_err(|_| Authentication)?;
+    let m: Manifest =
+        serde_json::from_value(records::parse(&raw).map_err(|_| Payload)?).map_err(|_| Payload)?;
+    let inv = m.inventory(version, target)?;
+    let payload = root.child("payload")?;
+    if closure(&payload, "", &inv)? != inv.files.len() {
+        return Err(Payload);
+    }
+    let mut stamps = BTreeMap::new();
+    for (path, size) in &inv.files {
+        let file = payload.read_path(path)?;
+        let stamp = Stamp::read(&file)?;
+        if stamp.len != *size {
+            return Err(Payload);
+        }
+        inv.verify(path, &file, Some(inv.hashes.get(path).ok_or(Payload)?))
+            .map_err(|_| Payload)?;
+        if Stamp::read(&file)? != stamp {
+            return Err(Payload);
+        }
+        stamps.insert(path, stamp);
+    }
+    for (path, stamp) in stamps {
+        if Stamp::read(&payload.read_path(path)?)? != stamp {
+            return Err(Payload);
+        }
+    }
+    if closure(&payload, "", &inv)? != inv.files.len()
+        || root.child("payload")?.identity() != payload.identity()
+    {
+        return Err(Payload);
+    }
+    if bounded(root, "engine.json", 4 << 20)? != raw || bounded(root, "engine.json.sig", 88)? != sig
+    {
+        return Err(Authentication);
+    }
+    root.verify()?;
+    Ok(Evidence {
+        target: m.target,
+        minimum_os: m.minimum_os,
+        commit: m.commit,
+        asset: m.asset,
+        asset_bytes: m.asset_bytes,
+        asset_sha256: m.asset_sha256,
+        manifest_sha256: records::digest(&raw),
+        publisher_digest: m.publisher_sha256.is_some(),
+        files: inv.files.len(),
+        bytes: inv.total,
+        execution: false,
+    })
+}
+
+#[test]
+fn signed_metadata_does_not_override_role_or_target_policy() {
+    let target = "linux-x64-cpu";
+    let version = "v1.2.3";
+    let item = |path: &str, role| File {
+        path: path.into(),
+        role,
+        size: 1,
+        sha256: "e".repeat(64),
+    };
+    let mut m = Manifest {
+        version: 1,
+        release: version.into(),
+        commit: "a".repeat(40),
+        target: target.into(),
+        minimum_os: "22.+04".into(),
+        asset: "llama-v1.2.3-bin-ubuntu-x64.tar.gz".into(),
+        asset_bytes: 5,
+        asset_sha256: "d".repeat(64),
+        publisher_sha256: None,
+        files: vec![
+            item("llama-server", Role::Server),
+            item("LICENSE", Role::Notice),
+        ],
+    };
+    assert!(m.inventory(version, target).is_err());
+    m.minimum_os = "22.04".into();
+    assert!(m.inventory(version, target).is_ok());
+    for extra in [
+        item("bin/llama-server", Role::Server),
+        item("readme", Role::Library),
+        item("../escape.so", Role::Library),
+        item("LICENSE.so", Role::Notice),
+        item("license", Role::Notice),
+        item("bad.dll", Role::Library),
+    ] {
+        m.files.push(extra);
+        assert!(m.inventory(version, target).is_err());
+        m.files.pop();
+    }
+    m.files.push(item("lib/libggml.so.1.2", Role::Library));
+    m.publisher_sha256 = Some(m.asset_sha256.clone());
+    assert!(m.inventory(version, target).is_ok());
+    m.publisher_sha256 = Some("a".repeat(64));
+    assert!(m.inventory(version, target).is_err());
+}

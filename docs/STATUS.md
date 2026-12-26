@@ -571,3 +571,7 @@ Updated engine archive checks, tests, dependencies and lockfile. Tested strict u
 ### 2.2 Explain chat input limitations and usable memory in fit results
 
 Updated actions, schema, CLI, English, fit tests and README. Both aliases passed disposable fit, mixed drill, no-write and language tests. Checked the exact one-token boundary under memory pressure. Format, policy, schema regeneration and comparison, Clippy, locked build, 128 default tests, dependency audit, offline CLI Clippy, four cross-target checks and diff checks exited 0. Seven opt-in tests excluded. Verified executable-based device detection, runtime disk requirements and live placement remain pending.
+
+### 2.3 Authenticate stored runtime payloads with independent inventory keys
+
+Updated vault signature verification, engine inventory, actions, CLI, English, README, CI and Python fixture. Both aliases passed read-only checks for substituted keys, altered executable plus checksum, linked or missing libraries, unexpected files and moved targets. Language, formatting, policy, schemas, Clippy, locked build, 129 default tests, cargo deny, offline CLI Clippy, four cross-target checks and diff exited 0. Seven opt-in tests excluded. Production trust, cache staging, loader policy, supervision and execution remain pending.

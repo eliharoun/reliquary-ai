@@ -31,6 +31,7 @@ jobs:
         shell: bash
         run: |
           python3 -B tests/fit.py
+          python3 -B tests/runtime_inventory.py
           python3 -B tests/backup.py
           python3 -B tests/default_vault.py
           python3 -B tests/terminal.py

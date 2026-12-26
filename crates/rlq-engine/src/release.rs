@@ -56,10 +56,17 @@ pub struct Asset {
     pub digest: Option<String>,
     pub browser_download_url: String,
 }
-fn hex(s: &str, len: usize) -> bool {
+pub(crate) fn hex(s: &str, len: usize) -> bool {
     s.len() == len
         && s.bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+#[cfg(unix)]
+pub(crate) fn matches_asset(tag: &str, target: &str, name: &str) -> bool {
+    stable_tag(tag)
+        && STANDARD.iter().chain(EXTRA).any(|(id, suffix)| {
+            *id == target && !suffix.starts_with("runtime:") && asset_name(tag, suffix) == name
+        })
 }
 pub fn stable_tag(tag: &str) -> bool {
     let Some(v) = tag.strip_prefix('v') else {
