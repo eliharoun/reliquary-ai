@@ -442,6 +442,14 @@ fn parse_gguf(
     };
     let mut names = std::collections::BTreeSet::new();
     let mut spans = Vec::new();
+    let mut pending = Vec::new();
+    if let Some(previous) = layout.as_deref() {
+        check(
+            (previous.count() as u64)
+                .checked_add(tensors)
+                .is_some_and(|n| n <= TENSORS),
+        )?;
+    }
     for _ in 0..tensors {
         let name = h.text(64)?;
         check(!name.is_empty() && !name.contains('\0'))?;
@@ -457,8 +465,15 @@ fn parse_gguf(
         check(rows > 0)?;
         let tag = h.u32()?;
         let size = tensor_bytes(tag, width, rows)?;
-        if let Some(layout) = layout.as_deref_mut() {
-            layout.tensor(name, shape, tag, size)?;
+        let offset = h.u64()?;
+        if layout.is_some() {
+            pending.push(quantization::Pending {
+                offset,
+                name,
+                shape,
+                tag,
+                bytes: size,
+            });
         } else {
             check(names.insert(name))?;
         }
@@ -473,7 +488,6 @@ fn parse_gguf(
                 version.is_some_and(|v| v > 0)
             })?;
         }
-        let offset = h.u64()?;
         check(offset % alignment == 0)?;
         spans.push((offset, offset.checked_add(size).ok_or(Error::Limit)?));
     }
@@ -497,16 +511,11 @@ fn parse_gguf(
         check(a >= last && start.checked_add(b).is_some_and(|end| end <= h.len))?;
         last = b;
     }
-    if layout.is_some() {
+    if let Some(layout) = layout {
         let end = start.checked_add(last).ok_or(Error::Limit)?;
         check(tensors > 0 && end <= h.len && h.len - end < alignment)?;
-        if end < h.len {
-            check(end.checked_next_multiple_of(alignment) == Some(h.len))?;
-            h.reader.seek(SeekFrom::Start(end))?;
-            let mut padding = vec![0; (h.len - end) as usize];
-            h.reader.read_exact(&mut padding)?;
-            check(padding.iter().all(|v| *v == 0))?;
-        }
+        check(end == h.len || end.checked_next_multiple_of(alignment) == Some(h.len))?;
+        layout.payload(&mut h.reader, pending, h.len - start)?;
     }
     if let Some(Value::Text(value)) = meta.get("tokenizer.chat_template")
         && !value.is_empty()

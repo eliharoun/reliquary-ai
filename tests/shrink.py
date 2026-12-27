@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 from fit import text
 
-def gguf(name, tag=1, shard=None, attention=False, unusual=False, shape=(32,1), token=None):
+def gguf(name, tag=1, shard=None, attention=False, unusual=False, shape=(32,1), token=None,aux=None):
     meta = text("general.architecture")+struct.pack("<I",8)+text("llama")
     meta += text("general.quantization_version")+struct.pack("<II",4,2)
     if shard is not None:
@@ -23,9 +23,13 @@ def gguf(name, tag=1, shard=None, attention=False, unusual=False, shape=(32,1), 
         meta+=text(key)+struct.pack("<II",4,value)
     if token:
         meta+=text("tokenizer.ggml.tokens")+struct.pack("<IIQ",9,8,1)+text(token)
-    data=struct.pack("<4sIQQ",b"GGUF",3,1,len(values)+(2 if shard is None else 4)+int(token is not None))+meta
+    data=struct.pack("<4sIQQ",b"GGUF",3,1+int(aux is not None),len(values)+(2 if shard is None else 4)+int(token is not None))+meta
     data+=text(name)+struct.pack("<IQQIQ",2,*shape,tag,0)
-    return data+bytes(-len(data)%32+{1:64,30:64,8:34,2:18}[tag]*shape[0]*shape[1]//32)
+    size={1:64,30:64,8:34,2:18}[tag]*shape[0]*shape[1]//32
+    if aux is not None:
+        size+=-size%32
+        data+=text("aux")+struct.pack("<IQIQ",1,1,0,size)
+    return data+bytes(-len(data)%32+size)+(struct.pack("<f",aux) if aux is not None else b"")
 
 def original(name):
     return text(json.dumps({name:dict(dtype="F16",shape=[2],data_offsets=[0,4])}))+bytes(4)
@@ -86,10 +90,10 @@ def trial(root):
     inspect("parent",{"model.gguf":gguf("weights",attention=True,shape=(64,1),token="one")})
     output=root/"candidate"
     output.mkdir()
-    def compare(data,code=0,host="4GB"):
+    def compare(data,code=0,host="4GB",parent="parent"):
         (output/"model.gguf").write_bytes(data)
         snapshot={p:p.stat().st_mtime_ns for p in root.rglob("*")}
-        result=run("shrink","parent","--check-output",output,"--on",host,"--context","512","--dry-run",code=code)
+        result=run("shrink",parent,"--check-output",output,"--on",host,"--context","512","--dry-run",code=code)
         assert snapshot=={p:p.stat().st_mtime_ns for p in root.rglob("*")}
         return result
     smaller=gguf("weights",2,attention=True,shape=(64,1),token="one")
@@ -114,6 +118,13 @@ def trial(root):
     compare(smaller[:-1],2)
     compare(smaller+b"x"*32,2)
     compare(smaller,2,"3GB")
+    def pair(tag,aux):
+        return gguf("weights",tag,attention=True,shape=(64,1),aux=aux)
+    inspect("paired",{"model.gguf":pair(1,1)})
+    candidate_bytes=pair(2,1)
+    assert compare(candidate_bytes,parent="paired")["candidate"]["sha256"]==sha256(candidate_bytes).hexdigest()
+    compare(pair(2,2),2,parent="paired")
+    compare(candidate_bytes[:-5]+b"x"+candidate_bytes[-4:],2,parent="paired")
     (output/"extra.py").write_bytes(b"unused")
     compare(smaller,2)
     print("Read-only GGUF output shape, metadata, digest, actual allocation and size checks passed")

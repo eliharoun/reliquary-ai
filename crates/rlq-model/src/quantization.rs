@@ -2,7 +2,24 @@
 //! Structural agreement alone establishes neither lineage nor quality.
 use super::*;
 
+pub(super) struct Pending {
+    pub offset: u64,
+    pub name: String,
+    pub shape: [u64; 4],
+    pub tag: u32,
+    pub bytes: u64,
+}
+
+fn padding(reader: &mut impl Read, buf: &mut [u8], len: u64) -> Result<()> {
+    let part = buf
+        .get_mut(..usize::try_from(len).map_err(|_| Error::Limit)?)
+        .ok_or(Error::Limit)?;
+    reader.read_exact(part)?;
+    check(part.iter().all(|b| *b == 0))
+}
+
 struct Tensor {
+    digest: [u8; 32],
     shape: [u64; 4],
     tag: u32,
     bytes: u64,
@@ -35,19 +52,52 @@ impl QuantizationLayout {
         self.fields.insert(key.to_owned(), hash);
         Ok(())
     }
-    pub(super) fn tensor(
+    // The header reader is at the first payload byte. Physical order can
+    // differ from both header order and the order in the parent shards.
+    pub(super) fn payload(
         &mut self,
-        name: String,
-        shape: [u64; 4],
-        tag: u32,
-        bytes: u64,
+        reader: &mut impl Read,
+        mut pending: Vec<Pending>,
+        len: u64,
     ) -> Result<()> {
-        check(
-            self.tensors.len() < TENSORS as usize
-                && self
-                    .tensors
-                    .insert(name, Tensor { shape, tag, bytes })
-                    .is_none(),
+        pending.sort_unstable_by_key(|item| item.offset);
+        let mut buf = vec![0; 65536];
+        let mut end = 0;
+        for Pending {
+            offset,
+            name,
+            shape,
+            tag,
+            bytes,
+        } in pending
+        {
+            padding(
+                reader,
+                &mut buf,
+                offset.checked_sub(end).ok_or(Error::Invalid)?,
+            )?;
+            let mut remaining = bytes;
+            let mut hash = Sha256::new();
+            while remaining > 0 {
+                let n = remaining.min(buf.len() as u64);
+                let part = buf.get_mut(..n as usize).ok_or(Error::Limit)?;
+                reader.read_exact(part)?;
+                hash.update(part);
+                remaining -= n;
+            }
+            end = offset.checked_add(bytes).ok_or(Error::Limit)?;
+            let tensor = Tensor {
+                shape,
+                tag,
+                bytes,
+                digest: hash.finalize().into(),
+            };
+            check(self.tensors.insert(name, tensor).is_none())?;
+        }
+        padding(
+            reader,
+            &mut buf,
+            len.checked_sub(end).ok_or(Error::Invalid)?,
         )
     }
 
@@ -72,7 +122,9 @@ impl QuantizationLayout {
         for (name, after) in result.tensors {
             let before = self.tensors.get(&name).ok_or(Error::Invalid)?;
             check(before.shape == after.shape && after.bytes <= before.bytes)?;
-            if after.tag != before.tag {
+            if after.tag == before.tag {
+                check(before.digest == after.digest)?;
+            } else {
                 check(matches!(after.tag,2|3|6..=8|10..=15) && after.bytes < before.bytes)?;
                 smaller = true;
             }
@@ -92,6 +144,13 @@ mod tests {
         buf.extend_from_slice(s.as_bytes());
     }
     fn file(names: &[&str], index: Option<u16>, tag: u32, version: u32) -> Cursor<Vec<u8>> {
+        mixed(
+            &names.iter().map(|name| (*name, tag)).collect::<Vec<_>>(),
+            index,
+            version,
+        )
+    }
+    fn mixed(names: &[(&str, u32)], index: Option<u16>, version: u32) -> Cursor<Vec<u8>> {
         let mut bytes = b"GGUF".to_vec();
         bytes.extend_from_slice(&3u32.to_le_bytes());
         bytes.extend_from_slice(&(names.len() as u64).to_le_bytes());
@@ -107,7 +166,7 @@ mod tests {
             }
         }
         let mut offset = 0u64;
-        for name in names {
+        for &(name, tag) in names {
             text(&mut bytes, name);
             bytes.extend_from_slice(&2u32.to_le_bytes());
             for dim in [32u64, 1] {
@@ -119,6 +178,29 @@ mod tests {
         }
         bytes.resize(bytes.len().next_multiple_of(32) + offset as usize, 0);
         Cursor::new(bytes)
+    }
+
+    #[test]
+    fn unchanged_tensor_and_internal_padding_are_checked() -> Result<()> {
+        let (parent, _) =
+            QuantizationLayout::default().add_parent(file(&["a", "b"], None, 1, 2))?;
+        parent.check_output(mixed(&[("b", 1), ("a", 2)], None, 2))?;
+        let mut output = mixed(&[("a", 2), ("b", 1)], None, 2);
+        let len = output.get_ref().len();
+        let set = |f: &mut Cursor<Vec<u8>>, distance| -> Result<()> {
+            *f.get_mut()
+                .get_mut(len.checked_sub(distance).ok_or(Error::Invalid)?)
+                .ok_or(Error::Invalid)? = 1;
+            Ok(())
+        };
+        set(&mut output, 96)?;
+        parent.check_output(output.clone())?;
+        for distance in [1, 64, 65, 78] {
+            let mut altered = output.clone();
+            set(&mut altered, distance)?;
+            assert!(parent.check_output(altered).is_err(), "distance {distance}");
+        }
+        Ok(())
     }
 
     #[test]

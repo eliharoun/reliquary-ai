@@ -182,7 +182,8 @@ separate folder outside the vault and profile. Run
 The local check compares the candidate with the sealed parent and reports
 its SHA-256, file size and estimated memory, repair and storage costs.
 It accepts a single output with matching tensor names, dimensions and
-preserved metadata. At least one tensor must use a smaller supported
+preserved metadata. Tensors that keep their encoding must match byte for
+byte. Padding between tensors must be zero. At least one tensor must use a smaller supported
 quantized representation. A pass cannot prove origin, quality, speed or
 successful inference. The command leaves both files untouched.
 
