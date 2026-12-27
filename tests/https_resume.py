@@ -227,6 +227,21 @@ def exercise(root,port):
     for name in ("sample","cut","ignore","corrupt","shortened"):
         folder,=(vault/"models"/name).iterdir()
         assert (folder/"files"/(name+".bin")).read_bytes()==data
+    mode="deny"
+    old=set(vault.rglob("web-pinned-*"))
+    save("oversized",10)
+    stage,=set(vault.rglob("web-pinned-*"))-old
+    tail=b"unapproved trailing bytes"
+    with (stage/"data.part").open("ab") as partial:
+        partial.write(bytes(len(data)-chunk)+tail)
+    mode="ok"
+    requests.clear()
+    assert save("oversized")["reused_bytes"]==chunk
+    assert [r for _,r,_ in requests]==[f"bytes={chunk}-{len(data)-1}"]
+    folder,=(vault/"models"/"oversized").iterdir()
+    assert (folder/"files"/"oversized.bin").read_bytes()==data
+    assert (stage/"data.part").read_bytes()==data+tail
+    assert not unfinished()
     if sys.platform in ("darwin", "linux"):
         # Limit only the disposable child. Permit the first checkpoint but
         # force its next write to fail with EFBIG without filling any drive.

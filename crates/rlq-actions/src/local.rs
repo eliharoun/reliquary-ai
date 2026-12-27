@@ -2107,11 +2107,17 @@ impl Context {
                 };
                 emit("bytes_done", Some(1), total);
                 emit("checking", None, total);
-                let inv = disk::Inventory::selected(
-                    &stage,
-                    "web",
-                    [(file.clone(), "data.part".into())].into(),
-                )?;
+                let mapping = [(file.clone(), "data.part".into())].into();
+                let inv = if sha256.is_some() {
+                    disk::Inventory::downloaded(
+                        &stage,
+                        "web",
+                        mapping,
+                        &[(file.clone(), p.download_bytes)].into(),
+                    )?
+                } else {
+                    disk::Inventory::selected(&stage, "web", mapping)?
+                };
                 let (stamp, observed) = inv.files.get(file).ok_or(Fault::Damage)?;
                 if stamp.len != p.download_bytes || records::hex_digest(*observed) != hash {
                     return Err(Fault::Damage);
@@ -2248,10 +2254,15 @@ impl Context {
                     file_offset += details.selected.len() as u64;
                     emit("checking", None, offset);
                     rlq_source::hub::poll().map_err(crate::remote::fault)?;
-                    let inv = disk::Inventory::selected(
+                    let inv = disk::Inventory::downloaded(
                         &staged.directory,
                         "huggingface",
                         staged.mapping,
+                        &details
+                            .selected
+                            .iter()
+                            .map(|f| (f.path.clone(), f.size))
+                            .collect(),
                     )?;
                     for f in &details.selected {
                         let (stamp, hash) = inv.files.get(&f.path).ok_or(Fault::Damage)?;

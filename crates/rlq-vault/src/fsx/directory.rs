@@ -791,23 +791,44 @@ impl Directory {
         expected: &str,
         transferred: impl FnMut(u64) -> Result<()>,
     ) -> Result<()> {
-        let (p, name) = self.parent_of(path, true)?;
         let stamp = Stamp::read(&source)?;
+        self.copy_payload(path, source, stamp, stamp.len, expected, transferred)
+    }
+    pub(crate) fn copy_payload(
+        &self,
+        path: &str,
+        source: File,
+        stamp: Stamp,
+        length: u64,
+        expected: &str,
+        transferred: impl FnMut(u64) -> Result<()>,
+    ) -> Result<()> {
+        ensure(length <= stamp.len && Stamp::read(&source)? == stamp)?;
+        let (p, name) = self.parent_of(path, true)?;
         let mut dst = p.fresh(name)?;
-        Self::copy_into(source, &mut dst, stamp, expected, transferred)?;
+        Self::copy_bytes(source, &mut dst, stamp, length, expected, transferred)?;
         p.finish(name, dst)
     }
     fn copy_into(
+        source: File,
+        dst: &mut File,
+        stamp: Stamp,
+        expected: &str,
+        transferred: impl FnMut(u64) -> Result<()>,
+    ) -> Result<()> {
+        Self::copy_bytes(source, dst, stamp, stamp.len, expected, transferred)
+    }
+    fn copy_bytes(
         mut source: File,
         dst: &mut File,
         stamp: Stamp,
+        mut left: u64,
         expected: &str,
         mut transferred: impl FnMut(u64) -> Result<()>,
     ) -> Result<()> {
         use sha2::{Digest, Sha256};
         let mut sha = Sha256::new();
         let mut buf = [0u8; 65536];
-        let mut left = stamp.len;
         while left != 0 {
             let n = left.min(buf.len() as u64);
             let part = buf.get_mut(..n as usize).ok_or(INVALID)?;

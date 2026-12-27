@@ -225,6 +225,10 @@ def run(root):
             result=subprocess.run([*cli,*recover],env=env,capture_output=True,timeout=10)
             assert result.returncode==4 and len(trace)==2 and not ranges
             meta=old
+            part,=vault.rglob("data.part")
+            tail=b"unapproved extra bytes"
+            assert not part.stat().st_size
+            part.write_bytes(bytes(len(payload))+tail)
             mode = "cut"
             r = subprocess.run([*cli,*["--yes" if arg=="--dry-run" else arg for arg in recover]], env=env, capture_output=True, timeout=30)
             assert r.returncode == 0, (r.returncode, json.loads(r.stdout).get("error"))
@@ -241,6 +245,7 @@ def run(root):
             assert ranges[1][1]-ranges[0][1] >= 1
             folder, = (vault/"models/input").iterdir()
             assert (folder/"files/model.bin").read_bytes() == payload
+            assert part.read_bytes()==payload+tail
             print("Reopened at the durable 8 MiB boundary and verified the seal payload")
         finally:
             done.set()

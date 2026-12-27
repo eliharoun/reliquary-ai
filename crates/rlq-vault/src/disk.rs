@@ -69,11 +69,15 @@ fn limited(dir: &Directory, path: &str, max: u64) -> Result<Option<Vec<u8>>> {
     Ok(Some(v))
 }
 /// Digest exactly the observed bytes through the handle used for parsing.
-pub fn checked_digest(mut file: File, stamp: Stamp) -> Result<String> {
+pub fn checked_digest(file: File, stamp: Stamp) -> Result<String> {
+    Ok(hex_digest(digest_prefix(file, stamp, stamp.len)?))
+}
+
+fn digest_prefix(mut file: File, stamp: Stamp, mut remaining: u64) -> Result<[u8; 32]> {
+    ensure(remaining <= stamp.len)?;
     ensure(Stamp::read(&file)? == stamp)?;
     file.rewind()?;
     let mut hash = Sha256::new();
-    let mut remaining = stamp.len;
     let mut buf = [0; 65536];
     while remaining > 0 {
         let n = remaining.min(buf.len() as u64) as usize;
@@ -83,7 +87,7 @@ pub fn checked_digest(mut file: File, stamp: Stamp) -> Result<String> {
         remaining -= n as u64;
     }
     ensure(Stamp::read(&file)? == stamp)?;
-    Ok(hex_digest(hash.finalize().into()))
+    Ok(hash.finalize().into())
 }
 pub(crate) fn sha(mut file: File) -> Result<[u8; 32]> {
     let stamp = Stamp::read(&file)?;
@@ -132,6 +136,10 @@ pub struct OriginInfo {
 pub struct Inventory {
     #[serde(skip_serializing_if = "Option::is_none")]
     cache: Option<(String, u64, u64)>,
+    // Logical lengths live in files. Retain the full source stamp for every
+    // staged file whose uncommitted suffix is excluded from the archive.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    oversized: BTreeMap<String, Stamp>,
     origin: Option<OriginInfo>,
     kind: String,
     mapping: BTreeMap<String, String>,
@@ -154,6 +162,7 @@ impl Inventory {
         ensure(!files.is_empty())?;
         Ok(Self {
             files,
+            oversized: BTreeMap::new(),
             cache: None,
             kind: "folder".into(),
             mapping: BTreeMap::new(),
@@ -169,8 +178,30 @@ impl Inventory {
             kind,
             "ollama" | "lmstudio" | "huggingface" | "web"
         ))?;
-        Self::mapped(source, kind, mapping, None)
+        Self::mapped(source, kind, mapping, None, &BTreeMap::new())
     }
+    /// Only for completed pinned downloads. The caller must compare every
+    /// digest with the transfer result before handing this inventory to archive.
+    pub fn downloaded(
+        source: &Directory,
+        kind: &str,
+        mapping: BTreeMap<String, String>,
+        lengths: &BTreeMap<String, u64>,
+    ) -> Result<Self> {
+        ensure(
+            matches!(kind, "web" | "huggingface")
+                && mapping.keys().eq(lengths.keys())
+                && mapping
+                    .values()
+                    .all(|path| path.rsplit('/').next() == Some("data.part")),
+        )?;
+        Self::mapped(source, kind, mapping, None, lengths)
+    }
+
+    fn source_stamp(&self, name: &str, stamp: Stamp) -> Stamp {
+        self.oversized.get(name).copied().unwrap_or(stamp)
+    }
+
     /// Hash a provider selection without following links. The source adapter
     /// checks Git object IDs during the initial SHA-256 pass. All later reads
     /// must match those exact bytes and the original snapshot selection.
@@ -179,7 +210,7 @@ impl Inventory {
         let snapshot = source.child("snapshots")?.child(commit)?;
         let id = snapshot.identity();
         let mapping = source.snapshot_objects(commit)?;
-        let mut inv = Self::mapped(source, "hf_cache", mapping, Some(git))?;
+        let mut inv = Self::mapped(source, "hf_cache", mapping, Some(git), &BTreeMap::new())?;
         inv.cache = Some((commit.into(), id.device, id.inode));
         inv.verify_source(source)?;
         snapshot.verify()?;
@@ -198,7 +229,8 @@ impl Inventory {
         } else {
             for (name, path) in &self.mapping {
                 ensure(
-                    Stamp::read(&source.read_path(path)?)? == self.files.get(name).ok_or(BAD)?.0,
+                    Stamp::read(&source.read_path(path)?)?
+                        == self.source_stamp(name, self.files.get(name).ok_or(BAD)?.0),
                 )?;
             }
         }
@@ -218,15 +250,23 @@ impl Inventory {
         kind: &str,
         mapping: BTreeMap<String, String>,
         git: Option<GitBlob>,
+        lengths: &BTreeMap<String, u64>,
     ) -> Result<Self> {
         ensure(crate::paths::payload_set(
             mapping.keys().map(String::as_str),
         ))?;
         let mut files = BTreeMap::new();
+        let mut oversized = BTreeMap::new();
         for (name, origin) in &mapping {
             let mut file = source.read_path(origin)?;
             let stamp = Stamp::read(&file)?;
+            let len = lengths.get(name).copied().unwrap_or(stamp.len);
+            ensure(len <= stamp.len)?;
             let digest = match (git, origin.strip_prefix("blobs/")) {
+                (None, _) if len < stamp.len => {
+                    oversized.insert(name.clone(), stamp);
+                    digest_prefix(file, stamp, len)?
+                }
                 (Some(check), Some(id)) if id.len() == 40 => check(&mut file, stamp.len, id)?,
                 (Some(_), Some(id)) => {
                     let hash = sha(file)?;
@@ -236,10 +276,11 @@ impl Inventory {
                 _ => sha(file)?,
             };
             ensure(Stamp::read(&source.read_path(origin)?)? == stamp)?;
-            files.insert(name.clone(), (stamp, digest));
+            files.insert(name.clone(), (Stamp { len, ..stamp }, digest));
         }
         Ok(Self {
             files,
+            oversized,
             kind: kind.into(),
             cache: None,
             origin: None,
@@ -256,7 +297,13 @@ impl Inventory {
             Self::scan(source)
         } else {
             self.verify_source(source)?;
-            let mut updated = Self::mapped(source, &self.kind, self.mapping.clone(), None)?;
+            let lengths = self
+                .oversized
+                .keys()
+                .map(|name| Ok((name.clone(), self.files.get(name).ok_or(BAD)?.0.len)))
+                .collect::<Result<BTreeMap<_, _>>>()?;
+            let mut updated =
+                Self::mapped(source, &self.kind, self.mapping.clone(), None, &lengths)?;
             self.verify_source(source)?;
             updated.cache = self.cache.clone();
             updated.origin = self.origin.clone();
@@ -1013,11 +1060,14 @@ pub fn archive_tracked(
     for (path, (stamp, hash)) in &plan.files {
         tx.verify()?;
         let f = source.read_path(plan.mapping.get(path).unwrap_or(path))?;
-        ensure(Stamp::read(&f)? == *stamp)?;
+        let physical = plan.source_stamp(path, *stamp);
+        ensure(Stamp::read(&f)? == physical)?;
         let hex = hex_digest(*hash);
         let full = format!("files/{path}");
         if !verified.contains(&full) {
-            payload.copy_tracked(path, f, &hex, |n| transfer(TransferStep::Payload(n)))?;
+            payload.copy_payload(path, f, physical, stamp.len, &hex, |n| {
+                transfer(TransferStep::Payload(n))
+            })?;
             #[cfg(test)]
             publish::crash("save", "file");
         }
@@ -2499,6 +2549,39 @@ fn provider_selection_detects_new_files_and_changed_objects() -> Result<()> {
     object.verify_source(&source)?;
     std::fs::write(temp.join(&name).join("model"), b"changed object")?;
     assert!(object.verify_source(&source).is_err());
+    std::fs::remove_dir_all(temp.join(name))?;
+    Ok(())
+}
+
+#[test]
+fn staged_suffix_remains_bound_to_the_complete_object() -> Result<()> {
+    let temp = std::env::temp_dir().canonicalize()?;
+    let name = format!("rlq-suffix-{}", Uuid::now_v7());
+    let source = Directory::absolute(&temp)?.mkdir(&name)?;
+    source.put_new("data.part", b"model-tail")?;
+    let mapping = BTreeMap::from([("weights.bin".into(), "data.part".into())]);
+    let select = |kind, len| {
+        Inventory::downloaded(
+            &source,
+            kind,
+            mapping.clone(),
+            &BTreeMap::from([("weights.bin".into(), len)]),
+        )
+    };
+    assert!(select("ollama", 5).is_err());
+    assert!(select("web", 11).is_err());
+    let web = select("web", 5)?;
+    assert_eq!(web.total()?, 5);
+    assert_eq!(web.refresh(&source)?, web);
+    assert_eq!(
+        hex_digest(web.files.get("weights.bin").ok_or(BAD)?.1),
+        records::digest(b"model")
+    );
+    let entire = Inventory::selected(&source, "web", mapping.clone())?;
+    assert_eq!(entire.total()?, 10);
+    assert_eq!(select("web", 10)?, entire);
+    std::fs::write(temp.join(&name).join("data.part"), b"model-other")?;
+    assert!(web.refresh(&source).is_err());
     std::fs::remove_dir_all(temp.join(name))?;
     Ok(())
 }
