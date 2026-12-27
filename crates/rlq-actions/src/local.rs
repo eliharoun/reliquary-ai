@@ -3125,18 +3125,26 @@ pub fn independent_check(
     expected: Option<&str>,
 ) -> Result<serde_json::Value> {
     separate(Path::new(model), Path::new(evidence))?;
-    let proof = recovery_proof(&physical(evidence)?, expected)?;
-    let c = proof.scan(&physical(model)?)?;
-    Ok(
-        serde_json::json!({"pin":c.pin,"identity_sha256":proof.identity_sha256,"intact":c.intact(),"damaged_blocks":c.report.damaged_blocks,"deficit":c.report.deficit}),
-    )
+    let folder = physical(evidence)?;
+    let proof = recovery_proof(&folder, expected)?;
+    let (c, external) = proof
+        .scan_with_evidence(&physical(model)?, &folder)
+        .map_err(evidence_error)?;
+    let indexed = external || c.report.index_valid.contains(&true);
+    Ok(serde_json::json!({
+        "pin":c.pin,"identity_sha256":proof.identity_sha256,"intact":c.intact(),
+        "index_valid":c.report.index_valid,"external_index":external,
+        "differing_files":c.report.differing_files,
+        "damaged_blocks":indexed.then_some(c.report.damaged_blocks),
+        "deficit":indexed.then_some(c.report.deficit)
+    }))
 }
 
 pub struct Emergency {
     proof: disk::Proof,
     root: Directory,
     source: Directory,
-    donors: Vec<Directory>,
+    donors: Vec<(Directory, Check)>,
     check: Check,
     destination: Directory,
     leaf: String,
@@ -3201,13 +3209,16 @@ impl Emergency {
                 || dir.identity() == source.identity()
                 || donors
                     .iter()
-                    .any(|other: &Directory| other.identity() == dir.identity())
+                    .any(|(other, _): &(Directory, Check)| other.identity() == dir.identity())
             {
                 return Err(Fault::Invalid);
             }
-            observations.push(digest(&(location(&dir), c.observation))?);
-            donors.push(dir);
+            observations.push(digest(&(location(&dir), &c.observation))?);
+            donors.push((dir, c));
         }
+        proof
+            .preflight_restore(&root, &source, &check, &donors)
+            .map_err(evidence_error)?;
         let mut raw = vec![];
         root.read("model.json")?
             .take((16 << 20) + 1)

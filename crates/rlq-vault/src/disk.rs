@@ -1443,7 +1443,7 @@ pub fn replicate_tracked(
         &reference,
         dir,
         &sources,
-        page(dir, path)?.ok_or(BAD)?,
+        Some(page(dir, path)?.ok_or(BAD)?),
         (&stage, &verified, transfer),
         dir,
         || tx.verify(),
@@ -1471,7 +1471,7 @@ fn materialize(
     reference: &Reference,
     dir: &Directory,
     sources: &[Tree<'_>],
-    reader: Pages,
+    reader: Option<Pages>,
     (stage, verified, transfer): (&Directory, &BTreeSet<String>, Transfer<'_>),
     metadata: &Directory,
     verify: impl Fn() -> Result<()>,
@@ -1503,7 +1503,7 @@ fn materialize(
         }
         Ok(())
     };
-    let result = reference.rescue(&tree, &sources.iter().collect::<Vec<_>>(), reader, |part| {
+    let emit = |part: scan::Replacement<'_>| -> std::result::Result<(), scan::Error> {
         if verified.contains(part.path) {
             return Ok(());
         }
@@ -1519,7 +1519,11 @@ fn materialize(
         transfer(TransferStep::Payload(part.bytes.len() as u64))?;
         pending.extend_from_slice(part.bytes);
         Ok(())
-    })?;
+    };
+    let result = match reader {
+        Some(index) => reference.rescue(&tree, &sources.iter().collect::<Vec<_>>(), index, emit)?,
+        None => reference.copy_whole(&tree, emit)?,
+    };
     flush(&current, offset, &mut pending)?;
     drop(pending);
     transfer(TransferStep::Publish)?;
@@ -1673,15 +1677,42 @@ impl Proof {
         Ok(check)
     }
     pub fn scan(&self, dir: &Directory) -> Result<Check> {
+        self.scan_inner(dir, None).map(|(check, _)| check)
+    }
+    pub fn scan_with_evidence(
+        &self,
+        dir: &Directory,
+        evidence: &Directory,
+    ) -> Result<(Check, bool)> {
+        self.scan_inner(dir, Some(evidence))
+    }
+    fn scan_inner(&self, dir: &Directory, evidence: Option<&Directory>) -> Result<(Check, bool)> {
         let start = observations(dir)?;
         let tree = Tree::open(dir)?;
         let sums = limited(dir, "SHA256SUMS", 16 << 20)?;
-        let report = self.reference.check(
+        let mut report = self.reference.check(
             &tree,
             sums.as_deref(),
             [page(dir, INDEX)?, page(dir, COPY)?],
             |_| Ok(()),
         )?;
+        let mut external = false;
+        if !report.index_valid.contains(&true)
+            && let Some(root) = evidence
+            && let Some(file) = maybe(root.read("index.bin"))?
+        {
+            let mut measured = self.reference.check(
+                &tree,
+                sums.as_deref(),
+                [Some(Pages::new(file)?), None],
+                |_| Ok(()),
+            )?;
+            ensure(measured.index_valid.contains(&true))?;
+            // External hashes locate damage but cannot make local indexes intact.
+            measured.index_valid = report.index_valid;
+            report = measured;
+            external = true;
+        }
         let mut replicas = [Replica::Absent; 4];
         for (slot, path) in replicas.iter_mut().zip([
             "model.json",
@@ -1713,19 +1744,77 @@ impl Proof {
         let observation = records::digest(
             &serde_json::to_vec(&(start, tree.files, dir.identity().inode)).map_err(|_| BAD)?,
         );
-        Ok(Check {
-            pin: self.pin.clone(),
-            report,
-            replicas,
-            snapshot: observation.clone(),
-            observation,
-        })
+        Ok((
+            Check {
+                pin: self.pin.clone(),
+                report,
+                replicas,
+                snapshot: observation.clone(),
+                observation,
+            },
+            external,
+        ))
     }
+    fn restore_reader(
+        evidence: &Directory,
+        dir: &Directory,
+        check: &Check,
+        donors: &[(Directory, Check)],
+    ) -> Result<Option<Pages>> {
+        if let Some(file) = maybe(evidence.read("index.bin"))? {
+            return Pages::new(file).map(Some);
+        }
+        for (folder, found) in
+            std::iter::once((dir, check)).chain(donors.iter().map(|(d, c)| (d, c)))
+        {
+            for (valid, path) in found.report.index_valid.iter().zip([INDEX, COPY]) {
+                if *valid {
+                    return page(folder, path)?.ok_or(BAD).map(Some);
+                }
+            }
+        }
+        ensure(check.report.differing_files == 0 && check.report.lengths_changed == 0)?;
+        Ok(None)
+    }
+
+    /// A source scan without an index only checked whole files. Prove that
+    /// external hashes or donors actually suffice before requesting approval.
+    pub fn preflight_restore(
+        &self,
+        evidence: &Directory,
+        dir: &Directory,
+        check: &Check,
+        donors: &[(Directory, Check)],
+    ) -> Result<()> {
+        if check.report.index_valid.contains(&true) && check.report.deficit == 0 {
+            return Ok(());
+        }
+        if check.report.deficit > 0 && donors.is_empty() {
+            return Err(BAD);
+        }
+        if let Some(reader) = Self::restore_reader(evidence, dir, check, donors)? {
+            let tree = Tree::open(dir)?;
+            let sources = donors
+                .iter()
+                .map(|(d, _)| Tree::open(d))
+                .collect::<Result<Vec<_>>>()?;
+            self.reference
+                .rescue(&tree, &sources.iter().collect::<Vec<_>>(), reader, |_| {
+                    Ok(())
+                })?;
+            tree.stable()?;
+            for source in sources {
+                source.stable()?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn restore(
         &self,
         evidence: &Directory,
         dir: &Directory,
-        donors: &[Directory],
+        donors: &[(Directory, Check)],
         dest: (&Directory, &str),
         check: &Check,
         job: Uuid,
@@ -1741,26 +1830,14 @@ impl Proof {
         ensure(maybe(parent.child(name))?.is_none() && self.scan(dir)? == *check && unchanged()?)?;
         let mut unique = vec![dir.identity()];
         let mut snapshots = vec![];
-        for other in donors {
+        for (other, approved) in donors {
             ensure(!unique.contains(&other.identity()))?;
             unique.push(other.identity());
             let c = self.scan(other)?;
-            ensure(c.replicas == [Replica::Valid; 4])?;
+            ensure(&c == approved && c.replicas == [Replica::Valid; 4])?;
             snapshots.push(Tree::open(other)?);
         }
-        let reader = if let Some(file) = maybe(evidence.read("index.bin"))? {
-            Pages::new(file)?
-        } else {
-            page(
-                dir,
-                if check.report.index_valid.first() == Some(&true) {
-                    INDEX
-                } else {
-                    COPY
-                },
-            )?
-            .ok_or(BAD)?
-        };
+        let reader = Self::restore_reader(evidence, dir, check, donors)?;
         let stage = parent.mkdir(&job.to_string())?;
         stage.mkdir("files")?;
         stage.mkdir("repair")?;

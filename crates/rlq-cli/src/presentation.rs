@@ -761,6 +761,16 @@ pub(super) fn render(data: &Value, details: bool) -> String {
                 }
             }
         }
+        if data.get("external_index") == Some(&Value::Bool(true)) {
+            rows.push(t("kit-external-index"));
+        } else if data.get("damaged_blocks") == Some(&Value::Null)
+            && data.get("index_valid").is_some()
+        {
+            rows.push(t("kit-no-index"));
+            if let Some(count) = data.get("differing_files").and_then(Value::as_u64) {
+                field(&mut rows, "kit-file-count", &count.to_string());
+            }
+        }
         if let Some(count) = data.get("damaged_blocks").and_then(Value::as_u64) {
             field(&mut rows, "bad-blocks", &count.to_string());
         }

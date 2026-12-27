@@ -282,6 +282,8 @@ They cannot establish the descriptor for this command.
 
 Locate the sealed folder under `models` using the location in `list --json`. It contains `model.json`, `SHA256SUMS`, `repair` and `files`. The standalone program requires the exported evidence. Use a fresh path on healthy storage. Add `--from /path/to/other/sealed-folder` to restore from an additional copy of the exact signed record. No original signing key or catalogue is required.
 
+If both local indexes fail, verification uses the exported index to count damaged blocks. Without an authenticated index, only whole-file checks are possible. Restore can also use the surviving index of an explicitly supplied matching donor. If every index is missing or damaged, restore can still rebuild the seal in a new folder when every signed file length and SHA-256 matches. Otherwise it refuses before approval. Recovery previews may read the payload again to check whether the available blocks suffice.
+
 If you kept the SHA-256 of `identity.json` separately at export, add `--identity-sha256 HASH` to each command below. Use the 64 lowercase hexadecimal characters from your independent copy. A checksum taken from the folder you are checking cannot establish its origin. When using `--apply-plan`, repeat the same checksum on the command line. If you move or replace the evidence, review a new plan.
 
 ```sh

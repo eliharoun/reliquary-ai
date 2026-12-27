@@ -17,7 +17,7 @@ def exercise(root):
             stdin=subprocess.DEVNULL, capture_output=True, timeout=45)
         assert result.returncode == code, (args, result.returncode, result.stdout[:500], result.stderr[-200:])
         if plain:
-            return result.stdout.decode()
+            return (result.stderr if code else result.stdout).decode()
         return json.loads(result.stdout)["error" if code else "data"]
 
     src.mkdir()
@@ -39,11 +39,48 @@ def exercise(root):
     run(*verify, "--identity-sha256", digest[:-1], code=2)
     assert run(*verify, *pin)["identity_sha256"] == digest
     assert digest in run(*verify, *pin, plain=True)
+    donor = root/"donor"
+    shutil.copytree(model, donor)
+    (donor/"repair"/"index.bin").write_bytes(b"broken")
     (model/"files"/"weights").write_bytes(b"X"+payload[1:])
     assert not run(*verify, *pin, code=6)["inspection"]["intact"]
     for name in ("index.bin", "index.copy.bin"):
         (model/"repair"/name).write_bytes(b"broken")
-    run("restore", model, "--evidence", no_index, "--to", dest, "--yes", code=6)
+    report = run(*verify, *pin, code=6)["inspection"]
+    assert report["damaged_blocks"] == 1 and report["deficit"] == 0
+    assert report["external_index"] and report["index_valid"] == [False, False]
+    unknown = run("verify", model, "--evidence", no_index, code=6)["inspection"]
+    assert unknown["damaged_blocks"] is None and unknown["deficit"] is None
+    assert unknown["differing_files"] == 1 and not unknown["external_index"]
+    assert "verified exported index" in run(*verify, code=6, plain=True)
+    assert "Block counts are unknown" in run("verify", model, "--evidence", no_index, code=6, plain=True)
+    minimal = ["restore", model, "--evidence", no_index]
+    before = set(root.iterdir())
+    for flag in ("--dry-run", "--yes"):
+        run(*minimal, "--to", dest, flag, code=6)
+    assert set(root.iterdir()) == before
+    rescued = root/"donor-result"
+    with_donor = [*minimal, "--from", donor, "--to", rescued]
+    run(*with_donor, "--dry-run")
+    assert not rescued.exists()
+    assert run(*with_donor, "--yes")["intact"]
+    assert (rescued/"files"/"weights").read_bytes() == payload
+    saved.write_text(json.dumps(run(*minimal, "--from", donor, "--to", dest, "--dry-run")))
+    (donor/"files"/"weights").write_bytes(b"Y"+payload[1:])
+    run(*minimal, "--from", donor, "--to", dest, "--yes", "--apply-plan", saved, code=4)
+    (donor/"files"/"weights").write_bytes(payload)
+    (donor/"repair"/"index.copy.bin").write_bytes(b"broken")
+    run(*with_donor, "--dry-run", code=4)
+    run(*minimal, "--from", donor, "--to", dest, "--dry-run", code=6)
+    intact = root/"intact-result"
+    (donor/"repair"/"recovery.bin").write_bytes(b"broken")
+    whole = ["restore", donor, "--evidence", no_index, "--to", intact]
+    run(*whole, "--dry-run")
+    assert not intact.exists()
+    assert run(*whole, "--yes")["intact"]
+    assert run("verify", intact, "--evidence", no_index)["intact"]
+    assert (intact/"files"/"weights").read_bytes() == payload
+    assert (donor/"repair"/"recovery.bin").read_bytes() == b"broken"
     assert not dest.exists()
     run(*restore, "--identity-sha256", "0"*64, "--yes", code=6)
     plan = run(*restore, "--dry-run")

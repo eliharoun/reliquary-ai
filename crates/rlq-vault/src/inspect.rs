@@ -245,7 +245,8 @@ impl Integrity<'_> {
         result.recovery_length_changed = recovery_size != Some(self.layout.recovery_bytes());
         let Some(mut index) = chosen else {
             for (entry, len) in self.files.iter().zip(lengths) {
-                if len != Some(entry.length) || whole(source, entry)? != entry.hash {
+                if len != Some(entry.length) || whole(source, entry, &mut |_| Ok(()))? != entry.hash
+                {
                     result.differing_files += 1;
                 }
             }
@@ -332,7 +333,11 @@ impl Integrity<'_> {
     }
 }
 
-fn whole(source: &impl Snapshot, entry: &Entry) -> Result<Hash> {
+fn whole(
+    source: &impl Snapshot,
+    entry: &Entry,
+    stage: &mut impl FnMut(Replacement<'_>) -> Result<()>,
+) -> Result<Hash> {
     let mut buf = [0; BLOCK];
     let mut sha = Sha256::new();
     let mut offset = 0;
@@ -340,7 +345,12 @@ fn whole(source: &impl Snapshot, entry: &Entry) -> Result<Hash> {
         let n = (entry.length - offset).min(BLOCK as u64);
         let part = buf.get_mut(..n as usize).ok_or(Error::Conflict)?;
         source.read_exact(&entry.path, offset, part)?;
-        sha.update(part);
+        sha.update(&*part);
+        stage(Replacement {
+            path: &entry.path,
+            offset,
+            bytes: part,
+        })?;
         offset += n;
     }
     Ok(sha.finalize().into())
@@ -645,6 +655,27 @@ pub struct Rescue {
     pub reconstructed: u64,
 }
 impl Reference {
+    /// Only for an unpublished destination. Recheck every signed length and
+    /// SHA-256 as bytes are staged, without consulting unauthenticated parity.
+    #[cfg(unix)]
+    pub(crate) fn copy_whole(
+        &self,
+        source: &impl Snapshot,
+        mut stage: impl FnMut(Replacement<'_>) -> Result<()>,
+    ) -> Result<Rescue> {
+        if !self.confirmed {
+            return Err(Error::Record(records::Fault::Unconfirmed));
+        }
+        for file in &self.files {
+            if source.length(&file.path)? != Some(file.length)
+                || whole(source, file, &mut stage)? != file.hash
+            {
+                return Err(Error::Conflict);
+            }
+        }
+        Ok(Rescue::default())
+    }
+
     /// Donor metadata and identities must be checked by the host. This method
     /// verifies every supplied byte against the reference index independently.
     /// The sink must be a fresh unpublished staging tree, verified before promotion.
