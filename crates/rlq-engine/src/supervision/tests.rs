@@ -181,8 +181,7 @@ fn watcher() -> Test {
     let generation = rlq_vault::layout::Vault::open(Directory::absolute(&vault_path)?)?
         .generation(&vault_path)?;
     let mut spec = Launch {
-        #[cfg(target_os = "linux")]
-        release: linux_release::Approved::fixture(),
+        release: owner_release::Approved::fixture(),
         #[cfg(target_os = "macos")]
         developer_team: "A1B2C3D4E5".into(),
         #[cfg(target_os = "linux")]

@@ -202,8 +202,13 @@ impl Assets {
             return Err(DENY.into());
         }
         #[cfg(target_os = "linux")]
+        namespace::native::require_user()?;
+        #[cfg(target_os = "linux")]
+        let accepted_landlock = spec.accepted_landlock;
+        #[cfg(target_os = "macos")]
+        let accepted_landlock = false;
+        watcher.check()?;
         {
-            namespace::native::require_user()?;
             // Repeat the signed selection after probing. The approved
             // fingerprints are independent of all vault and cache inputs.
             let versions = self.generation.runtime_versions().map_err(|_| DENY)?;
@@ -218,17 +223,14 @@ impl Assets {
                 .recheck_selection(&versions, &home, &spec.payload)?;
             if !spec.release.matches(
                 &candidate,
-                std::env::consts::ARCH,
+                (std::env::consts::OS, std::env::consts::ARCH),
                 method,
-                spec.accepted_landlock,
+                accepted_landlock,
             ) {
                 return Err(DENY.into());
             }
         }
-        #[cfg(target_os = "macos")]
-        if !matches!(method, crate::isolation::Method::MacSandbox) {
-            return Err(DENY.into());
-        }
+        watcher.check()?;
         #[cfg(target_os = "macos")]
         signature::verify(&spec.code, tree, root, &spec.developer_team, || {
             watcher.check()
