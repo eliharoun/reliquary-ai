@@ -1,4 +1,5 @@
 //! Parse bounded JSON before interpreting any record. Never re-encode sealed bytes.
+mod derived;
 use crate::paths;
 use base64::prelude::*;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
@@ -186,7 +187,7 @@ impl Manifest {
         let kind = string(source, "kind")?;
         require(matches!(
             kind,
-            "huggingface" | "web" | "folder" | "ollama" | "lmstudio" | "hf_cache"
+            "huggingface" | "web" | "folder" | "ollama" | "lmstudio" | "hf_cache" | "derived"
         ))?;
         if kind == "huggingface" {
             require(hex(string(source, "revision")?, 40))?;
@@ -262,6 +263,9 @@ impl Manifest {
         ] {
             let v = obj.get(key).ok_or(Fault::Invalid)?;
             require(v.is_null() || v.as_str().is_some_and(|name| paths.contains(name)))?;
+        }
+        if kind == "derived" {
+            derived::validate(&data, source, variant, licence, files)?;
         }
         let layout = rlq_repair::Layout::new(&lengths).map_err(|_| Fault::Overflow)?;
         Ok(Self { data, sums, layout })
