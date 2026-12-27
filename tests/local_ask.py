@@ -24,6 +24,8 @@ def trial(root,provider,port,inventory,chat):
             body=doc if isinstance(doc, bytes) else json.dumps(doc).encode()
             self.send_response(200)
             self.send_header("Content-Type","application/json")
+            if mode=="conflicting-media":
+                self.send_header("Content-Type","text/plain")
             self.send_header("Content-Length",str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -48,6 +50,11 @@ def trial(root,provider,port,inventory,chat):
             if mode=="name-conflict":
                 item["name"]="other"
             payload={"models":[item]}
+            if mode=="inventory-error" or (mode=="late-error" and len(requests)>1):
+                payload["error"]="inventory unavailable"
+            if mode=="conflicting-key":
+                item["key"]="other"
+                payload["models"].append({"key":model,"type":"llm","loaded_instances":[]})
             if mode=="remote-inventory":
                 payload["remote"]=True
             self.send(payload)
@@ -105,6 +112,17 @@ def trial(root,provider,port,inventory,chat):
                 msg["content"]="{"
             envelope={"model":model,"done":True,"message":msg} if provider=="ollama" else {
                 "model":model,"choices":[{"finish_reason":"stop","message":msg}]}
+            if mode=="incomplete":
+                if provider=="ollama":
+                    envelope["done"]=False
+                else:
+                    envelope["choices"][0]["finish_reason"]="length"
+            if mode=="tool-envelope":
+                msg["tool_calls"]=[{}]
+            if mode=="provider-error":
+                envelope["error"]="generation failed"
+            if mode=="mixed-envelope":
+                envelope["choices" if provider=="ollama" else "message"]=[]
             if mode=="ambiguous":
                 self.send(b'{"model":"external",'+json.dumps(envelope).encode()[1:])
                 return
@@ -200,10 +218,17 @@ def trial(root,provider,port,inventory,chat):
         run(code=10)
         assert not requests
         cmd[-1]=endpoint
-        for mode in ("unknown","remote","remote-inventory","nested-inventory"):
+        mode="conflicting-media"
+        run(code=5)
+        assert requests==[(inventory,None)]
+        if provider=="lmstudio":
+            mode="conflicting-key"
             run(code=10)
             assert requests==[(inventory,None)]
-        for mode in ("nested-reply","ambiguous","nested-changed"):
+        for mode in ("unknown","remote","remote-inventory","nested-inventory","inventory-error"):
+            run(code=10)
+            assert requests==[(inventory,None)]
+        for mode in ("nested-reply","ambiguous","nested-changed","late-error","provider-error","mixed-envelope","incomplete","tool-envelope"):
             run("--allow-inventory",code=10)
             assert [r[0] for r in requests]==[inventory,chat,inventory]
         mode="ordinary-text"

@@ -62,6 +62,12 @@ fn request(endpoint: &str, body: Option<&Value>) -> Result<Vec<u8>> {
         if response.status() != reqwest::StatusCode::OK
             || response.headers().contains_key(header::CONTENT_ENCODING)
             || response.content_length().is_some_and(|n| n > limit as u64)
+            || response
+                .headers()
+                .get_all(header::CONTENT_TYPE)
+                .iter()
+                .count()
+                != 1
             || !response
                 .headers()
                 .get(header::CONTENT_TYPE)

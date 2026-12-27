@@ -40,7 +40,7 @@ pub struct Request {
 }
 impl Provider {
     #[cfg(any(test, unix))]
-    fn decode(&self, doc: &Value) -> Result<Reply> {
+    fn content<'a>(&self, doc: &'a Value) -> Result<&'a str> {
         if doc.get("error").is_some() {
             return Err(Fault::Invalid);
         }
@@ -76,13 +76,10 @@ impl Provider {
         {
             return Err(Fault::Restricted);
         }
-        parse_reply(
-            message
-                .get("content")
-                .and_then(Value::as_str)
-                .ok_or(Fault::Invalid)?
-                .as_bytes(),
-        )
+        message
+            .get("content")
+            .and_then(Value::as_str)
+            .ok_or(Fault::Invalid)
     }
     pub fn request(&self, model: &str, context: &Value) -> Result<Request> {
         if model.is_empty()
@@ -265,10 +262,18 @@ fn run(
         // A missing, ambiguous or foreign identity is a transport failure.
         // Only a reply inside a verified envelope may consume the retry.
         let doc = crate::strict_object(&raw).map_err(|_| Fault::Restricted)?;
-        if doc.get("model").and_then(Value::as_str) != Some(model) || remote(&doc) {
+        let conflicting = match provider {
+            Provider::Ollama => "choices",
+            Provider::LmStudio => "message",
+        };
+        if doc.get("model").and_then(Value::as_str) != Some(model)
+            || remote(&doc)
+            || doc.get(conflicting).is_some()
+        {
             return Err(Fault::Restricted);
         }
-        Ok(provider.decode(&doc))
+        let content = provider.content(&doc).map_err(|_| Fault::Restricted)?;
+        Ok(parse_reply(content.as_bytes()))
     })
 }
 
@@ -379,22 +384,22 @@ fn reject_incomplete_or_ambiguous_envelopes() {
     let choice = json!({"finish_reason":"stop","message":message});
     assert!(
         Provider::LmStudio
-            .decode(&json!({"choices":[choice]}))
+            .content(&json!({"choices":[choice]}))
             .is_ok()
     );
     assert!(
         Provider::LmStudio
-            .decode(&json!({"choices":[choice,choice]}))
+            .content(&json!({"choices":[choice,choice]}))
             .is_err()
     );
     assert!(
         Provider::LmStudio
-            .decode(&json!({"choices":[{"finish_reason":"length","message":message}]}))
+            .content(&json!({"choices":[{"finish_reason":"length","message":message}]}))
             .is_err()
     );
     assert!(
         Provider::Ollama
-            .decode(&json!({"done":false,"message":message}))
+            .content(&json!({"done":false,"message":message}))
             .is_err()
     );
     if let Some(obj) = message.as_object_mut() {
@@ -402,7 +407,7 @@ fn reject_incomplete_or_ambiguous_envelopes() {
     }
     assert!(
         Provider::Ollama
-            .decode(&json!({"done":true,"message":message}))
+            .content(&json!({"done":true,"message":message}))
             .is_err()
     );
 }

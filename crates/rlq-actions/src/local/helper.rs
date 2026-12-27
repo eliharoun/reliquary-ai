@@ -293,7 +293,7 @@ impl Context {
 pub(super) use crate::brain::remote;
 #[cfg(feature = "https")]
 pub(super) fn loaded(provider: &str, model: &str, doc: &Value) -> Result<String> {
-    if remote(doc) {
+    if remote(doc) || doc.get("error").is_some() || !matches!(provider, "ollama" | "lmstudio") {
         return Err(Fault::Restricted);
     }
     let mut found = None;
@@ -302,6 +302,9 @@ pub(super) fn loaded(provider: &str, model: &str, doc: &Value) -> Result<String>
         .and_then(Value::as_array)
         .ok_or(Fault::Invalid)?
     {
+        if item.get("error").is_some() {
+            return Err(Fault::Restricted);
+        }
         let identity = if provider == "ollama" {
             let selected = item.get("model").and_then(Value::as_str) == Some(model);
             if item
@@ -332,6 +335,10 @@ pub(super) fn loaded(provider: &str, model: &str, doc: &Value) -> Result<String>
                 .iter()
                 .filter(|v| v.get("id").and_then(Value::as_str) == Some(model));
             if instances.next().is_none() {
+                // A second model key must not alias a loaded instance ID.
+                if item.get("key").and_then(Value::as_str) == Some(model) {
+                    return Err(Fault::Restricted);
+                }
                 continue;
             }
             if instances.next().is_some() || item.get("type").and_then(Value::as_str) != Some("llm")
