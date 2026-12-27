@@ -246,6 +246,27 @@ impl<'a> ConversionPlan<'a> {
             &serde_json::to_vec(&(ids, &self.inventory, &self.stamps)).map_err(|_| Payload)?,
         ))
     }
+    pub fn members(&self) -> Vec<(String, u64, String)> {
+        let mut files = vec![
+            (
+                "conversion.json".to_owned(),
+                self.raw.len() as u64,
+                records::digest(&self.raw),
+            ),
+            (
+                "conversion.json.sig".to_owned(),
+                self.sig.len() as u64,
+                records::digest(&self.sig),
+            ),
+        ];
+        files.extend(
+            self.kit
+                .files
+                .iter()
+                .map(|(path, m)| (format!("payload/{path}"), m.size, m.sha256.clone())),
+        );
+        files
+    }
     pub fn evidence(&self) -> ConversionEvidence {
         ConversionEvidence {
             release: self.kit.release.clone(),

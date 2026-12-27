@@ -2304,6 +2304,31 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "add_conversion",
+            "type": "string"
+          },
+          "signer": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "version",
+          "target",
+          "signer"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "add_engine",
             "type": "string"
           },
@@ -4389,6 +4414,31 @@
               "all",
               "to",
               "missing_digests"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "add_conversion",
+                "type": "string"
+              },
+              "signer": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "version",
+              "target",
+              "signer"
             ],
             "type": "object"
           },

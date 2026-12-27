@@ -196,6 +196,18 @@ fn summary(p: &Plan) -> String {
                 field(&mut rows, "engine-fetch-missing", name);
             }
         }
+        Input::AddConversion {
+            version,
+            target,
+            signer,
+        } => {
+            field(&mut rows, "engine-release", version);
+            field(&mut rows, "engine-target", target);
+            field(&mut rows, "engine-signer", signer);
+            for item in &p.files {
+                field(&mut rows, "engine-archive", &item.path);
+            }
+        }
         Input::AddEngine {
             version,
             signer,

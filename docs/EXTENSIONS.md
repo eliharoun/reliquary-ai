@@ -75,6 +75,8 @@ Hash the candidate through the original file handle. Check file stamps, director
 
 ### Conversion kit storage
 
+The Unix CLI accepts `engines add convert-kit --release VERSION --target TRIPLE --from DIRECTORY --verify-key KEY`. It checks the installed source under `engines/llama.cpp/VERSION` and publishes one new `engines/convert-kit/VERSION/TRIPLE` directory by exclusive rename. Plans require the original command inputs, retain only a signer fingerprint and local binding digest for the external selection, and account for reserve, repair and scratch space. The writer checks the named vault, approving profile and expiry through installation. Verify the staged and installed inventories and recovery data independently. A failed operation may leave private staging data or an unconfirmed result after promotion.
+
 The private staging API accepts a local directory containing only `conversion.json`, `conversion.json.sig` and a flat `payload` directory. Use a separately confirmed Ed25519 public key. The signature covers ASCII `Reliquary-ai conversion kit v1`, one LF byte and the exact inventory bytes. Store 88 bytes of padded standard base64 without whitespace. A runtime signature cannot authorise a kit.
 
 The JSON object contains exactly these fields.

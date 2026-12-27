@@ -70,6 +70,7 @@ jobs:
           python3 -B tests/local_ask.py
           python3 -B tests/runtime_inventory.py
           python3 -B tests/engine_add.py
+          python3 -B tests/conversion_kit.py
           cargo test --offline --locked -p rlq-engine --features gateway-http socket_policy -- --ignored
           python3 -B tests/backup.py
           python3 -B tests/default_vault.py

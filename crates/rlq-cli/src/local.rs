@@ -1316,12 +1316,19 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             action:
                 EngineCmd::Add {
                     version,
+                    release,
                     from,
                     verify_key,
                     target,
                     all,
                 },
-        }) => cx.select_engine_add(version, from, verify_key, target, all)?,
+        }) => match (version.as_str(), release) {
+            ("convert-kit", Some(tag)) if !all => {
+                cx.select_conversion(tag, target.ok_or(Fault::Invalid)?, from, verify_key)?
+            }
+            (_, None) => cx.select_engine_add(version, from, verify_key, target, all)?,
+            _ => return Err(Fault::Invalid),
+        },
         Some(Cmd::Engines {
             action:
                 EngineCmd::Cache {
@@ -1854,6 +1861,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         } => vec![t("engine-external-risk"), t("engine-repair-risk")],
         Input::RepairEngine { .. } => vec![t("engine-repair-risk")],
         Input::FetchEngine { .. } => vec![t("engine-fetch-risk")],
+        Input::AddConversion { .. } => vec![t("conversion-risk")],
         Input::AddEngine {
             missing_digests,
             reuse_staged,

@@ -1,5 +1,6 @@
 mod adoption;
 mod backup_check;
+mod conversion;
 mod engine_add;
 pub use engine_add::EngineRequest;
 mod engine_cache;
@@ -1075,6 +1076,19 @@ impl Context {
                     fetch.peak,
                 )
             }
+            Input::AddConversion { .. } => {
+                let review = self.conversion_review(&input, None)?;
+                copy_bytes = review.bytes;
+                files = review.files;
+                effect = Effect::Costly;
+                cache_destination = Some(review.destination);
+                (
+                    review.root,
+                    Some(review.vault.to_string()),
+                    review.baseline,
+                    review.peak,
+                )
+            }
             Input::AddEngine { version, .. } => {
                 let review = self.bundle_review(&input, None)?;
                 if catalogue
@@ -1616,6 +1630,7 @@ impl Context {
                         }
                         | Input::FetchEngine { .. }
                         | Input::AddEngine { .. }
+                        | Input::AddConversion { .. }
                         | Input::ChatHistory {
                             enabled: Some(true)
                         }
@@ -1642,9 +1657,9 @@ impl Context {
                 | Input::AddEngine { version, .. } => {
                     format!("VAULT/engines/llama.cpp/{version}")
                 }
-                Input::ImportOllama { .. } | Input::CacheEngine { .. } => {
-                    cache_destination.ok_or(Fault::Invalid)?
-                }
+                Input::AddConversion { .. }
+                | Input::ImportOllama { .. }
+                | Input::CacheEngine { .. } => cache_destination.ok_or(Fault::Invalid)?,
                 Input::SaveComparison { .. } => {
                     format!("RELIQUARY_HOME/{}", compare::delivery::name(id))
                 }
@@ -2021,6 +2036,22 @@ impl Context {
                 reused_bytes = Some(fetch.reused);
                 emit("promoted", None, total);
                 (fetch.vault, None)
+            }
+            Input::AddConversion { .. } => {
+                let review = self.conversion_review(
+                    effective,
+                    Some((
+                        EngineApproval {
+                            plan: p,
+                            verify_profile: &verify_profile,
+                        },
+                        host,
+                        id,
+                        &catalogue,
+                    )),
+                )?;
+                emit("promoted", None, review.bytes);
+                (review.vault, None)
             }
             Input::AddEngine { .. } => {
                 let review = self.bundle_review(

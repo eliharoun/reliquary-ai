@@ -67,6 +67,8 @@ help = Reliquary-ai · Local model archives
     engines fetch VERSION --from RECORDS --to FOLDER --verify-key KEY
         Options include --target TARGET or --all and --resume-from PARTIAL.
     engines add VERSION --from DIRECTORY --verify-key KEY [--target TARGET | --all]
+    engines add convert-kit --release VERSION --target TRIPLE
+        --from DIRECTORY --verify-key KEY
     engines cache VERSION TARGET --verify-key KEY
                                Copy signed data into private local storage.
                                --check contacts GitHub for release metadata.
@@ -605,6 +607,7 @@ retry-direct = Select the same vault and set RELIQUARY_SOURCE to the original HT
 retry-pinned = Select the same vault. Review the preview for the pinned revision before approving. Verified parts can be reused.
 
 plan-engines-add = Store a signed engine version and its source in this vault
+conversion-risk = Confirm the signer independently. This stores private Python, wheel, script and licence files with recovery data. Package compatibility and offline operation remain unverified. No code will run.
 engine-add-risk = Confirm the signing key independently. This stores non-executable data and recovery files. This computer signs and keeps local recovery records, creating a private key if needed. No launch is authorised.
 engine-commit = Source commit
 engine-archive = Reviewed archive

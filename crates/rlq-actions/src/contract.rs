@@ -148,6 +148,11 @@ pub enum Input {
         annotation: Option<String>,
         missing_digests: Vec<String>,
     },
+    AddConversion {
+        version: String,
+        target: String,
+        signer: String,
+    },
     AddEngine {
         version: String,
         staging: String,
@@ -330,6 +335,7 @@ impl Input {
             Self::RemoveEngine { .. } => "engines.remove",
             Self::RepairEngine { .. } => "engines.repair",
             Self::FetchEngine { .. } => "engines.fetch",
+            Self::AddConversion { .. } => "engines.add-conversion",
             Self::AddEngine { .. } => "engines.add",
             Self::ImportOllama { .. } => "ollama.import",
             Self::CacheEngine { clear: true, .. } => "engines.clear-cache",

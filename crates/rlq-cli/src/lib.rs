@@ -327,6 +327,8 @@ enum EngineCmd {
     Add {
         version: String,
         #[arg(long)]
+        release: Option<String>,
+        #[arg(long)]
         from: PathBuf,
         #[arg(long)]
         verify_key: String,

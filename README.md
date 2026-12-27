@@ -625,6 +625,27 @@ An interrupted add may leave receipts without an installed version. Check
 local identity key if needed. Forgetting the vault removes those receipts.
 A completed installation does not establish that a runtime can safely run.
 
+### Store a conversion kit offline
+
+On macOS or Linux, use a separately confirmed public key and an installed
+llama.cpp source archive signed with that key. Select the same release and
+one target triple from the recovery matrix. Keep the external
+[kit directory](docs/EXTENSIONS.md#conversion-kit-storage) separate from
+the vault and profile. Save the preview outside all three.
+
+```sh
+rlq --offline --json engines add convert-kit --release VERSION --target TRIPLE --from DIRECTORY --verify-key KEY --dry-run > kit-plan.json
+rlq --offline --apply-plan kit-plan.json --yes engines add convert-kit --release VERSION --target TRIPLE --from DIRECTORY --verify-key KEY
+```
+
+Review the signer fingerprint, destination, file hashes and space before
+the second command. Keep the inputs stationary. The command stores
+private files and repair data in `engines/convert-kit/VERSION/TRIPLE`.
+An existing target blocks installation. Interrupted writes may leave
+private staging data. A failure after promotion may leave a directory
+that requires inspection. Python and wheel archives remain unopened.
+No environment is installed, and model conversion is unavailable.
+
 ### Repair a stored runtime version
 
 By default, use the installation computer with its original private catalogue
