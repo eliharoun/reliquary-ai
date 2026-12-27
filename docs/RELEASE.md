@@ -69,6 +69,10 @@ From Stage 2 prepend instructions for double-clicking Start on Windows.cmd or St
 - Use semantic versioning. Vault format, repair format, action schema and program versions evolve independently. Keep a read-only sealed fixture per released format. New readers must read all older formats. Migrations require written plans, verified backups, compatibility tests and authorisation. Never mutate original signed evidence in place to upgrade.
 - Maintain README, SECURITY.md, CONTRIBUTING.md, LICENSE, CHANGELOG.md and NOTICE as needed. Record a private release checklist including outstanding limitations. Do not copy competitor code without licence review and required attribution. Optional benchmarking may compare [darsay](https://pypi.org/project/darsay/), [ModelArk](https://github.com/Auspex-Aerie/modelark), [llm-preserver](https://github.com/bbirkinbine/llm-preserver), [model-mirror](https://github.com/xlr8harder/model-mirror) and [PAR2](https://github.com/Parchive/par2cmdline) under identical documented conditions. Avoid unsupported claims of uniqueness.
 
+### Local rehearsal storage
+
+Run `python3 -B tests/rehearsal.py` with at least 5 GiB free. The working directory under `target/.building-*` contains temporary builds and incomplete results. Use only the final `target/rehearsal-*/verified` directory printed after the checks succeed. Abrupt process termination can leave temporary data. The final directory retains test signatures, both archives, manifests, test verification material and any tested offline media. The extracted source tree, Cargo build and cache are temporary. Test signatures have no production authority.
+
 ## Stop for the owner
 
 1. Before publishing a repository, release, package, website, installer, formula, public report or other external artifact. Keep commits local until explicitly authorised to push.

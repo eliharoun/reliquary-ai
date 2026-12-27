@@ -9,6 +9,23 @@ import tempfile
 ROOT = Path.cwd()
 
 
+@contextmanager
+def rehearsal_workspace(parent):
+    """Keep build files private and retain results only after all checks finish."""
+    if parent.is_symlink() or not parent.is_dir():
+        raise ValueError(parent)
+    with tempfile.TemporaryDirectory(prefix=".building-",dir=parent) as tmp:
+        scratch = Path(tmp)
+        evidence = scratch/"evidence"
+        evidence.mkdir(mode=0o700)
+        yield scratch, evidence
+        if evidence.is_symlink() or not evidence.is_dir():
+            raise ValueError(evidence)
+        destination = Path(tempfile.mkdtemp(prefix="rehearsal-",dir=parent))/"verified"
+        evidence.rename(destination)
+        print("Private rehearsal output",destination.relative_to(parent),flush=True)
+
+
 def public_header(item):
     if not (item.isfile() or item.isdir()):
         raise ValueError(item.name)
@@ -41,6 +58,23 @@ def check_bytes(data):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
+        for fail in (True, False):
+            try:
+                with rehearsal_workspace(root) as (scratch, evidence):
+                    (scratch/"build").mkdir()
+                    (scratch/"build"/"temporary").write_bytes(b"intermediate")
+                    (evidence/"fixture").write_bytes(b"retained")
+                    if fail:
+                        raise InterruptedError
+            except InterruptedError:
+                assert fail
+            assert not scratch.exists()
+            if fail:
+                assert not list(root.iterdir())
+            else:
+                saved, = root.glob("rehearsal-*/verified")
+                assert (saved/"fixture").read_bytes()==b"retained"
+                assert not (saved/"build").exists()
         for mode, expect in [(0o644, 0o600), (0o755, 0o700)]:
             source = root / "sample"
             source.write_bytes(b"test fixture")

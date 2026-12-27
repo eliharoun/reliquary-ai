@@ -1,7 +1,7 @@
 """Private native development rehearsal. Never reads a signing identity."""
 from pathlib import Path
 import hashlib
-from portable_archive import check_bytes, check_header, private_archive, public_header
+from portable_archive import check_bytes, check_header, private_archive, public_header, rehearsal_workspace
 import json
 import os
 import shutil
@@ -16,14 +16,8 @@ if not __debug__:
     raise RuntimeError("The rehearsal requires Python assertions")
 
 ROOT = Path.cwd()
-OUT = Path(tempfile.mkdtemp(prefix="rehearsal-", dir=ROOT/"target"))
-BUILT = OUT/"build/release"
 NAMES = ("rlq", "reliquary", "rlq-recover")
-KIT = OUT / "kit"
-SOURCE = KIT / "source"
-SOURCE.mkdir(parents=True)
 CARGO = shutil.which("cargo")
-assert CARGO and shutil.disk_usage(OUT).free >= 5 << 30
 
 
 def run(*args, **kw):
@@ -132,12 +126,12 @@ def prepare():
     vendor = run(CARGO, "vendor", "--locked", "--offline", "vendor",
                  cwd=SOURCE, stdout=subprocess.PIPE)
     (SOURCE/".cargo/config.toml").write_bytes(vendor.stdout)
-    env = dict(os.environ, CARGO_HOME=str(OUT/"empty-cache"),
-               CARGO_TARGET_DIR=str(OUT/"build"), CARGO_NET_OFFLINE="true")
+    env = dict(os.environ, CARGO_HOME=str(WORK/"empty-cache"),
+               CARGO_TARGET_DIR=str(WORK/"build"), CARGO_NET_OFFLINE="true")
     for name in ("RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "RUSTFLAGS",
                  "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_TARGET", "CARGO_BUILD_RUSTFLAGS"):
         env.pop(name, None)
-    env["CARGO_ENCODED_RUSTFLAGS"] = f"--remap-path-prefix={OUT}=/reliquary-build"
+    env["CARGO_ENCODED_RUSTFLAGS"] = f"--remap-path-prefix={WORK}=/reliquary-build"
     meta = run(CARGO, "metadata", "--frozen", "--format-version", "1",
                cwd=SOURCE, env=env, stdout=subprocess.PIPE)
     packages = json.loads(meta.stdout)["packages"]
@@ -180,7 +174,7 @@ def prepare():
 
 def sign_test(target):
     manifest = OUT/"artifacts.json"
-    manifest.write_text(json.dumps({str(p.relative_to(OUT)): digest(p)
+    manifest.write_text(json.dumps({str(p.relative_to(WORK)): digest(p)
                                    for p in sorted(KIT.rglob("*")) if p.is_file()},
                                   sort_keys=True))
     with tempfile.TemporaryDirectory() as tmp:
@@ -251,7 +245,7 @@ def sign_test(target):
         with tempfile.TemporaryDirectory() as tmp:
             kit_media.exercise(BUILT/"rlq",media,key,Path(tmp).resolve(),target)
         print("Signed offline media verified on vault creation",target,flush=True)
-    print("Private kit", OUT.name, digest(OUT/"local-kit.tar.gz"), flush=True)
+    print("Private kit SHA-256", digest(OUT/"local-kit.tar.gz"), flush=True)
 
 
 def recovery_test(root):
@@ -392,6 +386,13 @@ def collisions():
 
 
 if __name__ == "__main__":
-    host = prepare()
-    collisions()
-    sign_test(host)
+    parent = ROOT/"target"
+    assert CARGO and shutil.disk_usage(parent).free >= 5 << 30
+    with rehearsal_workspace(parent) as (WORK, OUT):
+        BUILT = WORK/"build/release"
+        KIT = WORK/"kit"
+        SOURCE = KIT/"source"
+        SOURCE.mkdir(parents=True)
+        host = prepare()
+        collisions()
+        sign_test(host)
