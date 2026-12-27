@@ -1055,8 +1055,10 @@ are tracked separately. Local hints store no source URL or credential.
 
 An “Unverified staging folder” warning means this machine has no matching
 save or copy record for a job folder. This can happen on another machine,
-after an early interruption or when a retry needed a fresh folder. Listing
-only reads the folder name. It cannot determine which model was involved.
+after an early interruption, when a retry needed a fresh folder or when a
+different folder now has the same name. Listing checks the folder identity
+against local records without opening its contents. This warning cannot
+identify the model or establish whether any data is reusable.
 Keep the folder untouched and check the original machine's records.
 Incomplete temporary data can still occupy space. Never move it into
 `models` manually.

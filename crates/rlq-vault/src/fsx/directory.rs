@@ -663,6 +663,16 @@ impl Directory {
         files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         Ok(files)
     }
+    /// Diagnostic only. Never open an unverified staging folder or grant reuse.
+    pub(crate) fn matches_child_inode(&self, name: &str, inode: u64) -> Result<bool> {
+        self.verify()?;
+        ensure(paths::component(name))?;
+        let parent = fs::fstat(&self.file)?;
+        let child = fs::statat(&self.file, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        ensure(FileType::from_raw_mode(child.st_mode) == FileType::Directory)?;
+        self.verify()?;
+        Ok(child.st_dev == parent.st_dev && child.st_ino == inode)
+    }
     pub fn entries(&self) -> Result<Vec<(String, bool)>> {
         self.enumerate(false)
     }

@@ -89,7 +89,7 @@ impl<'a> DownloadHint<'a> {
 pub fn unfinished(vault: &Vault, local: Option<&Directory>) -> Result<Vec<(Uuid, String)>> {
     vault.unchanged()?;
     let mut jobs = BTreeMap::new();
-    let mut unbound = BTreeSet::new();
+    let mut registered = BTreeMap::new();
     if let Some(local) = local {
         local.controlled()?;
         let prefix = format!("work-{}-", vault.id);
@@ -113,8 +113,8 @@ pub fn unfinished(vault: &Vault, local: Option<&Directory>) -> Result<Vec<(Uuid,
             if item.root == vault.root.identity().inode
                 && item.device == vault.root.identity().device
             {
-                if item.inode.is_none() {
-                    unbound.insert(item.job);
+                if let Some(inode) = item.inode {
+                    registered.insert(item.job, inode);
                 }
                 ensure(jobs.insert(item.job, item.action).is_none())?;
             }
@@ -136,7 +136,11 @@ pub fn unfinished(vault: &Vault, local: Option<&Directory>) -> Result<Vec<(Uuid,
             ensure(directory)?;
             let action = jobs.entry(id).or_insert_with(|| "staging".into());
             ensure(action != "delete")?;
-            if unbound.contains(&id) {
+            let matches = match registered.get(&id) {
+                Some(&inode) => vault.staging.matches_child_inode(&name, inode)?,
+                None => false,
+            };
+            if !matches {
                 *action = "staging".into();
             }
         }
@@ -861,6 +865,21 @@ mod tests {
                 hints.first().ok_or(BAD)?.1,
                 if copy { "copy" } else { "save" }
             );
+            if scenario.ends_with("-file") && !alter {
+                let path = tmp.join(name).join(".reliquary/staging").join(job);
+                let held = tmp.join("held");
+                fs::rename(&path, &held)?;
+                fs::create_dir(&path)?;
+                std::os::unix::fs::symlink(&held, path.join("untrusted"))?;
+                let expected = vec![(records::id(job).map_err(|_| BAD)?, "staging".to_owned())];
+                assert_eq!(unfinished(&dst, Some(&local))?, expected);
+                assert_eq!(unfinished(&dst, None)?, expected);
+                assert!(run(&root, copy).is_err());
+                assert_eq!(fs::read_link(path.join("untrusted"))?, held);
+                fs::rename(&path, tmp.join("replacement"))?;
+                fs::rename(&held, &path)?;
+                assert_eq!(unfinished(&dst, Some(&local))?, hints);
+            }
             if scenario == "save-intent" {
                 assert!(stage.child("files")?.entries()?.is_empty());
                 let pin = run(&root, false)?;
