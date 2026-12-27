@@ -130,6 +130,31 @@ fn install_named(
     install_guarded(parent, name, data, replace, observe, || Ok(()))
 }
 #[cfg(unix)]
+fn verify_metadata(dir: &Directory, name: &str, file: &File, data: &[u8]) -> Result<(), Failure> {
+    use std::os::unix::fs::FileExt;
+    let invalid = Failure::io(io::ErrorKind::InvalidData);
+    let before = Stamp::read(file)?;
+    if before.len != data.len() as u64 {
+        return Err(invalid);
+    }
+    // Metadata includes private key material. Keep the scratch copy bounded and wipe it.
+    let mut scratch = zeroize::Zeroizing::new([0u8; 8192]);
+    let mut offset = 0;
+    for chunk in data.chunks(scratch.len()) {
+        let buf = scratch.get_mut(..chunk.len()).ok_or(invalid)?;
+        file.read_exact_at(buf, offset)?;
+        if buf != chunk {
+            return Err(invalid);
+        }
+        offset = offset.checked_add(chunk.len() as u64).ok_or(invalid)?;
+    }
+    if Stamp::read(file)? != before {
+        return Err(invalid);
+    }
+    dir.same(name, file)
+}
+
+#[cfg(unix)]
 fn install_guarded(
     parent: &File,
     name: &str,
@@ -139,12 +164,19 @@ fn install_guarded(
     verify: impl FnOnce() -> Result<(), Failure>,
 ) -> Result<(), Failure> {
     use io::Write;
-    use rustix::fs::{self, AtFlags, FileType, Mode, OFlags, RenameFlags};
+    use rustix::fs::{self, AtFlags, Mode, OFlags, RenameFlags};
+    let dir = Directory::trusted(parent.try_clone()?)?;
+    let original = if replace {
+        let old = dir.read(name)?;
+        Some((Stamp::read(&old)?, old))
+    } else {
+        None
+    };
     let tmp = temporary()?;
     let mut file = File::from(fs::openat(
         parent,
         &tmp,
-        OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        OFlags::CREATE | OFlags::EXCL | OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
         Mode::RUSR | Mode::WUSR,
     )?);
     observe(Step::Created);
@@ -156,20 +188,10 @@ fn install_guarded(
         file.sync_all()?;
         observe(Step::Synced);
         verify()?;
-        let opened = fs::fstat(&file)?;
-        let current = fs::statat(parent, &tmp, AtFlags::SYMLINK_NOFOLLOW)?;
-        if opened.st_dev != current.st_dev
-            || opened.st_ino != current.st_ino
-            || current.st_nlink != 1
-        {
-            return Err(Failure::io(io::ErrorKind::InvalidData));
-        }
-        if replace {
-            let old = fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
-            if FileType::from_raw_mode(old.st_mode) != FileType::RegularFile
-                || old.st_nlink != 1
-                || old.st_dev != opened.st_dev
-            {
+        verify_metadata(&dir, &tmp, &file, data)?;
+        if let Some((expected, old)) = original {
+            dir.same(name, &old)?;
+            if Stamp::read(&old)? != expected {
                 return Err(Failure::io(io::ErrorKind::InvalidData));
             }
             fs::renameat(parent, &tmp, parent, name)?;
@@ -193,7 +215,7 @@ fn install_guarded(
     observe(Step::Renamed);
     parent.sync_all()?;
     observe(Step::ParentSynced);
-    Ok(())
+    verify_metadata(&dir, name, &file, data)
 }
 
 #[cfg(not(unix))]

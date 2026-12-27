@@ -37,7 +37,15 @@ fn r02_private_sibling_sync_order_no_overwrite() -> Result<(), Box<dyn std::erro
     assert_eq!(fs::read(&path)?, b"two");
     symlink("checkpoint.json", root.join("state.json"))?;
     assert!(replace(&dir, Record::State, b"three").is_err());
-    assert_eq!(fs::read(path)?, b"two");
+    assert_eq!(fs::read(&path)?, b"two");
+    let mut bytes = vec![42; 16385];
+    if let Some(end) = bytes.last_mut() {
+        *end = 13;
+    }
+    replace(&dir, Record::Checkpoint, &bytes)?;
+    assert_eq!(fs::read(&path)?, bytes);
+    replace(&dir, Record::Checkpoint, b"")?;
+    assert!(fs::read(&path)?.is_empty());
     fs::remove_dir_all(root)?;
     Ok(())
 }
@@ -249,5 +257,74 @@ fn write_control_is_disposable_and_refuses_substitution() -> Result<(), Box<dyn 
     assert_eq!(key.read(&dir)?.as_ref(), &[b'a'; 64]);
     key.remove()?;
     fs::remove_dir(root)?;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn r02_metadata_refuses_stale_target_and_changed_sibling() -> Result<(), Box<dyn std::error::Error>>
+{
+    use std::os::unix::fs::DirBuilderExt;
+    for attack in [
+        "edit-temp",
+        "swap-temp",
+        "swap-target",
+        "edit-target",
+        "after-rename",
+    ] {
+        let root = std::env::temp_dir().join(temporary()?);
+        fs::DirBuilder::new().mode(0o700).create(&root)?;
+        let dir = File::open(&root)?;
+        let path = root.join("state.json");
+        create(&dir, Record::State, b"old")?;
+        let alter = || -> Result<(), Failure> {
+            let temp = fs::read_dir(&root)?
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .find(|p| p.extension().is_some_and(|e| e == "tmp"))
+                .ok_or(Failure::io(io::ErrorKind::NotFound))?;
+            match attack {
+                "edit-temp" => fs::write(temp, b"bad")?,
+                "swap-temp" => {
+                    fs::rename(&temp, root.join("moved"))?;
+                    fs::write(temp, b"keep")?;
+                }
+                "swap-target" => {
+                    fs::rename(&path, root.join("moved"))?;
+                    fs::write(&path, b"keep")?;
+                }
+                "edit-target" => fs::write(&path, b"keep")?,
+                _ => {}
+            }
+            Ok(())
+        };
+        let mut changed = false;
+        let result = install_guarded(
+            &dir,
+            "state.json",
+            b"new",
+            true,
+            |step| {
+                if attack == "after-rename" && step == Step::Renamed {
+                    changed = fs::write(&path, b"bad").is_ok();
+                }
+            },
+            alter,
+        );
+        assert!(result.is_err(), "{attack}");
+        match attack {
+            "edit-temp" => assert_eq!(fs::read(&path)?, b"old"),
+            "swap-temp" => {
+                assert_eq!(fs::read(&path)?, b"old");
+                assert_eq!(fs::read_dir(&root)?.count(), 3);
+            }
+            "after-rename" => {
+                assert!(changed);
+                assert_eq!(fs::read(&path)?, b"bad");
+            }
+            _ => assert_eq!(fs::read(&path)?, b"keep"),
+        }
+        fs::remove_dir_all(root)?;
+    }
     Ok(())
 }
