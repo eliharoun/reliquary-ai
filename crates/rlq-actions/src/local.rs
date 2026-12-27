@@ -150,6 +150,7 @@ fn describe(
         .get("files")
         .and_then(|v| v.as_array())
         .ok_or(Fault::Damage)?;
+    let confirmed = confirmed && !replicas.contains(&rlq_vault::inspect::Replica::Altered);
     let evidence = FileEvidence {
         files: files.len(),
         matched: files
@@ -181,7 +182,7 @@ fn describe(
             name,
             location,
             total_bytes,
-            confirmed: confirmed && !replicas.contains(&rlq_vault::inspect::Replica::Altered),
+            confirmed,
         },
         evidence,
     ))
@@ -755,6 +756,16 @@ impl Context {
     pub fn inventory(
         &self,
     ) -> Result<(Vec<Model>, std::collections::BTreeMap<String, FileEvidence>)> {
+        let (models, evidence, _) = self.inventory_with_signer()?;
+        Ok((models, evidence))
+    }
+    pub fn inventory_with_signer(
+        &self,
+    ) -> Result<(
+        Vec<Model>,
+        std::collections::BTreeMap<String, FileEvidence>,
+        String,
+    )> {
         let mut evidence = std::collections::BTreeMap::new();
         let mut ids = std::collections::BTreeSet::new();
         let v = self.open()?;
@@ -785,7 +796,8 @@ impl Context {
             }
         }
         v.unchanged()?;
-        Ok((out, evidence))
+        let public = records::public(&v.public_key).map_err(|_| Fault::Damage)?;
+        Ok((out, evidence, records::digest(public.as_bytes())))
     }
     fn resolve(&self, selector: &str) -> Result<(Vault, Directory, Model)> {
         let models = self.list()?;
@@ -827,8 +839,27 @@ impl Context {
         })
     }
     pub fn inspect(&self, selector: &str) -> Result<Inspection> {
-        let (_, _, model, c) = self.scan(selector)?;
+        let (v, dir, model) = self.resolve(selector)?;
+        let generation = v.generation(&self.vault)?;
+        let c = match self.local(false)? {
+            Some(local) => disk::inspect(&v, &local, &dir),
+            None if self.caller == "cli" => disk::inspect_unconfirmed(&v, &dir),
+            None => return Err(Fault::UnknownIdentity),
+        }
+        .map_err(evidence_error)?;
+        if c.pin.model.to_string() != model.id
+            || c.pin.content != model.content_id
+            || model.confirmed != c.report.identity_confirmed
+        {
+            return Err(Fault::Changed);
+        }
+        dir.verify()?;
+        generation.verify().map_err(|_| Fault::Changed)?;
         Ok(Inspection {
+            vault_id: v.id.to_string(),
+            fingerprint: c.pin.fingerprint.clone(),
+            record_sha256: c.pin.record.clone(),
+            integrity_matches: c.integrity_matches(),
             model,
             intact: c.intact(),
             damaged_blocks: c.report.damaged_blocks,

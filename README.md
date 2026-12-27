@@ -237,6 +237,19 @@ target/release/rlq recovery export sample --to /other/private/evidence --with-in
 target/release/rlq recovery verify /other/private/evidence
 ```
 
+### Inspect a model before deciding whether to trust it
+
+Run `rlq --vault /path/to/vault check MODEL_ID --no-repair` even if this
+computer has never seen the vault. The command reads the payload and repair
+data without saving trust or changing the archive. If all bytes match but
+the signer is unconfirmed, it shows the key fingerprint and record digest
+and exits 4. In JSON, `error.inspection.integrity_matches` is true and
+`intact` is false. Compare the identifiers with independent evidence.
+A matching signature by itself cannot identify who supplied the vault.
+
+Damage or a conflict between signed record replicas exits 6. Keep the
+originals for recovery. Registering the drive alone does not authorize repair.
+
 ### Confirm one model in a fresh profile
 
 Keep the SHA-256 of `identity.json` printed at export time in a trusted

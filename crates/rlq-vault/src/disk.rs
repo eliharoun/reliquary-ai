@@ -366,10 +366,14 @@ impl Check {
         vault.unchanged()
     }
     pub fn intact(&self) -> bool {
+        self.report.identity_confirmed && self.integrity_matches()
+    }
+    /// Checks the signed contents only. This predicate grants no authority.
+    pub fn integrity_matches(&self) -> bool {
         self.replicas == [Replica::Valid; 4]
             && self.report
                 == Assessment {
-                    identity_confirmed: true,
+                    identity_confirmed: self.report.identity_confirmed,
                     index_valid: [true, true],
                     sums_match: true,
                     windows: self.report.windows,
@@ -473,6 +477,12 @@ fn examine_progress(
         snapshot,
         observation: hex_digest(hash.finalize().into()),
     })
+}
+/// An unregistered viewer can check bytes, but never establish trust by reading a seal.
+pub fn inspect_unconfirmed(vault: &Vault, dir: &Directory) -> Result<Check> {
+    let check = examine(vault, dir, None)?;
+    ensure(!check.report.identity_confirmed)?;
+    Ok(check)
 }
 pub fn inspect(vault: &Vault, local: &Directory, dir: &Directory) -> Result<Check> {
     let (r, _) = auth(vault, dir, None)?;

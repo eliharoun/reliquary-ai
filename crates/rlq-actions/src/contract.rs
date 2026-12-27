@@ -36,7 +36,7 @@ macro_rules! faults {
 }
 faults! {
     Invalid, HardwareDescription, DeviceListing, Changed, Expired, Busy, Storage, Missing, InsufficientSpace, FatLimit, FatWrite, Damage,
-    UnknownIdentity, Offline, Restricted, Paused, Unsupported, Replay, Cancelled, EngineRetained, EngineConflict,
+    Altered, UnknownIdentity, Offline, Restricted, Paused, Unsupported, Replay, Cancelled, EngineRetained, EngineConflict,
 }
 #[test]
 fn writer_info_stays_out_of_generic_errors() {
@@ -67,7 +67,7 @@ impl Fault {
             | Self::DeviceListing
             | Self::ContextExceeded(_)
             | Self::HardwareDescription => (2, "INVALID_INPUT"),
-            Self::EngineConflict => (6, "ALTERED"),
+            Self::Altered | Self::EngineConflict => (6, "ALTERED"),
             Self::EngineRetained => (4, "ENGINE_RETAINED"),
             Self::Changed => (4, "PLAN_CHANGED"),
             Self::Expired => (4, "PLAN_EXPIRED"),
@@ -734,6 +734,10 @@ pub struct Model {
 }
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Inspection {
+    pub vault_id: String,
+    pub fingerprint: String,
+    pub record_sha256: String,
+    pub integrity_matches: bool,
     pub model: Model,
     pub intact: bool,
     pub damaged_blocks: u64,
@@ -1404,4 +1408,18 @@ pub struct Adoption {
     pub record: String,
     pub content_id: String,
     pub source_vault: String,
+}
+
+impl Inspection {
+    pub fn fault(&self) -> Option<Fault> {
+        if self.altered {
+            Some(Fault::Altered)
+        } else if !self.integrity_matches {
+            Some(Fault::Damage)
+        } else if !self.intact {
+            Some(Fault::UnknownIdentity)
+        } else {
+            None
+        }
+    }
 }

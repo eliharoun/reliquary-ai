@@ -56,7 +56,11 @@ fn dashboard(path: PathBuf, offline: bool) -> Result<()> {
         true,
         &format!("{}  {:.2} GB", t("available"), free as f64 / 1e9),
     )?;
-    let (models, evidence) = cx.inventory()?;
+    let (models, evidence, signer) = cx.inventory_with_signer()?;
+    if models.iter().any(|m| !m.confirmed) {
+        emit(true, &t("unconfirmed"))?;
+        emit(true, &format!("{}  {}", t("engine-signer"), safe(&signer)))?;
+    }
     for warning in alerts(&cx) {
         emit(true, &warning)?;
     }
@@ -1268,7 +1272,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }) => {
             *action = "list";
             let c = cx.catalogue()?;
-            let (mut models, mut evidence) = match cx.inventory() {
+            let (mut models, mut evidence, signer) = match cx.inventory_with_signer() {
                 Err(Fault::Missing) if !vault.try_exists().map_err(|_| Fault::Storage)? => {
                     let known = c
                         .drives
@@ -1305,6 +1309,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             if model_selected {
                 evidence.retain(|id, _| models.iter().any(|m| m.id == *id));
             }
+            let unconfirmed_fingerprint = models.iter().any(|m| !m.confirmed).then_some(signer);
             let protection = cx.protection(&models, &c)?;
             let order = protection
                 .iter()
@@ -1314,7 +1319,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             models.sort_by_key(|m| order.get(&m.content_id).copied());
             look!(
                 "list",
-                json!({"journal":cx.journal_report()?,"unfinished":cx.unfinished()?,"evidence":evidence,"models":models,"remembered":c.drives,"high":c.high,"protection":protection,"offline":false})
+                json!({"unconfirmed_fingerprint":unconfirmed_fingerprint,"journal":cx.journal_report()?,"unfinished":cx.unfinished()?,"evidence":evidence,"models":models,"remembered":c.drives,"high":c.high,"protection":protection,"offline":false})
             )
         }
         Some(Cmd::Check {
@@ -1394,8 +1399,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                             return Err(Fault::Invalid);
                         }
                         let scan = cx.inspect(&model)?;
-                        if !scan.intact {
-                            let (code, mut e) = error("check", Fault::Damage);
+                        if let Some(fault) = scan.fault() {
+                            let (code, mut e) = error("check", fault);
                             if let Some(obj) = e.get_mut("error").and_then(Value::as_object_mut) {
                                 obj.insert("inspection".into(), json!(scan));
                             }

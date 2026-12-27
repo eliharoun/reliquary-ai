@@ -728,7 +728,27 @@ pub(super) fn render(data: &Value, details: bool) -> String {
         }
         rows.join("\n")
     } else if let Some(intact) = data.get("intact").and_then(Value::as_bool) {
-        let mut rows = vec![t(if intact { "intact" } else { "damaged" })];
+        let mut rows = vec![t(if intact {
+            "intact"
+        } else if data.get("altered") == Some(&Value::Bool(true)) {
+            "seal-altered"
+        } else if data.get("integrity_matches") == Some(&Value::Bool(true)) {
+            "seal-unconfirmed"
+        } else {
+            "damaged"
+        })];
+        if data.pointer("/model/confirmed") == Some(&Value::Bool(false)) {
+            for (pointer, label) in [
+                ("/vault_id", "vault-id"),
+                ("/model/id", "copy-id"),
+                ("/fingerprint", "engine-signer"),
+                ("/record_sha256", "record-sha256"),
+            ] {
+                if let Some(value) = data.pointer(pointer).and_then(Value::as_str) {
+                    field(&mut rows, label, value);
+                }
+            }
+        }
         if let Some(count) = data.get("damaged_blocks").and_then(Value::as_u64) {
             field(&mut rows, "bad-blocks", &count.to_string());
         }

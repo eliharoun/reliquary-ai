@@ -1425,6 +1425,7 @@
       "FAT_LIMIT",
       "FAT_WRITE",
       "DAMAGE",
+      "ALTERED",
       "UNKNOWN_IDENTITY",
       "OFFLINE",
       "RESTRICTED",
@@ -3063,7 +3064,13 @@
         "minimum": 0,
         "type": "integer"
       },
+      "fingerprint": {
+        "type": "string"
+      },
       "intact": {
+        "type": "boolean"
+      },
+      "integrity_matches": {
         "type": "boolean"
       },
       "lengths_changed": {
@@ -3079,13 +3086,23 @@
       "model": {
         "$ref": "#/$defs/Model"
       },
+      "record_sha256": {
+        "type": "string"
+      },
       "repair_blocks_damaged": {
         "format": "uint64",
         "minimum": 0,
         "type": "integer"
+      },
+      "vault_id": {
+        "type": "string"
       }
     },
     "required": [
+      "vault_id",
+      "fingerprint",
+      "record_sha256",
+      "integrity_matches",
       "model",
       "intact",
       "damaged_blocks",

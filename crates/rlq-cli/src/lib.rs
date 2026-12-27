@@ -1533,6 +1533,14 @@ fn text(data: &Value) -> String {
         } else {
             t("independence")
         };
+        if let Some(signer) = data.get("unconfirmed_fingerprint").and_then(Value::as_str) {
+            out.push_str(&format!(
+                "\n{}\n{}  {}",
+                t("unconfirmed"),
+                t("engine-signer"),
+                safe(signer)
+            ));
+        }
         if let Some(count) = model_count(models.len()) {
             out.push_str(&format!("\n{count}"));
         }
@@ -1675,6 +1683,7 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
         Fault::DeviceListing => "fit-listing-invalid",
         Fault::HardwareDescription => "fit-description",
         Fault::Changed => "changed",
+        Fault::Altered => "seal-altered",
         Fault::EngineConflict => "engine-conflict",
         Fault::EngineRetained => "engine-retained",
         Fault::Expired => "expired",
