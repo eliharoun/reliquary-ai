@@ -4,6 +4,40 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::os::unix::fs::FileExt;
 
+#[cfg(any(target_os = "linux", test))]
+fn elf_header(header: &[u8; 32], arch: &str) -> bool {
+    let machine = match arch {
+        "x86_64" => 62,
+        "aarch64" => 183,
+        _ => return false,
+    };
+    header.starts_with(b"\x7fELF\x02\x01\x01")
+        && matches!(header.get(7), Some(0 | 3))
+        && matches!(header.get(16), Some(2 | 3))
+        && header.get(17..24) == Some(&[0, machine, 0, 1, 0, 0, 0])
+        && header
+            .get(24..32)
+            .is_some_and(|entry| entry.iter().any(|b| *b != 0))
+}
+
+#[test]
+fn linux_session_requires_native_entry() -> Result<()> {
+    for (arch, machine) in [("x86_64", 62), ("aarch64", 183)] {
+        let mut header = [0; 32];
+        header[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        header[16..24].copy_from_slice(&[3, 0, machine, 0, 1, 0, 0, 0]);
+        assert!(!elf_header(&header, arch));
+        header[25] = 1;
+        assert!(elf_header(&header, arch));
+        for index in [0, 4, 5, 6, 7, 16, 18, 20] {
+            let mut changed = header;
+            *changed.get_mut(index).ok_or(INVALID)? = 255;
+            assert!(!elf_header(&changed, arch));
+        }
+    }
+    Ok(())
+}
+
 fn image(
     file: &File,
     stamp: Stamp,
@@ -11,10 +45,18 @@ fn image(
     cancelled: &mut impl FnMut() -> bool,
 ) -> Result<()> {
     ensure(Stamp::read(file)? == stamp)?;
-    let mut header = [0; 16];
+    let mut header = [0; 32];
     file.read_exact_at(&mut header, 0)?;
     // MH_MAGIC_64, arm64, subtype ALL, MH_EXECUTE. Never arm a dylib.
-    ensure(header == [0xcf, 0xfa, 0xed, 0xfe, 12, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0])?;
+    #[cfg(target_os = "macos")]
+    ensure(header.starts_with(&[0xcf, 0xfa, 0xed, 0xfe, 12, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0]))?;
+    #[cfg(target_os = "linux")]
+    ensure(
+        elf_header(&header, std::env::consts::ARCH)
+            && !fs::fstatvfs(file)?
+                .f_flag
+                .intersects(fs::StatVfsMountFlags::NOEXEC | fs::StatVfsMountFlags::RDONLY),
+    )?;
     let mut bytes = [0; 65536];
     let mut hash = Sha256::new();
     let mut offset = 0;
@@ -35,7 +77,7 @@ fn image(
 
 impl SessionTree {
     /// No arbitrary mode, external path or permission change on a cache file.
-    pub fn arm_mac_server(
+    pub fn arm_session_server(
         &mut self,
         root: &std::path::Path,
         relative: &str,
@@ -73,14 +115,14 @@ impl SessionTree {
             Ok(stamp)
         })();
         if result.is_err() {
-            self.disarm_mac_server()?;
+            self.disarm_session_server()?;
         }
         result
     }
 
     // Revoke on the original descriptor even if a name or ancestor moved.
     // Never adopt a changed file into the set authorised for deletion.
-    pub fn disarm_mac_server(&mut self) -> Result<Option<Stamp>> {
+    pub fn disarm_session_server(&mut self) -> Result<Option<Stamp>> {
         let Some((name, file)) = &self.server else {
             return Ok(None);
         };
@@ -111,6 +153,29 @@ fn session_server_lease() -> std::result::Result<(), Box<dyn std::error::Error>>
     let home = Directory::absolute(&tmp)?.mkdir(&name)?;
     let base = tmp.join(&name);
     // Header-shaped inert data only. The filesystem layer never launches it.
+    #[cfg(target_os = "linux")]
+    let mut bytes = {
+        let mut elf = Vec::from(b"\x7fELF\x02\x01\x01".as_slice());
+        elf.resize(16, 0);
+        elf.extend([
+            3,
+            0,
+            if cfg!(target_arch = "x86_64") {
+                62
+            } else {
+                183
+            },
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+        ]);
+        elf
+    };
+    #[cfg(target_os = "macos")]
     let mut bytes = vec![0xcf, 0xfa, 0xed, 0xfe, 12, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0];
     bytes.resize(64, 0);
     home.put_new("source", &bytes)?;
@@ -136,7 +201,7 @@ fn session_server_lease() -> std::result::Result<(), Box<dyn std::error::Error>>
         let stamp = Stamp::read(&server)?;
         let mode = || server.metadata().map(|m| m.mode() & 0o7777);
         assert!(
-            tree.arm_mac_server(
+            tree.arm_session_server(
                 &path,
                 "lib.dylib",
                 Stamp::read(&File::open(path.join("lib.dylib"))?)?,
@@ -146,7 +211,7 @@ fn session_server_lease() -> std::result::Result<(), Box<dyn std::error::Error>>
             .is_err()
         );
         assert!(
-            tree.arm_mac_server(&path, leaf, source, &digest, || false)
+            tree.arm_session_server(&path, leaf, source, &digest, || false)
                 .is_err()
         );
         if case == "link" {
@@ -157,7 +222,7 @@ fn session_server_lease() -> std::result::Result<(), Box<dyn std::error::Error>>
             "model" => &crate::records::digest(b"GGUF"),
             _ => &digest,
         };
-        let result = tree.arm_mac_server(&path, leaf, stamp, pin, || {
+        let result = tree.arm_session_server(&path, leaf, stamp, pin, || {
             case == "cancel" || (case == "late" && mode().ok() == Some(0o500))
         });
         if matches!(case, "wrong" | "model" | "cancel" | "late" | "link") {
@@ -169,7 +234,7 @@ fn session_server_lease() -> std::result::Result<(), Box<dyn std::error::Error>>
         assert_eq!(mode()?, 0o500);
         assert_eq!(live, Stamp::read(&server)?);
         assert!(
-            tree.arm_mac_server(&path, leaf, live, &digest, || false)
+            tree.arm_session_server(&path, leaf, live, &digest, || false)
                 .is_err()
         );
         assert!(
@@ -192,12 +257,14 @@ fn session_server_lease() -> std::result::Result<(), Box<dyn std::error::Error>>
             _ => {}
         }
         if case == "health" {
-            let post = tree.disarm_mac_server()?.ok_or("missing armed server")?;
+            let post = tree
+                .disarm_session_server()?
+                .ok_or("missing armed server")?;
             assert_eq!(post, Stamp::read(&server)?);
             assert_eq!(mode()?, 0o600);
-            assert_eq!(tree.disarm_mac_server()?, None);
+            assert_eq!(tree.disarm_session_server()?, None);
             assert!(
-                tree.arm_mac_server(&path, leaf, post, &digest, || false)
+                tree.arm_session_server(&path, leaf, post, &digest, || false)
                     .is_err()
             );
             assert!(

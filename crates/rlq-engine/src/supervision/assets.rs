@@ -47,8 +47,7 @@ pub(super) struct Assets {
 }
 fn initial_program_mode(staged: bool, mode: u32) -> bool {
     if staged {
-        // Linux still requires a separate independently trusted activation path.
-        cfg!(target_os = "macos") && mode & 0o7777 == 0o600
+        mode & 0o7777 == 0o600
     } else {
         cfg!(test) && mode & 0o111 != 0
     }
@@ -59,7 +58,7 @@ fn executable_cache_is_not_a_stage() {
     assert!(!initial_program_mode(true, 0o500));
     assert!(!initial_program_mode(true, 0o700));
     assert!(!initial_program_mode(true, 0o644));
-    assert_eq!(initial_program_mode(true, 0o600), cfg!(target_os = "macos"));
+    assert!(initial_program_mode(true, 0o600));
     assert!(!initial_program_mode(false, 0o600));
 }
 
@@ -162,8 +161,12 @@ impl Assets {
     }
     // Consume the preflight state. Errors drop the tree and revoke via the
     // original held file, including errors between activation and spawn.
-    #[cfg(target_os = "macos")]
-    pub(super) fn authorize_server(mut self, watcher: &Watcher, spec: &Launch) -> io::Result<Self> {
+    pub(super) fn authorize_server(
+        mut self,
+        watcher: &Watcher,
+        spec: &Launch,
+        method: &crate::isolation::Method,
+    ) -> io::Result<Self> {
         self.check()?;
         let Some((tree, root)) = &mut self.stage else {
             #[cfg(test)]
@@ -175,6 +178,35 @@ impl Assets {
         if held.path != spec.code.program().path {
             return Err(DENY.into());
         }
+        #[cfg(target_os = "linux")]
+        {
+            namespace::native::require_user()?;
+            // Repeat the signed selection after probing. The approved
+            // fingerprints are independent of all vault and cache inputs.
+            let versions = self.generation.runtime_versions().map_err(|_| DENY)?;
+            let base = spec
+                .payload
+                .parent()
+                .and_then(std::path::Path::parent)
+                .ok_or(DENY)?;
+            let home = Directory::absolute(base).map_err(|_| DENY)?;
+            let candidate = spec
+                .code
+                .recheck_selection(&versions, &home, &spec.payload)?;
+            if !spec.release.matches(
+                &candidate,
+                std::env::consts::ARCH,
+                method,
+                spec.accepted_landlock,
+            ) {
+                return Err(DENY.into());
+            }
+        }
+        #[cfg(target_os = "macos")]
+        if !matches!(method, crate::isolation::Method::MacSandbox) {
+            return Err(DENY.into());
+        }
+        #[cfg(target_os = "macos")]
         signature::verify(&spec.code, tree, root, &spec.developer_team, || {
             watcher.check()
         })?;
@@ -189,7 +221,7 @@ impl Assets {
             .to_str()
             .ok_or(DENY)?;
         held.stamp = tree
-            .arm_mac_server(
+            .arm_session_server(
                 root,
                 relative,
                 held.stamp,
@@ -201,10 +233,10 @@ impl Assets {
         spec.code.verify_cache(&spec.payload)?;
         Ok(self)
     }
-    #[cfg(all(target_os = "macos", feature = "gateway-http"))]
+    #[cfg(feature = "gateway-http")]
     pub(super) fn after_server_response(&mut self) -> Result<(), Reason> {
         if let Some((tree, _)) = &mut self.stage
-            && let Some(stamp) = tree.disarm_mac_server().map_err(|_| Reason::Identity)?
+            && let Some(stamp) = tree.disarm_session_server().map_err(|_| Reason::Identity)?
         {
             let held = self.files.first_mut().ok_or(Reason::Identity)?;
             if (held.stamp.device, held.stamp.inode) != (stamp.device, stamp.inode) {

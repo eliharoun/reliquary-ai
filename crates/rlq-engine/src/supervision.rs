@@ -90,6 +90,8 @@ mod landlock;
 #[cfg(any(test, target_os = "linux"))]
 mod linux_files;
 #[cfg(any(test, target_os = "linux"))]
+mod linux_release;
+#[cfg(any(test, target_os = "linux"))]
 mod namespace;
 #[cfg(target_os = "linux")]
 use namespace::native::Boundary;
@@ -107,6 +109,8 @@ pub struct Launch {
     // Must come from the independent launch review, never the payload.
     #[cfg(target_os = "macos")]
     developer_team: String,
+    #[cfg(target_os = "linux")]
+    release: linux_release::Approved,
     // Only an explicit acceptance of limited isolation can select this.
     #[cfg(target_os = "linux")]
     accepted_landlock: bool,
@@ -438,13 +442,10 @@ impl Watcher {
         let evidence = probe::check(&self, &spec, &path)?;
         credential.verify()?;
         self.check()?;
+        let assets = assets.authorize_server(&self, &spec, &evidence.method)?;
+        credential.verify()?;
         #[cfg(target_os = "macos")]
-        let assets = assets.authorize_server(&self, &spec)?;
-        #[cfg(target_os = "macos")]
-        let mut command = {
-            credential.verify()?;
-            mac_server(&spec, &path, &spec.code.program().path)?
-        };
+        let mut command = mac_server(&spec, &path, &spec.code.program().path)?;
         #[cfg(target_os = "linux")]
         let policy = assets.read_policy(&path, &credential.file)?;
         #[cfg(target_os = "linux")]

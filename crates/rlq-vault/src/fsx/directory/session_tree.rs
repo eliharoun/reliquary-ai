@@ -1,5 +1,5 @@
 //! A disposable, private copy. Only a reviewed session server may temporarily gain owner execute permission.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod lease;
 use super::*;
 use std::collections::BTreeMap;
@@ -9,9 +9,9 @@ pub struct SessionTree {
     name: String,
     files: BTreeMap<String, Stamp>,
     dirs: BTreeMap<String, Object>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     server: Option<(String, File)>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     sealed: bool,
     removed: bool,
     incomplete: bool,
@@ -27,9 +27,9 @@ impl SessionTree {
             name,
             files: BTreeMap::new(),
             dirs: BTreeMap::new(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             server: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             sealed: false,
             removed: false,
             incomplete: false,
@@ -47,7 +47,7 @@ impl SessionTree {
         digest: &str,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<()> {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         ensure(!self.sealed)?;
         ensure(!self.incomplete && !self.removed)?;
         self.incomplete = true;
@@ -158,7 +158,7 @@ impl SessionTree {
         for (name, id) in &self.dirs {
             ensure(self.root.relative(name, false)?.identity() == *id)?;
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if let Some((name, file)) = &self.server {
             ensure(
                 file.metadata()?.mode() & 0o7777 == 0o500
@@ -172,8 +172,8 @@ impl SessionTree {
         if self.removed {
             return Ok(());
         }
-        #[cfg(target_os = "macos")]
-        self.disarm_mac_server()?;
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        self.disarm_session_server()?;
         self.root.controlled()?;
         for (name, id) in &self.dirs {
             ensure(self.root.relative(name, false)?.identity() == *id)?;
