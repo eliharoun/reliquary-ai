@@ -337,17 +337,26 @@ impl<S: Supervisor> Router<S> {
         }
     }
     async fn maintain(&self) -> io::Result<()> {
+        // The approved set is bounded at bind. A slow supervisor must not
+        // delay another target's timer or block revocation.
+        futures_util::future::try_join_all(
+            self.targets.keys().map(|name| self.maintain_target(name)),
+        )
+        .await?;
+        Ok(())
+    }
+    async fn maintain_target(&self, name: &str) -> io::Result<()> {
         loop {
             sleep(Duration::from_millis(250)).await;
-            // Failed or cancelled stops stay charged and retry next tick.
-            // Bound each sweep even while new slots arrive.
-            for _ in 0..self.targets.len() {
-                if !matches!(
-                    timeout(Duration::from_secs(5), self.expire_one()).await,
-                    Ok(Ok(true))
-                ) {
-                    break;
-                }
+            let expired = self
+                .state
+                .lock()
+                .map_err(|_| io::ErrorKind::Other)?
+                .pool
+                .expire_target(name, Instant::now());
+            if expired {
+                // Cancellation and failed stops remain charged for retry.
+                let _ = timeout(Duration::from_secs(5), self.stop(name)).await;
             }
         }
     }

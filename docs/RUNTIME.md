@@ -310,7 +310,7 @@ cannot raise the limit. An additional request for a busy model joins the
 bounded queue, including when the first response has finished but the
 supervisor still holds its lease. A changed concurrency setting requires
 an idle stop and a new start. Router::serve owns up to sixteen connection
-futures and checks idle slots every 250 ms between sweeps. The default idle
+futures and checks each authorised target independently every 250 ms. A stop can wait up to five seconds for acknowledgement before that target retries on its next check. Other targets keep their own timers. The default idle
 interval is ten minutes. A separate access check runs every 250 ms even during
 a stalled stop. Losing access ends the serving future and cancels its connections.
 Use `Router::run_until` with the owner cancellation future and a shutdown

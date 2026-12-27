@@ -22,6 +22,13 @@ struct Slot {
     stopping: bool,
     ready: bool,
 }
+impl Slot {
+    fn idle(&self, now: Instant, age: Duration) -> bool {
+        !self.stopping
+            && self.active.is_empty()
+            && (!self.ready || now.saturating_duration_since(self.last) >= age)
+    }
+}
 #[derive(Debug, PartialEq, Eq)]
 pub enum Decision {
     Start,
@@ -132,11 +139,7 @@ impl Pool {
         let Some((name, s)) = self
             .slots
             .iter_mut()
-            .filter(|(_, s)| {
-                !s.stopping
-                    && s.active.is_empty()
-                    && (!s.ready || now.saturating_duration_since(s.last) >= age)
-            })
+            .filter(|(_, s)| s.idle(now, age))
             .min_by_key(|(_, s)| (s.ready, s.last))
         else {
             return Decision::Queued;
@@ -146,6 +149,16 @@ impl Pool {
     }
     pub fn expire(&mut self, now: Instant) -> Decision {
         self.evict(now, self.timeout)
+    }
+    #[cfg(feature = "gateway-http")]
+    pub(crate) fn expire_target(&mut self, name: &str, now: Instant) -> bool {
+        if let Some(slot) = self.slots.get_mut(name)
+            && slot.idle(now, self.timeout)
+        {
+            slot.stopping = true;
+            return true;
+        }
+        false
     }
     /// An interrupted stop may have partially executed. Until the supervisor
     /// confirms exit this slot consumes memory and cannot service a request.

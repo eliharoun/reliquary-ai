@@ -7,6 +7,7 @@ struct Fake {
     trace: RefCell<Vec<String>>,
     stall_start: Cell<bool>,
     stall_stop: Cell<bool>,
+    stalled_target: Cell<Option<&'static str>>,
     fail_stop: Cell<bool>,
     fail_start: Cell<bool>,
     retain: RefCell<Option<Lease>>,
@@ -26,7 +27,7 @@ impl Supervisor for Fake {
     }
     async fn stop(&self, content: &str) -> Result<(), Denied> {
         self.trace.borrow_mut().push(format!("stop {content}"));
-        if self.stall_stop.get() {
+        if self.stall_stop.get() || self.stalled_target.get() == Some(content) {
             std::future::pending::<()>().await;
         }
         if self.fail_stop.replace(false) {
@@ -657,4 +658,63 @@ fn only_complete_blank_lines_reopen_the_heartbeat_window() {
     assert!(matches!(pos, EventPosition::Boundary));
     pos.accept(b"data: second\n\ndata: next");
     assert!(!matches!(pos, EventPosition::Boundary));
+}
+
+#[test]
+#[ignore = "requires disposable loopback sockets"]
+fn socket_policy_stalled_stop_does_not_block_other_idle_targets() -> io::Result<()> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let mut router = Router::bind(
+                0,
+                vec![target("a", 10), target("b", 10)],
+                20,
+                1,
+                Some(Duration::from_millis(20)),
+                Fake::default(),
+            )
+            .await?;
+            send(&router, "a", "", 200).await?;
+            send(&router, "b", "", 200).await?;
+            router.supervisor.stalled_target.set(Some("a"));
+            assert!(
+                timeout(Duration::from_secs(1), router.maintain())
+                    .await
+                    .is_err()
+            );
+            let stops = |name: &str| {
+                router
+                    .supervisor
+                    .trace
+                    .borrow()
+                    .iter()
+                    .filter(|s| s.as_str() == name)
+                    .count()
+            };
+            assert_eq!(stops("stop a"), 1);
+            assert_eq!(stops("stop b"), 1);
+            assert!(
+                !router
+                    .state
+                    .lock()
+                    .map_err(|_| io::ErrorKind::Other)?
+                    .pool
+                    .drained()
+            );
+            router.supervisor.stalled_target.set(None);
+            router.shutdown(Duration::from_secs(1)).await?;
+            assert_eq!(
+                router
+                    .supervisor
+                    .trace
+                    .borrow()
+                    .iter()
+                    .filter(|s| s.as_str() == "stop a")
+                    .count(),
+                2
+            );
+            Ok(())
+        })
 }
