@@ -5,6 +5,31 @@ use crate::layout::Transaction;
 use base64::prelude::*;
 use ed25519_dalek::Signer;
 
+/// Read-only evidence for the lifetime of one supervised job. Holding
+/// a directory handle alone would not detect replacement of its path.
+pub struct ModelTrust {
+    path: std::path::PathBuf,
+    profile: crate::fsx::Object,
+    pin: Pin,
+    stamp: Stamp,
+}
+
+impl ModelTrust {
+    fn stamp(local: &Directory, pin: &Pin) -> Result<Stamp> {
+        Stamp::read(&local.read(&format!("{}-{}.pin", pin.vault, pin.model))?)
+    }
+    pub fn verify(&self) -> Result<()> {
+        let local = Directory::absolute(&self.path)?;
+        ensure(
+            local.identity() == self.profile
+                && Self::stamp(&local, &self.pin)? == self.stamp
+                && local.pin(self.pin.vault, self.pin.model)?.as_ref() == Some(&self.pin)
+                && Self::stamp(&local, &self.pin)? == self.stamp
+                && Directory::absolute(&self.path)?.identity() == self.profile,
+        )
+    }
+}
+
 pub struct GenerationBinding {
     pub(super) profile: crate::fsx::Object,
     pub(super) pin: Pin,
@@ -45,6 +70,19 @@ impl GenerationBinding {
             limit,
         })
     }
+    pub fn watch_pin(&self, path: &std::path::Path) -> Result<ModelTrust> {
+        let local = Directory::absolute(path)?;
+        ensure(local.identity() == self.profile)?;
+        let trust = ModelTrust {
+            path: path.into(),
+            profile: self.profile,
+            pin: self.pin.clone(),
+            stamp: ModelTrust::stamp(&local, &self.pin)?,
+        };
+        trust.verify()?;
+        Ok(trust)
+    }
+
     /// Repeat the seal and snapshot checks without claiming a writer.
     /// Weight content is independently hashed by the watcher.
     pub fn verify_selection(&self, v: &Vault, local: &Directory, dir: &Directory) -> Result<()> {

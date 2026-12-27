@@ -35,6 +35,25 @@ fn signed_runs_preserve_state_and_refuse_conflicts() -> Result<()> {
     let other = base.mkdir("other")?;
     other.remember(&check.pin)?;
     assert!(binding().verify_selection(&v, &other, &model).is_err());
+    let home = tmp.join(&name).join("host");
+    assert!(binding().watch_pin(&tmp.join(&name).join("other")).is_err());
+    let watch = binding().watch_pin(&home)?;
+    watch.verify()?;
+    let marker = home.join(format!("{}-{}.pin", v.id, check.pin.model));
+    let held = home.join("held");
+    std::fs::rename(&marker, &held)?;
+    assert!(watch.verify().is_err());
+    local.remember(&check.pin)?;
+    binding().verify_selection(&v, &local, &model)?;
+    assert!(watch.verify().is_err());
+    let fresh = binding().watch_pin(&home)?;
+    let moved = tmp.join(&name).join("moved");
+    std::fs::rename(&home, &moved)?;
+    std::fs::create_dir(&home)?;
+    assert!(fresh.verify().is_err());
+    std::fs::remove_dir(&home)?;
+    std::fs::rename(&moved, &home)?;
+    fresh.verify()?;
     let runtime = || MeasuredRun {
         version: "v1.2.3",
         target: "linux-x64-cpu",

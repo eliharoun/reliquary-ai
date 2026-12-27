@@ -7,7 +7,7 @@ const LIMIT: u64 = 1 << 20;
 mod record;
 #[cfg(test)]
 mod tests;
-pub use record::{GenerationBinding, MeasuredRun};
+pub use record::{GenerationBinding, MeasuredRun, ModelTrust};
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct GenerationEvidence {

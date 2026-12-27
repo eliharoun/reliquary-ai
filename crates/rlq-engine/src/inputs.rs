@@ -146,6 +146,20 @@ mod unix {
         pub fn into_review(self) -> Option<InputReview> {
             self.binding
         }
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        pub(crate) fn watch_pin(
+            &self,
+            payload: &Path,
+        ) -> Result<Option<rlq_vault::disk::ModelTrust>, Failure> {
+            #[cfg(test)]
+            if self.binding.is_none() {
+                return Ok(None);
+            }
+            let bad = || Failure::io(ErrorKind::InvalidData);
+            let home = payload.parent().and_then(Path::parent).ok_or_else(bad)?;
+            let review = self.binding.as_ref().ok_or_else(bad)?;
+            review.binding.watch_pin(home).map(Some)
+        }
         pub fn recheck(&self, local: &Directory) -> Result<(), Failure> {
             let review = self
                 .binding

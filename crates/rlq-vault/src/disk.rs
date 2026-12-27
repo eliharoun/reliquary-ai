@@ -20,7 +20,7 @@ mod chat;
 pub use chat::ChatInputs;
 mod generation_copy;
 pub use generation_copy::{
-    GenerationBinding, GenerationCopy, GenerationEvidence, MeasuredRun, generations,
+    GenerationBinding, GenerationCopy, GenerationEvidence, MeasuredRun, ModelTrust, generations,
 };
 mod rate;
 mod tails;

@@ -183,9 +183,12 @@ print(key,cache)
     let pin = root
         .join("state")
         .join(format!("{}-{}.pin", vault.id, checked.pin.model));
+    let active = selected.watch_pin(&payload)?.ok_or("missing watched pin")?;
+    active.verify()?;
     let revoked = root.join("revoked");
     fs::rename(&pin, &revoked)?;
     assert!(selected.recheck(&home).is_err());
+    assert!(active.verify().is_err());
     fs::rename(&revoked, &pin)?;
     selected.recheck(&home)?;
     let prepare = || -> Result<PendingChat, Box<dyn std::error::Error>> {
@@ -282,6 +285,7 @@ print(key,cache)
     drop(vault.writer(home.local_id(false)?)?);
     assert!(preflight().is_err());
     assert!(selected.recheck(&home).is_err());
+    assert!(active.verify().is_err());
     let stale = prepare()?;
     drop(vault.writer(home.local_id(false)?)?);
     assert!(stale.save(&vault, &path, &home, 16 << 30).is_err());

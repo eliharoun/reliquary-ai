@@ -38,6 +38,7 @@ impl Held {
 
 pub(super) struct Assets {
     files: Vec<Held>,
+    trust: Option<rlq_vault::disk::ModelTrust>,
     stage: Stage,
     #[cfg(feature = "gateway-http")]
     rejected: std::sync::OnceLock<()>,
@@ -68,6 +69,7 @@ impl Assets {
         if spec.inputs.files().is_empty() {
             return Err(DENY.into());
         }
+        let trust = spec.inputs.watch_pin(&spec.payload).map_err(|_| DENY)?;
         let mut files = vec![];
         let mut identities = BTreeSet::new();
         let mut buf = vec![0u8; 256 * 1024];
@@ -132,6 +134,7 @@ impl Assets {
                 .map(|lib| lib.path.to_str().map(str::to_owned).ok_or(DENY))
                 .collect::<Result<_, _>>()?,
             stage,
+            trust,
             files,
             generation: spec.inputs.generation.clone(),
         };
@@ -286,6 +289,9 @@ impl Assets {
         }
         if let Some((stage, path)) = &self.stage {
             stage.verify(path).map_err(|_| DENY)?;
+        }
+        if let Some(trust) = &self.trust {
+            trust.verify().map_err(|_| DENY)?;
         }
         self.files.iter().try_for_each(Held::check)?;
         self.generation.verify().map_err(|_| DENY.into())
