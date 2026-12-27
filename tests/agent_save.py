@@ -3,7 +3,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
+import fcntl
 import json
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -168,6 +170,52 @@ def check_client_save(server, level, home, vault, product):
     assert file.read_bytes() == BODY
     assert product("check", file.parents[2].name, "--no-repair")["intact"]
 
+def replaced_claim(root,server):
+    delegation.BIN=BIN
+    drive,home=root/"drive",root/"state"
+    env=dict(HOME=str(root),RELIQUARY_HOME=str(home),
+             RLQ_FIXTURE_PORT=str(server.server_port),RLQ_FIXTURE_CA=(root/"ca.pem").read_text())
+    subprocess.run([BIN,"--vault",drive,"vault","create","--yes"],env=env,capture_output=True,check=True)
+    with delegation.client(env,drive,"--level","save","--allow-save",REPO+"@"+REV,
+                           "--disclose-to","huggingface.co") as (call,_):
+        server.stall=True
+        pid=call("plan_save",dict(repo=REPO,revision=REV))["plan_id"]
+        call("request_approval",dict(plan_id=pid))
+        delegation.approve(env,pid,pid,0)
+        job=call("apply_plan",dict(plan_id=pid))
+        try:
+            assert server.waiting.wait(timeout=12)
+            path=home/f"agent-{pid}.claimed"
+            copy=root/"replacement"
+            shutil.copyfile(path,copy)
+            copy.chmod(0o600)
+            with path.open("rb") as held:
+                try:
+                    fcntl.flock(held,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                except BlockingIOError:
+                    pass
+                else:
+                    raise AssertionError("No active claim")
+                copy.replace(path)
+                call("get_job",job,True)
+                deadline=time.monotonic()+5
+                while True:
+                    try:
+                        fcntl.flock(held,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        assert time.monotonic()<deadline
+                        time.sleep(.04)
+            assert not list((drive/"models").glob("*/*"))
+            assert not (home/f"agent-{pid}.outcome").exists()
+            assert json.loads((home/"usage.json").read_bytes())["outstanding"][pid]==2*len(BODY)
+            assert server.payloads==1
+        finally:
+            server.resume.set()
+    print("Replaced worker claim stopped stalled download and retained reservation")
+
 if __name__=="__main__":
+    with fixture() as (root,s):
+        replaced_claim(root,s)
     with fixture() as (root,s):
         trial(root,s)

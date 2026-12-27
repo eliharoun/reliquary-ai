@@ -98,6 +98,41 @@ fn c02_c03_c04() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(unix)]
 #[test]
+fn worker_claim_replacement_never_transfers_a_lease() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::DirBuilderExt;
+    for before_launch in [false, true] {
+        let root = std::env::temp_dir().join(temporary()?);
+        fs::DirBuilder::new().mode(0o700).create(&root)?;
+        let dir = Directory::trusted(File::open(&root)?)?;
+        let id = uuid::Uuid::now_v7();
+        dir.agent_put(id, AgentRecord::Request, b"request")?;
+        dir.agent_put(id, AgentRecord::Claimed, b"claim")?;
+        let proof = dir.launch_proof(id)?;
+        let lease = if before_launch {
+            None
+        } else {
+            Some(dir.worker_lease(id, proof)?)
+        };
+        let name = root.join(format!("agent-{id}.claimed"));
+        fs::rename(&name, root.join("old"))?;
+        fs::copy(root.join("old"), &name)?;
+        assert_eq!(dir.agent_read(id, AgentRecord::Claimed)?, b"claim");
+        let refused = if let Some(active) = &lease {
+            active.verify(&dir).is_err()
+                && dir.worker_running(id).is_err()
+                && dir.worker_started(id).is_err()
+        } else {
+            dir.worker_lease(id, proof).is_err()
+        };
+        drop(lease);
+        fs::remove_dir_all(root)?;
+        assert!(refused, "before launch: {before_launch}");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
 fn one_worker_per_claim_and_one_commit_decision() -> Result<(), Box<dyn std::error::Error>> {
     use std::os::unix::fs::DirBuilderExt;
     let root = std::env::temp_dir().join(temporary()?);

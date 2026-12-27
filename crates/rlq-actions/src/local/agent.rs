@@ -957,18 +957,13 @@ fn read_ledger(local: &Directory) -> Result<(Ledger, bool, Option<Stamp>)> {
     let outstanding = ledger.outstanding.len();
     for key in ledger.outstanding.keys().cloned().collect::<Vec<_>>() {
         let id = records::id(&key).map_err(|_| Fault::Damage)?;
-        if optional(local.read(&format!("agent-{id}.started")))?.is_some() {
-            if local.agent_read(id, rlq_vault::fsx::AgentRecord::Started)? != b"started" {
-                return Err(Fault::Damage);
-            }
-            if !local.worker_running(id)? {
-                let actual = approval::interrupted_charge(
-                    local,
-                    id,
-                    *ledger.outstanding.get(&key).ok_or(Fault::Damage)?,
-                )?;
-                ledger.settle(&key, actual)?;
-            }
+        if local.worker_started(id)? && !local.worker_running(id)? {
+            let actual = approval::interrupted_charge(
+                local,
+                id,
+                *ledger.outstanding.get(&key).ok_or(Fault::Damage)?,
+            )?;
+            ledger.settle(&key, actual)?;
         }
     }
     let recovered = ledger.outstanding.len() != outstanding;

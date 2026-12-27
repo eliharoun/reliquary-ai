@@ -227,6 +227,21 @@ Store requested agent plans via a separate authorised local orchestration step a
 
 An MCP session holds its original private profile directory open if present. Its scope digest binds the vault ID, descriptor and physical root plus the private profile directory identity and local host ID, including absence. Check the scope before and after tool calls. Bind the same scope in the signed request and recheck it during approval, claim and worker authorisation. Copying the profile to another directory or changing host identity cannot transfer an approval. Old requests with vault-only scope require a new preview and approval. Historical requests from that older scope are ineligible for helper reuse.
 
+Bind the worker launch proof sent through the private pipe to the profile
+directory identity, the exact claim file stamp, the plan ID and the signed
+claim contents. Acquire the lease on that file and recheck the same name,
+stamp and private permissions before and after writing the signed start.
+New local start records bind the profile and stamp. Previously signed
+literal `started` records remain readable for historical jobs only.
+An older launch proof cannot start a new worker.
+
+Recheck the held lease during preflight, at the decision, at transfer
+callbacks, during stalled HTTPS reads and before measurement and outcome
+recording. Status and interrupted accounting check the signed start against
+the claimed file. If that file changes, retain the reservation for review.
+A copied claim does not establish that a lock has been released. No portable
+record or model signature is affected.
+
 Each MCP session admits one blocking tool call and reserves a second slot for list_drives, get_job or cancel_job. Tool discovery stays on the protocol thread. Excess calls return a retry message immediately. A running operation retains its slot if the client abandons its request.
 
 ### 4.2–4.3 Client integration

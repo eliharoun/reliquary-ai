@@ -1540,46 +1540,103 @@ impl Directory {
     }
 }
 
-// Only the private pipe carries this proof. A copy of any combination
-// of persisted orchestration records cannot substitute for it.
+/// A locked descriptor is authoritative only while its original claim
+/// remains at the approved private name.
+#[must_use]
+pub struct WorkerLease {
+    lock: ExclusiveFile,
+    id: uuid::Uuid,
+    stamp: Stamp,
+    profile: Object,
+}
+impl WorkerLease {
+    pub fn verify(&self, dir: &Directory) -> Result<()> {
+        dir.verify()?;
+        dir.check_private_file(&AgentRecord::Claimed.name(self.id), &self.lock.0)?;
+        ensure(dir.identity() == self.profile && Stamp::read(&self.lock.0)? == self.stamp)
+    }
+}
+
+// Only the private pipe carries this proof. Bind the same observed file
+// to the signed start record so status and accounting can check it too.
 impl Directory {
-    fn launch_message(&self, id: uuid::Uuid) -> Result<Vec<u8>> {
+    fn claim_binding(&self, stamp: Stamp) -> Result<Vec<u8>> {
+        serde_json::to_vec(&("rlq-worker-v2", self.identity(), stamp)).map_err(|_| INVALID)
+    }
+    fn launch_message(&self, id: uuid::Uuid, file: &File, stamp: Stamp) -> Result<Vec<u8>> {
         let claim = self.agent_read(id, AgentRecord::Claimed)?;
-        Ok([b"rlq-agent-launch-v1\0".as_slice(), id.as_bytes(), &claim].concat())
+        self.check_private_file(&AgentRecord::Claimed.name(id), file)?;
+        ensure(Stamp::read(file)? == stamp)?;
+        let binding = self.claim_binding(stamp)?;
+        Ok([
+            b"rlq-agent-launch-v2\0".as_slice(),
+            id.as_bytes(),
+            &binding,
+            b"\0",
+            &claim,
+        ]
+        .concat())
     }
     pub fn launch_proof(&self, id: uuid::Uuid) -> Result<[u8; 64]> {
         use ed25519_dalek::Signer;
+        let file = self.read(&AgentRecord::Claimed.name(id))?;
         Ok(self
             .agent_key(false)?
-            .sign(&self.launch_message(id)?)
+            .sign(&self.launch_message(id, &file, Stamp::read(&file)?)?)
             .to_bytes())
     }
-    pub fn worker_lease(&self, id: uuid::Uuid, proof: [u8; 64]) -> Result<ExclusiveFile> {
+    pub fn worker_lease(&self, id: uuid::Uuid, proof: [u8; 64]) -> Result<WorkerLease> {
+        let file = self.read(&AgentRecord::Claimed.name(id))?;
+        let stamp = Stamp::read(&file)?;
         self.agent_key(false)?
             .verifying_key()
             .verify_strict(
-                &self.launch_message(id)?,
+                &self.launch_message(id, &file, stamp)?,
                 &ed25519_dalek::Signature::from_bytes(&proof),
             )
             .map_err(|_| INVALID)?;
-        let name = AgentRecord::Claimed.name(id);
-        let f = self.read(&name)?;
-        let f = ExclusiveFile::acquire(f)?;
-        self.same(&name, &f.0)?;
-        self.agent_put(id, AgentRecord::Started, b"started")?;
-        Ok(f)
+        let lease = WorkerLease {
+            lock: ExclusiveFile::acquire(file)?,
+            stamp,
+            profile: self.identity(),
+            id,
+        };
+        lease.verify(self)?;
+        self.agent_put(id, AgentRecord::Started, &self.claim_binding(stamp)?)?;
+        lease.verify(self)?;
+        Ok(lease)
+    }
+    pub fn worker_started(&self, id: uuid::Uuid) -> Result<bool> {
+        let name = AgentRecord::Started.name(id);
+        let file = match self.read(&name) {
+            Err(Failure(io::ErrorKind::NotFound, ..)) => return Ok(false),
+            other => other?,
+        };
+        let record = self.agent_read(id, AgentRecord::Started)?;
+        self.same(&name, &file)?;
+        // Legacy signed starts are readable, never issued by new workers.
+        let claim = self.read(&AgentRecord::Claimed.name(id))?;
+        self.check_private_file(&AgentRecord::Claimed.name(id), &claim)?;
+        ensure(record == b"started" || record == self.claim_binding(Stamp::read(&claim)?)?)?;
+        Ok(true)
     }
     pub fn worker_running(&self, id: uuid::Uuid) -> Result<bool> {
         let name = AgentRecord::Claimed.name(id);
         let f = self.read(&name)?;
+        let stamp = Stamp::read(&f)?;
+        self.worker_started(id)?;
+        let verify = |file: &File| {
+            self.check_private_file(&name, file)?;
+            ensure(Stamp::read(file)? == stamp)
+        };
         match f.try_lock() {
             Ok(()) => {
                 let lock = ExclusiveFile(f);
-                self.same(&name, &lock.0)?;
+                verify(&lock.0)?;
                 Ok(false)
             }
             Err(std::fs::TryLockError::WouldBlock) => {
-                self.same(&name, &f)?;
+                verify(&f)?;
                 Ok(true)
             }
             Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
@@ -1779,7 +1836,7 @@ fn inherited_descriptions_do_not_extend_locks()
     dir.agent_put(id, AgentRecord::Claimed, b"claim")?;
     let proof = dir.launch_proof(id)?;
     let worker = dir.worker_lease(id, proof)?;
-    let inherited_worker = worker.0.try_clone()?;
+    let inherited_worker = worker.lock.0.try_clone()?;
     let part = dir.part()?;
     let inherited_part = part.file.0.try_clone()?;
     assert!(dir.worker_running(id)?);

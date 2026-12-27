@@ -320,7 +320,7 @@ impl Claim {
         }
         // Read the irreversible decision after checking liveness, so a
         // worker that exited during observation cannot mask its outcome.
-        let started = read(Started)?.is_some();
+        let started = local.worker_started(id)?;
         let late = Timestamp::now().as_second() > self.launch_by;
         let interrupted = (started || late) && !local.worker_running(id)?;
         let decision = read(Decision)?;
@@ -409,7 +409,7 @@ impl Review {
         let key = std::str::from_utf8(&id).map_err(|_| Fault::Invalid)?;
         let id = records::id(key).map_err(|_| Fault::Invalid)?;
         let local = Directory::absolute(&host_path(home.clone())?)?;
-        let _lease = local.worker_lease(id, proof)?;
+        let lease = local.worker_lease(id, proof)?;
         let mut committing = false;
         let result = (|| {
             let claim = Claim::read(&local, id)?;
@@ -424,6 +424,7 @@ impl Review {
                     let (finish, watch) = std::sync::mpsc::channel::<()>();
                     let signal = rlq_source::hub::cancellation();
                     let dir = &local;
+                    let held = &lease;
                     // Do not wait for the next payload chunk to notice a stop
                     // while the transport is stalled or backing off.
                     let monitor = std::thread::Builder::new()
@@ -432,6 +433,7 @@ impl Review {
                                 watch.recv_timeout(std::time::Duration::from_millis(120))
                             {
                                 let stop = || -> Result<bool> {
+                                    held.verify(dir)?;
                                     match optional(dir.agent_read(id, AgentRecord::Decision))?
                                         .as_deref()
                                     {
@@ -454,14 +456,15 @@ impl Review {
                             Ok(())
                         })
                         .map_err(|_| Fault::Busy)?;
-                    let outcome = review.run_job(&local, &claim, &mut committing);
+                    let outcome = review.run_job(&local, &lease, &claim, &mut committing);
                     drop(finish);
                     monitor.join().map_err(|_| Fault::Storage)??;
                     outcome
                 });
             }
-            review.run_job(&local, &claim, &mut committing)
+            review.run_job(&local, &lease, &claim, &mut committing)
         })();
+        lease.verify(&local)?;
         if committing {
             let state: &[u8] = if matches!(result, Err(Fault::Cancelled)) {
                 b"cancelled"
@@ -476,9 +479,16 @@ impl Review {
         }
         result
     }
-    fn run_job(&self, local: &Directory, claim: &Claim, committing: &mut bool) -> Result<()> {
+    fn run_job(
+        &self,
+        local: &Directory,
+        lease: &rlq_vault::fsx::WorkerLease,
+        claim: &Claim,
+        committing: &mut bool,
+    ) -> Result<()> {
         use AgentRecord::*;
         let active = || -> Result<()> {
+            lease.verify(local)?;
             if optional(local.agent_read(self.id, Decision))?.is_some() {
                 return Err(Fault::Cancelled);
             }
@@ -503,6 +513,7 @@ impl Review {
             .transpose()?;
         let meter = Meter {
             local,
+            lease,
             id: self.id,
             total: maximum,
             done: Default::default(),
@@ -531,6 +542,7 @@ impl Review {
                 {
                     return Err(Fault::Changed);
                 }
+                lease.verify(current)?;
                 current.agent_put(self.id, Decision, b"applying")?;
                 *committing = true;
                 Ok(())
@@ -538,6 +550,7 @@ impl Review {
             &|step| meter.step(step),
         );
         if let Some(r) = reservation {
+            lease.verify(local)?;
             let actual = meter.done.get();
             local.agent_put(self.id, Measured, &actual.to_be_bytes())?;
             r.settle(actual)?;
@@ -668,6 +681,7 @@ pub(super) fn interrupted_charge(local: &Directory, id: Uuid, max: u64) -> Resul
     }
 }
 struct Meter<'a> {
+    lease: &'a rlq_vault::fsx::WorkerLease,
     local: &'a Directory,
     id: Uuid,
     total: u64,
@@ -677,6 +691,7 @@ struct Meter<'a> {
 impl Meter<'_> {
     fn step(&self, step: disk::TransferStep) -> std::result::Result<(), Failure> {
         use AgentRecord::*;
+        self.lease.verify(self.local)?;
         if self.total == 0 {
             return match step {
                 disk::TransferStep::Publish => Ok(()),
