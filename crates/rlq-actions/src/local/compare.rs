@@ -102,9 +102,46 @@ impl Tasks {
         Ok(plan)
     }
 }
+// Recheck the signed records between prompts without re-reading the complete
+// installation. Full selection still runs before startup and after shutdown.
+use rlq_vault::fsx::Stamp;
+struct Inventory {
+    version: String,
+    target: String,
+    stamps: [Stamp; 4],
+}
+impl Inventory {
+    fn read(vault: &Vault, version: &str, target: &str) -> Result<[Stamp; 4]> {
+        let release = vault
+            .root
+            .child("engines")?
+            .child("llama.cpp")?
+            .child(version)?;
+        let native = release.child(target)?;
+        let stamps = [
+            Stamp::read(&release.read("source.json")?)?,
+            Stamp::read(&release.read("source.json.sig")?)?,
+            Stamp::read(&native.read("engine.json")?)?,
+            Stamp::read(&native.read("engine.json.sig")?)?,
+        ];
+        native.verify()?;
+        release.verify()?;
+        Ok(stamps)
+    }
+    fn verify(&self, vault: &Vault) -> Result<()> {
+        if Self::read(vault, &self.version, &self.target).map_err(|_| Fault::Changed)?
+            != self.stamps
+        {
+            return Err(Fault::Changed);
+        }
+        Ok(())
+    }
+}
+
 type VerifySelection = Box<dyn Fn(&str) -> Result<()> + Send + Sync>;
 pub struct Comparison {
     verify: VerifySelection,
+    runtime: Box<dyn Fn() -> Result<String> + Send + Sync>,
     eligible: usize,
     tasks: Tasks,
     identities: Vec<String>,
@@ -119,6 +156,7 @@ pub struct Measurement {
     pub peak_bytes: Option<u64>,
 }
 pub trait Runner {
+    /// Return the SHA-256 of the loaded target engine.json. The host must independently qualify the loader and isolation.
     fn start(&mut self, content: &str) -> Result<String>;
     fn generate(&mut self, prompt: &str, settings: &Settings) -> Result<Measurement>;
     fn stop(&mut self) -> Result<()>;
@@ -130,9 +168,13 @@ impl Context {
         models: &[String],
         repeat: u8,
         blind: bool,
+        runtime: (&str, &str),
     ) -> Result<Comparison> {
-        self.prepare_comparison(file, models, repeat, blind, None)
-            .map(|(run, _)| run)
+        let (run, found) = self.prepare_comparison(file, models, repeat, blind, Some(runtime))?;
+        if found != Some(true) {
+            return Err(Fault::Unsupported);
+        }
+        Ok(run)
     }
     pub fn comparison_preview(
         &self,
@@ -219,13 +261,23 @@ impl Context {
             shuffled.sort();
             identities = shuffled.into_iter().map(|(_, id)| id).collect()
         }
-        let inventory = match runtime {
-            Some((key, version)) => Some(
-                self.native_candidate(&source, key, Some(version))?
-                    .is_some(),
-            ),
+        let reviewed = match runtime {
+            Some((key, version)) => self
+                .native_candidate(&source, key, Some(version))?
+                .map(|candidate| (key.to_owned(), candidate)),
             None => None,
         };
+        let inventory = runtime.map(|_| reviewed.is_some());
+        let signed = reviewed
+            .as_ref()
+            .map(|(_, candidate)| -> Result<_> {
+                Ok(Inventory {
+                    version: candidate.version.clone(),
+                    target: candidate.target.clone(),
+                    stamps: Inventory::read(&source, &candidate.version, &candidate.target)?,
+                })
+            })
+            .transpose()?;
         for input in selections.values() {
             self.verify_input(&source, input)?;
         }
@@ -233,10 +285,30 @@ impl Context {
         generation.verify().map_err(|_| Fault::Changed)?;
         let home = self.home.clone();
         let path = self.vault.clone();
+        let runtime_home = home.clone();
+        let runtime_path = path.clone();
         let run = Comparison {
             eligible: selections.len(),
+            runtime: Box::new(move || {
+                let (key, expected) = reviewed.as_ref().ok_or(Fault::Unsupported)?;
+                let cx = Context::new(runtime_home.clone(), runtime_path.clone(), true)?;
+                let vault = cx.open()?;
+                let actual = cx
+                    .native_candidate(&vault, key, Some(&expected.version))?
+                    .ok_or(Fault::Changed)?;
+                if actual.manifest_sha256 != expected.manifest_sha256
+                    || actual.source_manifest_sha256 != expected.source_manifest_sha256
+                    || actual.cache_verified != expected.cache_verified
+                    || actual.target != expected.target
+                {
+                    return Err(Fault::Changed);
+                }
+                vault.unchanged()?;
+                Ok(actual.manifest_sha256)
+            }),
             verify: Box::new(move |content| {
                 let source = generation.open_vault().map_err(|_| Fault::Changed)?;
+                signed.as_ref().ok_or(Fault::Unsupported)?.verify(&source)?;
                 let input = selections.get(content).ok_or(Fault::Changed)?;
                 Context::new(home.clone(), path.clone(), true)?
                     .verify_input(&source, input)
@@ -293,10 +365,15 @@ impl Comparison {
         let mut used = 0usize;
         for (i, content) in self.identities.iter().enumerate() {
             (self.verify)(content)?;
+            let expected = (self.runtime)()?;
+            (self.verify)(content)?;
             let digest = runner.start(content)?;
             let execute = || -> Result<Value> {
                 if digest.len() != 64 || !digest.bytes().all(|c| c.is_ascii_hexdigit()) {
                     return Err(Fault::Invalid);
+                }
+                if digest != expected {
+                    return Err(Fault::Changed);
                 }
                 labels.insert(digest.clone());
                 let mut tasks = vec![];
@@ -336,6 +413,7 @@ impl Comparison {
             let row = execute();
             runner.stop()?;
             rows.push(row?);
+            (self.runtime)()?;
             (self.verify)(content)?;
         }
         for content in &self.identities {
@@ -582,6 +660,7 @@ tasks:
             blind: true,
             repeat: 2,
             verify: Box::new(|_| Ok(())),
+            runtime: Box::new(|| Ok("a".repeat(64))),
         };
         let reports = run.evaluate(&mut fake)?;
         assert!(!fake.loaded);

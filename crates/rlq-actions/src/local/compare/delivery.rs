@@ -151,6 +151,7 @@ mod tests {
             blind: true,
             repeat: 2,
             verify: Box::new(|_| Ok(())),
+            runtime: Box::new(|| Ok("a".repeat(64))),
         };
         let make = || compare.evaluate(&mut super::super::tests::Synthetic::default());
         let reports = make()?;

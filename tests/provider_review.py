@@ -99,7 +99,9 @@ def trial(root, *, generation=False, pair=False):
     assert not any(name in json.dumps(report) for name in FILES)
     if pair:
         assert run("run","small","--dry-run")["status"]=="missing_runtime"
-        return report["model_id"]
+        from runtime_selection import exercise
+        key,_=exercise(root,vault,run,generation=True)
+        return report["model_id"],key
     if SPLIT:
         assert run("check","--drill",code=6)["outcomes"]==[report]
         short=run("run","sample","--context","512","--dry-run")
