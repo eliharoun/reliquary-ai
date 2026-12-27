@@ -388,6 +388,11 @@ pub(crate) fn verify_acceptance(
         .map_err(|_| Fault::Authentication)
 }
 
+/// Authenticate a conversion kit inventory independently of runtime and model signatures.
+pub fn authenticate_conversion(key: &str, raw: &[u8], signature: &[u8]) -> Result<()> {
+    verify_detached(b"Reliquary-ai conversion kit v1\n", key, raw, signature)
+}
+
 /// Authenticate only an engine inventory, with an independently supplied key.
 /// The different signature domain prevents reusing a kit or model signature.
 pub fn authenticate_runtime(key: &str, raw: &[u8], signature: &[u8]) -> Result<()> {

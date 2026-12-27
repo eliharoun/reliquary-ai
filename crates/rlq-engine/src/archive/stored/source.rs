@@ -127,7 +127,17 @@ impl<'a> SourcePlan<'a> {
         plan.current()?;
         Ok(plan)
     }
-    fn current(&self) -> Result<(), Failure> {
+    pub(super) fn converter(&self, name: &str) -> Result<(u64, String), Failure> {
+        let path = format!("llama.cpp-{}/{name}", self.manifest.commit);
+        let member = self
+            .manifest
+            .files
+            .iter()
+            .find(|f| f.path == path)
+            .ok_or(Payload)?;
+        Ok((member.size, member.sha256.clone()))
+    }
+    pub(super) fn current(&self) -> Result<(), Failure> {
         self.input.verify()?;
         if bounded(self.input, "source.json", 4 << 20)? != self.raw
             || bounded(self.input, "source.json.sig", 88)? != self.sig

@@ -73,6 +73,28 @@ Hash the candidate through the original file handle. Check file stamps, director
 
 `engines add convert-kit` stores verified per-target standalone Python, pinned offline packages, hashes, licences and the trusted matching llama.cpp conversion script. Test without internet or user Python modules. Only safetensors can enter this conversion workflow. No downloaded model script, arbitrary plugin import or remote code. Use isolated execution with minimal read access. Seal results under source.kind derived with parent content ID, tool versions, digests and exact settings. A conversion failure leaves the original intact.
 
+### Conversion kit storage
+
+The private staging API accepts a local directory containing only `conversion.json`, `conversion.json.sig` and a flat `payload` directory. Use a separately confirmed Ed25519 public key. The signature covers ASCII `Reliquary-ai conversion kit v1`, one LF byte and the exact inventory bytes. Store 88 bytes of padded standard base64 without whitespace. A runtime signature cannot authorise a kit.
+
+The JSON object contains exactly these fields.
+
+| Field | Meaning |
+| --- | --- |
+| version | Integer 1 |
+| release | Stable source release tag |
+| target | A single recovery matrix target triple |
+| source_sha256 | Lowercase SHA-256 of the signed source.json bytes |
+| python | Exact three-part Python 3 version |
+| packages | From one to 512 records containing name, version and wheel |
+| files | The exact payload names mapped to size and lowercase sha256 |
+
+Use lowercase distribution names separated by single underscores. Wheel names must contain the declared name and version followed by three tag fields and `.whl`. Supply one `<name>.LICENSE` per package, `python.tar.gz`, `python.LICENSE`, `LICENSE` and `convert_hf_to_gguf.py`. The last two must match the corresponding files in the independently audited source archive for this release. Limits are 4 MiB for the inventory, 8 GiB per member and 32 GiB total payload. Exact membership, single links, file identities, private copies and the ordinary repair set are checked during staging.
+
+The verifier treats Python and wheels as opaque data. A valid inventory cannot prove archive safety, dependency completeness, ABI compatibility or execution eligibility. No extraction or installation into a Python environment occurs here. Evidence retains `qualified=false` and `execution=false`. Offline execution still requires isolated target qualification.
+
+### Derived source records
+
 The development reader recognises one narrow case of the reserved derived source kind. The source contains kind, saved_at, null repo, revision and requested, a parent_content_id distinct from the output, transformation "quantize", tool and settings. Tool records specify name "llama-quantize", version as b plus one to ten decimal digits without a leading zero, and lowercase sha256. The only setting is target_size_bytes. Reject unknown source, tool or setting fields.
 
 Require one ready GGUF entry files/model.gguf with a positive length within that target and no publisher hash. Only licence and card files can accompany it. Require a null publisher, an explicit gated flag and disabled automated sharing. This checks the signed description only. A separate producer must still verify the actual parent, retention of licence evidence, exact invocation and resulting bytes. There is no conversion writer or execution grant here. Existing sealed bytes, checksums, signature rules and repair geometry stay unchanged.
