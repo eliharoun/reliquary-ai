@@ -1,5 +1,6 @@
 //! Two bounded scans of the signed bytes, without extraction. The first
 //! supplies candidate names and lengths only. The second checks the archive.
+mod abi;
 mod dependencies;
 mod native;
 mod wheel;
@@ -19,7 +20,7 @@ fn allowed(path: &str) -> Result<(), Error> {
         let name = part.to_ascii_lowercase();
         if ["sitecustomize", "usercustomize", "__pycache__"]
             .contains(&name.split('.').next().ok_or(Error::Unsafe)?)
-            || [".pth", ".egg-link", ".pyc", ".pyo", ".data"]
+            || [".pth", "._pth", ".egg-link", ".pyc", ".pyo", ".data"]
                 .iter()
                 .any(|ext| name.ends_with(ext))
         {
@@ -96,6 +97,7 @@ impl Audit {
         mut input: impl Read + Seek,
         asset: &Asset,
         target: &str,
+        python: &str,
         wheel: Option<(&str, &str, &str)>,
     ) -> Result<(), Error> {
         let remaining = (32u64 << 30).checked_sub(self.bytes).ok_or(Error::Limit)?;
@@ -132,6 +134,10 @@ impl Audit {
             .any(|(path, size)| *size == 0 && native::named_image(path))
         {
             return Err(Error::Content);
+        }
+        let abi = abi::Python::new(python, target, wheel.map(|(_, _, filename)| filename))?;
+        for path in inv.files.keys() {
+            abi.check(path)?;
         }
         self.count = self
             .count
@@ -185,8 +191,29 @@ mod tests {
             Cursor::new(raw),
             &asset,
             "aarch64-apple-darwin",
+            "3.12.1",
             wheel.then_some(("test_pkg", "1.0.0", "test_pkg-1.0.0-py3-none-any.whl")),
         )
+    }
+    #[test]
+    fn reject_incompatible_standard_library() {
+        let asset = Asset {
+            name: "python.tar.gz".into(),
+            size: TAR.len() as u64,
+            digest: Some(format!("sha256:{}", records::digest(TAR))),
+            browser_download_url: String::new(),
+        };
+        assert!(
+            Audit::default()
+                .check(
+                    Cursor::new(TAR),
+                    &asset,
+                    "aarch64-apple-darwin",
+                    "3.11.9",
+                    None
+                )
+                .is_err()
+        );
     }
     #[test]
     fn text_is_not_a_target_interpreter() {
@@ -255,6 +282,7 @@ mod tests {
             "usercustomize.py",
             "X/sitecustomize.py",
             "CODE.PTH",
+            "python/python312._PTH",
             "pkg.egg-link",
             "x.data/scripts/a",
             "foo.pyc",

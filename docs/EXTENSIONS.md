@@ -141,6 +141,23 @@ Clang, lipo and the pinned Rust toolchain, run
 and library files for all five targets and both universal forms. The test
 runs only the host reader against those files.
 
+### Python version consistency
+
+Compare explicit Python version labels inside both kinds of archive with
+the signed interpreter version. Check versioned standard library paths
+under `python/lib` and `python/lib64`, versioned Python DLL names and
+`libpython` shared library names. Reject [Python path overrides](https://docs.python.org/3/library/sys_path_init.html#pth-files)
+ending in `._pth` in addition to ordinary startup hooks.
+
+Use a conservative subset of [tagged extension names](https://peps.python.org/pep-3149/)
+and [Windows extension suffixes](https://github.com/python/cpython/blob/3.12/Python/dynload_win.c).
+Require the selected CPython major and minor and the target platform
+for explicitly versioned extension modules. For a wheel, require the
+matching exact ABI tag. For `.abi3.so` require a Unix target and, when
+in a wheel, an abi3 tag. Untagged libraries still receive the native
+header checks. These rules detect contradictory labels. They cannot
+establish importability, linker compatibility or safe execution.
+
 ### Wheel inventory validation
 
 For each wheel require a matching [compatibility tag](https://packaging.python.org/en/latest/specifications/platform-compatibility-tags/) under the [CPython and compatible tag rules](https://packaging.pypa.io/en/stable/tags.html). This static subset assumes standard CPython 3. Accept matching CPython minors, earlier stable ABI minors from 3.2 onward, or generic Python 3 tags up to the signed minor with ABI none. Native ABI labels require a matching platform. Allow win_amd64, matching macOS architecture or universal2, and architecture-specific musllinux. Refuse unqualified Linux and manylinux labels for musl targets. For any-platform wheels reject common native library and executable suffixes. Actual interpreter build, OS and libc versions, and native code loading require separate qualification.
