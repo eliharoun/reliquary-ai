@@ -68,6 +68,13 @@ On a first terminal visit, review estimated space and enter the full path to a n
 
 The terminal menu offers Chat readiness (`rlq open --dry-run`) and Ask. Chat shows memory requirements until a verified runtime is available. Ask can review stored helper candidates or use an already loaded Ollama or LM Studio model. Choose question only or grant inspection for this request. Review the listed tools and type the exact loopback address and port to send. Press Enter to cancel. A local service can retain or forward requests. Offline mode allows previews only.
 
+To check a backup now, find the destination ID with `rlq vault list`. Run
+`rlq list MODEL --verify-backup VAULT_ID` from the source vault. Omit MODEL
+to check every listed model. This reads the files on both sides and can take
+time. It leaves both vaults and remembered checks unchanged. Exit 6 means at
+least one pair could not be verified. A successful check cannot establish
+that the two copies are on independent physical drives.
+
 Use a model ID from `rlq list` for an exact selection. If a name matches several models, the command exits 4 with `MODEL_AMBIGUOUS`. The JSON error includes sorted `model_ids` and a read-only command for each match. A canonical model ID always means that identity, even if another model uses the same text as a display name.
 
 The two main commands are interchangeable. Use `reliquary` if `rlq` is taken, or invoke the binary by its full path. Avoid replacing an existing command. With no arguments a terminal offers a menu. For a script use `--json`. A change without approval exits 4 and includes its plan. A preview with `--dry-run` exits 0. For exact replay save the JSON preview in private storage and repeat the same command with `--apply-plan /path/to/plan --yes` in place of `--dry-run`. Plans expire after 30 minutes. Treat plans as private because they contain local paths.

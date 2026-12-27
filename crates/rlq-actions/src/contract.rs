@@ -773,7 +773,7 @@ pub struct JournalReport {
     pub incomplete: bool,
 }
 pub fn schemas() -> serde_json::Value {
-    serde_json::json!({"journal":schemars::schema_for!(JournalReport),"evidence":schemars::schema_for!(BTreeMap<String,FileEvidence>),"ask_reply":crate::reply_schema(),"shrink":schemars::schema_for!(ShrinkCheck),"space_plan":schemars::schema_for!(SpacePlan),"drill":schemars::schema_for!(Drill),"provider_review":schemars::schema_for!(ProviderReview),"run":schemars::schema_for!(RunCheck),"fit":schemars::schema_for!(FitReport),"checks":schemars::schema_for!(Vec<HistoricalCheck>),"unfinished":schemars::schema_for!(Vec<Unfinished>),"discovery":schemars::schema_for!(Discovery),"protection":schemars::schema_for!(Vec<Protection>),"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection":schemars::schema_for!(Inspection)})
+    serde_json::json!({"backup_report":schemars::schema_for!(BackupReport),"journal":schemars::schema_for!(JournalReport),"evidence":schemars::schema_for!(BTreeMap<String,FileEvidence>),"ask_reply":crate::reply_schema(),"shrink":schemars::schema_for!(ShrinkCheck),"space_plan":schemars::schema_for!(SpacePlan),"drill":schemars::schema_for!(Drill),"provider_review":schemars::schema_for!(ProviderReview),"run":schemars::schema_for!(RunCheck),"fit":schemars::schema_for!(FitReport),"checks":schemars::schema_for!(Vec<HistoricalCheck>),"unfinished":schemars::schema_for!(Vec<Unfinished>),"discovery":schemars::schema_for!(Discovery),"protection":schemars::schema_for!(Vec<Protection>),"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection":schemars::schema_for!(Inspection)})
 }
 
 use std::collections::BTreeMap;
@@ -1320,4 +1320,39 @@ fn legacy_ollama_input_does_not_acquire_probe_consent() -> Result<()> {
     let fresh: Input = serde_json::from_value(current).map_err(|_| Fault::Invalid)?;
     assert_ne!(input, fresh);
     Ok(())
+}
+
+#[derive(Clone, Copy, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupState {
+    Verified,
+    Missing,
+    Damaged,
+    Unconfirmed,
+    Unavailable,
+    Offline,
+}
+#[derive(Serialize, JsonSchema)]
+pub struct BackupRow {
+    pub model_id: String,
+    pub source: BackupState,
+    pub backup: BackupState,
+}
+#[derive(Serialize, JsonSchema)]
+pub struct BackupReport {
+    pub source_vault: String,
+    pub backup_vault: String,
+    pub same_volume: bool,
+    pub shared_backing_detected: bool,
+    pub independence_confirmed: bool,
+    pub backup_checks: Vec<BackupRow>,
+}
+impl BackupReport {
+    pub fn complete(&self) -> bool {
+        !self.backup_checks.is_empty()
+            && self
+                .backup_checks
+                .iter()
+                .all(|r| r.source == BackupState::Verified && r.backup == BackupState::Verified)
+    }
 }

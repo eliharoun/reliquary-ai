@@ -45,6 +45,7 @@ Expose only working stages. Preserve the command order below for everyday help, 
 | Stage | Everyday command | Action and effect |
 | --- | --- | --- |
 | 1 | `save <name-or-source> [--revision <ref>] [--variant <label>] [--include <glob>] [--exclude <glob>]` | search is a requested read. save is Costly. Ambiguous noninteractive requests return choices with no transfer. |
+| 1 | `list [model] --verify-backup <vault-id>` | CLI Look. `backup.verify` checks current seals at matching locations in the source and one registered vault without updating history. Exit 0 for all pairs verified, 6 with `error.inspection.backup_checks` for incomplete pairs. Selection or identity changes can abort the scan. Negative shared-storage findings never establish independence. |
 | 1 | `list [model]` | Local Look, including disconnected drives, recent checks, needs and priority. |
 | 1 | `check [model] [--quick or --no-repair]` | No-write inspection for these flags. Reject --quick combined with recovery. Default proposes or executes approved Change for full check, checkpoints and verified repairs. Never assumes approval to contact a source. |
 | 1 | `copy <drive> [--model <id>]` | Costly, incremental verified backup. Default is the current vault's sealed models. Show selection, destination and skips. |

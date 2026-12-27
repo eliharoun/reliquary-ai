@@ -325,7 +325,10 @@ fn menu_command(o: &Options, index: usize) -> Result<Option<Cmd>> {
             item: None,
             discover: false,
         }),
-        1 => Some(Cmd::List { model: None }),
+        1 => Some(Cmd::List {
+            model: None,
+            verify_backup: None,
+        }),
         2 => Some(Cmd::Check {
             model: Some(line("choose-model")?),
             drill: false,
@@ -1234,7 +1237,27 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             Drive::Forget { id } => Input::Forget { vault: id },
             Drive::List => look!("vault.list", drive_history(&home_path()?, cx.catalogue()?)?),
         },
-        Some(Cmd::List { model }) => {
+        Some(Cmd::List {
+            model,
+            verify_backup: Some(id),
+        }) => {
+            *action = "backup.verify";
+            if o.yes || o.dry_run || stored.is_some() {
+                return Err(Fault::Invalid);
+            }
+            let report = cx.verify_backup(model.as_deref(), &id)?;
+            if report.complete() {
+                return Ok((0, success("backup.verify", json!(report), &[])));
+            }
+            return Ok((
+                6,
+                json!({"schema":1,"action":"backup.verify","ok":false,"error":{"code":"CHECK_INCOMPLETE","message":t("backup-incomplete"),"safe":t("safe"),"inspection":report,"next":["rlq vault list","rlq list"]},"warnings":[]}),
+            ));
+        }
+        Some(Cmd::List {
+            model,
+            verify_backup: None,
+        }) => {
             *action = "list";
             let c = cx.catalogue()?;
             let (mut models, mut evidence) = match cx.inventory() {

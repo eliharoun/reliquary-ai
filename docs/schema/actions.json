@@ -46,6 +46,74 @@
     ],
     "title": "Reply"
   },
+  "backup_report": {
+    "$defs": {
+      "BackupRow": {
+        "properties": {
+          "backup": {
+            "$ref": "#/$defs/BackupState"
+          },
+          "model_id": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/$defs/BackupState"
+          }
+        },
+        "required": [
+          "model_id",
+          "source",
+          "backup"
+        ],
+        "type": "object"
+      },
+      "BackupState": {
+        "enum": [
+          "verified",
+          "missing",
+          "damaged",
+          "unconfirmed",
+          "unavailable",
+          "offline"
+        ],
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "backup_checks": {
+        "items": {
+          "$ref": "#/$defs/BackupRow"
+        },
+        "type": "array"
+      },
+      "backup_vault": {
+        "type": "string"
+      },
+      "independence_confirmed": {
+        "type": "boolean"
+      },
+      "same_volume": {
+        "type": "boolean"
+      },
+      "shared_backing_detected": {
+        "type": "boolean"
+      },
+      "source_vault": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "source_vault",
+      "backup_vault",
+      "same_volume",
+      "shared_backing_detected",
+      "independence_confirmed",
+      "backup_checks"
+    ],
+    "title": "BackupReport",
+    "type": "object"
+  },
   "catalogue": {
     "$defs": {
       "Capacity": {

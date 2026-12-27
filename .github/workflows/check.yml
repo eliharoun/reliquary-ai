@@ -38,6 +38,7 @@ jobs:
           python3 -B tests/deep_paths.py
           python3 -B tests/fit.py
           python3 -B tests/planner.py
+          python3 -B tests/backup_check.py
           python3 -B tests/shrink.py
           python3 -B tests/mcp.py
           python3 -B tests/delegation.py

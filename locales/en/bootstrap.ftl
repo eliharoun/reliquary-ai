@@ -23,6 +23,8 @@ help = Reliquary-ai · Local model archives
     add --discover             List local provider candidates without copying.
     add FOLDER [--discover]    Preview or copy a local archive.
     list [MODEL]               Find saved models, their IDs and last checks.
+    list [MODEL] --verify-backup VAULT_ID
+                               Read and check both copies now.
     check MODEL --quick        Compare file details with the last full check.
     check MODEL --no-repair    Check all saved bytes without writing.
     check MODEL                Review repairs before choosing to apply them.
@@ -753,3 +755,13 @@ shrink-unknown = A weight limit needs known context and attention settings and a
 shrink-no-budget = No smaller weight file fits the current memory and storage budgets.
 fat-limit = This FAT drive cannot hold a planned file of 4 GiB or more. Choose another drive. Reformatting erases data.
 fat-write = This build cannot safely write to this FAT drive. Choose another drive. FAT32 files must be smaller than 4 GiB. Reformatting erases data.
+backup-peer = Backup vault ID
+backup-original = Source
+backup-copy = Backup
+backup-state-verified = Full check passed
+backup-state-missing = Copy missing at the expected location
+backup-state-damaged = Files damaged or incomplete
+backup-state-unconfirmed = Verify identity before relying on this copy
+backup-state-unavailable = Could not finish the check
+backup-state-offline = Registered location offline
+backup-incomplete = At least one requested copy could not be verified.

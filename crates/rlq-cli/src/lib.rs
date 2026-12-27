@@ -206,6 +206,8 @@ enum Cmd {
     Save(Box<SaveArgs>),
     List {
         model: Option<String>,
+        #[arg(long)]
+        verify_backup: Option<String>,
     },
     Check {
         #[arg(long,conflicts_with_all=["model","drill","quick","no_repair","from","restore_to"])]
@@ -1471,6 +1473,38 @@ fn text(data: &Value) -> String {
         let mut out = String::new();
         show_drives(&mut out, map);
         show_checks(&mut out, data);
+        return out;
+    }
+    if let Some(rows) = data.get("backup_checks").and_then(Value::as_array) {
+        let mut out = t(if data.get("same_volume") == Some(&Value::Bool(true)) {
+            "same-volume"
+        } else if data.get("shared_backing_detected") == Some(&Value::Bool(true)) {
+            "shared-backing"
+        } else {
+            "independence"
+        });
+        for (key, label) in [
+            ("source_vault", "source-id"),
+            ("backup_vault", "backup-peer"),
+        ] {
+            if let Some(id) = data.get(key).and_then(Value::as_str) {
+                out.push_str(&format!("\n{}  {}", t(label), safe(id)))
+            }
+        }
+        for row in rows {
+            if let Some(id) = row.get("model_id").and_then(Value::as_str) {
+                out.push_str(&format!("\n{}", safe(id)));
+                for (key, label) in [("source", "backup-original"), ("backup", "backup-copy")] {
+                    if let Some(state) = row.get(key).and_then(Value::as_str) {
+                        out.push_str(&format!(
+                            "\n  {}  {}",
+                            t(label),
+                            t(&format!("backup-state-{state}"))
+                        ))
+                    }
+                }
+            }
+        }
         return out;
     }
     if let Some(models) = data.get("models").and_then(Value::as_array) {
