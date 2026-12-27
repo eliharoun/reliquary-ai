@@ -44,7 +44,10 @@ fn validate_record(
     Ok(())
 }
 
-fn headers<'a>(raw: &'a str, names: &[&str]) -> Result<BTreeMap<String, Vec<&'a str>>, Error> {
+pub(super) fn headers<'a>(
+    raw: &'a str,
+    names: &[&str],
+) -> Result<BTreeMap<String, Vec<&'a str>>, Error> {
     let mut result = BTreeMap::<String, Vec<&str>>::new();
     let mut selected = false;
     for (i, line) in raw.lines().enumerate() {
@@ -156,6 +159,7 @@ pub(super) fn audit(
     asset: &Asset,
     input: impl Read,
     package: (&str, &str, &str),
+    pins: &mut super::dependencies::Pins,
 ) -> Result<(), Error> {
     let prefix = format!("{}-{}.dist-info/", package.0, package.1);
     let meta = format!("{prefix}METADATA");
@@ -179,7 +183,8 @@ pub(super) fn audit(
         std::str::from_utf8(content.get(name).ok_or(Error::Content)?).map_err(|_| Error::Content)
     };
     identity(text(&meta)?, text(&wheel)?, package)?;
-    validate_record(text(&record)?, &record, &report.files, &inv.files)
+    validate_record(text(&record)?, &record, &report.files, &inv.files)?;
+    pins.add(package.0, package.1, text(&meta)?)
 }
 #[cfg(test)]
 mod tests {

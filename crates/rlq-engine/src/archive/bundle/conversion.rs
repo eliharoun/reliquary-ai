@@ -1,5 +1,6 @@
 //! Two bounded scans of the signed bytes, without extraction. The first
 //! supplies candidate names and lengths only. The second checks the archive.
+mod dependencies;
 mod wheel;
 use super::*;
 use std::io::Seek;
@@ -9,6 +10,7 @@ pub(in crate::archive) struct Audit {
     bytes: u64,
     count: usize,
     wheels: Vec<String>,
+    pins: dependencies::Pins,
 }
 
 fn allowed(path: &str) -> Result<(), Error> {
@@ -114,12 +116,15 @@ impl Audit {
         self.bytes += inv.total;
         input.rewind().map_err(|_| Error::Content)?;
         if let Some(package) = wheel {
-            wheel::audit(&inv, asset, input, package)?;
+            wheel::audit(&inv, asset, input, package, &mut self.pins)?;
             self.wheels.extend(inv.files.into_keys());
         } else {
             inv.audit_tar_gz(asset, input)?;
         }
         Ok(())
+    }
+    pub(in crate::archive) fn dependencies(&self, python: &str, target: &str) -> Result<(), Error> {
+        self.pins.check(python, target)
     }
     pub(in crate::archive) fn finish(self) -> Result<(usize, u64), Error> {
         if !paths::distinct(self.wheels.iter().map(String::as_str)) {
@@ -179,7 +184,8 @@ mod tests {
         }
         let mut set = Audit::default();
         scan(&mut set, ZIP, true)?;
-        scan(&mut set, ZIP, true)?;
+        assert!(scan(&mut set, ZIP, true).is_err());
+        set.wheels.push("test_pkg/__init__.py".into());
         assert!(set.finish().is_err());
         Ok(())
     }

@@ -1,0 +1,61 @@
+use super::*;
+const MAC: &str = "aarch64-apple-darwin";
+const WIN: &str = "x86_64-pc-windows-msvc";
+fn check(entries: &[(&str, &str, &str)], target: &str) -> Result<(), Error> {
+    let mut pins = Pins::default();
+    for (name, version, meta) in entries {
+        pins.add(name, version, meta)?;
+    }
+    pins.check("3.12.1", target)
+}
+#[test]
+fn reject_missing_incompatible_and_remote_dependencies() {
+    for bad in [
+        "Requires-Dist: absent",
+        "Requires-Dist: child ; platform_machine > 'arm64'",
+        "Requires-Dist: child>=2",
+        "Requires-Dist: child[missing]",
+        "Requires-Dist: child @ https://example.invalid/file",
+        "Requires-Dist: child @ file:///tmp/pkg ; sys_platform == 'win32'",
+        "Requires-Dist: child ; platform_release == '14'",
+        "Requires-Dist: child ; platform_version == 'unknown'",
+        "Requires-Dist: child ; invalid_key == 'false'",
+        "Requires-Python: <3.11",
+        "Requires-Python: >=3.12\nRequires-Python: >=3",
+        "Requires-Dist: child\n >=2",
+        "Requires-Dist: ((((((((((((((((((child))))))))))))))))))",
+    ] {
+        assert!(
+            check(&[("pkg", "1", bad), ("child", "1", "")], MAC).is_err(),
+            "{bad}"
+        );
+    }
+    assert!(check(&[("pkg", "invalid", "")], MAC).is_err());
+    assert!(check(&[("a_b", "1", ""), ("a-b", "2", "")], MAC).is_err());
+}
+#[test]
+fn use_requested_target_and_resolve_transitive_extras() -> Result<(), Error> {
+    let mut entries = vec![
+        (
+            "pkg",
+            "1.0",
+            "Requires-Python: >=3.10,<3.13\nRequires-Dist: child-pkg[fast] ~= 1.2 ; platform_machine == 'arm64'\nRequires-Dist: winonly ; sys_platform == 'win32'",
+        ),
+        (
+            "child_pkg",
+            "1.4",
+            "Provides-Extra: fast\nRequires-Dist: util>=1 ; extra == 'fast'\nRequires-Dist: pkg==1.*",
+        ),
+    ];
+    assert!(check(&entries, MAC).is_err());
+    entries.push(("util", "1", "Requires-Dist: pkg"));
+    check(&entries, MAC)?;
+    assert!(check(&entries, WIN).is_err());
+    entries.push((
+        "winonly",
+        "2",
+        "Requires-Dist: absent ; python_version < '3.12'",
+    ));
+    check(&entries, WIN)?;
+    Ok(())
+}

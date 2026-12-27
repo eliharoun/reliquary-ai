@@ -218,6 +218,9 @@ impl<'a> ConversionPlan<'a> {
             }
             stamps.insert(name.clone(), stamp);
         }
+        audit
+            .dependencies(&kit.python, &kit.target)
+            .map_err(|_| Payload)?;
         let plan = Self {
             root,
             source,
