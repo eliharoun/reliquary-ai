@@ -74,6 +74,8 @@ help = Reliquary-ai · Local model archives
                                --check contacts GitHub for release metadata.
     vault create PATH [--name LABEL]     Set up a new vault.
     vault list | register PATH | forget ID
+    vault kits [--verify-key KEY [--id ID]]
+        List recovery kits or check one with an independent public key.
     check MODEL --from DRIVE --restore-to DRIVE
                                Read a backup and recover onto another drive.
     settings set priority MODEL high|normal
@@ -303,6 +305,15 @@ revision = Pinned revision
 warning = The download could not be verified. Rechecking access before restarting from the beginning.
 kit-trust = Verify the kit public key independently. The archive stays unopened.
     Check that recovery works on your computer before relying on it.
+kit-identifier = Recovery kit ID
+kit-unverified = Unverified. Check this kit with a public key from a trusted source.
+kit-authenticated = The signature and archive match the supplied key and signed record.
+    Test recovery separately before relying on this kit. Nothing ran.
+kit-digest = Archive SHA-256
+kit-archive-bytes = Archive size in bytes
+kit-absent = No matching recovery kit was found on this vault.
+kit-select = Run vault kits to list IDs. Use --verify-key KEY and --id ID to check one.
+kit-refused = This kit could not be verified. Check the key and use trusted recovery media.
 kit-offer = No recovery kit selected. Add --kit PATH and --kit-key KEY to include one.
 kit-source = Recovery media
 kit-key = Expected signing key

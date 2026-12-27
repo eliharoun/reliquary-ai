@@ -63,6 +63,73 @@ def exercise(binary, media, key, root, target):
     return invoke
 
 
+def inspect_installed(root,binary,key,target):
+    vault=root/"vault"
+    media=root/"media"
+    disconnected=root/"disconnected"
+    media.rename(disconnected)
+    stored,=(vault/"recovery").glob("kit-*")
+    expected=hashlib.sha256((stored/"kit.json").read_bytes()).hexdigest()
+    archive=stored/"kit.tar.gz"
+    initial=archive.read_bytes()
+    def snapshot():
+        return {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+    def inspect(*args,code=0,plain=False):
+        before=snapshot()
+        command=binary.with_name("reliquary") if plain else binary
+        result=subprocess.run([command,"--offline","--vault",vault,"--plain" if plain else "--json","vault","kits",*args],
+            capture_output=True,timeout=30,env=dict(RELIQUARY_HOME=str(root/"fresh"),HOME=str(root)))
+        assert before==snapshot() and not (root/"fresh").exists()
+        assert result.returncode==code,(result.returncode,result.stdout[:250],result.stderr[:100])
+        assert key.encode() not in result.stdout+result.stderr
+        assert str(root).encode() not in result.stdout+result.stderr
+        if plain:
+            return result.stdout+result.stderr
+        doc=json.loads(result.stdout)
+        assert doc["action"]=="vault.kits" and doc["ok"]==(code==0)
+        return doc.get("data")
+    assert inspect()["recovery_kits"]==[{"id":expected,"verified":False}]
+    assert b"unverified" in inspect(plain=True).lower()
+    verify=["--verify-key",key]
+    proof,=inspect(*verify)["recovery_kits"]
+    assert proof["id"]==expected and proof["verified"] and proof["targets"]==[target]
+    assert proof["archive_sha256"]==hashlib.sha256(initial).hexdigest()
+    assert len(proof["missing"])==4 and proof["archive_bytes"]==len(initial)
+    assert not proof["execution"] and not proof["qualified"]
+    assert target.encode() in inspect(*verify,plain=True)
+    inspect(*verify,"--yes",code=2)
+    inspect(*verify,"--id","../outside",code=2)
+    inspect(*verify,"--id","0"*64,code=3)
+    inspect("--verify-key","ed25519:"+base64.b64encode(bytes(32)).decode(),code=4)
+    archive.write_bytes(initial[:-1]+bytes([initial[-1]^1]))
+    inspect(*verify,code=4)
+    archive.write_bytes(initial)
+    archive.chmod(0o700)
+    inspect(*verify,code=4)
+    archive.chmod(0o600)
+    extra=stored/"unexpected"
+    extra.write_bytes(b"x")
+    inspect(*verify,code=4)
+    extra.unlink()
+    wrong=stored.with_name("kit-"+"1"*64)
+    stored.rename(wrong)
+    inspect(*verify,code=4)
+    wrong.rename(stored)
+    wrong.mkdir(mode=0o700)
+    inspect(*verify,code=2)
+    assert inspect(*verify,"--id",expected)["recovery_kits"]==[proof]
+    wrong.rmdir()
+    held=root/"held"
+    stored.rename(held)
+    inspect(code=3)
+    assert b"No matching recovery kit" in inspect(code=3,plain=True)
+    stored.symlink_to(held)
+    inspect(*verify,code=4)
+    stored.unlink()
+    held.rename(stored)
+    disconnected.rename(media)
+
+
 def test(root,binary):
     media=root/"media"
     media.mkdir()
@@ -75,6 +142,7 @@ def test(root,binary):
     target="aarch64-apple-darwin"
     key=sign(media,target)
     invoke=exercise(binary,media,key,root,target)
+    inspect_installed(root,binary,key,target)
     assert not (root/"outside").exists()
     model=root/"model"
     model.mkdir()

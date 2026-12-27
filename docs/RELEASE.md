@@ -27,6 +27,15 @@ Ship a minimal, versioned, offline-capable `rlq-recover` utility using the same 
 
 For inert offline media, bind the manifest, signature and archive to their original file identities during verification and installation. Read only the declared archive length after checking its size. Before each archive append, recheck the approval deadline, profile, writer, source directory and files, recovery directory, staging directory and staged private metadata. Use the private stream writer to reject a moved, linked or exposed archive before sending the next chunk. Before promotion, recheck the source path, all three source files and the exact private staging inventory. After the exclusive rename, verify the promoted directory and all three file identities as well as the signed bytes. Reuse requires the same private inventory checks. Apply the existing vault mount restrictions to stored data. Never execute files in place.
 
+The Unix `vault kits` command lists up to 256 unverified kit IDs without
+reading an archive. With `--verify-key KEY` require a single kit or a full
+lowercase manifest digest supplied with `--id ID`. Verify the selected
+folder against the signed manifest digest, exact private membership,
+original file identities, vault generation and independent key. Recheck
+membership and file observations after hashing. Report the archive size,
+SHA-256, declared targets and missing targets only on success. Do not
+extract, execute, establish launch trust or record a readiness claim.
+
 Include supported target binaries, their signed manifest, public verification instructions, format references, both golden vectors, buildable source, Cargo.lock, all permitted vendored dependencies for an offline build with a compatible toolchain, notices and build steps. Provide an independent trust path for binaries. Avoid a circular dependency on the damaged vault. A missing or untrusted kit must be reported as such. Do not claim offline recovery readiness merely because the model is intact.
 
 The independent tool inspects a model path, checks exact content, accepts separately obtained evidence and optional donors, and recovers to a distinct clean folder without altering sources. For example, support `rlq-recover verify <model-folder>` and `rlq-recover restore <model-folder> --from <other-model-folder> --to <new-folder>`. Use the same plans, approvals and codes. It can output a verified standalone original folder with intact signatures without registering a destination vault. Verify on a clean machine after removing all installed application binaries, hiding the local catalogue and disabling external networking. Also test the documented build independently.

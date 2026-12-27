@@ -1442,6 +1442,10 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             Drive::Create { name, .. } => Input::Create {
                 name: name.unwrap_or(archive_name(vault.to_str().ok_or(Fault::Invalid)?)?),
             },
+            Drive::Kits { verify_key, id } => look!(
+                "vault.kits",
+                cx.recovery_kits(id.as_deref(), verify_key.as_deref())?
+            ),
             Drive::Register { .. } => Input::Register,
             Drive::Forget { id } => Input::Forget { vault: id },
             Drive::List => look!("vault.list", drive_history(&home_path()?, cx.catalogue()?)?),

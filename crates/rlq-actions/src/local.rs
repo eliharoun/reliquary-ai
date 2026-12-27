@@ -606,6 +606,65 @@ impl Context {
         };
         Ok((media, plan))
     }
+    /// Inspect installed archives without consulting the installation source or running tools.
+    pub fn recovery_kits(&self, id: Option<&str>, key: Option<&str>) -> Result<serde_json::Value> {
+        use rlq_vault::kit::{Media, TARGETS};
+        use serde_json::json;
+        if self.caller != "cli"
+            || self.kit.is_some()
+            || id.is_some_and(|s| {
+                key.is_none()
+                    || s.len() != 64
+                    || !s
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            })
+        {
+            return Err(Fault::Invalid);
+        }
+        let v = self.open()?;
+        let generation = v.generation(&self.vault)?;
+        let list = || Media::installed_ids(&v.recovery).map_err(|_| Fault::UnknownIdentity);
+        let ids = list()?;
+        if ids.is_empty() || id.is_some_and(|s| !ids.iter().any(|name| name == s)) {
+            return Err(Fault::Missing);
+        }
+        let mut verified = None;
+        let rows = if let Some(key) = key {
+            let selected = match (id, ids.as_slice()) {
+                (Some(s), _) => s,
+                (None, [only]) => only,
+                _ => return Err(Fault::Invalid),
+            };
+            let media = Media::verify_installed(&v.recovery, selected, key)
+                .map_err(|_| Fault::UnknownIdentity)?;
+            let targets = media.targets();
+            let missing = TARGETS
+                .into_iter()
+                .filter(|name| !targets.iter().any(|t| t == name))
+                .collect::<Vec<_>>();
+            let report = json!({"id":selected,"verified":true,"targets":targets,"missing":missing,
+                "archive_sha256":media.archive_sha256(),"archive_bytes":media.archive_bytes(),
+                "qualified":false,"execution":false});
+            verified = Some(media);
+            vec![report]
+        } else {
+            ids.iter()
+                .map(|id| json!({"id":id,"verified":false}))
+                .collect()
+        };
+        if list()? != ids {
+            return Err(Fault::Changed);
+        }
+        generation.verify_vault(&v, &self.vault)?;
+        v.unchanged()?;
+        if let Some(media) = verified {
+            media
+                .recheck_installed(&v.recovery)
+                .map_err(|_| Fault::Changed)?;
+        }
+        Ok(json!({"recovery_kits":rows}))
+    }
     fn install_kit(
         &self,
         v: &Vault,

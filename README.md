@@ -473,6 +473,21 @@ An interrupted operation can leave a new vault,
 verified model copies or unpublished staging behind. Inspect the outcome
 before approving another copy.
 
+On Unix you can check an installed kit after disconnecting the original
+media. Use a public key you confirmed independently of the vault.
+
+```sh
+rlq --offline --vault /path/to/vault vault kits
+rlq --offline --vault /path/to/vault vault kits --verify-key "$PUBLIC_KEY" --id "$KIT_ID"
+```
+
+The first command lists unverified directory IDs. Copy a full ID from that
+list into `KIT_ID`, or omit `--id "$KIT_ID"` when there is just one kit.
+The second command checks the signature, archive size, SHA-256 and private
+file permissions. It reports the platforms listed in the signed record
+and any missing builds. A missing kit returns exit 3. Failed authentication
+returns exit 4. Keep your original recovery media if a check fails.
+
 The kit stays compressed. Platform names describe the signer's inventory.
 Independently verify and test the utility on each recovery computer. Keep a
 trusted utility, public verification key and model evidence off the vault.

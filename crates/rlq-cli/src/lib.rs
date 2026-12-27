@@ -368,6 +368,12 @@ enum EngineCmd {
 }
 #[derive(Subcommand)]
 enum Drive {
+    Kits {
+        #[arg(long)]
+        verify_key: Option<String>,
+        #[arg(long)]
+        id: Option<String>,
+    },
     Create {
         path: Option<PathBuf>,
         #[arg(long)]
@@ -904,6 +910,34 @@ fn selected_storage_explains_why_a_copy_was_skipped() {
 }
 
 fn text(data: &Value) -> String {
+    if let Some(kits) = data.get("recovery_kits").and_then(Value::as_array) {
+        let mut rows = Vec::new();
+        for kit in kits {
+            if let Some(id) = kit.get("id").and_then(Value::as_str) {
+                rows.push(format!("{}  {}", t("kit-identifier"), safe(id)));
+            }
+            if kit.get("verified") != Some(&Value::Bool(true)) {
+                rows.push(t("kit-unverified"));
+                continue;
+            }
+            rows.push(t("kit-authenticated"));
+            if let Some(hash) = kit.get("archive_sha256").and_then(Value::as_str) {
+                rows.push(format!("{}  {}", t("kit-digest"), safe(hash)));
+            }
+            if let Some(n) = kit.get("archive_bytes").and_then(Value::as_u64) {
+                rows.push(format!("{}  {n}", t("kit-archive-bytes")));
+            }
+            for (key, label) in [("targets", "kit-targets"), ("missing", "kit-missing")] {
+                if let Some(values) = kit.get(key).and_then(Value::as_array)
+                    && !values.is_empty()
+                {
+                    rows.push(t(label));
+                    rows.extend(values.iter().filter_map(Value::as_str).map(safe));
+                }
+            }
+        }
+        return rows.join("\n");
+    }
     if let Some(hash) = data.get("programs_sha256").and_then(Value::as_str) {
         return format!("{}  {}", t("programs-checked"), safe(hash));
     }
@@ -2026,6 +2060,14 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
             t("ask-stop")
         } else if action == "recovery.verify" && f == Fault::Unsupported {
             t("kit-version")
+        } else if action == "vault.kits"
+            && matches!(f, Fault::Missing | Fault::UnknownIdentity | Fault::Invalid)
+        {
+            t(match f {
+                Fault::Missing => "kit-absent",
+                Fault::Invalid => "kit-select",
+                _ => "kit-refused",
+            })
         } else if action == "programs.verify" {
             t("programs-refused")
         } else if action == "shrink" && f == Fault::Unsupported {
@@ -2036,6 +2078,7 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
             msg
         };
     let next = match (action, f) {
+        ("vault.kits", _) => "rlq --help",
         ("programs.verify", _) => "rlq verify-programs --help",
         ("recovery" | "recovery.verify" | "recovery.restore", _) => "rlq-recover --help",
         ("fit", Fault::HardwareDescription) => "rlq fit --on \"16GB laptop\"",

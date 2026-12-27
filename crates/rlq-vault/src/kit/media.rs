@@ -103,6 +103,45 @@ impl Media {
         }
         self.unchanged()
     }
+    /// Directory names are hints only. Never use their contents as a trust root.
+    pub fn installed_ids(recovery: &Directory) -> Result<Vec<String>> {
+        let mut ids = Vec::new();
+        for (name, dir) in recovery.entries()? {
+            if let Some(id) = name.strip_prefix("kit-") {
+                if !dir || !records::hex(id, 64) || ids.len() >= 256 {
+                    return Err(BAD);
+                }
+                ids.push(id.to_owned());
+            }
+        }
+        Ok(ids)
+    }
+    pub fn verify_installed(recovery: &Directory, id: &str, key: &str) -> Result<Self> {
+        if !records::hex(id, 64) {
+            return Err(BAD);
+        }
+        let dir = recovery.child(&format!("kit-{id}"))?;
+        dir.require_vault_write()?;
+        for name in ["kit.json", "kit.sig", FILE] {
+            dir.require_private_data(name)?;
+        }
+        let media = Self::verify(dir, key)?;
+        if media.id() != id {
+            return Err(BAD);
+        }
+        media.recheck_installed(recovery)?;
+        Ok(media)
+    }
+    /// Repeat the exact directory, file and privacy checks after any intervening work.
+    pub fn recheck_installed(&self, recovery: &Directory) -> Result<()> {
+        if recovery.child(&self.leaf())?.identity() != self.source.identity() {
+            return Err(BAD);
+        }
+        self.stored()
+    }
+    pub fn archive_sha256(&self) -> &str {
+        &self.manifest.sha256
+    }
     pub fn id(&self) -> String {
         records::digest(&self.raw)
     }
@@ -281,7 +320,15 @@ fn recovery_media_keeps_the_verified_source() -> Result<()> {
         assert!(media.stored().is_err());
     }
     let media = review()?;
-    fs::rename(&path, root.join("moved"))?;
+    let recovery = Directory::absolute(&root)?.mkdir("recovery")?;
+    let installed = root.join("recovery").join(media.leaf());
+    fs::rename(&path, &installed)?;
+    let observed = Media::verify_installed(&recovery, &media.id(), &public)?;
+    observed.recheck_installed(&recovery)?;
+    fs::rename(installed.join(FILE), root.join("old-file"))?;
+    recovery.child(&media.leaf())?.put_new(FILE, payload)?;
+    assert!(observed.recheck_installed(&recovery).is_err());
+    fs::rename(&installed, root.join("moved"))?;
     fs::create_dir(&path)?;
     assert!(media.check_source(&path).is_err());
     fs::remove_dir_all(root)?;
