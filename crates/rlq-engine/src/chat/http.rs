@@ -24,8 +24,10 @@ use std::{
 use tokio::{net::TcpListener, time::timeout};
 
 mod history;
+mod local;
 pub use history::Save;
 use history::{History, Recording};
+pub use local::run_local;
 type Assets = fn(&str) -> Option<(&'static str, String)>;
 pub struct Browser {
     listener: TcpListener,
@@ -207,7 +209,10 @@ impl Browser {
             )));
         }
         if parts.method != "POST"
-            || !matches!(path, "/chat/session" | "/chat/reply" | "/chat/save")
+            || !matches!(
+                path,
+                "/chat/session" | "/chat/reply" | "/chat/save" | "/chat/close"
+            )
             || one("content-type")? != Some("application/json")
             || size == 0
         {
@@ -235,7 +240,7 @@ impl Browser {
         if saving && self.history.is_none() {
             return Err(Denied::Forbidden);
         }
-        let limit = if login {
+        let limit = if login || path == "/chat/close" {
             256
         } else if saving {
             2 << 20
@@ -252,6 +257,18 @@ impl Browser {
             return Err(Denied::BadRequest);
         }
         let json = rlq_vault::records::parse(&bytes).map_err(|_| Denied::BadRequest)?;
+        if path == "/chat/close" {
+            if json != serde_json::json!({}) {
+                return Err(Denied::BadRequest);
+            }
+            self.session.lock().map_err(|_| Denied::Forbidden)?.close();
+            let mut response = reply(StatusCode::NO_CONTENT, TEXT, Body::empty());
+            response.headers_mut().insert(
+                "set-cookie",
+                HeaderValue::from_static("rlq=; HttpOnly; SameSite=Strict; Path=/chat; Max-Age=0"),
+            );
+            return Ok(Action::Response(response));
+        }
         if saving {
             let mut obj = json;
             let turns = obj

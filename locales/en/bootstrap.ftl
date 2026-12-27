@@ -741,3 +741,5 @@ ollama-chat-closed = Chat closed.
 chat-request-save = Request a local save
 chat-review-save = Review the save request in the terminal.
 chat-save-uncertain = Save unconfirmed. Check local history before trying again.
+chat-close = End private session
+chat-link = Open this private link within one minute. Do not share it. End the session on the page or press Ctrl+C here. The session expires after one hour.

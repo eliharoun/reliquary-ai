@@ -1,4 +1,4 @@
-//! Explicit, text-only terminal session with an already loaded local tag.
+//! Explicit, text-only terminal or browser session with an already loaded local tag.
 use super::*;
 use rlq_engine::gateway::{Denied, Gateway};
 use rlq_source::local_chat;
@@ -74,14 +74,14 @@ fn running(id: Uuid, tag: &str, digest: &str, context: u32) -> Result<()> {
 
 impl Context {
     /// The CLI reviews the session before the first loopback request.
-    pub fn ollama_terminal(
+    pub fn ollama_chat(
         &self,
         model: &str,
         context: Option<u64>,
-        folder: &Path,
-        item: &str,
+        (folder, item): (&Path, &str),
         approve: impl FnOnce(&str, u16) -> Result<()>,
-        save: Option<&mut crate::SaveTranscript<'_>>,
+        mut save: Option<Box<crate::SaveTranscript<'static>>>,
+        browser: Option<fn(&str) -> Result<()>>,
     ) -> Result<()> {
         if self.offline || self.caller != "cli" || port() == 0 {
             return Err(Fault::Restricted);
@@ -135,8 +135,6 @@ impl Context {
             .and_then(Value::as_str)
             .ok_or(Fault::Damage)?;
         let stamp = Stamp::read(&dir.read_path(entry)?)?;
-        let gateway =
-            Gateway::new(self.gateway_port(None)?, model).map_err(|_| Fault::Restricted)?;
         let (manifest, digest) = document(&root, item)?;
         let inv = rlq_source::import::verified_ollama_import(&root, item, weight, &digest)?;
         let config = manifest
@@ -194,34 +192,59 @@ impl Context {
         verify()?;
         let name = tag.as_str();
         let validate = &verify;
+        let generate = |body: Value, disconnected: &dyn Fn() -> bool| {
+            if body.get("model").and_then(Value::as_str) != Some(model) {
+                return Err(Fault::Restricted);
+            }
+            let messages = body
+                .get("messages")
+                .and_then(Value::as_array)
+                .ok_or(Fault::Invalid)?;
+            let payload =
+                json!({"model":name,"stream":true,"messages":messages,"options":{"num_ctx":ctx}});
+            validate()?;
+            if disconnected() {
+                return Err(Fault::Cancelled);
+            }
+            let stream = local_chat::ollama_stream(&payload).map_err(|_| Fault::Offline)?;
+            Ok(stream
+                .map(move |row| event(name, row.map_err(|_| Denied::Unavailable)?))
+                .chain(
+                    std::iter::once_with(move || {
+                        validate().err().map(|_| Err(Denied::Unavailable))
+                    })
+                    .flatten(),
+                ))
+        };
+        if let Some(display) = browser {
+            use rlq_engine::chat::http::{Save, run_local};
+            let saver = save.map(|mut handler| {
+                let callback: Save =
+                    Box::new(move |turns| handler(turns).map_err(|_| Denied::Forbidden));
+                callback
+            });
+            return run_local(
+                model,
+                crate::chat_asset,
+                saver,
+                move |link| display(link).map_err(|_| std::io::ErrorKind::BrokenPipe.into()),
+                |body, closed| generate(body, closed).map_err(|_| Denied::Unavailable),
+            )
+            .map_err(|_| Fault::Offline);
+        }
+        let gateway =
+            Gateway::new(self.gateway_port(None)?, model).map_err(|_| Fault::Restricted)?;
         crate::terminal_chat(
             &gateway,
             std::io::BufReader::with_capacity(1, std::io::stdin()),
             std::io::stdout(),
             |request| {
-                let body = request.body.ok_or(Fault::Invalid)?;
-                if request.route != "/v1/chat/completions"
-                    || body.get("model").and_then(Value::as_str) != Some(model)
-                {
+                if request.route != "/v1/chat/completions" {
                     return Err(Fault::Restricted);
                 }
-                let messages = body
-                    .get("messages")
-                    .and_then(Value::as_array)
-                    .ok_or(Fault::Invalid)?;
-                let payload = json!({"model":name,"stream":true,"messages":messages,"options":{"num_ctx":ctx}});
-                validate()?;
-                let stream = local_chat::ollama_stream(&payload).map_err(|_| Fault::Offline)?;
-                Ok(stream
-                    .map(move |row| event(name, row.map_err(|_| Denied::Unavailable)?))
-                    .chain(
-                        std::iter::once_with(move || {
-                            validate().err().map(|_| Err(Denied::Unavailable))
-                        })
-                        .flatten(),
-                    ))
+                generate(request.body.ok_or(Fault::Invalid)?, &cancelled)
             },
-            save,
+            save.as_deref_mut(),
             cancelled,
         )
     }

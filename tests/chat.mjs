@@ -2,7 +2,7 @@ import {readFileSync} from "node:fs";
 import vm from "node:vm";
 import assert from "node:assert/strict";
 const bodies=[], events = [], elements = {send:{disabled:true}, prompt:{focus(){}}, clear:{}, failure:{hidden:true}, limit:{hidden:true}, messages:{replaceChildren(){this.nodes=[];},append(...nodes){this.nodes=nodes}}};
-for (const id of ["history","save","saved","review","unsaved"]) elements[id]={hidden:true,disabled:true};
+for (const id of ["close","closed","history","save","saved","review","unsaved"]) elements[id]={hidden:true,disabled:true};
 const form = {};
 const hostile = "<img src=x onerror=alert(1)>";
 await vm.runInNewContext(readFileSync("crates/rlq-actions/chat/chat.js","utf8"),{
@@ -14,6 +14,7 @@ await vm.runInNewContext(readFileSync("crates/rlq-actions/chat/chat.js","utf8"),
     events.push(url);
     assert.equal(opts.mode,"same-origin");
     assert.equal(opts.redirect,"error");
+    if(url==="/chat/close")return new Response(null,{status:204});
     if(url==="/chat/reply"){
       bodies.push(JSON.parse(opts.body));
       if(bodies.at(-1).prompt==="pause"){
@@ -53,3 +54,8 @@ assert.equal(elements.send.disabled,true);
 elements.clear.onclick();
 assert.equal(elements.limit.hidden,true);
 assert.equal(elements.send.disabled,false);
+await elements.close.onclick();
+assert.equal(events.at(-1),"/chat/close");
+assert.equal(elements.send.disabled,true);
+assert.equal(elements.closed.hidden,false);
+assert.equal(elements.failure.hidden,true);

@@ -967,11 +967,22 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             engine,
             context,
             no_history,
+            browser,
             connected_drive,
             provider_folder,
             provider_item,
         }) => {
             *action = "run";
+            if browser
+                && (engine.as_deref() != Some("ollama")
+                    || !cfg!(all(
+                        target_os = "macos",
+                        target_arch = "aarch64",
+                        feature = "https"
+                    )))
+            {
+                return Err(Fault::Unsupported);
+            }
             if stored.is_some() || (o.yes && o.dry_run) {
                 return Err(Fault::Invalid);
             }
@@ -1022,19 +1033,23 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     .get("model_id")
                     .and_then(Value::as_str)
                     .ok_or(Fault::Invalid)?;
-                let mut save = cx.chat_saver(no_history, |plan| {
-                    emit(true, &presentation::render(&json!(plan), o.details))?;
+                let details = o.details;
+                let save = cx.chat_saver(no_history, move |plan| {
+                    emit(true, &presentation::render(&json!(plan), details))?;
                     if !confirmed(&line("ollama-save")?, true) {
                         return Err(Fault::Cancelled);
                     }
                     Ok(Approval::script(plan))
                 })?;
                 let history = save.is_some();
-                cx.ollama_terminal(
+                fn show_link(link: &str) -> Result<()> {
+                    emit(true, &t("chat-link"))?;
+                    emit(true, link)
+                }
+                cx.ollama_chat(
                     id,
                     context,
-                    &folder,
-                    &item,
+                    (&folder, &item),
                     |tag, port| {
                         let address = format!("127.0.0.1:{port}");
                         emit(true, &format!("{id}  {tag}  {address}"))?;
@@ -1051,7 +1066,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                         }
                         install_interrupt()
                     },
-                    save.as_deref_mut(),
+                    save,
+                    if browser { Some(show_link) } else { None },
                 )
                 .inspect_err(|_| {
                     let _ = emit(true, &t("ollama-chat-end"));

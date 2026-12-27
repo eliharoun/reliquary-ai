@@ -153,7 +153,7 @@ The approval binds the `blobs` directory identity and `store_probe_bytes` of 32.
 
 During apply, require the expected version and no conflicting tag in local Ollama responses. The fixed service is 127.0.0.1:11434. Only the debug fixture build can use a temporary high port for the isolated contract test. A loopback response cannot authenticate the service or prove its actual storage directory. The operator must independently confirm both. Copy only the reviewed weight under its observed stamp and hash. Generate `FROM ./weights.gguf` in the private session. Check inherited channels through a separate exec probe. Start the pinned application CLI directly through the macOS sandbox with a cleared environment, no standard channels to the user, no write grants, only the two staged data files and system reads, and outbound networking limited to the loopback port. Check session identity while waiting and limit the command to 30 minutes. Recheck the source even on a failed command. Require the exact new tag once in the service list. Match its digest to the complete local manifest and verify all referenced blobs with one matching model layer. Require the same tag digest after verification. Clean up the private session using its exact file observations. Never roll back external files. Check for provider remnants after any failure. This action cannot select a running model or establish inference support.
 
-### Terminal chat with a loaded Ollama tag
+### Terminal and browser chat with a loaded Ollama tag
 
 On Apple Silicon with HTTPS enabled and the tested CLI installed, use an interactive terminal. Replace MODEL, STORE and ID with the confirmed model selector, absolute private Ollama models directory and import operation UUID. Check that the service already has this exact local tag loaded with the requested context. Verify the service and store independently.
 
@@ -164,6 +164,10 @@ rlq run MODEL --engine ollama --provider-folder STORE --provider-item manifests/
 Dry runs stay local. A session requires typing the displayed loopback address. Scripts, JSON, offline mode and --yes cannot approve chat. No import, application startup or client configuration is performed. The service can retain or forward data. It can misrepresent its state or change between checks. The checks supply no proof of generation, effective template, isolation or offline operation.
 
 Before connecting, verify the single model layer, manifest, configuration and referenced blobs. Check the tested service version, exact tag, manifest digest, loaded model, context, local file observations and vault generation at startup and on both sides of each turn. Use a single-model gateway in process. Only the tag, bounded messages, context and streaming flag go to the fixed provider. Never forward gateway credentials. The 90-second HTTP request budget applies separately to each exchange. Accept newline-terminated NDJSON up to 1 MiB per record and 8 MiB on the wire for a turn. Only assistant content is displayed. A completed turn requires a stop and clean end of stream. Use /new to clear in-memory turns and /quit to leave. Saving requires local history enabled, no session override and separate confirmation. The synthetic contract runs with `python3 -B tests/provider_review.py --ollama-chat` using the fixture build. A real loaded model remains unqualified.
+
+Add --browser to request a private link on the controlling terminal after the same checks. The CLI never provides the link through JSON, command arguments or a redirected stream. Open it within 60 seconds. The loopback listener limits the session to an hour from startup. A same-origin authenticated POST to /chat/close with an empty JSON object revokes the session, expires the cookie and ends the listener. Closing the tab only clears the page. Ctrl+C ends the host.
+
+The listener uses a scoped thread and the verified provider runs on the calling thread. One bounded channel carries validated message bodies without gateway keys. A second allows one pending event for backpressure. A disconnected reader stops delivery and the worker drops the stream when it next regains control. A synchronous HTTP operation can run until its deadline. Provider checks before disclosure and after streaming are common to both chat modes. Browser approval requests for local saves are handled by the terminal.
 
 From Stage 2, vault create and copy include signed programs for all supported distribution targets and the three launchers when the verified portable bundle is available. Ship the bundle with offline installation media or explicitly approve its acquisition. Never imply a missing target is installed. Launchers resolve themselves safely, quote paths, choose the correct target and run `reliquary open --vault <here>`. open prefers a fitting proven model and starts private browser chat. If none fits, show requirements. Write only local user and cache data for a read-only drive. Offer cleanup of session data. Explain OS trust prompts, independent verification and manual startup.
 
@@ -193,7 +197,7 @@ cargo test --locked -p rlq-engine --features gateway-http socket_policy -- --ign
 
 The fixture gives no evidence for a particular upstream model, client or engine. Keep CLI serving disabled until verified runtime supervision, local key ownership and native route compatibility are available.
 
-### Private browser transport rehearsal
+### Private browser transport
 
 The development browser listener uses an ephemeral IPv4 loopback port,
 the fixed embedded page, a one-minute single-use fragment ticket and a

@@ -578,6 +578,33 @@ after matching the tag digest to the stored manifest and checking the
 blobs and original. A failed or interrupted import can leave provider data. Check the tag before making a
 fresh plan. Offline mode refuses this command. No inference runs.
 
+### Chat with an already loaded Ollama import
+
+On the same supported build, independently verify the local service,
+disable cloud forwarding and load the exact imported tag in Ollama first.
+Use its actual context length. The service can keep or forward prompts
+and earlier turns even when Reliquary history is off. The development
+tests used simulated replies. Live inference is still unqualified.
+
+Replace MODEL with the vault model ID and PLAN_ID with the ID in the tag
+returned by the import. Run in a private terminal. Omit `--browser` for
+terminal chat.
+
+```sh
+rlq run MODEL --engine ollama --provider-folder "$STORE" \
+  --provider-item manifests/registry.ollama.ai/reliquary/PLAN_ID/latest \
+  --context 4096 --no-history --browser
+```
+
+Check the tag and type the displayed service address to allow this
+session. Open the one-time browser link privately within one minute.
+End the session on the page or press Ctrl+C in the terminal. Closing the
+tab alone may leave the listener running until the one-hour limit.
+Terminal chat accepts `/help`, `/new`, `/save` and `/quit`. To save a
+conversation, enable local history before starting, omit `--no-history`
+and approve the requested save in the terminal. Clearing the page only
+clears the displayed conversation.
+
 ### Estimate memory without starting a model
 
 Run `rlq fit` to review this vault or `rlq fit MODEL --context 4096` for a

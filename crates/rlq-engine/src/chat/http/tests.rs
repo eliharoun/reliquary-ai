@@ -105,6 +105,9 @@ async fn exercise(enabled: bool) -> io::Result<()> {
     for invalid in [
         login,
         post("save", &origin, save, &cookie),
+        post("close", "null", "{}", &cookie),
+        post("close", &origin, "{}", ""),
+        post("close", &origin, r#"{"other":true}"#, &cookie),
         post("reply", "null", prompt, &cookie),
         post("reply", &origin, prompt, &cookie.repeat(2)),
         post(
@@ -158,6 +161,13 @@ async fn exercise(enabled: bool) -> io::Result<()> {
     assert_eq!(
         count.load(std::sync::atomic::Ordering::Relaxed),
         usize::from(enabled)
+    );
+    let closed = exchange(&mut server, addr, post("close", &origin, "{}", &cookie)).await?;
+    assert!(closed.starts_with("HTTP/1.1 204") && closed.contains("Max-Age=0"));
+    assert!(
+        exchange(&mut server, addr, reply.clone())
+            .await?
+            .starts_with("HTTP/1.1 403")
     );
     server.close();
     assert!(

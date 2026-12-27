@@ -1,6 +1,8 @@
 """Inert vault, synthetic Ollama HTTP server and real terminal. No inference."""
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import http.client
+import re
 import json
 import os
 import pty
@@ -108,6 +110,58 @@ def exercise(root, vault, run, report, data, binary):
                     os.close(master)
                     os.close(slave)
 
+        def browser(enabled):
+            master, slave = pty.openpty()
+            cmd = [binary, "--vault", vault, *args, "--browser"]
+            if not enabled:
+                cmd.append("--no-history")
+            with subprocess.Popen(cmd, env=env, stdin=slave, stdout=slave, stderr=slave) as child:
+                try:
+                    os.write(master, (address+"\n").encode())
+                    buf = bytearray()
+                    deadline = time.monotonic()+25
+                    link = None
+                    while time.monotonic()<deadline and child.poll() is None:
+                        if select.select([master], [], [], .1)[0]:
+                            buf.extend(os.read(master, 4096))
+                            link = re.search(rb"http://127[.]0[.]0[.]1:([0-9]+)/#([a-f0-9]{64})",buf)
+                            if link:
+                                break
+                    assert link
+                    port = int(link.group(1))
+                    headers = {"Content-Type":"application/json", "Origin":f"http://127.0.0.1:{port}"}
+
+                    def post(route, data, expected):
+                        conn = http.client.HTTPConnection("127.0.0.1",port,timeout=12)
+                        try:
+                            conn.request("POST","/chat/"+route,json.dumps(data),headers)
+                            res = conn.getresponse()
+                            body = res.read()
+                            assert res.status == expected
+                            return res, body
+                        finally:
+                            conn.close()
+
+                    login, _ = post("session", dict(ticket=link.group(2).decode()), 204)
+                    assert (login.getheader("x-rlq-history")=="review") == enabled
+                    headers["Cookie"] = login.getheader("set-cookie").split(";")[0]
+                    turns = []
+                    for prompt in ("browser-first","browser-second"):
+                        _, reply = post("reply",dict(prompt=prompt, turns=turns),200)
+                        assert reply.decode() == "visible�!"
+                        turns.append([prompt,reply.decode()])
+                    assert len(chats[-1]["messages"]) == 3
+                    if enabled:
+                        os.write(master,b"y\n")
+                    post("save",dict(turns=turns),204 if enabled else 403)
+                    post("close",{},204)
+                    assert child.wait(timeout=12)==0
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                    os.close(master)
+                    os.close(slave)
+
         try:
             mode = "refuse"
             session("no")
@@ -133,6 +187,13 @@ def exercise(root, vault, run, report, data, binary):
             session(address+"\nsave-me\n/save\ny\n/quit", True)
             saved, = (root/"state/chat-history").glob("*.json")
             assert json.loads(saved.read_bytes())["turns"] == [["save-me", "visible�!"]]
+            browser(False)
+            assert len(list(saved.parent.glob("*.json"))) == 1
+            browser(True)
+            other, = set(saved.parent.glob("*.json"))-{saved}
+            assert json.loads(other.read_bytes())["turns"] == [
+                ["browser-first","visible�!"],["browser-second","visible�!"]]
+            print("Private browser handoff, context, approved local save, override and shutdown passed")
             for path in root.rglob("*"):
                 if path.is_file():
                     assert b"secret-prompt" not in path.read_bytes()

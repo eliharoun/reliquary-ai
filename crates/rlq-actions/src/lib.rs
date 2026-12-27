@@ -79,6 +79,8 @@ pub fn chat_asset(route: &str) -> Option<(&'static str, String)> {
             let mut page = include_str!("../chat/index.html").to_owned();
             for key in [
                 "chat-title",
+                "chat-close",
+                "ollama-chat-closed",
                 "chat-input",
                 "chat-send",
                 "chat-clear",

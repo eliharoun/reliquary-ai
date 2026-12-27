@@ -32,11 +32,22 @@
     if (authenticated) enable();
   };
   el("clear").onclick = clear;
+  el("close").onclick = async () => {
+    if (el("close").disabled) return;
+    authenticated = false;
+    clear();
+    el("close").disabled = input.disabled = send.disabled = el("clear").disabled = true;
+    try {
+      const response = await post("/chat/close", {});
+      if (response.status !== 204) throw Error();
+      el("closed").hidden = false;
+    } catch { stop(); }
+  };
   save.onclick = async () => {
     if (!authenticated || !historyOn || active || save.disabled || !turns.length) return;
     const request = active = new AbortController();
     const limited = send.disabled;
-    save.disabled = send.disabled = input.disabled = el("clear").disabled = true;
+    el("close").disabled = save.disabled = send.disabled = input.disabled = el("clear").disabled = true;
     el("review").hidden = false;
     try {
       const response = await post("/chat/save", {turns}, request.signal);
@@ -48,7 +59,7 @@
       if (request === active) {
         active = undefined;
         el("review").hidden = true;
-        el("clear").disabled = false;
+        el("close").disabled = el("clear").disabled = false;
         if (!limited) enable();
       }
     }
@@ -99,6 +110,7 @@
     historyOn = login.headers.get("x-rlq-history") === "review";
     el("history").hidden = !historyOn;
     authenticated = true;
+    el("close").disabled = false;
     enable();
   } catch { stop(); }
   finally { ticket = ""; }

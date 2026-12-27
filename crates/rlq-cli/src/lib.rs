@@ -177,6 +177,8 @@ enum Cmd {
         context: Option<u64>,
         #[arg(long)]
         no_history: bool,
+        #[arg(long, requires = "provider_item")]
+        browser: bool,
     },
     Fit {
         #[arg(long,conflicts_with_all=["model","context","on"])]
