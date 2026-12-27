@@ -303,7 +303,10 @@ test-only approval callback. It supplies no inference, model or isolation proof.
 
 The optional HTTP router takes an authorised target list from its supervisor.
 Each exact model ID has its own runtime, context, reserved bytes, permitted
-routes, upstream key and limit of 1 to 16 simultaneous requests. The supervisor
+routes, upstream key and limit of 1 to 16 simultaneous requests. Grant
+`/v1/models` separately for each ID that the client may discover. If no
+target grants it, listing returns HTTP 501. Listing never starts a runtime.
+The supervisor
 sets the limit and reserves the total memory needed at that concurrency.
 Use one unless the backend and budget have been verified for more. A client
 cannot raise the limit. An additional request for a busy model joins the
@@ -430,6 +433,10 @@ A ready Unix job can forward a validated text dispatch over a fresh connection t
 The adapter accepts an HTTP 200 JSON object or a requested event stream. Limits are five minutes, 16 MiB per response and 1 MiB per event. Event data must contain a single JSON object or the completion marker. Chat and text completions require the end marker. The [Messages stream](https://platform.claude.com/docs/en/build-with-claude/streaming) must end with a named message_stop or error event. The [Responses stream](https://developers.openai.com/api/docs/guides/streaming-responses) must signal completion, failure, an incomplete response or an explicit error. Where an event name accompanies a typed payload, they must agree. The gateway passes through failure events unchanged. EOF without a terminal event interrupts the response. The adapter rejects duplicate JSON keys, malformed or truncated events and direct credential echoes, including escaped JSON strings. A verified runtime must still demonstrate each advertised route, completion semantics and cancellation.
 
 ### Single-model session
+
+The watcher also requires an explicit `/v1/models` route to disclose its
+model ID, including while generation is busy. It handles a permitted list
+request locally without consuming a generation slot.
 
 With gateway-http, a dedicated watcher can own a ready job and a loopback listener for that job alone. Session::bind requires a reviewed vault and separate private local home. It returns the client key file path through the private delivery channel. Session::run accepts up to sixteen simultaneous connections. A single permit covers engine forwarding through response completion or connection cancellation. Competing generation requests receive HTTP 503 and Retry-After while authenticated model listing stays available. The model list comes from the approved scope. Other requests require a permitted route, matching model and current credentials. While accepting or serving, the watcher rechecks the owner, child, working directory and keys every 100 ms. Revocation closes all connections and the listener and stops the supervised process group.
 

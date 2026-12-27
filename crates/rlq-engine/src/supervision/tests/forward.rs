@@ -184,6 +184,11 @@ pub(super) async fn session(mut job: Job) -> Test {
     }
     let vault = rlq_vault::layout::Vault::open(parent.child("vault")?)?;
     let unmapped = root.join("unmapped").exists();
+    let listed = !root.join("unlisted").exists();
+    if listed {
+        job.scope.routes.push("/v1/models".into());
+    }
+    let list_status = if listed { 200 } else { 501 };
     if unmapped {
         job.assets.require_unmapped_fixture();
     }
@@ -209,7 +214,7 @@ pub(super) async fn session(mut job: Job) -> Test {
         routes::client(address, &key, &engine_key).await?;
         for (mode, status) in [
             ("bad", 403),
-            ("list", 200),
+            ("list", list_status),
             ("wrong", 403),
             ("plain", 200),
             ("echo", 503),
@@ -266,7 +271,8 @@ pub(super) async fn session(mut job: Job) -> Test {
                 let mut models = String::new();
                 tokio::time::timeout(Duration::from_secs(1), listing.read_to_string(&mut models))
                     .await??;
-                assert!(models.starts_with("HTTP/1.1 200 ") && models.contains("demo"));
+                assert!(models.starts_with(&format!("HTTP/1.1 {list_status} ")));
+                assert_eq!(models.contains("demo"), listed);
                 assert!(!models.contains(key.as_str()) && !models.contains(engine_key.as_str()));
                 fs::remove_file(&file)?;
                 tokio::time::timeout(Duration::from_secs(1), conn.read_to_string(&mut reply))
@@ -280,7 +286,7 @@ pub(super) async fn session(mut job: Job) -> Test {
             }
             assert!(!reply.contains(key.as_str()) && !reply.contains(engine_key.as_str()));
             match mode {
-                "list" => assert!(reply.contains("demo")),
+                "list" => assert_eq!(reply.contains("demo"), listed),
                 "plain" => assert!(reply.contains(r#"{"text":"ok"}"#)),
                 "events" => assert!(reply.contains("[DONE]")),
                 "early-eof" | "echo-stream" => assert!(!reply.ends_with("0\r\n\r\n")),

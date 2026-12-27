@@ -1816,3 +1816,7 @@ After 2f719ec the 3 GB regression, 2 GB reserve boundary, planner, backup and si
 ### 4.1 Report scoped aggregate set coverage and space through MCP
 
 After ddea3d0 the original 1 GB preview failed the new result contract. The fixed MCP smoke passed CLI parity at 1, 4 and 250 GB with redaction, scope refusal, and no writes. Synthetic Ollama and LM Studio look tests passed. Workspace tests passed 325 with 37 ignored. Format, policy, schema, language, strict Clippy including MCP and gateway, four cross-target checks and cargo deny passed. Live providers and hardware qualification remain pending.
+
+### 3.5 Require explicit discovery permission for each gateway model
+
+After 15d5ca1 the scheduler exposed an unlisted target and the watcher accepted an ungranted list request in disposable regressions. Both fixes passed. All 14 scheduled tests and the supervised gateway test passed including active-stream policy. The engine HTTP suite passed 81 with 26 ignored and the combined workspace passed 325 with 38 ignored. Format, policy, schema, Clippy, language and cargo deny passed. These fixtures use synthetic replies and inert processes, leaving live switching pending.

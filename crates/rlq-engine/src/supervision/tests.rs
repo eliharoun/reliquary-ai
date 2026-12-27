@@ -492,6 +492,7 @@ fn socket_policy_supervised_gateway() -> Test {
     run_cases(&[
         ("foreign", "session"),
         ("session", "session"),
+        ("unlisted", "session"),
         ("unmapped", "session"),
     ])
 }
@@ -535,7 +536,7 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
         if !matches!(mode, "cancel" | "crash") {
             dir.put_new(mode, b"flag")?;
         }
-        if matches!(mode, "foreign" | "unmapped") {
+        if matches!(mode, "foreign" | "unmapped" | "unlisted") {
             dir.put_new("session", b"flag")?;
         }
         if mode == "crash" {
@@ -628,7 +629,7 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
         assert_eq!(fs::read_to_string(path.join("stopped"))?, expected);
         let socket = path.join("private/engine.sock");
         match mode {
-            "health" | "session" | "foreign" | "unmapped" | "stalled" | "redirect" => {
+            "health" | "session" | "foreign" | "unmapped" | "unlisted" | "stalled" | "redirect" => {
                 assert!(!socket.try_exists()?, "left socket for {mode}")
             }
             "impostor" | "rebind" => assert!(socket.symlink_metadata()?.file_type().is_socket()),

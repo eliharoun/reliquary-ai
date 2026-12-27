@@ -718,3 +718,43 @@ fn socket_policy_stalled_stop_does_not_block_other_idle_targets() -> io::Result<
             Ok(())
         })
 }
+#[test]
+#[ignore = "requires disposable loopback sockets"]
+fn socket_policy_model_list_requires_each_target_grant() -> io::Result<()> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            for enabled in [false,true] {
+                let mut visible = target("visible", 1);
+                if enabled {
+                    visible.routes.push("/v1/models".into());
+                }
+                let r = Router::bind(0, vec![visible, target("hidden", 1)], 2, 1, None, Fake::default()).await?;
+                let address = r.address();
+                let key = r.private_key().ok_or(io::ErrorKind::InvalidData)?;
+                let request = format!("GET /v1/models HTTP/1.1\r\nHost: {address}\r\nX-Api-Key: {key}\r\n\r\n");
+                let client = async {
+                    let mut stream = tokio::net::TcpStream::connect(address).await?;
+                    stream.write_all(request.as_bytes()).await?;
+                    let mut reply = String::new();
+                    stream.read_to_string(&mut reply).await?;
+                    io::Result::Ok(reply)
+                };
+                let (served, reply) = timeout(Duration::from_secs(3), futures_util::future::join(r.serve_one(),client)).await.map_err(|_|io::ErrorKind::TimedOut)?;
+                served?;
+                let reply = reply?;
+                assert!(!reply.contains("hidden") && !reply.contains(key));
+                if enabled {
+                    assert!(reply.starts_with("HTTP/1.1 200 "));
+                    let (_, body)=reply.split_once("\r\n\r\n").ok_or(io::ErrorKind::InvalidData)?;
+                    assert_eq!(serde_json::from_str::<serde_json::Value>(body)?, serde_json::json!({"object":"list","data":[{"id":"visible","object":"model"}]}));
+                } else {
+                    assert!(reply.starts_with("HTTP/1.1 501 ") && !reply.contains("visible"));
+                }
+                assert!(r.supervisor.trace.borrow().is_empty());
+                send(&r, "hidden", "", 200).await?;
+            }
+            Ok(())
+        })
+}

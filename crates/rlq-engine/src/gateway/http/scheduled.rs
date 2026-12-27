@@ -218,8 +218,9 @@ impl<S: Supervisor> Router<S> {
         let Some(data) = call.body.as_ref() else {
             let models = self
                 .targets
-                .keys()
-                .map(|id| serde_json::json!({"id":id,"object":"model"}))
+                .values()
+                .filter(|t| t.routes.iter().any(|route| route == call.route))
+                .map(|t| serde_json::json!({"id":t.content,"object":"model"}))
                 .collect::<Vec<_>>();
             return Ok(Reply::Json(Body::from(
                 serde_json::json!({"object":"list","data":models}).to_string(),
@@ -365,7 +366,6 @@ impl<S: Supervisor> Router<S> {
             .targets
             .values()
             .flat_map(|t| t.routes.iter().map(String::as_str))
-            .chain(["/v1/models"])
             .collect::<Vec<_>>();
         self.listener
             .as_ref()

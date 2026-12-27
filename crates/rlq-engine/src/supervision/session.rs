@@ -89,7 +89,6 @@ impl Session {
             .routes
             .iter()
             .map(String::as_str)
-            .chain(["/v1/models"])
             .collect::<Vec<_>>();
         let generation = tokio::sync::Semaphore::new(1);
         let serving = crate::gateway::http::connections(|| async {
