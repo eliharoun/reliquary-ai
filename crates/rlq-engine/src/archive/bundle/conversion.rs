@@ -1,6 +1,7 @@
 //! Two bounded scans of the signed bytes, without extraction. The first
 //! supplies candidate names and lengths only. The second checks the archive.
 mod dependencies;
+mod native;
 mod wheel;
 use super::*;
 use std::io::Seek;
@@ -94,10 +95,15 @@ impl Audit {
         &mut self,
         mut input: impl Read + Seek,
         asset: &Asset,
-        windows: bool,
+        target: &str,
         wheel: Option<(&str, &str, &str)>,
     ) -> Result<(), Error> {
         let remaining = (32u64 << 30).checked_sub(self.bytes).ok_or(Error::Limit)?;
+        let interpreter = if target == "x86_64-pc-windows-msvc" {
+            "python/python.exe"
+        } else {
+            "python/bin/python3"
+        };
         let inv = if let Some((distribution, version, filename)) = wheel {
             let inv = zip::wheel_entries((&mut input).take(asset.size))?;
             let prefix = format!("{distribution}-{version}.dist-info/");
@@ -118,13 +124,15 @@ impl Audit {
             }
             inv
         } else {
-            let interpreter = if windows {
-                "python/python.exe"
-            } else {
-                "python/bin/python3"
-            };
             runtime((&mut input).take(asset.size), interpreter, remaining)?
         };
+        if inv
+            .files
+            .iter()
+            .any(|(path, size)| *size == 0 && native::named_image(path))
+        {
+            return Err(Error::Content);
+        }
         self.count = self
             .count
             .checked_add(inv.files.len())
@@ -135,10 +143,12 @@ impl Audit {
         self.bytes += inv.total;
         input.rewind().map_err(|_| Error::Content)?;
         if let Some(package) = wheel {
-            wheel::audit(&inv, asset, input, package, &mut self.pins)?;
+            wheel::audit(&inv, asset, input, package, &mut self.pins, target)?;
             self.wheels.extend(inv.files.into_keys());
         } else {
-            inv.audit_tar_gz(asset, input)?;
+            let mut images = native::Images::new(target, Some(interpreter), false);
+            inv.stream_tar_gz(asset, input, |name, chunk| images.block(name, chunk))?;
+            images.finish()?;
         }
         Ok(())
     }
@@ -174,9 +184,20 @@ mod tests {
         a.check(
             Cursor::new(raw),
             &asset,
-            false,
+            "aarch64-apple-darwin",
             wheel.then_some(("test_pkg", "1.0.0", "test_pkg-1.0.0-py3-none-any.whl")),
         )
+    }
+    #[test]
+    fn text_is_not_a_target_interpreter() {
+        assert!(
+            scan(
+                &mut Audit::default(),
+                include_bytes!("../stored/conversion/text-interpreter.bin"),
+                false
+            )
+            .is_err()
+        );
     }
     #[test]
     fn portable_wheels_cannot_ship_native_libraries() {

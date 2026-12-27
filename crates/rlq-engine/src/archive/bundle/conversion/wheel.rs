@@ -160,6 +160,7 @@ pub(super) fn audit(
     input: impl Read,
     package: (&str, &str, &str),
     pins: &mut super::dependencies::Pins,
+    target: &str,
 ) -> Result<(), Error> {
     let prefix = format!("{}-{}.dist-info/", package.0, package.1);
     let meta = format!("{prefix}METADATA");
@@ -170,7 +171,16 @@ pub(super) fn audit(
         (wheel.as_str(), Vec::new()),
         (record.as_str(), Vec::new()),
     ]);
+    let portable = package
+        .2
+        .strip_suffix(".whl")
+        .and_then(|s| s.rsplit('-').next())
+        .ok_or(Error::Content)?
+        .split('.')
+        .any(|p| p == "any");
+    let mut images = native::Images::new(target, None, portable);
     let report = inv.stream_zip(asset, input, |name, data| {
+        images.block(name, data)?;
         if let Some(dest) = content.get_mut(name) {
             if dest.len().saturating_add(data.len()) > 4 << 20 {
                 return Err(Error::Limit);
@@ -179,6 +189,7 @@ pub(super) fn audit(
         }
         Ok(())
     })?;
+    images.finish()?;
     let text = |name: &str| {
         std::str::from_utf8(content.get(name).ok_or(Error::Content)?).map_err(|_| Error::Content)
     };

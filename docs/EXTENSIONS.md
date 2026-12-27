@@ -119,6 +119,28 @@ The verifier hashes the signed archives before parsing. It reads each archive tw
 
 This development subset uses a regular executable at `python/bin/python3` or `python/python.exe` in a tar.gz under `python/`. Other files must be non-executable. ZIP32 wheels require nonempty METADATA, WHEEL and RECORD in the exact named dist-info tree. Reject overlapping wheel destinations, startup hooks, bytecode caches, .pth, .egg-link and .data layouts. The installer never extracts these files. Structural checks cannot prove archive safety, dependency completeness, ABI compatibility or execution eligibility. No extraction or installation into a Python environment occurs here. Evidence retains `qualified=false` and `execution=false`. Offline execution still requires isolated target qualification.
 
+### Conversion kit image checks
+
+During the authenticated second pass, check the interpreter and native wheel
+members against the selected target. Retain at most the first 4096 bytes of
+one member and the two 32-byte inner headers for a universal Mac image.
+An interpreter needs the executable format of the destination. Shared
+libraries require a compatible suffix, format and architecture. The supported
+headers are little-endian ELF64 for Linux, PE32+ for Windows and 64-bit
+Mach-O for macOS. Universal Mac files need one Intel and one Apple Silicon
+slice. Verify aligned, nonoverlapping bounds and match the CPU type and
+subtype in each inner header to its table entry. Reject other program names,
+empty libraries, common image signatures under unrelated names and native
+code in wheels with an any-platform tag.
+
+These are structural checks. A header cannot authenticate the interpreter,
+establish a working ABI or grant execution. The signed development fixture
+contains an inert Apple Silicon header with no program code. On a Mac with
+Clang, lipo and the pinned Rust toolchain, run
+`python3 -B tests/conversion_images.py` to check separately linked program
+and library files for all five targets and both universal forms. The test
+runs only the host reader against those files.
+
 ### Wheel inventory validation
 
 For each wheel require a matching [compatibility tag](https://packaging.python.org/en/latest/specifications/platform-compatibility-tags/) under the [CPython and compatible tag rules](https://packaging.pypa.io/en/stable/tags.html). This static subset assumes standard CPython 3. Accept matching CPython minors, earlier stable ABI minors from 3.2 onward, or generic Python 3 tags up to the signed minor with ABI none. Native ABI labels require a matching platform. Allow win_amd64, matching macOS architecture or universal2, and architecture-specific musllinux. Refuse unqualified Linux and manylinux labels for musl targets. For any-platform wheels reject common native library and executable suffixes. Actual interpreter build, OS and libc versions, and native code loading require separate qualification.

@@ -15,7 +15,7 @@ VERSION = "v1.2.3"
 def exercise(root):
     vault, source, kit = (root / name for name in ("vault", "source", "kit"))
     env = dict(HOME=str(root), RELIQUARY_HOME=str(root/"state"), RELIQUARY_OFFLINE="1")
-    signer = "ed25519:dYr5B/G1tYFh3DAazf/KJDwNZzaJM53j0sYujVygLZE="
+    signer = "ed25519:SUwrRkS5fzgk4tXnT3GtX6nyIPvAM9WKRHzSvDzsMTM="
 
     def signed(folder, name, raw, signature):
         (folder/name).write_bytes(raw)

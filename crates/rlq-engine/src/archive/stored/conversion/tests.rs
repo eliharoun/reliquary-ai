@@ -1,5 +1,5 @@
 use super::*;
-const KEY: &str = "ed25519:dYr5B/G1tYFh3DAazf/KJDwNZzaJM53j0sYujVygLZE=";
+const KEY: &str = "ed25519:SUwrRkS5fzgk4tXnT3GtX6nyIPvAM9WKRHzSvDzsMTM=";
 const RAW: &[u8] = include_bytes!("conversion.json");
 const VERSION: &str = "v1.2.3";
 const TARGET: &str = "aarch64-apple-darwin";

@@ -214,7 +214,7 @@ impl<'a> ConversionPlan<'a> {
                 };
                 file.rewind().map_err(|_| Payload)?;
                 audit
-                    .check(&mut file, &asset, target.contains("windows"), package)
+                    .check(&mut file, &asset, target, package)
                     .map_err(|_| Payload)?;
                 if stamp != Stamp::read(&file)? {
                     return Err(Payload);
