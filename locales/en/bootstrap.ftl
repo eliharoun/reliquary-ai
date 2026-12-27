@@ -386,6 +386,9 @@ chat-failure = Chat stopped. Open a new private link to try again.
 chat-clear = Clear this page
 chat-limit = This conversation has reached its limit. Clear this page to start again.
 open-unavailable = No verified runtime is available for chat. Review memory requirements below.
+drill-kit-missing = No recovery kit found. Keep separate offline recovery media.
+drill-kit-unverified = Recovery kit not verified. Run vault kits with an independent public key.
+drill-kit-unreadable = Cannot inspect recovery kits. Check the recovery folder and keep separate media.
 drill-incomplete = Offline drill incomplete. The app stayed offline. No runtime was launched. Network access, DNS, inherited handles and local sockets remain untested.
 space-preview = Existing backups to consider on a separate drive. Allow more for
     filesystem overhead. Refresh the estimates before saving.

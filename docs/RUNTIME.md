@@ -217,6 +217,14 @@ The Unix launcher templates reject symbolic links in the supplied launcher path,
 
 ## Recovery drill
 
+Report recovery media separately in text and JSON. Compare bounded, sorted
+kit IDs before and after the model checks. An unchanged empty list means
+`missing`. A stable nonempty list means `unverified`, including empty folders
+named like kits. Failed enumeration or different lists mean `unreadable`.
+Expose no folder names. An inventory warning preserves individual model
+outcomes. A vault generation change still invalidates the scan. Never open
+archives or reuse the runtime verification key for recovery media.
+
 `check --drill` forces offline operation, checks the collection fully and reports each model as failed verification, archive-only, too large, unsupported, missing runtime, isolation unavailable, opened or capability-tested. For each eligible model enforce isolation, run a bounded test, stop it and record results. A model can have a successful offline launch on a disconnected host without satisfying enforced isolation. Never conflate these outcomes. Generate text and JSON reports in the vault with approval, or provide results on stdout or an approved alternate location for read-only media. No user prompts in reports. Exit 6 if any required check, isolation requirement or eligible capability fails. A skipped model never earns proof.
 
 The current read-only drill accepts an optional independent `--verify-key` and, with that key, an exact `--engine-version`. The CLI checks each model first. Each eligible row can prefer its own previously working version. Rows reuse the same verified candidate for each requested version during this drill. A verified static selection yields `runtime_checks_pending`. A signature or integrity failure yields `runtime_verification_failed` without changing unrelated model outcomes or trying an older version. No key means no runtime inspection. The report carries no launch authority and awards zero capability passes.

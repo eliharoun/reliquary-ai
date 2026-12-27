@@ -1175,7 +1175,16 @@ pub enum RunStatus {
 }
 
 #[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RecoveryKitStatus {
+    Missing,
+    Unverified,
+    Unreadable,
+}
+
+#[derive(Serialize, JsonSchema)]
 pub struct Drill {
+    pub recovery_kit: RecoveryKitStatus,
     pub offline: bool,
     pub isolation_verified: bool,
     pub isolation: rlq_engine::isolation::Evidence,

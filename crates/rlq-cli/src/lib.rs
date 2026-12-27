@@ -1072,9 +1072,13 @@ fn text(data: &Value) -> String {
         return lines.join("\n");
     }
     if let Some(rows) = data.get("outcomes").and_then(Value::as_array) {
-        return rows
-            .iter()
-            .map(|r| {
+        let kit = t(match data.get("recovery_kit").and_then(Value::as_str) {
+            Some("missing") => "drill-kit-missing",
+            Some("unverified") => "drill-kit-unverified",
+            _ => "drill-kit-unreadable",
+        });
+        return std::iter::once(kit)
+            .chain(rows.iter().map(|r| {
                 format!(
                     "{}  {}",
                     safe(
@@ -1084,7 +1088,7 @@ fn text(data: &Value) -> String {
                     ),
                     text(r)
                 )
-            })
+            }))
             .collect::<Vec<_>>()
             .join("\n");
     }

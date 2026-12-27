@@ -566,6 +566,9 @@ impl Context {
         let v = self.open()?;
         let local = self.local(false)?;
         let generation = v.generation(&self.vault)?;
+        // The runtime key has no authority over recovery media. Inspect names only.
+        let inventory = || rlq_vault::kit::Media::installed_ids(&v.recovery);
+        let initial_kits = inventory();
         let mut outcomes = vec![];
         let mut reads = disk::RunReads::new(&v);
         let mut copies = Vec::new();
@@ -665,12 +668,20 @@ impl Context {
                 row.drive_read = Some(read);
             }
         }
+        let recovery_kit = match (initial_kits, inventory()) {
+            (Ok(before), Ok(after)) if before == after && before.is_empty() => {
+                RecoveryKitStatus::Missing
+            }
+            (Ok(before), Ok(after)) if before == after => RecoveryKitStatus::Unverified,
+            _ => RecoveryKitStatus::Unreadable,
+        };
         v.unchanged()?;
         generation.verify().map_err(|_| Fault::Changed)?;
         outcomes.sort_by(|a, b| a.model_id.cmp(&b.model_id));
         let isolation = rlq_engine::isolation::Evidence::untested(self.offline);
         let protection = isolation.protection();
         Ok(Drill {
+            recovery_kit,
             offline: isolation.application_offline,
             isolation_verified: protection == rlq_engine::isolation::Protection::Enforced,
             isolation,

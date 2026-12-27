@@ -1441,6 +1441,14 @@
         ],
         "type": "string"
       },
+      "RecoveryKitStatus": {
+        "enum": [
+          "missing",
+          "unverified",
+          "unreadable"
+        ],
+        "type": "string"
+      },
       "RunCheck": {
         "properties": {
           "drive_read": {
@@ -1532,9 +1540,13 @@
       },
       "protection": {
         "$ref": "#/$defs/Protection"
+      },
+      "recovery_kit": {
+        "$ref": "#/$defs/RecoveryKitStatus"
       }
     },
     "required": [
+      "recovery_kit",
       "offline",
       "isolation_verified",
       "isolation",

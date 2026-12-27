@@ -75,6 +75,7 @@ def exercise(root):
         drill=json.loads(result.stdout)["error"]["inspection"]
         assert drill["offline"] and not drill["isolation_verified"] and not drill["capability_passes"]
         assert drill["protection"]=="missing"
+        assert drill["recovery_kit"]=="missing"
         coverage=drill["isolation"]
         assert coverage["application_offline"] and coverage["method"]=="none"
         assert not coverage["private_ipc"]
@@ -241,6 +242,25 @@ def exercise(root):
     rows=json.loads(damaged.stdout)["error"]["inspection"]["outcomes"]
     assert sorted(r["status"] for r in rows)==["archive_only","failed_verification"],rows
     assert before==snapshot()
+    candidate=vault/"recovery"/("kit-"+"a"*64)
+    candidate.mkdir()
+    for expected,phrase in [("unverified",b"Recovery kit not verified"),("unreadable",b"Cannot inspect recovery kits")]:
+        if expected=="unreadable":
+            candidate.rename(vault/"recovery"/"kit-PRIVATE")
+        before=snapshot()
+        for flag in ["--json","--plain"]:
+            proc=subprocess.run(["target/debug/rlq","--vault",vault,flag,"check","--drill","--verify-key",KEY],
+                                env=env,capture_output=True,timeout=45)
+            output=proc.stdout+proc.stderr
+            assert proc.returncode==6 and b"PRIVATE" not in output and KEY.encode() not in output
+            if flag=="--json":
+                report=json.loads(proc.stdout)["error"]["inspection"]
+                assert report["recovery_kit"]==expected
+                assert [(r["model_id"],r["status"]) for r in report["outcomes"]]==[
+                    (r["model_id"],r["status"]) for r in rows]
+            else:
+                assert phrase in output,output[:500]
+            assert before==snapshot()
     print("F18 mixed drill passed without writing repairs or earning proof")
     print("F21 offline fit passed for both aliases, two shards and zero writes")
 

@@ -604,7 +604,14 @@ rlq check --drill --verify-key KEY
 rlq --json check --drill --verify-key KEY --engine-version v1.2.3
 ```
 
-Use the same independently verified public key as for a single model. The drill always stays offline. It checks the stored runtime once for eligible models and keeps each model’s verification outcome separate. A wrong signer or damaged runtime produces `runtime_verification_failed` on affected rows. Without a key the drill checks model files alone. The current drill exits 6 because generation and isolation tests are pending. JSON results are under `error.inspection.outcomes`.
+Use the same independently verified public key as for a single model. The drill always stays offline. It checks the stored runtime once for eligible models and keeps each model’s verification outcome separate. A wrong signer or damaged runtime produces `runtime_verification_failed` on affected rows. Without a key the drill skips runtime verification. The current drill exits 6 because generation and isolation tests are pending. JSON results are under `error.inspection.outcomes`.
+
+The drill also checks recovery kit folder names before and after the scan.
+`error.inspection.recovery_kit` shows `missing`, `unverified` or `unreadable`.
+An unreadable inventory may have changed during the scan. The drill never
+uses the runtime key to check recovery media. Use `vault kits --verify-key KEY`
+with an independently obtained kit key to check an archive. Keep separate
+offline recovery media even when every model passes verification.
 
 ### Fetch a runtime for a separate offline installation
 
