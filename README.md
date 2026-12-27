@@ -93,7 +93,22 @@ for each copy. It leaves both vaults and remembered checks unchanged. Exit 6 mea
 least one pair could not be verified. Check the separate disk finding as well.
 Two valid copies can still be on the same physical drive.
 
-The explicit backup check compares disk evidence before and after reading both
+Repeat the option to check up to eight distinct registered backups at once.
+For example, substitute your two backup vault IDs in this command.
+
+```sh
+rlq list MODEL --verify-backup FIRST_ID --verify-backup SECOND_ID
+```
+
+The report groups models with identical content and counts each verified
+vault once, including the source if verified. The independent count is the
+largest group for which every pair has confirmed disk separation. Three
+verified vaults on one drive count as one copy. Unknown disk relationships
+cannot increase that count. If you set a copy goal, the report shows how
+many more independent copies you need. Zero or one confirmed copy is at
+risk even if your goal is lower. This check never changes your records.
+
+The explicit backup check compares disk evidence before and after reading the
 vaults. On macOS it recognises a single-store APFS pair across internal Apple
 Fabric and external USB disks. On Linux it recognises a direct PCIe NVMe disk
 paired with a USB mass-storage disk on ext or kernel exFAT filesystems. The

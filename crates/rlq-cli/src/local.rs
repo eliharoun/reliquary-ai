@@ -364,7 +364,7 @@ fn verify_menu(o: &Options, source: &std::path::Path) -> Result<Cmd> {
     let (_, id) = choices.get(index).ok_or(Fault::Cancelled)?;
     Ok(Cmd::List {
         model: Some(model),
-        verify_backup: Some(id.clone()),
+        verify_backup: vec![id.clone()],
     })
 }
 fn menu_command(o: &Options, index: usize) -> Result<Option<Cmd>> {
@@ -378,7 +378,7 @@ fn menu_command(o: &Options, index: usize) -> Result<Option<Cmd>> {
         }),
         1 => Some(Cmd::List {
             model: None,
-            verify_backup: None,
+            verify_backup: vec![],
         }),
         2 => Some(Cmd::Check {
             model: Some(line("choose-model")?),
@@ -1383,13 +1383,13 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         },
         Some(Cmd::List {
             model,
-            verify_backup: Some(id),
-        }) => {
+            verify_backup: ids,
+        }) if !ids.is_empty() => {
             *action = "backup.verify";
             if o.yes || o.dry_run || stored.is_some() {
                 return Err(Fault::Invalid);
             }
-            let report = cx.verify_backup(model.as_deref(), &id)?;
+            let report = cx.verify_backups(model.as_deref(), &ids)?;
             if report.complete() {
                 return Ok((0, success("backup.verify", json!(report), &[])));
             }
@@ -1400,7 +1400,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }
         Some(Cmd::List {
             model,
-            verify_backup: None,
+            verify_backup: _,
         }) => {
             *action = "list";
             let c = cx.catalogue()?;

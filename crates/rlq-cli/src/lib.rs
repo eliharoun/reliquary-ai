@@ -217,7 +217,7 @@ enum Cmd {
     List {
         model: Option<String>,
         #[arg(long)]
-        verify_backup: Option<String>,
+        verify_backup: Vec<String>,
     },
     Check {
         #[arg(long,conflicts_with_all=["model","drill","quick","no_repair","from","restore_to"])]
@@ -1689,6 +1689,36 @@ fn text(data: &Value) -> String {
                             t(&format!("backup-state-{state}"))
                         ))
                     }
+                }
+            }
+        }
+        if let Some(peers) = data.get("additional_backups").and_then(Value::as_array) {
+            for peer in peers {
+                out.push_str(&format!("\n\n{}", text(peer)));
+            }
+        }
+        if let Some(counts) = data.get("copy_counts").and_then(Value::as_array) {
+            for row in counts {
+                if let Some(content) = row.get("content_id").and_then(Value::as_str) {
+                    out.push_str(&format!("\n\n{}  {}", t("backup-content"), safe(content)));
+                }
+                if let Some(ids) = row.get("model_ids").and_then(Value::as_array) {
+                    for id in ids.iter().filter_map(Value::as_str) {
+                        out.push_str(&format!("\n  {}", safe(id)));
+                    }
+                }
+                for (key, label) in [
+                    ("verified_vaults", "backup-verified-vaults"),
+                    ("independent_copies", "backup-independent"),
+                    ("copy_goal", "copy-goal"),
+                    ("goal_shortfall", "backup-shortfall"),
+                ] {
+                    if let Some(n) = row.get(key).and_then(Value::as_u64) {
+                        out.push_str(&format!("\n  {}  {n}", t(label)));
+                    }
+                }
+                if row.get("at_risk") == Some(&Value::Bool(true)) {
+                    out.push_str(&format!("\n  {}", t("risk-copy")));
                 }
             }
         }

@@ -50,6 +50,29 @@ def exercise(root):
     assert b"same volume" in check("first",human=True)
     run(a,"copy",b,"--model",models[1],"--yes")
     assert len(rows(check()))==2
+    run(a,"copy",c,"--model",models[0],"--yes")
+    run(a,"settings","set","copies","first","3","--yes")
+    both = ("--verify-backup",ids[c])
+    mixed = check(*both,code=6)
+    assert mixed["backup_vault"]==ids[c]
+    peer,=mixed["additional_backups"]
+    assert peer["backup_vault"]==ids[b] and peer["same_volume"]
+    assert rows(mixed)[models[1]]==("verified","missing")
+    assert rows(peer)[models[1]]==("verified","verified")
+    counts=mixed["copy_counts"]
+    assert sorted(item["verified_vaults"] for item in counts)==[2,3]
+    assert all(item["independent_copies"]==1 and item["at_risk"] for item in counts)
+    assert str(root) not in json.dumps(mixed)
+    count,=check("first",*both)["copy_counts"]
+    assert count["model_ids"]==[models[0]]
+    assert count["copy_goal"]==3 and count["goal_shortfall"]==2
+    assert count["verified_vaults"]==3 and count["independent_copies"]==1
+    human=check("first",*both,human=True)
+    assert ids[b].encode() in human and ids[c].encode() in human
+    assert b"Independent copies" in human and b"Copies still needed" in human
+    run(a,"list",*(both*9),code=2)
+    run(a,"list","--verify-backup",ids[b],"--verify-backup",ids[b],code=2)
+    run(a,"list","--verify-backup",ids[c],"--verify-backup",ids[a],code=2)
     run(a,"list","--verify-backup",ids[a],code=2)
     run(a,"list","--verify-backup",str(b),code=2)
     run(a,"list","--verify-backup",ids[b],"--yes",code=2)
@@ -118,13 +141,23 @@ def exercise(root):
     weight.write_bytes(bytes(len(payload)))
     assert rows(check(code=6))[models[1]]==("verified","damaged")
     assert rows(check(models[0]))[models[0]]==("verified","verified")
+    damaged=check("second",*both,code=6)
+    item,=damaged["copy_counts"]
+    assert item["verified_vaults"]==1 and item["at_risk"]
     weight.write_bytes(payload)
     original=a/weight.relative_to(b)
     original.write_bytes(bytes(len(payload)))
     assert rows(check("second",code=6))[models[1]]==("damaged","verified")
+    weight.write_bytes(bytes(len(payload)))
+    lost,=check("second",*both,code=6)["copy_counts"]
+    assert lost["verified_vaults"]==lost["independent_copies"]==0 and lost["at_risk"]
+    weight.write_bytes(payload)
     original.write_bytes(payload)
     b.rename(root/"away")
     assert rows(check("first",code=6))[models[0]]==("verified","offline")
+    combined=check("first",*both,code=6)
+    assert combined["copy_counts"][0]["verified_vaults"]==2
+    assert rows(combined["additional_backups"][0])[models[0]]==("verified","offline")
     b.symlink_to(root/"away",target_is_directory=True)
     assert rows(check("first",code=6))[models[0]]==("verified","unavailable")
     b.unlink()

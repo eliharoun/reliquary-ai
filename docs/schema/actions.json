@@ -48,6 +48,36 @@
   },
   "backup_report": {
     "$defs": {
+      "BackupPeer": {
+        "properties": {
+          "backup_checks": {
+            "items": {
+              "$ref": "#/$defs/BackupRow"
+            },
+            "type": "array"
+          },
+          "backup_vault": {
+            "type": "string"
+          },
+          "independence_confirmed": {
+            "type": "boolean"
+          },
+          "same_volume": {
+            "type": "boolean"
+          },
+          "shared_backing_detected": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "backup_vault",
+          "same_volume",
+          "shared_backing_detected",
+          "independence_confirmed",
+          "backup_checks"
+        ],
+        "type": "object"
+      },
       "BackupRow": {
         "properties": {
           "backup": {
@@ -77,10 +107,66 @@
           "offline"
         ],
         "type": "string"
+      },
+      "CopyCount": {
+        "properties": {
+          "at_risk": {
+            "type": "boolean"
+          },
+          "content_id": {
+            "type": "string"
+          },
+          "copy_goal": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "goal_shortfall": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "independent_copies": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "verified_vaults": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "model_ids",
+          "content_id",
+          "verified_vaults",
+          "independent_copies",
+          "at_risk"
+        ],
+        "type": "object"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
+      "additional_backups": {
+        "items": {
+          "$ref": "#/$defs/BackupPeer"
+        },
+        "type": "array"
+      },
       "backup_checks": {
         "items": {
           "$ref": "#/$defs/BackupRow"
@@ -89,6 +175,12 @@
       },
       "backup_vault": {
         "type": "string"
+      },
+      "copy_counts": {
+        "items": {
+          "$ref": "#/$defs/CopyCount"
+        },
+        "type": "array"
       },
       "independence_confirmed": {
         "type": "boolean"
@@ -109,7 +201,9 @@
       "same_volume",
       "shared_backing_detected",
       "independence_confirmed",
-      "backup_checks"
+      "backup_checks",
+      "additional_backups",
+      "copy_counts"
     ],
     "title": "BackupReport",
     "type": "object"

@@ -1434,6 +1434,24 @@ pub struct BackupRow {
 #[derive(Serialize, JsonSchema)]
 pub struct BackupReport {
     pub source_vault: String,
+    #[serde(flatten)]
+    pub primary: BackupPeer,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub additional_backups: Vec<BackupPeer>,
+    pub copy_counts: Vec<CopyCount>,
+}
+#[derive(Serialize, JsonSchema)]
+pub struct CopyCount {
+    pub model_ids: Vec<String>,
+    pub goal_shortfall: Option<u32>,
+    pub content_id: String,
+    pub verified_vaults: usize,
+    pub independent_copies: usize,
+    pub at_risk: bool,
+    pub copy_goal: Option<u32>,
+}
+#[derive(Serialize, JsonSchema)]
+pub struct BackupPeer {
     pub backup_vault: String,
     pub same_volume: bool,
     pub shared_backing_detected: bool,
@@ -1442,11 +1460,14 @@ pub struct BackupReport {
 }
 impl BackupReport {
     pub fn complete(&self) -> bool {
-        !self.backup_checks.is_empty()
-            && self
-                .backup_checks
-                .iter()
-                .all(|r| r.source == BackupState::Verified && r.backup == BackupState::Verified)
+        std::iter::once(&self.primary)
+            .chain(&self.additional_backups)
+            .all(|peer| {
+                !peer.backup_checks.is_empty()
+                    && peer.backup_checks.iter().all(|r| {
+                        r.source == BackupState::Verified && r.backup == BackupState::Verified
+                    })
+            })
     }
 }
 
