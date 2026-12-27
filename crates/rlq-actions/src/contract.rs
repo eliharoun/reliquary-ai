@@ -1322,6 +1322,21 @@ pub struct KitProof {
     pub python: String,
     pub qualified: bool,
 }
+#[derive(Serialize, JsonSchema)]
+pub struct QuantizerProof {
+    pub release: String,
+    pub target: String,
+    pub signer_sha256: String,
+    pub manifest_sha256: String,
+    pub executable_sha256: String,
+    pub source_sha256: String,
+    pub imports_matched: bool,
+    pub companion_sha256: Option<String>,
+}
+pub enum ShrinkTool<'a> {
+    Conversion(KitSelection<'a>),
+    Quantizer(KitSelection<'a>),
+}
 pub struct KitSelection<'a> {
     pub release: &'a str,
     pub target: &'a str,
@@ -1345,6 +1360,8 @@ pub struct ShrinkCheck {
     pub model_id: String,
     pub original_bytes: u64,
     pub eligible_precision: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quantizer: Option<QuantizerProof>,
     pub quantizer_verified: bool,
     pub output_bytes: Option<u64>,
     pub workspace_bytes: Option<u64>,

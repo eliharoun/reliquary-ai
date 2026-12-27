@@ -700,15 +700,15 @@ impl Context {
         context: Option<u64>,
         output: Option<&str>,
     ) -> Result<ShrinkCheck> {
-        self.shrink_preview_with_kit(selector, on, context, output, None)
+        self.shrink_preview_with_tool(selector, on, context, output, None)
     }
-    pub fn shrink_preview_with_kit(
+    pub fn shrink_preview_with_tool(
         &self,
         selector: &str,
         on: Option<&str>,
         context: Option<u64>,
         output: Option<&str>,
-        kit: Option<KitSelection<'_>>,
+        kit: Option<ShrinkTool<'_>>,
     ) -> Result<ShrinkCheck> {
         if (output.is_some() || kit.is_some()) && self.caller != "cli"
             || output.is_some() && kit.is_some()
@@ -892,12 +892,19 @@ impl Context {
                 }
             }
         }
-        let conversion_kit = match kit {
-            Some(selection) if matches!(input_kind, ShrinkInput::Safetensors) => {
-                Some(conversion::shrink_proof(&v.root, selection)?)
+        let (conversion_kit, quantizer) = match kit {
+            Some(ShrinkTool::Conversion(selection))
+                if matches!(input_kind, ShrinkInput::Safetensors) =>
+            {
+                (Some(conversion::shrink_proof(&v.root, selection)?), None)
+            }
+            Some(ShrinkTool::Quantizer(selection))
+                if eligible_precision && matches!(input_kind, ShrinkInput::Gguf) =>
+            {
+                (None, Some(conversion::quantizer_proof(&v.root, selection)?))
             }
             Some(_) => return Err(Fault::Unsupported),
-            None => None,
+            None => (None, None),
         };
         if output.is_some() && candidate.is_none() {
             return Err(Fault::Unsupported);
@@ -930,6 +937,7 @@ impl Context {
             model_id: m.id,
             original_bytes: m.total_bytes,
             eligible_precision,
+            quantizer,
             quantizer_verified: false,
             workspace_bytes: None,
             execution: false,

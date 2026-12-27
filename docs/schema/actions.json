@@ -7465,6 +7465,47 @@
         ],
         "type": "object"
       },
+      "QuantizerProof": {
+        "properties": {
+          "companion_sha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "executable_sha256": {
+            "type": "string"
+          },
+          "imports_matched": {
+            "type": "boolean"
+          },
+          "manifest_sha256": {
+            "type": "string"
+          },
+          "release": {
+            "type": "string"
+          },
+          "signer_sha256": {
+            "type": "string"
+          },
+          "source_sha256": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "release",
+          "target",
+          "signer_sha256",
+          "manifest_sha256",
+          "executable_sha256",
+          "source_sha256",
+          "imports_matched"
+        ],
+        "type": "object"
+      },
       "Rating": {
         "enum": [
           "graphics",
@@ -7628,6 +7669,16 @@
       },
       "parent_content_id": {
         "type": "string"
+      },
+      "quantizer": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/QuantizerProof"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "quantizer_verified": {
         "type": "boolean"

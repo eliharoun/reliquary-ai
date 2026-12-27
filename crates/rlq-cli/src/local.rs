@@ -1053,6 +1053,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             context,
             check_output,
             convert_kit,
+            quantizer,
             target,
             verify_key,
         }) => {
@@ -1065,20 +1066,28 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             }
             let kit = match (
                 convert_kit.as_deref(),
+                quantizer.as_deref(),
                 target.as_deref(),
                 verify_key.as_deref(),
             ) {
-                (None, None, None) => None,
-                (Some(release), Some(target), Some(key)) if o.dry_run => {
-                    Some(rlq_actions::KitSelection {
+                (None, None, None, None) => None,
+                (Some(release), None, Some(target), Some(key)) if o.dry_run => Some(
+                    rlq_actions::ShrinkTool::Conversion(rlq_actions::KitSelection {
                         release,
                         target,
                         key,
-                    })
-                }
+                    }),
+                ),
+                (None, Some(release), Some(target), Some(key)) if o.dry_run => Some(
+                    rlq_actions::ShrinkTool::Quantizer(rlq_actions::KitSelection {
+                        release,
+                        target,
+                        key,
+                    }),
+                ),
                 _ => return Err(Fault::Invalid),
             };
-            let report = json!(cx.shrink_preview_with_kit(
+            let report = json!(cx.shrink_preview_with_tool(
                 &model,
                 on.as_deref(),
                 context,

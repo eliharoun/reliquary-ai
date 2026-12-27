@@ -150,5 +150,6 @@ def trial(root):
     inspect("mixed",{"one.safetensors":original("a"),"model.gguf":gguf("b")},2)
     print("Precision, exact shard maps, duplicate refusal, disk budget and no writes passed")
 
-with tempfile.TemporaryDirectory() as tmp:
-    trial(Path(tmp).resolve())
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        trial(Path(tmp).resolve())

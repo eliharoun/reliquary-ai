@@ -12,7 +12,10 @@ pub(crate) mod selection;
 mod set;
 pub use selection::select;
 mod source;
-pub use set::{BundlePlan, PendingVersion, StoredSelection, review_installed};
+pub use set::{
+    BundlePlan, PendingVersion, QuantizerInventory, StoredSelection, quantizer_inventory,
+    review_installed,
+};
 mod stage;
 pub use source::{SourceEvidence, SourcePlan, verify_source};
 pub use stage::{StagePlan, Staged};

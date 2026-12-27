@@ -72,18 +72,78 @@ pub fn review_installed(
     all: bool,
     only: Option<&str>,
 ) -> Result<StoredSelection, Failure> {
-    let ids = selection(all, only)?;
-    root.require_local_write()?;
-    let before = root.entries()?;
-    let source = verify_source(root, version, signer)?;
-    if !source.recovery_verified {
-        return Err(Payload);
-    }
+    let (source, items) = installed(root, version, signer, all, only)?;
     let mut missing_digests = Vec::new();
     if !source.publisher_digest {
         missing_digests.push("source.tar.gz".into());
     }
     let mut targets = Vec::new();
+    for e in items {
+        if !e.publisher_digest {
+            missing_digests.push(e.asset);
+        }
+        targets.push(e.target);
+    }
+    Ok(StoredSelection {
+        commit: source.commit,
+        targets,
+        missing_digests,
+    })
+}
+
+pub struct QuantizerInventory {
+    pub executable_sha256: String,
+    pub manifest_sha256: String,
+    pub source_sha256: String,
+    pub imports_matched: bool,
+    pub companion_sha256: Option<String>,
+}
+
+/// Authenticated archives only. No claims about command options or launch safety.
+pub fn quantizer_inventory(
+    root: &Directory,
+    version: &str,
+    signer: &str,
+    target: &str,
+) -> Result<QuantizerInventory, Failure> {
+    let (source, items) = installed(root, version, signer, false, Some(target))?;
+    let main = items.iter().find(|e| e.target == target).ok_or(Payload)?;
+    let companion_sha256 = items
+        .iter()
+        .find(|e| e.target != target)
+        .map(|e| e.manifest_sha256.clone());
+    Ok(QuantizerInventory {
+        executable_sha256: main.quantizer_sha256.clone().ok_or(Payload)?,
+        manifest_sha256: main.manifest_sha256.clone(),
+        source_sha256: source.manifest_sha256,
+        imports_matched: items
+            .iter()
+            .all(|e| e.static_dependencies == DependencyStatus::Matched),
+        companion_sha256,
+    })
+}
+
+fn installed(
+    root: &Directory,
+    version: &str,
+    signer: &str,
+    all: bool,
+    only: Option<&str>,
+) -> Result<(SourceEvidence, Vec<Evidence>), Failure> {
+    let ids = selection(all, only)?;
+    root.require_local_write()?;
+    let before = root.entries()?;
+    let stamps = |dir: &Directory| {
+        ["source.json", "source.json.sig", "source.tar.gz"]
+            .map(|file| Stamp::read(&dir.read(file)?))
+    };
+    let initial = stamps(root).into_iter().collect::<Result<Vec<_>, _>>()?;
+    let source = verify_source(root, version, signer)?;
+    if !source.recovery_verified {
+        return Err(Payload);
+    }
+    let mut items = Vec::new();
+    let mut observed = Vec::new();
     for id in ids {
         let dir = root.child(id)?;
         dir.require_local_write()?;
@@ -98,21 +158,25 @@ pub fn review_installed(
         {
             return Err(Payload);
         }
-        if !e.publisher_digest {
-            missing_digests.push(e.asset);
+        items.push(e);
+        observed.push((dir, item.stamps));
+    }
+    for (dir, files) in observed {
+        for (path, stamp) in files {
+            if Stamp::read(&dir.read_path(&path)?)? != stamp {
+                return Err(Payload);
+            }
         }
-        targets.push(e.target);
         dir.verify()?;
+    }
+    if initial != stamps(root).into_iter().collect::<Result<Vec<_>, _>>()? {
+        return Err(Payload);
     }
     if root.entries()? != before {
         return Err(Payload);
     }
     root.verify()?;
-    Ok(StoredSelection {
-        commit: source.commit,
-        targets,
-        missing_digests,
-    })
+    Ok((source, items))
 }
 impl<'a> BundlePlan<'a> {
     pub fn ready_name(&self) -> &str {

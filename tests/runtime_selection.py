@@ -142,9 +142,9 @@ def exercise(root, vault, run, *, budget=False, generation=False):
         for attempt in history["history"]:
             attempt["environment"]["runtime_digest"] = chosen["manifest_sha256"]
     raw = json.dumps(dict(version=1,candidates=histories)).encode()
-    for name, data in [("evaluation.json",raw), ("evaluation.json.sig",b64encode(observer.sign(domain+raw)))]:
+    for name, record_bytes in [("evaluation.json",raw), ("evaluation.json.sig",b64encode(observer.sign(domain+raw)))]:
         file=evaluation/name
-        file.write_bytes(data)
+        file.write_bytes(record_bytes)
         file.chmod(0o600)
     def helper(version,code=0):
         before = {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
@@ -268,4 +268,27 @@ tasks:
     mixed = run("check","--drill","--verify-key",public,"--engine-version","v1.9.0",code=6)
     assert sorted(row["status"] for row in mixed["outcomes"])==["archive_only","runtime_checks_pending"]
     assert [row["runtime"] for row in mixed["outcomes"] if "runtime" in row]==[pin]
+    from shrink import gguf
+    parent = root/"parent"
+    parent.mkdir()
+    (parent/"model.gguf").write_bytes(gguf("example",attention=True))
+    run("add",parent,"--yes")
+    opts = ["--dry-run","--quantizer","v1.9.0","--target",target,"--verify-key",public]
+    before = {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+    result = run("shrink","parent",*opts)
+    proof = result["quantizer"]
+    assert proof["release"]=="v1.9.0" and proof["target"]==target
+    assert proof["executable_sha256"]==sha(data["llama-quantize"])
+    assert proof["manifest_sha256"]==pin["manifest_sha256"] and proof["imports_matched"]
+    assert not result["execution"] and not result["quantizer_verified"] and result["eligible_precision"]
+    assert public not in json.dumps(result) and str(root) not in json.dumps(result)
+    run("shrink","sample",*opts,code=2)
+    run("shrink","parent",*opts[:-2],code=2)
+    run("shrink","parent",*opts,"--convert-kit","v1.9.0",code=2)
+    run("shrink","parent",*opts,"--check-output",parent,code=2)
+    assert before == {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+    program=vault/"engines/llama.cpp/v1.9.0"/target/"payload/llama-quantize"
+    program.write_bytes(b"changed")
+    run("shrink","parent",*opts,code=6)
+    print("Signed quantizer binding, unchanged parent, tool separation and tamper refusal passed")
     print("Offline drill, native static selection, exact pin, numeric ordering, minimum OS, private cache, tamper refusal and no launch passed")

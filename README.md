@@ -174,6 +174,14 @@ source manifest digests, signer fingerprint and Python version. This checks
 stored files and recovery data only. Nothing runs. Leave out all three options
 for a parent-only preview.
 
+For an eligible GGUF parent, inspect an installed quantizer with
+`rlq shrink MODEL --dry-run --quantizer VERSION --target RUNTIME_ID --verify-key KEY`.
+Use a runtime target such as `macos-arm64-metal`. The JSON report includes
+the executable and inventory digests and whether static import checks
+matched. The tool has not run, so `quantizer_verified` remains false.
+Check an output folder separately. Its provenance cannot be inferred from
+a quantizer present on the drive.
+
 Use `rlq shrink MODEL --on "16GB Mac" --context 4096 --dry-run` to
 check a target machine. Omit `--on` to use currently available memory.
 For eligible GGUF inputs with known context and attention settings,

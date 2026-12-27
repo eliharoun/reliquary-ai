@@ -25,6 +25,37 @@ fn signer(key: &str) -> Result<String> {
             .as_bytes(),
     ))
 }
+pub(super) fn quantizer_proof(
+    root: &Directory,
+    selection: KitSelection<'_>,
+) -> Result<QuantizerProof> {
+    let KitSelection {
+        release,
+        target,
+        key,
+    } = selection;
+    if !rlq_engine::release::stable_tag(release) {
+        return Err(Fault::Invalid);
+    }
+    let signer_sha256 = signer(key)?;
+    let version = root.child("engines")?.child("llama.cpp")?.child(release)?;
+    if version.identity().device != root.identity().device {
+        return Err(Fault::Changed);
+    }
+    let proof = rlq_engine::archive::stored::quantizer_inventory(&version, release, key, target)
+        .map_err(fault)?;
+    version.verify()?;
+    Ok(QuantizerProof {
+        release: release.to_owned(),
+        target: target.to_owned(),
+        signer_sha256,
+        manifest_sha256: proof.manifest_sha256,
+        executable_sha256: proof.executable_sha256,
+        source_sha256: proof.source_sha256,
+        imports_matched: proof.imports_matched,
+        companion_sha256: proof.companion_sha256,
+    })
+}
 pub(super) fn shrink_proof(root: &Directory, selection: KitSelection<'_>) -> Result<KitProof> {
     let KitSelection {
         release,

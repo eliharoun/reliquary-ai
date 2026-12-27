@@ -156,6 +156,8 @@ enum Cmd {
         check_output: Option<String>,
         #[arg(long, value_name = "VERSION")]
         convert_kit: Option<String>,
+        #[arg(long, value_name = "VERSION")]
+        quantizer: Option<String>,
         #[arg(long)]
         target: Option<String>,
         #[arg(long)]
@@ -1052,7 +1054,9 @@ fn text(data: &Value) -> String {
             .join("\n");
     }
     if let Some(eligible) = data.get("eligible_precision").and_then(Value::as_bool) {
-        let mut lines = vec![t(if eligible {
+        let mut lines = vec![t(if data.get("quantizer").is_some() {
+            "shrink-quantizer-inventory"
+        } else if eligible {
             "shrink-tool"
         } else if data.get("conversion_kit_verified").and_then(Value::as_bool) == Some(true) {
             "shrink-kit-verified"
@@ -1066,6 +1070,12 @@ fn text(data: &Value) -> String {
                 .and_then(Value::as_str),
             data.pointer("/conversion_kit/target")
                 .and_then(Value::as_str),
+        ) {
+            lines.push(format!("{version}  {target}"));
+        }
+        if let (Some(version), Some(target)) = (
+            data.pointer("/quantizer/release").and_then(Value::as_str),
+            data.pointer("/quantizer/target").and_then(Value::as_str),
         ) {
             lines.push(format!("{version}  {target}"));
         }
