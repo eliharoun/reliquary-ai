@@ -3669,7 +3669,7 @@ impl Emergency {
             .replicas
             .contains(&rlq_vault::inspect::Replica::Altered)
         {
-            return Err(Fault::Damage);
+            return Err(Fault::Altered);
         }
         let mut donors = vec![];
         let location = |dir: &Directory| (dir.identity().device, dir.identity().inode);
@@ -3682,6 +3682,9 @@ impl Emergency {
         for path in from {
             let dir = physical(path)?;
             let c = proof.scan(&dir)?;
+            if c.replicas.contains(&rlq_vault::inspect::Replica::Altered) {
+                return Err(Fault::Altered);
+            }
             if c.replicas != [rlq_vault::inspect::Replica::Valid; 4]
                 || dir.identity() == source.identity()
                 || donors

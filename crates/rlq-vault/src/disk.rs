@@ -1740,11 +1740,19 @@ impl Proof {
         Ok(check)
     }
     fn restore_reader(
+        &self,
         evidence: &Directory,
         dir: &Directory,
         check: &Check,
         donors: &[(Directory, Check)],
     ) -> Result<Option<Pages>> {
+        ensure(
+            check.pin == *self.reference.pin()
+                && !check.replicas.contains(&Replica::Altered)
+                && donors
+                    .iter()
+                    .all(|(_, c)| c.pin == check.pin && c.replicas == [Replica::Valid; 4]),
+        )?;
         if let Some(file) = maybe(evidence.read("index.bin"))? {
             return Pages::new(file).map(Some);
         }
@@ -1770,7 +1778,7 @@ impl Proof {
         check: &Check,
         donors: &[(Directory, Check)],
     ) -> Result<Vec<scan::WindowDeficit>> {
-        let reader = Self::restore_reader(evidence, dir, check, donors)?;
+        let reader = self.restore_reader(evidence, dir, check, donors)?;
         let sources = donors
             .iter()
             .map(|(d, _)| Tree::open(d))
@@ -1795,7 +1803,9 @@ impl Proof {
         let unchanged = || -> Result<bool> {
             evidence.verify()?;
             let current = Self::read(evidence)?;
-            Ok(current.pin == self.pin && current.identity_sha256 == self.identity_sha256)
+            Ok(current.pin == self.pin
+                && current.signature == self.signature
+                && current.identity_sha256 == self.identity_sha256)
         };
         ensure(maybe(parent.child(name))?.is_none() && self.scan(dir)? == *check && unchanged()?)?;
         let mut unique = vec![dir.identity()];
@@ -1807,7 +1817,7 @@ impl Proof {
             ensure(&c == approved && c.replicas == [Replica::Valid; 4])?;
             snapshots.push(Tree::open(other)?);
         }
-        let reader = Self::restore_reader(evidence, dir, check, donors)?;
+        let reader = self.restore_reader(evidence, dir, check, donors)?;
         let seal = seal_bytes(
             evidence,
             &self.key,

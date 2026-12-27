@@ -64,7 +64,25 @@ def exercise(root):
     sig.write_bytes(b"bad")
     conflict=run("verify",model,code=6)
     assert conflict["code"]=="ALTERED" and conflict["inspection"]["altered"]
+    assert run(*verify,code=6)["code"]=="ALTERED"
+    assert run(*restore,"--yes",code=6)["code"]=="ALTERED" and not dest.exists()
     sig.write_bytes(saved_sig)
+    copies=[model/"model.json",model/"repair/model.json.copy"]
+    record=copies[0].read_bytes()
+    for path in copies:
+        path.unlink()
+    assert run(*verify,code=6)["code"]=="DAMAGED"
+    missing=root/"missing-records"
+    rescue=[*restore[:-1],missing]
+    run(*rescue,"--dry-run")
+    assert not missing.exists()
+    assert run(*rescue,"--yes")["intact"]
+    assert all(not path.exists() for path in copies)
+    assert (missing/"model.json").read_bytes()==record
+    assert (missing/"repair/model.json.sig.copy").read_bytes()==saved_sig
+    assert run("verify",missing,"--evidence",proof,*pin)["intact"]
+    for path in copies:
+        path.write_bytes(record)
     assert run(*verify)["intact"]
     run(*verify, "--identity-sha256", "0"*64, code=6)
     run(*verify, "--identity-sha256", digest[:-1], code=2)

@@ -74,8 +74,10 @@ pub struct Proof {
     #[cfg(unix)]
     pub(crate) acceptance: Option<Vec<u8>>,
     pub pin: Pin,
+    #[cfg(unix)]
     pub key: String,
     pub(crate) reference: Reference,
+    pub(crate) signature: Vec<u8>,
 }
 impl Proof {
     pub fn read(folder: &Directory) -> Result<Self> {
@@ -145,8 +147,10 @@ impl Proof {
             #[cfg(unix)]
             acceptance,
             pin,
+            #[cfg(unix)]
             key,
             reference,
+            signature,
         })
     }
 }

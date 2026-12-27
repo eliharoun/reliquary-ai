@@ -193,6 +193,7 @@ pub fn independent_check(
     let indexed = external || c.report.index_valid.contains(&true);
     Ok(serde_json::json!({
         "pin":c.pin,"identity_sha256":identity_sha256,"intact":c.intact(),
+        "altered":c.replicas.contains(&rlq_vault::inspect::Replica::Altered),
         "index_valid":c.report.index_valid,"external_index":external,
         "differing_files":c.report.differing_files,
         "damaged_blocks":indexed.then_some(c.report.damaged_blocks),

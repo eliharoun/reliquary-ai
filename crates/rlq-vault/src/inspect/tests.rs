@@ -763,6 +763,46 @@ fn standalone_tree_and_external_index() -> std::result::Result<(), Box<dyn std::
     let scan = || crate::verify_model(&model, &proof, Some(&expected));
     let (check, external, hash) = scan()?;
     assert!(check.intact() && !external && hash == expected);
+    for record_path in ["model.json", "repair/model.json.copy"] {
+        fs::remove_file(model.join(record_path))?;
+    }
+    let (missing, _, _) = scan()?;
+    assert_eq!(
+        missing.replicas,
+        [
+            Replica::Absent,
+            Replica::Valid,
+            Replica::Absent,
+            Replica::Valid
+        ]
+    );
+    fs::write(model.join("model.json.sig"), "bad")?;
+    let (conflict, _, _) = scan()?;
+    assert_eq!(
+        conflict.replicas,
+        [
+            Replica::Absent,
+            Replica::Altered,
+            Replica::Absent,
+            Replica::Valid
+        ]
+    );
+    #[cfg(unix)]
+    {
+        use crate::{disk::Proof, fsx::Directory};
+        let evidence = Directory::absolute(&proof)?;
+        let source = Directory::absolute(&model)?;
+        let authority = Proof::read(&evidence)?;
+        assert!(
+            authority
+                .preflight_restore(&evidence, &source, &conflict, &[])
+                .is_err()
+        );
+    }
+    fs::copy(proof.join("model.json.sig"), model.join("model.json.sig"))?;
+    for record_path in ["model.json", "repair/model.json.copy"] {
+        fs::write(model.join(record_path), &record)?;
+    }
     assert!(crate::verify_model(&model, &proof, Some(&"0".repeat(64))).is_err());
     fs::hard_link(model.join(FILE), temp.join("alias"))?;
     assert!(scan().is_err());

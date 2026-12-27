@@ -418,6 +418,11 @@ Experimental Windows builds support read-only `rlq-recover verify`. Use exact lo
 rlq-recover verify 'E:\models\example' --evidence 'C:\ReleaseRecords\Model' --identity-sha256 $RetainedDigest
 ```
 
+If both local copies of `model.json` are missing, the separate export can
+supply the signed record. The tool compares each surviving record and
+signature with the export. A conflict stops restoration. Keep the originals
+and locate independently held evidence for the same model.
+
 If both local indexes fail, verification uses the exported index to count damaged blocks. Without an authenticated index, only whole-file checks are possible. Restore can also use the surviving index of an explicitly supplied matching donor. If every index is missing or damaged, restore can still rebuild the seal in a new folder when every signed file length and SHA-256 matches. Otherwise it refuses before approval. Recovery previews may read the payload again to check whether the available blocks suffice.
 
 Keep the source, evidence, donor folders and destination parent in place until the restore finishes. If one moves, stop and inspect the original location before retrying. A failed restore can leave an unpublished folder named with the operation ID. A failure detected after the final rename can leave a result that needs separate verification.

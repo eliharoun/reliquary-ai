@@ -282,22 +282,19 @@ impl Proof {
             report = measured;
             external = true;
         }
+        // Each surviving member must match its own authenticated counterpart.
+        // In particular, losing both records must not invalidate a surviving signature.
+        ensure(self.reference.pin() == &self.pin)?;
         let mut replicas = [Replica::Absent; 4];
-        for (slot, path) in replicas.iter_mut().zip([
-            "model.json",
-            "repair/model.json.copy",
-            "model.json.sig",
-            "repair/model.json.sig.copy",
+        for (slot, (path, signature)) in replicas.iter_mut().zip([
+            ("model.json", false),
+            ("model.json.sig", true),
+            ("repair/model.json.copy", false),
+            ("repair/model.json.sig.copy", true),
         ]) {
-            if let Some(bytes) = limited(dir, path, 16 << 20)? {
-                let valid = if path.contains(".sig") {
-                    let record = limited(dir, "model.json", 16 << 20)?
-                        .or(limited(dir, "repair/model.json.copy", 16 << 20)?)
-                        .ok_or(BAD)?;
-                    std::str::from_utf8(&bytes).is_ok_and(|sig| {
-                        Reference::new(self.pin.vault, &self.key, &record, sig, Some(&self.pin))
-                            .is_ok()
-                    })
+            if let Some(bytes) = limited(dir, path, if signature { 1024 } else { 16 << 20 })? {
+                let valid = if signature {
+                    bytes == self.signature
                 } else {
                     records::digest(&bytes) == self.pin.record
                 };
