@@ -335,7 +335,7 @@ sweep abandoned starts and uncertain stops take priority over ordinary
 idle expiry. Their memory stays reserved until shutdown is confirmed.
 The router returns HTTP 503
 with Retry-After on exhausted capacity or queue limits. It inserts SSE comments
-only before the first event or after complete event boundaries.
+only before the first event or after complete event boundaries. Track the blank line across transport chunks, including empty chunks and split CRLF. A single line ending, partial UTF-8 character or pending carriage return does not permit a comment. This tracking stores no model text and never inserts a comment in JSON.
 
 The two-client loopback trial uses inert child processes and synthetic replies.
 It observes a queued request during streaming, then verifies process exit before

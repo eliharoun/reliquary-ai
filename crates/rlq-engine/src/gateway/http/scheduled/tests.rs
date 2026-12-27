@@ -593,3 +593,68 @@ fn socket_policy_shutdown_on_credential_loss() -> Result<(), Box<dyn std::error:
     std::fs::remove_dir_all(tmp)?;
     Ok(result?)
 }
+
+#[test]
+fn heartbeat_survives_split_event_boundaries() -> io::Result<()> {
+    use axum::body::Bytes;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            for ending in ["\n\n", "\r\n\r\n", "\n\r\n", "\r\n\n"] {
+                let frame = Bytes::from(format!("data: café{ending}"));
+                for split in 1..frame.len() {
+                    let chunks = [
+                        frame.slice(..split),
+                        Bytes::new(),
+                        frame.slice(split..),
+                        Bytes::new(),
+                    ];
+                    let upstream = stream::iter(chunks.clone().map(Ok::<_, io::Error>))
+                        .chain(stream::pending());
+                    let mut output = held(
+                        Body::from_stream(upstream),
+                        ticket(),
+                        true,
+                        Duration::from_millis(5),
+                    )
+                    .into_data_stream();
+                    for part in chunks {
+                        assert_eq!(
+                            output.next().await.transpose().map_err(io::Error::other)?,
+                            Some(part)
+                        );
+                    }
+                    for _ in 0..2 {
+                        let next = timeout(Duration::from_secs(1), output.next())
+                            .await
+                            .map_err(|_| io::ErrorKind::TimedOut)?
+                            .transpose()
+                            .map_err(io::Error::other)?;
+                        assert_eq!(next.as_deref(), Some(EVENT_STREAM_HEARTBEAT));
+                    }
+                }
+            }
+            Ok(())
+        })
+}
+
+#[test]
+fn only_complete_blank_lines_reopen_the_heartbeat_window() {
+    let mut pos = EventPosition::Boundary;
+    for chunk in [
+        b"data: first\r\n".as_slice(),
+        b"",
+        b"data: \xc3",
+        b"\xa9\n",
+        b"\r",
+        b"",
+    ] {
+        pos.accept(chunk);
+        assert!(!matches!(pos, EventPosition::Boundary));
+    }
+    pos.accept(b"\n");
+    assert!(matches!(pos, EventPosition::Boundary));
+    pos.accept(b"data: second\n\ndata: next");
+    assert!(!matches!(pos, EventPosition::Boundary));
+}

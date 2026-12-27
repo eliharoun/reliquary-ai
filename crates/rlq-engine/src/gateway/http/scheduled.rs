@@ -366,13 +366,41 @@ impl<S: Supervisor> Router<S> {
     }
 }
 
+// Track framing across arbitrary transport chunks without buffering model text.
+// A trailing CR might be the first byte of CRLF. Wait for the LF.
+#[derive(Clone, Copy)]
+enum EventPosition {
+    Boundary,
+    InLine,
+    LineStart,
+    BlankCr,
+}
+
+impl EventPosition {
+    fn accept(&mut self, chunk: &[u8]) {
+        use EventPosition::*;
+        for byte in chunk {
+            *self = match (*self, byte) {
+                (Boundary | LineStart | BlankCr, b'\n') => Boundary,
+                (InLine, b'\n') => LineStart,
+                (Boundary | LineStart, b'\r') => BlankCr,
+                _ => InLine,
+            };
+        }
+    }
+}
+
 // Keep the lease through backpressure. Only inject an SSE comment at an
 // event boundary. Never insert bytes inside split UTF-8, JSON or data lines.
 fn held(body: Body, lease: Lease, events: bool, period: Duration) -> Body {
     Body::from_stream(stream::unfold(
-        (body.into_data_stream(), lease, events),
-        move |(mut stream, lease, boundary)| async move {
-            let item = if boundary {
+        (
+            body.into_data_stream(),
+            lease,
+            events.then_some(EventPosition::Boundary),
+        ),
+        move |(mut stream, lease, mut position)| async move {
+            let item = if matches!(position, Some(EventPosition::Boundary)) {
                 match timeout(period, stream.next()).await {
                     Ok(item) => item?,
                     Err(_) => Ok(axum::body::Bytes::from_static(EVENT_STREAM_HEARTBEAT)),
@@ -380,11 +408,12 @@ fn held(body: Body, lease: Lease, events: bool, period: Duration) -> Body {
             } else {
                 stream.next().await?
             };
-            let boundary = events
-                && item
-                    .as_ref()
-                    .is_ok_and(|chunk| chunk.ends_with(b"\n\n") || chunk.ends_with(b"\r\n\r\n"));
-            Some((item, (stream, lease, boundary)))
+            match (&mut position, &item) {
+                (Some(pos), Ok(chunk)) => pos.accept(chunk),
+                (_, Err(_)) => position = None,
+                _ => (),
+            }
+            Some((item, (stream, lease, position)))
         },
     ))
 }
