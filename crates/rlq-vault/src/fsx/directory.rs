@@ -429,12 +429,14 @@ impl Directory {
         Ok(value)
     }
     pub fn local_config(&self) -> Result<Option<String>> {
-        self.read_settings("config.toml", 4096)
+        Ok(self
+            .read_settings("config.toml", 4096)?
+            .map(|(text, _)| text))
     }
-    pub fn client_config(&self, config: ClientConfig) -> Result<Option<String>> {
+    pub fn client_config(&self, config: ClientConfig) -> Result<Option<(String, Stamp)>> {
         self.read_settings(config.name(), 1 << 20)
     }
-    fn read_settings(&self, name: &str, limit: u64) -> Result<Option<String>> {
+    fn read_settings(&self, name: &str, limit: u64) -> Result<Option<(String, Stamp)>> {
         self.require_local_write()?;
         let file = match self.read(name) {
             Err(Failure(io::ErrorKind::NotFound, ..)) => return Ok(None),
@@ -452,7 +454,7 @@ impl Directory {
         self.same(name, &file)?;
         self.require_local_write()?;
         ensure(text.len() as u64 == before.len && Stamp::read(&file)? == before)?;
-        Ok(Some(text))
+        Ok(Some((text, before)))
     }
     pub fn local_id(&self, create: bool) -> Result<uuid::Uuid> {
         self.private()?;
@@ -1592,13 +1594,14 @@ impl Directory {
         &self,
         config: ClientConfig,
         profile: &std::path::Path,
-        expected: Option<&str>,
+        expected: Option<&(String, Stamp)>,
         text: &str,
+        authorize: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
         let _lock = self.creation_lock()?;
         self.require_local_write()?;
         let name = config.name();
-        let prior = expected.unwrap_or_default();
+        let prior = expected.map(|(s, _)| s.as_str()).unwrap_or_default();
         ensure(text.len() <= 1 << 20 && text.len() > prior.len())?;
         // Require a single insertion. The client adapter separately checks
         // the parsed document and the exact approved registration.
@@ -1620,23 +1623,33 @@ impl Directory {
         } else {
             None
         };
-        ensure(
-            Self::absolute(profile)?.identity() == self.identity()
-                && self.client_config(config)?.as_deref() == expected,
-        )?;
-        if let Some(old) = &previous {
-            self.same(name, &old.0)?
-        }
-        install_named(
+        let check = || {
+            ensure(
+                Self::absolute(profile)?.identity() == self.identity()
+                    && self.client_config(config)?.as_ref() == expected,
+            )?;
+            if let Some(old) = &previous {
+                self.same(name, &old.0)?;
+            }
+            Ok(())
+        };
+        check()?;
+        super::install_guarded(
             &self.file,
             name,
             text.as_bytes(),
             previous.is_some(),
             |_| {},
+            || {
+                authorize()?;
+                check()
+            },
         )?;
         ensure(
             Self::absolute(profile)?.identity() == self.identity()
-                && self.client_config(config)?.as_deref() == Some(text),
+                && self
+                    .client_config(config)?
+                    .is_some_and(|(current, _)| current == text),
         )
     }
 }
@@ -1829,4 +1842,44 @@ impl Directory {
         parent.file.sync_all()?;
         Ok(())
     }
+}
+
+#[test]
+fn client_registration_rechecks_before_rename()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::DirBuilderExt;
+    let path = std::env::temp_dir()
+        .canonicalize()?
+        .join(super::temporary()?);
+    std::fs::DirBuilder::new().mode(0o700).create(&path)?;
+    let dir = Directory::absolute(&path)?;
+    let config = ClientConfig::Codex;
+    let name = config.name();
+    let file = path.join(name);
+    let reject = || Err(Failure::io(io::ErrorKind::InvalidData));
+    assert!(
+        dir.append_client_config(config, &path, None, "# registration", reject)
+            .is_err()
+    );
+    assert_eq!(std::fs::read_dir(&path)?.count(), 0);
+    dir.put_new(name, b"# original")?;
+    let previous = dir.client_config(config)?;
+    let change = || {
+        std::fs::write(&file, b"# concurrent edit")?;
+        Ok(())
+    };
+    assert!(
+        dir.append_client_config(
+            config,
+            &path,
+            previous.as_ref(),
+            "# original\n# registration",
+            change
+        )
+        .is_err()
+    );
+    assert_eq!(std::fs::read(&file)?, b"# concurrent edit");
+    std::fs::remove_file(file)?;
+    std::fs::remove_dir(path)?;
+    Ok(())
 }

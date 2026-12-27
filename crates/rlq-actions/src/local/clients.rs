@@ -295,16 +295,17 @@ pub(super) struct Install {
     pub baseline: String,
     pub peak: u64,
     path: PathBuf,
-    original: Option<String>,
+    original: Option<(String, rlq_vault::fsx::Stamp)>,
     proposed: String,
 }
 impl Install {
-    pub fn apply(&self) -> Result<()> {
+    pub fn apply(&self, authorize: impl FnOnce() -> Result<()>) -> Result<()> {
         self.dir.append_client_config(
             self.config,
             &self.path,
-            self.original.as_deref(),
+            self.original.as_ref(),
             &self.proposed,
+            || authorize().map_err(|_| Failure::io(ErrorKind::InvalidData)),
         )?;
         Ok(())
     }
@@ -384,13 +385,10 @@ impl Context {
         if args.is_empty() {
             return Err(Fault::Invalid);
         }
+        let prior = original.as_ref().map(|(text, _)| text.as_str());
         let proposed = match config {
-            ClientConfig::Codex => {
-                append_server(original.as_deref().unwrap_or_default(), program, &args)?
-            }
-            ClientConfig::Claude => {
-                insert_claude(original.as_deref().unwrap_or("{}"), program, &args)?
-            }
+            ClientConfig::Codex => append_server(prior.unwrap_or_default(), program, &args)?,
+            ClientConfig::Claude => insert_claude(prior.unwrap_or("{}"), program, &args)?,
         };
         let baseline = digest(&(
             &path,

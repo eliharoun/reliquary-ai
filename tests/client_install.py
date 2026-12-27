@@ -36,6 +36,16 @@ def trial(root):
     stored.write_text(json.dumps(plan))
     replay=["--apply-plan",stored,"--yes"]
     run(*replay,"mcp","--install","codex",code=4)
+    def substitute(path):
+        other = root/"replacement"
+        data = path.read_bytes()
+        other.write_bytes(data)
+        other.chmod(0o600)
+        other.replace(path)
+        assert run(*replay,code=4)["code"]=="PLAN_CHANGED"
+        assert path.read_bytes()==data
+    substitute(config)
+    stored.write_text(json.dumps(run(*install,"--dry-run")))
     config.write_text(previous+"# new\n")
     run(*replay,code=4)
     assert config.read_text()==previous+"# new\n"
@@ -78,6 +88,8 @@ def trial(root):
     run(*replay,code=4)
     assert not (profile/".claude.json").exists()
     env["CLAUDE_CONFIG_DIR"]=str(claude)
+    substitute(settings)
+    stored.write_text(json.dumps(run(*command,"--dry-run")))
     settings.write_text(prior+" ")
     run(*replay,code=4)
     assert settings.read_text()==prior+" "

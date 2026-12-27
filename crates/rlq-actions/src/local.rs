@@ -2074,7 +2074,19 @@ impl Context {
                 {
                     return Err(Fault::Changed);
                 }
-                review.apply()?;
+                review.apply(|| {
+                    let fresh = self.install_review(registration)?;
+                    verify_profile()?;
+                    if fresh.baseline != review.baseline
+                        || fresh.dir.identity() != review.dir.identity()
+                    {
+                        return Err(Fault::Changed);
+                    }
+                    if Timestamp::now().as_second() >= p.expires_at {
+                        return Err(Fault::Expired);
+                    }
+                    Ok(())
+                })?;
                 (
                     records::id(&review.vault).map_err(|_| Fault::Invalid)?,
                     None,
