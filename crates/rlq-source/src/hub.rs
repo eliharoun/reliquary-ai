@@ -564,11 +564,12 @@ impl Hub {
                     if restricted {
                         return Err(Error::Restricted);
                     }
-                    if matches!(code, 408 | 429 | 500..=599) {
+                    if (400..=599).contains(&code) {
                         self.screening
                             .set(self.screening.get().checked_add(1).ok_or(Error::Invalid)?);
                         let _guard = Screening(&self.screening);
-                        if let Err(error) = access::transient(r).await {
+                        if let Err(error) = access::error_body(r, pinned_probe && code == 404).await
+                        {
                             self.retry_window.set(RetryWindow::Paused);
                             return Err(error);
                         }

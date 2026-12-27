@@ -71,6 +71,11 @@ class Origin(BaseHTTPRequestHandler):
                       b'{"error":"You must accept the terms to access this repository"}')
             self.wfile.write(denial.ljust(end-start+1))
             return
+        if start and mode.startswith("errorgate"):
+            self.send_response(int(mode.removeprefix("errorgate")))
+            self.end_headers()
+            self.wfile.write(br'{"detail":"Please sign\u0020in"}')
+            return
         if start and mode=="retrygate":
             self.send_response(429)
             self.send_header("Retry-After","9"*80)
@@ -145,7 +150,8 @@ def exercise(root,port):
         assert before == (len(heads), len(requests))
         return result["unfinished"]
     assert not unfinished()
-    for mode,status in (("deny",10),("htmlgate",10),("jsongate",10),("ignoredgate",10),("retrygate",10),("overflow",5),("changed",4),("unsatisfied",4),("swap",4),("wrong",2),
+    for mode,status in (("deny",10),("htmlgate",10),("jsongate",10),("ignoredgate",10),("retrygate",10),
+                        ("errorgate404",10),("errorgate410",10),("errorgate412",10),("errorgate416",10),("overflow",5),("changed",4),("unsatisfied",4),("swap",4),("wrong",2),
                         ("401",10),("403",10),("404",5),("410",5),("451",10),
                         ("compressed",2),("shortlength",2),("weak",4),("duplicate",2),
                         ("end",2),("total",2),("407",10),("proxy",10)):
@@ -160,6 +166,8 @@ def exercise(root,port):
         assert b"Unfinished download" in plain.stdout
         assert pending["operation_id"].encode() in plain.stdout
         assert all(value not in plain.stdout + plain.stderr for value in (b"private-path", b"secret-sentinel"))
+        if mode.startswith("errorgate"):
+            assert heads[-1]<requests[-1][-1]
         if mode=="unsatisfied":
             assert heads[-1] > requests[-1][-1]
         assert len(requests)==(2 if mode=="deny" else 1)

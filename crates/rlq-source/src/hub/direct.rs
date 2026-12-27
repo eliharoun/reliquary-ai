@@ -184,14 +184,26 @@ fn send_once(
             }
         })
     })?;
-    gate(&r)?;
+    screen_response(runtime, &mut r, delay, traffic)?;
+    Ok(r)
+}
+
+fn screen_response(
+    runtime: &Runtime,
+    r: &mut reqwest::Response,
+    delay: &mut Option<u64>,
+    traffic: Option<&super::traffic::Traffic>,
+) -> Result<()> {
+    gate(r)?;
+    if r.status().is_client_error() || r.status().is_server_error() {
+        super::drive_payload(runtime, traffic, super::access::error_body(r, false))?;
+    }
     if matches!(r.status().as_u16(), 408 | 429 | 500..=599) {
-        super::drive_payload(runtime, traffic, super::access::transient(&mut r))?;
-        *delay = header(&r, h::RETRY_AFTER)?
+        *delay = header(r, h::RETRY_AFTER)?
             .and_then(|v| web::retry_after(&v, std::time::SystemTime::now()));
         return Err(Error::Interrupted);
     }
-    Ok(r)
+    Ok(())
 }
 /// One reviewed transfer across all ranges and full streams. Even a short prefix consumed by
 /// access screening counts toward the cumulative payload allowance.

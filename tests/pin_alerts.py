@@ -43,7 +43,14 @@ class Origin(BaseHTTPRequestHandler):
                     self.send_header("X-Error-Message", "access required")
                 if s.mode == "challenge":
                     self.send_header("WWW-Authenticate", "Bearer")
-                data = b""
+                data = {
+                    "typed":b'{"error":"Revision not found"}',
+                    "prompt":br'{"error":"Sign\u0020in to continue"}',
+                    "oversized":b" "*4097+b"Access denied",
+                    "malformed":b'{"error":',
+                    "duplicate-key":b'{"error":"a","error":"b"}',
+                    "gated":b'{"gated":true}',
+                }.get(s.mode,b"")
             else:
                 self.send_response(200)
                 if revision == REV and s.mode == "conflict":
@@ -89,9 +96,10 @@ def trial(root, s):
     display = cli(*check, plain=True)
     assert "reports the saved revision missing" in display, display
     assert REV in display and MAIN in display and "Licence label mit" in display
-    for mode in ("generic", "duplicate", "challenge", "redirect", "html", "retry", "message", "conflict"):
+    for mode in ("prompt", "oversized", "malformed", "duplicate-key", "gated", "generic", "duplicate", "challenge", "redirect", "html", "retry", "message", "conflict"):
         row = observe(mode)
-        assert row["uncertain"] and row["pin_available"] is None and not row["changed"]
+        assert row["uncertain"] and row["pin_available"] is None and not row["changed"], (mode,row)
+    assert observe("typed")["pin_available"] is False
     assert not observe("missing")["changed"]
     assert observe("available")["changed"]
     assert not observe("available")["changed"]

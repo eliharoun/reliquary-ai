@@ -54,25 +54,53 @@ fn error_prefix(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub(super) async fn transient(response: &mut reqwest::Response) -> Result<()> {
+// A negative pin observation changes the saved baseline, so an incomplete
+// or conflicting body must leave it uncertain even with a typed header.
+fn missing_revision(prefix: &[u8], complete: bool) -> Result<()> {
+    if !complete {
+        return Err(Error::Invalid);
+    }
+    if prefix.is_empty() {
+        return Ok(());
+    }
+    let data = rlq_vault::records::parse(prefix).map_err(|_| Error::Invalid)?;
+    if data.as_object().is_some_and(|fields| fields.len() == 1)
+        && data.get("error").and_then(|v| v.as_str()).is_some_and(|s| {
+            s.eq_ignore_ascii_case("RevisionNotFound")
+                || s.eq_ignore_ascii_case("Revision not found")
+        })
+    {
+        Ok(())
+    } else {
+        Err(Error::Invalid)
+    }
+}
+
+pub(super) async fn error_body(response: &mut reqwest::Response, pin: bool) -> Result<()> {
     let mut prefix = Vec::with_capacity(LIMIT);
     let read = async {
         while prefix.len() < LIMIT {
             super::poll()?;
             // A transient response may close without a length or TLS shutdown.
             // Retain its status and Retry-After even when the body is cut.
-            let Ok(Some(chunk)) = response.chunk().await else {
-                break;
+            let chunk = match response.chunk().await {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) => return Ok(true),
+                Err(_) => return Ok(false),
             };
             let n = chunk.len().min(LIMIT - prefix.len());
             prefix.extend_from_slice(chunk.get(..n).ok_or(Error::Invalid)?);
         }
-        Ok(())
+        Ok(false)
     };
     let result = tokio::time::timeout(std::time::Duration::from_secs(5), read).await;
     // An observed denial takes precedence over truncation and timeouts.
     error_prefix(&prefix)?;
-    result.map_err(|_| Error::Throttled)?
+    let complete = result.map_err(|_| Error::Throttled)??;
+    if pin {
+        missing_revision(&prefix, complete)?;
+    }
+    Ok(())
 }
 
 #[test]

@@ -154,7 +154,8 @@ source metadata.
 A source check shows the saved revision separately from the repository’s current
 default. A missing-revision notice means the public metadata endpoint specifically
 reported that revision missing. Access challenges, redirects and ordinary missing
-pages cannot establish that a saved revision disappeared. Keep your local copy.
+pages cannot establish that a saved revision disappeared. A cut, oversized or
+ambiguous error message leaves the result uncertain. Keep your local copy.
 No automatic update or removal follows a notice.
 
 Use `--limit 5MB/s` on a Hub or direct HTTPS save. The limit applies to payload bytes and allows short bursts after checkpoint writes. Hub and resumable direct saves also accept `--between 22:00-07:00`. For a direct save, supply `--sha256 DIGEST` and use a server that supports byte ranges with a strong ETag. The client checks the window even while waiting for response headers or stalled payloads. It closes the interrupted transfer, retains completed checkpoints and checks the source again before resuming. Constrained transfers use one stream. The local time window applies to weight transfers. Metadata requests can occur while planning. Keep the process open during a scheduled pause.

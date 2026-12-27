@@ -4,7 +4,7 @@ use super::*;
 use crate::hub::{drive_payload, poll};
 use crate::{Evidence, Pinned, RangeSource, Sink, transfer_pinned};
 use rlq_vault::records;
-use std::{ops::Range, time::SystemTime};
+use std::ops::Range;
 
 struct Ranges<'a> {
     source: &'a FileSource,
@@ -83,7 +83,12 @@ impl RangeSource<()> for Ranges<'_> {
                 e
             }
         })?;
-        gate(&r)?;
+        screen_response(
+            &s.runtime,
+            &mut r,
+            &mut self.transfer.delay,
+            self.transfer.traffic.as_ref(),
+        )?;
         let code = r.status().as_u16();
         match code {
             200 => {
@@ -100,16 +105,6 @@ impl RangeSource<()> for Ranges<'_> {
             }
             206 => (),
             412 | 416 => return Err(Error::Replan),
-            408 | 429 | 500..=599 => {
-                drive_payload(
-                    &s.runtime,
-                    self.transfer.traffic.as_ref(),
-                    crate::hub::access::transient(&mut r),
-                )?;
-                self.transfer.delay = header(&r, h::RETRY_AFTER)?
-                    .and_then(|v| web::retry_after(&v, SystemTime::now()));
-                return Err(Error::Interrupted);
-            }
             _ => return Err(Error::Unavailable),
         }
         let (size, etag) = representation(&r)?;
