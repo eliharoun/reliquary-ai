@@ -28,26 +28,103 @@ const PROMPTS: &[&str] = &[
 // An HTTP error is never model content. Inspect explicit denials anywhere
 // in its bounded prefix, including a JSON envelope with fields in any order.
 // Ordinary proxy maintenance pages remain retryable.
-fn denial(text: &str) -> bool {
-    let normalized = text
-        .split_whitespace()
+fn normalized(text: &str) -> String {
+    text.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
-        .to_ascii_lowercase();
+        .to_ascii_lowercase()
+}
+fn denial(text: &str) -> bool {
+    let normalized = normalized(text);
     PROMPTS.iter().any(|prompt| normalized.contains(prompt))
 }
 
-fn denied(value: &serde_json::Value) -> bool {
-    match value {
-        serde_json::Value::String(s) => denial(s),
-        serde_json::Value::Object(map) => map.values().any(denied),
-        serde_json::Value::Array(items) => items.iter().any(denied),
-        _ => false,
+// Record each denial as its string arrives. Building a JSON object first
+// would lose both duplicate keys and evidence preceding a truncated field.
+#[derive(Clone, Copy)]
+struct Screen<'a> {
+    denied: &'a std::cell::Cell<bool>,
+    message: bool,
+}
+impl<'de> serde::de::DeserializeSeed<'de> for Screen<'_> {
+    type Value = ();
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> std::result::Result<(), D::Error> {
+        d.deserialize_any(self)
     }
 }
+impl<'de> serde::de::Visitor<'de> for Screen<'_> {
+    type Value = ();
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("JSON")
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(
+        self,
+        mut map: A,
+    ) -> std::result::Result<(), A::Error> {
+        while let Some(key) = map.next_key::<String>()? {
+            let message = self.message
+                || matches!(
+                    key.to_ascii_lowercase().as_str(),
+                    "error" | "message" | "detail" | "error_description"
+                );
+            if message {
+                map.next_value_seed(Self { message, ..self })?;
+            } else {
+                map.next_value::<serde::de::IgnoredAny>()?;
+            }
+        }
+        Ok(())
+    }
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(
+        self,
+        mut seq: A,
+    ) -> std::result::Result<(), A::Error> {
+        while seq.next_element_seed(self)?.is_some() {}
+        Ok(())
+    }
+    fn visit_str<E>(self, value: &str) -> std::result::Result<(), E> {
+        if self.message && denial(value) {
+            self.denied.set(true);
+        }
+        Ok(())
+    }
+    fn visit_unit<E>(self) -> std::result::Result<(), E> {
+        Ok(())
+    }
+    fn visit_bool<E>(self, _: bool) -> std::result::Result<(), E> {
+        Ok(())
+    }
+    fn visit_u64<E>(self, _: u64) -> std::result::Result<(), E> {
+        Ok(())
+    }
+    fn visit_i64<E>(self, _: i64) -> std::result::Result<(), E> {
+        Ok(())
+    }
+    fn visit_f64<E>(self, _: f64) -> std::result::Result<(), E> {
+        Ok(())
+    }
+}
+
+fn json_denial(text: &str, error_response: bool) -> bool {
+    use serde::de::DeserializeSeed;
+    let denied = std::cell::Cell::new(false);
+    let screen = Screen {
+        denied: &denied,
+        message: error_response,
+    };
+    // A final quote lets the visitor inspect a cut string. This copy is
+    // only a denial signal, never input to the actual response parser.
+    let prefix = format!("{text}\"");
+    let _ = screen.deserialize(&mut serde_json::Deserializer::from_str(&prefix));
+    denied.get()
+}
 fn error_prefix(bytes: &[u8]) -> Result<()> {
-    if denial(&String::from_utf8_lossy(bytes))
-        || serde_json::from_slice(bytes).is_ok_and(|v| denied(&v))
+    let text = String::from_utf8_lossy(bytes);
+    if denial(&text)
+        || json_denial(
+            text.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}'),
+            true,
+        )
     {
         return Err(Error::Restricted);
     }
@@ -130,19 +207,10 @@ pub(super) fn check(bytes: &[u8], direct_start: bool) -> Result<()> {
     {
         return Err(Error::Restricted);
     }
-    // The error key can follow request IDs or status fields. Decode complete
-    // JSON messages without treating ordinary licence or model fields as gates.
-    if text.starts_with('{')
-        && let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(text)
-    {
-        for key in ["error", "message", "detail", "error_description"] {
-            if let Some(value) = fields.get(key)
-                && denied(value)
-            {
-                return Err(Error::Restricted);
-            }
-        }
+    if text.starts_with(['{', '[']) && json_denial(text, false) {
+        return Err(Error::Restricted);
     }
+    let text = normalized(text);
     let page = [
         "<!doctype html",
         "<html",
@@ -232,5 +300,41 @@ fn split_or_truncated_access_prompts_are_terminal() -> Result<()> {
         inspect(&b"GGUF"[..], 8, false),
         Err(Error::Interrupted)
     ));
+    Ok(())
+}
+
+#[test]
+fn incomplete_and_duplicate_denials_are_terminal() -> Result<()> {
+    for response in [
+        br#"{"request_id":42,"error":"Access\u0020denied"#.as_slice(),
+        br#"{"request_id":42,"message":"Authentication required","retry":"#,
+        br#"{"status":503,"error":[{"reason":"Please\tlog in"}],"error":false}"#,
+        br#"{"id":1,"\u0064etail":"Sign\nin to continue","retry":true}"#,
+        b" \tAccess  \n denied",
+    ] {
+        assert_eq!(check(response, false), Err(Error::Restricted));
+        assert_eq!(ignored_range(response), Error::Restricted);
+        assert_eq!(error_prefix(response), Err(Error::Restricted));
+    }
+    // Keep the existing conservative rule for a malformed message envelope.
+    assert_eq!(
+        check(
+            br#"{"message":"available","notes":"authentication required"#,
+            false
+        ),
+        Err(Error::Restricted)
+    );
+    let prefix = br#"{"id":1,"message":"Access\u0020denied"#;
+    let mut padded = prefix.to_vec();
+    padded.resize(LIMIT + 1024, b' ');
+    assert_eq!(check(&padded, true), Err(Error::Restricted));
+    for safe in [
+        br#"{"license":"access denied","message":"ok"}"#.as_slice(),
+        br#"{"details":"sign in to continue","code":42}"#,
+        br#"{"id":1,"message":"available","notes":"authentication required"#,
+        br#"{"notes":"\"error\":\"access denied\""}"#,
+    ] {
+        check(safe, false)?;
+    }
     Ok(())
 }

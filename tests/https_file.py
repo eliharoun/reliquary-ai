@@ -87,6 +87,8 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 assert self.headers["If-Match"] == etag
             data = body
+            if self.path.endswith("incomplete.bin"):
+                data = br'{"id":17,"detail":"Authentication\u0020required'
             if self.path.endswith("login.bin"):
                 data = b"\xef\xbb\xbf  <html>sign in</html>".ljust(4096, b" ")
             if cut and self.path.endswith("file.bin"):
@@ -153,6 +155,8 @@ def run(base, port):
         assert requests.count(("GET","/private-segment/"+label+".bin"))==1
     invoke("save", url+"challenge.bin", "--yes", expected=10)
     assert requests.count(("GET","/private-segment/challenge.bin"))==1
+    invoke("save", url+"incomplete.bin", "--yes", expected=10)
+    assert requests.count(("GET","/private-segment/incomplete.bin"))==1
     invoke("save", url+"login.bin", "--yes", expected=10)
     invoke("save", url+"wrong.bin", "--sha256", "0"*64, "--yes", expected=6)
     assert not list((vault/"models").iterdir())
