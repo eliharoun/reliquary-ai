@@ -499,6 +499,10 @@ ask-generated = Generated text, unverified
 ask-plan = Preview only. Review changes separately in the terminal.
 ask-stop = The helper stopped. A selected provider may have received data.
     Check the local model, permissions and connection before trying again.
+ask-completed = Completed inspections
+ask-rejected = Rejected replies
+ask-approval-count = Previews requiring approval
+ask-blocked-count = Blocked previews
 ask-limit = Six steps reached without a final reply. No changes were made.
     Review the inspections with rlq list or ask a narrower question.
 ask-permit = Permitted inspection

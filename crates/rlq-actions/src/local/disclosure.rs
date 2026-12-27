@@ -202,11 +202,12 @@ impl Context {
             Ok(response)
         })?;
         scope.verify_scope()?;
-        Ok(
+        brain::finish_dialogue(
             json!({"external":true,"provider":provider,"recipient":target.recipient,"model":target.model,
             "inventory":inventory,"permitted":permitted,"qualified":false,"untrusted":true,
-            "execution":true,"disclosed":true,"inspections":inspections,"step_limit":reply.is_none(),
-            "reply":reply,"turns":turn}),
+            "execution":true,"disclosed":true,"turns":turn}),
+            inspections,
+            reply,
         )
     }
 }

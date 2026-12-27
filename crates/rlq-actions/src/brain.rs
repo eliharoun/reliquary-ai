@@ -120,6 +120,100 @@ pub(crate) fn dialogue(
     *inspections = trace.inspections;
     Ok(reply)
 }
+/// Only validated host inspections can contribute to follow-up guidance.
+/// A turn without a final reply was either an inspection or a rejection.
+#[cfg(all(unix, feature = "https"))]
+pub(crate) fn finish_dialogue(
+    mut report: Value,
+    inspections: Vec<Value>,
+    reply: Option<Reply>,
+) -> Result<Value> {
+    let fields = report.as_object_mut().ok_or(Fault::Invalid)?;
+    fields.insert("step_limit".into(), json!(reply.is_none()));
+    if reply.is_none() {
+        let mut next = std::collections::BTreeSet::new();
+        let mut previews = 0;
+        let mut blocked = 0;
+        for step in &inspections {
+            let action = step
+                .get("action")
+                .and_then(Value::as_str)
+                .ok_or(Fault::Invalid)?;
+            let command = match action {
+                "list_models" | "plan_check" | "plan_remove" => "rlq --offline list",
+                "list_drives" | "plan_copy" => "rlq --offline vault list",
+                "check_fit" | "plan_shrink" => "rlq --offline fit",
+                "get_log" | "get_job" => "rlq --offline log",
+                "plan_set" | "plan_save" | "plan_add" => "rlq --help",
+                _ => return Err(Fault::Restricted),
+            };
+            next.insert(command);
+            if step.pointer("/result/blocked") == Some(&Value::Bool(true)) {
+                blocked += 1;
+            } else if step.pointer("/result/requires_approval") == Some(&Value::Bool(true)) {
+                previews += 1;
+            }
+        }
+        let mut unresolved = vec!["no_final_reply"];
+        if previews > 0 {
+            unresolved.push("approval_required");
+        }
+        if blocked > 0 {
+            unresolved.push("blocked_previews");
+        }
+        let rejected = usize::from(MAX_TURNS)
+            .checked_sub(inspections.len())
+            .ok_or(Fault::Invalid)?;
+        fields.insert(
+            "summary".into(),
+            json!({
+                "completed_inspections": inspections.len(), "rejected_replies": rejected,
+                "approval_previews": previews, "blocked_previews": blocked, "unresolved": unresolved
+            }),
+        );
+        fields.insert("next".into(), json!(next));
+    }
+    fields.insert("inspections".into(), Value::Array(inspections));
+    fields.insert("reply".into(), json!(reply));
+    Ok(report)
+}
+
+#[cfg(all(test, unix, feature = "https"))]
+#[test]
+fn limit_guidance_uses_host_actions_and_separates_blocked_plans() -> Result<()> {
+    let rows = vec![
+        json!({"action":"plan_shrink","result":{"blocked":true,"requires_approval":true}}),
+        json!({"action":"plan_copy","result":{"requires_approval":true}}),
+        json!({"action":"check_fit","result":{}}),
+        json!({"action":"get_job","result":{"next":["untrusted"]}}),
+        json!({"action":"plan_remove","result":{"requires_approval":true}}),
+        json!({"action":"plan_save","result":{"requires_approval":true}}),
+    ];
+    let result = finish_dialogue(json!({}), rows, None)?;
+    assert_eq!(
+        result.get("summary"),
+        Some(&json!({
+            "completed_inspections":6,"rejected_replies":0,"blocked_previews":1,
+            "approval_previews":3,"unresolved":["no_final_reply","approval_required","blocked_previews"]
+        }))
+    );
+    assert_eq!(
+        result.get("next"),
+        Some(&json!([
+            "rlq --help",
+            "rlq --offline fit",
+            "rlq --offline list",
+            "rlq --offline log",
+            "rlq --offline vault list"
+        ]))
+    );
+    assert_eq!(
+        finish_dialogue(json!({}), vec![json!({"action":"untrusted"})], None),
+        Err(Fault::Restricted)
+    );
+    Ok(())
+}
+
 #[cfg(unix)]
 pub mod evaluation;
 

@@ -1068,7 +1068,25 @@ fn text(data: &Value) -> String {
             }
         }
         if data.get("step_limit").and_then(Value::as_bool) == Some(true) {
-            lines.push(t("ask-limit"))
+            lines.push(t("ask-limit"));
+            if let Some(summary) = data.get("summary") {
+                for (key, label) in [
+                    ("completed_inspections", "ask-completed"),
+                    ("rejected_replies", "ask-rejected"),
+                    ("approval_previews", "ask-approval-count"),
+                    ("blocked_previews", "ask-blocked-count"),
+                ] {
+                    if let Some(count) = summary.get(key).and_then(Value::as_u64).filter(|n| *n > 0)
+                    {
+                        lines.push(format!("{}  {count}", t(label)));
+                    }
+                }
+            }
+            if let Some(next) = data.get("next").and_then(Value::as_array) {
+                for command in next.iter().filter_map(Value::as_str) {
+                    lines.push(format!("{}  {}", t("try-command"), safe(command)));
+                }
+            }
         }
         if data.get("disclosed").and_then(Value::as_bool) == Some(false)
             && let Some(actions) = data.get("permitted").and_then(Value::as_array)

@@ -193,6 +193,16 @@ fn review_every_external_payload() -> Result<()> {
     )?;
     assert_eq!(limited.get("step_limit"), Some(&json!(true)));
     assert_eq!(limited.get("turns"), Some(&json!(6)));
+    assert_eq!(
+        limited.pointer("/summary/completed_inspections"),
+        Some(&json!(6))
+    );
+    assert_eq!(
+        limited.pointer("/summary/unresolved"),
+        Some(&json!(["no_final_reply"]))
+    );
+    assert_eq!(limited.get("next"), Some(&json!(["rlq --offline list"])));
+    assert!(result.get("summary").is_none());
     assert!(cx.list()?.is_empty());
     let replaced = cx.external_ask(
         &target(),

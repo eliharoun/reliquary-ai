@@ -229,13 +229,7 @@ impl Context {
         let fields = out.as_object_mut().ok_or(Fault::Invalid)?;
         fields.insert("disclosed".into(), json!(true));
         fields.insert("execution".into(), json!(true));
-        fields.insert("inspections".into(), json!(inspections));
-        fields.insert("step_limit".into(), json!(reply.is_none()));
-        if reply.is_none() {
-            fields.insert("next".into(), json!(["rlq list"]));
-        }
-        fields.insert("reply".into(), json!(reply));
-        Ok(out)
+        crate::brain::finish_dialogue(out, inspections, reply)
     }
 }
 

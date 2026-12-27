@@ -71,6 +71,8 @@ def trial(root,provider,port,inventory,chat):
                 reply={"action":"get_job","input":{"job":"current" if mode=="job" else "all"}}
             if mode=="check" and not ctx["observations"]:
                 reply={"action":"plan_check","input":{"model_id":saved["model_id"]}}
+            if mode=="mixed-limit":
+                reply={"action":"plan_add" if ctx["observations"] else "apply_plan","input":{}}
             if mode=="limit":
                 reply={"action":"list_models","input":{}}
             if mode=="previews":
@@ -236,6 +238,19 @@ def trial(root,provider,port,inventory,chat):
         limited=run("--allow-inventory")
         assert limited["step_limit"] and limited["reply"] is None and limited["next"]
         assert len(limited["inspections"])==6 and [r[0] for r in requests]==[inventory,chat,inventory]*6
+        assert limited["summary"]==dict(completed_inspections=6, rejected_replies=0,
+            approval_previews=0, blocked_previews=0, unresolved=["no_final_reply"])
+        assert limited["next"]==["rlq --offline list"]
+        mode="mixed-limit"
+        extra=["--allow-inventory","--add-from",root/"private-folder"]
+        mixed=run(*extra)
+        assert mixed["summary"]==dict(completed_inspections=5, rejected_replies=1,
+            approval_previews=5, blocked_previews=0, unresolved=["no_final_reply","approval_required"])
+        assert mixed["next"]==["rlq --help"]
+        assert "private-folder" not in str(mixed) and "apply_plan" not in str(mixed)
+        human=subprocess.run([*cmd[:3],*cmd[4:],*extra],env=env,capture_output=True,timeout=15,check=True)
+        assert b"Try  rlq --help" in human.stdout and b"Rejected replies  1" in human.stdout
+        assert b"Previews requiring approval  5" in human.stdout and b"sentinel" not in human.stdout
         mode="deny"
         run(code=10)
         assert len([r for r in requests if r[0]==chat])==2
