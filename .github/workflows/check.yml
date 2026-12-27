@@ -104,3 +104,40 @@ jobs:
       - run: cargo fetch --locked
       - run: python3 tests/licenses.py
       - run: cargo deny --manifest-path tests/baseline/Cargo.toml --config deny.toml check
+  linux-static:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x86_64
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.os }}
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare native musl build tools
+        run: |
+          test "$(uname -m)" = "$ARCH"
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          rustup toolchain install 1.95.0 --profile minimal --target "$ARCH-unknown-linux-musl"
+          cargo fetch --locked
+      - name: Build and inspect default CLI and independent offline recovery
+        run: |
+          target="$ARCH-unknown-linux-musl"
+          export RUSTFLAGS="--remap-path-prefix=$HOME=/reliquary-build --remap-path-prefix=$PWD=/reliquary-src --remap-path-prefix=$HOME/.cargo=/cargo"
+          cargo tree --frozen --target "$target" -p rlq-cli --no-default-features -e normal > "$RUNNER_TEMP/recovery-tree.txt"
+          if grep -E '(reqwest|rustls|tokio) v' "$RUNNER_TEMP/recovery-tree.txt"; then exit 1; fi
+          cargo build --frozen --release --target "$target" -p rlq-cli --bin rlq --bin reliquary
+          cargo build --frozen --release --target "$target" -p rlq-cli --no-default-features --bin rlq-recover
+          python3 -B tests/linux_static.py --arch "$ARCH"
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          for name in rlq reliquary rlq-recover; do
+            observed=$(env -i "target/$target/release/$name" --version)
+            test "$observed" = "Reliquary-ai $version"
+          done
