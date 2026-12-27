@@ -1826,3 +1826,7 @@ After 15d5ca1 the scheduler exposed an unlisted target and the watcher accepted 
 ### 3.6 Require complete GGUF parent shards and consistent tensor totals
 
 After bd4759c an incomplete parent passed the initial lower-level comparison. All three focused tests passed after the fix including reversed shard order. CLI shrink passed with orphan metadata refusal and no changes to the source or candidate. Workspace tests passed 326 with 38 ignored. Format, policy, schema, language, strict Clippy, four cross-target checks and cargo deny passed. Anonymous runtime inventory also passed but found no qualifying stable assets. Structural validation grants no conversion or execution authority.
+
+### 4.7 Stop partial runner starts and recheck trust before judging replies
+
+After c95eca1 both partial startup and mid-reply revocation regressions failed before the fix. Eight focused tests and the separate sealed comparison handoff passed with the rebuilt disposable Hub fixture. CLI comparison, workspace tests (327 passed, 38 ignored), format, schema, policy, language, strict Clippy, four cross-target checks and cargo deny passed. The host must still qualify live generation, monitoring and actual process shutdown.

@@ -160,6 +160,8 @@ pub trait Runner {
     /// Return the SHA-256 of the loaded target engine.json. The host must independently qualify the loader and isolation.
     fn start(&mut self, content: &str) -> Result<String>;
     fn generate(&mut self, prompt: &str, settings: &Settings) -> Result<Measurement>;
+    /// Called after every start attempt, including partial startup. Stop only
+    /// this attempt's work and confirm exit before returning success.
     fn stop(&mut self) -> Result<()>;
 }
 impl Context {
@@ -385,8 +387,8 @@ impl Comparison {
             (self.verify)(content)?;
             let expected = (self.runtime)()?;
             (self.verify)(content)?;
-            let digest = runner.start(content)?;
-            let execute = || -> Result<Value> {
+            let mut execute = || -> Result<Value> {
+                let digest = runner.start(content)?;
                 if digest.len() != 64 || !digest.bytes().all(|c| c.is_ascii_hexdigit()) {
                     return Err(Fault::Invalid);
                 }
@@ -401,6 +403,7 @@ impl Comparison {
                     for _ in 0..self.repeat {
                         (self.verify)(content)?;
                         let response = runner.generate(&task.prompt, &self.tasks.settings);
+                        (self.verify)(content)?;
                         check(&response)?;
                         match response {
                             Ok(m) => {
@@ -429,7 +432,6 @@ impl Comparison {
                 }
                 Ok(json!({"slot":i+1,"model_digest":content,"runtime_digest":digest,"tasks":tasks}))
             };
-            let mut execute = execute;
             let row = execute();
             runner.stop()?;
             rows.push(row?);

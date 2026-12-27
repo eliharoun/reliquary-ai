@@ -1,6 +1,13 @@
 //! Inert GGUF fixtures with a synthetic runner. No inference.
 use super::*;
-use std::{fs, process::Command};
+use std::{
+    fs,
+    process::Command,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 #[derive(Default)]
 struct Probe {
@@ -9,6 +16,9 @@ struct Probe {
     stops: usize,
     revoke: Option<PathBuf>,
     deny: bool,
+    revoke_on_reply: Option<Arc<AtomicBool>>,
+    fail_start: bool,
+    fail_stop: bool,
     manifest: Option<String>,
     verdict: Option<String>,
 }
@@ -16,6 +26,9 @@ struct Probe {
 impl Runner for Probe {
     fn start(&mut self, _: &str) -> Result<String> {
         self.starts += 1;
+        if self.fail_start {
+            return Err(Fault::Offline);
+        }
         Ok(self.manifest.clone().unwrap_or_else(|| "a".repeat(64)))
     }
     fn generate(&mut self, prompt: &str, _: &Settings) -> Result<Measurement> {
@@ -33,6 +46,9 @@ impl Runner for Probe {
             }
         }
         self.calls += 1;
+        if let Some(flag) = &self.revoke_on_reply {
+            flag.store(true, Ordering::SeqCst);
+        }
         if let Some(pin) = self.revoke.take() {
             fs::rename(&pin, pin.with_extension("revoked")).map_err(|_| Fault::Storage)?;
         }
@@ -48,6 +64,9 @@ impl Runner for Probe {
     }
     fn stop(&mut self) -> Result<()> {
         self.stops += 1;
+        if self.fail_stop {
+            return Err(Fault::Storage);
+        }
         Ok(())
     }
 }
@@ -76,6 +95,57 @@ fn comparison_stops_on_permission_failure() -> Result<()> {
     };
     assert!(matches!(run.evaluate(&mut probe), Err(Fault::Restricted)));
     assert_eq!((probe.starts, probe.calls, probe.stops), (1, 1, 1));
+    for fail_stop in [false, true] {
+        let mut probe = Probe {
+            fail_start: true,
+            fail_stop,
+            ..Probe::default()
+        };
+        let expected = if fail_stop {
+            Fault::Storage
+        } else {
+            Fault::Offline
+        };
+        assert_eq!(run.evaluate(&mut probe).err(), Some(expected));
+        assert_eq!((probe.starts, probe.calls, probe.stops), (1, 0, 1));
+    }
+    Ok(())
+}
+
+#[test]
+fn revoked_reply_never_reaches_judge() -> Result<()> {
+    let revoked = Arc::new(AtomicBool::new(false));
+    let observed = revoked.clone();
+    let run = Comparison {
+        tasks: Tasks::parse(tests::RAW)?,
+        identities: vec!["judge".into()],
+        labels: BTreeSet::new(),
+        eligible: 1,
+        blind: false,
+        repeat: 1,
+        verify: Box::new(move |_| {
+            if observed.load(Ordering::SeqCst) {
+                Err(Fault::Changed)
+            } else {
+                Ok(())
+            }
+        }),
+        runtime: Box::new(|| Ok("a".repeat(64))),
+    };
+    let mut probe = Probe {
+        revoke_on_reply: Some(revoked),
+        ..Probe::default()
+    };
+    let mut processed = 0;
+    let result = run.evaluate_checked(&mut probe, |_| {
+        processed += 1;
+        Ok(())
+    });
+    assert_eq!(result.err(), Some(Fault::Changed));
+    assert_eq!(
+        (probe.starts, probe.calls, probe.stops, processed),
+        (1, 1, 1, 0)
+    );
     Ok(())
 }
 
