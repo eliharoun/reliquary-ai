@@ -60,6 +60,10 @@ impl Context {
 pub(in crate::local) fn name(id: Uuid) -> String {
     format!("comparison-{id}")
 }
+pub(in crate::local) fn baseline(vault: &Vault, files: &[Selection]) -> Result<String> {
+    let root = vault.root.identity();
+    digest(&(files, vault.descriptor_digest(), root.device, root.inode))
+}
 impl Bundle {
     pub(in crate::local) fn review(
         &self,
@@ -91,7 +95,13 @@ impl Bundle {
         Ok((files, bytes, peak))
     }
 
-    pub(in crate::local) fn publish(&self, local: &Directory, id: Uuid, p: &Plan) -> Result<()> {
+    pub(in crate::local) fn publish(
+        &self,
+        local: &Directory,
+        id: Uuid,
+        p: &Plan,
+        verify: &dyn Fn() -> Result<()>,
+    ) -> Result<()> {
         let (files, bytes, peak) = self.review(local, id)?;
         if (local.identity().device, local.identity().inode) != (p.device, p.directory)
             || files != p.files
@@ -104,14 +114,19 @@ impl Bundle {
             return Err(Fault::InsufficientSpace);
         }
         let temporary = format!(".comparison-{id}.partial");
+        verify()?;
         let folder = local.mkdir(&temporary)?;
         folder.require_local_write()?;
         let mut stamps = Vec::new();
         for (path, raw) in &self.data {
-            folder.put_new(path, raw)?;
+            verify()?;
+            folder.put_new_guarded(path, raw, || {
+                verify().map_err(|_| Failure::io(ErrorKind::InvalidData))?;
+                folder.require_local_write()
+            })?;
             stamps.push(Stamp::read(&folder.read(path)?)?);
         }
-        self.finish(local, id, &folder, &stamps)
+        self.finish(local, id, &folder, &stamps, verify)
     }
 
     fn verify_files(&self, folder: &Directory, stamps: &[Stamp]) -> Result<()> {
@@ -140,6 +155,7 @@ impl Bundle {
         id: Uuid,
         folder: &Directory,
         stamps: &[Stamp],
+        verify: &dyn Fn() -> Result<()>,
     ) -> Result<()> {
         self.verify_files(folder, stamps)?;
         let mut buffer = vec![0; 65536];
@@ -164,6 +180,7 @@ impl Bundle {
         }
         local.require_local_write()?;
         self.verify_files(folder, stamps)?;
+        verify()?;
         local.promote(
             &format!(".comparison-{id}.partial"),
             folder.identity(),
@@ -174,6 +191,7 @@ impl Bundle {
         if saved.identity() != folder.identity() {
             return Err(Fault::Changed);
         }
+        verify()?;
         self.verify_files(&saved, stamps)
     }
 }
@@ -200,7 +218,14 @@ mod tests {
                 ("report.html", vec![2; 77]),
             ],
         };
-        for change in ["extra", "replacement", "permissions", "content", "suffix"] {
+        for change in [
+            "extra",
+            "replacement",
+            "permissions",
+            "content",
+            "suffix",
+            "revoked",
+        ] {
             let id = Uuid::now_v7();
             let temporary = format!(".comparison-{id}.partial");
             let folder = local.mkdir(&temporary)?;
@@ -236,7 +261,15 @@ mod tests {
                 _ => {}
             }
             assert!(
-                bundle.finish(&local, id, &folder, &stamps).is_err(),
+                bundle
+                    .finish(&local, id, &folder, &stamps, &|| {
+                        if change == "revoked" {
+                            Err(Fault::Changed)
+                        } else {
+                            Ok(())
+                        }
+                    })
+                    .is_err(),
                 "{change}"
             );
             assert!(local.child(&name(id)).is_err());
@@ -272,6 +305,23 @@ mod tests {
         };
         let make = || compare.evaluate(&mut super::super::tests::Synthetic::default());
         let reports = make()?;
+        let stale = reports.plan_view(&mut cx)?;
+        let old = root.join("former");
+        let swap_root = || -> std::io::Result<()> {
+            std::fs::rename(&vault, &old)?;
+            std::fs::create_dir(&vault)?;
+            for item in std::fs::read_dir(&old)? {
+                let item = item?;
+                std::fs::rename(item.path(), vault.join(item.file_name()))?;
+            }
+            Ok(())
+        };
+        swap_root().map_err(|_| Fault::Storage)?;
+        assert!(
+            cx.apply(&stale.input, &stale, Approval::script(&stale), |_| {})
+                .is_err()
+        );
+        assert!(!home.join(format!("comparison-{}", stale.plan_id)).exists());
         let p = reports.plan_view(&mut cx)?;
         assert_eq!(p.files.len(), 2);
         assert!(!p.execution && !p.network && !p.disclosure);

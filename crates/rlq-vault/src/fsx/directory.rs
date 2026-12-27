@@ -257,10 +257,28 @@ impl Directory {
         self.verify()
     }
     pub fn put_new(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        self.put_new_guarded(name, bytes, || Ok(()))
+    }
+    pub fn put_new_guarded(
+        &self,
+        name: &str,
+        bytes: &[u8],
+        authorize: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         ensure(paths::component(name))?;
         self.verify()?;
         self.check_alias(name)?;
-        install_named(&self.file, name, bytes, false, |_| {})?;
+        super::install_guarded(
+            &self.file,
+            name,
+            bytes,
+            false,
+            |_| {},
+            || {
+                authorize()?;
+                self.verify()
+            },
+        )?;
         self.verify()
     }
     pub fn available(&self) -> Result<(u64, u64)> {

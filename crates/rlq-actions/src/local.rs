@@ -1114,10 +1114,11 @@ impl Context {
                 let (selection, bytes, peak) = self.report_bundle(&input)?.review(&local, id)?;
                 copy_bytes = bytes;
                 files = selection;
+                let vault = self.open()?;
                 (
                     local,
-                    Some(self.open()?.id.to_string()),
-                    digest(&files)?,
+                    Some(vault.id.to_string()),
+                    compare::delivery::baseline(&vault, &files)?,
                     peak,
                 )
             }
@@ -2056,11 +2057,17 @@ impl Context {
             Input::SaveComparison { .. } => {
                 let vault = self.open()?;
                 if p.vault_id != Some(vault.id.to_string())
-                    || p.baseline != bound(digest(&p.files)?)?
+                    || p.baseline != bound(compare::delivery::baseline(&vault, &p.files)?)?
                 {
                     return Err(Fault::Changed);
                 }
-                self.report_bundle(effective)?.publish(&local, id, p)?;
+                self.report_bundle(effective)?.publish(&local, id, p, &|| {
+                    named(&self.vault, &vault).map_err(|_| Fault::Changed)?;
+                    if Timestamp::now().as_second() >= p.expires_at {
+                        return Err(Fault::Expired);
+                    }
+                    Ok(())
+                })?;
                 emit("promoted", None, total);
                 (vault.id, None)
             }
