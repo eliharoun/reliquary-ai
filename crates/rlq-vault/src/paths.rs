@@ -5,11 +5,16 @@ fn portable(s: &str) -> bool {
     !s.is_empty() && !s.ends_with([' ','.']) &&
  !s.chars().any(|c|c.is_control() || matches!(c,'/'|'\\'|':'|'<'|'>'|'|'|'?'|'*'|'"'|'\u{061c}'|'\u{200e}'|'\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'|'\u{feff}'))
 }
+/// Compatibility and case comparison only. Never use the folded text as an identifier.
+pub fn comparison_key(s: &str) -> String {
+    s.nfkc().default_case_fold().nfkc().collect()
+}
+
 pub fn component(s: &str) -> bool {
     if s.len() > 255 || !portable(s) {
         return false;
     }
-    let normalized = s.nfkc().default_case_fold().nfkc().collect::<String>();
+    let normalized = comparison_key(s);
     if !portable(&normalized) {
         return false;
     }

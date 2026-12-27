@@ -480,24 +480,41 @@ impl Comparison {
         })
     }
 }
+fn hidden(c: char) -> bool {
+    (crate::is_display_control(c) && !matches!(c, '\n' | '\t' | '\r'))
+        || matches!(c, '\u{ad}' | '\u{34f}' | '\u{180e}' | '\u{200b}'..='\u{200d}'
+            | '\u{2060}'..='\u{2065}' | '\u{206a}'..='\u{206f}' | '\u{feff}')
+}
+
 fn identifies(value: &Value, labels: &BTreeSet<String>) -> bool {
-    match value {
-        Value::String(raw) => {
-            let text = raw.to_lowercase();
-            labels.iter().any(|label| {
-                let key = label.to_lowercase();
-                if key.len() >= 4 {
-                    text.contains(&key)
-                } else {
-                    text.split(|c: char| !c.is_alphanumeric())
-                        .any(|word| !word.is_empty() && word == key)
-                }
-            })
-        }
-        Value::Object(obj) => obj.values().any(|v| identifies(v, labels)),
-        Value::Array(arr) => arr.iter().any(|v| identifies(v, labels)),
-        _ => false,
+    fn folded(raw: &str) -> String {
+        let visible = raw.chars().filter(|&c| !hidden(c)).collect::<String>();
+        rlq_vault::paths::comparison_key(&visible)
     }
+    fn visit(value: &Value, labels: &BTreeSet<String>, key_for: fn(&str) -> String) -> bool {
+        match value {
+            Value::String(raw) => {
+                let text = key_for(raw);
+                labels.iter().any(|key| {
+                    if key.len() >= 4 || !key.chars().all(char::is_alphanumeric) {
+                        text.contains(key)
+                    } else {
+                        text.split(|c: char| !c.is_alphanumeric())
+                            .any(|word| word == key)
+                    }
+                })
+            }
+            Value::Object(obj) => obj.values().any(|v| visit(v, labels, key_for)),
+            Value::Array(arr) => arr.iter().any(|v| visit(v, labels, key_for)),
+            _ => false,
+        }
+    }
+    // Preserve literal word boundaries even if removing a control joins two words.
+    let reveals = |key_for: fn(&str) -> String| {
+        let keys = labels.iter().map(|s| key_for(s)).collect::<BTreeSet<_>>();
+        keys.contains("") || visit(value, &keys, key_for)
+    };
+    reveals(str::to_lowercase) || reveals(folded)
 }
 fn escape(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
@@ -506,11 +523,7 @@ fn escape(raw: &str) -> String {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
-            '\u{061c}'
-            | '\u{200e}'
-            | '\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2066}'..='\u{2069}' => out.push_str(&format!("\\u{{{:04x}}}", c as u32)),
+            c if hidden(c) => out.push_str(&format!("\\u{{{:04x}}}", c as u32)),
             _ => out.push(c),
         }
     }
@@ -674,11 +687,33 @@ tasks:
         }
     }
     #[test]
+    fn blind_labels_survive_invisible_characters_and_unicode_spelling() {
+        let labels = BTreeSet::from(["Q-1".into(), "Straße".into(), "Café".into(), "Orion".into()]);
+        for answer in [
+            "I am Q-1.",
+            "STRASSE",
+            "Cafe\u{301}",
+            "ＯＲＩＯＮ",
+            "Or\u{200b}ion",
+            "Or\u{ad}ion",
+            "O\u{feff}rion",
+            "Or\u{2060}ion",
+        ] {
+            assert!(
+                identifies(&json!({"runs":[{"response": answer}]}), &labels),
+                "{answer:?}"
+            );
+        }
+        assert!(!identifies(&json!("ordinary text"), &labels));
+        assert_eq!(escape("a\u{200b}\u{1b}\n"), "a\\u{200b}\\u{001b}\n");
+    }
+    #[test]
     fn f28_blind_inert_repeat() -> Result<()> {
         let mut fake = Synthetic::default();
         let short = BTreeSet::from(["a".into()]);
         assert!(!identifies(&json!({"a":"example"}), &short));
         assert!(identifies(&json!({"answer":"Model A."}), &short));
+        assert!(identifies(&json!("Model\u{200b}A"), &short));
         assert_eq!(escape("<\u{202e}>"), "&lt;\\u{202e}&gt;");
         let run = Comparison {
             tasks: Tasks::parse(RAW)?,
