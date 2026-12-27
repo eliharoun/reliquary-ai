@@ -328,3 +328,84 @@ impl Proof {
         ))
     }
 }
+
+pub(crate) fn read_reference(
+    dir: &Directory,
+    id: uuid::Uuid,
+    key: &str,
+    known: Option<&Pin>,
+) -> Result<(Reference, [Replica; 4])> {
+    let a = limited(dir, "model.json", 16 << 20)?;
+    let b = limited(dir, "repair/model.json.copy", 16 << 20)?;
+    let sig = limited(dir, "model.json.sig", 1024)?;
+    let copy = limited(dir, "repair/model.json.sig.copy", 1024)?;
+    let evidence = scan::Evidence {
+        record: a.as_deref(),
+        record_copy: b.as_deref(),
+        signature: sig.as_deref().map(|s| std::str::from_utf8(s).unwrap_or("")),
+        signature_copy: copy
+            .as_deref()
+            .map(|s| std::str::from_utf8(s).unwrap_or("")),
+    };
+    Ok(evidence.diagnose(id, key, known)?)
+}
+
+/// Use only the adjacent descriptor for integrity inspection. No trust or repair authority.
+pub fn inspect_model(path: &std::path::Path) -> Result<Check> {
+    let leaf = path.file_name().and_then(|n| n.to_str()).ok_or(BAD)?;
+    let group = path.parent().ok_or(BAD)?;
+    let slug = group.file_name().and_then(|n| n.to_str()).ok_or(BAD)?;
+    let models = group.parent().ok_or(BAD)?;
+    ensure(models.file_name().and_then(|n| n.to_str()) == Some("models"))?;
+    let base = models.parent().ok_or(BAD)?;
+    let root = Directory::absolute(base)?;
+    let open_model = |root: &Directory| root.child("models")?.child(slug)?.child(leaf);
+    let dir = open_model(&root)?;
+    ensure(Directory::absolute(path)?.identity() == dir.identity())?;
+    let control = root.child(".reliquary")?;
+    let descriptor = control.read("vault.json")?;
+    let stamp = Stamp::read(&descriptor)?;
+    let raw = crate::proof::read_bounded(&descriptor, stamp, 65536)?;
+    ensure(Stamp::read(&control.read("vault.json")?)? == stamp)?;
+    let vault = records::vault(&raw).map_err(|fault| match fault {
+        records::Fault::Incompatible => Failure::io(io::ErrorKind::Unsupported),
+        _ => BAD,
+    })?;
+    let field = |name: &str| vault.get(name).and_then(|v| v.as_str()).ok_or(BAD);
+    let id = records::id(field("vault_id")?).map_err(|_| BAD)?;
+    let start = observations(&dir)?;
+    let (reference, replicas) = read_reference(&dir, id, field("public_key")?, None)?;
+    let tree = Tree::open(&dir)?;
+    let sums = limited(&dir, "SHA256SUMS", 16 << 20)?;
+    let report = reference.check(
+        &tree,
+        sums.as_deref(),
+        [page(&dir, INDEX)?, page(&dir, COPY)?],
+        |_| Ok(()),
+    )?;
+    tree.stable()?;
+    ensure(!report.identity_confirmed && observations(&dir)? == start)?;
+    let current = Directory::absolute(base)?;
+    let now = current.child(".reliquary")?;
+    ensure(
+        current.identity() == root.identity()
+            && open_model(&current)?.identity() == dir.identity()
+            && now.identity() == control.identity()
+            && Stamp::read(&descriptor)? == stamp
+            && Stamp::read(&now.read("vault.json")?)? == stamp
+            && limited(&now, "vault.json", 65536)?.as_ref() == Some(&raw),
+    )?;
+    #[cfg(unix)]
+    let observation = standalone_observation(&dir, &start, &tree)?;
+    Ok(Check {
+        report,
+        replicas,
+        pin: reference.pin().clone(),
+        #[cfg(unix)]
+        sums_absent: sums.is_none(),
+        #[cfg(unix)]
+        snapshot: observation.clone(),
+        #[cfg(unix)]
+        observation,
+    })
+}

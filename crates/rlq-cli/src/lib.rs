@@ -2024,6 +2024,8 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
     let msg =
         if action == "ask" && !matches!(f, Fault::Unsupported | Fault::Damage | Fault::Cancelled) {
             t("ask-stop")
+        } else if action == "recovery.verify" && f == Fault::Unsupported {
+            t("kit-version")
         } else if action == "programs.verify" {
             t("programs-refused")
         } else if action == "shrink" && f == Fault::Unsupported {
@@ -2232,8 +2234,8 @@ struct Kit {
     verb: String,
     model: String,
     #[arg(long)]
-    evidence: String,
-    #[arg(long)]
+    evidence: Option<String>,
+    #[arg(long, requires = "evidence")]
     identity_sha256: Option<String>,
     #[arg(long)]
     to: Option<String>,
@@ -2258,9 +2260,22 @@ fn recovery(k: Kit) -> Result<(u8, Value)> {
         if k.to.is_some() || !k.from.is_empty() || k.yes || k.dry_run || k.apply_plan.is_some() {
             return Err(Fault::Invalid);
         }
-        let report = independent_check(&k.model, &k.evidence, k.identity_sha256.as_deref())?;
+        let report = match k.evidence.as_deref() {
+            Some(path) => independent_check(&k.model, path, k.identity_sha256.as_deref())?,
+            None => match inspect_unconfirmed_model(&k.model) {
+                Ok(report) => report,
+                Err(fault) => return Ok(error("recovery.verify", fault)),
+            },
+        };
         if report.get("intact") != Some(&Value::Bool(true)) {
-            let (code, mut value) = error("recovery.verify", Fault::Damage);
+            let fault = if report.get("altered") == Some(&Value::Bool(true)) {
+                Fault::Altered
+            } else if report.get("integrity_matches") == Some(&Value::Bool(true)) {
+                Fault::UnknownIdentity
+            } else {
+                Fault::Damage
+            };
+            let (code, mut value) = error("recovery.verify", fault);
             if let Some(e) = value.get_mut("error").and_then(Value::as_object_mut) {
                 e.insert("inspection".into(), report);
             }
@@ -2282,7 +2297,7 @@ fn restore(k: Kit) -> Result<(u8, Value)> {
     let input = Input::Restore {
         model: k.model,
         to: k.to.ok_or(Fault::Invalid)?,
-        evidence: k.evidence,
+        evidence: k.evidence.ok_or(Fault::Invalid)?,
         identity_sha256: k.identity_sha256,
         from: k.from,
     };

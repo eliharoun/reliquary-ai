@@ -35,6 +35,36 @@ def exercise(root):
     pin = ["--identity-sha256", digest]
     verify = ["verify", model, "--evidence", proof]
     restore = ["restore", model, "--evidence", proof, "--to", dest]
+    snapshot = lambda: {f:f.lstat().st_mtime_ns for f in root.rglob("*")}
+    before = snapshot()
+    unconfirmed = run("verify",model,code=4)
+    assert unconfirmed["code"]=="IDENTITY_UNCONFIRMED"
+    report=unconfirmed["inspection"]
+    assert report["integrity_matches"] and not report["intact"] and not report["identity_confirmed"]
+    assert report["pin"]==json.loads(raw)["pin"] and "identity_sha256" not in report
+    plain=run("verify",model,plain=True,code=4)
+    assert report["pin"]["fingerprint"] in plain and "signer is unconfirmed" in plain
+    run("verify",model,*pin,code=2)
+    run("restore",model,"--to",dest,"--yes",code=2)
+    assert snapshot()==before
+    descriptor = vault/".reliquary/vault.json"
+    original = descriptor.read_bytes()
+    descriptor.write_bytes(json.dumps(dict(json.loads(original), min_reader=99)).encode())
+    assert run("verify", model, code=2)["code"] == "UNSUPPORTED"
+    assert "different reader" in run("verify", model, plain=True, code=2)
+    descriptor.write_bytes(original)
+    moved = root/"moved-descriptor"
+    descriptor.rename(moved)
+    descriptor.symlink_to(moved)
+    run("verify", model, code=6)
+    descriptor.unlink()
+    moved.rename(descriptor)
+    sig=model/"model.json.sig"
+    saved_sig=sig.read_bytes()
+    sig.write_bytes(b"bad")
+    conflict=run("verify",model,code=6)
+    assert conflict["code"]=="ALTERED" and conflict["inspection"]["altered"]
+    sig.write_bytes(saved_sig)
     assert run(*verify)["intact"]
     run(*verify, "--identity-sha256", "0"*64, code=6)
     run(*verify, "--identity-sha256", digest[:-1], code=2)
@@ -44,6 +74,8 @@ def exercise(root):
     shutil.copytree(model, donor)
     (donor/"repair"/"index.bin").write_bytes(b"broken")
     (model/"files"/"weights").write_bytes(b"X"+payload[1:])
+    local = run("verify",model,code=6)["inspection"]
+    assert not local["integrity_matches"] and local["damaged_blocks"]==1
     assert not run(*verify, *pin, code=6)["inspection"]["intact"]
     for name in ("index.bin", "index.copy.bin"):
         (model/"repair"/name).write_bytes(b"broken")

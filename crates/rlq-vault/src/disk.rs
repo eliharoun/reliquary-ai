@@ -329,19 +329,7 @@ impl Check {
     }
 }
 fn auth(vault: &Vault, dir: &Directory, known: Option<&Pin>) -> Result<(Reference, [Replica; 4])> {
-    let a = limited(dir, "model.json", 16 << 20)?;
-    let b = limited(dir, "repair/model.json.copy", 16 << 20)?;
-    let sig = limited(dir, "model.json.sig", 1024)?;
-    let copy = limited(dir, "repair/model.json.sig.copy", 1024)?;
-    let evidence = scan::Evidence {
-        record: a.as_deref(),
-        record_copy: b.as_deref(),
-        signature: sig.as_deref().map(|s| std::str::from_utf8(s).unwrap_or("")),
-        signature_copy: copy
-            .as_deref()
-            .map(|s| std::str::from_utf8(s).unwrap_or("")),
-    };
-    Ok(evidence.diagnose(vault.id, &vault.public_key, known)?)
+    crate::reader::read_reference(dir, vault.id, &vault.public_key, known)
 }
 // Select each exact component from a previously diagnosed replica. Never
 // fall back on an access failure or on a readable but conflicting member.

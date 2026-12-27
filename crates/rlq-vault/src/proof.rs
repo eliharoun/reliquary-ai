@@ -40,7 +40,7 @@ pub(crate) fn limited(dir: &Directory, path: &str, max: u64) -> Result<Option<Ve
     };
     read_bounded(&f, Stamp::read(&f)?, max).map(Some)
 }
-fn read_bounded(mut f: &std::fs::File, stamp: Stamp, max: u64) -> Result<Vec<u8>> {
+pub(crate) fn read_bounded(mut f: &std::fs::File, stamp: Stamp, max: u64) -> Result<Vec<u8>> {
     ensure(Stamp::read(f)? == stamp)?;
     ensure(stamp.len <= max)?;
     let mut v = Vec::new();

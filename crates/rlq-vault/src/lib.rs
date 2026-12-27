@@ -23,3 +23,5 @@ mod reader;
 pub use proof::verify_model;
 #[cfg(windows)]
 pub use reader::Check;
+#[cfg(any(unix, windows))]
+pub use reader::inspect_model;

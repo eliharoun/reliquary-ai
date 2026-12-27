@@ -716,10 +716,10 @@ fn standalone_tree_and_external_index() -> std::result::Result<(), Box<dyn std::
     #[cfg(unix)]
     let base = base.canonicalize()?;
     let temp = base.join(Uuid::now_v7().to_string());
-    let model = temp.join("model");
+    let model = temp.join("models").join("example").join("test-original");
     let proof = temp.join("evidence");
     fs::create_dir(&temp)?;
-    fs::create_dir(&model)?;
+    fs::create_dir_all(&model)?;
     fs::create_dir(&proof)?;
     fs::create_dir(model.join("files"))?;
     fs::create_dir(model.join("repair"))?;
@@ -747,6 +747,18 @@ fn standalone_tree_and_external_index() -> std::result::Result<(), Box<dyn std::
     ] {
         fs::write(path, &f.index)?;
     }
+    let control = temp.join(".reliquary");
+    fs::create_dir(&control)?;
+    let descriptor = control.join("vault.json");
+    let vault = json!({"format":1,"min_reader":1,"name":"Fixture","vault_id":f.reference.pin().vault,
+        "created_at":"2026-12-27T00:00:00Z","public_key":key.public_key(),"also_trusted":[]});
+    fs::write(&descriptor, serde_json::to_vec(&vault)?)?;
+    let local = crate::inspect_model(&model)?;
+    assert_eq!(&local.pin, f.reference.pin());
+    assert!(local.integrity_matches() && !local.intact() && !local.report.identity_confirmed);
+    fs::hard_link(&descriptor, temp.join("descriptor-alias"))?;
+    assert!(crate::inspect_model(&model).is_err());
+    fs::remove_file(temp.join("descriptor-alias"))?;
     let expected = digest(&raw);
     let scan = || crate::verify_model(&model, &proof, Some(&expected));
     let (check, external, hash) = scan()?;
@@ -754,11 +766,13 @@ fn standalone_tree_and_external_index() -> std::result::Result<(), Box<dyn std::
     assert!(crate::verify_model(&model, &proof, Some(&"0".repeat(64))).is_err());
     fs::hard_link(model.join(FILE), temp.join("alias"))?;
     assert!(scan().is_err());
+    assert!(crate::inspect_model(&model).is_err());
     fs::remove_file(temp.join("alias"))?;
     fs::remove_file(model.join("repair/index.bin"))?;
     fs::remove_file(model.join("repair/index.copy.bin"))?;
     let (check, external, _) = scan()?;
     assert!(!check.intact() && external);
+    assert!(!crate::inspect_model(&model)?.integrity_matches());
     fs::write(model.join(FILE), [0; 1024])?;
     let (check, external, _) = scan()?;
     assert!(external && !check.intact() && check.report.damaged_blocks == 1);

@@ -408,7 +408,9 @@ For a new single-model copy, `source_bytes` and `donor_bytes` measure data and p
 
 ### Recover to a separate folder
 
-Locate the sealed folder under `models` using the location in `list --json`. It contains `model.json`, `SHA256SUMS`, `repair` and `files`. The standalone program requires the exported evidence. Use a fresh path on healthy storage. Add `--from /path/to/other/sealed-folder` to restore from an additional copy of the exact signed record. No original signing key or catalogue is required.
+Locate the sealed folder under `models` using the location in `list --json`. It contains `model.json`, `SHA256SUMS`, `repair` and `files`. To inspect a folder in its original vault without an export, run `rlq-recover verify /vault/models/SLUG/REVISION` with the actual absolute folder path. The tool reads the public key from that vault and checks both signed records, payload, checksums, indexes and recovery data. Matching bytes return exit 4 with the signer fingerprint and `IDENTITY_UNCONFIRMED`. A changed vault could supply a different key and record together. Compare the fingerprint and record digest against separately held evidence. Detached folders and copies signed under another vault key need `--evidence`.
+
+Restoration requires the exported evidence. Use a fresh path on healthy storage. Add `--from /path/to/other/sealed-folder` to restore from an additional copy of the exact signed record. No original signing key or catalogue is required.
 
 Experimental Windows builds support read-only `rlq-recover verify`. Use exact local paths with drive letters and backslashes. Windows restoration remains unavailable pending secure write support. Keep both trees stationary while checking. No native Windows trial has run.
 

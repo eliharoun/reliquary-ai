@@ -199,3 +199,24 @@ pub fn independent_check(
         "deficit":indexed.then_some(c.report.deficit)
     }))
 }
+
+#[cfg(any(unix, windows))]
+pub fn inspect_unconfirmed_model(model: &str) -> Result<serde_json::Value> {
+    let c = rlq_vault::inspect_model(export_path(model)?).map_err(|e| {
+        if e.0 == std::io::ErrorKind::Unsupported && e.2.is_none() {
+            Fault::Unsupported
+        } else {
+            evidence_error(e)
+        }
+    })?;
+    let indexed = c.report.index_valid.contains(&true);
+    Ok(serde_json::json!({
+        "pin":c.pin,"intact":false,"identity_confirmed":false,
+        "integrity_matches":c.integrity_matches(),
+        "altered":c.replicas.contains(&rlq_vault::inspect::Replica::Altered),
+        "index_valid":c.report.index_valid,"external_index":false,
+        "differing_files":c.report.differing_files,
+        "damaged_blocks":indexed.then_some(c.report.damaged_blocks),
+        "deficit":indexed.then_some(c.report.deficit)
+    }))
+}

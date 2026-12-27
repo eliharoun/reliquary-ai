@@ -816,6 +816,9 @@ pub(super) fn render(data: &Value, details: bool) -> String {
         if let Some(hash) = data.get("identity_sha256").and_then(Value::as_str) {
             field(&mut rows, "identity-sha256", hash);
         }
+        if let Some(fingerprint) = data.pointer("/pin/fingerprint").and_then(Value::as_str) {
+            field(&mut rows, "engine-signer", fingerprint);
+        }
         if data.pointer("/model/confirmed") == Some(&Value::Bool(false)) {
             for (pointer, label) in [
                 ("/vault_id", "vault-id"),
