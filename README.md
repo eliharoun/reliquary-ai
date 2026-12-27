@@ -992,8 +992,12 @@ rlq add /path/to/models--team--name --source hf_cache --item COMMIT --dry-run
 rlq add /path/to/publisher/model --source lmstudio --dry-run
 ```
 
-Replace COMMIT with the full snapshot ID. Preview and approval recheck
-referenced bytes. The LM Studio parser has only synthetic coverage here.
+Replace COMMIT with the full snapshot ID. Generate a fresh preview for older
+Hugging Face cache plans. The preview now identifies the snapshot directory
+and the blob selected by each link. Imports recheck these before completion,
+including on retries. Keep the source still during import. If the cache
+manager replaces a snapshot, inspect the new selection before approving it.
+The LM Studio parser has only synthetic coverage here.
 
 ### Save a public HTTPS file
 

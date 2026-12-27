@@ -356,15 +356,18 @@ impl<'a> FileDigests<'a> {
         }
     }
     fn finish(self) -> Result<String> {
+        self.finish_bytes().map(hex_digest)
+    }
+    fn finish_bytes(self) -> Result<[u8; 32]> {
         let Self {
             local,
             git1,
             git256,
             evidence,
         } = self;
-        let digest = hex_digest(local.finalize().into());
+        let digest = local.finalize().into();
         let matched = match evidence {
-            Evidence::Sha256(s) => s == &digest,
+            Evidence::Sha256(s) => s == &hex_digest(digest),
             Evidence::Git256(s) => s == &hex_digest(git256.finalize().into()),
             Evidence::Git1(s) => {
                 s == &git1

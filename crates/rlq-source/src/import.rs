@@ -107,6 +107,22 @@ pub fn weight_match(
         _ => Err(BAD),
     }
 }
+fn git_blob(file: &mut dyn Read, size: u64, id: &str) -> Result<[u8; 32]> {
+    let evidence = crate::Evidence::Git1(id.into());
+    let mut hashes = crate::FileDigests::new(size, &evidence);
+    let mut remaining = size;
+    let mut buf = [0; 65536];
+    while remaining > 0 {
+        let n = remaining.min(buf.len() as u64) as usize;
+        let chunk = buf.get_mut(..n).ok_or(BAD)?;
+        file.read_exact(chunk)?;
+        hashes.update(chunk);
+        remaining -= n as u64;
+    }
+    ensure(file.read(&mut [0])? == 0)?;
+    hashes.finish_bytes().map_err(|_| BAD)
+}
+
 pub fn inventory(root: &Directory, kind: &str, item: Option<&str>) -> Result<Inventory> {
     match (kind, item) {
         ("folder", None) => Inventory::scan(root),
@@ -122,41 +138,7 @@ pub fn inventory(root: &Directory, kind: &str, item: Option<&str>) -> Result<Inv
             Ok(selected)
         }
         ("ollama", Some(name)) => ollama(root, name).map(|(inv, _)| inv),
-        ("hf_cache", Some(commit)) => {
-            use sha1::{Digest, Sha1};
-            let map = root.snapshot_objects(commit)?;
-            let inv = Inventory::selected(root, kind, map.clone())?;
-            for (path, origin) in &map {
-                if let Some(id) = origin.strip_prefix("blobs/") {
-                    let (stamp, hash) = inv.files.get(path).ok_or(BAD)?;
-                    if id.len() == 64 {
-                        ensure(records::hex_digest(*hash) == id)?;
-                    } else {
-                        let mut file = root.read_path(origin)?;
-                        let mut h = Sha1::new();
-                        h.update(format!("blob {}\0", stamp.len));
-                        let mut buf = [0; 65536];
-                        loop {
-                            let n = file.read(&mut buf)?;
-                            if n == 0 {
-                                break;
-                            }
-                            h.update(buf.get(..n).ok_or(BAD)?);
-                        }
-                        ensure(
-                            h.finalize()
-                                .iter()
-                                .map(|b| format!("{b:02x}"))
-                                .collect::<Vec<_>>()
-                                .concat()
-                                == id,
-                        )?;
-                    }
-                }
-            }
-            ensure(map == root.snapshot_objects(commit)?)?;
-            Ok(inv)
-        }
+        ("hf_cache", Some(commit)) => Inventory::cached_snapshot(root, commit, git_blob),
         _ => Err(BAD),
     }
 }
@@ -274,5 +256,88 @@ fn ollama_import_requires_service_and_disk_agreement() -> Result<()> {
     manifest.put_new("changed", &changed)?;
     assert!(verified_ollama_import(&root, "manifests/changed", &weight, &expected).is_err());
     std::fs::remove_dir_all(tmp.join(name))?;
+    Ok(())
+}
+
+#[test]
+fn hf_snapshot_must_still_select_the_approved_blobs_at_publication() -> Result<()> {
+    use rlq_vault::{
+        disk::{TransferStep, archive_tracked},
+        layout::Vault,
+    };
+    use std::{fs, os::unix::fs::symlink};
+    let temp = std::env::temp_dir().canonicalize()?;
+    let name = format!(
+        "rlq-cache-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| BAD)?
+            .as_nanos()
+    );
+    let root = Directory::absolute(&temp)?.mkdir(&name)?;
+    let path = temp.join(name);
+    let local = root.mkdir("home")?;
+    let host = local.local_id(true)?;
+    let vault = Vault::create(
+        &root,
+        "drive",
+        "archive",
+        &local.identity_key(true)?,
+        b"fixture",
+    )?;
+    let source = root.mkdir("source")?;
+    let blobs = source.mkdir("blobs")?;
+    let commit = "a".repeat(40);
+    source.mkdir("snapshots")?.mkdir(&commit)?;
+    let link = path
+        .join("source/snapshots")
+        .join(&commit)
+        .join("model.bin");
+    let hash = records::digest(b"data");
+    blobs.put_new(&hash, b"data")?;
+    let alternate = records::digest(b"other");
+    blobs.put_new(&alternate, b"other")?;
+    symlink(format!("../../blobs/{hash}"), &link)?;
+    let inv = inventory(&source, "hf_cache", Some(&commit))?;
+    let result = archive_tracked(&vault, &local, host, &source, &inv, "test", &|step| {
+        if matches!(step, TransferStep::Publish) {
+            fs::remove_file(&link)?;
+            symlink(format!("../../blobs/{alternate}"), &link)?;
+        }
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert!(vault.models.entries()?.is_empty());
+    assert_eq!(fs::read(&link)?, b"other");
+    assert_eq!(fs::read(path.join("source/blobs").join(&hash))?, b"data");
+    fs::remove_file(&link)?;
+    symlink(format!("../../blobs/{hash}"), &link)?;
+    rlq_vault::disk::archive(&vault, &local, host, &source, &inv, "test")?;
+    let snap = link.parent().ok_or(BAD)?;
+    let result = archive_tracked(&vault, &local, host, &source, &inv, "test", &|step| {
+        if matches!(step, TransferStep::Publish) {
+            fs::rename(snap, path.join("held"))?;
+            fs::create_dir(snap)?;
+            symlink(format!("../../blobs/{hash}"), &link)?;
+        }
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert_eq!(fs::read(&link)?, b"data");
+    fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+#[test]
+fn git_cache_checks_identity_and_exact_length() -> Result<()> {
+    let id = "6320cd248dd8aeaab759d5871f8781b5c0505172";
+    let check = |mut bytes: &[u8], size| git_blob(&mut bytes, size, id);
+    assert_eq!(
+        records::hex_digest(check(b"data", 4)?),
+        records::digest(b"data")
+    );
+    assert!(check(b"oops", 4).is_err());
+    assert!(check(b"data", 3).is_err());
+    assert!(check(b"data", 5).is_err());
     Ok(())
 }

@@ -130,11 +130,14 @@ pub struct OriginInfo {
 }
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Inventory {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cache: Option<(String, u64, u64)>,
     origin: Option<OriginInfo>,
     kind: String,
     mapping: BTreeMap<String, String>,
     pub files: BTreeMap<String, (Stamp, [u8; 32])>,
 }
+type GitBlob = fn(&mut dyn Read, u64, &str) -> Result<[u8; 32]>;
 impl Inventory {
     pub fn scan(source: &Directory) -> Result<Self> {
         let mut entries = BTreeMap::new();
@@ -151,6 +154,7 @@ impl Inventory {
         ensure(!files.is_empty())?;
         Ok(Self {
             files,
+            cache: None,
             kind: "folder".into(),
             mapping: BTreeMap::new(),
             origin: None,
@@ -161,20 +165,83 @@ impl Inventory {
         kind: &str,
         mapping: BTreeMap<String, String>,
     ) -> Result<Self> {
-        ensure(
-            matches!(
-                kind,
-                "ollama" | "hf_cache" | "lmstudio" | "huggingface" | "web"
-            ) && crate::paths::payload_set(mapping.keys().map(String::as_str)),
-        )?;
+        ensure(matches!(
+            kind,
+            "ollama" | "lmstudio" | "huggingface" | "web"
+        ))?;
+        Self::mapped(source, kind, mapping, None)
+    }
+    /// Hash a provider selection without following links. The source adapter
+    /// checks Git object IDs during the initial SHA-256 pass. All later reads
+    /// must match those exact bytes and the original snapshot selection.
+    pub fn cached_snapshot(source: &Directory, commit: &str, git: GitBlob) -> Result<Self> {
+        ensure(commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()))?;
+        let snapshot = source.child("snapshots")?.child(commit)?;
+        let id = snapshot.identity();
+        let mapping = source.snapshot_objects(commit)?;
+        let mut inv = Self::mapped(source, "hf_cache", mapping, Some(git))?;
+        inv.cache = Some((commit.into(), id.device, id.inode));
+        inv.verify_source(source)?;
+        snapshot.verify()?;
+        Ok(inv)
+    }
+    fn verify_source(&self, source: &Directory) -> Result<()> {
+        if matches!(self.kind.as_str(), "folder" | "lmstudio") {
+            let mut entries = BTreeMap::new();
+            walk(source, "", &mut entries, crate::paths::PAYLOAD_DEPTH)?;
+            ensure(
+                entries.len() == self.files.len()
+                    && entries.iter().all(|(name, stamp)| {
+                        self.files.get(name).is_some_and(|(old, _)| old == stamp)
+                    }),
+            )?;
+        } else {
+            for (name, path) in &self.mapping {
+                ensure(
+                    Stamp::read(&source.read_path(path)?)? == self.files.get(name).ok_or(BAD)?.0,
+                )?;
+            }
+        }
+        if let Some((commit, device, inode)) = &self.cache {
+            let dir = source.child("snapshots")?.child(commit)?;
+            let id = dir.identity();
+            ensure(
+                (id.device, id.inode) == (*device, *inode)
+                    && source.snapshot_objects(commit)? == self.mapping,
+            )?;
+            dir.verify()?;
+        }
+        Ok(())
+    }
+    fn mapped(
+        source: &Directory,
+        kind: &str,
+        mapping: BTreeMap<String, String>,
+        git: Option<GitBlob>,
+    ) -> Result<Self> {
+        ensure(crate::paths::payload_set(
+            mapping.keys().map(String::as_str),
+        ))?;
         let mut files = BTreeMap::new();
         for (name, origin) in &mapping {
-            let file = source.read_path(origin)?;
-            files.insert(name.clone(), (Stamp::read(&file)?, sha(file)?));
+            let mut file = source.read_path(origin)?;
+            let stamp = Stamp::read(&file)?;
+            let digest = match (git, origin.strip_prefix("blobs/")) {
+                (Some(check), Some(id)) if id.len() == 40 => check(&mut file, stamp.len, id)?,
+                (Some(_), Some(id)) => {
+                    let hash = sha(file)?;
+                    ensure(hex_digest(hash) == id)?;
+                    hash
+                }
+                _ => sha(file)?,
+            };
+            ensure(Stamp::read(&source.read_path(origin)?)? == stamp)?;
+            files.insert(name.clone(), (stamp, digest));
         }
         Ok(Self {
             files,
             kind: kind.into(),
+            cache: None,
             origin: None,
             mapping,
         })
@@ -188,7 +255,10 @@ impl Inventory {
         if self.mapping.is_empty() {
             Self::scan(source)
         } else {
-            let mut updated = Self::selected(source, &self.kind, self.mapping.clone())?;
+            self.verify_source(source)?;
+            let mut updated = Self::mapped(source, &self.kind, self.mapping.clone(), None)?;
+            self.verify_source(source)?;
+            updated.cache = self.cache.clone();
             updated.origin = self.origin.clone();
             Ok(updated)
         }
@@ -877,6 +947,7 @@ pub fn archive_tracked(
         if let Some(state) = publication.pending()? {
             ensure(state.pin.content == content)?;
             transfer(TransferStep::Publish)?;
+            plan.verify_source(source)?;
             publication.finish(parent.as_ref().ok_or(BAD)?, &state, true)?;
             return Ok(Sealed {
                 created: false,
@@ -911,6 +982,7 @@ pub fn archive_tracked(
             continue;
         }
         transfer(TransferStep::Publish)?;
+        plan.verify_source(source)?;
         return Ok(Sealed {
             created: false,
             leaf: leaf.into(),
@@ -2399,4 +2471,29 @@ fn device_errors_survive_inspection_and_repair() {
         }
     }
     assert_eq!(Failure::io(io::ErrorKind::Other).storage_issue(), None);
+}
+
+#[test]
+fn provider_selection_detects_new_files_and_changed_objects() -> Result<()> {
+    let temp = std::env::temp_dir().canonicalize()?;
+    let name = format!("rlq-selection-{}", Uuid::now_v7());
+    let source = Directory::absolute(&temp)?.mkdir(&name)?;
+    source.put_new("model", b"fixture")?;
+    let select = |kind| {
+        Inventory::selected(
+            &source,
+            kind,
+            BTreeMap::from([("model".into(), "model".into())]),
+        )
+    };
+    let folder = select("lmstudio")?;
+    let object = select("ollama")?;
+    folder.verify_source(&source)?;
+    source.put_new("shard", b"new")?;
+    assert!(folder.refresh(&source).is_err());
+    object.verify_source(&source)?;
+    std::fs::write(temp.join(&name).join("model"), b"changed object")?;
+    assert!(object.verify_source(&source).is_err());
+    std::fs::remove_dir_all(temp.join(name))?;
+    Ok(())
 }

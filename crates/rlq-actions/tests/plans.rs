@@ -217,7 +217,15 @@ fn provider_containment() -> std::result::Result<(), Box<dyn std::error::Error>>
     fs::write(&file, b"data")?;
     symlink(format!("../../blobs/{hash}"), snap.join("inside"))?;
     assert_eq!(inventory(&root, "hf_cache", Some(&commit))?.total()?, 4);
+    let git_id = "6320cd248dd8aeaab759d5871f8781b5c0505172";
+    let notes = dir.join("blobs").join(git_id);
+    fs::write(&notes, b"data")?;
+    symlink(format!("../../blobs/{git_id}"), snap.join("notes"))?;
+    assert_eq!(inventory(&root, "hf_cache", Some(&commit))?.total()?, 8);
     exercise_import(&dir, "hf_cache", Some(commit.clone()))?;
+    fs::write(&notes, b"oops")?;
+    assert!(inventory(&root, "hf_cache", Some(&commit)).is_err());
+    fs::write(&notes, b"data")?;
     assert_eq!(fs::read(snap.join("inside"))?, b"data");
     assert!(snap.join("inside").is_symlink());
     symlink(format!("../../../blobs/{hash}"), snap.join("outside"))?;
