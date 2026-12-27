@@ -9,6 +9,7 @@ import subprocess
 import json
 import time
 import sys
+import shlex
 
 chunk = 8 << 20
 data = b'x'*chunk + b'y'*32768
@@ -136,7 +137,7 @@ def exercise(root,port):
     env=dict(HOME=str(root), RELIQUARY_HOME=str(root/"home"),RLQ_FIXTURE_PORT=str(port),
              RLQ_FIXTURE_CA=(root/"ca.pem").read_text(),HF_TOKEN="secret-sentinel")
     def cli(*args,code=0):
-        p=subprocess.run([BIN,"--json","--vault",vault,*args,*([] if "list" in args else ["--yes"])],env=env,
+        p=subprocess.run([BIN,"--json","--vault",vault,*args,*([] if "list" in args or "--dry-run" in args else ["--yes"])],env=env,
                          capture_output=True,timeout=8 if mode=="overflow" else 90)
         assert b"secret-sentinel" not in p.stdout+p.stderr and b"private-path" not in p.stdout+p.stderr
         assert p.returncode==code,(code,p.returncode,p.stdout[:300],p.stderr[-600:])
@@ -256,7 +257,22 @@ os.execv(sys.argv[1], sys.argv[1:])
                           "save","https://fixture.invalid/private-path/limited.bin","--name","limited",
                           "--sha256",digest,"--yes"],env=env,capture_output=True,timeout=90)
         assert p.returncode==8,(p.returncode,p.stdout[:300],p.stderr[-300:])
-        assert json.loads(p.stdout)["error"]["code"]=="NOT_ENOUGH_SPACE"
+        error=json.loads(p.stdout)["error"]
+        assert error["code"]=="NOT_ENOUGH_SPACE"
+        command,=error["next"]
+        assert "--resume-check" in command and "--dry-run" in command and "--yes" not in command
+        assert b"private-path" not in p.stdout+p.stderr and b"secret-sentinel" not in p.stdout+p.stderr
+        preview=shlex.split(command)[1:]
+        assert "$RELIQUARY_SOURCE" in preview
+        def review(filename,code):
+            target="https://fixture.invalid/private-path/"+filename
+            return cli(*(target if arg=="$RELIQUARY_SOURCE" else arg for arg in preview),code=code)
+        before=(len(heads),len(requests))
+        review("different.bin",4)
+        assert before==(len(heads),len(requests))
+        plan=review("limited.bin",0)
+        assert plan["input"]["sha256"]==digest
+        assert len(heads)==before[0]+1 and len(requests)==before[1]
         assert not (vault/"models"/"limited").exists()
         assert len(unfinished())==1
         requests.clear()

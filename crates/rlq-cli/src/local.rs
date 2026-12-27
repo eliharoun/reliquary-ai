@@ -2022,7 +2022,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             let _ = emit(true, &json!(event).to_string());
         }
     }) {
-        Err(fault @ (Fault::Paused | Fault::Cancelled))
+        Err(fault @ (Fault::Paused | Fault::Cancelled | Fault::InsufficientSpace))
             if started && matches!(input, Input::Hub { .. } | Input::Web { .. }) =>
         {
             return Ok(resume::stopped(&cx, &p, fault));

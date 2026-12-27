@@ -266,11 +266,13 @@ time, signature and key ID, the CLI can request the same pinned file once
 more. Both the Hub date and local clock must indicate expiry. A denial,
 sign-in challenge or ambiguous expiry stops the transfer.
 
-If an approved single download pauses or you interrupt it, use the new
+If an approved single download pauses, hits a storage limit or you interrupt it, use the new
 `--dry-run` command in the error message. Select the same vault, using
 `--vault` before `save` if needed. For direct downloads set the shell variable
 `RELIQUARY_SOURCE` to the original HTTPS URL. The command keeps that link
 out of error output. Hub previews request the previously resolved commit.
+For a storage limit, check free space, your quota and the maximum file size first.
+Keep the staged files. A different vault requires a separate preview.
 The `--resume-check` value checks for accidental changes to the input, local
 profile, vault and reviewed metadata. If you replace the profile folder or
 change the host identity, make a new preview. Plans saved before profile

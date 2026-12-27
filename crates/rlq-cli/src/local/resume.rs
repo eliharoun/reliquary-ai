@@ -86,10 +86,11 @@ pub(super) fn stopped(cx: &Context, plan: &Plan, fault: Fault) -> (u8, Value) {
         return error(plan.input.id(), fault);
     };
     let (status, code) = fault.status();
-    let message = t(if status == 130 {
-        "download-cancelled"
-    } else {
-        "paused"
+    let message = t(match fault {
+        Fault::Cancelled => "download-cancelled",
+        Fault::InsufficientSpace => "download-capacity",
+        Fault::Paused => "paused",
+        other => return error(plan.input.id(), other),
     });
     let advice = t(if matches!(plan.input, Input::Web { .. }) {
         "retry-direct"
