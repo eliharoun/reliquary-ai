@@ -26,6 +26,9 @@ jobs:
       - name: Check isolated network controls and private sockets
         if: runner.os == 'macOS'
         run: python3 -B tests/isolation.py
+      - name: Check private Homebrew formula generation
+        if: runner.os == 'macOS'
+        run: python3 -B tests/homebrew.py
       - name: Check offline signature and publisher requirements
         if: runner.os == 'macOS'
         run: cargo test --offline --locked -p rlq-engine --lib offline_signature_contract -- --ignored

@@ -1,0 +1,5 @@
+{
+  "description": "Archive and verify local model files",
+  "reason": "other products may provide the same command names",
+  "instructions": "Use the full path below to leave existing commands unchanged. Do not force-link this package."
+}
