@@ -328,3 +328,40 @@ fn r02_metadata_refuses_stale_target_and_changed_sibling() -> Result<(), Box<dyn
     }
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn r02_metadata_privacy_at_each_boundary() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    for boundary in [
+        Step::Created,
+        Step::Synced,
+        Step::Renamed,
+        Step::ParentSynced,
+    ] {
+        let root = std::env::temp_dir().join(temporary()?);
+        fs::DirBuilder::new().mode(0o700).create(&root)?;
+        let dir = File::open(&root)?;
+        let mut opened = None;
+        let result = install(&dir, Record::State, b"private", false, |step| {
+            if step == boundary {
+                opened = fs::read_dir(&root)
+                    .ok()
+                    .and_then(|mut entries| entries.next()?.ok())
+                    .and_then(|entry| File::open(entry.path()).ok())
+                    .filter(|f| f.set_permissions(fs::Permissions::from_mode(0o644)).is_ok());
+            }
+        });
+        let file = opened.ok_or(io::Error::from(io::ErrorKind::NotFound))?;
+        assert!(result.is_err(), "{boundary:?}");
+        if boundary == Step::Created {
+            assert_eq!(file.metadata()?.len(), 0);
+        }
+        assert_eq!(
+            root.join("state.json").exists(),
+            matches!(boundary, Step::Renamed | Step::ParentSynced)
+        );
+        fs::remove_dir_all(root)?;
+    }
+    Ok(())
+}

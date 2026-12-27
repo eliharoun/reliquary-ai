@@ -776,7 +776,7 @@ impl Directory {
         self.controlled()?;
         self.check_private_file(name, &self.read(name)?)
     }
-    fn check_private_file(&self, name: &str, file: &File) -> Result<()> {
+    pub(super) fn check_private_file(&self, name: &str, file: &File) -> Result<()> {
         let meta = file.metadata()?;
         if meta.uid() != rustix::process::geteuid().as_raw() || meta.mode() & 0o7777 != 0o600 {
             return Err(Failure::io(io::ErrorKind::PermissionDenied));

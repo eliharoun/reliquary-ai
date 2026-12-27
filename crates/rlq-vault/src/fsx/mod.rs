@@ -157,7 +157,7 @@ fn verify_metadata(dir: &Directory, name: &str, file: &File, data: &[u8]) -> Res
     if Stamp::read(file)? != before {
         return Err(invalid);
     }
-    dir.same(name, file)
+    dir.check_private_file(name, file)
 }
 
 #[cfg(unix)]
@@ -187,6 +187,7 @@ fn install_guarded(
     )?);
     observe(Step::Created);
     let result = (|| -> Result<(), Failure> {
+        dir.check_private_file(&tmp, &file)?;
         file.write_all(data)?;
         observe(Step::Written);
         file.flush()?;
