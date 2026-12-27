@@ -1,15 +1,56 @@
-//! A local Mach-O signature integrity check only. An ad hoc signature can
-//! pass. This supplies neither publisher trust nor permission to execute.
+//! Verify the image's own requirement and a separately pinned Developer ID
+//! Application team. Neither check grants permission to execute.
 use super::*;
 use rlq_vault::fsx::{SessionTree, Stamp};
 use std::path::Path;
 
 const DENY: io::ErrorKind = io::ErrorKind::PermissionDenied;
 
+// Fixed syntax from Apple's TN3127. Never accept a requirement expression
+// from the inventory, a vault, a model, or a caller.
+fn developer_requirement(team: &str) -> io::Result<String> {
+    if team.len() != 10
+        || !team
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    {
+        return Err(DENY.into());
+    }
+    Ok(format!(
+        concat!(
+            "anchor apple generic and ",
+            "certificate 1[field.1.2.840.113635.100.6.2.6] exists and ",
+            "certificate leaf[field.1.2.840.113635.100.6.1.13] exists and ",
+            "certificate leaf[subject.OU] = \"{}\""
+        ),
+        team
+    ))
+}
+
+#[test]
+fn team_is_data_only() -> io::Result<()> {
+    for team in [
+        "",
+        "ABCDEFGHI",
+        "ABCDEFGHIJK",
+        "abcdefghij",
+        "ABCDEF12-3",
+        "ABCDEF123\n",
+        "ABCDEF12\"3",
+        "ABCDEFGHé",
+    ] {
+        assert!(developer_requirement(team).is_err());
+    }
+    let requirement = developer_requirement("A1B2C3D4E5")?;
+    assert!(requirement.ends_with("certificate leaf[subject.OU] = \"A1B2C3D4E5\""));
+    Ok(())
+}
+
 fn check_file(
     path: &Path,
     check: &impl Fn() -> io::Result<()>,
     deadline: Instant,
+    requirement: &str,
 ) -> io::Result<()> {
     let parent = Directory::absolute(path.parent().ok_or(DENY)?).map_err(|_| DENY)?;
     let leaf = path.file_name().and_then(|s| s.to_str()).ok_or(DENY)?;
@@ -25,57 +66,75 @@ fn check_file(
         }
         check()
     };
-    stable()?;
-    if Instant::now() >= deadline {
-        return Err(io::ErrorKind::TimedOut.into());
-    }
-    probe::bounded_descriptors()?;
-    let mut param = OsString::from("RLQ_IMAGE=");
-    param.push(path);
-    let mut child = Command::new("/usr/bin/sandbox-exec")
-        .arg("-D")
-        .arg(param)
-        .args([
+    // -R substitutes a requirement. First verify without -R so the
+    // publisher constraint never replaces the image's designated check.
+    let end = deadline.min(Instant::now() + Duration::from_secs(10));
+    for rule in [None, Some(requirement)] {
+        stable()?;
+        if Instant::now() >= end {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        probe::bounded_descriptors()?;
+        let mut param = OsString::from("RLQ_IMAGE=");
+        param.push(path);
+        let mut command = Command::new("/usr/bin/sandbox-exec");
+        command.arg("-D").arg(param).args([
             "-p",
             include_str!("signature.sb"),
             "/usr/bin/codesign",
             "--verify",
             "--strict",
             "--all-architectures",
-        ])
-        .arg(path)
-        .env_clear()
-        .env("LC_ALL", "C")
-        .current_dir("/")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let end = deadline.min(Instant::now() + Duration::from_secs(10));
-    let result = (|| loop {
-        check()?;
-        if Instant::now() >= end {
-            return Err(io::ErrorKind::TimedOut.into());
+        ]);
+        if let Some(rule) = rule {
+            command.arg(format!("-R={rule}"));
         }
-        if let Some(status) = child.try_wait()? {
-            if !status.success() {
-                return Err(DENY.into());
+        let mut child = command
+            .arg(path)
+            .env_clear()
+            .env("LC_ALL", "C")
+            .current_dir("/")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let result = (|| loop {
+            check()?;
+            if Instant::now() >= end {
+                return Err(io::ErrorKind::TimedOut.into());
             }
-            return stable();
+            if let Some(status) = child.try_wait()? {
+                if !status.success() {
+                    return Err(DENY.into());
+                }
+                return stable();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        })();
+        if result.is_err() {
+            let _ = child.kill();
+            child.wait()?;
         }
-        std::thread::sleep(Duration::from_millis(10));
-    })();
-    if result.is_err() {
-        let _ = child.kill();
-        child.wait()?;
+        result?;
     }
-    result
+    Ok(())
 }
 
 pub(super) fn verify(
     code: &SelectedCode,
     tree: &SessionTree,
     root: &Path,
+    team: &str,
+    check: impl Fn() -> io::Result<()>,
+) -> io::Result<()> {
+    verify_set(code, tree, root, &developer_requirement(team)?, check)
+}
+
+fn verify_set(
+    code: &SelectedCode,
+    tree: &SessionTree,
+    root: &Path,
+    requirement: &str,
     check: impl Fn() -> io::Result<()>,
 ) -> io::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -84,7 +143,7 @@ pub(super) fn verify(
         if !file.path.starts_with(root) {
             return Err(DENY.into());
         }
-        check_file(&file.path, &check, deadline)?;
+        check_file(&file.path, &check, deadline, requirement)?;
     }
     tree.verify(root).map_err(|_| DENY)?;
     check()
@@ -140,16 +199,27 @@ fn offline_signature_contract() -> Result<(), Box<dyn std::error::Error>> {
             stage(server, "bin/server")?,
             vec![stage(library, "lib/leaf.dylib")?],
         );
-        let result = verify(&code, &tree, &root, || Ok(()));
+        let result = verify_set(&code, &tree, &root, "always", || Ok(()));
         if library == "changed" || server != "server" {
             assert!(matches!(result,Err(e) if e.kind()==DENY));
         } else {
             result?;
+            assert!(verify_set(&code, &tree, &root, "never", || Ok(())).is_err());
+            // A syntax error in the real expression must not masquerade
+            // as successful rejection of an ad hoc signature.
+            let requirement = developer_requirement("A1B2C3D4E5")?;
+            let syntax_control = format!("always or ({requirement})");
+            verify_set(&code, &tree, &root, &syntax_control, || Ok(()))?;
+            let checked = verify(&code, &tree, &root, "A1B2C3D4E5", || Ok(()));
             assert!(
-                matches!(check_file(&code.program().path,&||Ok(()),Instant::now()),Err(e) if e.kind()==io::ErrorKind::TimedOut)
+                matches!(checked,Err(e) if e.kind()==DENY),
+                "ad hoc signatures cannot establish publisher identity"
+            );
+            assert!(
+                matches!(check_file(&code.program().path,&||Ok(()),Instant::now(),"always"),Err(e) if e.kind()==io::ErrorKind::TimedOut)
             );
             let calls = Cell::new(0);
-            let cancelled = verify(&code, &tree, &root, || {
+            let cancelled = verify_set(&code, &tree, &root, "always", || {
                 calls.set(calls.get() + 1);
                 if calls.get() > 1 {
                     return Err(io::ErrorKind::Interrupted.into());
@@ -174,6 +244,7 @@ fn offline_signature_contract() -> Result<(), Box<dyn std::error::Error>> {
             Ok(())
         },
         Instant::now() + Duration::from_secs(5),
+        "always",
     );
     assert!(changed.get() && matches!(swapped,Err(e) if e.kind()==DENY));
     fs::remove_dir_all(base)?;

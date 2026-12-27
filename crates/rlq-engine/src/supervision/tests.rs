@@ -181,6 +181,8 @@ fn watcher() -> Test {
     let generation = rlq_vault::layout::Vault::open(Directory::absolute(&vault_path)?)?
         .generation(&vault_path)?;
     let mut spec = Launch {
+        #[cfg(target_os = "macos")]
+        developer_team: "A1B2C3D4E5".into(),
         #[cfg(target_os = "linux")]
         lifecycle_only: !Path::new("namespace").exists() && !Path::new("landlock").exists(),
         #[cfg(target_os = "linux")]

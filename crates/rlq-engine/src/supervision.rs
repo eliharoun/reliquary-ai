@@ -104,6 +104,9 @@ use crate::archive::stored::SelectedCode;
 use crate::inputs::SelectedInputs;
 use assets::Assets;
 pub struct Launch {
+    // Must come from the independent launch review, never the payload.
+    #[cfg(target_os = "macos")]
+    developer_team: String,
     // Only an explicit acceptance of limited isolation can select this.
     #[cfg(target_os = "linux")]
     accepted_landlock: bool,
@@ -415,7 +418,9 @@ impl Watcher {
         let stage = spec.code.stage(&spec.payload, || self.check().is_err())?;
         #[cfg(target_os = "macos")]
         if let Some((tree, root)) = &stage {
-            signature::verify(&spec.code, tree, root, || self.check())?;
+            signature::verify(&spec.code, tree, root, &spec.developer_team, || {
+                self.check()
+            })?;
             spec.code.verify_cache(&spec.payload)?;
         }
         let assets = Assets::verify(&self, &spec, stage)?;
