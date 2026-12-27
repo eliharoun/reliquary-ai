@@ -1203,7 +1203,20 @@ pub enum ShrinkInput {
     Unsupported,
 }
 #[derive(Serialize, JsonSchema)]
+pub struct ShrinkBudget {
+    pub hypothetical: bool,
+    pub context: u64,
+    pub kv_bytes: u64,
+    pub memory_ceiling_bytes: u64,
+    pub weight_ceiling_bytes: u64,
+    pub retained_bytes: u64,
+    pub repair_at_ceiling_bytes: u64,
+    pub peak_with_reserve_bytes: u64,
+}
+#[derive(Serialize, JsonSchema)]
 pub struct ShrinkCheck {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<ShrinkBudget>,
     pub parent_content_id: String,
     pub input_kind: ShrinkInput,
     pub weight_bytes: u64,

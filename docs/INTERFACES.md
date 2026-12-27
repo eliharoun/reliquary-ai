@@ -63,7 +63,7 @@ Expose only working stages. Preserve the command order below for everyday help, 
 | 1 | `undo, log, settings [get or set], settings set priority <model> <normal-or-high>, trash list, trash empty [--model <id>]`. Deletion is Permanent. |
 | 1 | `check <model> --from <vault> --restore-to <vault>, recovery export <model> --to <folder> [--with-index], recovery verify <folder>`. Export uses a separate approved write. |
 | 2 | `engines list, engines fetch VERSION --from RECORDS --to FOLDER --verify-key KEY [--target TARGET \| --all] [--resume-from PARTIAL], engines add [--all], engines remove <version>, open, check --drill`. Runtime removal follows permanent protection. |
-| 3 | `save --plan <size> --for <uses>, save --later <model>, check --sources, pack export <file>, pack save <file>, shrink <model>, engines add convert-kit, save --limit <rate> --between <time-range>` |
+| 3 | `save --plan <size> --for <uses>, save --later <model>, check --sources, pack export <file>, pack save <file>, shrink <model> [--on <hardware>] [--context <tokens>], engines add convert-kit, save --limit <rate> --between <time-range>` |
 | 4 | `approve <plan-id>, mcp [--level look or save or full], mcp --install <client>, serve <model> --for <client>` |
 | 5 | `pair <code>, pair list, pair revoke <id>, plugin install <path>, plugin list, plugin remove <id>, compress <model>, unpack <model>`. Pairing secrets must have a private interactive input option. |
 

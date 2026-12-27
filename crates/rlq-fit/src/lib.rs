@@ -249,3 +249,23 @@ pub fn native_runtime() -> Option<(&'static str, String)> {
     };
     Some((target, sysinfo::System::os_version().ok()?))
 }
+
+impl Estimate {
+    /// Largest strictly smaller weight size under the same context and
+    /// attention geometry. Unknown cache requirements have no safe result.
+    pub fn shrink_ceiling(&self) -> Option<u64> {
+        let kv = self.kv_bytes?;
+        let room = self
+            .usable_system_bytes
+            .max(self.usable_graphics_bytes)
+            .saturating_sub(self.auxiliary_bytes);
+        // w + ceil(w / 5) <= room iff w <= floor(5 * room / 6).
+        let floor_limit = room - room.div_ceil(6);
+        Some(
+            self.weights_bytes
+                .saturating_sub(1)
+                .min(floor_limit)
+                .min(room.saturating_sub(GIB).saturating_sub(kv)),
+        )
+    }
+}

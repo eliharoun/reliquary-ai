@@ -6,13 +6,21 @@ import subprocess
 import tempfile
 from fit import text
 
-def gguf(name, tag=1, shard=None):
+def gguf(name, tag=1, shard=None, attention=False, unusual=False):
     meta = text("general.architecture")+struct.pack("<I",8)+text("llama")
     meta += text("general.quantization_version")+struct.pack("<II",4,2)
     if shard is not None:
         for key,v in [("split.no",shard),("split.count",2)]:
             meta+=text(key)+struct.pack("<IH",2,v)
-    data=struct.pack("<4sIQQ",b"GGUF",3,1,2 if shard is None else 4)+meta
+    values={}
+    if attention:
+        values={"llama.block_count":2,"llama.embedding_length":4096,"llama.context_length":4096,
+                "llama.attention.head_count":32,"llama.attention.head_count_kv":8}
+    if unusual:
+        values["llama.attention.sliding_window"]=256
+    for key,value in values.items():
+        meta+=text(key)+struct.pack("<II",4,value)
+    data=struct.pack("<4sIQQ",b"GGUF",3,1,len(values)+(2 if shard is None else 4))+meta
     data+=text(name)+struct.pack("<IQQIQ",2,32,1,tag,0)
     return data+bytes(-len(data)%32+{1:64,30:64,8:34,2:18}[tag])
 
@@ -49,6 +57,32 @@ def trial(root):
         r=inspect("trial"+str(tag),{"fake-Q8.gguf":gguf("a",tag),"README.md":b"card"})
         assert r["eligible_precision"]==(tag!=2)
         assert r["weight_bytes"]==r["original_bytes"]-4
+        assert "target" not in r
+    single=gguf("a",attention=True)
+    r=inspect("budget",{"model.gguf":single,"LICENSE":b"licence","README.md":b"card"})
+    assert not r["target"]["hypothetical"]
+    initial={p:p.stat().st_mtime_ns for p in root.rglob("*")}
+    def target(host,context,code=0):
+        return run("shrink","budget","--on",host,"--context",str(context),"--dry-run",code=code)
+    short=target("4GB",512)["target"]
+    assert short["hypothetical"] and short["context"]==512
+    assert short["kv_bytes"]==2*128*8*4*512
+    assert short["memory_ceiling_bytes"]==short["weight_ceiling_bytes"]==len(single)-1
+    assert short["retained_bytes"]==11
+    assert short["repair_at_ceiling_bytes"]==2*65536+2*(72+5*32)
+    assert (2<<30)+short["repair_at_ceiling_bytes"] < short["peak_with_reserve_bytes"]
+    assert target("3GB",512)["target"]["weight_ceiling_bytes"]==0
+    target("4GB",4097,2)
+    target("4GB",0,2)
+    target("unknown",512,2)
+    human=subprocess.run(["target/debug/reliquary","--vault",drive,"shrink","budget",
+        "--on","4GB","--context","512","--dry-run"],check=True,capture_output=True,
+        env=dict(RELIQUARY_HOME=str(state),RELIQUARY_OFFLINE="1"))
+    assert b"Weight limit after disk checks" in human.stdout and b"workspace" in human.stdout
+    assert initial=={p:p.stat().st_mtime_ns for p in root.rglob("*")}
+    odd={f"w-0000{i+1}-of-00002.gguf":gguf(str(i),1,i,True,i==1) for i in range(2)}
+    assert "target" not in inspect("odd",odd)
+    print("Target memory, context, retained evidence, repair and nonstandard attention checks passed")
     shards={f"w-0000{i+1}-of-00002.gguf":gguf(str(i),1,i) for i in range(2)}
     assert inspect("complete",shards)["eligible_precision"]
     shards["w-00002-of-00002.gguf"]=gguf("0",1,1)

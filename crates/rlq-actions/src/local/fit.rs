@@ -615,7 +615,27 @@ impl Context {
 }
 impl Context {
     pub fn shrink_check(&self, selector: &str) -> Result<ShrinkCheck> {
+        self.shrink_on(selector, None, None)
+    }
+    pub fn shrink_on(
+        &self,
+        selector: &str,
+        on: Option<&str>,
+        context: Option<u64>,
+    ) -> Result<ShrinkCheck> {
+        if context == Some(0) {
+            return Err(Fault::Invalid);
+        }
+        let hardware = on
+            .map(Hardware::parse)
+            .transpose()
+            .map_err(|_| Fault::HardwareDescription)?;
+        let generation = self.open()?.generation(&self.vault)?;
         let (v, dir, m, c) = self.scan(selector)?;
+        generation
+            .verify_vault(&v, &self.vault)
+            .map_err(|_| Fault::Changed)?;
+        let mut retained = vec![];
         if !m.confirmed {
             return Err(Fault::UnknownIdentity);
         }
@@ -651,16 +671,22 @@ impl Context {
                 originals.push(rel);
                 continue;
             }
+            let len = item
+                .get("size")
+                .and_then(|s| s.as_u64())
+                .ok_or(Fault::Damage)?;
             if !lower.ends_with(".gguf") && !lower.ends_with(".safetensors") {
+                if matches!(rlq_model::role(rel, None), Role::Licence | Role::Card)
+                    || matches!(
+                        item.get("role").and_then(|x| x.as_str()),
+                        Some("licence" | "card")
+                    )
+                {
+                    retained.push((rel, len));
+                }
                 continue;
             }
-            weight_bytes = weight_bytes
-                .checked_add(
-                    item.get("size")
-                        .and_then(|s| s.as_u64())
-                        .ok_or(Fault::Damage)?,
-                )
-                .ok_or(Fault::Damage)?;
+            weight_bytes = weight_bytes.checked_add(len).ok_or(Fault::Damage)?;
             if lower.ends_with(".safetensors") {
                 if !rel.ends_with(".safetensors") || rlq_model::role(rel, None) != Role::Weights {
                     return Err(Fault::Unsupported);
@@ -681,8 +707,8 @@ impl Context {
             precision &= facts.shrinkable();
             candidates.push(Candidate { path: rel, facts });
         }
-        let eligible_precision =
-            precision && rlq_model::variants(&candidates).is_ok_and(|v| v.len() == 1);
+        let variants = rlq_model::variants(&candidates);
+        let eligible_precision = precision && variants.as_ref().is_ok_and(|v| v.len() == 1);
         let (input_kind, tensor_count) = match (candidates.is_empty(), originals.is_empty()) {
             (true, true) => (ShrinkInput::Unsupported, 0),
             (false, true) => (ShrinkInput::Gguf, names.len()),
@@ -693,10 +719,63 @@ impl Context {
             ),
             (false, false) => return Err(Fault::Unsupported),
         };
-        let (_, free_bytes) = v.staging.available()?;
-        v.unchanged()?;
-        dir.verify()?;
+        let (unit, free_bytes) = v.staging.available()?;
+        let mut target = None;
+        if eligible_precision {
+            let primary = variants
+                .as_ref()
+                .ok()
+                .and_then(|v| v.first())
+                .and_then(|v| v.paths.first())
+                .ok_or(Fault::Damage)?;
+            let unusual = candidates.iter().any(|f| f.facts.nonstandard_attention);
+            let facts = &mut candidates
+                .iter_mut()
+                .find(|f| f.path == *primary)
+                .ok_or(Fault::Damage)?
+                .facts;
+            facts.nonstandard_attention |= unusual;
+            if let (Some(requested), Some(maximum)) = (context, facts.context)
+                && requested > maximum
+            {
+                return Err(Fault::ContextExceeded(ContextExceeded {
+                    requested,
+                    maximum,
+                }));
+            }
+            if facts.context.is_some() {
+                let host = match hardware {
+                    Some(h) => h,
+                    None => Hardware::detect().map_err(|_| Fault::Unsupported)?,
+                };
+                let parent = estimate(weight_bytes, 0, Some(facts), context, &host)
+                    .map_err(|_| Fault::Invalid)?;
+                if let (Some(kv_bytes), Some(memory_ceiling_bytes)) =
+                    (parent.kv_bytes, parent.shrink_ceiling())
+                {
+                    let (weight_ceiling_bytes, repair_at_ceiling_bytes, peak_with_reserve_bytes) =
+                        disk::shrink_budget(memory_ceiling_bytes, &retained, unit, free_bytes)?;
+                    target = Some(ShrinkBudget {
+                        hypothetical: on.is_some(),
+                        context: parent.context,
+                        kv_bytes,
+                        memory_ceiling_bytes,
+                        weight_ceiling_bytes,
+                        retained_bytes: retained
+                            .iter()
+                            .try_fold(0u64, |a, (_, n)| a.checked_add(*n))
+                            .ok_or(Fault::Damage)?,
+                        repair_at_ceiling_bytes,
+                        peak_with_reserve_bytes,
+                    });
+                }
+            }
+        }
+        c.verify_snapshot(&v, &self.local(false)?.ok_or(Fault::UnknownIdentity)?, &dir)
+            .map_err(|_| Fault::Changed)?;
+        generation.verify().map_err(|_| Fault::Changed)?;
         Ok(ShrinkCheck {
+            target,
             parent_content_id: m.content_id,
             input_kind,
             weight_bytes,

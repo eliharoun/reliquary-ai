@@ -193,3 +193,32 @@ fn f21_explicit_free_memory_never_pools_devices() -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[test]
+fn shrink_ceiling_is_the_last_fitting_byte() -> Result<(), Error> {
+    let f = example();
+    for spec in ["4GB", "32GB Mac", "RTX 4090 + 16GB"] {
+        let host = Hardware::parse(spec)?;
+        for aux in [0, 1024 * 1024, 3 * GIB] {
+            let parent = estimate(64 * GIB, aux, Some(&f), Some(1024), &host)?;
+            let ceiling = parent.shrink_ceiling().ok_or(Error::Unknown)?;
+            if ceiling > 0 {
+                assert_ne!(
+                    estimate(ceiling, aux, Some(&f), Some(1024), &host)?.rating,
+                    Rating::TooLarge
+                );
+            }
+            assert_eq!(
+                estimate(ceiling + 1, aux, Some(&f), Some(1024), &host)?.rating,
+                Rating::TooLarge
+            );
+        }
+    }
+    let host = Hardware::parse("16GB Mac")?;
+    assert_eq!(
+        estimate(100, 0, Some(&f), None, &host)?.shrink_ceiling(),
+        Some(99)
+    );
+    assert_eq!(estimate(100, 0, None, None, &host)?.shrink_ceiling(), None);
+    Ok(())
+}

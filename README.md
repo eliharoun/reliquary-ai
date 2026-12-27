@@ -103,7 +103,17 @@ safety reserve. Keep the original and allow additional room for the output,
 its repair data and work files. No output estimate is available until the
 matching tool has been verified. Quantization may reduce quality.
 
-`run`, `open`, `shrink` and `serve` provide checks or previews only. No verified runtime is available in this build. Do not run unsigned launcher templates from removable storage.
+Use `rlq shrink MODEL --on "16GB Mac" --context 4096 --dry-run` to
+check a target machine. Omit `--on` to use currently available memory.
+For eligible GGUF inputs with known context and attention settings,
+the preview shows the largest smaller weight file allowed by the fit
+estimate and a separate limit after storage checks. The storage estimate
+assumes one GGUF, retained licence and model card files, protection data,
+metadata, a temporary index and the safety reserve on this vault.
+Actual conversion needs additional workspace. A positive limit cannot
+guarantee that a compatible quantization exists.
+
+Stored-runtime `run`, `open`, `shrink` and `serve` provide checks or previews only. For interactive chat with an existing local provider, see the Ollama instructions below. Do not run unsigned launcher templates from removable storage.
 The macOS and Linux development templates reject links at the launcher,
 its directory, the application directories and the executable. They set
 offline mode, use a fixed system path, and pass only the home and optional

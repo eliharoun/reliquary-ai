@@ -152,6 +152,10 @@ enum Cmd {
     },
     Shrink {
         model: String,
+        #[arg(long)]
+        on: Option<String>,
+        #[arg(long)]
+        context: Option<u64>,
     },
     Open,
     ImportOllama {
@@ -919,6 +923,29 @@ fn text(data: &Value) -> String {
             if let Some(n) = data.get(key).and_then(Value::as_u64) {
                 lines.push(format!("{}  {}", t(label), memory_size(n)));
             }
+        }
+        if let Some(target) = data.get("target") {
+            if let Some(n) = target.get("context").and_then(Value::as_u64) {
+                lines.push(format!("{}  {n}", t("fit-context")));
+            }
+            if target.get("weight_ceiling_bytes").and_then(Value::as_u64) == Some(0) {
+                lines.push(t("shrink-no-budget"));
+            } else {
+                for (key, label) in [
+                    ("memory_ceiling_bytes", "shrink-memory-limit"),
+                    ("weight_ceiling_bytes", "shrink-weight-limit"),
+                    ("retained_bytes", "shrink-retained"),
+                    ("repair_at_ceiling_bytes", "shrink-repair-limit"),
+                    ("peak_with_reserve_bytes", "shrink-seal-limit"),
+                ] {
+                    if let Some(n) = target.get(key).and_then(Value::as_u64) {
+                        lines.push(format!("{}  {}", t(label), memory_size(n)))
+                    }
+                }
+                lines.push(t("shrink-unmeasured"));
+            }
+        } else if eligible {
+            lines.push(t("shrink-unknown"))
         }
         return lines.join("\n");
     }

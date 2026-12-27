@@ -352,6 +352,19 @@ pub struct Check {
     snapshot: String,
 }
 impl Check {
+    /// Reconcile a completed scan after reading input headers.
+    pub fn verify_snapshot(&self, vault: &Vault, local: &Directory, dir: &Directory) -> Result<()> {
+        ensure(self.intact() && self.pin.vault == vault.id)?;
+        vault.unchanged()?;
+        let tree = Tree::open(dir)?;
+        let meta = observations(dir)?;
+        ensure(stamp_digest(dir, &meta, &tree)? == self.snapshot)?;
+        ensure(local.pin(vault.id, self.pin.model)?.as_ref() == Some(&self.pin))?;
+        tree.stable()?;
+        ensure(meta == observations(dir)?)?;
+        dir.verify()?;
+        vault.unchanged()
+    }
     pub fn intact(&self) -> bool {
         self.replicas == [Replica::Valid; 4]
             && self.report
@@ -622,21 +635,23 @@ pub fn protection(lengths: &[u64]) -> Result<(u64, u64)> {
     let layout = rlq_repair::Layout::new(lengths).map_err(|_| BAD)?;
     Ok((layout.recovery_bytes(), layout.index_bytes() * 2))
 }
-pub fn cost(plan: &Inventory, unit: u64, available: u64) -> Result<u64> {
-    let sizes = plan.sizes();
-    let layout = rlq_repair::Layout::new(&sizes).map_err(|_| BAD)?;
-    let metadata = (plan
-        .files
-        .keys()
+fn archive_cost<'a>(
+    sizes: &[u64],
+    mut paths: impl Iterator<Item = &'a str>,
+    unit: u64,
+    available: u64,
+) -> Result<u64> {
+    let layout = rlq_repair::Layout::new(sizes).map_err(|_| BAD)?;
+    let metadata = paths
         .try_fold(1u64 << 16, |a, path| {
             a.checked_add(2048 + 4 * path.len() as u64)
         })
-        .ok_or(BAD)?)
-    .checked_mul(4)
-    .ok_or(BAD)?;
+        .and_then(|n| n.checked_mul(4))
+        .ok_or(BAD)?;
     crate::fsx::space(
         sizes
-            .into_iter()
+            .iter()
+            .copied()
             .chain([layout.index_bytes(); 3])
             .chain([layout.recovery_bytes(), metadata]),
         unit,
@@ -644,6 +659,71 @@ pub fn cost(plan: &Inventory, unit: u64, available: u64) -> Result<u64> {
         false,
     )
     .map_err(|_| Failure::io(io::ErrorKind::StorageFull))
+}
+pub fn cost(plan: &Inventory, unit: u64, available: u64) -> Result<u64> {
+    archive_cost(
+        &plan.sizes(),
+        plan.files.keys().map(String::as_str),
+        unit,
+        available,
+    )
+}
+
+/// One projected GGUF plus retained evidence. No assumption about tool
+/// scratch files. The caller must budget those before any real operation.
+pub fn shrink_budget(
+    limit: u64,
+    retained: &[(&str, u64)],
+    unit: u64,
+    free: u64,
+) -> Result<(u64, u64, u64)> {
+    ensure(unit > 0)?;
+    let mut sizes: Vec<_> = retained.iter().map(|(_, n)| *n).collect();
+    sizes.push(0);
+    let mut peak = |weight: u64| -> Result<u64> {
+        *sizes.last_mut().ok_or(BAD)? = weight;
+        archive_cost(
+            &sizes,
+            retained.iter().map(|(p, _)| *p).chain(["model.gguf"]),
+            unit,
+            u64::MAX,
+        )
+    };
+    let (mut low, mut high) = (0, limit.min(free.saturating_sub(2 << 30)));
+    while low < high {
+        let mid = low + (high - low).div_ceil(2);
+        if peak(mid)? <= free {
+            low = mid
+        } else {
+            high = mid - 1
+        }
+    }
+    if low == 0 {
+        return Ok((0, 0, 0));
+    }
+    let bytes = peak(low)?;
+    let (recovery, indices) = protection(&sizes)?;
+    Ok((low, recovery.checked_add(indices).ok_or(BAD)?, bytes))
+}
+
+#[test]
+fn shrink_space_accounts_for_source_evidence_and_index_scratch() -> Result<()> {
+    let retained = [("LICENSE", 23), ("notice.txt", 65537)];
+    for unit in [4096, 65536] {
+        for n in [65536, 4096 * 65536, 4097 * 65536] {
+            let (weight, repair, peak) = shrink_budget(n, &retained, unit, u64::MAX)?;
+            assert_eq!(weight, n);
+            let (r, i) = protection(&[23, 65537, n])?;
+            assert_eq!(repair, r + i);
+            assert!(peak > (2 << 30) + n + repair);
+            assert_eq!(shrink_budget(n + unit, &retained, unit, peak)?.0, n);
+            assert!(shrink_budget(n, &retained, unit, peak - 1)?.0 < n);
+            assert!(shrink_budget(n, &[], unit, peak - 1)?.0 == n);
+        }
+    }
+    assert_eq!(shrink_budget(1024, &[], 4096, 2 << 30)?, (0, 0, 0));
+    assert!(shrink_budget(1024, &[], 0, u64::MAX).is_err());
+    Ok(())
 }
 
 /// Seal an explicitly approved, local archive in an exclusively controlled vault.

@@ -6315,6 +6315,59 @@
   },
   "shrink": {
     "$defs": {
+      "ShrinkBudget": {
+        "properties": {
+          "context": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "hypothetical": {
+            "type": "boolean"
+          },
+          "kv_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "memory_ceiling_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "peak_with_reserve_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "repair_at_ceiling_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "retained_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "weight_ceiling_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "hypothetical",
+          "context",
+          "kv_bytes",
+          "memory_ceiling_bytes",
+          "weight_ceiling_bytes",
+          "retained_bytes",
+          "repair_at_ceiling_bytes",
+          "peak_with_reserve_bytes"
+        ],
+        "type": "object"
+      },
       "ShrinkInput": {
         "enum": [
           "gguf",
@@ -6369,6 +6422,16 @@
       },
       "quantizer_verified": {
         "type": "boolean"
+      },
+      "target": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ShrinkBudget"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "tensor_count": {
         "format": "uint",
