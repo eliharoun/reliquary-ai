@@ -95,6 +95,9 @@ pub struct Look {
     plans: Option<approval::Plans>,
     context: Context,
     identity: String,
+    // Keep the directory alive so an unlinked profile inode cannot be
+    // recycled for a replacement during this session.
+    profile: Option<Directory>,
     inventory: bool,
     log: bool,
     source: Option<(String, Directory, String)>,
@@ -109,12 +112,14 @@ struct HelperBinding {
 impl Look {
     pub fn new(home: PathBuf, vault: PathBuf, inventory: bool) -> Result<Self> {
         let context = Context::new(home, vault, true)?;
-        let identity = context.scope()?;
+        let profile = context.local(false)?;
+        let identity = context.scope_at(profile.as_ref())?;
         Ok(Self {
             #[cfg(feature = "https")]
             helper: None,
             context,
             identity,
+            profile,
             plans: None,
             search: None,
             save: None,
@@ -617,6 +622,9 @@ impl Look {
         Ok(result)
     }
     pub fn call(&self, name: &str, args: Value) -> Result<Value> {
+        if let Some(profile) = &self.profile {
+            profile.verify().map_err(|_| Fault::Changed)?;
+        }
         if (!self.inventory && name != "search_models")
             || args.to_string().len() > 4096
             || !args.is_object()
@@ -732,9 +740,28 @@ impl Look {
 }
 impl Context {
     fn scope(&self) -> Result<String> {
+        self.scope_at(self.local(false)?.as_ref())
+    }
+    fn scope_at(&self, local: Option<&Directory>) -> Result<String> {
         let v = self.open()?;
         let root = v.root.identity();
-        digest(&(v.id, v.descriptor_digest(), root.device, root.inode))
+        let profile = if let Some(dir) = local {
+            let object = dir.identity();
+            let host = optional(dir.local_id(false))?;
+            dir.require_local_write()?;
+            Some((object.device, object.inode, host))
+        } else {
+            None
+        };
+        v.root.verify()?;
+        digest(&(
+            "mcp-scope-v2",
+            v.id,
+            v.descriptor_digest(),
+            root.device,
+            root.inode,
+            profile,
+        ))
     }
 }
 

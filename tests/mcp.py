@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import signal
+import shutil
 import subprocess
 import tempfile
 import time
@@ -117,6 +118,20 @@ def exercise(root):
                         finally:
                             path.rmdir()
                             moved.rename(path)
+                    # Even a byte-identical profile at the original path is
+                    # outside the running session's authority.
+                    profile = root/"home"
+                    moved = root/"original-profile"
+                    profile.rename(moved)
+                    try:
+                        shutil.copytree(moved,profile)
+                        assert "error" in call("list_models",{},121)
+                        assert "error" in call("get_log",{},122)
+                    finally:
+                        profile.rename(root/"replacement-profile")
+                        moved.rename(profile)
+                        shutil.rmtree(root/"replacement-profile")
+                    assert call("list_models",{},123)["result"]==listed["result"]
                 start=time.monotonic()
                 proc.send_signal(signal.SIGINT)
                 proc.wait(timeout=.4)

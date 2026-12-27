@@ -5,6 +5,7 @@ from pathlib import Path
 import pty
 import select
 import signal
+import shutil
 import subprocess
 import tempfile
 import time
@@ -150,6 +151,28 @@ def trial(root):
         approve(env,plan,"yes",130)
         approve(env,plan,"",130)
         approve(env,plan,plan,0)
+        original_home=root/"original-profile"
+        home.rename(original_home)
+        try:
+            shutil.copytree(original_home,home)
+            assert b"Type this plan ID" not in approve(env,plan,plan,10)
+            call("apply_plan",args,True)
+            assert not (home/f"agent-{plan}.claimed").exists()
+            assert not (home/(plan+".receipt")).exists()
+        finally:
+            home.rename(root/"replacement-profile")
+            original_home.rename(home)
+            shutil.rmtree(root/"replacement-profile")
+        host=home/"host.id"
+        saved_host=host.read_bytes()
+        try:
+            host.write_text(plan)
+            call("list_models",{},True)
+            call("apply_plan",args,True)
+            assert not (home/f"agent-{plan}.claimed").exists()
+            assert b"Type this plan ID" not in approve(env,plan,plan,10)
+        finally:
+            host.write_bytes(saved_host)
         approve(env,plan,plan,4)
         assert not (home/(plan+".receipt")).exists()
         for item in ("agent-signing.key",f"agent-{plan}.request",f"agent-{plan}.approved"):

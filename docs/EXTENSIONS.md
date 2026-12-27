@@ -104,6 +104,8 @@ Agents cannot change their own level, quota, trust, client identity, approval so
 
 Store requested agent plans via a separate authorised local orchestration step after pure planning. Detached workers may continue after a client exits. Use authenticated private IPC, caller-scoped receipts, job progress, cancellation and recovery. No client can inspect or cancel another's job without permission. Stdout contains protocol only. Local logs are private and redacted. Stop the MCP transport within 400 ms of interrupt without corrupting active jobs.
 
+An MCP session holds its original private profile directory open if present. Its scope digest binds the vault ID, descriptor and physical root plus the private profile directory identity and local host ID, including absence. Check the scope before and after tool calls. Bind the same scope in the signed request and recheck it during approval, claim and worker authorisation. Copying the profile to another directory or changing host identity cannot transfer an approval. Old requests with vault-only scope require a new preview and approval. Historical requests from that older scope are ineligible for helper reuse.
+
 Each MCP session admits one blocking tool call and reserves a second slot for list_drives, get_job or cancel_job. Tool discovery stays on the protocol thread. Excess calls return a retry message immediately. A running operation retains its slot if the client abandons its request.
 
 ### 4.2–4.3 Client integration

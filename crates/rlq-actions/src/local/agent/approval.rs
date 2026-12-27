@@ -162,6 +162,9 @@ impl Review {
         if self.budget_at(&local)? != excess {
             return Err(Fault::Changed);
         }
+        if self.context.scope_at(Some(&local))? != self.request.scope {
+            return Err(Fault::Changed);
+        }
         let grant = Grant {
             hash: self.plan().plan_hash.clone(),
             excess,
@@ -224,6 +227,9 @@ impl Look {
         let _lock = local.lock(local.local_id(false)?)?;
         review.validate()?;
         let raw = serde_json::to_vec(&review.request).map_err(|_| Fault::Invalid)?;
+        if self.context.scope_at(Some(&local))? != self.identity {
+            return Err(Fault::Changed);
+        }
         local.agent_put(id, AgentRecord::Request, &raw)?;
         Ok(json!({"plan_id":args.plan_id,"status":"awaiting_human"}))
     }
@@ -235,6 +241,9 @@ impl Review {
         let now = Timestamp::now().as_second();
         if now < plan.created_at || now >= plan.expires_at {
             return Err(Fault::Expired);
+        }
+        if self.context.scope_at(Some(local))? != self.request.scope {
+            return Err(Fault::Changed);
         }
         let raw = local.agent_read(self.id, AgentRecord::Approved)?;
         let grant: Grant = serde_json::from_slice(&raw).map_err(|_| Fault::Damage)?;
