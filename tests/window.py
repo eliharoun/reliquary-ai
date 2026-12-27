@@ -15,7 +15,7 @@ chunk = 8 << 20
 data = b"x"*chunk + b"tail"
 digest = sha256(data).hexdigest()
 calls = []
-release = threading.Event()
+disconnected = {name:threading.Event() for name in ("closing","headers")}
 def now():
     return datetime.now(timezone.utc)
 
@@ -41,15 +41,31 @@ class Origin(BaseHTTPRequestHandler):
         assert self.headers["If-Range"]=='"pin"'
         start,end=map(int,self.headers["Range"].removeprefix("bytes=").split("-"))
         calls.append((self.path,start,now()))
+        held = self.path.removeprefix("/").removesuffix(".bin")
+        wait = held in disconnected and start and now() < boundary
+        if wait and held == "headers":
+            return self.await_close(held)
         self.send_response(206)
         self.send_header("Content-Length",str(end-start+1))
         self.send_header("Content-Range",f"bytes {start}-{end}/{len(data)}")
         self.send_header("Content-Type","application/octet-stream")
         self.send_header("ETag",'"pin"')
         self.end_headers()
-        if self.path=="/closing.bin" and start:
-            release.wait(80)
+        if wait:
+            return self.await_close(held)
         self.wfile.write(data[start:end+1])
+
+    def await_close(self, name):
+        self.connection.settimeout(45)
+        try:
+            if self.connection.recv(1):
+                return
+        except (ConnectionResetError, BrokenPipeError):
+            pass
+        except TimeoutError:
+            return
+        if now() >= boundary:
+            disconnected[name].set()
 
 def trial(root,port):
     global boundary
@@ -62,7 +78,7 @@ def trial(root,port):
     def save(name,window):
         return command(name,"save",f"https://fixture.invalid/{name}.bin","--sha256",digest,
                        "--limit","5MB/s","--between",window)
-    names=["closing","changed","gate","opening"]
+    names=["closing","headers","changed","gate","opening"]
     for name in names:
         subprocess.run(command(name,"vault","create"),env=private(name),check=True,capture_output=True)
     start=now()
@@ -73,12 +89,13 @@ def trial(root,port):
     jobs={}
     try:
         for name in names:
-            jobs[name]=subprocess.Popen(save(name,closed if name=="closing" else opening),
+            jobs[name]=subprocess.Popen(save(name,closed if name in disconnected else opening),
                 env=private(name),stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         while now()<boundary:
             assert all(p.poll() is None for p in jobs.values()),calls
             time.sleep(.1)
-        release.set()
+        for name,event in disconnected.items():
+            assert event.wait(3), (name, "stalled connection remained open outside hours", calls)
         for name,status in [("gate",10),("changed",4),("opening",0)]:
             p=jobs[name]
             out,err=p.communicate(timeout=20)
@@ -87,17 +104,17 @@ def trial(root,port):
             assert any(k=="HEAD" and t<boundary for k,t in trace),trace
             assert any(k=="HEAD" and t>=boundary for k,t in trace),trace
             assert all(k=="HEAD" or (status==0 and t>=boundary) for k,t in trace),trace
-        p=jobs["closing"]
-        p.send_signal(signal.SIGINT)
-        p.communicate(timeout=2)
-        assert p.returncode==130
-        assert not list((root/"closing"/"models").iterdir())
-        result=subprocess.run(save("closing",opening),env=private("closing"),capture_output=True,timeout=25,check=True)
-        assert json.loads(result.stdout)["data"]["reused_bytes"]==chunk
-        assert [k for path,k,t in calls if path=="/closing.bin" and k!="HEAD"]==[0,chunk,chunk],calls
-        print("Real UTC minute boundary passed, paused tail, interrupt, checkpoint reuse, refreshed denial and changed ETag")
+        for name in disconnected:
+            p=jobs[name]
+            p.send_signal(signal.SIGINT)
+            p.communicate(timeout=2)
+            assert p.returncode==130
+            assert not list((root/name/"models").iterdir())
+            result=subprocess.run(save(name,opening),env=private(name),capture_output=True,timeout=25,check=True)
+            assert json.loads(result.stdout)["data"]["reused_bytes"]==chunk
+            assert [k for path,k,t in calls if path==f"/{name}.bin" and k!="HEAD"]==[0,chunk,chunk],calls
+        print("Real UTC minute boundary passed, stalled header and body disconnects, interrupt, checkpoint reuse, refreshed denial and changed ETag")
     finally:
-        release.set()
         for p in jobs.values():
             if p.poll() is None:
                 p.kill()

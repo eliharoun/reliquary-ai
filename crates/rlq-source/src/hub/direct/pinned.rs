@@ -1,7 +1,7 @@
 //! A direct link is eligible only with a strong validator, advertised ranges
 //! and independent whole-object digest. Never save URLs or raw ETags.
 use super::*;
-use crate::hub::{poll, wait_for};
+use crate::hub::{drive_payload, poll};
 use crate::{Evidence, Pinned, RangeSource, Sink, transfer_pinned};
 use rlq_vault::records;
 use std::{ops::Range, time::SystemTime};
@@ -50,7 +50,7 @@ impl RangeSource<()> for Ranges<'_> {
             return Err(Error::Throttled);
         }
         if let Some(t) = &self.transfer.traffic {
-            while t.wait()? {
+            while t.wait(&s.runtime)? {
                 (self.on_resume)()?;
                 let head = send(
                     &s.runtime,
@@ -73,7 +73,10 @@ impl RangeSource<()> for Ranges<'_> {
             .header(h::ACCEPT_ENCODING, "identity")
             .header(h::IF_RANGE, tag)
             .header(h::RANGE, format!("bytes={}-{}", range.start, range.end - 1));
-        let r = wait_for(&s.runtime, async { request.send().await }).map_err(|e| {
+        let r = drive_payload(&s.runtime, self.transfer.traffic.as_ref(), async {
+            request.send().await.map_err(|_| Error::Unavailable)
+        })
+        .map_err(|e| {
             if e == Error::Unavailable {
                 Error::Interrupted
             } else {

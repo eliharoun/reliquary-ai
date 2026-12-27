@@ -36,10 +36,23 @@ fn wait_for<T>(runtime: &Runtime, task: impl Future<Output = reqwest::Result<T>>
 }
 
 fn drive<T>(runtime: &Runtime, task: impl Future<Output = Result<T>>) -> Result<T> {
+    drive_payload(runtime, None, task)
+}
+
+// A server may stop sending before the headers or between body fragments.
+// Check the civil window while waiting, even if no bytes arrive to meter.
+fn drive_payload<T>(
+    runtime: &Runtime,
+    traffic: Option<&traffic::Traffic>,
+    task: impl Future<Output = Result<T>>,
+) -> Result<T> {
     runtime.block_on(async {
         let mut task = std::pin::pin!(task);
         loop {
             poll()?;
+            if let Some(t) = traffic {
+                t.charge(0)?;
+            }
             // Keep polling the same future. No duplicate HTTP requests.
             if let Ok(value) = tokio::time::timeout(Duration::from_millis(100), &mut task).await {
                 poll()?;
@@ -161,8 +174,10 @@ impl Read for Body {
             t.charge(0).map_err(|_| io::ErrorKind::ConnectionAborted)?;
         }
         while self.pending.is_empty() {
-            let Some(chunk) = wait_for(&self.runtime, self.response.chunk())
-                .map_err(|_| io::ErrorKind::ConnectionAborted)?
+            let Some(chunk) = drive_payload(&self.runtime, self.traffic.as_ref(), async {
+                self.response.chunk().await.map_err(|_| Error::Unavailable)
+            })
+            .map_err(|_| io::ErrorKind::ConnectionAborted)?
             else {
                 return Ok(0);
             };
@@ -971,9 +986,8 @@ impl RangeSource for Hub {
         }
         let path = file.request()?;
         if let Some(traffic) = &self.traffic
-            && traffic.wait()?
+            && traffic.wait_after(&self.runtime, || self.stream = None)?
         {
-            self.stream = None;
             self.revalidate(file)?;
         }
         // A delegated allowance covers one contiguous stream at a time.
@@ -1007,8 +1021,9 @@ impl RangeSource for Hub {
                 return Err(Error::Restricted);
             }
             let r = loop {
-                match drive(
+                match drive_payload(
                     &self.runtime,
+                    self.traffic.as_ref(),
                     self.fetch(&path, Some(whole.clone()), &self.attempts),
                 ) {
                     Ok(Some(response)) => break response,
@@ -1017,7 +1032,7 @@ impl RangeSource for Hub {
                         if self.traffic.as_ref().is_some_and(traffic::Traffic::paused) =>
                     {
                         if let Some(t) = &self.traffic {
-                            t.wait()?;
+                            t.wait(&self.runtime)?;
                         }
                         self.revalidate(file)?;
                     }

@@ -123,7 +123,11 @@ impl Traffic {
             paused: Default::default(),
         }))
     }
-    pub(super) fn wait(&self) -> Result<bool> {
+    pub(super) fn wait(&self, runtime: &Runtime) -> Result<bool> {
+        self.wait_after(runtime, || {})
+    }
+    pub(super) fn wait_after(&self, runtime: &Runtime, close: impl FnOnce()) -> Result<bool> {
+        let mut close = Some(close);
         let mut waited = self.paused.replace(false);
         if let Some(w) = self.window {
             loop {
@@ -135,12 +139,17 @@ impl Traffic {
                 {
                     waited = true;
                 }
+                waited |= !allowed;
+                if waited && let Some(close) = close.take() {
+                    close();
+                }
                 if allowed {
                     break;
                 }
                 poll()?;
-                waited = true;
-                std::thread::sleep(Duration::from_millis(100));
+                // Let the single-thread HTTP driver close dropped requests
+                // while the transfer waits outside the window.
+                runtime.block_on(async { tokio::time::sleep(Duration::from_millis(100)).await });
             }
         }
         if waited && let Some(bucket) = &self.bucket {
@@ -190,7 +199,11 @@ fn shared_rate_and_civil_boundaries() -> Result<()> {
     let t = Traffic::new(Some("5MB/s"), None)?.ok_or(Error::Invalid)?;
     let sibling = t.clone();
     sibling.paused.set(true);
-    assert!(t.paused() && t.wait()? && !sibling.wait()?);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .map_err(|_| Error::Invalid)?;
+    assert!(t.paused() && t.wait(&rt)? && !sibling.wait(&rt)?);
     let start = Instant::now();
     for _ in 0..50 {
         t.charge(50000)?;
@@ -251,5 +264,32 @@ fn civil_transitions_and_suspended_reader() -> Result<()> {
         }
         .discontinuity(b)
     );
+    Ok(())
+}
+
+#[test]
+fn stalled_request_detects_clock_jump_without_restarting() -> Result<()> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .map_err(|_| Error::Invalid)?;
+    // Always begin inside the window, including across midnight.
+    let zone = jiff::tz::TimeZone::try_system().map_err(|_| Error::Unavailable)?;
+    let now = zone.to_datetime(jiff::Timestamp::now());
+    let minute = now.hour() as u16 * 60 + now.minute() as u16;
+    let mut traffic = Traffic::new(Some("5MB/s"), None)?.ok_or(Error::Invalid)?;
+    traffic.window = Some(Window((minute + 1440 - 30) % 1440, (minute + 30) % 1440));
+    let starts = Cell::new(0);
+    let result: Result<()> = drive_payload(&rt, Some(&traffic), async {
+        starts.set(starts.get() + 1);
+        let mut seen = traffic.last_sample.get().ok_or(Error::Invalid)?;
+        seen.seconds -= 120;
+        traffic.last_sample.set(Some(seen));
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        Ok(())
+    });
+    assert_eq!(result, Err(Error::Interrupted));
+    assert_eq!(starts.get(), 1);
+    assert!(traffic.paused() && traffic.wait(&rt)?);
     Ok(())
 }

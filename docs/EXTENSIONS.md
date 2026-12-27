@@ -51,6 +51,8 @@ Export checks the complete inventory from one vault, rescans each pinned publica
 
 An aggregate token bucket enforces `--limit 5MB/s` across all files and ranges in the job. Test steady-state throughput within 10% when the source can saturate it. `--between 22:00-07:00` uses local civil time, inclusive start and exclusive end. Handle midnight, timezone changes, daylight-saving transitions and sleep. Pause with durable progress outside hours. Resume while the process remains open. Do not run a service or discard approvals for the same continuous job. Revalidate changed sources.
 
+The Hub and resumable direct HTTPS readers poll the schedule during pending payload requests and pending response body reads. A window interruption drops the request or stream and allows the HTTP driver to process the closure while waiting for the next window. Completed checkpoints remain available. Reopening checks source metadata before requesting further payload bytes. The local TLS trial uses a real minute boundary with separate stalls before headers and during a body, observes connection closure, interrupts the clients and checks checkpoint reuse. It makes no change to the system clock.
+
 ### 3.5 Runtime switching
 
 Route by authorised model identity. Keep one runtime per loaded model while resources allow. Account for active requests, compatible context and backend. Use least-recently-used eviction among idle instances only. Default idle timeout ten minutes, configurable. Queue within a bound, cancel disconnected work, emit protocol-valid keep-alives, never unload mid-reply and use 503 with Retry-After when a model cannot fit or the queue is full. Never silently substitute a model.
