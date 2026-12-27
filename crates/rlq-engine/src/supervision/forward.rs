@@ -66,6 +66,8 @@ impl Job {
                 }
                 let mut event = Vec::new();
                 let mut terminal = false;
+                let mut start = 0;
+                let mut prefix = 0;
                 loop {
                     if Clock::now() >= end {
                         return Err(invalid());
@@ -109,8 +111,10 @@ impl Job {
                         let key = &job.credential.as_ref().ok_or_else(invalid)?.key;
                         // A client can stop reading as soon as it sees a terminal
                         // marker. Keep it private until the guarded body ends cleanly.
-                        terminal = check_event(&event, key, route)?;
-                        if !terminal {
+                        let frame = event.get(start..).ok_or_else(invalid)?;
+                        terminal = check_stream_event(frame, key, route, &mut prefix)?;
+                        start = event.len();
+                        if !terminal && prefix == 0 {
                             return Ok(Some((
                                 Bytes::from(event),
                                 (job, stream, chunk, total, false),
@@ -180,7 +184,63 @@ pub(super) fn check_json(bytes: &[u8], key: &str) -> Result<serde_json::Value, D
     }
     Ok(data)
 }
+#[cfg(test)]
 fn check_event(bytes: &[u8], key: &str, route: &str) -> io::Result<bool> {
+    check_stream_event(bytes, key, route, &mut 0)
+}
+
+// Keep the original frames together until the decoded text no longer ends
+// with a possible key prefix. The event limit applies to the whole batch.
+fn check_fragment(
+    json: &serde_json::Value,
+    key: &str,
+    route: &str,
+    prefix: &mut usize,
+) -> io::Result<()> {
+    use serde_json::Value;
+    let delta = match route {
+        "/v1/completions" | "/v1/chat/completions" => {
+            let choice = match json.get("choices") {
+                None => json,
+                Some(Value::Array(items)) if items.is_empty() => json,
+                Some(Value::Array(items)) if items.len() == 1 => {
+                    items.first().ok_or_else(invalid)?
+                }
+                _ => return Err(invalid()),
+            };
+            match (choice.pointer("/delta/content"), choice.get("text")) {
+                (Some(_), Some(_)) => return Err(invalid()),
+                (content, text) => content.or(text),
+            }
+        }
+        "/v1/messages" => json
+            .pointer("/delta/text")
+            .or_else(|| json.pointer("/content_block/text")),
+        "/v1/responses" => json.get("delta"),
+        _ => None,
+    };
+    let Some(text) = delta.and_then(Value::as_str) else {
+        return Ok(());
+    };
+    let mut joined = Zeroizing::new(String::with_capacity(key.len() + text.len()));
+    joined.push_str(key.get(..*prefix).ok_or_else(invalid)?);
+    joined.push_str(text);
+    if joined.contains(key) {
+        return Err(invalid());
+    }
+    *prefix = (1..key.len())
+        .rev()
+        .find(|&n| key.get(..n).is_some_and(|part| joined.ends_with(part)))
+        .unwrap_or(0);
+    Ok(())
+}
+
+fn check_stream_event(
+    bytes: &[u8],
+    key: &str,
+    route: &str,
+    prefix: &mut usize,
+) -> io::Result<bool> {
     let text = std::str::from_utf8(bytes).map_err(|_| invalid())?;
     if text.contains(key) {
         return Err(invalid());
@@ -225,6 +285,7 @@ fn check_event(bytes: &[u8], key: &str, route: &str) -> io::Result<bool> {
         };
     }
     let json = check_json(value.as_bytes(), key).map_err(|_| invalid())?;
+    check_fragment(&json, key, route, prefix)?;
     if completions {
         return Ok(false);
     }
@@ -253,6 +314,8 @@ fn reject_invalid_or_reflected_event_data() {
     for frame in [
         br#"data: {"text":"pri\u0076ate"}"#.as_slice(),
         b":private",
+        br#"data: {"choices":[{"text":"a"},{"text":"b"}]}"#,
+        br#"data: {"choices":[{"text":"a","delta":{"content":"b"}}]}"#,
         b"data: {}\ninvalid",
         b"data: {}\ndata: {}",
         b"data: {\r}",
@@ -294,4 +357,42 @@ fn typed_stream_endings_are_route_specific() {
         assert!(check(frame, "/v1/messages").is_err());
         assert!(check(frame, "/v1/responses").is_err());
     }
+}
+
+#[test]
+fn split_text_echo_and_benign_overlap() -> io::Result<()> {
+    for (route, template) in [
+        ("/v1/completions", r#"data: {"choices":[{"text":"@"}]}"#),
+        (
+            "/v1/chat/completions",
+            r#"data: {"choices":[{"delta":{"content":"@"}}]}"#,
+        ),
+        (
+            "/v1/messages",
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"@\"}}",
+        ),
+        (
+            "/v1/responses",
+            r#"data: {"type":"response.output_text.delta","delta":"@"}"#,
+        ),
+    ] {
+        let mut prefix = 0;
+        let check = |part: &str, state: &mut usize| {
+            check_stream_event(
+                template.replace('@', part).as_bytes(),
+                "ababcd",
+                route,
+                state,
+            )
+        };
+        check("hello ab", &mut prefix)?;
+        check("ab", &mut prefix)?;
+        check("ab", &mut prefix)?;
+        assert_eq!(prefix, 4);
+        check_stream_event(b": ping", "ababcd", route, &mut prefix)?;
+        assert!(check(r#"\u0063d"#, &mut prefix).is_err());
+        check("ce", &mut prefix)?;
+        assert_eq!(prefix, 0);
+    }
+    Ok(())
 }

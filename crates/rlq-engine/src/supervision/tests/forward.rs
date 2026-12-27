@@ -6,7 +6,7 @@ use std::{io::Read, os::unix::net::UnixListener, sync::Arc};
 fn stream_mode(mode: &str) -> bool {
     matches!(
         mode,
-        "events" | "echo-stream" | "early-eof" | "extra" | "truncated" | "cancel"
+        "events" | "split-echo" | "echo-stream" | "early-eof" | "extra" | "truncated" | "cancel"
     )
 }
 
@@ -24,6 +24,7 @@ pub(super) fn serve(socket: UnixListener, key: &str) -> Test {
         "events",
         "echo-stream",
         "early-eof",
+        "split-echo",
         "extra",
         "truncated",
         "cancel",
@@ -71,6 +72,12 @@ pub(super) fn serve(socket: UnixListener, key: &str) -> Test {
             "malformed" => r#"{"text":1,"text":2}"#.to_owned(),
             "events" => "data: {\"text\":\"ok\"}\r\n\r\ndata: [DONE]\n\n".into(),
             "echo-stream" => format!("data: {{\"text\":\"{key}\"}}\n\n"),
+            "split-echo" => {
+                let (first, second) = key.split_at(36);
+                format!(
+                    "data: {{\"choices\":[{{\"text\":\"{first}\"}}]}}\n\n: ping\n\ndata: {{\"choices\":[{{\"text\":\"{second}\"}}]}}\n\ndata: [DONE]\n\n"
+                )
+            }
             "extra" => "data: [DONE]\n\ndata: {}\n\n".into(),
             "truncated" => "data: [DONE]\n\n".into(),
             "early-eof" | "cancel" => "data: {\"text\":\"one\"}\n\n".into(),
@@ -159,7 +166,7 @@ pub(super) async fn exercise(mut job: Job) -> Test {
         };
         assert!(to_bytes(body, 1024).await.is_err());
     }
-    for mode in ["extra", "truncated"] {
+    for mode in ["split-echo", "extra", "truncated"] {
         let Ok(Reply::Events(body)) = job.forward(call(mode)).await else {
             return Err("missing stream".into());
         };
@@ -251,6 +258,7 @@ pub(super) async fn session(mut job: Job) -> Test {
             ("events", 200),
             ("echo-stream", 200),
             ("early-eof", 200),
+            ("split-echo", 200),
             ("extra", 200),
             ("truncated", 200),
             ("cancel", 200),
@@ -311,7 +319,10 @@ pub(super) async fn session(mut job: Job) -> Test {
             } else {
                 conn.read_to_string(&mut reply).await?;
             }
-            if !matches!(mode, "echo-stream" | "early-eof" | "extra" | "truncated") {
+            if !matches!(
+                mode,
+                "split-echo" | "echo-stream" | "early-eof" | "extra" | "truncated"
+            ) {
                 assert!(reply.starts_with(&format!("HTTP/1.1 {status} ")), "{mode}");
             }
             assert!(!reply.contains(key.as_str()) && !reply.contains(engine_key.as_str()));
@@ -319,6 +330,10 @@ pub(super) async fn session(mut job: Job) -> Test {
                 "list" => assert_eq!(reply.contains("demo"), listed),
                 "plain" => assert!(reply.contains(r#"{"text":"ok"}"#)),
                 "events" => assert!(reply.contains("[DONE]")),
+                "split-echo" => {
+                    assert!(!reply.contains("choices") && !reply.contains("[DONE]"));
+                    assert!(!reply.ends_with("0\r\n\r\n"));
+                }
                 "extra" | "truncated" => {
                     assert!(!reply.contains("[DONE]"), "{mode}");
                     assert!(!reply.ends_with("0\r\n\r\n"));
