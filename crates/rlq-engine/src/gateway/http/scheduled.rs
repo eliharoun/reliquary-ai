@@ -16,7 +16,9 @@ pub struct Target {
     pub content: String,
     pub runtime: String,
     pub context: u64,
+    /// The supervisor must budget for all simultaneous replies.
     pub bytes: u64,
+    pub parallelism: usize,
     pub routes: Vec<String>,
 }
 
@@ -97,6 +99,7 @@ impl<S: Supervisor> Router<S> {
         }
         for t in targets {
             if t.bytes == 0
+                || !(1..=crate::pool::MAX_PARALLELISM).contains(&t.parallelism)
                 || t.context == 0
                 || t.runtime.is_empty()
                 || t.routes.is_empty()
@@ -171,6 +174,7 @@ impl<S: Supervisor> Router<S> {
                 runtime: t.runtime.clone(),
                 context: t.context,
                 bytes: t.bytes,
+                parallelism: t.parallelism,
             };
             (id, state.pool.submit(r, Instant::now()))
         };

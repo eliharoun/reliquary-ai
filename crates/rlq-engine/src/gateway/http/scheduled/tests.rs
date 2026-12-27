@@ -53,6 +53,7 @@ fn target(name: &str, bytes: u64) -> Target {
         runtime: "cpu".into(),
         context: 512,
         bytes,
+        parallelism: 1,
         routes: vec![PATH.into()],
     }
 }
@@ -392,4 +393,42 @@ fn socket_policy_revoke_during_shutdown() -> Result<(), Box<dyn std::error::Erro
         });
     std::fs::remove_dir_all(tmp)?;
     Ok(result?)
+}
+
+#[test]
+#[ignore = "requires disposable loopback sockets"]
+fn socket_policy_same_model_capacity() -> io::Result<()> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let r = Router::bind(
+                0,
+                vec![target("a", 10)],
+                10,
+                1,
+                Some(Duration::ZERO),
+                Fake::default(),
+            )
+            .await?;
+            send(&r, "a", "hold", 200).await?;
+            let mut next = Box::pin(send(&r, "a", "next", 200));
+            assert!(
+                timeout(Duration::from_millis(150), &mut next)
+                    .await
+                    .is_err()
+            );
+            assert!(lock(&r.state).is_ok_and(|s| s.pool.front().is_some_and(|q| q.content == "a")));
+            assert!(matches!(r.expire_one().await, Ok(false)));
+            send(&r, "a", "overflow", 503).await?;
+            assert_eq!(*r.supervisor.trace.borrow(), ["start a", "serve a"]);
+            drop(r.supervisor.retain.take());
+            next.await?;
+            assert_eq!(
+                *r.supervisor.trace.borrow(),
+                ["start a", "serve a", "serve a"]
+            );
+            assert!(matches!(r.expire_one().await, Ok(true)));
+            Ok(())
+        })
 }

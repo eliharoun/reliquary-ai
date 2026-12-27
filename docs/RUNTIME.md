@@ -255,8 +255,13 @@ test-only approval callback. It supplies no inference, model or isolation proof.
 
 The optional HTTP router takes an authorised target list from its supervisor.
 Each exact model ID has its own runtime, context, reserved bytes, permitted
-routes and upstream key. The supervisor supplies a conservative memory budget
-including the supported parallelism. Router::serve owns up to sixteen connection
+routes, upstream key and limit of 1 to 16 simultaneous requests. The supervisor
+sets the limit and reserves the total memory needed at that concurrency.
+Use one unless the backend and budget have been verified for more. A client
+cannot raise the limit. An additional request for a busy model joins the
+bounded queue, including when the first response has finished but the
+supervisor still holds its lease. A changed concurrency setting requires
+an idle stop and a new start. Router::serve owns up to sixteen connection
 futures and checks idle slots every 250 ms between sweeps. The default idle
 interval is ten minutes. A separate access check runs every 250 ms even during
 a stalled stop. Losing access ends the serving future and cancels its connections.
@@ -267,7 +272,11 @@ A queued connection owns a cancellable ticket. A dispatched request keeps its
 lease until both the response stream and any supervisor-held work release it.
 A supervisor that detaches work must hold its lease until cancellation is
 acknowledged. A failed or interrupted start or stop must be reconciled through
-an idempotent stop before the slot can be reused. The router returns HTTP 503
+an idempotent stop before the slot can be reused. Only a still-active
+starting request can confirm readiness, once. On the next maintenance
+sweep abandoned starts and uncertain stops take priority over ordinary
+idle expiry. Their memory stays reserved until shutdown is confirmed.
+The router returns HTTP 503
 with Retry-After on exhausted capacity or queue limits. It inserts SSE comments
 only before the first event or after complete event boundaries.
 

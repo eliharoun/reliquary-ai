@@ -4,13 +4,16 @@ use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     time::{Duration, Instant},
 };
+pub const MAX_PARALLELISM: usize = 16;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
     pub id: u64,
     pub content: String,
     pub runtime: String,
     pub context: u64,
+    /// Total reserved memory at the authorised parallelism.
     pub bytes: u64,
+    pub parallelism: usize,
 }
 struct Slot {
     config: Request,
@@ -52,6 +55,7 @@ impl Pool {
         if r.content.is_empty()
             || r.runtime.is_empty()
             || r.context == 0
+            || !(1..=MAX_PARALLELISM).contains(&r.parallelism)
             || r.bytes == 0
             || self.slots.values().any(|s| s.active.contains(&r.id))
             || self.pending.iter().any(|p| p.id == r.id)
@@ -86,7 +90,11 @@ impl Pool {
             if slot.config.runtime == r.runtime
                 && slot.config.context >= r.context
                 && slot.config.bytes >= r.bytes
+                && slot.config.parallelism == r.parallelism
             {
+                if slot.active.len() >= slot.config.parallelism {
+                    return Decision::Queued;
+                }
                 slot.active.insert(r.id);
                 self.pending.pop_front();
                 return Decision::Serve;
@@ -125,9 +133,11 @@ impl Pool {
             .slots
             .iter_mut()
             .filter(|(_, s)| {
-                !s.stopping && s.active.is_empty() && now.saturating_duration_since(s.last) >= age
+                !s.stopping
+                    && s.active.is_empty()
+                    && (!s.ready || now.saturating_duration_since(s.last) >= age)
             })
-            .min_by_key(|(_, s)| s.last)
+            .min_by_key(|(_, s)| (s.ready, s.last))
         else {
             return Decision::Queued;
         };
@@ -163,6 +173,8 @@ impl Pool {
     pub fn ready(&mut self, name: &str, id: u64) -> bool {
         if let Some(s) = self.slots.get_mut(name)
             && s.config.id == id
+            && s.active.contains(&id)
+            && !s.ready
             && !s.stopping
         {
             s.ready = true;
@@ -192,6 +204,7 @@ fn f27_active_requests_survive_pressure() {
         runtime: "cpu".into(),
         context: 4096,
         bytes: 10,
+        parallelism: 2,
     };
     assert_eq!(p.submit(r(1, "a"), now), Start);
     assert!(p.ready("a", 1));
@@ -234,6 +247,7 @@ fn f27_idle_order_and_backend_change() {
         runtime: backend.into(),
         context: 4096,
         bytes: 10,
+        parallelism: 2,
     };
     for (id, name) in [(1, "a"), (2, "z")] {
         assert_eq!(p.submit(r(id, name, "cpu"), now), Start);
@@ -260,4 +274,56 @@ fn f27_idle_order_and_backend_change() {
         .retry(),
         Some((503, ("Retry-After", "5")))
     );
+}
+
+#[test]
+fn f27_abandoned_start_cannot_be_revived() {
+    let mut pool = Pool::new(10, 2);
+    let now = Instant::now();
+    let request = Request {
+        id: 1,
+        content: "a".into(),
+        runtime: "cpu".into(),
+        context: 512,
+        bytes: 10,
+        parallelism: 2,
+    };
+    assert_eq!(pool.submit(request, now), Decision::Start);
+    pool.finish(1, now);
+    assert!(!pool.ready("a", 1));
+    assert_eq!(pool.expire(now), Decision::Stop("a".into()));
+    assert!(pool.stopped("a"));
+}
+
+#[test]
+fn f27_parallel_capacity_and_reconfiguration() {
+    use Decision::*;
+    let mut pool = Pool::new(20, 1);
+    let now = Instant::now();
+    let request = |id, parallelism| Request {
+        id,
+        content: "a".into(),
+        runtime: "cpu".into(),
+        context: 512,
+        bytes: 10,
+        parallelism,
+    };
+    assert_eq!(pool.submit(request(1, 0), now), Invalid);
+    assert_eq!(pool.submit(request(1, MAX_PARALLELISM + 1), now), Invalid);
+    assert_eq!(pool.submit(request(1, 2), now), Start);
+    assert!(pool.ready("a", 1));
+    assert!(!pool.ready("a", 1));
+    assert_eq!(pool.submit(request(2, 2), now), Serve);
+    assert_eq!(pool.submit(request(3, 2), now), Queued);
+    assert_eq!(pool.submit(request(4, 2), now), Unavailable);
+    assert_eq!(pool.advance(now), Queued);
+    pool.finish(2, now);
+    assert_eq!(pool.advance(now), Serve);
+    assert_eq!(pool.submit(request(5, 3), now), Queued);
+    pool.finish(1, now);
+    assert_eq!(pool.advance(now), Queued);
+    pool.finish(3, now);
+    assert_eq!(pool.advance(now), Stop("a".into()));
+    assert!(pool.stopped("a"));
+    assert_eq!(pool.advance(now), Start);
 }
