@@ -2860,6 +2860,12 @@ impl Context {
         to: &str,
         from: &[String],
     ) -> Result<Backup> {
+        if check
+            .replicas
+            .contains(&rlq_vault::inspect::Replica::Altered)
+        {
+            return Err(Fault::Altered);
+        }
         let dst = self.other(to)?.open()?;
         if !m.confirmed || src.id == dst.id || src.public_key != dst.public_key || from.len() > 32 {
             return Err(Fault::Invalid);

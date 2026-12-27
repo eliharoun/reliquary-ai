@@ -354,6 +354,7 @@ pub struct Check {
     pub pin: Pin,
     pub observation: String,
     snapshot: String,
+    sums_absent: bool,
 }
 impl Check {
     /// Reconcile a completed scan after reading input headers.
@@ -400,6 +401,48 @@ fn auth(vault: &Vault, dir: &Directory, known: Option<&Pin>) -> Result<(Referenc
     };
     Ok(evidence.diagnose(vault.id, &vault.public_key, known)?)
 }
+// Select each exact component from a previously diagnosed replica. Never
+// fall back on an access failure or on a readable but conflicting member.
+struct SealBytes {
+    record: Vec<u8>,
+    signature: Vec<u8>,
+}
+
+fn seal_bytes(dir: &Directory, key: &str, pin: &Pin, replicas: [Replica; 4]) -> Result<SealBytes> {
+    ensure(!replicas.contains(&Replica::Altered))?;
+    let [primary, sig, copy, sig_copy] = replicas;
+    let choose = |a, b, name, backup, max| {
+        let path = match (a, b) {
+            (Replica::Valid, _) => name,
+            (Replica::Absent, Replica::Valid) => backup,
+            _ => return Err(BAD),
+        };
+        limited(dir, path, max)?.ok_or(BAD)
+    };
+    let record = choose(
+        primary,
+        copy,
+        "model.json",
+        "repair/model.json.copy",
+        16 << 20,
+    )?;
+    let signature = choose(
+        sig,
+        sig_copy,
+        "model.json.sig",
+        "repair/model.json.sig.copy",
+        1024,
+    )?;
+    Reference::new(
+        pin.vault,
+        key,
+        &record,
+        std::str::from_utf8(&signature).map_err(|_| BAD)?,
+        Some(pin),
+    )?;
+    Ok(SealBytes { record, signature })
+}
+
 pub fn metadata(vault: &Vault, dir: &Directory) -> Result<(Reference, [Replica; 4])> {
     auth(vault, dir, None)
 }
@@ -475,6 +518,7 @@ fn examine_progress(
     )?;
     vault.unchanged()?;
     Ok(Check {
+        sums_absent: sums.is_none(),
         report,
         replicas,
         pin: reference.pin().clone(),
@@ -1148,19 +1192,10 @@ fn repair_locked(
     }
     let (reference, _) = auth(vault, dir, Some(&current.pin))?;
     let tree = Tree::open(dir)?;
-    let raw = limited(dir, "model.json", 16 << 20)?
-        .or(limited(dir, "repair/model.json.copy", 16 << 20)?)
-        .ok_or(BAD)?;
-    let signature = limited(dir, "model.json.sig", 1024)?
-        .or(limited(dir, "repair/model.json.sig.copy", 1024)?)
-        .ok_or(BAD)?;
-    Reference::new(
-        vault.id,
-        &vault.public_key,
-        &raw,
-        std::str::from_utf8(&signature).map_err(|_| BAD)?,
-        Some(&current.pin),
-    )?;
+    let SealBytes {
+        record: raw,
+        signature,
+    } = seal_bytes(dir, &vault.public_key, &current.pin, current.replicas)?;
     let manifest = reference.manifest();
     let previous_sums = maybe(dir.read("SHA256SUMS"))?
         .as_ref()
@@ -1405,11 +1440,15 @@ pub fn preflight_replica(
 ) -> Result<(String, Vec<scan::WindowDeficit>)> {
     ensure(
         check.report.identity_confirmed
-            && check.report.sums_match
+            && (check.report.sums_match || check.sums_absent)
             && !check.report.extra
-            && check.replicas == [Replica::Valid; 4],
+            && !check.replicas.contains(&Replica::Altered),
     )?;
-    let (reference, _) = auth(src, dir, Some(&check.pin))?;
+    let (reference, status) = auth(src, dir, Some(&check.pin))?;
+    ensure(
+        status == check.replicas
+            && local.pin(src.id, check.pin.model)?.as_ref() == Some(&check.pin),
+    )?;
     let inputs = replica_inputs(&reference, dir, check, donors, local)?;
     let deficit = coverage(&reference, dir, check, &inputs.sources, inputs.reader)?;
     Ok((inputs.binding, deficit))
@@ -1448,15 +1487,17 @@ pub fn replicate_tracked(
         src.id != dst.id
             && src.public_key == dst.public_key
             && approved.report.identity_confirmed
-            && approved.report.sums_match
+            && (approved.report.sums_match || approved.sums_absent)
             && !approved.report.extra
-            && approved.replicas == [Replica::Valid; 4],
+            && !approved.replicas.contains(&Replica::Altered),
     )?;
     ensure(&inspect(src, local, dir)? == approved)?;
     ensure(src.models.child(group)?.child(leaf)?.identity() == dir.identity())?;
     let key = local.identity_key(false)?;
     ensure(key.public_key() == dst.public_key)?;
-    let (reference, _) = auth(src, dir, Some(&approved.pin))?;
+    let (reference, status) = auth(src, dir, Some(&approved.pin))?;
+    ensure(status == approved.replicas)?;
+    let seal = seal_bytes(dir, &src.public_key, &approved.pin, status)?;
     let inputs = replica_inputs(&reference, dir, approved, donors, local)?;
     ensure(binding.is_none_or(|expected| expected == inputs.binding))?;
     let pin = Pin {
@@ -1537,7 +1578,7 @@ pub fn replicate_tracked(
         &inputs.sources,
         inputs.reader,
         (&stage, &verified, transfer),
-        dir,
+        seal,
         || tx.verify(),
     )?;
     if !donors.is_empty() {
@@ -1567,7 +1608,7 @@ fn materialize(
     sources: &[Tree<'_>],
     reader: Option<Pages>,
     (stage, verified, transfer): (&Directory, &BTreeSet<String>, Transfer<'_>),
-    metadata: &Directory,
+    seal: SealBytes,
     verify: impl Fn() -> Result<()>,
 ) -> Result<scan::Rescue> {
     let repair = stage.child("repair")?;
@@ -1640,13 +1681,16 @@ fn materialize(
         repair.read("index.bin")?,
         &hex_digest(sha(repair.read("index.bin")?)?),
     )?;
-    for n in ["model.json", "model.json.sig", "SHA256SUMS"] {
-        let data = limited(metadata, n, 16 << 20)?.ok_or(BAD)?;
-        stage.put_new(n, &data)?;
-        if n.starts_with("model.") {
-            repair.put_new(&format!("{n}.copy"), &data)?;
-        }
+    for (name, data) in [
+        ("model.json", seal.record),
+        ("model.json.sig", seal.signature),
+    ] {
+        stage.put_new(name, &data)?;
+        repair.put_new(&format!("{name}.copy"), &data)?;
     }
+    let sums = reference.manifest().sums.as_bytes();
+    ensure(records::digest(sums) == reference.pin().content)?;
+    stage.put_new("SHA256SUMS", sums)?;
     stage.put_new("README.txt", archive_text()?.as_bytes())?;
     Ok(result)
 }
@@ -1840,6 +1884,7 @@ impl Proof {
         );
         Ok((
             Check {
+                sums_absent: sums.is_none(),
                 pin: self.pin.clone(),
                 report,
                 replicas,
@@ -1916,6 +1961,17 @@ impl Proof {
             snapshots.push(Tree::open(other)?);
         }
         let reader = Self::restore_reader(evidence, dir, check, donors)?;
+        let seal = seal_bytes(
+            evidence,
+            &self.key,
+            &self.pin,
+            [
+                Replica::Valid,
+                Replica::Valid,
+                Replica::Absent,
+                Replica::Absent,
+            ],
+        )?;
         let stage = parent.mkdir(&job.to_string())?;
         stage.mkdir("files")?;
         stage.mkdir("repair")?;
@@ -1925,7 +1981,7 @@ impl Proof {
             &snapshots,
             reader,
             (&stage, &BTreeSet::new(), &|_| Ok(())),
-            evidence,
+            seal,
             || parent.verify(),
         )?;
         ensure(self.scan(&stage)?.intact() && self.scan(dir)? == *check && unchanged()?)?;
