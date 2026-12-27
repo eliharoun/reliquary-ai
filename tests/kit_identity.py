@@ -115,11 +115,14 @@ def exercise(root):
     with (damaged/"files"/"weights").open("r+b") as out:
         out.write(bytes(block * 272))
     args = ["restore", damaged, "--evidence", evidence, "--from", other, "--to", result]
+    shortage = run("restore", damaged, "--evidence", evidence, "--to", result, "--dry-run", code=6)
+    assert shortage["deficit"] == 257 and not result.exists()
     saved.write_text(json.dumps(run(*args, "--dry-run")))
     assert not result.exists()
     report = run(*args, *apply)
     assert report["intact"] and report["reconstructed_blocks"] == 15
     assert report["donor_bytes"] == (257 + 8) * block
+    assert report["source_bytes"] == (303 + 8 * 46) * block
     assert (result/"files"/"weights").read_bytes() == (large/"weights").read_bytes()
     assert not (root/"unused").exists()
 

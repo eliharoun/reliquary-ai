@@ -798,3 +798,9 @@ seal-unconfirmed = The files match the signed record. The signer is unconfirmed.
     Compare the fingerprint and record with evidence kept separately.
 seal-altered = A record or signature conflicts with its other copy.
     Keep the originals and check independent recovery evidence before proceeding.
+
+repair-deficit = Additional distinct blocks needed
+repair-another-copy = Try another matching copy with --from. Keep all originals.
+rescue-source = Source bytes read during recovery
+rescue-donor = Donor bytes read during recovery
+rescue-rebuilt = Blocks reconstructed using parity

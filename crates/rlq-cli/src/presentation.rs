@@ -771,6 +771,7 @@ pub(super) fn render(data: &Value, details: bool) -> String {
                 field(&mut rows, "kit-file-count", &count.to_string());
             }
         }
+        rescue_counts(&mut rows, data);
         if let Some(count) = data.get("damaged_blocks").and_then(Value::as_u64) {
             field(&mut rows, "bad-blocks", &count.to_string());
         }
@@ -794,6 +795,7 @@ pub(super) fn render(data: &Value, details: bool) -> String {
         rows.join("\n")
     } else if data.get("operation_id").is_some() {
         let mut rows = vec![t("done")];
+        rescue_counts(&mut rows, data);
         if let Some(hash) = data.get("identity_sha256").and_then(Value::as_str) {
             field(&mut rows, "identity-sha256", hash);
             rows.push(t("retain-identity"));
@@ -848,4 +850,16 @@ fn omission_totals_do_not_wrap_or_display_untrusted_labels() {
         assert!(text.contains(count))
     }
     assert!(!text.contains("untrusted"));
+}
+
+fn rescue_counts(rows: &mut Vec<String>, data: &Value) {
+    for (key, label) in [
+        ("source_bytes", "rescue-source"),
+        ("donor_bytes", "rescue-donor"),
+        ("reconstructed_blocks", "rescue-rebuilt"),
+    ] {
+        if let Some(n) = data.get(key).and_then(Value::as_u64) {
+            field(rows, label, &n.to_string());
+        }
+    }
 }

@@ -278,6 +278,18 @@ repairs require separate approval. Keep the original export. Older exports
 without a vault descriptor digest still work for verification and recovery.
 They cannot establish the descriptor for this command.
 
+### Combine damaged copies into a healthy vault
+
+Choose an existing healthy destination vault on separate physical storage with no copy of this model. Keep the source and donors connected and unchanged. Use the local profile that knows their identities. The destination must share the source signing identity.
+
+```sh
+rlq --vault /path/to/source check MODEL --from /path/to/donor --restore-to /path/to/healthy --dry-run
+```
+
+Repeat `--from` for additional matching vaults. Review the destination and storage warnings before approving. A preview can read the damaged files and the donor blocks needed to fill gaps. If repair is impossible with the supplied blocks, exit 6 reports how many additional distinct positions you need across all repair windows. An unverified or missing index cannot support a block count. A matching donor can supply a verified index. When every index is missing, recovery requires every original file to match its signed length and SHA-256.
+
+For a new single-model copy, `source_bytes` and `donor_bytes` measure data and parity reads while assembling the new copy, including rereads. They exclude metadata, diagnostics and final verification. `reconstructed_blocks` counts original blocks rebuilt using parity. After recovery, run `rlq --vault /path/to/healthy check MODEL --no-repair` to check the result independently.
+
 ### Recover to a separate folder
 
 Locate the sealed folder under `models` using the location in `list --json`. It contains `model.json`, `SHA256SUMS`, `repair` and `files`. The standalone program requires the exported evidence. Use a fresh path on healthy storage. Add `--from /path/to/other/sealed-folder` to restore from an additional copy of the exact signed record. No original signing key or catalogue is required.

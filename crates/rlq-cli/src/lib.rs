@@ -1709,6 +1709,23 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
         Fault::InsufficientSpace => "space",
         Fault::FatLimit => "fat-limit",
         Fault::FatWrite => "fat-write",
+        Fault::RepairDeficit(deficit) => {
+            let message = format!(
+                "{} {}\n{}",
+                t("repair-deficit"),
+                deficit,
+                t("repair-another-copy")
+            );
+            let next = if action.starts_with("recovery") {
+                "rlq-recover --help"
+            } else {
+                "rlq list"
+            };
+            return (
+                status,
+                json!({"schema":1,"action":action,"ok":false,"error":{"code":code,"deficit":deficit,"message":message,"safe":t("safe"),"next":[next]},"warnings":[]}),
+            );
+        }
         Fault::Damage => "damaged",
         Fault::UnknownIdentity => "unconfirmed",
         Fault::Offline => "unavailable",

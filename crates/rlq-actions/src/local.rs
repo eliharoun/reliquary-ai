@@ -1760,6 +1760,7 @@ impl Context {
         #[cfg(not(feature = "https"))]
         let model_ids = Vec::new();
         let mut newly_fitting = None;
+        let mut rescue = None;
         let mut identity_sha256 = None;
         let (vault_id, model_id) = match effective {
             Input::FinishDeletion { model } => {
@@ -2494,7 +2495,7 @@ impl Context {
                 {
                     return Err(Fault::Changed);
                 }
-                b.execute(&local, host, transfer)?;
+                rescue = b.execute(&local, host, transfer)?;
                 self.install_kit(&b.dst, p, host)?;
                 self.other(to)?.remember(&mut catalogue)?;
                 (b.dst.id, Some(b.m.id))
@@ -2673,6 +2674,9 @@ impl Context {
         persist_catalogue(&local, &catalogue)?;
         emit("finished", None, total);
         Ok(Output {
+            source_bytes: rescue.as_ref().map(|r| r.source_bytes),
+            donor_bytes: rescue.as_ref().map(|r| r.donor_bytes),
+            reconstructed_blocks: rescue.as_ref().map(|r| r.reconstructed),
             identity_sha256,
             ollama_tag: matches!(input, Input::ImportOllama { .. })
                 .then(|| format!("reliquary/{id}")),
@@ -2917,7 +2921,26 @@ impl Context {
         } else {
             None
         };
+        let donor_binding = if existing.is_none() {
+            let (binding, deficit) = disk::preflight_replica(
+                (&src, &dir),
+                &local,
+                &check,
+                &donors.iter().map(|(v, d)| (v, d)).collect::<Vec<_>>(),
+            )
+            .map_err(evidence_error)?;
+            if deficit > 0 {
+                return Err(Fault::RepairDeficit(deficit));
+            }
+            if !donors.is_empty() {
+                baseline.push(binding.clone());
+            }
+            Some(binding)
+        } else {
+            None
+        };
         Ok(Backup {
+            donor_binding,
             history,
             existing,
             src,
@@ -2931,6 +2954,7 @@ impl Context {
     }
 }
 struct Backup {
+    donor_binding: Option<String>,
     history: Option<disk::GenerationCopy>,
     existing: Option<(Check, bool)>,
     src: Vault,
@@ -3013,7 +3037,12 @@ impl Backup {
             peak_bytes: peak,
         })
     }
-    fn execute(&self, local: &Directory, host: Uuid, transfer: disk::Transfer<'_>) -> Result<()> {
+    fn execute(
+        &self,
+        local: &Directory,
+        host: Uuid,
+        transfer: disk::Transfer<'_>,
+    ) -> Result<Option<rlq_vault::inspect::Rescue>> {
         let b = self;
         let location = b.m.location.split_once('/').ok_or(Fault::Invalid)?;
         if let Some(existing) = &b.existing {
@@ -3026,18 +3055,18 @@ impl Backup {
                 existing,
             )?;
         } else {
-            disk::replicate_tracked(
+            return Ok(Some(disk::replicate_tracked(
                 (&b.src, &b.dir),
                 &b.donors.iter().map(|(v, d)| (v, d)).collect::<Vec<_>>(),
                 &b.dst,
                 (local, host),
-                (&b.check, b.history.as_ref()),
+                (&b.check, b.history.as_ref(), b.donor_binding.as_deref()),
                 location,
                 transfer,
-            )?;
+            )?));
         }
 
-        Ok(())
+        Ok(None)
     }
 }
 fn selections(inv: &disk::Inventory) -> Vec<Selection> {
@@ -3216,9 +3245,12 @@ impl Emergency {
             observations.push(digest(&(location(&dir), &c.observation))?);
             donors.push((dir, c));
         }
-        proof
+        let deficit = proof
             .preflight_restore(&root, &source, &check, &donors)
             .map_err(evidence_error)?;
+        if deficit > 0 {
+            return Err(Fault::RepairDeficit(deficit));
+        }
         let mut raw = vec![];
         root.read("model.json")?
             .take((16 << 20) + 1)
@@ -3345,7 +3377,7 @@ impl Emergency {
             id,
         )?;
         Ok(
-            serde_json::json!({"operation_id":p.plan_id,"donor_bytes":result.donor_bytes,"reconstructed_blocks":result.reconstructed,"intact":true}),
+            serde_json::json!({"operation_id":p.plan_id,"source_bytes":result.source_bytes,"donor_bytes":result.donor_bytes,"reconstructed_blocks":result.reconstructed,"intact":true}),
         )
     }
 }

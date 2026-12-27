@@ -12,6 +12,7 @@ macro_rules! faults {
         #[schemars(from = "FaultName")]
         pub enum Fault {
             $($name,)+
+            RepairDeficit(u64),
             ModelAmbiguous(Vec<String>),
             ContextExceeded(ContextExceeded),
             WriterBusy(rlq_vault::fsx::WriterInfo),
@@ -26,6 +27,7 @@ macro_rules! faults {
             fn from(value:Fault)->Self {
                 match value{
                     $(Fault::$name=>Self::$name,)+
+                    Fault::RepairDeficit(_)=>Self::Damage,
                     Fault::ContextExceeded(_)=>Self::Invalid,
                     Fault::WriterBusy(_)=>Self::Busy,
                     Fault::ModelAmbiguous(_)=>Self::ModelAmbiguous,
@@ -75,7 +77,7 @@ impl Fault {
             Self::Storage => (6, "CHECK_INCOMPLETE"),
             Self::Missing => (3, "NOT_FOUND"),
             Self::InsufficientSpace | Self::FatLimit => (8, "NOT_ENOUGH_SPACE"),
-            Self::Damage => (6, "DAMAGED"),
+            Self::Damage | Self::RepairDeficit(_) => (6, "DAMAGED"),
             Self::UnknownIdentity => (4, "IDENTITY_UNCONFIRMED"),
             Self::Restricted => (10, "SOURCE_RESTRICTED"),
             Self::Paused => (5, "TRANSFER_PAUSED"),
@@ -701,6 +703,12 @@ pub struct Event {
 }
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Output {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub donor_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reconstructed_blocks: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identity_sha256: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

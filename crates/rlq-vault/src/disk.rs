@@ -1309,6 +1309,106 @@ fn repair_locked(
 }
 
 type Origin<'a> = (&'a Vault, &'a Directory);
+struct ReplicaInputs<'a> {
+    sources: Vec<Tree<'a>>,
+    reader: Option<Pages>,
+    binding: String,
+}
+
+fn replica_inputs<'a>(
+    reference: &Reference,
+    dir: &Directory,
+    approved: &Check,
+    donors: &[Origin<'a>],
+    local: &Directory,
+) -> Result<ReplicaInputs<'a>> {
+    let mut reader = None;
+    for (valid, path) in approved.report.index_valid.iter().zip([INDEX, COPY]) {
+        if *valid {
+            reader = Some(page(dir, path)?.ok_or(BAD)?);
+            break;
+        }
+    }
+    let mut sources = vec![];
+    let mut evidence = vec![];
+    let mut ids = BTreeSet::from([approved.pin.vault]);
+    for &(v, d) in donors {
+        v.unchanged()?;
+        ensure(ids.insert(v.id) && dir.identity() != d.identity())?;
+        let before = observations(d)?;
+        let (r, replicas) = auth(v, d, None)?;
+        ensure(replicas == [Replica::Valid; 4] && reference.compatible(&r))?;
+        ensure(local.pin(v.id, r.pin().model)?.as_ref() == Some(r.pin()))?;
+        let tree = Tree::open(d)?;
+        if reader.is_none() {
+            for path in [INDEX, COPY] {
+                if let Some(mut candidate) = page(d, path)?
+                    && reference.valid_index(&mut candidate)?
+                {
+                    reader = Some(candidate);
+                    break;
+                }
+            }
+        }
+        ensure(before == observations(d)?)?;
+        evidence.push((
+            v.descriptor_digest(),
+            v.root.identity().device,
+            v.root.identity().inode,
+            r.pin().record.clone(),
+            stamp_digest(d, &before, &tree)?,
+        ));
+        sources.push(tree);
+    }
+    if reader.is_none() {
+        ensure(approved.report.differing_files == 0 && approved.report.lengths_changed == 0)?;
+    }
+    Ok(ReplicaInputs {
+        sources,
+        reader,
+        binding: records::digest(&serde_json::to_vec(&evidence).map_err(|_| BAD)?),
+    })
+}
+
+fn coverage(
+    reference: &Reference,
+    dir: &Directory,
+    check: &Check,
+    sources: &[Tree<'_>],
+    reader: Option<Pages>,
+) -> Result<u64> {
+    if check.report.index_valid.contains(&true) && (check.report.deficit == 0 || sources.is_empty())
+    {
+        return Ok(check.report.deficit);
+    }
+    let Some(reader) = reader else { return Ok(0) };
+    let tree = Tree::open(dir)?;
+    let deficit = reference.deficit(&tree, &sources.iter().collect::<Vec<_>>(), reader)?;
+    tree.stable()?;
+    for source in sources {
+        source.stable()?;
+    }
+    Ok(deficit)
+}
+
+pub fn preflight_replica(
+    (src, dir): Origin<'_>,
+    local: &Directory,
+    check: &Check,
+    donors: &[Origin<'_>],
+) -> Result<(String, u64)> {
+    ensure(
+        check.report.identity_confirmed
+            && check.report.sums_match
+            && !check.report.extra
+            && check.replicas == [Replica::Valid; 4],
+    )?;
+    let (reference, _) = auth(src, dir, Some(&check.pin))?;
+    let inputs = replica_inputs(&reference, dir, check, donors, local)?;
+    let deficit = coverage(&reference, dir, check, &inputs.sources, inputs.reader)?;
+    Ok((inputs.binding, deficit))
+}
+
 pub fn replicate(
     (src, dir): Origin<'_>,
     donors: &[Origin<'_>],
@@ -1323,7 +1423,7 @@ pub fn replicate(
         donors,
         dst,
         (local, host),
-        (approved, None),
+        (approved, None, None),
         (group, leaf),
         &|_| Ok(()),
     )
@@ -1333,13 +1433,13 @@ pub fn replicate_tracked(
     donors: &[Origin<'_>],
     dst: &Vault,
     (local, host): (&Directory, Uuid),
-    (approved, history): (&Check, Option<&GenerationCopy>),
+    (approved, history, binding): (&Check, Option<&GenerationCopy>, Option<&str>),
     (group, leaf): (&str, &str),
     transfer: Transfer<'_>,
 ) -> Result<scan::Rescue> {
-    let mut ids = BTreeSet::from([dst.id]);
+    ensure(donors.iter().all(|(v, _)| v.id != dst.id))?;
     ensure(
-        ids.insert(src.id)
+        src.id != dst.id
             && src.public_key == dst.public_key
             && approved.report.identity_confirmed
             && approved.report.sums_match
@@ -1351,17 +1451,8 @@ pub fn replicate_tracked(
     let key = local.identity_key(false)?;
     ensure(key.public_key() == dst.public_key)?;
     let (reference, _) = auth(src, dir, Some(&approved.pin))?;
-    let mut sources = vec![];
-    for &(v, d) in donors {
-        v.unchanged()?;
-        ensure(ids.insert(v.id))?;
-        let (r, _) = auth(v, d, None)?;
-        r.pin()
-            .compare(local.pin(v.id, r.pin().model)?.as_ref())
-            .map_err(|_| BAD)?;
-        ensure(reference.compatible(&r))?;
-        sources.push(Tree::open(d)?);
-    }
+    let inputs = replica_inputs(&reference, dir, approved, donors, local)?;
+    ensure(binding.is_none_or(|expected| expected == inputs.binding))?;
     let pin = Pin {
         vault: dst.id,
         ..approved.pin.clone()
@@ -1434,22 +1525,19 @@ pub fn replicate_tracked(
         stage,
         verified,
     } = publication.work(&expected_files)?;
-    let path = if approved.report.index_valid.first() == Some(&true) {
-        INDEX
-    } else {
-        COPY
-    };
     let result = materialize(
         &reference,
         dir,
-        &sources,
-        Some(page(dir, path)?.ok_or(BAD)?),
+        &inputs.sources,
+        inputs.reader,
         (&stage, &verified, transfer),
         dir,
         || tx.verify(),
     )?;
-    for (v, _) in donors {
-        v.unchanged()?;
+    if !donors.is_empty() {
+        ensure(
+            replica_inputs(&reference, dir, approved, donors, local)?.binding == inputs.binding,
+        )?;
     }
     ensure(examine(dst, &stage, Some(&pin))?.intact() && &inspect(src, local, dir)? == approved)?;
     let dest = match dest {
@@ -1785,29 +1873,13 @@ impl Proof {
         dir: &Directory,
         check: &Check,
         donors: &[(Directory, Check)],
-    ) -> Result<()> {
-        if check.report.index_valid.contains(&true) && check.report.deficit == 0 {
-            return Ok(());
-        }
-        if check.report.deficit > 0 && donors.is_empty() {
-            return Err(BAD);
-        }
-        if let Some(reader) = Self::restore_reader(evidence, dir, check, donors)? {
-            let tree = Tree::open(dir)?;
-            let sources = donors
-                .iter()
-                .map(|(d, _)| Tree::open(d))
-                .collect::<Result<Vec<_>>>()?;
-            self.reference
-                .rescue(&tree, &sources.iter().collect::<Vec<_>>(), reader, |_| {
-                    Ok(())
-                })?;
-            tree.stable()?;
-            for source in sources {
-                source.stable()?;
-            }
-        }
-        Ok(())
+    ) -> Result<u64> {
+        let reader = Self::restore_reader(evidence, dir, check, donors)?;
+        let sources = donors
+            .iter()
+            .map(|(d, _)| Tree::open(d))
+            .collect::<Result<Vec<_>>>()?;
+        coverage(&self.reference, dir, check, &sources, reader)
     }
 
     pub fn restore(

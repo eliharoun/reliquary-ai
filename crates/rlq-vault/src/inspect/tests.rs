@@ -551,6 +551,7 @@ fn f11_f13_two_damaged_copies() -> Result<()> {
     donor.bad.extend(512..720);
     assert_eq!(src.scan()?.deficit, 3);
     assert_eq!(donor.scan()?.deficit, 3);
+    src.reads.set(0);
     donor.reads.set(0);
     let mut seen = BTreeSet::new();
     let report = src
@@ -567,6 +568,7 @@ fn f11_f13_two_damaged_copies() -> Result<()> {
     assert_eq!(donor.reads.get(), 196608);
     assert_eq!(seen.len(), 4800);
     assert_eq!(report.donor_bytes, 196608);
+    assert_eq!(report.source_bytes, src.reads.get());
     assert_eq!(report.reconstructed, 205);
     donor.bad = (114..322).collect();
     assert_eq!(
@@ -577,6 +579,18 @@ fn f11_f13_two_damaged_copies() -> Result<()> {
     );
     assert_eq!(src.bad, (112..320).collect());
     assert_eq!(donor.bad, (114..322).collect());
+    #[cfg(unix)]
+    {
+        // Add two more missing positions beyond the second window's 36
+        // recovery blocks. Reusing a donor must never count it twice.
+        src.bad.extend(4096..4134);
+        donor.bad.extend(4096..4134);
+        assert_eq!(
+            src.reference
+                .deficit(&src, &[&donor, &donor], Cursor::new(&src.index))?,
+            3
+        );
+    }
     Ok(())
 }
 

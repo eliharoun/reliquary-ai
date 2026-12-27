@@ -659,6 +659,7 @@ fn decoder_error(error: Error) -> rlq_repair::Error {
 
 #[derive(Debug, Default)]
 pub struct Rescue {
+    pub source_bytes: u64,
     pub donor_bytes: u64,
     pub reconstructed: u64,
 }
@@ -681,7 +682,37 @@ impl Reference {
                 return Err(Error::Conflict);
             }
         }
-        Ok(Rescue::default())
+        Ok(Rescue {
+            source_bytes: self
+                .files
+                .iter()
+                .try_fold(0u64, |n, f| n.checked_add(f.length).ok_or(Error::Conflict))?,
+            ..Rescue::default()
+        })
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn valid_index(&self, reader: impl Read + Seek) -> Result<bool> {
+        match Index::verify(reader, self.manifest.layout, self.index) {
+            Ok(_) => Ok(true),
+            Err(rlq_repair::Error::Invalid) => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Count distinct positions across all windows without staging or decoding.
+    #[cfg(unix)]
+    pub(crate) fn deficit<S: Snapshot>(
+        &self,
+        source: &S,
+        donors: &[&S],
+        reader: impl Read + Seek,
+    ) -> Result<u64> {
+        match self.traverse(source, donors, reader, true, |_| Ok(())) {
+            Ok(_) => Ok(0),
+            Err(Error::Insufficient(n)) => Ok(n),
+            Err(e) => Err(e),
+        }
     }
 
     /// Donor metadata and identities must be checked by the host. This method
@@ -691,13 +722,25 @@ impl Reference {
         &self,
         source: &S,
         donors: &[&S],
+        reader: R,
+        stage: impl FnMut(Replacement<'_>) -> Result<()>,
+    ) -> Result<Rescue> {
+        self.traverse(source, donors, reader, false, stage)
+    }
+
+    fn traverse<R: Read + Seek, S: Snapshot>(
+        &self,
+        source: &S,
+        donors: &[&S],
         mut reader: R,
+        measure: bool,
         mut stage: impl FnMut(Replacement<'_>) -> Result<()>,
     ) -> Result<Rescue> {
         if !self.confirmed {
             return Err(Error::Record(records::Fault::Unconfirmed));
         }
         let mut result = Rescue::default();
+        let mut deficit = 0u64;
         let mut index = Index::verify(&mut reader, self.manifest.layout, self.index)?;
         let mut positions = self.files.iter().flat_map(|e| {
             (0..e.length.div_ceil(BLOCK as u64)).map(move |i| {
@@ -736,6 +779,10 @@ impl Reference {
                     .is_some_and(|len| len >= offset + n as u64);
                 if present {
                     source.read_exact(path, offset, buf.get_mut(..n).ok_or(Error::Conflict)?)?;
+                    result.source_bytes = result
+                        .source_bytes
+                        .checked_add(n as u64)
+                        .ok_or(Error::Conflict)?;
                 }
                 if present && blake3::hash(&buf).as_bytes() == hash {
                     good += 1;
@@ -776,6 +823,10 @@ impl Reference {
                     if blake3::hash(&buf).as_bytes() != &hash {
                         continue;
                     }
+                    if measure {
+                        good += 1;
+                        break;
+                    }
                     let block = if replacements.len() + parity_replacements.len() < 256 {
                         let mut bytes = Vec::new();
                         bytes
@@ -803,6 +854,13 @@ impl Reference {
                     good += 1;
                     break;
                 }
+            }
+            if measure {
+                deficit = deficit
+                    .checked_add(rows.len().saturating_sub(good) as u64)
+                    .ok_or(Error::Conflict)?;
+                parity_base += parity_bytes;
+                continue;
             }
             if good < rows.len() {
                 return Err(Error::Insufficient((rows.len() - good) as u64));
@@ -851,6 +909,11 @@ impl Reference {
                         if blake3::hash(out).as_bytes() != hash {
                             return Err(rlq_repair::Error::Invalid);
                         }
+                    } else {
+                        result.source_bytes = result
+                            .source_bytes
+                            .checked_add(n as u64)
+                            .ok_or(rlq_repair::Error::Overflow)?;
                     }
                     Ok(true)
                 })?;
@@ -865,6 +928,9 @@ impl Reference {
                 }
             }
             parity_base += parity_bytes;
+        }
+        if deficit > 0 {
+            return Err(Error::Insufficient(deficit));
         }
         Ok(result)
     }

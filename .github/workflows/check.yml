@@ -41,6 +41,7 @@ jobs:
           python3 -B tests/backup_check.py
           python3 -B tests/adoption.py
           python3 -B tests/kit_identity.py
+          python3 -B tests/multi_rescue.py
           python3 -B tests/first_encounter.py
           python3 -B tests/check_history.py
           python3 -B tests/removal_history.py
