@@ -84,27 +84,37 @@ def deletion(root, binary):
     assert set(evidence)=={model}
     assert evidence[model]["matched"]==0 and evidence[model]["files"]==1
     assert evidence[model]["purpose"]=="archive"
-    for response,code in (("",130),("yes",130),("other",130),(model,0)):
-        master, slave = pty.openpty()
-        with subprocess.Popen([binary,"--plain","remove",model,"--now","--yes","--permanently"],
-                              env=env,stdin=slave,stdout=slave,stderr=slave) as child:
-            try:
-                output=bytearray()
-                deadline=time.monotonic()+15
-                while b"Type the displayed confirmation ID" not in output:
-                    assert time.monotonic()<deadline and child.poll() is None, output
-                    if select.select([master],[],[],.2)[0]:
-                        output.extend(os.read(master,4096))
-                assert model.encode() in output and b"cannot be undone" in output
-                os.write(master,response.encode()+b"\n")
-                assert child.wait(timeout=15)==code
-            finally:
-                if child.poll() is None:
-                    child.kill()
-                os.close(master)
-                os.close(slave)
-        assert len(invoke("list")["models"])==int(code!=0)
-        assert (source/"content").read_bytes()==b"preserve"
+    payload, = (root/"vault"/"models").glob("*/*/files/content")
+    with payload.open("ab") as f:
+        f.write(b"private")
+    for args,warning in [
+        (["recovery","discard-tails",model], b"export-tails"),
+        (["remove",model,"--now"], b"cannot be undone"),
+    ]:
+        for response,code in (("",130),("yes",130),("other",130),(model,0)):
+            master, slave = pty.openpty()
+            with subprocess.Popen([binary,"--plain",*args,"--yes","--permanently"],
+                                  env=env,stdin=slave,stdout=slave,stderr=slave) as child:
+                try:
+                    output=bytearray()
+                    deadline=time.monotonic()+15
+                    while b"Type the displayed confirmation ID" not in output:
+                        assert time.monotonic()<deadline and child.poll() is None, output
+                        if select.select([master],[],[],.2)[0]:
+                            output.extend(os.read(master,4096))
+                    assert model.encode() in output and warning in output
+                    os.write(master,response.encode()+b"\n")
+                    assert child.wait(timeout=15)==code
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                    os.close(master)
+                    os.close(slave)
+            if args[0]=="remove":
+                assert len(invoke("list")["models"])==int(code!=0)
+            else:
+                assert payload.read_bytes()==(b"preserve" if code==0 else b"preserveprivate")
+            assert (source/"content").read_bytes()==b"preserve"
 
 
 if __name__ == "__main__":
@@ -117,4 +127,4 @@ if __name__ == "__main__":
     print("Both aliases passed plain terminal help, discovery and cancellation")
     with tempfile.TemporaryDirectory() as d:
         deletion(Path(d).resolve(),Path("target/debug/rlq"))
-    print("Typed deletion refused blank, yes and wrong ID before exact confirmation")
+    print("Tail discard and typed deletion refused blank, yes and wrong ID before exact confirmation")

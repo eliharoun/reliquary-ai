@@ -8,6 +8,10 @@ pub struct Tail {
     pub size: u64,
     pub sha256: String,
     file: String,
+    #[serde(skip)]
+    stamp: Stamp,
+    #[serde(skip)]
+    prefix: [u8; 32],
 }
 
 pub struct Tails {
@@ -69,6 +73,20 @@ pub(super) fn count_auxiliary(dir: &Directory, reference: &Reference) -> Result<
     Ok(count)
 }
 
+fn signed_files(reference: &Reference) -> impl Iterator<Item = (&str, u64, [u8; 32])> {
+    let sums: [u8; 32] = Sha256::digest(reference.manifest().sums.as_bytes()).into();
+    let aux = auxiliary(reference)
+        .into_iter()
+        .zip([
+            reference.recovery_digest(),
+            reference.index_digest(),
+            reference.index_digest(),
+            sums,
+        ])
+        .map(|((path, size), hash)| (path, size, hash));
+    reference.payload_hashes().chain(aux)
+}
+
 impl Tails {
     pub fn review(v: &Vault, dir: &Directory, local: &Directory, check: &Check) -> Result<Self> {
         ensure(
@@ -86,12 +104,14 @@ impl Tails {
             }
         }
         let mut items = Vec::new();
-        for (path, offset) in reference.payload_lengths().chain(auxiliary(&reference)) {
+        for (path, offset, prefix) in signed_files(&reference) {
             let Some(&stamp) = stamps.get(path) else {
                 continue;
             };
             if stamp.len > offset {
                 items.push(Tail {
+                    stamp,
+                    prefix,
                     path: path.to_owned(),
                     offset,
                     size: stamp.len - offset,
@@ -167,5 +187,107 @@ impl Tails {
         let result = parent.child(name)?;
         ensure(result.identity() == stage.identity())?;
         self.verify(&result)
+    }
+}
+
+// Read exact lengths so neither a short prefix nor a changed suffix can
+// authorize shortening a file. Never follow a name after hashing to truncate.
+fn digest_part(reader: &mut &File, mut size: u64) -> Result<[u8; 32]> {
+    let mut hash = Sha256::new();
+    let mut buf = [0u8; 65536];
+    while size > 0 {
+        let n = size.min(buf.len() as u64);
+        let bytes = buf.get_mut(..n as usize).ok_or(BAD)?;
+        reader.read_exact(bytes)?;
+        hash.update(bytes);
+        size -= n;
+    }
+    Ok(hash.finalize().into())
+}
+
+impl Tails {
+    /// All signed bytes must already be recoverable without changing any
+    /// prefix. Missing files and unrelated damage need separate recovery.
+    pub fn validate_discard(
+        &self,
+        v: &Vault,
+        dir: &Directory,
+        local: &Directory,
+        check: &Check,
+    ) -> Result<()> {
+        dir.belongs_to(&v.models)?;
+        v.control.controlled()?;
+        ensure(
+            check.observation == self.observation
+                && !check.report.extra
+                && check.replicas == [Replica::Valid; 4],
+        )?;
+        check.verify_observation(v, local, dir)?;
+        let (reference, status) = auth(v, dir, Some(&check.pin))?;
+        ensure(status == check.replicas)?;
+        let mut tails = self.items.iter();
+        for (path, size, hash) in signed_files(&reference) {
+            let mut file = &dir.read_path(path)?;
+            let stamp = Stamp::read(file)?;
+            ensure(stamp.len >= size && digest_part(&mut file, size)? == hash)?;
+            if stamp.len > size {
+                let item = tails.next().ok_or(BAD)?;
+                ensure(
+                    item.path == path
+                        && item.stamp == stamp
+                        && item.offset == size
+                        && item.prefix == hash
+                        && item.size == stamp.len - size,
+                )?;
+            }
+            ensure(Stamp::read(file)? == stamp)?;
+        }
+        ensure(tails.next().is_none())?;
+        check.verify_observation(v, local, dir)
+    }
+
+    pub fn discard(
+        &self,
+        v: &Vault,
+        dir: &Directory,
+        local: &Directory,
+        check: &Check,
+        host: Uuid,
+        job: Uuid,
+    ) -> Result<()> {
+        let tx = v.writer(host)?;
+        self.validate_discard(v, dir, local, check)?;
+        let locks = self
+            .items
+            .iter()
+            .map(|item| dir.lock_suffix(&item.path, item.stamp))
+            .collect::<Result<Vec<_>>>()?;
+        check.verify_observation(v, local, dir)?;
+        let pin = &check.pin;
+        let progress = format!("{}-{}.scan", pin.vault, pin.model);
+        let start = json!({"v":1,"operation":job,"generation":Uuid::now_v7(),"record":pin.record,
+            "device":dir.identity().device,"directory":dir.identity().inode,"scanned_windows":0,
+            "time":jiff::Timestamp::now().to_string(),"full_pass":false});
+        local.scan_progress(&progress, start.to_string().as_bytes())?;
+        tx.repair_event(job, Phase::Intent, pin.model)?;
+        for (item, locked) in self.items.iter().zip(&locks) {
+            tx.verify()?;
+            dir.discard_suffix(locked, &item.path, item.stamp, item.offset, |mut file| {
+                ensure(
+                    digest_part(&mut file, item.offset)? == item.prefix
+                        && hex_digest(digest_part(&mut file, item.size)?) == item.sha256,
+                )?;
+                ensure(local.pin(v.id, pin.model)?.as_ref() == Some(pin))?;
+                let (current, status) = auth(v, dir, Some(pin))?;
+                ensure(current.pin() == pin && status == check.replicas)?;
+                tx.verify()
+            })?;
+        }
+        let after = inspect(v, local, dir)?;
+        ensure(after.intact() && &after.pin == pin)?;
+        tx.verify()?;
+        after.record_pass(local)?;
+        local.scan_progress(&progress, b"done")?;
+        tx.repair_event(job, Phase::Completed, pin.model)
     }
 }

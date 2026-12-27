@@ -1119,6 +1119,25 @@ impl Context {
                     65536,
                 )
             }
+            Input::DiscardTails { model } => {
+                effect = Effect::Permanent;
+                let (v, d, c, tails) = self.tail_discard(model)?;
+                files = tails
+                    .items()
+                    .iter()
+                    .map(|t| Selection {
+                        path: t.path.clone(),
+                        size: t.size,
+                        sha256: t.sha256.clone(),
+                    })
+                    .collect();
+                (
+                    d,
+                    Some(v.id.to_string()),
+                    digest(&(c.pin.record, c.observation, tails.items()))?,
+                    0,
+                )
+            }
             Input::ExportTails { model, to } => {
                 effect = Effect::Costly;
                 let (v, d, m, c, dest, tails) = self.tail_export(model, to)?;
@@ -2424,6 +2443,18 @@ impl Context {
                     .insert(review.pin.vault.to_string(), review.registration);
                 (review.pin.vault, Some(model.clone()))
             }
+            Input::DiscardTails { model } => {
+                let (v, d, c, tails) = self.tail_discard(model)?;
+                if p.baseline != bound(digest(&(&c.pin.record, &c.observation, tails.items()))?)?
+                    || p.vault_id != Some(v.id.to_string())
+                    || d.identity().device != p.device
+                    || d.identity().inode != p.directory
+                {
+                    return Err(Fault::Changed);
+                }
+                tails.discard(&v, &d, &local, &c, host, id)?;
+                (v.id, Some(c.pin.model.to_string()))
+            }
             Input::ExportTails { model, to } => {
                 let (v, d, m, c, dest, tails) = self.tail_export(model, to)?;
                 if bound(digest(&(
@@ -2887,6 +2918,27 @@ impl Context {
         let other = Self::new(self.home.clone(), path.into(), self.offline)?;
         separate(&self.vault, &other.vault)?;
         Ok(other)
+    }
+    fn tail_discard(&self, model: &str) -> Result<(Vault, Directory, Check, disk::Tails)> {
+        if self.caller != "cli" || records::id(model).is_err() {
+            return Err(Fault::Invalid);
+        }
+        let (v, d, m, c) = self.scan(model)?;
+        if c.replicas.contains(&rlq_vault::inspect::Replica::Altered) {
+            return Err(Fault::Altered);
+        }
+        if !m.confirmed || !c.report.identity_confirmed {
+            return Err(Fault::UnknownIdentity);
+        }
+        if c.report.long_files == 0 {
+            return Err(Fault::Invalid);
+        }
+        let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
+        let tails = disk::Tails::review(&v, &d, &local, &c)?;
+        tails
+            .validate_discard(&v, &d, &local, &c)
+            .map_err(evidence_error)?;
+        Ok((v, d, c, tails))
     }
     fn tail_export(
         &self,

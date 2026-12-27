@@ -83,6 +83,7 @@ help = Reliquary-ai · Local model archives
     Permanent scripts require --yes and --permanently.
     undo | log | settings get
     recovery export-tails MODEL --to NEW_FOLDER
+    recovery discard-tails MODEL_ID
     recovery export MODEL --to FOLDER [--with-index] | recovery verify FOLDER
     recovery adopt MODEL_ID --evidence FOLDER --identity-sha256 HASH
 
@@ -827,3 +828,5 @@ tail-risk = Extra bytes are untrusted and may contain private data. Keep the exp
 tail-source = Original file
 tail-size = Extra bytes to save
 tail-digest = SHA-256 of extra bytes
+plan-recovery-discard-tails = Permanently discard extra bytes
+tail-discard-risk = This permanently deletes the extra bytes listed below. Save them first with recovery export-tails. An interruption can leave some files shortened. Check again before retrying.

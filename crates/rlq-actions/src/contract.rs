@@ -217,6 +217,9 @@ pub enum Input {
         evidence: String,
         identity_sha256: String,
     },
+    DiscardTails {
+        model: String,
+    },
     ExportTails {
         model: String,
         to: String,
@@ -332,6 +335,7 @@ impl Input {
             Self::Wish { .. } => "save.later",
             Self::Sources { .. } => "check.sources",
             Self::Adopt { .. } => "recovery.adopt",
+            Self::DiscardTails { .. } => "recovery.discard-tails",
             Self::ExportTails { .. } => "recovery.export-tails",
             Self::Export { .. } => "recovery.export",
             Self::Restore { .. } => "recovery.restore",
@@ -601,6 +605,13 @@ impl Plan {
             records::id(model).map_err(|_| Fault::Invalid)?;
             return Ok(model);
         }
+        if let Input::DiscardTails { model } = &self.input {
+            if self.caller != "cli" || !self.deletions.is_empty() || self.files.is_empty() {
+                return Err(Fault::Invalid);
+            }
+            records::id(model).map_err(|_| Fault::Invalid)?;
+            return Ok(model);
+        }
         if let Input::RemoveEngine { version, .. } = &self.input {
             if self.caller != "cli"
                 || !self.deletions.is_empty()
@@ -662,6 +673,7 @@ impl Approval {
                 && !matches!(
                     plan.input,
                     Input::ClearHistory
+                        | Input::DiscardTails { .. }
                         | Input::FinishDeletion { .. }
                         | Input::RemoveEngine { .. }
                         | Input::CacheEngine { clear: true, .. }

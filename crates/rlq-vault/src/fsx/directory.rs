@@ -1609,3 +1609,43 @@ fn fat_limits_exclude_exfat_and_native_volumes() {
     assert!(linux_fat(19780));
     assert!(!linux_fat(0x2011bab0) && !linux_fat(0xef53));
 }
+
+impl Directory {
+    /// Acquire all suffix locks before changing any member. An unavailable
+    /// descriptor or a contended file must fail the operation before writes.
+    pub(crate) fn lock_suffix(&self, path: &str, expected: Stamp) -> Result<ExclusiveFile> {
+        let (parent, name) = self.parent_of(path, false)?;
+        parent.belongs_to(self)?;
+        let locked = ExclusiveFile::acquire(parent.open(name, OFlags::RDWR)?)?;
+        let file = &locked.0;
+        let meta = file.metadata()?;
+        ensure(meta.uid() == rustix::process::geteuid().as_raw() && meta.mode() & 0o077 == 0)?;
+        ensure(Stamp::read(file)? == expected)?;
+        Ok(locked)
+    }
+    /// Reauthenticate both regions on the same locked descriptor.
+    pub(crate) fn discard_suffix(
+        &self,
+        locked: &ExclusiveFile,
+        path: &str,
+        expected: Stamp,
+        offset: u64,
+        verify: impl FnOnce(&File) -> Result<()>,
+    ) -> Result<()> {
+        ensure(offset < expected.len)?;
+        let (parent, name) = self.parent_of(path, false)?;
+        parent.belongs_to(self)?;
+        let file = &locked.0;
+        parent.same(name, file)?;
+        ensure(Stamp::read(file)? == expected)?;
+        verify(file)?;
+        parent.same(name, file)?;
+        ensure(Stamp::read(file)? == expected)?;
+        file.set_len(offset)?;
+        file.sync_all()?;
+        parent.same(name, file)?;
+        ensure(Stamp::read(file)?.len == offset)?;
+        parent.file.sync_all()?;
+        Ok(())
+    }
+}

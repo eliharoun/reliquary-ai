@@ -1923,6 +1923,9 @@ pub fn main() -> ExitCode {
 
 #[derive(Subcommand)]
 enum Recovery {
+    DiscardTails {
+        model: String,
+    },
     ExportTails {
         model: String,
         #[arg(long)]

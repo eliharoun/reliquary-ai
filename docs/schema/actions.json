@@ -2618,6 +2618,23 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "discard_tails",
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "model"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "export_tails",
             "type": "string"
           },
@@ -4291,6 +4308,23 @@
               "model",
               "evidence",
               "identity_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "discard_tails",
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "model"
             ],
             "type": "object"
           },

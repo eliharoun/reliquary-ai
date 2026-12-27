@@ -1,5 +1,6 @@
 """Unexpected bytes stay outside the signed payload and remain untrusted."""
 from hashlib import sha256
+import fcntl
 import json
 from pathlib import Path
 import subprocess
@@ -70,8 +71,42 @@ def exercise(root):
     run(*args, "--yes", code=4)
     assert snapshot_before == snapshot(dest)
     assert not run("check", mid, "--no-repair", code=6)["inspection"]["intact"]
+    trim = ["recovery", "discard-tails", mid]
+    run("recovery", "discard-tails", "sample", "--yes", "--permanently", code=2)
+    preview = run(*trim, "--dry-run")
+    assert preview["permanent"] and preview["effect"] == "permanent"
+    assert preview["files"] == plan["files"]
+    assert "export-tails" in run(*trim, "--dry-run", plain=True)
+    run(*trim, "--yes", code=4)
+    run(*trim, "--permanently", code=4)
+    assert snapshot(vault) == before
+    saved.write_text(json.dumps(preview))
+    target = model/"files/data"
+    data = target.read_bytes()
+    target.write_bytes(data[:-1]+b"z")
+    run("--apply-plan", saved, "--yes", "--permanently", *trim, code=4)
+    assert target.read_bytes() == data[:-1]+b"z"
+    target.write_bytes(b"x"+data[1:])
+    damaged = snapshot(vault)
+    run(*trim, "--yes", "--permanently", code=6)
+    assert snapshot(vault) == damaged
+    target.write_bytes(data)
+    # A lock on the last file must stop the entire action before the first cut.
+    intact_tails = snapshot(model)
+    with (model/"SHA256SUMS").open("rb") as locked:
+        fcntl.flock(locked, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        run(*trim, "--yes", "--permanently", code=9)
+    assert snapshot(model) == intact_tails
+    saved.write_text(json.dumps(run(*trim, "--dry-run")))
+    run("--apply-plan", saved, "--yes", "--permanently", *trim)
+    for name, length in offsets.items():
+        assert (model/name).stat().st_size == length
+    assert run("check", mid, "--no-repair")["intact"]
+    assert snapshot_before == snapshot(dest)
+    run("--apply-plan", saved, "--yes", "--permanently", *trim, code=4)
+
 
 
 with tempfile.TemporaryDirectory() as tmp:
     exercise(Path(tmp).resolve())
-print("Tail export, stale approval, exact offsets, untrusted output and source preservation passed")
+print("Tail export, stale approval, lock contention, permanent discard and final verification passed")

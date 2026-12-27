@@ -851,6 +851,15 @@ export against the preview. The model signature does not cover these bytes.
 The export leaves the source untouched. Ordinary repair refuses to discard
 extra bytes. Keep the original when recovering a separate copy.
 
+If you decide to permanently remove the extra bytes, preview
+`rlq recovery discard-tails MODEL_ID --dry-run`. Use the full model ID.
+Compare the paths, byte counts and hashes to your export. This action can
+shorten files only when all retained data verifies against the signed
+record. Other damage needs separate recovery. Interactive approval
+requires typing the displayed ID. Scripts require both `--yes` and
+`--permanently`. An interruption may leave some files shortened.
+Inspect again and review a fresh plan before retrying.
+
 ### Review other copies before removing a model
 
 Use `rlq remove MODEL --dry-run` to review the copies remembered on this

@@ -389,11 +389,24 @@ fn summary(p: &Plan) -> String {
                 field(&mut rows, "history-content", &a.content_id);
             }
         }
-        Input::ExportTails { model, .. } => {
-            field(&mut rows, "model-name", model);
+        Input::ExportTails { model, .. } | Input::DiscardTails { model } => {
+            if p.permanent {
+                rows.push(t("tail-discard-risk"));
+                field(&mut rows, "confirmation-id", model);
+            } else {
+                field(&mut rows, "model-name", model);
+            }
             for item in &p.files {
                 field(&mut rows, "tail-source", &item.path);
-                field(&mut rows, "tail-size", &size(item.size));
+                field(
+                    &mut rows,
+                    if p.permanent {
+                        "delete-size"
+                    } else {
+                        "tail-size"
+                    },
+                    &size(item.size),
+                );
                 field(&mut rows, "tail-digest", &item.sha256);
             }
         }

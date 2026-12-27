@@ -964,8 +964,16 @@ impl Reference {
                 .map(|e| e.length)
                 .eq(other.files.iter().map(|e| e.length))
     }
-    pub(crate) fn payload_lengths(&self) -> impl Iterator<Item = (&str, u64)> {
-        self.files.iter().map(|e| (e.path.as_str(), e.length))
+    pub(crate) fn payload_hashes(&self) -> impl Iterator<Item = (&str, u64, Hash)> {
+        self.files
+            .iter()
+            .map(|e| (e.path.as_str(), e.length, e.hash))
+    }
+    pub(crate) fn recovery_digest(&self) -> Hash {
+        self.recovery
+    }
+    pub(crate) fn index_digest(&self) -> Hash {
+        self.index
     }
     pub(crate) fn empty_paths(&self) -> impl Iterator<Item = &str> {
         self.files
