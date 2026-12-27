@@ -295,8 +295,17 @@ an idle stop and a new start. Router::serve owns up to sixteen connection
 futures and checks idle slots every 250 ms between sweeps. The default idle
 interval is ten minutes. A separate access check runs every 250 ms even during
 a stalled stop. Losing access ends the serving future and cancels its connections.
-The supervisor still owns shutdown of the underlying processes. Callers driving
-serve_one individually must also drive idle expiry and monitor session access.
+Use `Router::run_until` with the owner cancellation future and a shutdown
+grace period. On cancellation or listener failure the router drops connections,
+closes the listener and revokes access. It asks the supervisor to stop each
+model independently as soon as the last active lease for that model ends.
+A stalled stop cannot prevent other idle processes from receiving stop requests
+when the supervisor implements nonblocking operations. A timeout returns an
+error and retains unconfirmed reservations. Retry `shutdown` on the same router.
+Dropping a running future revokes access but the owner must still drive
+`shutdown` to completion. Callers using `serve` directly must also call
+`shutdown`. Callers driving `serve_one` individually additionally drive idle
+expiry and monitor session access.
 
 A queued connection owns a cancellable ticket. A dispatched request keeps its
 lease until both the response stream and any supervisor-held work release it.
@@ -310,8 +319,11 @@ The router returns HTTP 503
 with Retry-After on exhausted capacity or queue limits. It inserts SSE comments
 only before the first event or after complete event boundaries.
 
-The loopback tests use a synthetic supervisor. No CLI execution is enabled by
-this interface. The production supervisor must still verify installation,
+The two-client loopback trial uses inert child processes and synthetic replies.
+It observes a queued request during streaming, then verifies process exit before
+the next start and again on owner cancellation. Separate tests cover credential
+loss, cancellation during startup, retained work and retries after timeout.
+No CLI execution is enabled by this interface. The production supervisor must still verify installation,
 model inputs, backend, isolation and process lifetime.
 
 ### Watcher readiness on Unix

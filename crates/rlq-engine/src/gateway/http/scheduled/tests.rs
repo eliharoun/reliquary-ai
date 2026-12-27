@@ -5,6 +5,7 @@ const PATH: &str = "/v1/completions";
 #[derive(Default)]
 struct Fake {
     trace: RefCell<Vec<String>>,
+    stall_start: Cell<bool>,
     stall_stop: Cell<bool>,
     fail_stop: Cell<bool>,
     fail_start: Cell<bool>,
@@ -15,6 +16,9 @@ impl Supervisor for Fake {
     async fn start(&self, t: &Target, key: &str) -> Result<(), Denied> {
         self.trace.borrow_mut().push(format!("start {}", t.content));
         self.keys.borrow_mut().insert(t.content.clone(), key.into());
+        if self.stall_start.get() {
+            std::future::pending::<()>().await;
+        }
         if self.fail_start.replace(false) {
             return Err(Denied::Unavailable);
         }
@@ -431,4 +435,161 @@ fn socket_policy_same_model_capacity() -> io::Result<()> {
             assert!(matches!(r.expire_one().await, Ok(true)));
             Ok(())
         })
+}
+
+#[test]
+#[ignore = "requires disposable loopback sockets"]
+fn socket_policy_shutdown_waits_for_leases_and_retries_uncertain_stops() -> io::Result<()> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let mut router = Router::bind(
+                0,
+                vec![target("a", 1), target("b", 1)],
+                2,
+                2,
+                None,
+                Fake::default(),
+            )
+            .await?;
+            let address = router.address();
+            send(&router, "a", "hold", 200).await?;
+            send(&router, "b", "", 200).await?;
+            router.supervisor.stall_stop.set(true);
+            assert_eq!(
+                router
+                    .shutdown(Duration::from_millis(150))
+                    .await
+                    .err()
+                    .map(|e| e.kind()),
+                Some(io::ErrorKind::TimedOut)
+            );
+            assert!(router.private_key().is_none());
+            assert!(tokio::net::TcpStream::connect(address).await.is_err());
+            assert_eq!(
+                *router.supervisor.trace.borrow(),
+                ["start a", "serve a", "start b", "serve b", "stop b"]
+            );
+            router.supervisor.stall_stop.set(false);
+            router.supervisor.fail_stop.set(true);
+            assert!(router.shutdown(Duration::from_millis(300)).await.is_err());
+            assert_eq!(
+                router
+                    .supervisor
+                    .trace
+                    .borrow()
+                    .iter()
+                    .filter(|s| *s == "stop b")
+                    .count(),
+                3
+            );
+            drop(router.supervisor.retain.take());
+            router.shutdown(Duration::from_secs(1)).await?;
+            router.shutdown(Duration::from_secs(1)).await?;
+            assert_eq!(
+                router.supervisor.trace.borrow().last().map(String::as_str),
+                Some("stop a")
+            );
+            assert!(lock(&router.state).is_ok_and(|s| s.pool.drained()));
+            Ok(())
+        })
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod processes;
+
+#[test]
+#[ignore = "requires disposable loopback sockets"]
+fn socket_policy_shutdown_on_cancelled_start() -> io::Result<()> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let mut router =
+                Router::bind(0, vec![target("a", 1)], 1, 2, None, Fake::default()).await?;
+            router.supervisor.stall_start.set(true);
+            let key = router
+                .private_key()
+                .ok_or(io::ErrorKind::PermissionDenied)?
+                .to_owned();
+            let state = router.state.clone();
+            let address = router.address();
+            let caller = tokio::spawn(client(address, key, "a", "test"));
+            {
+                let mut service =
+                    Box::pin(router.run_until(std::future::pending(), Duration::from_secs(1)));
+                timeout(Duration::from_secs(2), async {
+                    while lock(&state).is_ok_and(|s| s.pool.drained()) {
+                        if timeout(Duration::from_millis(10), &mut service)
+                            .await
+                            .is_ok()
+                        {
+                            return Err(io::ErrorKind::UnexpectedEof);
+                        }
+                    }
+                    Ok(())
+                })
+                .await
+                .map_err(|_| io::ErrorKind::TimedOut)??;
+            }
+            assert!(router.private_key().is_none());
+            assert!(tokio::net::TcpStream::connect(address).await.is_err());
+            let reply = caller.await?;
+            assert!(reply.is_err() || reply.is_ok_and(|s| s.is_empty()));
+            assert!(lock(&state).is_ok_and(|s| !s.pool.drained()));
+            router.shutdown(Duration::from_secs(1)).await?;
+            assert_eq!(*router.supervisor.trace.borrow(), ["start a", "stop a"]);
+            Ok(())
+        })
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires disposable loopback sockets"]
+fn socket_policy_shutdown_on_credential_loss() -> Result<(), Box<dyn std::error::Error>> {
+    use rlq_vault::{fsx::Directory, layout::Vault};
+    let base = std::env::temp_dir().canonicalize()?;
+    let nonce = crate::gateway::secret().map_err(|_| io::Error::other("entropy"))?;
+    let tmp = base.join(&nonce);
+    let root = Directory::absolute(&base)?.mkdir(&nonce)?;
+    let home = root.mkdir("home")?;
+    let vault = Vault::create(
+        &root,
+        "vault",
+        "test",
+        &home.identity_key(true)?,
+        b"fixture",
+    )?;
+    let result = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let mut router =
+                Router::bind(0, vec![target("a", 1)], 1, 1, None, Fake::default()).await?;
+            let file = router
+                .issue_file(&tmp.join("home"), &tmp.join("vault"), vault)
+                .map_err(|_| io::ErrorKind::PermissionDenied)?;
+            send(&router, "a", "test", 200).await?;
+            let cancel = async {
+                sleep(Duration::from_millis(50)).await;
+                assert!(std::fs::remove_file(file).is_ok());
+                std::future::pending().await
+            };
+            let result = timeout(
+                Duration::from_secs(2),
+                router.run_until(cancel, Duration::from_secs(1)),
+            )
+            .await
+            .map_err(|_| io::ErrorKind::TimedOut)?;
+            assert!(matches!(result,Err(e) if e.kind()==io::ErrorKind::PermissionDenied));
+            assert_eq!(
+                *router.supervisor.trace.borrow(),
+                ["start a", "serve a", "stop a"]
+            );
+            assert!(router.private_key().is_none());
+            Ok::<_, io::Error>(())
+        });
+    std::fs::remove_dir_all(tmp)?;
+    Ok(result?)
 }

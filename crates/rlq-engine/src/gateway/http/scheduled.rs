@@ -79,7 +79,8 @@ impl Drop for Stopping<'_> {
     }
 }
 pub struct Router<S> {
-    listener: Listener,
+    address: SocketAddrV4,
+    listener: Option<Listener>,
     targets: BTreeMap<String, Target>,
     supervisor: S,
     state: Shared,
@@ -117,17 +118,18 @@ impl<S: Supervisor> Router<S> {
             pool.set_timeout(idle);
         }
         Ok(Self {
-            listener,
+            address: listener.gateway.bind_address(),
+            listener: Some(listener),
             targets: approved,
             supervisor,
             state: Arc::new(Mutex::new(State { pool, next: 0 })),
         })
     }
     pub fn address(&self) -> SocketAddrV4 {
-        self.listener.gateway.bind_address()
+        self.address
     }
     pub fn private_key(&self) -> Option<&str> {
-        self.listener.gateway.private_key()
+        self.listener.as_ref()?.gateway.private_key()
     }
     #[cfg(unix)]
     pub fn issue_file(
@@ -136,10 +138,16 @@ impl<S: Supervisor> Router<S> {
         path: &std::path::Path,
         vault: rlq_vault::layout::Vault,
     ) -> Result<std::path::PathBuf, Denied> {
-        self.listener.gateway.issue_file(home, path, vault)
+        self.listener
+            .as_mut()
+            .ok_or(Denied::Forbidden)?
+            .gateway
+            .issue_file(home, path, vault)
     }
     pub fn revoke(&mut self) {
-        self.listener.gateway.revoke()
+        if let Some(mut listener) = self.listener.take() {
+            listener.gateway.revoke()
+        }
     }
     async fn stop(&self, content: &str) -> Result<(), Denied> {
         let mut guard = Stopping {
@@ -245,6 +253,68 @@ impl<S: Supervisor> Router<S> {
             Reply::Json(body)
         })
     }
+    /// Serve until owner cancellation or listener failure. Drop connections
+    /// before draining. If this future itself is dropped, access is revoked
+    /// immediately and the owner can resume cleanup with shutdown.
+    pub async fn run_until(
+        &mut self,
+        cancel: impl Future<Output = ()>,
+        grace: Duration,
+    ) -> io::Result<()> {
+        use futures_util::future::{Either, select};
+        struct Running<'a, S: Supervisor>(&'a mut Router<S>);
+        impl<S: Supervisor> Drop for Running<'_, S> {
+            fn drop(&mut self) {
+                self.0.revoke();
+            }
+        }
+        let result = {
+            let running = Running(self);
+            let serving = std::pin::pin!(running.0.serve());
+            let cancel = std::pin::pin!(cancel);
+            match select(cancel, serving).await {
+                Either::Left(_) => Ok(()),
+                Either::Right((result, _)) => result,
+            }
+        };
+        self.shutdown(grace).await?;
+        result
+    }
+
+    /// Stop independently so a stalled supervisor cannot prevent other
+    /// processes from exiting. Never return success with outstanding leases.
+    pub async fn shutdown(&mut self, grace: Duration) -> io::Result<()> {
+        self.revoke();
+        let pending = self.targets.keys().map(|name| self.drain_one(name));
+        timeout(grace, futures_util::future::try_join_all(pending))
+            .await
+            .map_err(|_| io::ErrorKind::TimedOut)??;
+        if !self
+            .state
+            .lock()
+            .map_err(|_| io::ErrorKind::Other)?
+            .pool
+            .drained()
+        {
+            return Err(io::ErrorKind::ResourceBusy.into());
+        }
+        Ok(())
+    }
+    async fn drain_one(&self, name: &str) -> io::Result<()> {
+        loop {
+            let decision = self
+                .state
+                .lock()
+                .map_err(|_| io::ErrorKind::Other)?
+                .pool
+                .begin_shutdown(name);
+            match decision {
+                None => return Ok(()),
+                Some(true) if self.stop(name).await.is_ok() => return Ok(()),
+                _ => sleep(Duration::from_millis(50)).await,
+            }
+        }
+    }
     /// Bound open connections independently of the model queue. Dropping
     /// this future cancels all connections and maintenance together.
     pub async fn serve(&self) -> io::Result<()> {
@@ -289,6 +359,8 @@ impl<S: Supervisor> Router<S> {
             .chain(["/v1/models"])
             .collect::<Vec<_>>();
         self.listener
+            .as_ref()
+            .ok_or(io::ErrorKind::PermissionDenied)?
             .serve_one(&routes, async |call| self.route(call).await)
             .await
     }

@@ -158,6 +158,21 @@ impl Pool {
             s.ready = false;
         }
     }
+    /// During shutdown no further tickets may enter. None means no instance
+    /// remains. A retained lease still prevents a shutdown request.
+    #[cfg(feature = "gateway-http")]
+    pub(crate) fn begin_shutdown(&mut self, name: &str) -> Option<bool> {
+        let slot = self.slots.get_mut(name)?;
+        if slot.stopping || !slot.active.is_empty() {
+            return Some(false);
+        }
+        slot.stopping = true;
+        Some(true)
+    }
+    #[cfg(feature = "gateway-http")]
+    pub(crate) fn drained(&self) -> bool {
+        self.slots.is_empty() && self.pending.is_empty()
+    }
     pub fn stopped(&mut self, name: &str) -> bool {
         if self
             .slots
