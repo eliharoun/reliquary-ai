@@ -83,6 +83,13 @@ def trial(root, *, generation=False, pair=False):
         thread.start()
         try:
             run("save",REPO,"--name","sample","--revision",REV,"--variant","gguf","--yes")
+            if SPLIT:
+                # The provider digests match each individual file. A duplicate
+                # name across files still cannot define a single weight set.
+                SMALL.clear()
+                SMALL.update({n:b.replace(b"tensor1",b"tensor0") for n,b in FILES.items()})
+                run("save",REPO,"--name","duplicate","--revision",SECOND_REV,"--variant","gguf","--yes",code=6)
+                assert not list(vault.glob("models/*/duplicate*"))
             if LARGE or pair:
                 run("save",REPO,"--name","small","--revision",SECOND_REV,"--variant","gguf","--yes")
         finally:
@@ -121,7 +128,10 @@ def trial(root, *, generation=False, pair=False):
         (root/"held-pin").rename(pin)
         assert run("run","sample","--dry-run")==report
         tail,=vault.glob("models/*/*/files/*00002-of-00002.gguf")
-        tail.write_bytes(tail.read_bytes()[:-1]+b"x")
+        saved=tail.read_bytes()
+        tail.write_bytes(saved.replace(b"tensor1",b"tensor0"))
+        run("fit","sample","--on","16GB Mac",code=6)
+        tail.write_bytes(saved[:-1]+b"x")
         failed,=run("check","--drill",code=6)["outcomes"]
         assert failed["status"]=="failed_verification" and "inputs" not in failed
         print("Two ordered signed GGUF shards, input digest, no path leakage and damaged tail rejection passed")

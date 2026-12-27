@@ -40,6 +40,13 @@ def exercise(root):
         assert r.returncode==status, (args,r.returncode,r.stdout)
         return json.loads(r.stdout).get("data")
     run("rlq","vault","create","--yes")
+    # Validate the whole provider set before any copy, even when both
+    # individual files have valid lengths and different split numbers.
+    second = src/"model-00002-of-00002.gguf"
+    second.write_bytes(shard(1).replace(b"tensor1", b"tensor0"))
+    run("rlq","add",src,"--source","lmstudio","--dry-run",status=6)
+    second.write_bytes(shard(1))
+    run("rlq","add",src,"--source","lmstudio","--dry-run")
     run("rlq","add",src,"--yes")
     def snapshot():
         return {p:p.stat().st_mtime_ns for p in root.rglob("*")}

@@ -142,6 +142,7 @@ impl Context {
                 ChatInput::Declared
             };
             let mut sizes = BTreeMap::new();
+            let mut shards = rlq_model::ShardNames::default();
             let mut auxiliary_files = 0;
             let mut other_files = 0;
             let mut aux = 0u64;
@@ -160,7 +161,11 @@ impl Context {
                 let facts = if relative.to_ascii_lowercase().ends_with(".gguf") {
                     let file = dir.read_path(path)?;
                     let stamp = rlq_vault::fsx::Stamp::read(&file)?;
-                    let facts = rlq_model::gguf(&file).map_err(|_| Fault::Unsupported)?;
+                    let (facts, names) =
+                        rlq_model::gguf_named(&file).map_err(|_| Fault::Unsupported)?;
+                    if rlq_model::role(relative, Some(&facts)) == Role::Weights {
+                        shards.observe(relative, names).map_err(|_| Fault::Damage)?;
+                    }
                     if stamp.len != len || rlq_vault::fsx::Stamp::read(&file)? != stamp {
                         return Err(Fault::Changed);
                     }

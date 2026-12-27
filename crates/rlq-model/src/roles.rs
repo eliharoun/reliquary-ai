@@ -209,6 +209,55 @@ fn parse_shard(stem: &str) -> Result<(&str, u64, u64)> {
     Ok((prefix, i, n))
 }
 
+/// Track names across split weight files in a single model. Different
+/// quantizations can legitimately reuse every tensor name. The parser
+/// already checks uniqueness within a file, so retain only split names.
+#[derive(Default)]
+pub struct ShardNames<'a> {
+    sets: BTreeMap<&'a str, BTreeSet<String>>,
+    count: usize,
+}
+
+impl<'a> ShardNames<'a> {
+    pub fn observe(&mut self, path: &'a str, names: BTreeSet<String>) -> Result<()> {
+        let (stem, ext) = path.rsplit_once('.').ok_or(Error::Invalid)?;
+        check(ext.eq_ignore_ascii_case("gguf"))?;
+        let (prefix, _, total) = parse_shard(stem)?;
+        if total == 1 {
+            return Ok(());
+        }
+        check(!names.is_empty())?;
+        self.count = self.count.checked_add(names.len()).ok_or(Error::Limit)?;
+        if self.count > super::TENSORS as usize {
+            return Err(Error::Limit);
+        }
+        let seen = self.sets.entry(prefix).or_default();
+        check(names.into_iter().all(|name| seen.insert(name)))
+    }
+}
+
+#[test]
+fn split_names_are_unique_within_one_variant() -> Result<()> {
+    let mut sets = ShardNames::default();
+    let one = || BTreeSet::from(["weight".to_owned()]);
+    sets.observe("a-00002-of-00002.gguf", one())?;
+    sets.observe("b-00001-of-00002.gguf", one())?;
+    sets.observe("nested/a-00001-of-00002.gguf", one())?;
+    assert_eq!(
+        sets.observe("a-00001-of-00002.GGUF", one()),
+        Err(Error::Invalid)
+    );
+    let mut limit = ShardNames {
+        count: super::TENSORS as usize,
+        ..Default::default()
+    };
+    assert_eq!(
+        limit.observe("a-00002-of-00002.gguf", one()),
+        Err(Error::Limit)
+    );
+    Ok(())
+}
+
 pub fn variants<'a>(files: &[Candidate<'a>]) -> Result<Vec<Variant<'a>>> {
     let mut groups = BTreeMap::new();
     for f in files {

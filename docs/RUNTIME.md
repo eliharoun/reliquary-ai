@@ -23,6 +23,8 @@ Run `python3 -B tests/runtime_release.py` with the normal HTTPS debug CLI for a 
 
 ## Capacity and fit
 
+Reject a repeated tensor name across files of the same split GGUF variant during fit, LM Studio validation, ready sealing and chat input review. Separate variants can reuse tensor names. Bound the combined inventory to one million tensor names across split variants of one model. Single-file variants keep the individual parser limit. Plain archive storage remains available.
+
 Check attention metadata across every shard of each weight set. If any shard declares nonstandard attention, report only a rough estimate for that set and withhold launch eligibility. A context above a known limit excludes that set from estimates. Preserve other results and never substitute a different set for the requested entry.
 
 Compute with checked arithmetic, bytes and a default headline context of 8,192 tokens capped to supported context. Use actual requested settings for launch. Include all selected weight shards and relevant auxiliary components. Explain working memory, temporary disk and graphics estimates separately.

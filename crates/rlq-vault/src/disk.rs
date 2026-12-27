@@ -266,13 +266,16 @@ impl Inventory {
     pub fn validate_provider(&self, root: &Directory) -> Result<()> {
         use rlq_model::{Candidate, Role, role};
         let mut ggufs = vec![];
+        let mut shards = rlq_model::ShardNames::default();
         let mut safe = false;
         for path in self.files.keys() {
             let lower = path.to_ascii_lowercase();
             if lower.ends_with(".gguf") {
-                let facts = rlq_model::gguf(root.read_path(path)?).map_err(|_| BAD)?;
+                let (facts, names) =
+                    rlq_model::gguf_named(root.read_path(path)?).map_err(|_| BAD)?;
                 if role(path, None) == Role::Weights {
                     ensure(role(path, Some(&facts)) == Role::Weights && facts.tensors > 0)?;
+                    shards.observe(path, names).map_err(|_| BAD)?;
                     ggufs.push(Candidate { path, facts });
                 }
             } else if lower.ends_with(".safetensors") {
@@ -751,12 +754,14 @@ fn select_gguf<'a>(payload: &Directory, files: impl Iterator<Item = &'a str>) ->
     let weights = files.filter(|path| role(path, None) == Role::Weights);
     let mut candidates = Vec::new();
     let mut templates = BTreeMap::new();
+    let mut shards = rlq_model::ShardNames::default();
     for path in weights {
-        let (facts, _) = rlq_model::gguf_observe_template(payload.read_path(path)?, |bytes| {
+        let (facts, names) = rlq_model::gguf_observe_template(payload.read_path(path)?, |bytes| {
             templates.insert(path, records::digest(bytes));
         })
         .map_err(|_| BAD)?;
         ensure(role(path, Some(&facts)) == Role::Weights && facts.tensors > 0)?;
+        shards.observe(path, names).map_err(|_| BAD)?;
         candidates.push(Candidate { path, facts });
     }
     let variants = rlq_model::variants(&candidates).map_err(|_| BAD)?;
