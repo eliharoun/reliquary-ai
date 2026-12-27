@@ -1812,3 +1812,7 @@ After 079101c reproduced a second successful apply of the same operation ID afte
 ### 3.1 Reserve priority backups by peak bytes before optional selections
 
 After 2f719ec the 3 GB regression, 2 GB reserve boundary, planner, backup and signed generation history fixtures passed, including runtime selection. Workspace tests passed 325 with 37 ignored. Format, schema, policy, language, Clippy including MCP and gateway, engine add, four cross-target checks and cargo deny passed. Hypothetical estimates cannot verify physical allocation or independent drives.
+
+### 4.1 Report scoped aggregate set coverage and space through MCP
+
+After ddea3d0 the original 1 GB preview failed the new result contract. The fixed MCP smoke passed CLI parity at 1, 4 and 250 GB with redaction, scope refusal, and no writes. Synthetic Ollama and LM Studio look tests passed. Workspace tests passed 325 with 37 ignored. Format, policy, schema, language, strict Clippy including MCP and gateway, four cross-target checks and cargo deny passed. Live providers and hardware qualification remain pending.

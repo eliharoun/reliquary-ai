@@ -729,7 +729,31 @@ impl Look {
             "plan_set" => {
                 let s: Set = serde_json::from_value(args).map_err(|_| Fault::Invalid)?;
                 let p = self.context.space_plan(&s.size, &s.uses, false)?;
-                json!({"capacity_bytes":p.capacity_bytes,"extra_device_bytes":p.extra_device_bytes,"reserve_bytes":p.reserve_bytes,"refresh_required":true})
+                let copies = p
+                    .copies
+                    .iter()
+                    .filter(|c| c.proposed)
+                    .try_fold(0u64, |sum, c| {
+                        sum.checked_add(c.peak_bytes).ok_or(Fault::Invalid)
+                    })?;
+                let remaining = p
+                    .capacity_bytes
+                    .saturating_sub(p.reserve_bytes)
+                    .checked_sub(copies)
+                    .and_then(|n| n.checked_sub(p.new_peak_bytes))
+                    .ok_or(Fault::Invalid)?;
+                // Only report aggregate costs and canonical guide goals. A copy
+                // grant does not select a destination for this hypothetical set.
+                json!({
+                    "capacity_bytes":p.capacity_bytes, "reserve_bytes":p.reserve_bytes,
+                    "reserve_shortfall_bytes":p.reserve_bytes.saturating_sub(p.capacity_bytes),
+                    "proposed_copy_bytes":copies, "new_peak_bytes":p.new_peak_bytes,
+                    "remaining_bytes":remaining, "extra_device_bytes":p.extra_device_bytes,
+                    "uses":p.uses, "uncovered":p.uncovered, "observed_utc":p.observed_utc,
+                    "engine_bytes":p.engine_bytes, "refresh_required":p.refresh_required,
+                    "destination_verified":p.destination_verified, "preview_only":true,
+                    "execution":false, "network":false
+                })
             }
             _ => return Err(Fault::Restricted),
         };

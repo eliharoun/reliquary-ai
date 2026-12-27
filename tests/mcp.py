@@ -64,7 +64,22 @@ def exercise(root):
                     item,=listed["result"]["structuredContent"]["models"]
                     assert set(item)=={"bytes","model_id"}
                     assert "result" in call("check_fit",{"model_id":item["model_id"],"on":"16GB Mac"},4)
-                    assert "result" in call("plan_set",{"size":"4GB","uses":"coding"},5)
+                    for idx,(size,uses) in enumerate([("1GB","code"),("4GB","coding"),
+                                                     ("250GB","vision,code,coding,write")],150):
+                        plan=call("plan_set",dict(size=size,uses=uses),idx)["result"]["structuredContent"]
+                        cli=json.loads(subprocess.run(cmd+["--json","save","--plan",size,"--for",uses],
+                            env=env,check=True,capture_output=True,timeout=15).stdout)["data"]
+                        copies=sum(c["peak_bytes"] for c in cli["copies"] if c["proposed"])
+                        budget=cli["capacity_bytes"]-cli["reserve_bytes"]
+                        expected_plan={k:cli[k] for k in ("capacity_bytes","reserve_bytes","extra_device_bytes",
+                            "refresh_required","observed_utc","new_peak_bytes","uses","uncovered","engine_bytes")}
+                        expected_plan.update(proposed_copy_bytes=copies,reserve_shortfall_bytes=max(0,-budget),
+                            remaining_bytes=max(budget,0)-copies-cli["new_peak_bytes"],
+                            preview_only=True,destination_verified=False,execution=False,network=False)
+                        assert plan==expected_plan, plan
+                    for idx,extra in enumerate([dict(path=str(root)),dict(execute=True),
+                                                dict(uses="private-name")],160):
+                        assert "error" in call("plan_set",{"size":"4GB","uses":"code",**extra},idx)
                     selected={"model_id":item["model_id"]}
                     shrink=call("plan_shrink",selected,90)["result"]["structuredContent"]
                     assert shrink["preview_only"] and shrink["blocked"] and not shrink["execution"]
@@ -101,6 +116,7 @@ def exercise(root):
                         assert "error" in call("plan_"+action,{"model_id":"private-name"},i+40)
                         assert "error" in call("apply_plan",{"plan_id":preview["plan_id"]},i+50)
                 else:
+                    assert "error" in call("plan_set",{"size":"4GB","uses":"code"},150)
                     assert "error" in call("plan_remove",{"model_id":"private-name"},8)
                     assert tools==[] and "error" in listed
                 for i,(name,args) in enumerate([("list_models",{"level":"full"}),("apply_plan",{}),
