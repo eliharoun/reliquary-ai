@@ -61,7 +61,11 @@ impl Job {
         let events = stream::try_unfold(
             state,
             move |(job, mut stream, mut chunk, mut total, done)| async move {
+                if done {
+                    return Ok(None);
+                }
                 let mut event = Vec::new();
+                let mut terminal = false;
                 loop {
                     if Clock::now() >= end {
                         return Err(invalid());
@@ -72,11 +76,13 @@ impl Job {
                             .await
                             .map_err(|_| invalid())?
                         else {
-                            return if event.is_empty() && done {
-                                Ok(None)
-                            } else {
-                                Err(invalid())
-                            };
+                            if !terminal {
+                                return Err(invalid());
+                            }
+                            return Ok(Some((
+                                Bytes::from(event),
+                                (job, stream, chunk, total, true),
+                            )));
                         };
                         chunk = next.map_err(|_| invalid())?;
                         total = total
@@ -87,7 +93,7 @@ impl Job {
                             continue;
                         }
                     }
-                    if done {
+                    if terminal {
                         return Err(invalid());
                     }
                     let count = chunk
@@ -101,11 +107,15 @@ impl Job {
                     if event.ends_with(b"\n\n") || event.ends_with(b"\r\n\r\n") {
                         job.alive().map_err(|_| invalid())?;
                         let key = &job.credential.as_ref().ok_or_else(invalid)?.key;
-                        let done = check_event(&event, key, route)?;
-                        return Ok(Some((
-                            Bytes::from(event),
-                            (job, stream, chunk, total, done),
-                        )));
+                        // A client can stop reading as soon as it sees a terminal
+                        // marker. Keep it private until the guarded body ends cleanly.
+                        terminal = check_event(&event, key, route)?;
+                        if !terminal {
+                            return Ok(Some((
+                                Bytes::from(event),
+                                (job, stream, chunk, total, false),
+                            )));
+                        }
                     }
                 }
             },

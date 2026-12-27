@@ -453,6 +453,13 @@ A ready Unix job can forward a validated text dispatch over a fresh connection t
 
 The adapter accepts an HTTP 200 JSON object or a requested event stream. Limits are five minutes, 16 MiB per response and 1 MiB per event. Event data must contain a single JSON object or the completion marker. Chat and text completions require the end marker. The [Messages stream](https://platform.claude.com/docs/en/build-with-claude/streaming) must end with a named message_stop or error event. The [Responses stream](https://developers.openai.com/api/docs/guides/streaming-responses) must signal completion, failure, an incomplete response or an explicit error. Where an event name accompanies a typed payload, they must agree. The gateway passes through failure events unchanged. EOF without a terminal event interrupts the response. The adapter rejects duplicate JSON keys, malformed or truncated events and direct credential echoes, including escaped JSON strings. A verified runtime must still demonstrate each advertised route, completion semantics and cancellation.
 
+For all supervised event routes, stream verified nonterminal events as
+they arrive. Retain the terminal event until the HTTP body ends cleanly.
+Treat any later nonempty bytes, truncated HTTP body or failed identity
+check as an interrupted reply. The original deadline and liveness checks
+continue while waiting for the end of the body. Never send the held event
+when completion fails.
+
 ### Single-model session
 
 The watcher also requires an explicit `/v1/models` route to disclose its
