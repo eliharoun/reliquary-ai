@@ -30,7 +30,7 @@ const RTX: &[(&str, &[u64], &[u64])] = &[
     ("4050", &[], &[6]),
 ];
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum GraphicsProfile {
     Desktop,

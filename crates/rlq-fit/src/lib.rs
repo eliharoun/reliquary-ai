@@ -18,7 +18,7 @@ pub enum Error {
     Overflow,
     Unknown,
 }
-#[derive(Serialize, JsonSchema)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Hardware {
     pub total_bytes: u64,
     pub available_bytes: Option<u64>,
@@ -52,14 +52,14 @@ impl Hardware {
         })
     }
 }
-#[derive(Debug, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Rating {
     Graphics,
     System,
     TooLarge,
 }
-#[derive(Serialize, JsonSchema)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Estimate {
     pub weights_bytes: u64,
     pub auxiliary_bytes: u64,

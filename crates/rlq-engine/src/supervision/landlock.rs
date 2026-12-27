@@ -141,7 +141,7 @@ fn workplace(cmd: &mut Command, expected: Object) -> io::Result<std::fs::File> {
     Ok(work)
 }
 
-fn restrict() -> io::Result<Method> {
+pub(super) fn restrict() -> io::Result<Method> {
     // An empty allow list denies every handled port. First require all
     // TCP rights. A kernel missing even one must never launch a server.
     let tcp = Ruleset::default()

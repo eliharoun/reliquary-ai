@@ -831,3 +831,6 @@ tail-size = Extra bytes to save
 tail-digest = SHA-256 of extra bytes
 plan-recovery-discard-tails = Permanently discard extra bytes
 tail-discard-risk = This permanently deletes the extra bytes listed below. Save them first with recovery export-tails. An interruption can leave some files shortened. Check again before retrying.
+fit-probe-review = Run /usr/bin/nvidia-smi once to read GPU indices and memory. Only approve a trusted system installation with an independently verified digest. Device readings are discarded after this estimate.
+fit-probe-pin = Utility SHA-256
+fit-probe-device = Selected device and memory type

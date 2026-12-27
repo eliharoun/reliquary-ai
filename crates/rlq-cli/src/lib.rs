@@ -190,9 +190,13 @@ enum Cmd {
         model: Option<String>,
         #[arg(long)]
         on: Option<String>,
-        #[arg(long, conflicts_with = "remember")]
+        #[arg(long, group = "fit_device", conflicts_with = "remember")]
         device_stdin: Option<String>,
-        #[arg(long, requires="device_stdin", conflicts_with="on",value_parser=["integrated","dedicated","unified"])]
+        #[arg(long, conflicts_with_all=["remember","list_devices_stdin","device_stdin","on"])]
+        probe_nvidia: Option<String>,
+        #[arg(long, group="fit_device",requires_all=["probe_nvidia","device_memory"])]
+        nvidia_device: Option<String>,
+        #[arg(long, requires="fit_device", conflicts_with="on",value_parser=["integrated","dedicated","unified"])]
         device_memory: Option<String>,
         #[arg(long,conflicts_with_all=["model","context","on","device_stdin","device_memory","remember"])]
         list_devices_stdin: bool,

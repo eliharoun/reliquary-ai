@@ -2503,6 +2503,49 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "probe_nvidia",
+            "type": "string"
+          },
+          "context": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "placement": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "remember_fit",
             "type": "string"
           }
@@ -3281,6 +3324,336 @@
   },
   "output": {
     "$defs": {
+      "ChatInput": {
+        "enum": [
+          "unconfirmed",
+          "archive_only",
+          "incomplete",
+          "declared"
+        ],
+        "type": "string"
+      },
+      "ContextExceeded": {
+        "properties": {
+          "maximum": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "requested": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "requested",
+          "maximum"
+        ],
+        "type": "object"
+      },
+      "DeviceMemory": {
+        "properties": {
+          "free_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "total_bytes",
+          "free_bytes"
+        ],
+        "type": "object"
+      },
+      "Estimate": {
+        "properties": {
+          "auxiliary_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "context": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kv_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "minimum_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "qualified": {
+            "type": "boolean"
+          },
+          "rating": {
+            "$ref": "#/$defs/Rating"
+          },
+          "shorter_context": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "shortfall_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "usable_graphics_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "usable_system_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "weights_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "weights_bytes",
+          "auxiliary_bytes",
+          "context",
+          "minimum_bytes",
+          "usable_system_bytes",
+          "usable_graphics_bytes",
+          "qualified",
+          "rating",
+          "shortfall_bytes"
+        ],
+        "type": "object"
+      },
+      "FitReport": {
+        "properties": {
+          "estimates": {
+            "items": {
+              "$ref": "#/$defs/FitRow"
+            },
+            "type": "array"
+          },
+          "hardware": {
+            "$ref": "#/$defs/Hardware"
+          },
+          "hypothetical": {
+            "type": "boolean"
+          },
+          "measured": {
+            "type": "boolean"
+          },
+          "supplied_device": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "hardware",
+          "estimates",
+          "hypothetical",
+          "measured"
+        ],
+        "type": "object"
+      },
+      "FitRow": {
+        "properties": {
+          "auxiliary_files": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "chat_input": {
+            "$ref": "#/$defs/ChatInput"
+          },
+          "context_exceeded": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ContextExceeded"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "estimate": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Estimate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "smaller_model": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SmallerModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "variant": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "weight_files": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "weight_files",
+          "auxiliary_files",
+          "chat_input",
+          "model_id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "GraphicsProfile": {
+        "enum": [
+          "desktop",
+          "laptop",
+          "dedicated",
+          "integrated"
+        ],
+        "type": "string"
+      },
+      "Hardware": {
+        "properties": {
+          "available_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "graphics_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "graphics_free_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "graphics_profile": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/GraphicsProfile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "shared_graphics_limit": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "table_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unified": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "total_bytes",
+          "graphics_bytes",
+          "unified",
+          "table_version"
+        ],
+        "type": "object"
+      },
+      "Rating": {
+        "enum": [
+          "graphics",
+          "system",
+          "too_large"
+        ],
+        "type": "string"
+      },
+      "SmallerModel": {
+        "properties": {
+          "context": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "minimum_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "model_id",
+          "name",
+          "context",
+          "minimum_bytes"
+        ],
+        "type": "object"
+      },
       "SourceNotice": {
         "additionalProperties": false,
         "properties": {
@@ -3344,12 +3717,31 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
+      "devices": {
+        "items": {
+          "$ref": "#/$defs/DeviceMemory"
+        },
+        "type": [
+          "array",
+          "null"
+        ]
+      },
       "donor_bytes": {
         "format": "uint64",
         "minimum": 0,
         "type": [
           "integer",
           "null"
+        ]
+      },
+      "fit": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/FitReport"
+          },
+          {
+            "type": "null"
+          }
         ]
       },
       "identity_sha256": {
@@ -4193,6 +4585,49 @@
             },
             "required": [
               "action"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "probe_nvidia",
+                "type": "string"
+              },
+              "context": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "device": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "model": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "placement": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "sha256"
             ],
             "type": "object"
           },

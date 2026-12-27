@@ -1116,6 +1116,25 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 json!({"schema":1,"action":"run","ok":false,"error":{"code":"RUN_UNAVAILABLE","message":text(&report),"inspection":report,"safe":t("safe"),"next":["rlq fit","rlq engines list"]},"warnings":[]}),
             ));
         }
+        Some(Cmd::Fit {
+            probe_nvidia: Some(sha256),
+            nvidia_device: device,
+            device_memory: placement,
+            model,
+            context,
+            ..
+        }) => Input::ProbeNvidia {
+            sha256,
+            device,
+            placement,
+            model,
+            context,
+        },
+        Some(Cmd::Fit {
+            device_memory: Some(_),
+            device_stdin: None,
+            ..
+        }) => return Err(Fault::Invalid),
         Some(Cmd::Fit { remember: true, .. }) => Input::RememberFit,
         Some(Cmd::Fit {
             model,
@@ -1123,6 +1142,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             device_stdin,
             device_memory,
             list_devices_stdin: _,
+            probe_nvidia: _,
+            nvidia_device: _,
             context,
             remember: false,
         }) => look!(
@@ -1270,6 +1291,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                         | Input::Family { .. }
                         | Input::PackSave { .. }
                         | Input::SourceAlerts { .. }
+                        | Input::ProbeNvidia { .. }
                         | Input::RememberFit
                         | Input::Wish { .. }
                         | Input::Sources { .. }
@@ -1858,7 +1880,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             emit(true, w)?;
         }
         emit(true, &presentation::render(&json!(p), o.details))?;
-        let active = p.disclosure || p.trust_change || p.permanent;
+        let active = p.execution || p.disclosure || p.trust_change || p.permanent;
         let response = line(if active {
             "confirm-sensitive"
         } else {

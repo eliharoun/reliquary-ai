@@ -1397,6 +1397,12 @@ impl Context {
                     0,
                 )
             }
+            Input::ProbeNvidia { .. } => {
+                let probe = self.prepare_probe(&input)?;
+                let v = self.open()?;
+                effect = Effect::Costly;
+                (v.root, Some(v.id.to_string()), probe.baseline, 0)
+            }
             Input::RememberFit => {
                 let snapshot = self.capacity(&catalogue)?;
                 (
@@ -1626,7 +1632,10 @@ impl Context {
             ) || !pack_items.is_empty()
                 || remote.is_some()
                 || matches!(input, Input::Web { .. } | Input::Sources { .. }),
-            execution: matches!(input, Input::ImportOllama { .. }),
+            execution: matches!(
+                input,
+                Input::ImportOllama { .. } | Input::ProbeNvidia { .. }
+            ),
             disclosure: matches!(
                 input,
                 Input::ImportOllama { .. }
@@ -1810,6 +1819,8 @@ impl Context {
         #[cfg(not(feature = "https"))]
         let model_ids = Vec::new();
         let mut newly_fitting = None;
+        let mut devices = None;
+        let mut fit = None;
         let mut rescue = None;
         let mut identity_sha256 = None;
         let (vault_id, model_id) = match effective {
@@ -2287,6 +2298,43 @@ impl Context {
                     },
                 )
             }
+            Input::ProbeNvidia {
+                model,
+                context,
+                device,
+                placement,
+                ..
+            } => {
+                let v = self.open()?;
+                let probe = self.prepare_probe(input)?;
+                if !p.execution
+                    || p.effect != Effect::Costly
+                    || p.network
+                    || p.disclosure
+                    || p.baseline != bound(probe.baseline.clone())?
+                    || p.vault_id != Some(v.id.to_string())
+                    || (p.device, p.directory)
+                        != (v.root.identity().device, v.root.identity().inode)
+                {
+                    return Err(Fault::Changed);
+                }
+                if Timestamp::now().as_second() >= p.expires_at {
+                    return Err(Fault::Expired);
+                }
+                let data = probe.query()?;
+                devices = Some(fit::nvidia_inventory(&data)?);
+                if let Some(id) = device {
+                    fit = Some(self.fit_listing(
+                        model.as_deref(),
+                        None,
+                        *context,
+                        id,
+                        placement.as_deref(),
+                        data.as_slice(),
+                    )?);
+                }
+                (v.id, None)
+            }
             Input::RememberFit => {
                 let snapshot = self.capacity(&catalogue)?;
                 if bound(snapshot.baseline)? != p.baseline
@@ -2747,6 +2795,7 @@ impl Context {
                     | Input::ExportTails { .. }
                     | Input::SaveComparison { .. }
                     | Input::Forget { .. }
+                    | Input::ProbeNvidia { .. }
                     | Input::RememberFit
                     | Input::SourceAlerts { .. }
             ) {
@@ -2766,6 +2815,8 @@ impl Context {
             ollama_tag: matches!(input, Input::ImportOllama { .. })
                 .then(|| format!("reliquary/{id}")),
             model_ids,
+            devices,
+            fit,
             newly_fitting,
             observations,
             reused_bytes,

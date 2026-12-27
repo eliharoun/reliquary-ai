@@ -483,6 +483,25 @@ fn summary(p: &Plan) -> String {
             &port.unwrap_or(DEFAULT_PORT).to_string(),
         ),
         Input::DefaultVault { vault } => show_default(&mut rows, vault),
+        Input::ProbeNvidia {
+            sha256,
+            device,
+            placement,
+            model,
+            context,
+        } => {
+            rows.push(t("fit-probe-review"));
+            field(&mut rows, "fit-probe-pin", sha256);
+            if let (Some(id), Some(kind)) = (device, placement) {
+                field(&mut rows, "fit-probe-device", &format!("{id} {kind}"));
+            }
+            if let Some(name) = model {
+                field(&mut rows, "model-name", name)
+            }
+            if let Some(tokens) = context {
+                field(&mut rows, "fit-context", &tokens.to_string())
+            }
+        }
         Input::RememberFit => rows.push(t("fit-local")),
         Input::Register => {}
         Input::Undo => match &p.inverse {
@@ -820,6 +839,12 @@ pub(super) fn render(data: &Value, details: bool) -> String {
         if let Some(hash) = data.get("identity_sha256").and_then(Value::as_str) {
             field(&mut rows, "identity-sha256", hash);
             rows.push(t("retain-identity"));
+        }
+        if data.get("devices").is_some() {
+            rows.push(text(data));
+            if let Some(report) = data.get("fit") {
+                rows.push(text(report))
+            }
         }
         if let Some(items) = data.get("newly_fitting").and_then(Value::as_array) {
             rows.push(t(if items.is_empty() {

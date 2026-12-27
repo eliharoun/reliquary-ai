@@ -1068,3 +1068,102 @@ fn local_copy_and_runtime_share_one_reserve() -> Result<()> {
     assert!(sample.with_runtime(u64::MAX - copy, 0, free).is_err());
     Ok(())
 }
+
+#[test]
+fn nvidia_query_only_accepts_canonical_csv_and_one_explicit_placement() {
+    let rows = b"0, 4096, 1024\n1, 8192, 2048\n";
+    assert!(nvidia_inventory(rows).is_ok());
+    for bad in [
+        b"0, 4096, 1024".as_slice(),
+        b"0, 8, 9\n",
+        b"Available devices:\n  CUDA0: name (10 MiB, 9 MiB free)\n",
+        b"0, 8, 7\n0, 9, 8\n",
+    ] {
+        assert!(nvidia_inventory(bad).is_err());
+    }
+    for id in ["CUDA0", "nvidia01", "nvidia", "nvidia65536", "nvidia0\n"] {
+        assert!(!valid_nvidia_selection(Some(id), Some("dedicated")));
+    }
+    assert!(valid_nvidia_selection(None, None));
+    assert!(valid_nvidia_selection(Some("nvidia0"), Some("integrated")));
+    assert!(!valid_nvidia_selection(Some("nvidia0"), None));
+    assert!(!valid_nvidia_selection(None, Some("dedicated")));
+    assert!(!valid_nvidia_selection(Some("nvidia0"), Some("unified")));
+}
+
+fn valid_nvidia_selection(device: Option<&str>, placement: Option<&str>) -> bool {
+    match (device, placement) {
+        (None, None) => true,
+        (Some(id), Some("dedicated" | "integrated")) => id
+            .strip_prefix("nvidia")
+            .is_some_and(|suffix| suffix.parse::<u16>().is_ok_and(|n| n.to_string() == suffix)),
+        _ => false,
+    }
+}
+
+pub(super) fn nvidia_inventory(raw: &[u8]) -> Result<Vec<rlq_fit::DeviceMemory>> {
+    let devices = rlq_fit::inventory(raw).map_err(|_| Fault::Unsupported)?;
+    if devices.iter().any(|d| !d.id.starts_with("nvidia")) {
+        return Err(Fault::Unsupported);
+    }
+    Ok(devices)
+}
+
+pub(super) struct Probe {
+    #[cfg(target_os = "linux")]
+    utility: rlq_engine::supervision::Nvidia,
+    pub baseline: String,
+}
+
+impl Probe {
+    pub fn query(self) -> Result<Vec<u8>> {
+        #[cfg(target_os = "linux")]
+        {
+            self.utility.query().map_err(|_| Fault::Unsupported)
+        }
+        #[cfg(not(target_os = "linux"))]
+        Err(Fault::Unsupported)
+    }
+}
+
+impl Context {
+    pub(super) fn prepare_probe(&self, input: &Input) -> Result<Probe> {
+        if self.caller != "cli" {
+            return Err(Fault::Restricted);
+        }
+        let Input::ProbeNvidia {
+            sha256,
+            model,
+            context,
+            device,
+            placement,
+        } = input
+        else {
+            return Err(Fault::Invalid);
+        };
+        validate_identity_digest(sha256)?;
+        if !valid_nvidia_selection(device.as_deref(), placement.as_deref())
+            || context == &Some(0)
+            || (device.is_none() && (model.is_some() || context.is_some()))
+        {
+            return Err(Fault::Invalid);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let utility =
+                rlq_engine::supervision::Nvidia::open(sha256).map_err(|_| Fault::Unsupported)?;
+            let selected = model
+                .as_deref()
+                .map(|s| self.resolve(s).map(|(_, _, m)| m.id))
+                .transpose()?;
+            let baseline = digest(&(
+                "nvidia-smi-index-memory-v1",
+                utility.identity().map_err(|_| Fault::Unsupported)?,
+                selected,
+            ))?;
+            Ok(Probe { utility, baseline })
+        }
+        #[cfg(not(target_os = "linux"))]
+        Err(Fault::Unsupported)
+    }
+}

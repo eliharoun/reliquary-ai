@@ -198,6 +198,13 @@ pub enum Input {
     SourceAlerts {
         targets: Option<Vec<SourceTarget>>,
     },
+    ProbeNvidia {
+        sha256: String,
+        model: Option<String>,
+        context: Option<u64>,
+        device: Option<String>,
+        placement: Option<String>,
+    },
     RememberFit,
     DefaultVault {
         vault: Option<String>,
@@ -328,6 +335,7 @@ impl Input {
             Self::SaveComparison { .. } => "compare.save",
             Self::InstallClient { .. } => "mcp.install",
             Self::SourceAlerts { .. } => "settings.source_alerts",
+            Self::ProbeNvidia { .. } => "fit.nvidia",
             Self::RememberFit => "fit.remember",
             Self::Family { .. } => "save.family",
             Self::PackSave { .. } => "pack.save",
@@ -728,6 +736,10 @@ pub struct Event {
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Output {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub devices: Option<Vec<rlq_fit::DeviceMemory>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fit: Option<FitReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub source_bytes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub donor_bytes: Option<u64>,
@@ -1051,7 +1063,7 @@ pub fn device_inventory(input: impl std::io::Read) -> Result<DeviceInventory> {
     })
 }
 
-#[derive(Serialize, JsonSchema)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct FitReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub supplied_device: Option<String>,
@@ -1060,7 +1072,7 @@ pub struct FitReport {
     pub hypothetical: bool,
     pub measured: bool,
 }
-#[derive(Serialize, JsonSchema)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatInput {
     Unconfirmed,
@@ -1073,14 +1085,14 @@ pub struct ContextExceeded {
     pub requested: u64,
     pub maximum: u64,
 }
-#[derive(Clone, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct SmallerModel {
     pub model_id: String,
     pub name: String,
     pub context: u64,
     pub minimum_bytes: u64,
 }
-#[derive(Serialize, JsonSchema)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct FitRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub smaller_model: Option<SmallerModel>,

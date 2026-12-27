@@ -720,3 +720,8 @@ impl Drop for Job {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(any(test, target_os = "linux"))]
+mod nvidia;
+#[cfg(target_os = "linux")]
+pub use nvidia::Nvidia;

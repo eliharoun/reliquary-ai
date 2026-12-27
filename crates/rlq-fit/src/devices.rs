@@ -46,7 +46,7 @@ pub fn device_memory(line: &str) -> Result<(u64, u64), Error> {
     memory(total, free)
 }
 
-#[derive(serde::Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, serde::Serialize, schemars::JsonSchema)]
 pub struct DeviceMemory {
     pub id: String,
     pub total_bytes: u64,

@@ -45,6 +45,18 @@ def exercise(root):
         return {p:p.stat().st_mtime_ns for p in root.rglob("*")}
     before=snapshot()
     for binary in ["rlq","reliquary"]:
+        # Never execute a system helper during tests, even on NVIDIA hosts.
+        for options in [[],["--nvidia-device","nvidia0","--device-memory","dedicated"]]:
+            rejected=subprocess.run([Path("target/debug")/binary,"--vault",vault,"--json","fit",
+                                     "--probe-nvidia","0"*64,*options,"--dry-run"],
+                                    env=env,capture_output=True,timeout=45)
+            response=json.loads(rejected.stdout)
+            assert rejected.returncode==2 and response["action"]=="fit.nvidia",response
+            assert response["error"]["code"]=="UNSUPPORTED",response
+        run(binary,"fit","--probe-nvidia","bad","--yes",status=2)
+        run(binary,"fit","--probe-nvidia","0"*64,"--device-stdin","nvidia0","--yes",status=2)
+        run(binary,"fit","--nvidia-device","nvidia0","--device-memory","dedicated",status=2)
+        assert snapshot()==before
         result=subprocess.run([Path("target/debug")/binary,"--vault",vault,"--json","check","--drill"],
             env={"RELIQUARY_HOME":env["RELIQUARY_HOME"]},capture_output=True,timeout=45)
         assert result.returncode==6, result
