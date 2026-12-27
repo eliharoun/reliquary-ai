@@ -6,7 +6,7 @@ fn check(entries: &[(&str, &str, &str)], target: &str) -> Result<(), Error> {
     for (name, version, meta) in entries {
         pins.add(name, version, meta)?;
     }
-    pins.check("3.12.1", target)
+    pins.check("3.12.1", target, &[]).map(|_| ())
 }
 #[test]
 fn reject_missing_incompatible_and_remote_dependencies() {
@@ -57,5 +57,47 @@ fn use_requested_target_and_resolve_transitive_extras() -> Result<(), Error> {
         "Requires-Dist: absent ; python_version < '3.12'",
     ));
     check(&entries, WIN)?;
+    Ok(())
+}
+
+#[test]
+fn local_requirement_files_are_bounded_and_closed() -> Result<(), Error> {
+    let mut pins = Pins::default();
+    pins.add(
+        "parent",
+        "1.0",
+        "Provides-Extra: fast\nRequires-Dist: accelerator ; extra == 'fast'",
+    )?;
+    let verify = |entry: &str, shared: &str| {
+        let files = BTreeMap::from([
+            (ENTRY.to_owned(), entry.as_bytes().to_vec()),
+            ("shared.txt".to_owned(), shared.as_bytes().to_vec()),
+        ]);
+        pins.converter("3.12.1", MAC, &files)
+    };
+    assert_eq!(
+        verify(
+            "-r ./shared.txt\n--extra-index-url https://download.pytorch.org/whl/cpu\n",
+            "parent==1.0 # reviewed\nabsent ; sys_platform == 'win32'"
+        )?,
+        1
+    );
+    for bad in [
+        "parent==2",
+        "parent[fast]",
+        "absent",
+        "-r ../shared.txt",
+        "-r ./missing.txt",
+        "-r ./shared.txt",
+        "--extra-index-url https://example.invalid",
+        "--editable .",
+        "https://example.invalid",
+        "parent ; sys_platform == 'win32'",
+        "parent\\\n",
+        "",
+    ] {
+        assert!(verify("-r ./shared.txt", bad).is_err(), "{bad}");
+    }
+    assert!(pins.converter("3.12.1", MAC, &BTreeMap::new()).is_err());
     Ok(())
 }

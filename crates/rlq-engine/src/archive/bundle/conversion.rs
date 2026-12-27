@@ -123,8 +123,13 @@ impl Audit {
         }
         Ok(())
     }
-    pub(in crate::archive) fn dependencies(&self, python: &str, target: &str) -> Result<(), Error> {
-        self.pins.check(python, target)
+    pub(in crate::archive) fn dependencies(
+        &self,
+        python: &str,
+        target: &str,
+        files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<usize, Error> {
+        self.pins.converter(python, target, files)
     }
     pub(in crate::archive) fn finish(self) -> Result<(usize, u64), Error> {
         if !paths::distinct(self.wheels.iter().map(String::as_str)) {

@@ -40,6 +40,7 @@ pub struct SourcePlan<'a> {
     sig: Vec<u8>,
     stamp: Stamp,
     manifest: Source,
+    pub(super) requirements: BTreeMap<String, Vec<u8>>,
 }
 impl Source {
     fn assets(&self) -> Result<Assets, Failure> {
@@ -85,7 +86,12 @@ impl Source {
         }
         Ok(inv)
     }
-    fn audit(&self, input: &Directory, version: &str) -> Result<Stamp, Failure> {
+    fn audit(
+        &self,
+        input: &Directory,
+        version: &str,
+        collect: Option<&mut BTreeMap<String, Vec<u8>>>,
+    ) -> Result<Stamp, Failure> {
         let inv = self.inventory(version)?;
         let file = input.read(NAME)?;
         let stamp = Stamp::read(&file)?;
@@ -101,7 +107,30 @@ impl Source {
                 .map(|v| format!("sha256:{v}")),
             browser_download_url: String::new(),
         };
-        let report = inv.audit_tar_gz(&asset, &file).map_err(|_| Payload)?;
+        let report = if let Some(requirements) = collect {
+            let prefix = format!("llama.cpp-{}/requirements/", self.commit);
+            let mut remaining = 1usize << 20;
+            inv.stream_tar_gz(&asset, &file, |path, data| {
+                if let Some(name) = path.strip_prefix(&prefix)
+                    && !name.contains('/')
+                    && name.ends_with(".txt")
+                {
+                    remaining = remaining.checked_sub(data.len()).ok_or(Error::Limit)?;
+                    if !requirements.contains_key(name) && requirements.len() >= 128 {
+                        return Err(Error::Limit);
+                    }
+                    let dst = requirements.entry(name.into()).or_default();
+                    if dst.len().saturating_add(data.len()) > 65536 {
+                        return Err(Error::Limit);
+                    }
+                    dst.extend_from_slice(data);
+                }
+                Ok(())
+            })
+        } else {
+            inv.audit_tar_gz(&asset, &file)
+        }
+        .map_err(|_| Payload)?;
         if report.sha256 != self.asset_sha256 || Stamp::read(&file)? != stamp {
             return Err(Payload);
         }
@@ -110,12 +139,28 @@ impl Source {
 }
 impl<'a> SourcePlan<'a> {
     pub fn review(input: &'a Directory, version: &str, signer: &'a str) -> Result<Self, Failure> {
+        Self::inspect(input, version, signer, false)
+    }
+    pub(super) fn conversion(
+        input: &'a Directory,
+        version: &str,
+        signer: &'a str,
+    ) -> Result<Self, Failure> {
+        Self::inspect(input, version, signer, true)
+    }
+    fn inspect(
+        input: &'a Directory,
+        version: &str,
+        signer: &'a str,
+        collect: bool,
+    ) -> Result<Self, Failure> {
         let raw = bounded(input, "source.json", 4 << 20)?;
         let sig = bounded(input, "source.json.sig", 88)?;
         records::authenticate_runtime(signer, &raw, &sig).map_err(|_| Authentication)?;
         let manifest: Source = serde_json::from_value(records::parse(&raw).map_err(|_| Payload)?)
             .map_err(|_| Payload)?;
-        let stamp = manifest.audit(input, version)?;
+        let mut requirements = BTreeMap::new();
+        let stamp = manifest.audit(input, version, collect.then_some(&mut requirements))?;
         let plan = Self {
             input,
             signer,
@@ -123,6 +168,7 @@ impl<'a> SourcePlan<'a> {
             sig,
             stamp,
             manifest,
+            requirements,
         };
         plan.current()?;
         Ok(plan)

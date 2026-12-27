@@ -42,6 +42,7 @@ pub struct ConversionEvidence {
     pub manifest_sha256: String,
     pub python: String,
     pub packages: usize,
+    pub active_requirements: usize,
     pub bytes: u64,
     pub expanded_files: usize,
     pub expanded_bytes: u64,
@@ -151,6 +152,7 @@ pub struct ConversionPlan<'a> {
     stamps: BTreeMap<String, Stamp>,
     installed: bool,
     expanded: (usize, u64),
+    active_requirements: usize,
 }
 impl<'a> ConversionPlan<'a> {
     pub fn review(
@@ -179,7 +181,7 @@ impl<'a> ConversionPlan<'a> {
         records::authenticate_conversion(key, &raw, &sig).map_err(|_| Authentication)?;
         let kit: Kit = serde_json::from_value(records::parse(&raw).map_err(|_| Payload)?)
             .map_err(|_| Payload)?;
-        let trusted = SourcePlan::review(source, version, key)?;
+        let trusted = SourcePlan::conversion(source, version, key)?;
         kit.validate(version, target, &trusted)?;
         let payload = root.child("payload")?;
         let mut stamps = BTreeMap::new();
@@ -218,8 +220,8 @@ impl<'a> ConversionPlan<'a> {
             }
             stamps.insert(name.clone(), stamp);
         }
-        audit
-            .dependencies(&kit.python, &kit.target)
+        let active_requirements = audit
+            .dependencies(&kit.python, &kit.target, &trusted.requirements)
             .map_err(|_| Payload)?;
         let plan = Self {
             root,
@@ -233,6 +235,7 @@ impl<'a> ConversionPlan<'a> {
             payload,
             stamps,
             installed,
+            active_requirements,
             expanded: audit.finish().map_err(|_| Payload)?,
         };
         plan.current()?;
@@ -311,6 +314,7 @@ impl<'a> ConversionPlan<'a> {
             manifest_sha256: records::digest(&self.raw),
             python: self.kit.python.clone(),
             packages: self.kit.packages.len(),
+            active_requirements: self.active_requirements,
             bytes: self.kit.files.values().map(|f| f.size).sum(),
             expanded_files: self.expanded.0,
             expanded_bytes: self.expanded.1,

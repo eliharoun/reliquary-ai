@@ -1,5 +1,5 @@
 use super::*;
-const KEY: &str = "ed25519:BhNDG6XLF3pyZIN5ipxrwY9tnjoN07OplQGkrlA4FYE=";
+const KEY: &str = "ed25519:dYr5B/G1tYFh3DAazf/KJDwNZzaJM53j0sYujVygLZE=";
 const RAW: &[u8] = include_bytes!("conversion.json");
 const VERSION: &str = "v1.2.3";
 const TARGET: &str = "aarch64-apple-darwin";
@@ -13,9 +13,9 @@ fn private_kit_requires_signed_source_and_all_pins() -> Result<(), Failure> {
     let base = tmp.join(&leaf);
     let root = Directory::absolute(&tmp)?.mkdir(&leaf)?;
     let source = root.mkdir("source")?;
-    source.put_new("source.json", include_bytes!("../source/source.json"))?;
+    source.put_new("source.json", include_bytes!("source.json"))?;
     source.put_new("source.json.sig", include_bytes!("source.sig"))?;
-    source.put_new("source.tar.gz", include_bytes!("../source/source.tar.gz"))?;
+    source.put_new("source.tar.gz", include_bytes!("source.bin"))?;
     let input = root.mkdir("input")?;
     let payload = input.mkdir("payload")?;
     input.put_new("conversion.json", RAW)?;

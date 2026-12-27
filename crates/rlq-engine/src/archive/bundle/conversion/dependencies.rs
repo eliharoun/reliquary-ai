@@ -5,8 +5,10 @@ use pep508_rs::{
     Requirement, VersionOrUrl,
     pep440_rs::{Version, VersionSpecifiers},
 };
+use rlq_vault::paths;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+const ENTRY: &str = "requirements-convert_hf_to_gguf.txt";
 #[derive(Default)]
 pub(super) struct Pins {
     entries: BTreeMap<PackageName, Distribution>,
@@ -149,30 +151,85 @@ impl Pins {
         Ok(())
     }
 
-    pub(super) fn check(&self, python: &str, target: &str) -> Result<(), Error> {
+    pub(super) fn converter(
+        &self,
+        python: &str,
+        target: &str,
+        files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<usize, Error> {
+        let mut pending = vec![ENTRY];
+        let mut seen = BTreeSet::new();
+        let mut roots = Vec::new();
+        while let Some(file) = pending.pop() {
+            if seen.len() >= 32 || !seen.insert(file) {
+                return Err(Error::Unsafe);
+            }
+            let text = std::str::from_utf8(files.get(file).ok_or(Error::Content)?)
+                .map_err(|_| Error::Unsafe)?;
+            for line in text.lines() {
+                if line.len() > 512 || !line.is_ascii() || line.contains(['\\', '\0']) {
+                    return Err(Error::Unsafe);
+                }
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                let line = line
+                    .split_once(" #")
+                    .map_or(line, |(prefix, _)| prefix.trim_end());
+                if let Some(name) = line.strip_prefix("-r ./") {
+                    if !name.ends_with(".txt") || !paths::component(name) || pending.len() >= 32 {
+                        return Err(Error::Unsafe);
+                    }
+                    pending.push(name);
+                } else if line == "--extra-index-url https://download.pytorch.org/whl/cpu" {
+                    // An upstream acquisition hint only. Never follow a URL.
+                    continue;
+                } else {
+                    if roots.len() >= 512 || line.starts_with('-') {
+                        return Err(Error::Unsafe);
+                    }
+                    roots.push(requirement(line)?);
+                }
+            }
+        }
+        let active = self.check(python, target, &roots)?;
+        if active == 0 {
+            return Err(Error::Content);
+        }
+        Ok(active)
+    }
+    fn check(&self, python: &str, target: &str, roots: &[Requirement]) -> Result<usize, Error> {
         let env = environment(python, target)?;
         let interpreter = python.parse().map_err(|_| Error::Content)?;
         let mut queue: VecDeque<_> = self
             .entries
             .keys()
-            .map(|name| (name, None::<&ExtraName>))
+            .map(|name| (Some(name), None::<&ExtraName>))
             .collect();
+        queue.push_front((None, None));
+        let mut active_roots = 0;
         let mut seen = BTreeSet::new();
         let mut budget = 65536usize;
         while let Some((name, extra)) = queue.pop_front() {
             if !seen.insert((name, extra)) {
                 continue;
             }
-            let package = self.entries.get(name).ok_or(Error::Content)?;
-            if package
-                .python
-                .as_ref()
-                .is_some_and(|spec| !spec.contains(&interpreter))
-            {
-                return Err(Error::Content);
-            }
+            let requires = if let Some(name) = name {
+                let package = self.entries.get(name).ok_or(Error::Content)?;
+                if package
+                    .python
+                    .as_ref()
+                    .is_some_and(|spec| !spec.contains(&interpreter))
+                {
+                    return Err(Error::Content);
+                }
+                package.requires.as_slice()
+            } else {
+                roots
+            };
             let enabled = extra.map(std::slice::from_ref).unwrap_or_default();
-            for dep in &package.requires {
+            for dep in requires {
                 budget = budget.checked_sub(1).ok_or(Error::Limit)?;
                 let (active, warnings) = dep.evaluate_markers_and_report(&env, enabled);
                 // This parser also reports a lexical comparison for the
@@ -187,6 +244,9 @@ impl Pins {
                 if !active {
                     continue;
                 }
+                if name.is_none() {
+                    active_roots += 1;
+                }
                 let child = self.entries.get(&dep.name).ok_or(Error::Content)?;
                 if let Some(VersionOrUrl::VersionSpecifier(spec)) = &dep.version_or_url
                     && !spec.contains(&child.version)
@@ -197,16 +257,16 @@ impl Pins {
                     if !child.provides.contains(wanted) {
                         return Err(Error::Content);
                     }
-                    if !seen.contains(&(&dep.name, Some(wanted))) {
+                    if !seen.contains(&(Some(&dep.name), Some(wanted))) {
                         if queue.len() >= 4096 {
                             return Err(Error::Limit);
                         }
-                        queue.push_back((&dep.name, Some(wanted)));
+                        queue.push_back((Some(&dep.name), Some(wanted)));
                     }
                 }
             }
         }
-        Ok(())
+        Ok(active_roots)
     }
 }
 #[cfg(test)]

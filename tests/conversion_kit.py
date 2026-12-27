@@ -15,7 +15,7 @@ VERSION = "v1.2.3"
 def exercise(root):
     vault, source, kit = (root / name for name in ("vault", "source", "kit"))
     env = dict(HOME=str(root), RELIQUARY_HOME=str(root/"state"), RELIQUARY_OFFLINE="1")
-    signer = "ed25519:BhNDG6XLF3pyZIN5ipxrwY9tnjoN07OplQGkrlA4FYE="
+    signer = "ed25519:dYr5B/G1tYFh3DAazf/KJDwNZzaJM53j0sYujVygLZE="
 
     def signed(folder, name, raw, signature):
         (folder/name).write_bytes(raw)
@@ -32,8 +32,8 @@ def exercise(root):
 
     target = source/"macos-arm64-metal"
     target.mkdir(parents=True)
-    signed(source, "source.json", (FIX/"source/source.json").read_bytes(), "source.sig")
-    (source/"source.tar.gz").write_bytes((FIX/"source/source.tar.gz").read_bytes())
+    signed(source, "source.json", (FIX/"conversion/source.json").read_bytes(), "source.sig")
+    (source/"source.tar.gz").write_bytes((FIX/"conversion/source.bin").read_bytes())
     engine = (FIX/"stage/tar.json").read_bytes()
     signed(target, "engine.json", engine, "engine.sig")
     (target/json.loads(engine)["asset"]).write_bytes((FIX/"stage/tar.bin").read_bytes())
@@ -98,6 +98,7 @@ def exercise(root):
         assert item["source_present"] and not item["execution"]
         proof = item["evidence"]
         assert proof["recovery_verified"] and not proof["qualified"] and not proof["execution"]
+        assert proof["active_requirements"] == 1
         assert proof["expanded_files"] == 6 and 0 < proof["expanded_bytes"] < 4096
         assert proof["packages"] == 1 and proof["python"] == "3.12.1"
 
