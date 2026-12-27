@@ -62,7 +62,7 @@ def trial(root,provider,port,inventory,chat):
             if mode=="oversize":
                 self.send({"data":"x"*66000})
                 return
-            reply={"answer":"ok\u001b\u202e"}
+            reply={"answer":"o\u061c\u200ek\u001b\u202e\u2028\u2029"}
             if mode=="deny":
                 reply={"action":"apply_plan","input":{}}
             if mode in ("inventory","changed") and not ctx["observations"]:
@@ -95,7 +95,7 @@ def trial(root,provider,port,inventory,chat):
 
     with HTTPServer(("127.0.0.1",port),Handler) as server:
         Thread(target=server.serve_forever,daemon=True).start()
-        cmd=["target/debug/rlq","--vault",root/"vault","--json","ask","sentinel","--with",provider,
+        cmd=["target/debug/rlq","--vault",root/"vault","--json","ask","sen\u2028tin\u200fel","--with",provider,
              "--local-model",model,"--disclose-to",endpoint]
         env=dict(RELIQUARY_HOME=str(root/"home"),HTTP_PROXY="http://127.0.0.1:1",HF_TOKEN="fake")
         def run(*args,code=0):

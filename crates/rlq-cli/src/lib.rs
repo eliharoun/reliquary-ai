@@ -390,11 +390,7 @@ fn safe(s: &str) -> String {
     for c in s.chars() {
         // These controls are all in the BMP. JSON escapes also keep the
         // human-readable details view parseable without changing field values.
-        if c.is_control()
-            || matches!(c,
-            '\u{061c}' | '\u{200e}' | '\u{200f}' |
-            '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        {
+        if is_display_control(c) {
             shown.push_str(&format!("\\u{:04x}", c as u32));
         } else {
             shown.push(c);

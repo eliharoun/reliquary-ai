@@ -23,9 +23,18 @@ pub fn strict_object(raw: &[u8]) -> Result<Value> {
     }
     rlq_vault::records::parse(raw).map_err(|_| Fault::Invalid)
 }
+/// Terminal control codes, explicit directional formatting and line separators.
+/// Callers render escapes for display, strip prose or reject changed arguments.
+pub fn is_display_control(c: char) -> bool {
+    c.is_control()
+        || matches!(c,
+        '\u{061c}' | '\u{200e}' | '\u{200f}' |
+        '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 pub fn clean_field(s: &str) -> String {
     s.chars()
-        .filter(|c| !c.is_control() && !matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+        .filter(|&c| !is_display_control(c))
         .take(2000)
         .collect()
 }
@@ -164,4 +173,28 @@ fn f30_strict_output() {
         assert!(parse_reply(raw.as_bytes()).is_err());
     }
     assert_eq!(clean_field(&"x".repeat(2500)).len(), 2000);
+}
+
+#[test]
+fn helper_controls_are_removed_from_prose_and_rejected_in_arguments() -> Result<()> {
+    for c in [
+        '\u{061c}', '\u{200e}', '\u{200f}', '\u{2028}', '\u{2029}', '\u{202e}', '\u{2066}',
+        '\u{2069}', '\n', '\u{85}',
+    ] {
+        let prose = format!("模型{c}é");
+        assert_eq!(clean_field(&prose), "模型é");
+        assert!(ask_status(&c.to_string(), Some("ollama")).is_err());
+        let raw = json!({"question":prose}).to_string();
+        assert!(
+            matches!(parse_reply(raw.as_bytes())?,Reply::Question{question} if question=="模型é")
+        );
+        let request =
+            json!({"action":"plan_set","input":{"size":format!("4{c}GB"),"uses":"coding"}});
+        assert!(matches!(
+            parse_reply(request.to_string().as_bytes()),
+            Err(Fault::Restricted)
+        ));
+    }
+    assert_eq!(clean_field(&"🤝".repeat(2001)).chars().count(), 2000);
+    Ok(())
 }

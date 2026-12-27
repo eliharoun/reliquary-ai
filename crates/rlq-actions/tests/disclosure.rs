@@ -86,7 +86,7 @@ fn review_every_external_payload() -> Result<()> {
     let result = cx.external_ask(
         &target(),
         scope(true),
-        "question\u{1b}",
+        "ques\u{2028}tion\u{1b}\u{061c}\u{200f}",
         |review| {
             assert_eq!(review.target.recipient, "example.invalid");
             assert!(
