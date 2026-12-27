@@ -1901,10 +1901,20 @@ impl Context {
         let mut fit = None;
         let mut rescue = None;
         let mut identity_sha256 = None;
+        let deletion_authority = |v: &Vault| {
+            named(&self.vault, v)?;
+            if p.vault_id != Some(v.id.to_string())
+                || (p.device, p.directory) != (v.root.identity().device, v.root.identity().inode)
+            {
+                return Err(Failure::io(ErrorKind::InvalidData));
+            }
+            Ok(())
+        };
         let (vault_id, model_id) = match effective {
             Input::FinishDeletion { model } => {
                 let v = self.open()?;
-                let tx = v.writer(host)?;
+                let verify = || deletion_authority(&v);
+                let tx = v.guarded_writer(host, &verify)?;
                 let review = disposal::review(&v, &local, &catalogue, model)?;
                 if self.caller != "cli"
                     || !p.permanent
@@ -1920,6 +1930,7 @@ impl Context {
                     return Err(Fault::Changed);
                 }
                 review.target.apply(&v, &tx, id, || {
+                    tx.verify()?;
                     if Timestamp::now().as_second() >= p.expires_at {
                         return Err(Failure::io(ErrorKind::TimedOut));
                     }
@@ -2774,7 +2785,8 @@ impl Context {
             }
             Input::Destroy { .. } | Input::EmptyTrash { .. } => {
                 let v = self.open()?;
-                let tx = v.writer(host)?;
+                let verify = || deletion_authority(&v);
+                let tx = v.guarded_writer(host, &verify)?;
                 let (selected, targets) = self.deletion_set(&v, &local, &catalogue, input)?;
                 if selected != p.deletions
                     || !p.permanent
@@ -2794,16 +2806,19 @@ impl Context {
                         return Err(Fault::Expired);
                     }
                     let key = v.id.to_string();
+                    tx.verify()?;
                     disposal::prepare(&local, &mut catalogue, &v, p, entry, &target)?;
                     emit("delete-intent", None, 0);
                     target.apply(&v, &local, &tx, id, || {
                         emit("delete-staged", None, 0);
+                        tx.verify()?;
                         disposal::retire(&mut catalogue, &key)
                             .and_then(|_| disposal::persist(&local, &catalogue))
                             .map_err(|_| Failure::io(ErrorKind::InvalidData))?;
                         emit("delete-retired", None, 0);
                         Ok(())
                     })?;
+                    tx.verify()?;
                     catalogue
                         .model_removals
                         .remove(&format!("{key}/{}", entry.model.id))
@@ -2816,13 +2831,15 @@ impl Context {
             }
             Input::Remove { model } => {
                 let (v, d, m, c) = self.scan(model)?;
-                let tx = v.writer(host)?;
+                let verify = || named(&self.vault, &v);
+                let tx = v.guarded_writer(host, &verify)?;
                 if bound(digest(&(&m, &c.observation))?)? != p.baseline
                     || disk::inspect(&v, &local, &d)? != c
                     || !c.intact()
                 {
                     return Err(Fault::Changed);
                 }
+                maintenance(&v, &d, &c).map_err(|_| Fault::Changed)?;
                 let (group, leaf) = m.location.split_once('/').ok_or(Fault::Invalid)?;
                 let parent = v.models.child(group)?;
                 parent.require_vault_write()?;
@@ -2833,10 +2850,16 @@ impl Context {
                     vault: v.id.to_string(),
                     original: m.clone(),
                     leaf: name.clone(),
-                    observation: c.observation,
+                    observation: c.observation.clone(),
                 };
+                if Timestamp::now().as_second() >= p.expires_at {
+                    return Err(Fault::Expired);
+                }
+                tx.verify()?;
                 prepare_move(&local, &mut catalogue, &item, id, &d, false)?;
                 tx.record(id, rlq_vault::fsx::Phase::Intent, "remove")?;
+                maintenance(&v, &d, &c).map_err(|_| Fault::Changed)?;
+                tx.verify()?;
                 parent.promote(leaf, d.identity(), &v.trash, &name)?;
                 emit("promoted", None, total);
                 catalogue.pending.remove(&item.vault);
@@ -2847,7 +2870,8 @@ impl Context {
             }
             Input::Undo => {
                 let v = self.open()?;
-                let tx = v.writer(host)?;
+                let verify = || named(&self.vault, &v);
+                let tx = v.guarded_writer(host, &verify)?;
                 let idx = catalogue
                     .trash
                     .iter()
@@ -2864,7 +2888,9 @@ impl Context {
                 }
                 let d = v.trash.child(&item.leaf)?;
                 let c = disk::inspect(&v, &local, &d)?;
-                if c.observation != item.observation
+                maintenance(&v, &d, &c).map_err(|_| Fault::Changed)?;
+                if bound(digest(&item)?)? != p.baseline
+                    || c.observation != item.observation
                     || !c.intact()
                     || item.vault != v.id.to_string()
                     || c.pin.model.to_string() != item.original.id
@@ -2879,8 +2905,14 @@ impl Context {
                 let parent = v.models.child(group)?;
                 parent.require_vault_write()?;
                 v.trash.require_vault_write()?;
+                if Timestamp::now().as_second() >= p.expires_at {
+                    return Err(Fault::Expired);
+                }
+                tx.verify()?;
                 prepare_move(&local, &mut catalogue, &item, id, &d, true)?;
                 tx.record(id, rlq_vault::fsx::Phase::Intent, "undo")?;
+                maintenance(&v, &d, &c).map_err(|_| Fault::Changed)?;
+                tx.verify()?;
                 v.trash.promote(&item.leaf, d.identity(), &parent, leaf)?;
                 emit("promoted", None, total);
                 catalogue.pending.remove(&item.vault);

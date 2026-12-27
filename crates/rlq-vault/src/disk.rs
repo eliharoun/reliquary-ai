@@ -2524,16 +2524,21 @@ impl Disposal {
         v.staging.controlled()?;
         self.dir.checked_tree(&self.files)?;
         let name = format!("delete-{job}-{}", self.check.pin.model);
-        tx.verify()?;
+        let verify = || {
+            tx.verify()?;
+            ensure(local.pin(v.id, self.check.pin.model)?.as_ref() == Some(&self.check.pin))
+        };
+        verify()?;
         parent.promote(&self.leaf, self.dir.identity(), &v.staging, &name)?;
         let moved = v.staging.child(&name)?;
         ensure(
             moved.identity() == self.dir.identity() && inspect(v, local, &moved)? == self.check,
         )?;
         // Catalogue retirement must be durable before the first unlink.
+        verify()?;
         staged()?;
-        tx.verify()?;
-        moved.unlink_checked(&self.files, || tx.verify())
+        verify()?;
+        moved.unlink_checked(&self.files, verify)
     }
 }
 

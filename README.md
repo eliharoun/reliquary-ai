@@ -1141,7 +1141,7 @@ Use ordinary `remove MODEL` to retain the ability to undo. To preview
 permanent removal use `remove MODEL --now --dry-run`. Preview an exact trash
 entry with `trash empty --model ID --dry-run`. Omitting the model selects all
 catalogued trash on the selected vault. Review each ID, size and last check.
-A historical copy may be stale or offline.
+A historical copy may be stale or offline. Keep the approving profile and vault in place during removal, undo and cleanup. If either changes, inspect the current location of each model before approving a new plan.
 
 Interactive deletion requires typing the displayed model ID for one item
 or the vault ID for a batch. In a script both `--yes` and `--permanently`

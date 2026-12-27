@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import time
+from profile_change import change_host
 
 
 def trial(root):
@@ -18,7 +19,7 @@ def trial(root):
     for vault in (a,b):
         run("vault","create","--yes",vault=vault)
     src.mkdir()
-    (src/"weights").write_bytes(b"tiny")
+    (src/"weights").write_bytes(b"a"*(1<<20))
     model=run("add",src,"--yes")["model_id"]
     peer=run("copy",b,"--model",model,"--yes")["vault_id"]
     extra=root/"extra"
@@ -69,8 +70,19 @@ def trial(root):
     pin.chmod(0o644)
     assert run(*remove,"--dry-run",code=6)["code"]=="CHECK_INCOMPLETE"
     pin.chmod(0o600)
+    def interrupt(*args):
+        files = {f: f.read_bytes() for f in a.rglob("weights")}
+        assert len(files)==2
+        change_host(env, a, a, *args)
+        assert files == {f: f.read_bytes() for f in a.rglob("weights")}, args
+    interrupt(*remove)
+    interrupt(*remove, "--now", "--permanently")
+    run(*remove,"--yes")
+    interrupt("undo")
+    run("undo","--yes")
     run(*remove,"--yes")
     empty=("trash","empty","--model",model)
+    interrupt(*empty, "--permanently")
     saved.write_text(json.dumps(preview(*empty)))
     passed.write_text(json.dumps(old))
     assert run("--apply-plan",saved,"--yes","--permanently",*empty,code=4)["code"]=="PLAN_CHANGED"
