@@ -277,9 +277,10 @@ impl Context {
                 let bytes =
                     exchange(request.endpoint, Some(&request.body)).map_err(|_| Fault::Offline)?;
                 verify_provider()?;
-                if let Ok(response) = crate::strict_object(&bytes)
-                    && (response.get("model").and_then(Value::as_str) != Some(model)
-                        || remote(&response))
+                // Provider identity must be unambiguous before malformed model
+                // output can consume the one dialogue retry.
+                let response = crate::strict_object(&bytes).map_err(|_| Fault::Restricted)?;
+                if response.get("model").and_then(Value::as_str) != Some(model) || remote(&response)
                 {
                     return Err(Fault::Restricted);
                 }
@@ -297,16 +298,25 @@ impl Context {
 
 #[cfg(feature = "https")]
 pub(super) fn remote(item: &Value) -> bool {
-    [
-        "remote_host",
-        "remote_model",
-        "remote",
-        "cloud",
-        "remoteHost",
-        "remoteModel",
-    ]
-    .iter()
-    .any(|k| item.get(*k).is_some())
+    // Inspect structured metadata including provider-specific wrappers.
+    // Never reinterpret a prompt or answer string as provider metadata.
+    match item {
+        Value::Object(fields) => fields.iter().any(|(key, value)| {
+            [
+                "remote_host",
+                "remote_model",
+                "remote",
+                "cloud",
+                "remoteHost",
+                "remoteModel",
+            ]
+            .iter()
+            .any(|name| key.eq_ignore_ascii_case(name))
+                || remote(value)
+        }),
+        Value::Array(items) => items.iter().any(remote),
+        _ => false,
+    }
 }
 #[cfg(feature = "https")]
 pub(super) fn loaded(provider: &str, model: &str, doc: &Value) -> Result<String> {
@@ -320,7 +330,14 @@ pub(super) fn loaded(provider: &str, model: &str, doc: &Value) -> Result<String>
         .ok_or(Fault::Invalid)?
     {
         let identity = if provider == "ollama" {
-            if item.get("model").and_then(Value::as_str) != Some(model) {
+            let selected = item.get("model").and_then(Value::as_str) == Some(model);
+            if item
+                .get("name")
+                .is_some_and(|name| (name.as_str() == Some(model)) != selected)
+            {
+                return Err(Fault::Restricted);
+            }
+            if !selected {
                 continue;
             }
             item.get("digest")
@@ -341,12 +358,10 @@ pub(super) fn loaded(provider: &str, model: &str, doc: &Value) -> Result<String>
                 .ok_or(Fault::Invalid)?
                 .iter()
                 .filter(|v| v.get("id").and_then(Value::as_str) == Some(model));
-            let Some(instance) = instances.next() else {
+            if instances.next().is_none() {
                 continue;
-            };
-            if instances.next().is_some()
-                || remote(instance)
-                || item.get("type").and_then(Value::as_str) != Some("llm")
+            }
+            if instances.next().is_some() || item.get("type").and_then(Value::as_str) != Some("llm")
             {
                 return Err(Fault::Restricted);
             }
@@ -355,7 +370,7 @@ pub(super) fn loaded(provider: &str, model: &str, doc: &Value) -> Result<String>
                 .filter(|s| !s.is_empty())
                 .ok_or(Fault::Restricted)?
         };
-        if remote(item) || found.replace(identity.to_owned()).is_some() {
+        if found.replace(identity.to_owned()).is_some() {
             return Err(Fault::Restricted);
         }
     }

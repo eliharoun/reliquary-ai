@@ -9,7 +9,6 @@ fn event(tag: &str, row: Value) -> std::result::Result<Value, Denied> {
     let msg = row.get("message").ok_or(Denied::BadRequest)?;
     if row.get("model").and_then(Value::as_str) != Some(tag)
         || helper::remote(&row)
-        || helper::remote(msg)
         || row.get("error").is_some()
         || msg.get("role").and_then(Value::as_str) != Some("assistant")
         || ["tool_calls", "function_call", "refusal", "images"]

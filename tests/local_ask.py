@@ -21,7 +21,7 @@ def trial(root,provider,port,inventory,chat):
         def log_message(self,*args):
             pass
         def send(self,doc):
-            body=json.dumps(doc).encode()
+            body=doc if isinstance(doc, bytes) else json.dumps(doc).encode()
             self.send_response(200)
             self.send_header("Content-Type","application/json")
             self.send_header("Content-Length",str(len(body)))
@@ -40,6 +40,13 @@ def trial(root,provider,port,inventory,chat):
                 item.update(digest="b"*64,key="changed")
             if mode=="remote":
                 item["remote_host"]="external"
+            if mode=="nested-inventory" or (mode=="nested-changed" and len(requests)>1):
+                item["details"]={"providers":[{"RemoteModel":"external"}]}
+            if mode=="ambiguous-name":
+                item["name"]=model
+                item["model"]="other"
+            if mode=="name-conflict":
+                item["name"]="other"
             payload={"models":[item]}
             if mode=="remote-inventory":
                 payload["remote"]=True
@@ -90,8 +97,18 @@ def trial(root,provider,port,inventory,chat):
                 (root/"vault").rename(root/"displaced")
                 (root/"replacement").rename(root/"vault")
             msg={"role":"assistant","content":json.dumps(reply)}
-            self.send({"model":model,"done":True,"message":msg} if provider=="ollama" else
-                {"model":model,"choices":[{"finish_reason":"stop","message":msg}]})
+            if mode=="nested-reply":
+                msg["metadata"]={"source":[{"remote_host":"external"}]}
+            if mode=="ordinary-text":
+                msg["content"]=json.dumps({"answer":"remote_host cloud"})
+            if mode=="malformed-reply" and len(requests)==2:
+                msg["content"]="{"
+            envelope={"model":model,"done":True,"message":msg} if provider=="ollama" else {
+                "model":model,"choices":[{"finish_reason":"stop","message":msg}]}
+            if mode=="ambiguous":
+                self.send(b'{"model":"external",'+json.dumps(envelope).encode()[1:])
+                return
+            self.send(envelope)
 
     with HTTPServer(("127.0.0.1",port),Handler) as server:
         Thread(target=server.serve_forever,daemon=True).start()
@@ -183,9 +200,21 @@ def trial(root,provider,port,inventory,chat):
         run(code=10)
         assert not requests
         cmd[-1]=endpoint
-        for mode in ("unknown","remote","remote-inventory"):
+        for mode in ("unknown","remote","remote-inventory","nested-inventory"):
             run(code=10)
             assert requests==[(inventory,None)]
+        for mode in ("nested-reply","ambiguous","nested-changed"):
+            run("--allow-inventory",code=10)
+            assert [r[0] for r in requests]==[inventory,chat,inventory]
+        mode="ordinary-text"
+        assert run()["reply"]=={"answer":"remote_host cloud"}
+        mode="malformed-reply"
+        assert run()["reply"]=={"answer":"ok"}
+        assert [r[0] for r in requests]==[inventory,chat,inventory]*2
+        if provider=="ollama":
+            for mode in ("name-conflict","ambiguous-name"):
+                run(code=10)
+                assert requests==[(inventory,None)]
         mode="answer"
         assert run()["reply"]=={"answer":"ok"}
         assert [r[0] for r in requests]==[inventory,chat,inventory] and not requests[1][1]["permitted"]
