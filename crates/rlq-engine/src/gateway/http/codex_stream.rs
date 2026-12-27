@@ -1,16 +1,10 @@
 //! Fail closed on unexpected Responses events, including tool requests.
 //! Re-encode only accepted JSON, never forwarding unchecked SSE lines.
-use super::{Body, Denied, Reply};
-use axum::body::Bytes;
-use futures_util::{StreamExt, stream};
+use super::{
+    Denied, Reply,
+    text_stream::{self, LIMIT, Protocol},
+};
 use serde_json::Value;
-use std::io;
-
-const LIMIT: usize = 1024 * 1024;
-fn invalid() -> io::Error {
-    io::ErrorKind::InvalidData.into()
-}
-
 #[derive(Default)]
 struct Turn {
     response: Option<String>,
@@ -30,7 +24,10 @@ fn message(v: &Value) -> Option<&Vec<Value>> {
     id(v)?;
     v.get("content")?.as_array()
 }
-impl Turn {
+impl Protocol for Turn {
+    fn complete(&self) -> bool {
+        self.complete
+    }
     fn accept(&mut self, v: &Value) -> Option<()> {
         if self.complete {
             return None;
@@ -92,7 +89,8 @@ impl Turn {
         }
         Some(())
     }
-
+}
+impl Turn {
     fn check_message(&self, item: &Value) -> Option<()> {
         let [part] = message(item)?.as_slice() else {
             return None;
@@ -104,89 +102,19 @@ impl Turn {
             && part.get("text")?.as_str()? == self.text)
             .then_some(())
     }
-
-    fn frame(&mut self, raw: &[u8]) -> Option<Bytes> {
-        let text = std::str::from_utf8(raw).ok()?;
-        let mut lines = text.lines();
-        let event = lines.next()?.strip_prefix("event: ")?;
-        let data = lines.next()?.strip_prefix("data: ")?;
-        if !lines.next()?.is_empty() || lines.next().is_some() {
-            return None;
-        }
-        let doc = rlq_vault::records::parse(data.as_bytes()).ok()?;
-        if doc.get("type")?.as_str()? != event {
-            return None;
-        }
-        self.accept(&doc)?;
-        Some(Bytes::from(format!("event: {event}\ndata: {doc}\n\n")))
-    }
 }
-
 pub(super) fn filter(reply: Reply) -> Result<Reply, Denied> {
-    let Reply::Events(body) = reply else {
-        return Err(Denied::Unavailable);
-    };
-    let state = (
-        body.into_data_stream(),
-        Bytes::new(),
-        0usize,
-        Turn::default(),
-    );
-    let result = stream::try_unfold(
-        state,
-        |(mut stream, mut chunk, mut size, mut turn)| async move {
-            if turn.complete {
-                return Ok(None);
-            }
-            let mut frame = Vec::new();
-            loop {
-                if chunk.is_empty() {
-                    let Some(part) = stream.next().await else {
-                        return Err(invalid());
-                    };
-                    chunk = part.map_err(|_| invalid())?;
-                    size = size
-                        .checked_add(chunk.len())
-                        .filter(|n| *n <= 16 * LIMIT)
-                        .ok_or_else(invalid)?;
-                    if chunk.is_empty() {
-                        continue;
-                    }
-                }
-                let count = chunk
-                    .iter()
-                    .position(|&b| b == b'\n')
-                    .map_or(chunk.len(), |pos| pos + 1);
-                if count > LIMIT - frame.len() {
-                    return Err(invalid());
-                }
-                frame.extend_from_slice(&chunk.split_to(count));
-                if frame.ends_with(b"\n\n") || frame.ends_with(b"\r\n\r\n") {
-                    let bytes = turn.frame(&frame).ok_or_else(invalid)?;
-                    // The client may stop reading immediately after completion.
-                    // Confirm EOF before emitting its final success event.
-                    if turn.complete {
-                        if !chunk.is_empty() {
-                            return Err(invalid());
-                        }
-                        while let Some(part) = stream.next().await {
-                            if !part.map_err(|_| invalid())?.is_empty() {
-                                return Err(invalid());
-                            }
-                        }
-                    }
-                    return Ok(Some((bytes, (stream, chunk, size, turn))));
-                }
-            }
-        },
-    );
-    Ok(Reply::Events(Body::from_stream(result)))
+    text_stream::filter(reply, Turn::default())
 }
 
 #[cfg(all(test, unix))]
 #[test]
-fn only_one_complete_assistant_message() -> io::Result<()> {
+fn only_one_complete_assistant_message() -> std::io::Result<()> {
+    use super::Body;
     use super::client_fixture::RESPONSES;
+    use axum::body::Bytes;
+    use futures_util::stream;
+    use std::io;
     tokio::runtime::Builder::new_current_thread()
         .build()?
         .block_on(async {

@@ -90,7 +90,7 @@ fn exercise(route: &'static str) -> io::Result<()> {
         })
 }
 
-const EVENTS: &str = r#"event: message_start
+pub(super) const EVENTS: &str = r#"event: message_start
 data: {"type":"message_start","message":{"id":"msg_fixture","type":"message","role":"assistant","model":"sample","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":2,"output_tokens":0}}}
 
 event: content_block_start
@@ -126,3 +126,55 @@ event: response.completed
 data: {"type":"response.completed","response":{"id":"resp_fixture","status":"completed","output":[{"type":"message","id":"msg_fixture","role":"assistant","content":[{"type":"output_text","text":"synthetic-route-ok"}]}]}}
 
 "#;
+
+#[test]
+#[ignore = "requires disposable loopback sockets"]
+fn socket_policy_claude_text() -> io::Result<()> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(check_claude_reply())
+}
+async fn check_claude_reply() -> io::Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let server = Listener::bind(0, "sample").await?;
+    let address = server.gateway.bind_address();
+    let key = server
+        .gateway
+        .private_key()
+        .ok_or(io::ErrorKind::InvalidData)?;
+    let body=serde_json::json!({"model":"sample","tools":[],"metadata":{"user_id":"private"},"max_tokens":16,
+            "stream":true,"system":[{"type":"text","text":"sys"}],
+            "messages":[{"role":"user","content":[{"type":"text","text":"hello"}]}]}).to_string();
+    for (valid, events) in [
+        (true, EVENTS.to_owned()),
+        (false, EVENTS.replace("text_delta", "input_json_delta")),
+        (false, EVENTS.replace("sample", "other")),
+    ] {
+        let input = format!(
+            "POST /v1/messages?beta=true HTTP/1.1\r\nHost: {address}\r\nX-Api-Key: {key}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let client = tokio::spawn(async move {
+            let mut stream = tokio::net::TcpStream::connect(address).await?;
+            stream.write_all(input.as_bytes()).await?;
+            let mut out = String::new();
+            stream.read_to_string(&mut out).await?;
+            Ok::<_, io::Error>(out)
+        });
+        let result = server
+            .serve_one(&["/v1/messages"], async |call| {
+                assert_eq!(call.route, "/v1/messages");
+                Ok(Reply::Events(Body::from(events.clone())))
+            })
+            .await;
+        let out = client.await??;
+        assert!(!out.contains("input_json_delta") && !out.contains("other"));
+        assert_eq!(out.contains("event: message_stop"), valid);
+        if valid {
+            result?;
+            assert!(out.contains("synthetic-route-ok"));
+        }
+    }
+    Ok(())
+}

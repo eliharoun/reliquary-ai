@@ -9,10 +9,12 @@ use hyper_util::rt::TokioIo;
 use std::{convert::Infallible, net::Ipv4Addr, time::Duration};
 use tokio::{net::TcpListener, time::timeout};
 
+mod claude_stream;
 mod codex_stream;
 mod delivery;
 mod errors;
 pub mod scheduled;
+mod text_stream;
 
 pub enum Reply {
     Json(Body),
@@ -99,10 +101,13 @@ impl Listener {
         let service = service_fn(|request: Request<Incoming>| async {
             let result =
                 match timeout(Duration::from_secs(10), decode(gateway, request, supported)).await {
-                    Ok(Ok(dispatch)) if gateway.codex_text => {
+                    Ok(Ok((dispatch, Some(turn)))) => backend(dispatch)
+                        .await
+                        .and_then(|reply| text_stream::filter(reply, turn)),
+                    Ok(Ok((dispatch, None))) if gateway.codex_text => {
                         backend(dispatch).await.and_then(codex_stream::filter)
                     }
-                    Ok(Ok(dispatch)) => backend(dispatch).await,
+                    Ok(Ok((dispatch, None))) => backend(dispatch).await,
                     Ok(Err(error)) => Err(error),
                     Err(_) => Err(Denied::Limit),
                 };
@@ -172,7 +177,7 @@ async fn decode<'a>(
     gateway: &'a Gateway,
     request: Request<Incoming>,
     supported: &[&str],
-) -> Result<Dispatch<'a>, Denied> {
+) -> Result<(Dispatch<'a>, Option<claude_stream::Turn>), Denied> {
     let (parts, body) = request.into_parts();
     if parts.uri.authority().is_some()
         || parts.headers.contains_key("expect")
@@ -201,7 +206,16 @@ async fn decode<'a>(
     let bytes = to_bytes(Body::new(body), super::BODY_LIMIT)
         .await
         .map_err(|_| Denied::Limit)?;
-    authorized.finish(&bytes)
+    let claude = authorized.claude_text;
+    let dispatch = authorized.finish(&bytes)?;
+    let turn = if claude {
+        Some(claude_stream::Turn::new(
+            dispatch.body.as_ref().ok_or(Denied::BadRequest)?,
+        )?)
+    } else {
+        None
+    };
+    Ok((dispatch, turn))
 }
 
 #[cfg(test)]

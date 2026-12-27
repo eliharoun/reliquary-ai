@@ -237,6 +237,19 @@ With the gateway-http feature, Listener::bind uses IPv4 loopback exclusively. Th
 
 The only query exception is exactly `POST /v1/messages?beta=true` for the Claude Code text adapter. Require the same authentication, supported Messages route, strict JSON and allowed model as plain Messages. Require streaming, 1–8192 output tokens, an empty tools array and metadata containing only a user ID of 1–4096 bytes. Discard both fields. Accept 1–1024 text blocks in the system prompt and each user or assistant message. Join consecutive blocks within each field using two newlines. For the 2.1.358 single-print request only, discard a second message after a single user message when its only fields are role "system" and a string content of at most 16,384 bytes starting with `# Environment` plus LF and nonblank details. Never append these details to the user text or system prompt. Reject all other system messages inside this message array. Reject extra fields, media and tool blocks. Revalidate the normalized request and forward to the plain route without any query.
 
+For this exact beta query, retain the approved model and requested output
+token maximum across dispatch. Require a streamed assistant message naming
+that model, one text block at index zero, nonempty text deltas, a block stop,
+an end-turn delta with positive reported output usage within the request
+limit and a final message stop. These are reported counts, not a local token
+measurement. Validate the reviewed fields and order before forwarding each
+event. Reject tools, thinking, extra fields, other models and malformed
+frames. A fixed scheduler heartbeat can pass between frames. Use the same
+1 MiB frame and accumulated text limits, 16 MiB total and EOF check as the
+Codex filter. Earlier valid text may have reached the client when a later
+event fails. Never send a successful stop after a failed check. Plain
+Messages without the beta query keeps its own protocol.
+
 The optional `Listener::codex_text` and `Session::codex_text` modes restrict a dedicated gateway to a single-turn Codex 0.138.0 Responses protocol. The approved route and model must already be in scope. Accept only the tested streaming profile with storage off, text-only developer and user messages and the exact digest of its three residual built-in declarations. Remove the declarations, tool options, installation ID, cache key and empty options before dispatch. Preserve the instructions and distinct roles. Recheck the normalized shape before supervised forwarding. Ordinary gateway sessions continue to reject structured Responses inputs.
 
 In this mode the response filter checks event structure, order, identifiers, assistant role and exact agreement between deltas and completed text. It limits frames and accumulated text to 1 MiB each and the stream to 16 MiB. It emits only validated text events and waits for EOF before reporting completion. Extra events, function calls, media, truncated streams and unknown fields abort the stream. The exact protocol is tested with a synthetic backend. A runtime with additional event fields requires independent review before use.
