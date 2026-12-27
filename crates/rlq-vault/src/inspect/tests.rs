@@ -14,6 +14,7 @@ struct Fixture {
     length: Option<u64>,
     bad: BTreeSet<u64>,
     fault: bool,
+    change_after: Option<u64>,
     extra: bool,
     seeds: Vec<u64>,
     wipe: Option<std::ops::Range<u64>>,
@@ -46,7 +47,10 @@ impl Snapshot for Fixture {
     }
     fn read_exact(&self, path: &str, offset: u64, out: &mut [u8]) -> Result<()> {
         self.reads.set(self.reads.get() + out.len() as u64);
-        if self.fault {
+        let changed = self
+            .change_after
+            .is_some_and(|limit| self.reads.get() > limit);
+        if self.fault && (self.change_after.is_none() || changed) {
             return Err(Error::Io(io::ErrorKind::PermissionDenied));
         }
         if path == FILE {
@@ -70,6 +74,9 @@ impl Snapshot for Fixture {
                     .get(start..start + out.len())
                     .ok_or(Error::Conflict)?,
             );
+        }
+        if changed {
+            out.fill(0);
         }
         Ok(())
     }
@@ -133,6 +140,7 @@ fn fixture(size: u64) -> Result<Fixture> {
         length: Some(size),
         bad: BTreeSet::new(),
         fault: false,
+        change_after: None,
         extra: false,
     })
 }
@@ -569,5 +577,70 @@ fn f11_f13_two_damaged_copies() -> Result<()> {
     );
     assert_eq!(src.bad, (112..320).collect());
     assert_eq!(donor.bad, (114..322).collect());
+    Ok(())
+}
+
+#[test]
+fn rescue_beyond_donor_cache() -> Result<()> {
+    let _guard = SERIAL.lock().map_err(|_| Error::Conflict)?;
+    let mut src = fixture(18 << 20)?;
+    let mut donor = fixture(18 << 20)?;
+    // 288 originals and 15 parity positions. The last donor block must
+    // remain available to the decoder after the 16 MiB cache fills.
+    src.bad.extend(0..272);
+    assert_eq!(src.scan()?.deficit, 257);
+    let mut seen = BTreeSet::new();
+    let report = src
+        .reference
+        .rescue(&src, &[&donor], Cursor::new(&src.index), |part| {
+            let i = part.offset / BLOCK as u64;
+            let mut state = *src.seeds.get(i as usize).ok_or(Error::Conflict)?;
+            let mut expected = [0; BLOCK];
+            generate(&mut state, &mut expected);
+            assert_eq!(part.bytes, expected.as_slice());
+            assert!(seen.insert(i));
+            Ok(())
+        })?;
+    assert_eq!(report.reconstructed, 15);
+    assert_eq!(seen.len(), 288);
+    assert_eq!(report.donor_bytes, donor.reads.get());
+    assert_eq!(report.donor_bytes, (257 + 8) * BLOCK as u64);
+    // Change the overflow block after one successful decoder pass.
+    donor.change_after = Some(258 * BLOCK as u64);
+    for (fault, expected) in [
+        (false, Error::Index),
+        (true, Error::Io(io::ErrorKind::PermissionDenied)),
+    ] {
+        donor.reads.set(0);
+        donor.fault = fault;
+        let result = src
+            .reference
+            .rescue(&src, &[&donor], Cursor::new(&src.index), |_| Ok(()));
+        assert_eq!(result.err(), Some(expected));
+    }
+    donor.fault = false;
+    donor.change_after = None;
+    // Force the overflow position to come from donor parity.
+    src.parity.get_mut(..BLOCK).ok_or(Error::Conflict)?.fill(0);
+    src.bad.remove(&271);
+    donor.bad.extend(256..271);
+    donor.reads.set(0);
+    let report = src
+        .reference
+        .rescue(&src, &[&donor], Cursor::new(&src.index), |_| Ok(()))?;
+    assert_eq!(report.reconstructed, 15);
+    assert_eq!(report.donor_bytes, donor.reads.get());
+    assert_eq!(report.donor_bytes, (271 + 1 + 8) * BLOCK as u64);
+    donor.bad.clear();
+    // With no usable parity, all bytes can come straight from the donor.
+    src.parity.clear();
+    src.length = None;
+    donor.reads.set(0);
+    let report = src
+        .reference
+        .rescue(&src, &[&donor], Cursor::new(&src.index), |_| Ok(()))?;
+    assert_eq!(report.reconstructed, 0);
+    assert_eq!(report.donor_bytes, 18 << 20);
+    assert_eq!(donor.reads.get(), report.donor_bytes);
     Ok(())
 }

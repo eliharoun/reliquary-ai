@@ -101,6 +101,26 @@ def exercise(root):
     assert run(*restore, *pin, *apply)["intact"]
     assert (dest/"files"/"weights").read_bytes() == payload
     assert (model/"files"/"weights").read_bytes() == b"X"+payload[1:]
+    # Exercise the 16 MiB donor cache boundary through both CLI phases.
+    large, evidence, other, result = (root/n for n in ("large", "evidence", "other", "result"))
+    large.mkdir()
+    block = 65536
+    with (large/"weights").open("wb") as out:
+        for i in range(288):
+            out.write(sha256(str(i).encode()).digest() * (block//32))
+    mid = run("add", large, "--yes", kit=False)["model_id"]
+    run("recovery", "export", mid, "--to", evidence, "--yes", kit=False)
+    damaged, = (vault/"models"/"large").iterdir()
+    shutil.copytree(damaged, other)
+    with (damaged/"files"/"weights").open("r+b") as out:
+        out.write(bytes(block * 272))
+    args = ["restore", damaged, "--evidence", evidence, "--from", other, "--to", result]
+    saved.write_text(json.dumps(run(*args, "--dry-run")))
+    assert not result.exists()
+    report = run(*args, *apply)
+    assert report["intact"] and report["reconstructed_blocks"] == 15
+    assert report["donor_bytes"] == (257 + 8) * block
+    assert (result/"files"/"weights").read_bytes() == (large/"weights").read_bytes()
     assert not (root/"unused").exists()
 
 

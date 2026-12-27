@@ -447,11 +447,7 @@ impl Integrity<'_> {
             }
             if damaged {
                 let read = |path: &str, offset: u64, out: &mut [u8]| {
-                    source.read_exact(path, offset, out).map_err(|e| match e {
-                        Error::Io(k) => rlq_repair::Error::Io(k),
-                        Error::Cancelled => rlq_repair::Error::Cancelled,
-                        _ => rlq_repair::Error::Invalid,
-                    })
+                    source.read_exact(path, offset, out).map_err(decoder_error)
                 };
                 let fixed = window.restore(|id, buf| {
                     match id {
@@ -597,11 +593,7 @@ pub fn protect(
             let e = expected.get(i).ok_or(rlq_repair::Error::Invalid)?;
             source
                 .read_exact(e.path, offset, buf)
-                .map_err(|error| match error {
-                    Error::Cancelled => rlq_repair::Error::Cancelled,
-                    Error::Io(k) => rlq_repair::Error::Io(k),
-                    _ => rlq_repair::Error::Invalid,
-                })?;
+                .map_err(decoder_error)?;
             sha.update(&*buf);
             if offset.checked_add(buf.len() as u64) == Some(e.length)
                 && Hash::from(sha.finalize_reset()) != e.sha256
@@ -646,6 +638,22 @@ impl Reference {
             return Err(Error::Conflict);
         }
         Ok(())
+    }
+}
+
+// Keep at most 16 MiB of donor bytes per window. Larger deficits only
+// need the chosen donor and authenticated digest for each further position.
+// The sliced decoder can reread these positions without adding new donors.
+enum DonorBlock<'a, S> {
+    Cached(Vec<u8>),
+    Reread(&'a S, Hash),
+}
+
+fn decoder_error(error: Error) -> rlq_repair::Error {
+    match error {
+        Error::Io(k) => rlq_repair::Error::Io(k),
+        Error::Cancelled => rlq_repair::Error::Cancelled,
+        _ => rlq_repair::Error::Invalid,
     }
 }
 
@@ -768,9 +776,16 @@ impl Reference {
                     if blake3::hash(&buf).as_bytes() != &hash {
                         continue;
                     }
-                    if replacements.len() + parity_replacements.len() >= 256 {
-                        return Err(Error::Io(io::ErrorKind::OutOfMemory));
-                    }
+                    let block = if replacements.len() + parity_replacements.len() < 256 {
+                        let mut bytes = Vec::new();
+                        bytes
+                            .try_reserve_exact(BLOCK)
+                            .map_err(|_| Error::Io(io::ErrorKind::OutOfMemory))?;
+                        bytes.extend_from_slice(&buf);
+                        DonorBlock::Cached(bytes)
+                    } else {
+                        DonorBlock::Reread(*donor, hash)
+                    };
                     match id {
                         Shard::Data(i) => {
                             missing_data -= 1;
@@ -779,10 +794,10 @@ impl Reference {
                                 offset,
                                 bytes: buf.get(..n).ok_or(Error::Conflict)?,
                             })?;
-                            replacements.insert(i, buf.to_vec());
+                            replacements.insert(i, block);
                         }
                         Shard::Recovery(i) => {
-                            parity_replacements.insert(i, buf.to_vec());
+                            parity_replacements.insert(i, block);
                         }
                     }
                     good += 1;
@@ -798,11 +813,14 @@ impl Reference {
                         Shard::Data(i) => replacements.get(&i),
                         Shard::Recovery(i) => parity_replacements.get(&i),
                     };
-                    if let Some(bytes) = cached {
+                    if let Some(DonorBlock::Cached(bytes)) = cached {
                         out.copy_from_slice(bytes);
                         return Ok(true);
                     }
-                    let file = source;
+                    let file = match cached {
+                        Some(DonorBlock::Reread(donor, _)) => *donor,
+                        _ => source,
+                    };
                     let (path, offset, n) = match id {
                         Shard::Data(i) => *rows.get(i).ok_or(rlq_repair::Error::Invalid)?,
                         Shard::Recovery(j) => {
@@ -811,9 +829,12 @@ impl Reference {
                     };
                     if file
                         .length(path)
-                        .map_err(|_| rlq_repair::Error::Invalid)?
+                        .map_err(decoder_error)?
                         .is_none_or(|len| len < offset + n as u64)
                     {
+                        if cached.is_some() {
+                            return Err(rlq_repair::Error::Invalid);
+                        }
                         return Ok(false);
                     }
                     file.read_exact(
@@ -821,7 +842,16 @@ impl Reference {
                         offset,
                         out.get_mut(..n).ok_or(rlq_repair::Error::Invalid)?,
                     )
-                    .map_err(|_| rlq_repair::Error::Invalid)?;
+                    .map_err(decoder_error)?;
+                    if let Some(DonorBlock::Reread(_, hash)) = cached {
+                        result.donor_bytes = result
+                            .donor_bytes
+                            .checked_add(n as u64)
+                            .ok_or(rlq_repair::Error::Overflow)?;
+                        if blake3::hash(out).as_bytes() != hash {
+                            return Err(rlq_repair::Error::Invalid);
+                        }
+                    }
                     Ok(true)
                 })?;
                 for (i, bytes) in recovered {

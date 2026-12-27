@@ -284,6 +284,8 @@ Locate the sealed folder under `models` using the location in `list --json`. It 
 
 If both local indexes fail, verification uses the exported index to count damaged blocks. Without an authenticated index, only whole-file checks are possible. Restore can also use the surviving index of an explicitly supplied matching donor. If every index is missing or damaged, restore can still rebuild the seal in a new folder when every signed file length and SHA-256 matches. Otherwise it refuses before approval. Recovery previews may read the payload again to check whether the available blocks suffice.
 
+The decoder keeps up to 16 MiB of donor blocks in memory per repair window. Larger repairs can reread additional positions from the selected donor. Each read must match the authenticated block hash. The restore result includes those repeated reads in `donor_bytes`. Diagnostic scans and preview reads are separate.
+
 If you kept the SHA-256 of `identity.json` separately at export, add `--identity-sha256 HASH` to each command below. Use the 64 lowercase hexadecimal characters from your independent copy. A checksum taken from the folder you are checking cannot establish its origin. When using `--apply-plan`, repeat the same checksum on the command line. If you move or replace the evidence, review a new plan.
 
 ```sh
