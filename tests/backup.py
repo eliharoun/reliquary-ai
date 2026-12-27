@@ -36,11 +36,13 @@ def run(root):
     assert "Independent copy goal" in cli(source,"list",human=True)
     cli(source,"undo","--yes")
     assert not cli(source,"settings","get")["goals"]
+    cli(source,"settings","set","priority","one","high","--yes")
     target=["save","--plan","250GB","--for","code,writing","--to",destination]
     before={p:p.lstat().st_mtime_ns for p in root.rglob("*")}
     proposal=cli(source,*target)
     volume=proposal["volume"]
     assert volume["shared_backing_detected"]
+    assert not volume["independence_confirmed"]
     assert volume["same_volume"] and not proposal["destination_verified"]
     assert volume["available_bytes"]>0 and volume["allocation_unit"]>0
     assert volume["budget_bytes"]==max(0,min(250000000000,volume["available_bytes"])-(2<<30))
@@ -78,7 +80,9 @@ def run(root):
     assert all(c["target_mode"]=="verified" and c["peak_bytes"]==0 and not c["proposed"]
                for c in verified["copies"])
     assert all(c["volume_loss"]=="shared_volume" for c in verified["copies"])
-    assert not verified["destination_verified"]
+    assert not verified["destination_verified"] and not verified["volume"]["independence_confirmed"]
+    assert verified["extra_device_bytes"]==proposal["extra_device_bytes"]>2<<30
+    assert "either disk alone" not in cli(source,*target,human=True)
     assert before=={p:p.lstat().st_mtime_ns for p in root.rglob("*")}
     print("Both CLI names, whole-vault approval, selection mismatch, replay and verified skips OK")
 

@@ -358,7 +358,9 @@ open-unavailable = No verified runtime is available for chat. Review memory requ
 drill-incomplete = Offline drill incomplete. The app stayed offline. No runtime was launched. Network access, DNS, inherited handles and local sockets remain untested.
 space-preview = Existing backups to consider on a separate drive. Allow more for
     filesystem overhead. Refresh the estimates before saving.
-    No second drive has been verified. A projected copy offers no protection yet.
+    A projected copy offers no protection yet.
+space-hypothetical = This estimate assumes a second drive. No destination was checked.
+space-unconfirmed = Skipped because a separate disk is required
 capacity_bytes = Drive capacity
 reserve_bytes = Safety reserve
 extra_device_bytes = Minimum separate capacity for priority copies
@@ -450,7 +452,8 @@ space-repair = Destination needs a separate repair review
 space-reconcile = Destination receipt needs review
 space-same = Skipped on the same volume
 space-shared-loss = Losing this volume would lose both locations.
-space-either-loss = A checked copy would remain after loss of either volume alone. The physical disks may still be shared.
+space-either-loss = A checked copy would remain after loss of either disk alone.
+space-unknown-loss = Both copies checked out, but one disk failure could still destroy both.
 space-source-loss = Only the source has a confirmed copy. Losing its volume risks this model.
 alerts-on = Check these public sources on opening at most once per 24 hours.
 alerts-off = Turn off automatic source checks for this vault.

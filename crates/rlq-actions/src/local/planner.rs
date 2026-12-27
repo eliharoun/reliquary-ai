@@ -1,5 +1,24 @@
 use super::*;
+use rlq_vault::fsx::DiskObservation;
 use std::collections::BTreeSet;
+
+fn loss(volume: &VolumeBudget, mode: &CopyMode) -> VolumeLoss {
+    if volume.same_volume {
+        VolumeLoss::SharedVolume
+    } else if volume.shared_backing_detected {
+        VolumeLoss::SharedBacking
+    } else if *mode != CopyMode::Verified {
+        VolumeLoss::SourceOnly
+    } else if volume.independence_confirmed {
+        VolumeLoss::EitherVolume
+    } else {
+        VolumeLoss::UnknownBacking
+    }
+}
+
+fn can_reserve(volume: Option<&VolumeBudget>) -> bool {
+    volume.is_none_or(|v| v.independence_confirmed && !v.same_volume && !v.shared_backing_detected)
+}
 const GB: u64 = 1_000_000_000;
 const RESERVE: u64 = 2 << 30;
 pub(crate) mod ratings;
@@ -106,9 +125,11 @@ impl Context {
         let guide = ratings::Guide::load()?;
         let uses = guide.goals(uses)?;
         let observed_utc = guide.observed_utc.clone();
+        let source = self.open()?;
+        let source_generation = source.generation(&self.vault)?;
+        let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
         let models = self.list()?;
         let catalogue = self.catalogue()?;
-        let source = self.open()?;
         let destination = to
             .map(|path| -> Result<_> {
                 let cx = self.other(path)?;
@@ -133,6 +154,15 @@ impl Context {
                 Ok((dst, unit, free, path))
             })
             .transpose()?;
+        let observation = destination
+            .as_ref()
+            .map(|(dst, _, _, path)| -> Result<_> {
+                Ok((
+                    dst.generation(&self.other(path)?.vault)?,
+                    DiskObservation::read(&source.root, &dst.root)?,
+                ))
+            })
+            .transpose()?;
         let engine_review = request
             .map(|req| {
                 let (v, path) = destination
@@ -152,7 +182,8 @@ impl Context {
             guide.estimates(destination.as_ref().map_or(1, |(_, unit, ..)| *unit))?;
         let protection = self.protection(&models, &catalogue)?;
         let mut copies = vec![];
-        let mut extra = 0u64;
+        let mut costs = std::collections::BTreeMap::new();
+        let mut snapshots = vec![];
         for group in protection {
             if !group.at_risk {
                 continue;
@@ -181,11 +212,13 @@ impl Context {
             if v.id != source.id || v.root.identity() != source.root.identity() {
                 return Err(Fault::Changed);
             }
-            let mut volume_loss = None;
+            let location = m.location.clone();
             let mut target_mode = None;
             let mut allocated_bytes = None;
             let data_bytes = m.total_bytes;
             let mut separate_cost = peak;
+            let mut peer = None;
+            let source_check;
             if let Some((dst, unit, _, path)) = &destination {
                 let rounded = allocated(&dir, *unit, 0, &mut 100_000)?;
                 allocated_bytes = Some(rounded);
@@ -210,26 +243,24 @@ impl Context {
                 } else {
                     item.peak_bytes
                 };
-                volume_loss = Some(if item.backup.same_volume {
-                    VolumeLoss::SharedVolume
-                } else if shared {
-                    VolumeLoss::SharedBacking
-                } else if item.backup.mode == CopyMode::Verified {
-                    VolumeLoss::EitherVolume
-                } else {
-                    VolumeLoss::SourceOnly
-                });
+                if item.backup.mode == CopyMode::Verified {
+                    peer = Some(backup.existing.ok_or(Fault::Changed)?.0);
+                }
+                source_check = backup.check;
                 target_mode = Some(item.backup.mode);
+            } else {
+                source_check = check;
             }
+            snapshots.push((location, source_check, peer));
             if group.high_priority {
-                extra = extra.checked_add(separate_cost).ok_or(Fault::Invalid)?;
+                costs.insert(group.content_id.clone(), separate_cost);
             }
             copies.push(CopyEstimate {
                 content_id: group.content_id,
                 high_priority: group.high_priority,
                 data_bytes,
                 target_mode,
-                volume_loss,
+                volume_loss: None,
                 allocated_bytes,
                 repair_bytes: repair,
                 temporary_bytes: index,
@@ -238,7 +269,37 @@ impl Context {
             });
         }
         copies.sort_by(|a, b| a.content_id.cmp(&b.content_id));
+        for (location, check, peer) in snapshots {
+            let (group, leaf) = location.split_once('/').ok_or(Fault::Changed)?;
+            check
+                .verify_snapshot(&source, &local, &source.models.child(group)?.child(leaf)?)
+                .map_err(|_| Fault::Changed)?;
+            if let Some(c) = peer {
+                let dst = &destination.as_ref().ok_or(Fault::Changed)?.0;
+                c.verify_snapshot(dst, &local, &dst.models.child(group)?.child(leaf)?)
+                    .map_err(|_| Fault::Changed)?;
+                disk::recovery_acceptance(dst, &c.pin)?.ok_or(Fault::Changed)?;
+            }
+        }
         let mut volume = if let Some((dst, unit, free, _)) = destination {
+            let (generation, before) = observation.ok_or(Fault::Changed)?;
+            let same_volume = source.root.identity().device == dst.root.identity().device;
+            let shared = shared || shared_backing(&source.root, &dst.root)?;
+            let independence_confirmed =
+                !same_volume && !shared && before.confirm(&source.root, &dst.root)?;
+            generation.verify().map_err(|_| Fault::Changed)?;
+            let key = dst.id.to_string();
+            let current = self.raw_catalogue()?;
+            let registered = current.drives.get(&key).ok_or(Fault::Changed)?;
+            if registered.key != dst.public_key
+                || registered.descriptor.as_deref() != Some(dst.descriptor_digest())
+                || catalogue
+                    .drives
+                    .get(&key)
+                    .is_none_or(|v| v.path != registered.path)
+            {
+                return Err(Fault::Changed);
+            }
             dst.unchanged()?;
             let (current, remaining) = dst.root.available()?;
             if current != unit {
@@ -248,7 +309,8 @@ impl Context {
             Some(VolumeBudget {
                 vault_id: dst.id.to_string(),
                 shared_backing_detected: shared,
-                same_volume: source.root.identity().device == dst.root.identity().device,
+                same_volume,
+                independence_confirmed,
                 allocation_unit: unit,
                 available_bytes,
                 budget_bytes: available_bytes.min(capacity_bytes).saturating_sub(RESERVE),
@@ -258,6 +320,23 @@ impl Context {
             None
         };
         source.unchanged()?;
+        source_generation.verify().map_err(|_| Fault::Changed)?;
+        if Directory::absolute(&self.home)?.identity() != local.identity() {
+            return Err(Fault::Changed);
+        }
+        let reserve_copies = can_reserve(volume.as_ref());
+        if let Some(vol) = &volume {
+            for row in &mut copies {
+                let state = loss(vol, row.target_mode.as_ref().ok_or(Fault::Changed)?);
+                if matches!(state, VolumeLoss::EitherVolume) {
+                    costs.remove(&row.content_id);
+                }
+                row.volume_loss = Some(state);
+            }
+        }
+        let extra = costs
+            .values()
+            .try_fold(0u64, |a, b| a.checked_add(*b).ok_or(Fault::Invalid))?;
         let budget = volume
             .as_ref()
             .map_or(capacity_bytes.saturating_sub(RESERVE), |v| v.budget_bytes);
@@ -265,7 +344,7 @@ impl Context {
         let engine_shortfall_bytes = cost.saturating_sub(budget);
         let budget = budget.saturating_sub(cost);
         let mut remaining = budget;
-        if !shared && !broad {
+        if reserve_copies && !broad {
             for i in choose(&copies, remaining, true)? {
                 let item = copies.get_mut(i).ok_or(Fault::Invalid)?;
                 if item.high_priority {
@@ -281,7 +360,7 @@ impl Context {
         remaining = remaining
             .checked_sub(new_peak_bytes)
             .ok_or(Fault::Invalid)?;
-        if !shared {
+        if reserve_copies {
             for i in choose(&copies, remaining, !broad)? {
                 let item = copies.get_mut(i).ok_or(Fault::Invalid)?;
                 item.proposed = true;
@@ -368,4 +447,45 @@ fn protection_and_rounding() -> Result<()> {
     assert_eq!(guide.goals("code,coding,write")?, ["coding", "writing"]);
     assert!(guide.goals("shell").is_err());
     Ok(())
+}
+
+#[test]
+fn separate_storage_is_required_for_selected_backup_capacity() {
+    let mut v = VolumeBudget {
+        vault_id: String::new(),
+        same_volume: false,
+        shared_backing_detected: false,
+        independence_confirmed: false,
+        allocation_unit: 4096,
+        available_bytes: 8 * GB,
+        budget_bytes: 5 * GB,
+        proposed_bytes: 0,
+    };
+    assert!(can_reserve(None));
+    assert!(!can_reserve(Some(&v)));
+    assert!(matches!(
+        loss(&v, &CopyMode::Verified),
+        VolumeLoss::UnknownBacking
+    ));
+    v.independence_confirmed = true;
+    assert!(can_reserve(Some(&v)));
+    assert!(matches!(
+        loss(&v, &CopyMode::Verified),
+        VolumeLoss::EitherVolume
+    ));
+    for mode in [CopyMode::Create, CopyMode::Repair, CopyMode::Reconcile] {
+        assert!(matches!(loss(&v, &mode), VolumeLoss::SourceOnly));
+    }
+    v.shared_backing_detected = true;
+    assert!(!can_reserve(Some(&v)));
+    assert!(matches!(
+        loss(&v, &CopyMode::Verified),
+        VolumeLoss::SharedBacking
+    ));
+    v.same_volume = true;
+    assert!(!can_reserve(Some(&v)));
+    assert!(matches!(
+        loss(&v, &CopyMode::Verified),
+        VolumeLoss::SharedVolume
+    ));
 }

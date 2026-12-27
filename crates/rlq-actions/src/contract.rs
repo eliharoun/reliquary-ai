@@ -1178,8 +1178,8 @@ pub struct Drill {
 pub struct VolumeBudget {
     pub vault_id: String,
     pub same_volume: bool,
-    /// False leaves physical independence unconfirmed.
     pub shared_backing_detected: bool,
+    pub independence_confirmed: bool,
     pub allocation_unit: u64,
     pub available_bytes: u64,
     pub budget_bytes: u64,
@@ -1232,6 +1232,7 @@ pub struct SpacePlan {
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum VolumeLoss {
+    UnknownBacking,
     SharedBacking,
     SharedVolume,
     SourceOnly,

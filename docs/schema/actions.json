@@ -7606,6 +7606,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "independence_confirmed": {
+            "type": "boolean"
+          },
           "proposed_bytes": {
             "format": "uint64",
             "minimum": 0,
@@ -7615,7 +7618,6 @@
             "type": "boolean"
           },
           "shared_backing_detected": {
-            "description": "False leaves physical independence unconfirmed.",
             "type": "boolean"
           },
           "vault_id": {
@@ -7626,6 +7628,7 @@
           "vault_id",
           "same_volume",
           "shared_backing_detected",
+          "independence_confirmed",
           "allocation_unit",
           "available_bytes",
           "budget_bytes",
@@ -7635,6 +7638,7 @@
       },
       "VolumeLoss": {
         "enum": [
+          "unknown_backing",
           "shared_backing",
           "shared_volume",
           "source_only",

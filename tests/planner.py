@@ -51,6 +51,7 @@ def exercise(root):
     assert plan(7,"writing,translation")["new_peak_bytes"]==4537243036
     assert plan(6,"writing,translation")["uncovered"]==["translation","writing"]
     text=plan(250,all_goals,plain=True)
+    assert "No destination was checked" in text
     assert "2026-12-26" in text and "Qwen/Qwen2.5-Coder" in text and "projector" in text
     assert text.count("--dry-run")==4 and "--include mmproj-SmolVLM-500M-Instruct-f16.gguf" in text
     assert snapshot()==before

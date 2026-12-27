@@ -859,6 +859,24 @@ fn cache_summary(out: &mut String, item: &Value, flag: &str) {
     }
 }
 
+#[test]
+fn selected_storage_explains_why_a_copy_was_skipped() {
+    let plan = |confirmed: bool| {
+        serde_json::json!({
+            "copies": [{"target_mode":"create","proposed":false}],
+            "volume":{"same_volume":false,"shared_backing_detected":false,"independence_confirmed":confirmed},
+            "capacity_bytes": 10_000_000_000u64
+        })
+    };
+    let unknown = text(&plan(false));
+    assert!(unknown.contains(&t("space-unconfirmed")));
+    assert!(!unknown.contains(&t("space-skip")));
+    let separate = text(&plan(true));
+    assert!(separate.contains(&t("space-skip")));
+    assert!(separate.contains(&t("separate-disks")));
+    assert!(!separate.contains(&t("space-hypothetical")));
+}
+
 fn text(data: &Value) -> String {
     if data.get("chat_closed") == Some(&Value::Bool(true)) {
         return t("ollama-chat-closed");
@@ -920,11 +938,16 @@ fn text(data: &Value) -> String {
             }
         }
         let same = data.pointer("/volume/same_volume").and_then(Value::as_bool) == Some(true);
-        if let Some(volume) = data.get("volume").filter(|v| v.is_object()) {
+        let selected = data.get("volume").filter(|v| v.is_object());
+        let unconfirmed =
+            selected.is_some_and(|v| v.get("independence_confirmed") != Some(&Value::Bool(true)));
+        if let Some(volume) = selected {
             lines.push(t(if same {
                 "same-volume"
             } else if volume.get("shared_backing_detected") == Some(&Value::Bool(true)) {
                 "shared-backing"
+            } else if volume.get("independence_confirmed") == Some(&Value::Bool(true)) {
+                "separate-disks"
             } else {
                 "independence"
             }));
@@ -937,6 +960,8 @@ fn text(data: &Value) -> String {
                     lines.push(format!("{}  {}", t(label), memory_size(n)));
                 }
             }
+        } else {
+            lines.push(t("space-hypothetical"));
         }
         for row in rows {
             let action = match row.get("target_mode").and_then(Value::as_str) {
@@ -944,6 +969,7 @@ fn text(data: &Value) -> String {
                 Some("repair") => "space-repair",
                 Some("reconcile") => "space-reconcile",
                 _ if same => "space-same",
+                _ if unconfirmed => "space-unconfirmed",
                 _ if row.get("proposed").and_then(Value::as_bool) == Some(true) => "space-consider",
                 _ => "space-skip",
             };
@@ -964,6 +990,7 @@ fn text(data: &Value) -> String {
                 lines.push(t(match loss {
                     "shared_backing" => "shared-backing",
                     "shared_volume" => "space-shared-loss",
+                    "unknown_backing" => "space-unknown-loss",
                     "either_volume" => "space-either-loss",
                     _ => "space-source-loss",
                 }));
