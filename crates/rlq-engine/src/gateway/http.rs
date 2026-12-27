@@ -10,6 +10,7 @@ use std::{convert::Infallible, net::Ipv4Addr, time::Duration};
 use tokio::{net::TcpListener, time::timeout};
 
 mod codex_stream;
+mod delivery;
 mod errors;
 pub mod scheduled;
 
@@ -87,6 +88,14 @@ impl Listener {
             return Err(std::io::ErrorKind::PermissionDenied.into());
         }
         let gateway = &self.gateway;
+        // Only successful backend replies carry private output. Static errors
+        // remain available to unauthenticated clients. Keep-alive is disabled.
+        let protected = std::sync::atomic::AtomicBool::new(false);
+        let socket = delivery::Delivery {
+            socket,
+            gateway,
+            protected: &protected,
+        };
         let service = service_fn(|request: Request<Incoming>| async {
             let result =
                 match timeout(Duration::from_secs(10), decode(gateway, request, supported)).await {
@@ -97,6 +106,9 @@ impl Listener {
                     Ok(Err(error)) => Err(error),
                     Err(_) => Err(Denied::Limit),
                 };
+            if result.is_ok() {
+                protected.store(true, std::sync::atomic::Ordering::Release);
+            }
             let (status, mime, body) = match result {
                 Ok(Reply::Json(b)) => (StatusCode::OK, "application/json", b),
                 Ok(Reply::Events(b)) => (StatusCode::OK, "text/event-stream", b),
