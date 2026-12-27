@@ -6,6 +6,7 @@ use crate::{Fault, Result, reply_schema, translate};
 use crate::{Reply, parse_reply};
 use serde_json::{Value, json};
 
+#[derive(Clone, Copy)]
 pub enum Provider {
     Ollama,
     LmStudio,

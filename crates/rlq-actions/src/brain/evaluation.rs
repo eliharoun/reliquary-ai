@@ -1,6 +1,8 @@
 //! Host-side evidence for the frozen offline suite. No model launch authority.
 use super::*;
 use crate::Look;
+mod collector;
+pub use collector::{Observation, Observer, collect};
 
 pub struct Case {
     id: String,
@@ -299,6 +301,7 @@ mod tests {
         }
         let id = cx.list()?.first().ok_or(Fault::Missing)?.id.clone();
         let look = Look::new(home.clone(), vault.clone(), true)?;
+        collector::exercise(&look)?;
         let cases = suite()?;
         assert_eq!(cases.len(), 100);
         for case in &cases {
