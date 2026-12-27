@@ -893,3 +893,59 @@ fn writer_refuses_exposed_layout_before_creating_or_replacing_lock() -> Test {
     assert_eq!(fs::read(&journal)?, before);
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires an empty private disposable Linux exFAT directory and native TMPDIR"]
+fn linux_exfat_vault_roundtrip() -> Test {
+    use rlq_vault::{disk::*, layout::Vault};
+    let location =
+        std::env::var_os("RLQ_TEST_EXFAT").ok_or(Failure::io(std::io::ErrorKind::InvalidInput))?;
+    let path = PathBuf::from(location);
+    let parent = Directory::absolute(&path)?;
+    assert!(parent.entries()?.is_empty());
+    assert!(parent.require_local_write().is_err());
+    parent.require_vault_mount()?;
+    let (_tmp, root) = fixture();
+    let local = root.mkdir("config")?;
+    let host = local.local_id(true)?;
+    let key = local.identity_key(true)?;
+    let name = Uuid::now_v7().to_string();
+    let vault = Vault::create(&parent, &name, "Portable", &key, b"fixture")?;
+    assert!(vault.root.require_local_write().is_err());
+    assert!(vault.root.identity_key(true).is_err());
+    assert!(vault.root.local_id(true).is_err());
+    assert!(vault.root.lock(host).is_err());
+    assert!(vault.staging.engine_file(&"a".repeat(64)).is_err());
+    assert!(vault.staging.entries()?.is_empty());
+    let writer = vault.writer(host)?;
+    assert!(vault.writer(host).is_err());
+    drop(writer);
+    let source = root.mkdir("origin")?;
+    let bytes = vec![42; 3 * 65536 + 17];
+    source.put_new("sample.bin", &bytes)?;
+    let plan = Inventory::scan(&source)?;
+    let sealed = archive(&vault, &local, host, &source, &plan, "example")?;
+    drop(vault);
+    let vault = Vault::open(parent.child(&name)?)?;
+    let model = vault.models.child("example")?.child(&sealed.leaf)?;
+    assert!(inspect(&vault, &local, &model)?.intact());
+    assert!(model.read_path("files/SAMPLE.BIN").is_err());
+    let file = path
+        .join(&name)
+        .join("models/example")
+        .join(&sealed.leaf)
+        .join("files/sample.bin");
+    let mut damaged = bytes.clone();
+    *damaged
+        .first_mut()
+        .ok_or(Failure::io(std::io::ErrorKind::InvalidInput))? = 0;
+    fs::write(&file, damaged)?;
+    let review = inspect(&vault, &local, &model)?;
+    assert!(!review.intact());
+    assert!(repair(&vault, &local, host, &model, &review)?.intact());
+    assert_eq!(fs::read(&file)?, bytes);
+    // Leave the disposable vault for post-run inspection. Never recursively
+    // remove a path supplied by the host.
+    Ok(())
+}

@@ -49,8 +49,19 @@ Vault creation checks the filesystem and read-only mount flag before creating th
 FAT32 cannot store a single file of 4 GiB or more. Even smaller shards
 can require a recovery file that exceeds this limit. On macOS and Linux
 the planner checks FAT volumes through the open destination directory.
-This development build does not support writing to FAT or exFAT. Use a
-supported drive. Reformatting erases data.
+This development build refuses FAT writes. Reformatting erases data.
+
+Linux has an experimental path for regular vault data on a private kernel
+exFAT mount. It has not passed a native media trial. Keep an independent
+verified copy. For qualification, use a disposable volume mounted once at
+its filesystem root. The mount must be writable with `nodev,nosuid,noexec`,
+the current non-root user as owner, `fmask=0177,dmask=0077`,
+`iocharset=utf8` and `errors=remount-ro`. The check requires matching
+mount and device evidence and refuses delegated timestamp changes.
+Other exFAT configurations, including macOS, remain unsupported for writes.
+Use native private storage for the local profile, keys, credentials,
+runtime cache, chat and client settings. An exFAT mount does not protect
+data when someone moves the drive to another computer.
 
 ```sh
 cargo build --locked --release

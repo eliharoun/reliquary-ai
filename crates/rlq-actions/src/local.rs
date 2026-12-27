@@ -2007,7 +2007,7 @@ impl Context {
                             Some(dir) => dir,
                             None => v.staging.mkdir(&leaf)?,
                         };
-                        stage.require_local_write()?;
+                        stage.require_vault_write()?;
                         let mut part = stage.part()?;
                         let previous = part
                             .checkpoints()
@@ -2688,8 +2688,8 @@ impl Context {
                 }
                 let (group, leaf) = m.location.split_once('/').ok_or(Fault::Invalid)?;
                 let parent = v.models.child(group)?;
-                parent.require_local_write()?;
-                v.trash.require_local_write()?;
+                parent.require_vault_write()?;
+                v.trash.require_vault_write()?;
                 let name = format!("{}-{}-{}", now, m.name, id);
                 let item = Removed {
                     from_add: p.inverse.is_some(),
@@ -2740,8 +2740,8 @@ impl Context {
                     .split_once('/')
                     .ok_or(Fault::Invalid)?;
                 let parent = v.models.child(group)?;
-                parent.require_local_write()?;
-                v.trash.require_local_write()?;
+                parent.require_vault_write()?;
+                v.trash.require_vault_write()?;
                 prepare_move(&local, &mut catalogue, &item, id, &d, true)?;
                 tx.record(id, rlq_vault::fsx::Phase::Intent, "undo")?;
                 v.trash.promote(&item.leaf, d.identity(), &parent, leaf)?;

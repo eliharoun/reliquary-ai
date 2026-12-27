@@ -2,6 +2,8 @@
 //! authorised directory. Do not use on media without reliable exclusion.
 mod access;
 mod contention;
+#[cfg(any(target_os = "linux", test))]
+mod exfat;
 mod ollama;
 mod session_tree;
 use super::{Failure, install_named};
@@ -41,6 +43,8 @@ fn object(file: &File) -> Result<Object> {
     })
 }
 pub struct Directory {
+    #[cfg(target_os = "linux")]
+    vault_mount: Option<u64>,
     file: File,
     identity: Object,
     // Descendants share immutable ancestor handles. Recursive traversal
@@ -53,6 +57,8 @@ impl Directory {
         Ok(Self {
             identity: object(&file)?,
             file,
+            #[cfg(target_os = "linux")]
+            vault_mount: None,
             parent: None,
         })
     }
@@ -63,6 +69,8 @@ impl Directory {
         Ok(Self {
             file: self.file.try_clone()?,
             identity: self.identity,
+            #[cfg(target_os = "linux")]
+            vault_mount: self.vault_mount,
             parent: self.parent.clone(),
         })
     }
@@ -91,11 +99,27 @@ impl Directory {
         use unicode_normalization::UnicodeNormalization;
         let fold = |s: &str| s.nfkc().default_case_fold().nfkc().collect::<String>();
         let key = fold(name);
+        #[cfg(target_os = "linux")]
+        let mut exact = false;
         for item in fs::Dir::read_from(&self.file)? {
             let item = item?;
             let text = item.file_name().to_str().map_err(|_| INVALID)?;
+            #[cfg(target_os = "linux")]
+            if text == name {
+                exact = true;
+            }
             if text != name && fold(text) == key {
                 return Err(INVALID);
+            }
+        }
+        // A volume-supplied case table may resolve names which do not
+        // collide under Unicode folding. Never use such an alias.
+        #[cfg(target_os = "linux")]
+        if self.vault_mount.is_some() && !exact {
+            match fs::statat(&self.file, name, AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(_) => return Err(INVALID),
+                Err(rustix::io::Errno::NOENT) => (),
+                Err(error) => return Err(error.into()),
             }
         }
         Ok(())
@@ -129,6 +153,8 @@ impl Directory {
         Ok(Self {
             identity: object(&file)?,
             file,
+            #[cfg(target_os = "linux")]
+            vault_mount: self.vault_mount,
             parent: Some((std::sync::Arc::new(self.copy_handle()?), name.to_owned())),
         })
     }
@@ -250,6 +276,7 @@ impl Directory {
         ensure(destination.child(final_name)?.identity == expected)
     }
     pub fn identity_key(&self, create: bool) -> Result<Identity> {
+        self.supported_filesystem()?;
         let meta = self.file.metadata()?;
         let uid = rustix::process::geteuid().as_raw();
         ensure(meta.uid() == uid && meta.mode() & 0o077 == 0)?;
@@ -269,6 +296,7 @@ impl Directory {
         Ok(Identity(ed25519_dalek::SigningKey::from_bytes(&secret)))
     }
     pub fn lock(&self, host: uuid::Uuid) -> Result<Writer<'_>> {
+        self.require_local_write()?;
         self.lock_record(host, false)
     }
     pub(crate) fn vault_lock(&self, host: uuid::Uuid) -> Result<Writer<'_>> {
@@ -340,6 +368,8 @@ impl Writer<'_> {
 
 impl Directory {
     fn private(&self) -> Result<()> {
+        self.supported_filesystem()?;
+
         self.verify()?;
         let meta = self.file.metadata()?;
         ensure(meta.uid() == rustix::process::geteuid().as_raw() && meta.mode() & 0o077 == 0)
@@ -347,6 +377,7 @@ impl Directory {
     /// Only the current user's private, single-link token can be disclosed.
     /// Resolve the fixed suffix under a descriptor, never an arbitrary file.
     pub fn hub_token(&self) -> Result<Zeroizing<String>> {
+        self.supported_filesystem()?;
         let owner = rustix::process::geteuid().as_raw();
         let check = |dir: &Self| -> Result<()> {
             let m = dir.file.metadata()?;
@@ -380,7 +411,7 @@ impl Directory {
         self.read_settings(config.name(), 1 << 20)
     }
     fn read_settings(&self, name: &str, limit: u64) -> Result<Option<String>> {
-        self.controlled()?;
+        self.require_local_write()?;
         let file = match self.read(name) {
             Err(Failure(io::ErrorKind::NotFound, ..)) => return Ok(None),
             result => result?,
@@ -395,7 +426,7 @@ impl Directory {
         let mut text = String::new();
         (&file).take(limit + 1).read_to_string(&mut text)?;
         self.same(name, &file)?;
-        self.controlled()?;
+        self.require_local_write()?;
         ensure(text.len() as u64 == before.len && Stamp::read(&file)? == before)?;
         Ok(Some(text))
     }
@@ -505,14 +536,38 @@ impl Directory {
             && fs::fstatvfs(&self.file)
                 .is_ok_and(|info| !info.f_flag.contains(fs::StatVfsMountFlags::RDONLY))
     }
+    // Only vault roots and their descriptor-relative descendants may use
+    // this mount. A fresh path lookup never inherits that authority.
+    pub(crate) fn into_vault(self) -> Self {
+        #[cfg(target_os = "linux")]
+        {
+            let mut dir = self;
+            dir.vault_mount = exfat::review(&dir).ok();
+            dir
+        }
+        #[cfg(not(target_os = "linux"))]
+        self
+    }
     pub(crate) fn controlled(&self) -> Result<()> {
-        self.private()?;
-        self.supported_filesystem()
+        #[cfg(target_os = "linux")]
+        if let Some(id) = self.vault_mount {
+            self.verify()?;
+            return ensure(exfat::check(self)? == id);
+        }
+        self.private()
+    }
+    pub fn require_vault_write(&self) -> Result<()> {
+        self.controlled()
     }
     /// Check the mount before creating any vault files. The selected parent
     /// may be a volume root. Only the new subtree needs private permissions.
     pub fn require_vault_mount(&self) -> Result<()> {
         self.verify()?;
+        #[cfg(target_os = "linux")]
+        if fs::fstatfs(&self.file)?.f_type as u64 == exfat::MAGIC {
+            exfat::review(self)?;
+            return Ok(());
+        }
         self.supported_filesystem()?;
         if fs::fstatvfs(&self.file)?
             .f_flag
@@ -907,13 +962,13 @@ impl Directory {
         Self::trusted(file)
     }
     pub fn require_local_write(&self) -> Result<()> {
-        self.controlled()
+        self.private()
     }
 }
 
 impl Directory {
     pub fn save_catalogue(&self, data: &[u8]) -> Result<()> {
-        self.controlled()?;
+        self.require_local_write()?;
         let replace = match self.read("drives.json") {
             Ok(_) => true,
             Err(Failure(io::ErrorKind::NotFound, ..)) => false,
@@ -1174,7 +1229,7 @@ impl Writer<'_> {
     /// holds the per-user writer. No caller-selected path is accepted.
     pub fn save_usage(&self, data: &[u8]) -> Result<()> {
         self.verify()?;
-        self.dir.controlled()?;
+        self.dir.require_local_write()?;
         let replace = match self.dir.read("usage.json") {
             Ok(_) => true,
             Err(Failure(io::ErrorKind::NotFound, ..)) => false,
@@ -1188,7 +1243,7 @@ impl Writer<'_> {
 impl Writer<'_> {
     pub fn save_config(&self, expected: Option<&str>, text: &str) -> Result<()> {
         self.verify()?;
-        self.dir.controlled()?;
+        self.dir.require_local_write()?;
         self.dir.check_alias("config.toml")?;
         ensure(text.len() <= 4096 && self.dir.local_config()?.as_deref() == expected)?;
         super::install_named(
@@ -1399,7 +1454,7 @@ impl Directory {
         text: &str,
     ) -> Result<()> {
         let _lock = self.creation_lock()?;
-        self.controlled()?;
+        self.require_local_write()?;
         let name = config.name();
         let prior = expected.unwrap_or_default();
         ensure(text.len() <= 1 << 20 && text.len() > prior.len())?;
@@ -1449,7 +1504,7 @@ impl Writer<'_> {
     /// own recognisable name so that clearing history includes it.
     pub fn save_chat(&self, id: uuid::Uuid, data: &[u8], expected: Option<Object>) -> Result<()> {
         self.verify()?;
-        self.dir.controlled()?;
+        self.dir.require_local_write()?;
         ensure(id.get_version_num() == 7 && !data.is_empty() && data.len() <= 2 << 20)?;
         let folder = match expected {
             Some(identity) => {
@@ -1498,7 +1553,7 @@ impl Writer<'_> {
         originals: &std::collections::BTreeMap<String, Stamp>,
     ) -> Result<()> {
         self.verify()?;
-        self.dir.controlled()?;
+        self.dir.require_local_write()?;
         let key = name.strip_prefix("engine-cache-").ok_or(INVALID)?;
         ensure(
             key.len() == 64
@@ -1540,7 +1595,7 @@ impl Writer<'_> {
         files: &std::collections::BTreeMap<String, Stamp>,
     ) -> Result<()> {
         self.verify()?;
-        self.dir.controlled()?;
+        self.dir.require_local_write()?;
         let folder = self.dir.child("chat-history")?;
         ensure(folder.identity() == expected)?;
         for path in files.keys() {

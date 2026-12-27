@@ -26,7 +26,7 @@ impl Directory {
         Err(INVALID)
     }
     pub fn gateway_file(&self, vault: &Self, id: uuid::Uuid, key: &str) -> Result<AccessFile> {
-        self.controlled()?;
+        self.require_local_write()?;
         vault.verify()?;
         self.outside(vault)?;
         vault.outside(self)?;
@@ -34,7 +34,7 @@ impl Directory {
     }
     /// Only for the dedicated, empty credential directory of a reviewed launch.
     pub fn engine_file(&self, key: &str) -> Result<AccessFile> {
-        self.controlled()?;
+        self.require_local_write()?;
         ensure(self.entries()?.is_empty())?;
         self.access_file(format!("engine-{}.key", uuid::Uuid::now_v7()), key)
     }
@@ -104,17 +104,17 @@ impl Directory {
         "0000000000000000000000000000000000000000000000000000000000000000";
 
     pub fn write_control(&self) -> Result<AccessFile> {
-        self.controlled()?;
+        self.require_local_write()?;
         self.access_file(Self::CONTROL.to_owned(), Self::SENTINEL)
     }
 
     pub fn read_control(&self) -> Result<AccessFile> {
-        self.controlled()?;
+        self.require_local_write()?;
         self.access_file("read-control".to_owned(), Self::SENTINEL)
     }
 
     pub fn read_control_denied(&self) -> Result<bool> {
-        self.controlled()?;
+        self.require_local_write()?;
         let stat = fs::statat(&self.file, "read-control", AtFlags::SYMLINK_NOFOLLOW)?;
         ensure(
             FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile
@@ -139,7 +139,7 @@ impl Directory {
     }
 
     pub fn write_control_denied(&self) -> Result<bool> {
-        self.controlled()?;
+        self.require_local_write()?;
         self.require_private_data(Self::CONTROL)?;
         self.check_control_write(self.read(Self::CONTROL)?)
     }

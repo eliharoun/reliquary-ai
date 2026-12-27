@@ -101,3 +101,11 @@ Use an isolated RELIQUARY_HOME and disposable source, destination and healthy re
 ## Performance and reporting
 
 Targets on a documented machine are under 200 ms for a warm local list of 500 models, under 150 ms to an interactive menu, at least 0.5 GB/s per core encoding excluding disk, peak memory below 500 MB for sealing and checking including damaged windows, and a stripped main binary below 40 MB. Measure cold and warm results separately. Include peak allocations, decoder buffers, duplicate indexes, disk I/O and p50/p95 latency. No stale cache can qualify as a fresh full check. Report misses and decisions honestly. Never present a design target as measured evidence.
+
+### Linux exFAT vault trial
+
+Use only a disposable, empty directory on a test volume. Keep TMPDIR on a private native filesystem. Do not use a real collection. Review the mount requirements in README first. The Linux path checks the open directory against [kernel mount records](https://docs.kernel.org/filesystems/proc.html#proc-pid-mountinfo-information-about-mounts) and [the kernel exFAT mount options](https://github.com/torvalds/linux/blob/master/fs/exfat/super.c). The filesystem must support [no-replace rename](https://github.com/torvalds/linux/blob/master/fs/exfat/namei.c). A refused operation must never retry with an overwriting rename.
+
+Set `RLQ_TEST_EXFAT` to that directory's physical absolute path. Run `cargo test --locked -p rlq-vault --test transactions linux_exfat_vault_roundtrip -- --ignored`. Verify the named test executed. It refuses a nonempty directory and requires a separate local profile. It creates one randomly named vault, checks credential and second-writer refusal, saves and reopens a synthetic model, rejects a case alias, damages a disposable block, repairs it and compares the original bytes. The test leaves its vault for inspection.
+
+Repeat creation preview separately on read-only, more permissive, duplicate and userspace mounts. Expect rejection before the vault appears. Repeat safe ejection, reconnection, interrupted metadata update and supervised device-fault tests separately. Do not infer drive durability, physical independence or offline runtime support from a successful regular-file trial.

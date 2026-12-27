@@ -19,7 +19,7 @@ pub struct SessionTree {
 
 impl SessionTree {
     pub fn new(home: &Directory) -> Result<Self> {
-        home.controlled()?;
+        home.require_local_write()?;
         let name = format!("session-{}", crate::fsx::temporary()?);
         let root = home.mkdir(&name)?;
         Ok(Self {

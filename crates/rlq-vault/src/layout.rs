@@ -43,7 +43,7 @@ impl Vault {
         }
         parent.require_vault_mount()?;
         let _guard = parent.creation_lock()?;
-        let root = parent.mkdir(leaf)?;
+        let root = parent.mkdir(leaf)?.into_vault();
         root.controlled()?;
         let control = root.mkdir(".reliquary")?;
         control.controlled()?;
@@ -66,6 +66,7 @@ impl Vault {
     }
 
     pub fn open(root: Directory) -> Result<Self> {
+        let root = root.into_vault();
         let control = root.child(".reliquary")?;
         let mut buf = Vec::new();
         control
