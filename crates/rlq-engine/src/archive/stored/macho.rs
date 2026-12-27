@@ -1,5 +1,6 @@
 //! Inspect declared load names without invoking a loader. Even a match does
 //! not authenticate system libraries or constrain dynamic runtime loading.
+mod layout;
 use super::{Manifest, Role};
 use std::collections::BTreeSet;
 
@@ -163,7 +164,14 @@ impl<'a> Review<'a> {
         bytes.try_reserve_exact(size).ok()?;
         bytes.resize(size, 0);
         file.read_exact_at(&mut bytes, 32).ok()?;
-        self.commands(path, library, count, &bytes)
+        let dependencies = self.commands(path, library, count, &bytes)?;
+        layout::verify(
+            word(&header, 24)?,
+            library,
+            &bytes,
+            file.metadata().ok()?.len(),
+        )?;
+        Some(dependencies)
     }
 
     fn commands(
@@ -219,7 +227,7 @@ impl<'a> Review<'a> {
                     }
                     build = true;
                 }
-                // Non-loading metadata commands in the supported SDK.
+                // The layout pass checks segment placement and permissions.
                 0x19 if size >= 72
                     && (size - 72).is_multiple_of(80)
                     && (size - 72) / 80 == word(cmd, 64)? as usize => {}

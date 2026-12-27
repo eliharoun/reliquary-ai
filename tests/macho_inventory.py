@@ -30,7 +30,7 @@ def exercise(root):
     build("leaf.dylib","int value(void){return 1;}","-dynamiclib","-Wl,-install_name,@loader_path/leaf.dylib")
     build("mid.dylib","int value(void); int call(void){return value();}","-dynamiclib",
           "leaf.dylib","-Wl,-install_name,@rpath/mid.dylib")
-    build("llama-server","int call(void); int main(void){return call();}",
+    build("llama-server","int storage[2048]; int call(void); int main(void){return storage[0]+call();}",
           "mid.dylib","-Wl,-rpath,@executable_path")
     def review(expected, minimum="13.3"):
         record=json.loads(fixture()[1])
@@ -46,6 +46,56 @@ def exercise(root):
         assert not item["execution"] and item["static_dependencies"]==expected, item
         assert before=={p:p.lstat().st_mtime_ns for p in root.rglob("*")}
     review("matched")
+    # Bind each malformed image to a fresh signed inventory. A checksum
+    # failure must never substitute for rejection by the layout inspector.
+    def check_layout(file):
+        raw=file.read_bytes()
+        def number(at,width=4):
+            return int.from_bytes(raw[at:at+width],"little")
+        commands={}
+        at=32
+        for _ in range(number(16)):
+            kind=number(at)
+            key=raw[at+8:at+24].rstrip(b"\0") if kind==0x19 else kind
+            commands[key]=at
+            at+=number(at+4)
+        text=commands[b"__TEXT"]
+        code=text+72
+        link=commands[b"__LINKEDIT"]
+        sig=commands[0x1d]
+        symbols=commands[2]
+        dynamic=commands[0xb]
+        starts=commands[0x26]
+        cases=[
+            (24,4,number(24)|0x20000),   # executable stack
+            (text+56,4,7), (text+60,4,7),
+            (text+32,8,(1<<64)-1), (text+48,8,len(raw)+1),
+            (text+68,4,1), (code+16,4,0), (code+48,4,0),
+            (code+40,8,len(raw)), (code+52,4,64),
+            (link+24,8,number(text+24,8)), (link+40,8,0),
+            (link+56,4,5), (link+60,4,5),
+            (symbols+8,4,0),(symbols+12,4,0xffffffff),
+            (symbols+16,4,number(sig+8)), (dynamic+28,4,0xffffffff),
+            (dynamic+60,4,0xffffffff), (starts+8,4,number(symbols+8)),
+            (sig+8,4,0), (sig+12,4,0), (sig+12,4,len(raw)),
+        ]
+        if file.name=="llama-server":
+            entry=commands[0x80000028]+8
+            cases.extend([(24,4,number(24)&~0x200000),(entry,8,0),
+                          (entry,8,number(entry,8)+1),
+                          (entry,8,number(code+48)+number(code+40,8)),
+                          (entry,8,number(link+40,8))])
+        for offset,width,value in cases:
+            assert number(offset,width)!=value
+            file.write_bytes(raw[:offset]+value.to_bytes(width,"little")+raw[offset+width:])
+            try:
+                review("unresolved")
+            except AssertionError as error:
+                raise AssertionError((file.name,offset,width,value)) from error
+        file.write_bytes(raw)
+        review("matched")
+    check_layout(base/"llama-server")
+    check_layout(base/"mid.dylib")
     review("unresolved","12.0")
     leaf=base/"leaf.dylib"
     leaf.rename(root/"missing")
