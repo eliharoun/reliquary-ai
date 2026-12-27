@@ -275,7 +275,9 @@ impl Directory {
         self.lock_record(host, true)
     }
     fn lock_record(&self, host: uuid::Uuid, vault: bool) -> Result<Writer<'_>> {
+        self.controlled()?;
         let file = self.open("lock", OFlags::RDWR | OFlags::CREATE)?;
+        self.check_private_file("lock", &file)?;
         match file.try_lock() {
             Ok(()) => (),
             Err(std::fs::TryLockError::WouldBlock) if vault => {
@@ -289,7 +291,8 @@ impl Directory {
         }
         let mut locked = ExclusiveFile(file);
         let handle = &mut locked.0;
-        self.same("lock", handle)?;
+        self.controlled()?;
+        self.check_private_file("lock", handle)?;
         let owner = serde_json::json!({"pid":std::process::id(),"host":host,"instance":uuid::Uuid::now_v7(),"started_at":jiff::Timestamp::now().to_string()});
         handle.set_len(0)?;
         handle.write_all(owner.to_string().as_bytes())?;
@@ -307,17 +310,17 @@ pub struct Writer<'a> {
 }
 impl Writer<'_> {
     pub fn verify(&self) -> Result<()> {
-        self.dir.verify()?;
-        self.dir.same("lock", &self.handle.0)
+        self.dir.controlled()?;
+        self.dir.check_private_file("lock", &self.handle.0)
     }
     pub fn append(&self, journal: &Directory, event: &super::Event) -> Result<()> {
         self.verify()?;
+        journal.controlled()?;
         ensure(journal.identity.device == self.dir.identity.device)?;
         let line = event.line()?;
-        let mut f = journal.open(
-            &event.month()?,
-            OFlags::RDWR | OFlags::APPEND | OFlags::CREATE,
-        )?;
+        let month = event.month()?;
+        let mut f = journal.open(&month, OFlags::RDWR | OFlags::APPEND | OFlags::CREATE)?;
+        journal.check_private_file(&month, &f)?;
         if f.metadata()?.len() > 0 {
             use io::{Seek, SeekFrom};
             f.seek(SeekFrom::End(-1))?;
@@ -326,6 +329,8 @@ impl Writer<'_> {
             ensure(last == [b'\n'])?;
         }
         self.verify()?;
+        journal.controlled()?;
+        journal.check_private_file(&month, &f)?;
         ensure(f.write(line.as_bytes())? == line.len())?;
         f.sync_all()?;
         journal.file.sync_all()?;
@@ -502,6 +507,22 @@ impl Directory {
     }
     pub(crate) fn controlled(&self) -> Result<()> {
         self.private()?;
+        self.supported_filesystem()
+    }
+    /// Check the mount before creating any vault files. The selected parent
+    /// may be a volume root. Only the new subtree needs private permissions.
+    pub fn require_vault_mount(&self) -> Result<()> {
+        self.verify()?;
+        self.supported_filesystem()?;
+        if fs::fstatvfs(&self.file)?
+            .f_flag
+            .contains(fs::StatVfsMountFlags::RDONLY)
+        {
+            return Err(Failure::io(io::ErrorKind::ReadOnlyFilesystem));
+        }
+        Ok(())
+    }
+    fn supported_filesystem(&self) -> Result<()> {
         #[cfg(target_os = "macos")]
         ensure(self.apple_filesystem()? == b"apfs")?;
         #[cfg(target_os = "linux")]
@@ -660,10 +681,12 @@ impl Directory {
     }
     pub fn require_private_data(&self, name: &str) -> Result<()> {
         self.controlled()?;
-        let file = self.read(name)?;
+        self.check_private_file(name, &self.read(name)?)
+    }
+    fn check_private_file(&self, name: &str, file: &File) -> Result<()> {
         let meta = file.metadata()?;
         ensure(meta.uid() == rustix::process::geteuid().as_raw() && meta.mode() & 0o7777 == 0o600)?;
-        self.same(name, &file)
+        self.same(name, file)
     }
     pub(crate) fn copy_verified(&self, path: &str, source: File, expected: &str) -> Result<()> {
         self.copy_tracked(path, source, expected, |_| Ok(()))

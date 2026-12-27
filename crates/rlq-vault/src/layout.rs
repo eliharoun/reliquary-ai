@@ -41,14 +41,17 @@ impl Vault {
         if !paths::component(leaf) || !paths::component(name) || start_here.is_empty() {
             return Err(INVALID);
         }
+        parent.require_vault_mount()?;
         let _guard = parent.creation_lock()?;
         let root = parent.mkdir(leaf)?;
+        root.controlled()?;
         let control = root.mkdir(".reliquary")?;
+        control.controlled()?;
         for dir in ["state", "journal", "staging", "trash"] {
-            control.mkdir(dir)?;
+            control.mkdir(dir)?.controlled()?;
         }
         for dir in ["models", "recovery", "reliquary"] {
-            root.mkdir(dir)?;
+            root.mkdir(dir)?.controlled()?;
         }
         let data = serde_json::json!({"format":1,"vault_id":Uuid::now_v7(),"name":name,
  "created_at":jiff::Timestamp::now().to_string(),"public_key":identity.public_key(),
@@ -122,13 +125,29 @@ impl Vault {
         }
         Ok(())
     }
+    fn check_writer_layout(&self) -> Result<()> {
+        self.root.require_vault_mount()?;
+        for dir in [
+            &self.root,
+            &self.control,
+            &self.models,
+            &self.recovery,
+            &self.staging,
+            &self.trash,
+            &self.state,
+            &self.journal,
+        ] {
+            dir.controlled()?;
+        }
+        self.unchanged()
+    }
     pub fn writer(&self, host: Uuid) -> Result<Transaction<'_>> {
         if self.needs_upgrade() {
             return Err(Failure::io(io::ErrorKind::Unsupported));
         }
-        self.unchanged()?;
+        self.check_writer_layout()?;
         let guard = self.control.vault_lock(host)?;
-        self.unchanged()?;
+        self.check_writer_layout()?;
         Ok(Transaction {
             vault: self,
             guard,
@@ -164,7 +183,7 @@ impl Transaction<'_> {
         self.record(operation, phase, "save")
     }
     pub fn record(&self, operation: Uuid, phase: Phase, action: &str) -> Result<()> {
-        self.vault.unchanged()?;
+        self.vault.check_writer_layout()?;
         self.guard.append(
             &self.vault.journal,
             &Event {

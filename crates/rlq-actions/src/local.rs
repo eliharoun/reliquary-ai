@@ -1550,6 +1550,9 @@ impl Context {
         if peak > 0 && root.fat_file_limit()? {
             return Err(Fault::FatWrite);
         }
+        if matches!(input, Input::Create { .. }) {
+            root.require_vault_mount()?;
+        }
         if peak.saturating_add(2u64 << 30) > free {
             return Err(Fault::InsufficientSpace);
         }

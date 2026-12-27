@@ -832,3 +832,64 @@ fn contention_reports_only_vault_acquisitions() -> Test {
     assert_ne!(first.owner, observe()?.owner);
     Ok(())
 }
+
+#[test]
+fn writer_refuses_exposed_layout_before_creating_or_replacing_lock() -> Test {
+    use rlq_vault::layout::Vault;
+    let (tmp, root) = fixture();
+    let local = root.mkdir("local")?;
+    let key = local.identity_key(true)?;
+    let host = local.local_id(true)?;
+    let v = Vault::create(&root, "vault", "Backup", &key, b"fixture")?;
+    let path = tmp.0.join("vault");
+    let lock = path.join(".reliquary/lock");
+    for relative in [
+        "",
+        ".reliquary",
+        ".reliquary/journal",
+        ".reliquary/staging",
+        ".reliquary/state",
+        ".reliquary/trash",
+        "models",
+        "recovery",
+    ] {
+        let folder = path.join(relative);
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o770))?;
+        let opened = Vault::open(root.child("vault")?)?;
+        assert!(opened.writer(host).is_err(), "{relative}");
+        assert!(!lock.exists());
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
+    }
+    let writer = v.writer(host)?;
+    let before = fs::read(&lock)?;
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o666))?;
+    assert!(writer.verify().is_err());
+    assert!(writer.begin().is_err());
+    assert!(v.journal.entries()?.is_empty() && v.staging.entries()?.is_empty());
+    drop(writer);
+    assert!(v.writer(host).is_err());
+    assert_eq!(fs::read(&lock)?, before);
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o600))?;
+    let writer = v.writer(host)?;
+    fs::set_permissions(
+        path.join(".reliquary/journal"),
+        fs::Permissions::from_mode(0o777),
+    )?;
+    assert!(writer.event(Uuid::now_v7(), Phase::Intent).is_err());
+    assert!(v.journal.entries()?.is_empty());
+    fs::set_permissions(
+        path.join(".reliquary/journal"),
+        fs::Permissions::from_mode(0o700),
+    )?;
+    writer.event(Uuid::now_v7(), Phase::Intent)?;
+    let entries = v.journal.entries()?;
+    let [(name, false)] = entries.as_slice() else {
+        panic!("missing journal")
+    };
+    let journal = path.join(".reliquary/journal").join(name);
+    let before = fs::read(&journal)?;
+    fs::set_permissions(&journal, fs::Permissions::from_mode(0o644))?;
+    assert!(writer.event(Uuid::now_v7(), Phase::Intent).is_err());
+    assert_eq!(fs::read(&journal)?, before);
+    Ok(())
+}
