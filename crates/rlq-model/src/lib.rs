@@ -1,10 +1,13 @@
 #![forbid(unsafe_code)]
+mod quantization;
 mod roles;
+pub use quantization::QuantizationLayout;
 pub use roles::*;
 use serde::{
     Deserialize, Deserializer,
     de::{MapAccess, Visitor},
 };
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fmt,
@@ -34,6 +37,7 @@ struct Header<R> {
     reader: R,
     len: u64,
     position: u64,
+    capture: Option<Sha256>,
 }
 impl<R: Read + Seek> Header<R> {
     fn new(mut reader: R) -> Result<Self> {
@@ -43,6 +47,7 @@ impl<R: Read + Seek> Header<R> {
             reader,
             len,
             position: 0,
+            capture: None,
         })
     }
     fn read(&mut self, buf: &mut [u8]) -> Result<()> {
@@ -52,6 +57,9 @@ impl<R: Read + Seek> Header<R> {
             .ok_or(Error::Limit)?;
         check(self.position <= self.len && self.position <= MAX + 8)?;
         self.reader.read_exact(buf)?;
+        if let Some(hash) = &mut self.capture {
+            hash.update(&*buf);
+        }
         Ok(())
     }
     fn number<const N: usize>(&mut self) -> Result<[u8; N]> {
@@ -355,6 +363,14 @@ pub fn gguf_observe_template(
     reader: impl Read + Seek,
     observe: impl FnOnce(&[u8]),
 ) -> Result<(Facts, std::collections::BTreeSet<String>)> {
+    parse_gguf(reader, observe, None)
+}
+
+fn parse_gguf(
+    reader: impl Read + Seek,
+    observe: impl FnOnce(&[u8]),
+    mut layout: Option<&mut QuantizationLayout>,
+) -> Result<(Facts, std::collections::BTreeSet<String>)> {
     let mut h = Header::new(reader)?;
     check(h.number::<4>()? == *b"GGUF" && matches!(h.u32()?, 2 | 3))?;
     let tensors = h.u64()?;
@@ -371,7 +387,14 @@ pub fn gguf_observe_template(
     for _ in 0..pairs {
         let key = h.text(65535)?;
         check(!key.is_empty() && !key.contains('\0') && !meta.contains_key(&key))?;
+        if layout.is_some() {
+            h.capture = Some(Sha256::new());
+        }
         let value = h.value(&key, fields.iter().any(|f| key.ends_with(f)))?;
+        if let Some(layout) = layout.as_deref_mut() {
+            let hash = h.capture.take().ok_or(Error::Invalid)?.finalize().into();
+            layout.metadata(&key, hash)?;
+        }
         meta.insert(key, value);
     }
     let alignment = number(&meta, "general.alignment")?.unwrap_or(32);
@@ -421,22 +444,34 @@ pub fn gguf_observe_template(
     let mut spans = Vec::new();
     for _ in 0..tensors {
         let name = h.text(64)?;
-        check(!name.is_empty() && !name.contains('\0') && names.insert(name))?;
+        check(!name.is_empty() && !name.contains('\0'))?;
         let dims = h.u32()?;
         check((1..=4).contains(&dims))?;
         let width = h.u64()?;
+        let mut shape = [width, 0, 0, 0];
         let mut rows = 1u64;
-        for _ in 1..dims {
-            rows = rows.checked_mul(h.u64()?).ok_or(Error::Limit)?;
+        for dimension in shape.iter_mut().take(dims as usize).skip(1) {
+            *dimension = h.u64()?;
+            rows = rows.checked_mul(*dimension).ok_or(Error::Limit)?;
         }
         check(rows > 0)?;
         let tag = h.u32()?;
         let size = tensor_bytes(tag, width, rows)?;
+        if let Some(layout) = layout.as_deref_mut() {
+            layout.tensor(name, shape, tag, size)?;
+        } else {
+            check(names.insert(name))?;
+        }
         if dims >= 2 || !matches!(tag, 0 | 1 | 30) {
             facts.matrix_types |= 1u32.checked_shl(tag).ok_or(Error::Unsupported)?;
         }
         if matches!(tag, 2 | 3 | 6..=15) {
-            check(number(&meta, "general.quantization_version")?.is_some_and(|v| v > 0))?;
+            let version = number(&meta, "general.quantization_version")?;
+            check(if layout.is_some() {
+                version == Some(2)
+            } else {
+                version.is_some_and(|v| v > 0)
+            })?;
         }
         let offset = h.u64()?;
         check(offset % alignment == 0)?;
@@ -453,11 +488,25 @@ pub fn gguf_observe_template(
         h.read(part)?;
         check(part.iter().all(|b| *b == 0))?;
     }
-    let mut last = 0;
+    let mut last = 0u64;
     spans.sort_unstable();
     for (a, b) in spans {
+        if layout.is_some() {
+            check(last.checked_next_multiple_of(alignment) == Some(a))?;
+        }
         check(a >= last && start.checked_add(b).is_some_and(|end| end <= h.len))?;
         last = b;
+    }
+    if layout.is_some() {
+        let end = start.checked_add(last).ok_or(Error::Limit)?;
+        check(tensors > 0 && end <= h.len && h.len - end < alignment)?;
+        if end < h.len {
+            check(end.checked_next_multiple_of(alignment) == Some(h.len))?;
+            h.reader.seek(SeekFrom::Start(end))?;
+            let mut padding = vec![0; (h.len - end) as usize];
+            h.reader.read_exact(&mut padding)?;
+            check(padding.iter().all(|v| *v == 0))?;
+        }
     }
     if let Some(Value::Text(value)) = meta.get("tokenizer.chat_template")
         && !value.is_empty()

@@ -7207,6 +7207,87 @@
   },
   "shrink": {
     "$defs": {
+      "Estimate": {
+        "properties": {
+          "auxiliary_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "context": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kv_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "minimum_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "qualified": {
+            "type": "boolean"
+          },
+          "rating": {
+            "$ref": "#/$defs/Rating"
+          },
+          "shorter_context": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "shortfall_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "usable_graphics_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "usable_system_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "weights_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "weights_bytes",
+          "auxiliary_bytes",
+          "context",
+          "minimum_bytes",
+          "usable_system_bytes",
+          "usable_graphics_bytes",
+          "qualified",
+          "rating",
+          "shortfall_bytes"
+        ],
+        "type": "object"
+      },
+      "Rating": {
+        "enum": [
+          "graphics",
+          "system",
+          "too_large"
+        ],
+        "type": "string"
+      },
       "ShrinkBudget": {
         "properties": {
           "context": {
@@ -7267,6 +7348,37 @@
           "unsupported"
         ],
         "type": "string"
+      },
+      "ShrinkOutput": {
+        "properties": {
+          "estimate": {
+            "$ref": "#/$defs/Estimate"
+          },
+          "measured": {
+            "type": "boolean"
+          },
+          "peak_with_reserve_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "repair_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha256",
+          "estimate",
+          "repair_bytes",
+          "peak_with_reserve_bytes",
+          "measured"
+        ],
+        "type": "object"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -7275,6 +7387,16 @@
         "format": "uint64",
         "minimum": 0,
         "type": "integer"
+      },
+      "candidate": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ShrinkOutput"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "conversion_kit_verified": {
         "type": "boolean"

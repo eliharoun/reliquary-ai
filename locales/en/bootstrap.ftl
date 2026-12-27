@@ -381,6 +381,12 @@ pack-description = Verified public repository selections and exact file hashes.
 pack-export = Export repository names, revisions and file hashes to
 rate-limit = Aggregate download limit
 rate-window = Local download hours
+shrink-rejected = Check the parent and target limits. A candidate folder must contain only a smaller model.gguf with matching tensors and metadata.
+shrink-reviewed = The candidate structure matches and fits the estimate. Origin, quality, speed and tool workspace remain unverified. No model was run or saved.
+shrink-actual = Candidate weight size
+shrink-required = Estimated memory requirement
+shrink-repair-output = Candidate repair data
+shrink-seal-output = Candidate sealing space including reserve
 shrink-tool = No verified quantizer is available. Compression can reduce quality.
     Keep room for both copies and temporary files. The original is unchanged.
 shrink-format = Only one complete F16, BF16 or Q8 GGUF set can be considered.

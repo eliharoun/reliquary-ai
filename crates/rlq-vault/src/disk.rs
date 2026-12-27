@@ -68,6 +68,23 @@ fn limited(dir: &Directory, path: &str, max: u64) -> Result<Option<Vec<u8>>> {
     ensure(stamp == Stamp::read(&f)? && v.len() as u64 == stamp.len)?;
     Ok(Some(v))
 }
+/// Digest exactly the observed bytes through the handle used for parsing.
+pub fn checked_digest(mut file: File, stamp: Stamp) -> Result<String> {
+    ensure(Stamp::read(&file)? == stamp)?;
+    file.rewind()?;
+    let mut hash = Sha256::new();
+    let mut remaining = stamp.len;
+    let mut buf = [0; 65536];
+    while remaining > 0 {
+        let n = remaining.min(buf.len() as u64) as usize;
+        let part = buf.get_mut(..n).ok_or(BAD)?;
+        file.read_exact(part)?;
+        hash.update(&*part);
+        remaining -= n as u64;
+    }
+    ensure(Stamp::read(&file)? == stamp)?;
+    Ok(hex_digest(hash.finalize().into()))
+}
 pub(crate) fn sha(mut file: File) -> Result<[u8; 32]> {
     let stamp = Stamp::read(&file)?;
     let mut hash = Sha256::new();

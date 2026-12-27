@@ -960,12 +960,25 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 json!({"schema":1,"action":"serve","ok":false,"error":{"code":"SERVING_UNAVAILABLE","message":t("serve-preview"),"inspection":report,"safe":t("safe"),"next":["rlq engines list"]},"warnings":[]}),
             ));
         }
-        Some(Cmd::Shrink { model, on, context }) => {
+        Some(Cmd::Shrink {
+            model,
+            on,
+            context,
+            check_output,
+        }) => {
             *action = "shrink";
             if stored.is_some() || o.yes && o.dry_run {
                 return Err(Fault::Invalid);
             }
-            let report = json!(cx.shrink_on(&model, on.as_deref(), context)?);
+            if check_output.is_some() && !o.dry_run {
+                return Err(Fault::Invalid);
+            }
+            let report = json!(cx.shrink_preview(
+                &model,
+                on.as_deref(),
+                context,
+                check_output.as_deref()
+            )?);
             if o.dry_run {
                 return Ok((0, success("shrink", report, &[])));
             }

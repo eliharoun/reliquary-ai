@@ -156,6 +156,16 @@ metadata, a temporary index and the safety reserve on this vault.
 Actual conversion needs additional workspace. A positive limit cannot
 guarantee that a compatible quantization exists.
 
+If you already have a smaller candidate, put just `model.gguf` in a
+separate folder outside the vault and profile. Run
+`rlq shrink MODEL --check-output /absolute/folder --on "16GB Mac" --context 4096 --dry-run`.
+The local check compares the candidate with the sealed parent and reports
+its SHA-256, file size and estimated memory, repair and storage costs.
+It accepts a single output with matching tensor names, dimensions and
+preserved metadata. At least one tensor must use a smaller supported
+quantized representation. A pass cannot prove origin, quality, speed or
+successful inference. The command leaves both files untouched.
+
 Stored-runtime `run`, `open`, `shrink` and `serve` provide checks or previews only. For interactive chat with an existing local provider, see the Ollama instructions below. Do not run unsigned launcher templates from removable storage.
 The macOS and Linux development templates reject links at the launcher,
 its directory, the application directories and the executable. They set

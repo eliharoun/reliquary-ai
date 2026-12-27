@@ -1,4 +1,5 @@
 mod generation;
+mod output;
 use super::*;
 use rlq_fit::{Hardware, estimate};
 use rlq_model::{Candidate, Role};
@@ -684,6 +685,22 @@ impl Context {
         on: Option<&str>,
         context: Option<u64>,
     ) -> Result<ShrinkCheck> {
+        self.shrink_preview(selector, on, context, None)
+    }
+
+    pub fn shrink_preview(
+        &self,
+        selector: &str,
+        on: Option<&str>,
+        context: Option<u64>,
+        output: Option<&str>,
+    ) -> Result<ShrinkCheck> {
+        if output.is_some() && self.caller != "cli" {
+            return Err(Fault::Invalid);
+        }
+        let mut layout = output.map(|_| rlq_model::QuantizationLayout::default());
+        let mut candidate = None;
+        let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
         if context == Some(0) {
             return Err(Fault::Invalid);
         }
@@ -755,13 +772,22 @@ impl Context {
                 originals.push(rel);
                 continue;
             }
-            let (facts, part) =
-                rlq_model::gguf_named(dir.read_path(path)?).map_err(|_| Fault::Unsupported)?;
-            if names.len().saturating_add(part.len()) > 1_000_000
-                || !part.into_iter().all(|n| names.insert(n))
-            {
-                return Err(Fault::Unsupported);
-            }
+            let facts = if let Some(parent) = layout.take() {
+                let (updated, facts) = parent
+                    .add_parent(dir.read_path(path)?)
+                    .map_err(|_| Fault::Unsupported)?;
+                layout = Some(updated);
+                facts
+            } else {
+                let (facts, part) =
+                    rlq_model::gguf_named(dir.read_path(path)?).map_err(|_| Fault::Unsupported)?;
+                if names.len().saturating_add(part.len()) > 1_000_000
+                    || !part.into_iter().all(|n| names.insert(n))
+                {
+                    return Err(Fault::Unsupported);
+                }
+                facts
+            };
             if rlq_model::role(rel, Some(&facts)) != Role::Weights {
                 return Err(Fault::Unsupported);
             }
@@ -772,7 +798,10 @@ impl Context {
         let eligible_precision = precision && variants.as_ref().is_ok_and(|v| v.len() == 1);
         let (input_kind, tensor_count) = match (candidates.is_empty(), originals.is_empty()) {
             (true, true) => (ShrinkInput::Unsupported, 0),
-            (false, true) => (ShrinkInput::Gguf, names.len()),
+            (false, true) => (
+                ShrinkInput::Gguf,
+                layout.as_ref().map_or(names.len(), |l| l.count()),
+            ),
             (true, false) => (
                 ShrinkInput::Safetensors,
                 disk::safetensor_set(&dir.child("files")?, &originals)
@@ -816,6 +845,20 @@ impl Context {
                 {
                     let (weight_ceiling_bytes, repair_at_ceiling_bytes, peak_with_reserve_bytes) =
                         disk::shrink_budget(memory_ceiling_bytes, &retained, unit, free_bytes)?;
+                    if let (Some(output), Some(layout)) = (output, layout) {
+                        let path = host_path(output.into())?;
+                        separate(&path, &self.home)?;
+                        separate(&path, &self.vault)?;
+                        candidate = Some(output::review(
+                            &path,
+                            layout,
+                            &host,
+                            parent.context,
+                            weight_ceiling_bytes,
+                            &retained,
+                            (unit, free_bytes),
+                        )?);
+                    }
                     target = Some(ShrinkBudget {
                         hypothetical: on.is_some(),
                         context: parent.context,
@@ -832,10 +875,25 @@ impl Context {
                 }
             }
         }
-        c.verify_snapshot(&v, &self.local(false)?.ok_or(Fault::UnknownIdentity)?, &dir)
+        if output.is_some() && candidate.is_none() {
+            return Err(Fault::Unsupported);
+        }
+        c.verify_snapshot(&v, &local, &dir)
             .map_err(|_| Fault::Changed)?;
         generation.verify().map_err(|_| Fault::Changed)?;
+        if Directory::absolute(&self.home)?.identity() != local.identity() {
+            return Err(Fault::Changed);
+        }
+        if let Some(result) = &candidate {
+            result.verify()?;
+            let (current, remaining) = v.staging.available()?;
+            if unit != current || remaining < result.report.peak_with_reserve_bytes {
+                return Err(Fault::Changed);
+            }
+        }
         Ok(ShrinkCheck {
+            output_bytes: candidate.as_ref().map(|r| r.report.estimate.weights_bytes),
+            candidate: candidate.map(|r| r.report),
             target,
             parent_content_id: m.content_id,
             input_kind,
@@ -848,7 +906,6 @@ impl Context {
             original_bytes: m.total_bytes,
             eligible_precision,
             quantizer_verified: false,
-            output_bytes: None,
             workspace_bytes: None,
             execution: false,
         })

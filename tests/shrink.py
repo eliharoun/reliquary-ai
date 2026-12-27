@@ -1,12 +1,13 @@
 """Read-only conversion preflight using inert, disposable archives."""
 import json
+from hashlib import sha256
 from pathlib import Path
 import struct
 import subprocess
 import tempfile
 from fit import text
 
-def gguf(name, tag=1, shard=None, attention=False, unusual=False):
+def gguf(name, tag=1, shard=None, attention=False, unusual=False, shape=(32,1), token=None):
     meta = text("general.architecture")+struct.pack("<I",8)+text("llama")
     meta += text("general.quantization_version")+struct.pack("<II",4,2)
     if shard is not None:
@@ -20,9 +21,11 @@ def gguf(name, tag=1, shard=None, attention=False, unusual=False):
         values["llama.attention.sliding_window"]=256
     for key,value in values.items():
         meta+=text(key)+struct.pack("<II",4,value)
-    data=struct.pack("<4sIQQ",b"GGUF",3,1,len(values)+(2 if shard is None else 4))+meta
-    data+=text(name)+struct.pack("<IQQIQ",2,32,1,tag,0)
-    return data+bytes(-len(data)%32+{1:64,30:64,8:34,2:18}[tag])
+    if token:
+        meta+=text("tokenizer.ggml.tokens")+struct.pack("<IIQ",9,8,1)+text(token)
+    data=struct.pack("<4sIQQ",b"GGUF",3,1,len(values)+(2 if shard is None else 4)+int(token is not None))+meta
+    data+=text(name)+struct.pack("<IQQIQ",2,*shape,tag,0)
+    return data+bytes(-len(data)%32+{1:64,30:64,8:34,2:18}[tag]*shape[0]*shape[1]//32)
 
 def original(name):
     return text(json.dumps({name:dict(dtype="F16",shape=[2],data_offsets=[0,4])}))+bytes(4)
@@ -80,6 +83,40 @@ def trial(root):
         env=dict(RELIQUARY_HOME=str(state),RELIQUARY_OFFLINE="1"))
     assert b"Weight limit after disk checks" in human.stdout and b"workspace" in human.stdout
     assert initial=={p:p.stat().st_mtime_ns for p in root.rglob("*")}
+    inspect("parent",{"model.gguf":gguf("weights",attention=True,shape=(64,1),token="one")})
+    output=root/"candidate"
+    output.mkdir()
+    def compare(data,code=0,host="4GB"):
+        (output/"model.gguf").write_bytes(data)
+        snapshot={p:p.stat().st_mtime_ns for p in root.rglob("*")}
+        result=run("shrink","parent","--check-output",output,"--on",host,"--context","512","--dry-run",code=code)
+        assert snapshot=={p:p.stat().st_mtime_ns for p in root.rglob("*")}
+        return result
+    smaller=gguf("weights",2,attention=True,shape=(64,1),token="one")
+    review=compare(smaller)
+    assert not review["execution"] and not review["quantizer_verified"]
+    assert review["output_bytes"]==len(smaller)
+    candidate=review["candidate"]
+    assert not candidate["estimate"]["qualified"] and not candidate["measured"]
+    assert candidate["sha256"]==sha256(smaller).hexdigest()
+    assert candidate["peak_with_reserve_bytes"]<=review["free_bytes"]
+    assert str(output) not in json.dumps(review)
+    human=subprocess.run(["target/debug/reliquary","--plain","--vault",drive,"shrink","parent",
+        "--on","4GB","--context","512","--check-output",output,"--dry-run"],
+        env=dict(RELIQUARY_HOME=str(state),RELIQUARY_OFFLINE="1"),capture_output=True,check=True,timeout=30)
+    assert b"No model was run or saved" in human.stdout and candidate["sha256"].encode() in human.stdout
+    run("shrink","parent","--check-output",output,code=2)
+    run("shrink","parent","--check-output",drive,"--dry-run","--on","4GB",code=2)
+    compare(gguf("weights",2,attention=True,shape=(32,2),token="one"),2)
+    compare(gguf("weights",2,attention=True,shape=(64,1),token="two"),2)
+    compare(gguf("renamed",2,attention=True,shape=(64,1),token="one"),2)
+    compare(gguf("weights",1,attention=True,shape=(64,1),token="one"),2)
+    compare(smaller[:-1],2)
+    compare(smaller+b"x"*32,2)
+    compare(smaller,2,"3GB")
+    (output/"extra.py").write_bytes(b"unused")
+    compare(smaller,2)
+    print("Read-only GGUF output shape, metadata, digest, actual allocation and size checks passed")
     odd={f"w-0000{i+1}-of-00002.gguf":gguf(str(i),1,i,True,i==1) for i in range(2)}
     assert "target" not in inspect("odd",odd)
     print("Target memory, context, retained evidence, repair and nonstandard attention checks passed")

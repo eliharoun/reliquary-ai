@@ -152,6 +152,8 @@ enum Cmd {
     },
     Shrink {
         model: String,
+        #[arg(long, value_name = "FOLDER")]
+        check_output: Option<String>,
         #[arg(long)]
         on: Option<String>,
         #[arg(long)]
@@ -1059,7 +1061,24 @@ fn text(data: &Value) -> String {
                         lines.push(format!("{}  {}", t(label), memory_size(n)))
                     }
                 }
-                lines.push(t("shrink-unmeasured"));
+                if let Some(candidate) = data.get("candidate") {
+                    lines.push(t("shrink-reviewed"));
+                    for (key, label) in [
+                        ("/estimate/weights_bytes", "shrink-actual"),
+                        ("/estimate/minimum_bytes", "shrink-required"),
+                        ("/repair_bytes", "shrink-repair-output"),
+                        ("/peak_with_reserve_bytes", "shrink-seal-output"),
+                    ] {
+                        if let Some(n) = candidate.pointer(key).and_then(Value::as_u64) {
+                            lines.push(format!("{}  {}", t(label), memory_size(n)));
+                        }
+                    }
+                    if let Some(hash) = candidate.get("sha256").and_then(Value::as_str) {
+                        lines.push(format!("SHA-256  {}", safe(hash)));
+                    }
+                } else {
+                    lines.push(t("shrink-unmeasured"));
+                }
             }
         } else if eligible {
             lines.push(t("shrink-unknown"))
@@ -1895,6 +1914,8 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
     let msg =
         if action == "ask" && !matches!(f, Fault::Unsupported | Fault::Damage | Fault::Cancelled) {
             t("ask-stop")
+        } else if action == "shrink" && f == Fault::Unsupported {
+            t("shrink-rejected")
         } else if action == "pack.export" && f == Fault::Unsupported {
             t("pack-local")
         } else {

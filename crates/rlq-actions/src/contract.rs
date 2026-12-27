@@ -1297,7 +1297,17 @@ pub struct ShrinkBudget {
     pub peak_with_reserve_bytes: u64,
 }
 #[derive(Serialize, JsonSchema)]
+pub struct ShrinkOutput {
+    pub sha256: String,
+    pub estimate: rlq_fit::Estimate,
+    pub repair_bytes: u64,
+    pub peak_with_reserve_bytes: u64,
+    pub measured: bool,
+}
+#[derive(Serialize, JsonSchema)]
 pub struct ShrinkCheck {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub candidate: Option<ShrinkOutput>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<ShrinkBudget>,
     pub parent_content_id: String,
