@@ -496,16 +496,7 @@ impl Directory {
     pub(crate) fn controlled(&self) -> Result<()> {
         self.private()?;
         #[cfg(target_os = "macos")]
-        {
-            let info = fs::fstatfs(&self.file)?;
-            let name: Vec<u8> = info
-                .f_fstypename
-                .iter()
-                .take_while(|&&x| x != 0)
-                .map(|&x| x as u8)
-                .collect();
-            ensure(name == b"apfs")?;
-        }
+        ensure(self.apple_filesystem()? == b"apfs")?;
         #[cfg(target_os = "linux")]
         ensure(matches!(
             fs::fstatfs(&self.file)?.f_type as u64,
@@ -1572,4 +1563,48 @@ fn inherited_descriptions_do_not_extend_locks()
     std::fs::remove_dir_all(root)?;
     assert_eq!((running, reopened.is_ok()), (false, true));
     Ok(())
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn apple_fat(name: &[u8]) -> bool {
+    matches!(name, b"msdos" | b"msdosfs")
+}
+#[cfg(any(target_os = "linux", test))]
+fn linux_fat(magic: u64) -> bool {
+    magic == 0x4d44 // MSDOS_SUPER_MAGIC, also used for vfat
+}
+impl Directory {
+    #[cfg(target_os = "macos")]
+    fn apple_filesystem(&self) -> Result<Vec<u8>> {
+        let info = fs::fstatfs(&self.file)?;
+        Ok(info
+            .f_fstypename
+            .iter()
+            .take_while(|&&c| c != 0)
+            .map(|&c| c as u8)
+            .collect())
+    }
+    /// Negative planning constraint only. A false result grants no write access.
+    pub fn fat_file_limit(&self) -> Result<bool> {
+        self.verify()?;
+        #[cfg(target_os = "macos")]
+        {
+            Ok(apple_fat(&self.apple_filesystem()?))
+        }
+        #[cfg(target_os = "linux")]
+        {
+            Ok(linux_fat(fs::fstatfs(&self.file)?.f_type as u64))
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            Err(INVALID)
+        }
+    }
+}
+#[test]
+fn fat_limits_exclude_exfat_and_native_volumes() {
+    assert!(apple_fat(b"msdos") && apple_fat(b"msdosfs"));
+    assert!(!apple_fat(b"exfat") && !apple_fat(b"apfs"));
+    assert!(linux_fat(19780));
+    assert!(!linux_fat(0x2011bab0) && !linux_fat(0xef53));
 }

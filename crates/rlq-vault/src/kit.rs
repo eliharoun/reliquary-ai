@@ -91,6 +91,9 @@ impl Media {
     pub fn targets(&self) -> &[String] {
         &self.manifest.targets
     }
+    pub fn archive_bytes(&self) -> u64 {
+        self.manifest.size
+    }
     pub fn bytes(&self) -> u64 {
         self.manifest.size + self.signature.len() as u64 + self.raw.len() as u64
     }

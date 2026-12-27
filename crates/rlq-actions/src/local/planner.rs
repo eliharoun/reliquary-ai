@@ -126,6 +126,9 @@ impl Context {
                 {
                     return Err(Fault::Changed);
                 }
+                if dst.root.fat_file_limit()? {
+                    return Err(Fault::FatWrite);
+                }
                 let (unit, free) = dst.root.available()?;
                 Ok((dst, unit, free, path))
             })

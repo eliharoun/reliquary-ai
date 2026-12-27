@@ -44,6 +44,12 @@ Use `rlq clear-history --dry-run` to review **all local chat files for all vault
 
 Build with the pinned Rust toolchain from the workspace root. The commands below use a Unix shell and an existing private directory on a supported local filesystem. Set the example paths to physical absolute paths without links. Keep local records, input and vault separate. The parent of each new folder must exist. macOS tests used APFS. At least 2 GiB of free space must remain after the operation.
 
+FAT32 cannot store a single file of 4 GiB or more. Even smaller shards
+can require a recovery file that exceeds this limit. On macOS and Linux
+the planner checks FAT volumes through the open destination directory.
+This development build does not support writing to FAT or exFAT. Use a
+supported drive. Reformatting erases data.
+
 ```sh
 cargo build --locked --release
 export RELIQUARY_HOME=/path/to/private/records

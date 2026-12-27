@@ -34,6 +34,7 @@ pub use helper::{AskConsent, AskScope};
 mod agent;
 pub use agent::{Look, Reservation, Review, ToolSpec};
 mod disposal;
+mod file_limits;
 mod fit;
 mod pack;
 pub use pack::pack_input;
@@ -1031,6 +1032,7 @@ impl Context {
                 let web = self.probe(&input)?;
                 effect = Effect::Costly;
                 copy_bytes = web.size();
+                file_limits::archive(v.staging.fat_file_limit()?, &[copy_bytes])?;
                 web_retry_bytes = Some(copy_bytes);
                 let peak = copy_bytes
                     .checked_mul(3)
@@ -1054,6 +1056,7 @@ impl Context {
                     let (_, snapshot, mut details) =
                         crate::remote::resolve(&request, self.offline)?;
                     self.review_reuse(&v, &catalogue, &request, &snapshot, &mut details)?;
+                    file_limits::remote(&v.staging, &details)?;
                     if let Input::Family { alias, variant } = &input
                         && variant == "images"
                     {
@@ -1084,6 +1087,7 @@ impl Context {
                 let (_, snapshot, mut details) =
                     crate::remote::resolve_for(&input, self.offline, self.caller != "cli")?;
                 self.review_reuse(&v, &catalogue, &input, &snapshot, &mut details)?;
+                file_limits::remote(&v.staging, &details)?;
                 let peak = pack::peak(&details)?;
                 copy_bytes = details.download_bytes();
                 effect = Effect::Costly;
@@ -1105,6 +1109,9 @@ impl Context {
                 copy_bytes = inv.total()?;
                 effect = Effect::Costly;
                 let (unit, free) = v.staging.available()?;
+                if v.staging.fat_file_limit()? {
+                    file_limits::archive(true, &inv.sizes())?
+                }
                 let peak = disk::cost(&inv, unit, free)?
                     .checked_sub(2 << 30)
                     .ok_or(Fault::Invalid)?;
@@ -1327,6 +1334,9 @@ impl Context {
                 )
             }
         };
+        if !files.is_empty() && peak > 0 {
+            file_limits::files(root.fat_file_limit()?, files.iter().map(|f| f.size))?;
+        }
         let (unit, free) = root.available()?;
         let mut peak = peak;
         let mut kit = None;
@@ -1339,6 +1349,7 @@ impl Context {
                     .map_err(|_| Fault::UnknownIdentity)?;
             }
             if !detail.present {
+                file_limits::files(root.fat_file_limit()?, [media.archive_bytes()])?;
                 peak = peak
                     .checked_add(media.cost(unit, free)?)
                     .ok_or(Fault::Invalid)?;
@@ -1346,6 +1357,9 @@ impl Context {
             }
             effect = Effect::Costly;
             kit = Some(detail);
+        }
+        if peak > 0 && root.fat_file_limit()? {
+            return Err(Fault::FatWrite);
         }
         if peak.saturating_add(2u64 << 30) > free {
             return Err(Fault::InsufficientSpace);
@@ -2745,6 +2759,13 @@ impl Backup {
                 sha256,
             }
         });
+        if b.existing.is_none() && b.dst.staging.fat_file_limit()? {
+            let (record, _) = disk::metadata(&b.src, &b.dir)?;
+            if record.pin() != &b.check.pin {
+                return Err(Fault::Changed);
+            }
+            file_limits::manifest(true, record.manifest())?;
+        }
         let (mode, peak, damaged_blocks, damaged_recovery) = match &b.existing {
             None => {
                 copy_bytes =
@@ -2897,6 +2918,9 @@ impl Emergency {
         }
         let out = host_path(to.into())?;
         let (destination, leaf) = parent(&out)?;
+        if destination.fat_file_limit()? {
+            return Err(Fault::FatWrite);
+        }
         destination.require_local_write()?;
         if optional(destination.child(leaf))?.is_some() {
             return Err(Fault::Changed);
@@ -3215,6 +3239,16 @@ fn repair_cost(v: &Vault, dir: &Directory, c: &Check) -> Result<u64> {
     }
     let (reference, _) = disk::metadata(v, dir)?;
     let manifest = reference.manifest();
+    if !c.intact() && v.staging.fat_file_limit()? {
+        file_limits::manifest(true, manifest)?;
+        file_limits::files(
+            true,
+            [c.report
+                .damaged_blocks
+                .checked_mul(69736)
+                .ok_or(Fault::Invalid)?],
+        )?;
+    }
     let repair = if c.report.index_valid != [true, true]
         || c.report.damaged_recovery > 0
         || c.report.recovery_length_changed

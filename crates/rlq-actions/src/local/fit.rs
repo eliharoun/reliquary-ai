@@ -721,7 +721,7 @@ impl Context {
         };
         let (unit, free_bytes) = v.staging.available()?;
         let mut target = None;
-        if eligible_precision {
+        if eligible_precision && !v.staging.fat_file_limit()? {
             let primary = variants
                 .as_ref()
                 .ok()

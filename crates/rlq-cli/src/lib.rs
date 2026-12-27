@@ -1642,6 +1642,8 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
         Fault::Storage => "failed",
         Fault::Missing => "not-found",
         Fault::InsufficientSpace => "space",
+        Fault::FatLimit => "fat-limit",
+        Fault::FatWrite => "fat-write",
         Fault::Damage => "damaged",
         Fault::UnknownIdentity => "unconfirmed",
         Fault::Offline => "unavailable",
@@ -1665,6 +1667,7 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
         ("ask", Fault::Damage) => "rlq check --no-repair",
         ("pack.save", _) => "rlq list",
         ("vault.forget", Fault::Changed) => "rlq settings get",
+        (_, Fault::FatLimit | Fault::FatWrite) => "rlq vault list",
         (_, Fault::Missing | Fault::UnknownIdentity) => "rlq vault list",
         (_, Fault::Replay | Fault::Expired | Fault::Changed) => "rlq log",
         (_, Fault::Damage | Fault::InsufficientSpace | Fault::Storage) => "rlq list",
@@ -1989,4 +1992,24 @@ fn release_comparison_distinguishes_unavailable_evidence_and_conflict() {
         report.pointer("/error/code").and_then(Value::as_str),
         Some("ALTERED")
     );
+}
+
+#[test]
+fn fat_limit_explains_drive_choice_and_data_loss() {
+    let (status, value) = error("save", Fault::FatLimit);
+    assert_eq!(status, 8);
+    assert_eq!(
+        value.pointer("/error/code").and_then(Value::as_str),
+        Some("NOT_ENOUGH_SPACE")
+    );
+    let message = value
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    assert!(
+        message.contains("4 GiB")
+            && message.contains("another drive")
+            && message.contains("erases")
+    );
+    assert_eq!(error("save", Fault::FatWrite).0, 2);
 }

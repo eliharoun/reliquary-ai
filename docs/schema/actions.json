@@ -1339,6 +1339,8 @@
       "STORAGE",
       "MISSING",
       "INSUFFICIENT_SPACE",
+      "FAT_LIMIT",
+      "FAT_WRITE",
       "DAMAGE",
       "UNKNOWN_IDENTITY",
       "OFFLINE",

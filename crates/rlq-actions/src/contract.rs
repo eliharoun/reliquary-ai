@@ -35,7 +35,7 @@ macro_rules! faults {
     };
 }
 faults! {
-    Invalid, HardwareDescription, DeviceListing, Changed, Expired, Busy, Storage, Missing, InsufficientSpace, Damage,
+    Invalid, HardwareDescription, DeviceListing, Changed, Expired, Busy, Storage, Missing, InsufficientSpace, FatLimit, FatWrite, Damage,
     UnknownIdentity, Offline, Restricted, Paused, Unsupported, Replay, Cancelled, EngineRetained, EngineConflict,
 }
 #[test]
@@ -74,13 +74,13 @@ impl Fault {
             Self::Busy | Self::WriterBusy(_) => (9, "VAULT_BUSY"),
             Self::Storage => (6, "CHECK_INCOMPLETE"),
             Self::Missing => (3, "NOT_FOUND"),
-            Self::InsufficientSpace => (8, "NOT_ENOUGH_SPACE"),
+            Self::InsufficientSpace | Self::FatLimit => (8, "NOT_ENOUGH_SPACE"),
             Self::Damage => (6, "DAMAGED"),
             Self::UnknownIdentity => (4, "IDENTITY_UNCONFIRMED"),
             Self::Restricted => (10, "SOURCE_RESTRICTED"),
             Self::Paused => (5, "TRANSFER_PAUSED"),
             Self::Offline => (5, "SOURCE_UNAVAILABLE"),
-            Self::Unsupported => (2, "UNSUPPORTED"),
+            Self::Unsupported | Self::FatWrite => (2, "UNSUPPORTED"),
             Self::Cancelled => (130, "CANCELLED"),
             Self::Replay => (4, "PLAN_USED"),
         }
