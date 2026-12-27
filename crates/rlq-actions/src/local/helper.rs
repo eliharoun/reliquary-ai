@@ -7,6 +7,7 @@ fn pinned_entry(manifest: &Value, file: &Value, candidate: &Value) -> bool {
     let path = json!(format!("files/{name}"));
     manifest.pointer("/variant/purpose") == Some(&json!("ready"))
         && manifest.pointer("/variant/entry") == Some(&path)
+        && manifest.pointer("/source/kind").and_then(Value::as_str) == Some("huggingface")
         && manifest.pointer("/source/repo") == candidate.get("repo")
         && manifest.pointer("/source/revision") == candidate.get("revision")
         && manifest.pointer("/capabilities/chat") == Some(&json!("unknown"))
@@ -113,14 +114,24 @@ impl Context {
     }
 
     pub fn helper_preview(&self) -> Result<Value> {
+        self.helper_review(&self.open()?, || Ok(()))
+            .map(|(plan, ())| plan)
+    }
+
+    pub(super) fn helper_review<T>(
+        &self,
+        v: &Vault,
+        review_runtime: impl FnOnce() -> Result<T>,
+    ) -> Result<(Value, T)> {
         let mut plan = records::parse(include_bytes!("../../../../data/helpers.json"))
             .map_err(|_| Fault::Invalid)?;
         let candidates = plan
             .get_mut("candidates")
             .and_then(Value::as_array_mut)
             .ok_or(Fault::Invalid)?;
-        let v = self.open()?;
-        let matches = self.scan_helpers(&v, candidates)?;
+        let matches = self.scan_helpers(v, candidates)?;
+        // Inspect the runtime after hashing weights, then recheck the supporting snapshots.
+        let runtime = review_runtime()?;
         let free = v.staging.available()?.1;
         v.unchanged()?;
         for c in candidates {
@@ -165,10 +176,11 @@ impl Context {
             }
             fields.insert("qualified".into(), json!(false));
         }
-        matches.verify(self, &v)?;
-        Ok(
+        matches.verify(self, v)?;
+        Ok((
             json!({"inventory":plan,"free_bytes":free,"suite_sha256":records::digest(include_bytes!("../../../../evals/ask/v1.yaml")),"required_consecutive_cpu_runs":3,"refresh_required":true,"selected":null}),
-        )
+            runtime,
+        ))
     }
 }
 
@@ -361,7 +373,7 @@ fn archive_or_unrelated_entry_cannot_satisfy_helper_pin() -> Result<()> {
         .ok_or(Fault::Invalid)?;
     let entry = format!("files/{name}");
     let manifest = json!({"variant":{"purpose":"ready","entry":entry},
-        "source":{"repo":candidate.get("repo"),"revision":candidate.get("revision")},
+        "source":{"kind":"huggingface","repo":candidate.get("repo"),"revision":candidate.get("revision")},
         "capabilities":{"chat":"unknown"}});
     let file = json!({"path":entry,"role":"weights","matched_publisher":true,
         "publisher_hash":{"algorithm":"sha256","value":candidate.get("sha256")},
@@ -370,6 +382,8 @@ fn archive_or_unrelated_entry_cannot_satisfy_helper_pin() -> Result<()> {
     for (field, value) in [
         ("/variant/purpose", json!("archive")),
         ("/variant/entry", json!("files/other.gguf")),
+        ("/source/kind", json!("folder")),
+        ("/source/kind", Value::Null),
         ("/source/repo", json!("another/source")),
         ("/source/revision", json!("main")),
         ("/capabilities/chat", json!("incomplete")),
@@ -432,7 +446,13 @@ fn helper_presence_expires_with_local_trust_or_vault_changes() -> Result<()> {
     let pin = home.join(format!("{}-{}.pin", v.id, model.id));
     let revoked = root.join("revoked");
     let old = root.join("old-profile");
-    std::fs::rename(&home, &old).map_err(|_| Fault::Storage)?;
+    assert_eq!(
+        cx.helper_review(&v, || {
+            std::fs::rename(&home, &old).map_err(|_| Fault::Storage)?;
+            Ok(())
+        }),
+        Err(Fault::Changed)
+    );
     let other = Directory::absolute(&root)?.mkdir("home")?;
     let (_, scan) = review.evidence.first().ok_or(Fault::Missing)?;
     other.remember(&scan.pin)?;

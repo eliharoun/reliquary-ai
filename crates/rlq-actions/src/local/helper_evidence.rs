@@ -329,13 +329,13 @@ impl Context {
         };
         verify()?;
         let (files, mut evidence) = Self::helper_evidence(&path, observer, pin)?;
-        let actual = if let Some((signer, version)) = runtime {
+        if let Some((signer, version)) = runtime {
             self.validate_runtime_review(signer, Some(version))?;
-            self.native_candidate(&vault, signer, Some(version))?
-        } else {
-            None
-        };
-        let mut helper = self.helper_preview()?;
+        }
+        let (mut helper, actual) = self.helper_review(&vault, || match runtime {
+            Some((signer, version)) => self.native_candidate(&vault, signer, Some(version)),
+            None => Ok(None),
+        })?;
         if let Some(key) = evidence.get("ranked_first").and_then(Value::as_str) {
             let candidate = helper
                 .pointer("/inventory/candidates")
