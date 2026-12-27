@@ -10,25 +10,34 @@ pub(in crate::local) struct Bundle {
 impl Reports {
     // The blind judging view can be saved while the key remains in memory.
     pub fn plan_view(&self, cx: &mut Context) -> Result<Plan> {
-        cx.prepare_report(&self.judging, self.blind, &[])
+        (self.scope)(cx)?;
+        cx.prepare_report(&self.judging, self.blind, &[], &self.scope)
     }
 
     pub fn plan_locked(self, cx: &mut Context, ranking: &[usize]) -> Result<Plan> {
         if !self.blind {
             return Err(Fault::Invalid);
         }
+        let scope = self.scope.clone();
+        scope(cx)?;
         let mut locked = self.lock_choices(ranking)?;
         let mut report = locked.get_mut("report").ok_or(Fault::Invalid)?.take();
         report
             .as_object_mut()
             .ok_or(Fault::Invalid)?
             .insert("ranking".into(), json!(ranking));
-        cx.prepare_report(&report, false, ranking)
+        cx.prepare_report(&report, false, ranking, &scope)
     }
 }
 
 impl Context {
-    fn prepare_report(&mut self, doc: &Value, blind: bool, ranking: &[usize]) -> Result<Plan> {
+    fn prepare_report(
+        &mut self,
+        doc: &Value,
+        blind: bool,
+        ranking: &[usize],
+        scope: &ReportScope,
+    ) -> Result<Plan> {
         if self.caller != "cli" {
             return Err(Fault::Restricted);
         }
@@ -47,7 +56,14 @@ impl Context {
             input: input.clone(),
             data: [("report.json", data), ("report.html", text.into_bytes())],
         });
-        self.plan(input)
+        let plan = self.plan(input).and_then(|plan| {
+            scope(self)?;
+            Ok(plan)
+        });
+        if plan.is_err() {
+            self.report = None;
+        }
+        plan
     }
 
     pub(in crate::local) fn report_bundle(&self, input: &Input) -> Result<&Bundle> {
@@ -293,7 +309,8 @@ mod tests {
         };
         let p = cx.plan(input.clone())?;
         cx.apply(&input, &p, Approval::script(&p), |_| {})?;
-        let compare = Comparison {
+        let mut compare = Comparison {
+            scope: report_scope(&cx, cx.open()?.generation(&vault)?)?,
             tasks: Tasks::parse(super::super::tests::RAW)?,
             identities: vec!["alpha-model".into(), "beta-model".into()],
             labels: BTreeSet::from(["alpha-model".into(), "beta-model".into()]),
@@ -305,6 +322,37 @@ mod tests {
         };
         let make = || compare.evaluate(&mut super::super::tests::Synthetic::default());
         let reports = make()?;
+        let mut other_profile = Context::new(root.join("other"), vault.clone(), true)?;
+        assert!(matches!(
+            reports.plan_view(&mut other_profile),
+            Err(Fault::Changed)
+        ));
+        assert!(matches!(
+            make()?.plan_locked(&mut other_profile, &[1, 2]),
+            Err(Fault::Changed)
+        ));
+        assert!(other_profile.report.is_none());
+        let mut approved = false;
+        assert_eq!(
+            make()?.judge_locally(
+                &other_profile,
+                "sample",
+                ("invalid", "invalid"),
+                &mut super::super::tests::Synthetic::default(),
+                |_| {
+                    approved = true;
+                    Ok(())
+                }
+            ),
+            Err(Fault::Changed)
+        );
+        assert!(!approved);
+        let held = root.join("held-home");
+        std::fs::rename(&home, &held).map_err(|_| Fault::Storage)?;
+        std::fs::create_dir(&home).map_err(|_| Fault::Storage)?;
+        assert!(matches!(reports.plan_view(&mut cx), Err(Fault::Changed)));
+        std::fs::remove_dir(&home).map_err(|_| Fault::Storage)?;
+        std::fs::rename(&held, &home).map_err(|_| Fault::Storage)?;
         let stale = reports.plan_view(&mut cx)?;
         let old = root.join("former");
         let swap_root = || -> std::io::Result<()> {
@@ -322,6 +370,10 @@ mod tests {
                 .is_err()
         );
         assert!(!home.join(format!("comparison-{}", stale.plan_id)).exists());
+        assert!(matches!(reports.plan_view(&mut cx), Err(Fault::Changed)));
+        compare.scope = report_scope(&cx, cx.open()?.generation(&vault)?)?;
+        let make = || compare.evaluate(&mut super::super::tests::Synthetic::default());
+        let reports = make()?;
         let p = reports.plan_view(&mut cx)?;
         assert_eq!(p.files.len(), 2);
         assert!(!p.execution && !p.network && !p.disclosure);

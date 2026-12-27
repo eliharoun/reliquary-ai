@@ -74,6 +74,7 @@ impl Runner for Probe {
 #[test]
 fn comparison_stops_on_permission_failure() -> Result<()> {
     let run = Comparison {
+        scope: std::sync::Arc::new(|_| Ok(())),
         tasks: Tasks::parse(tests::RAW)?,
         identities: vec!["alpha".into(), "beta".into()],
         labels: BTreeSet::new(),
@@ -117,6 +118,7 @@ fn revoked_reply_never_reaches_judge() -> Result<()> {
     let revoked = Arc::new(AtomicBool::new(false));
     let observed = revoked.clone();
     let run = Comparison {
+        scope: std::sync::Arc::new(|_| Ok(())),
         tasks: Tasks::parse(tests::RAW)?,
         identities: vec!["judge".into()],
         labels: BTreeSet::new(),
@@ -215,6 +217,7 @@ print(*fixture.trial(Path(sys.argv[1]),pair=True))
         ..matching()
     };
     let mut reports = Comparison {
+        scope: std::sync::Arc::new(|_| Ok(())),
         tasks: Tasks::parse(tests::RAW)?,
         identities: vec!["first-model".into(), "second-model".into()],
         labels: BTreeSet::new(),

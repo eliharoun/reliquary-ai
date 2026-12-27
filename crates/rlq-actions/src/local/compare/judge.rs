@@ -77,6 +77,7 @@ impl Reports {
         if self.private.get("ai_judging").is_some() {
             return Err(Fault::Replay);
         }
+        (self.scope)(cx)?;
         cx.validate_runtime_review(runtime.0, Some(runtime.1))?;
         let tasks = self.questions()?;
         let (judge, found) =
@@ -94,18 +95,21 @@ impl Reports {
         }
         let batch = serde_json::to_vec(&judge.tasks).map_err(|_| Fault::Invalid)?;
         let digest = (judge.runtime)()?;
+        (self.scope)(cx)?;
         approve(
             &json!({"purpose":"ai_judging","model_digest":id,"runtime_digest":digest,
             "task_count":judge.tasks.tasks.len(),"settings":judge.tasks.settings,
             "batch_bytes":batch.len(),"batch_sha256":records::digest(&batch),
             "includes_prompts":true,"includes_responses":true,"network":false}),
         )?;
+        (self.scope)(cx)?;
         let mut rankings = Vec::new();
         judge.evaluate_checked(runner, |response| {
             let answer = response.as_ref().map_err(Clone::clone)?;
             rankings.push(ballot(&answer.text, models.len())?);
             Ok(())
         })?;
+        (self.scope)(cx)?;
         let full = json!({"rankings":rankings,"model_digest":id,"runtime_digest":digest,"settings":judge.tasks.settings});
         let mut view = self.judging.clone();
         view.as_object_mut().ok_or(Fault::Invalid)?.insert(

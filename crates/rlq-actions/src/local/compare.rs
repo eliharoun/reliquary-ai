@@ -140,7 +140,24 @@ impl Inventory {
 }
 
 type VerifySelection = Box<dyn Fn(&str) -> Result<()> + Send + Sync>;
+// Retain the originating profile and vault observation in memory only.
+type ReportScope = std::sync::Arc<dyn Fn(&Context) -> Result<()> + Send + Sync>;
+
+fn report_scope(cx: &Context, generation: rlq_vault::layout::Generation) -> Result<ReportScope> {
+    let profile = Profile::capture(cx)?;
+    let binding = profile.binding(cx)?;
+    let check: ReportScope = std::sync::Arc::new(move |current| {
+        profile
+            .verify(current, &binding)
+            .map_err(|_| Fault::Changed)?;
+        generation.verify().map_err(|_| Fault::Changed)
+    });
+    check(cx)?;
+    Ok(check)
+}
+
 pub struct Comparison {
+    scope: ReportScope,
     verify: VerifySelection,
     runtime: Box<dyn Fn() -> Result<String> + Send + Sync>,
     eligible: usize,
@@ -244,6 +261,7 @@ impl Context {
         let mut selections = std::collections::BTreeMap::new();
         let source = self.open()?;
         let generation = source.generation(&self.vault)?;
+        let scope = report_scope(self, generation.clone())?;
         for selector in models {
             let (vault, dir, m, c) = self.scan(selector)?;
             generation
@@ -300,7 +318,10 @@ impl Context {
         let path = self.vault.clone();
         let runtime_home = home.clone();
         let runtime_path = path.clone();
+        scope(self)?;
+        let check_scope = scope.clone();
         let run = Comparison {
+            scope,
             eligible: selections.len(),
             runtime: Box::new(move || {
                 let (key, expected) = reviewed.as_ref().ok_or(Fault::Unsupported)?;
@@ -320,13 +341,14 @@ impl Context {
                 Ok(actual.manifest_sha256)
             }),
             verify: Box::new(move |content| {
+                let cx = Context::new(home.clone(), path.clone(), true)?;
+                check_scope(&cx)?;
                 let source = generation.open_vault().map_err(|_| Fault::Changed)?;
                 signed.as_ref().ok_or(Fault::Unsupported)?.verify(&source)?;
                 let input = selections.get(content).ok_or(Fault::Changed)?;
-                Context::new(home.clone(), path.clone(), true)?
-                    .verify_input(&source, input)
+                cx.verify_input(&source, input)
                     .map_err(|_| Fault::Changed)?;
-                generation.verify().map_err(|_| Fault::Changed)
+                check_scope(&cx)
             }),
             tasks,
             identities,
@@ -338,6 +360,7 @@ impl Context {
     }
 }
 pub struct Reports {
+    scope: ReportScope,
     private: Value,
     blind: bool,
     judging: Value,
@@ -475,6 +498,7 @@ impl Comparison {
         }
         let html = render(&judging)?;
         Ok(Reports {
+            scope: self.scope.clone(),
             blind: self.blind,
             private,
             judging,
@@ -735,6 +759,7 @@ tasks:
         assert!(identifies(&json!("Model\u{200b}A"), &short));
         assert_eq!(escape("<\u{202e}>"), "&lt;\\u{202e}&gt;");
         let run = Comparison {
+            scope: std::sync::Arc::new(|_| Ok(())),
             tasks: Tasks::parse(RAW)?,
             identities: vec!["first-model".into(), "second-model".into()],
             labels: BTreeSet::from(["first-model".into(), "second-model".into()]),
