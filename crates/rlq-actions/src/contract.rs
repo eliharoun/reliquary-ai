@@ -150,7 +150,8 @@ pub enum Input {
         missing_digests: Vec<String>,
     },
     ImportOllama {
-        store_probe_bytes: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        store_probe_bytes: Option<u64>,
         model: String,
         folder_digest: String,
         port: u16,
@@ -1281,4 +1282,29 @@ impl Catalogue {
             })
             .collect()
     }
+}
+
+#[test]
+fn legacy_ollama_input_does_not_acquire_probe_consent() -> Result<()> {
+    let old = serde_json::json!({"action":"import_ollama","folder_digest":"abc","model":"example","port":11434,"version":"0.35.1"});
+    let input: Input = serde_json::from_value(old.clone()).map_err(|_| Fault::Invalid)?;
+    assert!(matches!(
+        input,
+        Input::ImportOllama {
+            store_probe_bytes: None,
+            ..
+        }
+    ));
+    assert_eq!(
+        serde_json::to_value(&input).map_err(|_| Fault::Invalid)?,
+        old
+    );
+    let mut current = old;
+    current
+        .as_object_mut()
+        .ok_or(Fault::Invalid)?
+        .insert("store_probe_bytes".into(), serde_json::json!(32));
+    let fresh: Input = serde_json::from_value(current).map_err(|_| Fault::Invalid)?;
+    assert_ne!(input, fresh);
+    Ok(())
 }

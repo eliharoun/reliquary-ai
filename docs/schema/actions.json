@@ -2145,7 +2145,10 @@
           "store_probe_bytes": {
             "format": "uint64",
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "version": {
             "type": "string"
@@ -2153,7 +2156,6 @@
         },
         "required": [
           "action",
-          "store_probe_bytes",
           "model",
           "folder_digest",
           "port",
@@ -3682,7 +3684,10 @@
               "store_probe_bytes": {
                 "format": "uint64",
                 "minimum": 0,
-                "type": "integer"
+                "type": [
+                  "integer",
+                  "null"
+                ]
               },
               "version": {
                 "type": "string"
@@ -3690,7 +3695,6 @@
             },
             "required": [
               "action",
-              "store_probe_bytes",
               "model",
               "folder_digest",
               "port",

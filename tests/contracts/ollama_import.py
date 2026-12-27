@@ -145,6 +145,11 @@ def product_import(root,vault,models,port,source,data,original):
         models.rmdir()
     finally:
         moved.rename(models)
+    legacy=dict(plan,input=dict(plan["input"]))
+    del legacy["input"]["store_probe_bytes"]
+    saved.write_text(json.dumps(legacy))
+    cli(*apply,code=4)
+    assert not (root/"state"/(plan["plan_id"]+".receipt")).exists()
     saved.write_text(json.dumps(dict(plan,execution=False)))
     cli(*apply,code=4)
     saved.write_text(json.dumps(plan))

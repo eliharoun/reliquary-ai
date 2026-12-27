@@ -20,7 +20,7 @@ impl Context {
         let (_, _, model) = self.resolve(selector)?;
         self.provider_folder = Some(folder);
         Ok(Input::ImportOllama {
-            store_probe_bytes: 32,
+            store_probe_bytes: Some(32),
             model: model.id,
             folder_digest,
             port: port(),
@@ -97,7 +97,7 @@ mod native {
             apply: Option<Apply<'_>>,
         ) -> Result<Review> {
             let Input::ImportOllama {
-                store_probe_bytes: 32,
+                store_probe_bytes: Some(32),
                 model,
                 folder_digest,
                 port: approved,
