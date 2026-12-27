@@ -488,7 +488,17 @@ fn hidden(c: char) -> bool {
 
 fn identifies(value: &Value, labels: &BTreeSet<String>) -> bool {
     fn folded(raw: &str) -> String {
-        let visible = raw.chars().filter(|&c| !hidden(c)).collect::<String>();
+        // Selectors and tags may change a glyph, so ignore them only for
+        // identity matching. Keep original text for the report and renderer.
+        let visible = raw
+            .chars()
+            .filter(|&c| {
+                !hidden(c)
+                    && !matches!(c, '\u{180b}'..='\u{180d}' | '\u{180f}'
+                | '\u{fe00}'..='\u{fe0f}' | '\u{e0001}' | '\u{e0020}'..='\u{e007f}'
+                | '\u{e0100}'..='\u{e01ef}')
+            })
+            .collect::<String>();
         rlq_vault::paths::comparison_key(&visible)
     }
     fn visit(value: &Value, labels: &BTreeSet<String>, key_for: fn(&str) -> String) -> bool {
@@ -698,6 +708,10 @@ tasks:
             "Or\u{ad}ion",
             "O\u{feff}rion",
             "Or\u{2060}ion",
+            "Or\u{fe0f}ion",
+            "Or\u{e0100}ion",
+            "Or\u{e0061}ion",
+            "Or\u{180b}ion",
         ] {
             assert!(
                 identifies(&json!({"runs":[{"response": answer}]}), &labels),
@@ -705,6 +719,9 @@ tasks:
             );
         }
         assert!(!identifies(&json!("ordinary text"), &labels));
+        let decorated = BTreeSet::from(["O\u{fe0e}rion".into()]);
+        assert!(identifies(&json!("ORION"), &decorated));
+        assert_eq!(escape("♥\u{fe0f}"), "♥\u{fe0f}");
         assert_eq!(escape("a\u{200b}\u{1b}\n"), "a\\u{200b}\\u{001b}\n");
     }
     #[test]

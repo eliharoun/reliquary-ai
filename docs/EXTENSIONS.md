@@ -178,7 +178,7 @@ tasks:
 
 Record model and runtime digests, parameters, response, per-check result, first visible token latency, measured speed, peak memory or unavailable, repeat variability and errors. Produce self-contained local HTML and JSON. Escape all generated content, prohibit external loads and executable output. --blind conceals identities in the judging view until choices lock. AI judging is separate, opt-in and labelled. Never upload prompts, outputs or reports without an explicit separate request.
 
-For blind review, check the judging data for selected names, identifiers and digests before rendering. Check literal text and a comparison copy with common invisible controls removed, compatibility normalization and Unicode case folding. Refuse the judging view on a match. Keep the original response intact in private results. This check can refuse incidental matches. An answer may still hint at its origin through style or an unknown alias.
+For blind review, check the judging data for selected names, identifiers and digests before rendering. Check literal text and a comparison copy with common invisible controls, variation selectors and Unicode tags removed, compatibility normalization and Unicode case folding. Apply the same comparison to selected labels. Preserve selectors in displayed answers because they can affect glyphs. Refuse the judging view on a match. Keep the original response intact in private results. This check can refuse incidental matches. An answer may still hint at its origin through style or an unknown alias.
 
 ## Stage 5 • Extensions and desktop
 
