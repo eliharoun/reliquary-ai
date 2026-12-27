@@ -30,7 +30,14 @@ POLICY = """(version 1)
 """
 
 
-def exercise(root, level):
+def exercise(root, level, origin=None):
+    cli, policy = CLI, POLICY
+    if origin is not None:
+        import agent_save as hub
+        server, ca = origin
+        cli = hub.BIN.resolve(strict=True)
+        delegation.BIN = cli
+        policy += f'(allow network-outbound (remote ip "localhost:{int(server.server_port)}"))'
     home, work, vault, profile = (root / name for name in ("home", "work", "drive", "cx"))
     work.mkdir()
     profile.mkdir(mode=0o700)
@@ -45,7 +52,7 @@ def exercise(root, level):
 
     def product(*args):
         p = subprocess.run(
-            [CLI, "--vault", vault, "--json", *args],
+            [cli, "--vault", vault, "--json", *args],
             cwd=root,
             env=env,
             stdin=subprocess.DEVNULL,
@@ -65,11 +72,11 @@ def exercise(root, level):
         "-D",
         "BIN=" + str(CODEX),
         "-D",
-        "CLI=" + str(CLI),
+        "CLI=" + str(cli),
         "-D",
         "ROOT=" + str(root),
         "-p",
-        POLICY,
+        policy,
         CODEX,
     ]
     version = subprocess.run(
@@ -77,7 +84,7 @@ def exercise(root, level):
     )
     assert version.stdout.strip() == b"codex-cli 0.138.0"
     settings = {
-        "command": str(CLI),
+        "command": str(cli),
         "args": ["mcp", "--vault", str(vault), "--level", level, "--allow-inventory"],
         "env.RELIQUARY_HOME": str(home),
         "env.RELIQUARY_OFFLINE": "1",
@@ -88,7 +95,15 @@ def exercise(root, level):
     payload = incoming / "private.txt"
     content = b"sentinel imported by the approved offline worker"
     payload.write_bytes(content)
-    settings["args"].extend(["--add-from", str(incoming)])
+    if origin is None:
+        settings["args"].extend(["--add-from", str(incoming)])
+    else:
+        settings["args"].extend(["--allow-save", hub.REPO+"@"+hub.REV,
+                                 "--disclose-to", "huggingface.co"])
+        for key, value in dict(RELIQUARY_OFFLINE="0", RLQ_FIXTURE_CA=ca,
+                               RLQ_FIXTURE_PORT=str(server.server_port)).items():
+            settings["env."+key] = value
+            env[key] = value
     flags = [
         arg
         for k, v in settings.items()
@@ -185,8 +200,10 @@ def exercise(root, level):
                 args = dict(plan_id=plan)
                 assert tool("request_approval", args)["status"] == "awaiting_human"
                 tool("apply_plan", args, True)
-                assert not (home / f"{plan}.claimed").exists()
+                assert not (home / f"agent-{plan}.claimed").exists()
                 assert not (home / f"{plan}.receipt").exists()
+                if origin is not None:
+                    assert server.payloads == 0
                 delegation.approve(env, plan, plan, 0)
                 job = tool("apply_plan", args)
                 deadline = time.monotonic() + 15
@@ -200,6 +217,24 @@ def exercise(root, level):
                 tool("apply_plan", args, True)
                 return result
 
+            if origin is not None:
+                assert "plan_save" in entry["tools"] and "search_models" not in entry["tools"]
+                request = dict(repo=hub.REPO, revision=hub.REV)
+                tool("plan_save", dict(request, revision="main"), True)
+                tool("plan_save", dict(request, repo="other/input"), True)
+                assert not server.requests
+                plan = tool("plan_save", request)
+                assert plan["download_bytes"] == len(hub.BODY)
+                assert plan["reservation_bytes"] == 2 * len(hub.BODY)
+                saved = execute(plan)
+                hub.check_client_save(server, level, home, vault, product)
+                if level == "save":
+                    assert saved["completed_bytes"] == 2 * len(hub.BODY)
+                    assert len(tool("list_models", {})["models"]) == 2
+                else:
+                    assert not server.payloads and len(tool("list_models", {})["models"]) == 1
+                print("Signed Codex private HTTPS snapshot trial passed", level)
+                return
             execute(preview)
             tool("plan_add", {"path": str(source)}, True)
             saved = execute(tool("plan_add", {}))
@@ -233,6 +268,12 @@ if __name__ == "__main__":
     subprocess.run(
         ["/usr/bin/codesign", "--verify", "--strict", "-R=" + REQUIREMENT, CODEX], check=True
     )
+    assert sys.argv[1:] in ([], ["--fixture-save"])
     for level in ("look", "save"):
         with tempfile.TemporaryDirectory() as tmp:
-            exercise(Path(tmp).resolve(), level)
+            if sys.argv[1:]:
+                import agent_save
+                with agent_save.fixture() as (tls, server):
+                    exercise(Path(tmp).resolve(), level, (server, (tls/"ca.pem").read_text()))
+            else:
+                exercise(Path(tmp).resolve(), level)

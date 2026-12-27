@@ -1,5 +1,6 @@
 """One operator-selected HTTPS snapshot. No accounts or external traffic."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
 import json
@@ -133,7 +134,8 @@ def trial(root,s):
     assert [p.read_bytes() for p in (drive/"models").glob("*/*/files/file.bin")]==[BODY]
     print("Stalled cancellation, pinned save, no-write preview, origin and revision refusal, access gates, replay, retry charge and seal passed")
 
-if __name__=="__main__":
+@contextmanager
+def fixture():
     with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1",0),Origin) as s:
         root=Path(tmp).resolve()
         s.socket=tls(root).wrap_socket(s.socket,server_side=True)
@@ -145,6 +147,27 @@ if __name__=="__main__":
         s.payloads=0
         threading.Thread(target=s.serve_forever,daemon=True).start()
         try:
-            trial(root,s)
+            yield root,s
         finally:
             s.shutdown()
+
+def check_client_save(server, level, home, vault, product):
+    """Only the selected revision may be read through the anonymous fixture."""
+    metadata = f"/api/models/{REPO}/revision/{REV}?blobs=true"
+    payload = f"/{REPO}/resolve/{REV}/file.bin"
+    assert server.requests and server.requests[0] == (metadata, None)
+    assert all(path in (metadata, payload) and auth is None for path, auth in server.requests)
+    files = list((vault/"models").glob("*/*/files/file.bin"))
+    if level == "look":
+        assert not files and not server.payloads and not list(home.glob("agent-*"))
+        assert not (home/"usage.json").exists()
+        return
+    assert level == "save" and server.payloads == 2
+    assert json.loads((home/"usage.json").read_bytes())["spent"] == 2 * len(BODY)
+    (file,) = files
+    assert file.read_bytes() == BODY
+    assert product("check", file.parents[2].name, "--no-repair")["intact"]
+
+if __name__=="__main__":
+    with fixture() as (root,s):
+        trial(root,s)

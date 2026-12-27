@@ -29,10 +29,13 @@ with tempfile.TemporaryDirectory() as tmp:
 """
     vault=root/"sample & spaces"
     env.update(RELIQUARY_OFFLINE="1",RELIQUARY_HOME=str(root/"local"))
-    def client(*args,extra=None,port=None):
+    def client(*args,extra=None,port=None,fixture_port=None):
         active=policy
         if port is not None:
             active+=f'(allow network-outbound (remote ip "localhost:{int(port)}"))'
+        if fixture_port is not None:
+            assert mode==["--fixture-save"] and cli.name=="fixture-rlq"
+            active+=f'(allow network-outbound (remote ip "localhost:{int(fixture_port)}"))'
 
         p=subprocess.run(["/usr/bin/sandbox-exec","-D","BIN="+binary,"-D","CLI="+str(cli),"-D","ROOT="+str(root),"-p",active,binary,*args],cwd=root,env={**env,**(extra or {})},stdin=subprocess.DEVNULL,capture_output=True,timeout=20,text=True)
         assert p.returncode==0,p.returncode
@@ -41,13 +44,20 @@ with tempfile.TemporaryDirectory() as tmp:
         return json.loads(subprocess.run([cli,"--vault",vault,"--json",*args],cwd=root,env=env,capture_output=True,check=True,timeout=45).stdout)["data"]
     version=client("--version").strip()
     mode=sys.argv[2:]
-    if not __debug__ or mode not in ([],["--legacy"],["--route"],["--jobs"],["--legacy","--route"]):
-        raise ValueError("Expected registration, --legacy, --route or --jobs with assertions enabled")
+    if not __debug__ or mode not in ([],["--legacy"],["--route"],["--jobs"],["--fixture-save"],["--legacy","--route"]):
+        raise ValueError("Expected registration, --legacy, --route, --jobs or --fixture-save with assertions enabled")
     expected = "2.1.153" if "--legacy" in mode else "2.1.358"
     assert version==expected+" (Claude Code)",version
     help_text=client("mcp","add","--help")
     assert "--scope" in help_text and "--transport" in help_text
     product("vault","create","--yes")
+    if mode==["--fixture-save"]:
+        from claude_jobs import exercise
+        import agent_save
+        cli=agent_save.BIN.resolve(strict=True)
+        with agent_save.fixture() as (tls,server):
+            exercise(root,vault,cli,env,product,client,(server,(tls/"ca.pem").read_text()))
+        sys.exit(0)
     if mode==["--jobs"]:
         from claude_jobs import exercise
         exercise(root,vault,cli,env,product,client)

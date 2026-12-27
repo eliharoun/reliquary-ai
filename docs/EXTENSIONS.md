@@ -127,6 +127,18 @@ The Unix installers write a fixed user-level registration through the vault file
 
 For the separate Claude Code 2.1.358 job trial, append `--jobs`. The sandbox allows one private loopback port for a scripted Messages peer using an ephemeral test token. The client uses only the configured MCP server. The fixture limits its tool requests to inventory, planning, approval requests, submission and status. The save session can import one specified disposable folder. The script checks refusal before approval, supplies the plan ID through a separate terminal and checks replay refusal, byte count and recovered contents. This fixture does not exercise the text-only gateway. The external helper version check remains independent of the installer. No real credential, external model, human approval or general client authority is implied.
 
+For private HTTPS job trials on Apple Silicon, use disposable profiles and the test-only Hub binary. Run the following from the repository root, restoring the ordinary workspace before running any client. Never distribute the test binary.
+
+```sh
+cargo build --locked --offline --profile test -p rlq-cli -p rlq-source --features rlq-source/fixture-hub --bin rlq
+cp target/debug/rlq target/fixture-rlq
+cargo build --locked --offline --workspace
+python3 -B tests/contracts/codex_jobs.py --fixture-save
+python3 -B tests/contracts/claude.py /absolute/path/to/signed/claude --fixture-save
+```
+
+Each test verifies its installed client and limits outbound connections to the disposable loopback origin and, for Claude Code, the scripted Messages peer. The test server accepts a fixed synthetic revision. No account or external provider is involved. Look-only can preview metadata without requesting a payload. Save must refuse before separate scripted approval and after a completed job. The first payload intentionally fails its checksum. Confirm both transfers count toward spent bytes, no authentication reaches the fixture, only the correct payload survives and a separate full check passes. These tests grant no persistent client permissions and supply no evidence of human review, public network performance or model inference.
+
 `serve <model> --for claude-code` starts an authorised gateway and launches the client with process-only environment variables. Set ANTHROPIC_BASE_URL to the local gateway origin, ANTHROPIC_AUTH_TOKEN to a scoped gateway secret and ANTHROPIC_API_KEY empty. Set ANTHROPIC_DEFAULT_OPUS_MODEL, ANTHROPIC_DEFAULT_SONNET_MODEL, ANTHROPIC_DEFAULT_HAIKU_MODEL and CLAUDE_CODE_SUBAGENT_MODEL to the slug. Set CLAUDE_CODE_MAX_CONTEXT_TOKENS to the tested context. Do not inherit unrelated credentials.
 
 The current preview targets text-only Claude Code 2.1.358 and 2.1.153 sessions. Its arguments exclude tools, MCP configuration, slash commands and settings sources. It requests no thinking or prompt caching and budgets half the estimated context for output, clamped to 1–8192 tokens. These [client environment settings](https://code.claude.com/docs/en/env-vars) are preferences. Enforce the gateway restrictions independently. Use `python3 -B tests/contracts/claude.py /absolute/path/to/signed/claude --route` on an isolated Apple Silicon test host after a locked workspace build. For 2.1.153 put `--legacy` before `--route`. The trial uses a temporary profile, an ephemeral gateway key delivered over a private Unix socket and a synthetic stream. Only the chosen loopback port is allowed. It tests a single print request without session persistence. No live inference, tool execution or interactive compatibility is established.

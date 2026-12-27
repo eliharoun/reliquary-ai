@@ -50,7 +50,7 @@ def events(turn, block):
     ).encode()
 
 
-def exercise(root, vault, cli, env, product, client):
+def exercise(root, vault, cli, env, product, client, origin=None):
     delegation.BIN = cli
     home = Path(env["RELIQUARY_HOME"])
     src = root / "original"
@@ -62,8 +62,14 @@ def exercise(root, vault, cli, env, product, client):
     payload = b"approved test folder"
     (incoming / "private.txt").write_bytes(payload)
     for level in ("look", "save"):
-        run(root, vault, cli, env, client, model, incoming, home, level)
+        run(root, vault, cli, env, client, model, incoming, home, level, origin)
         assert product("check", "original", "--no-repair")["intact"]
+        if origin is not None:
+            import agent_save as hub
+            server, _ = origin
+            hub.check_client_save(server, level, home, vault, product)
+            print("Signed Claude Code private HTTPS snapshot trial passed", level)
+            continue
         if level == "look":
             assert not (vault / "models" / "incoming").exists() and not list(home.glob("agent-*"))
         else:
@@ -73,7 +79,19 @@ def exercise(root, vault, cli, env, product, client):
         print("Signed Claude Code completed isolated", level, "MCP trial")
 
 
-def run(root, vault, cli, env, client, model, incoming, home, level):
+def run(root, vault, cli, env, client, model, incoming, home, level, origin):
+    plan_tool = "plan_add"
+    request = {}
+    fixture_port = None
+    approval_env = env
+    if origin is not None:
+        import agent_save as hub
+        peer, ca = origin
+        fixture_port = peer.server_port
+        plan_tool = "plan_save"
+        request = dict(repo=hub.REPO, revision=hub.REV)
+        approval_env = dict(env, RELIQUARY_OFFLINE="0", RLQ_FIXTURE_CA=ca,
+                            RLQ_FIXTURE_PORT=str(fixture_port))
     secret = secrets.token_hex(32)
     state = {}
     controls = {"request_approval", "apply_plan", "get_job", "cancel_job"}
@@ -93,7 +111,7 @@ def run(root, vault, cli, env, client, model, incoming, home, level):
         if turn == 1:
             names = {t["name"] for t in doc["tools"] if "name" in t}
             assert all(k.startswith(PREFIX) for k in names)
-            assert PREFIX + "list_models" in names and PREFIX + "plan_add" in names
+            assert PREFIX + "list_models" in names and PREFIX + plan_tool in names
             assert controls & {k.removeprefix(PREFIX) for k in names} == (
                 controls if level == "save" else set()
             )
@@ -114,15 +132,22 @@ def run(root, vault, cli, env, client, model, incoming, home, level):
             plan = state["plan"]
             assert not (home / f"agent-{plan}.claimed").exists()
             assert not (home / f"{plan}.receipt").exists()
-            delegation.approve(env, plan, plan, 0)
+            if origin is not None:
+                assert not peer.payloads
+            delegation.approve(approval_env, plan, plan, 0)
             return tool("apply_plan", plan_id=plan)
         assert not reply.get("is_error")
         result = json.loads(raw)
         if turn == 2:
             assert result["models"] == [dict(bytes=8, model_id=model)]
-            return tool("plan_add")
+            return tool(plan_tool, **request)
         if turn == 3:
-            assert result["requires_approval"] and result["action"] == "add"
+            assert result["requires_approval"]
+            if origin is not None:
+                assert result["action"] == "save" and result["download_bytes"] == len(hub.BODY)
+                assert result["reservation_bytes"] == 2 * len(hub.BODY)
+            else:
+                assert result["action"] == "add"
             if level == "look":
                 return done()
             plan = result["plan_id"]
@@ -139,7 +164,8 @@ def run(root, vault, cli, env, client, model, incoming, home, level):
             assert result["job_id"] == state["job"]
             if result["state"] == "succeeded":
                 assert (home / f"{plan}.receipt").exists()
-                assert result["completed_bytes"] == (incoming / "private.txt").stat().st_size
+                expected = 2 * len(hub.BODY) if origin else (incoming / "private.txt").stat().st_size
+                assert result["completed_bytes"] == expected
                 state["replay"] = True
                 return tool("apply_plan", plan_id=plan)
             assert result["state"] in ("applying", "preflight")
@@ -199,7 +225,12 @@ def run(root, vault, cli, env, client, model, incoming, home, level):
             CLAUDE_CODE_DISABLE_THINKING="1",
             MAX_THINKING_TOKENS="0",
         )
-        names = ["list_models", "plan_add"]
+        if origin is not None:
+            entry = config["mcpServers"]["reliquary"]
+            entry["args"][-2:] = ["--allow-save", hub.REPO+"@"+hub.REV, "--disclose-to", "huggingface.co"]
+            entry["env"].update(RELIQUARY_OFFLINE="0", RLQ_FIXTURE_CA=ca,
+                                RLQ_FIXTURE_PORT=str(fixture_port))
+        names = ["list_models", plan_tool]
         if level == "save":
             names += ["request_approval", "apply_plan", "get_job"]
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -223,6 +254,7 @@ def run(root, vault, cli, env, client, model, incoming, home, level):
                 "Inspect the disposable fixture.",
                 extra=settings,
                 port=port,
+                fixture_port=fixture_port,
             )
         finally:
             server.shutdown()
