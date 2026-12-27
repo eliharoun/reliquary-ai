@@ -1006,42 +1006,73 @@ impl Directory {
 pub struct Part<'a> {
     dir: &'a Directory,
     file: ExclusiveFile,
+    stamp: Stamp,
+    record: Option<(File, Stamp)>,
 }
+const SIDECAR: &str = "data.part.json";
 impl Directory {
+    fn checkpoint_file(&self) -> Result<Option<(File, Stamp)>> {
+        let file = match self.read(SIDECAR) {
+            Err(Failure(io::ErrorKind::NotFound, ..)) => return Ok(None),
+            r => r?,
+        };
+        self.check_private_file(SIDECAR, &file)?;
+        let stamp = Stamp::read(&file)?;
+        ensure(stamp.len <= 16 << 20)?;
+        Ok(Some((file, stamp)))
+    }
     pub fn part(&self) -> Result<Part<'_>> {
         self.controlled()?;
         let file = self.open("data.part", OFlags::RDWR | OFlags::CREATE)?;
         let file = ExclusiveFile::acquire(file)?;
+        let stamp = Stamp::read(&file.0)?;
         self.file.sync_all()?;
-        Ok(Part { dir: self, file })
+        let part = Part {
+            dir: self,
+            file,
+            stamp,
+            record: self.checkpoint_file()?,
+        };
+        part.verify()?;
+        Ok(part)
     }
 }
 impl Part<'_> {
+    fn verify(&self) -> Result<()> {
+        self.dir.controlled()?;
+        self.dir.check_private_file("data.part", &self.file.0)?;
+        ensure(Stamp::read(&self.file.0)? == self.stamp)?;
+        if let Some((file, stamp)) = &self.record {
+            self.dir.check_private_file(SIDECAR, file)?;
+            ensure(Stamp::read(file)? == *stamp)
+        } else {
+            ensure(self.dir.checkpoint_file()?.is_none())
+        }
+    }
     pub fn stored_len(&self) -> Result<u64> {
-        self.dir.same("data.part", &self.file.0)?;
-        Ok(self.file.0.metadata()?.len())
+        self.verify()?;
+        Ok(self.stamp.len)
     }
     pub fn sidecar(&self) -> Result<Option<Vec<u8>>> {
-        self.dir.same("data.part", &self.file.0)?;
-        let file = match self.dir.read("data.part.json") {
-            Err(Failure(io::ErrorKind::NotFound, ..)) => return Ok(None),
-            r => r?,
+        use std::os::unix::fs::FileExt;
+        self.verify()?;
+        let Some((file, stamp)) = &self.record else {
+            return Ok(None);
         };
-        let mut buf = Vec::new();
-        file.take(16_777_217).read_to_end(&mut buf)?;
-        ensure(buf.len() <= 16_777_216)?;
+        let mut buf = vec![0; stamp.len as usize];
+        file.read_exact_at(&mut buf, 0)?;
+        self.verify()?;
         Ok(Some(buf))
     }
     pub fn read(&self, offset: u64, buf: &mut [u8]) -> Result<()> {
         use std::os::unix::fs::FileExt;
-        self.dir.same("data.part", &self.file.0)?;
+        self.verify()?;
         self.file.0.read_exact_at(buf, offset)?;
-        Ok(())
+        self.verify()
     }
     pub fn commit(&mut self, offset: u64, bytes: &[u8], checkpoint: &[u8]) -> Result<()> {
         use std::os::unix::fs::FileExt;
-        self.dir.controlled()?;
-        self.dir.same("data.part", &self.file.0)?;
+        self.verify()?;
         ensure(bytes.len() <= 8 << 20 && checkpoint.len() <= 16 << 20)?;
         let (unit, free) = self.dir.available()?;
         super::space(
@@ -1051,21 +1082,29 @@ impl Part<'_> {
             false,
         )
         .map_err(|_| Failure::io(io::ErrorKind::StorageFull))?;
-        let replace = self.sidecar()?.is_some();
+        let end = offset.checked_add(bytes.len() as u64).ok_or(INVALID)?;
+        ensure(offset <= self.stamp.len)?;
+        self.verify()?;
         self.file.0.write_all_at(bytes, offset)?;
         #[cfg(test)]
         part_crash("written");
         self.file.0.sync_all()?;
         #[cfg(test)]
         part_crash("synced");
-        self.dir.same("data.part", &self.file.0)?;
-        install_named(
+        let stamp = Stamp::read(&self.file.0)?;
+        ensure(stamp.len == self.stamp.len.max(end))?;
+        self.stamp = stamp;
+        self.verify()?;
+        super::install_guarded(
             &self.dir.file,
-            "data.part.json",
+            SIDECAR,
             checkpoint,
-            replace,
+            self.record.is_some(),
             |_| {},
+            || self.verify(),
         )?;
+        self.record = self.dir.checkpoint_file()?;
+        ensure(self.sidecar()?.as_deref() == Some(checkpoint))?;
         #[cfg(test)]
         part_crash("checkpoint");
         Ok(())

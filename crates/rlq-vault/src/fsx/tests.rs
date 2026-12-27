@@ -523,3 +523,45 @@ fn cancelled_repair_preserves_only_substituted_siblings() -> Result<(), Box<dyn 
     fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn checkpoint_keeps_private_data_and_original_sidecar() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    for change in [
+        "expose", "execute", "replace", "edit", "remove", "truncate", "inject",
+    ] {
+        let root = std::env::temp_dir().join(temporary()?);
+        fs::DirBuilder::new().mode(0o700).create(&root)?;
+        let dir = Directory::trusted(File::open(&root)?)?;
+        let mut part = dir.part()?;
+        let data = root.join("data.part");
+        let record = root.join("data.part.json");
+        if change != "inject" {
+            part.commit(0, b"head", b"first")?;
+        }
+        match change {
+            "expose" => fs::set_permissions(&data, fs::Permissions::from_mode(0o644))?,
+            "execute" => fs::set_permissions(&record, fs::Permissions::from_mode(0o700))?,
+            "replace" => {
+                fs::rename(&record, root.join("old"))?;
+                fs::copy(root.join("old"), &record)?;
+            }
+            "edit" => fs::write(&record, b"changed")?,
+            "remove" => fs::remove_file(&record)?,
+            "truncate" => fs::write(&data, b"h")?,
+            _ => dir.put_new("data.part.json", b"other")?,
+        }
+        let before = (fs::read(&data)?, fs::read(&record).ok());
+        assert!(part.commit(4, b"tail", b"second").is_err(), "{change}");
+        assert_eq!(before, (fs::read(&data)?, fs::read(&record).ok()));
+        assert!(part.sidecar().is_err());
+        assert!(part.read(0, &mut [0; 1]).is_err());
+        drop(part);
+        if matches!(change, "expose" | "execute") {
+            assert!(dir.part().is_err());
+        }
+        fs::remove_dir_all(root)?;
+    }
+    Ok(())
+}
