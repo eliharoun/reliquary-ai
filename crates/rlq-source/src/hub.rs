@@ -1202,7 +1202,7 @@ impl Snapshot {
                 }
                 let sub = folder(&result.directory, name)?;
                 let mut sink = sub.part().map_err(|_| Error::Storage)?;
-                let previous = sink.checkpoints()?.last().map_or(0, |p| p.end);
+                let previous = sink.present_end()?;
                 let transfer =
                     super::transfer_reporting(file, source, &mut sink, &mut poll, |end| {
                         if end > high

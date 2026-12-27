@@ -919,6 +919,10 @@ impl Directory {
     }
 }
 impl Part<'_> {
+    pub fn stored_len(&self) -> Result<u64> {
+        self.dir.same("data.part", &self.file.0)?;
+        Ok(self.file.0.metadata()?.len())
+    }
     pub fn sidecar(&self) -> Result<Option<Vec<u8>>> {
         self.dir.same("data.part", &self.file.0)?;
         let file = match self.dir.read("data.part.json") {

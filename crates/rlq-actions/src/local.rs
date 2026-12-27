@@ -2027,11 +2027,7 @@ impl Context {
                         };
                         stage.require_vault_write()?;
                         let mut part = stage.part()?;
-                        let previous = part
-                            .checkpoints()
-                            .map_err(crate::remote::fault)?
-                            .last()
-                            .map_or(0, |cp| cp.end);
+                        let previous = part.present_end().map_err(crate::remote::fault)?;
                         let result = web.resume(
                             &mut transfer,
                             reference,

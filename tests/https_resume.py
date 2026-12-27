@@ -212,7 +212,18 @@ def exercise(root,port):
     assert not unfinished()
     assert heads[1]-heads[0]>=2
     assert len(requests)==1 and requests[0][1] is None
-    for name in ("sample","cut","ignore","corrupt"):
+    mode="deny"
+    old=set(vault.rglob("web-pinned-*"))
+    save("shortened",10)
+    stage,=set(vault.rglob("web-pinned-*"))-old
+    with (stage/"data.part").open("r+b") as partial:
+        partial.truncate(chunk-1)
+    mode="ok"
+    requests.clear()
+    assert save("shortened")["reused_bytes"]==0
+    assert [r for _,r,_ in requests]==[f"bytes=0-{chunk-1}",f"bytes={chunk}-{len(data)-1}"]
+    assert not unfinished()
+    for name in ("sample","cut","ignore","corrupt","shortened"):
         folder,=(vault/"models"/name).iterdir()
         assert (folder/"files"/(name+".bin")).read_bytes()==data
     print("Direct ranges, gate precedence, changed validators, offset refusal, retry and sealed bytes passed")

@@ -149,3 +149,91 @@ fn interrupted_gib() -> Result<(), Box<dyn std::error::Error>> {
     assert!(rlq_model::safetensors(reopened.read("data.part")?).is_ok());
     Ok(())
 }
+
+#[test]
+fn shortened_part_reuses_only_whole_verified_chunks() -> Result<(), Box<dyn std::error::Error>> {
+    const BLOCK: u64 = 8 << 20;
+    const SIZE: u64 = BLOCK + 37;
+    struct Source(Vec<Range<u64>>);
+    impl RangeSource for Source {
+        fn open(&mut self, _: &RemoteFile, r: Range<u64>) -> rlq_source::Result<Response<'_>> {
+            self.0.push(r.clone());
+            Ok(Response {
+                status: 206,
+                restriction: false,
+                encoding: None,
+                range: Some(format!("bytes {}-{}/{SIZE}", r.start, r.end - 1)),
+                body: Box::new(io::repeat(123).take(r.end - r.start)),
+            })
+        }
+    }
+    let hash = rlq_vault::records::digest(&vec![123; SIZE as usize]);
+    let file = RemoteFile {
+        repo: "fixture/test".into(),
+        revision: "d".repeat(40),
+        path: "weights.bin".into(),
+        size: SIZE,
+        hash: Some(rlq_source::Evidence::Sha256(hash.clone())),
+    };
+    let path = std::env::temp_dir().join(format!(
+        "rlq-short-{}-{}",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+    ));
+    fs::DirBuilder::new().mode(0o700).create(&path)?;
+    let temp = Temp(path.canonicalize()?);
+    let dir = Directory::absolute(&temp.0)?;
+    let mut source = Source(vec![]);
+    for (size, expected) in [
+        (0, vec![0..BLOCK, BLOCK..SIZE]),
+        (SIZE - 1, std::iter::once(BLOCK..SIZE).collect()),
+        (SIZE, vec![]),
+        (BLOCK - 1, vec![0..BLOCK, BLOCK..SIZE]),
+    ] {
+        if size > 0 {
+            fs::OpenOptions::new()
+                .write(true)
+                .open(temp.0.join("data.part"))?
+                .set_len(size)?;
+        }
+        source.0.clear();
+        let mut sink = dir.part()?;
+        assert_eq!(
+            sink.present_end(),
+            Ok(expected.first().map_or(SIZE, |r| r.start))
+        );
+        if size == SIZE - 1 {
+            let before = sink.sidecar()?;
+            assert_eq!(
+                transfer(&file, &mut source, &mut sink, || Err(Error::Interrupted)),
+                Err(Error::Interrupted)
+            );
+            assert_eq!(sink.sidecar()?, before);
+            assert!(source.0.is_empty());
+        }
+        assert_eq!(
+            transfer(&file, &mut source, &mut sink, || Ok(())),
+            Ok(hash.clone()),
+            "at {size}"
+        );
+        assert_eq!(source.0, expected);
+        assert_eq!(
+            rlq_vault::records::digest(&fs::read(temp.0.join("data.part"))?),
+            hash
+        );
+    }
+    // Even when all the claimed bytes are missing, a stale identity must stop the transfer.
+    fs::OpenOptions::new()
+        .write(true)
+        .open(temp.0.join("data.part"))?
+        .set_len(0)?;
+    let mut changed = file;
+    changed.revision = "b".repeat(40);
+    source.0.clear();
+    assert_eq!(
+        transfer(&changed, &mut source, &mut dir.part()?, || Ok(())),
+        Err(Error::Replan)
+    );
+    assert!(source.0.is_empty());
+    Ok(())
+}

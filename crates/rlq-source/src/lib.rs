@@ -163,6 +163,20 @@ pub struct Checkpoint {
 }
 pub trait Sink {
     fn checkpoints(&self) -> Result<Vec<Checkpoint>>;
+    /// Sinks without a separate length check must read every claimed range.
+    fn stored_limit(&self) -> Result<u64> {
+        Ok(u64::MAX)
+    }
+    /// Only credit these bytes after successful rehash and file verification.
+    fn present_end(&self) -> Result<u64> {
+        let limit = self.stored_limit()?;
+        Ok(self
+            .checkpoints()?
+            .iter()
+            .take_while(|p| p.end <= limit)
+            .last()
+            .map_or(0, |p| p.end))
+    }
     fn read(&self, start: u64, buf: &mut [u8]) -> Result<()>;
     /// Persist bytes, sync, then replace the checkpoint atomically.
     fn commit(&mut self, part: Checkpoint, data: &[u8]) -> Result<()>;
@@ -251,14 +265,22 @@ fn transfer_pinned<F>(
     let mut digests = FileDigests::new(size, evidence);
     let mut buf = vec![0; CHUNK as usize];
     let mut start = 0u64;
+    let limit = sink.stored_limit()?;
+    let mut claimed = 0;
     for part in sink.checkpoints()? {
         poll()?;
         if part.identity != identity
-            || part.start != start
-            || part.end <= start
-            || part.end != start.saturating_add(CHUNK).min(size)
+            || part.start != claimed
+            || part.end <= claimed
+            || part.end != claimed.saturating_add(CHUNK).min(size)
         {
             return Err(Error::Replan);
+        }
+        // Check identity and geometry even for a missing suffix. Only fully
+        // present ranges can contribute to the running file digest.
+        claimed = part.end;
+        if claimed > limit {
+            continue;
         }
         let bytes = buf
             .get_mut(..(part.end - start) as usize)
@@ -412,6 +434,9 @@ impl RemoteFile {
 
 #[cfg(unix)]
 impl Sink for rlq_vault::fsx::Part<'_> {
+    fn stored_limit(&self) -> Result<u64> {
+        self.stored_len().map_err(|_| Error::Storage)
+    }
     fn checkpoints(&self) -> Result<Vec<Checkpoint>> {
         let Some(raw) = self.sidecar().map_err(|_| Error::Storage)? else {
             return Ok(Vec::new());
@@ -423,6 +448,11 @@ impl Sink for rlq_vault::fsx::Part<'_> {
     }
     fn commit(&mut self, part: Checkpoint, data: &[u8]) -> Result<()> {
         let mut parts = self.checkpoints()?;
+        let limit = self.stored_limit()?;
+        // Keep the old sidecar until the replacement range has synced.
+        if let Some(i) = parts.iter().position(|p| p.end > limit) {
+            parts.truncate(i);
+        }
         let start = part.start;
         if parts.last().map_or(0, |p| p.end) != start
             || part.end.checked_sub(start) != Some(data.len() as u64)
