@@ -217,6 +217,8 @@ pub enum Input {
         model: String,
         to: String,
         evidence: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        identity_sha256: Option<String>,
         from: Vec<String>,
     },
     Web {

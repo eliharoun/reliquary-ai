@@ -357,7 +357,16 @@ fn summary(p: &Plan) -> String {
             for source in from {
                 field(&mut rows, "source", source)
             }
-            if let Input::Restore { evidence, .. } = &p.input {
+            if let Input::Restore {
+                evidence,
+                identity_sha256,
+                ..
+            } = &p.input
+            {
+                if let Some(hash) = identity_sha256 {
+                    field(&mut rows, "identity-sha256", hash);
+                }
+                field(&mut rows, "engine-signer", &p.private_context);
                 field(&mut rows, "evidence", evidence);
             }
         }
@@ -737,6 +746,9 @@ pub(super) fn render(data: &Value, details: bool) -> String {
         } else {
             "damaged"
         })];
+        if let Some(hash) = data.get("identity_sha256").and_then(Value::as_str) {
+            field(&mut rows, "identity-sha256", hash);
+        }
         if data.pointer("/model/confirmed") == Some(&Value::Bool(false)) {
             for (pointer, label) in [
                 ("/vault_id", "vault-id"),

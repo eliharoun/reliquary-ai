@@ -38,13 +38,7 @@ impl Context {
             return Err(Fault::Restricted);
         }
         let mid = records::id(model).map_err(|_| Fault::Invalid)?;
-        if identity_sha256.len() != 64
-            || !identity_sha256
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        {
-            return Err(Fault::Invalid);
-        }
+        validate_identity_digest(identity_sha256)?;
         let path = host_path(evidence.into())?;
         separate(&path, &self.vault)?;
         separate(&path, &self.home)?;

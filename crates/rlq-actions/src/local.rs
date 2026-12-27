@@ -3097,12 +3097,38 @@ pub fn verify_evidence(folder: &str) -> Result<serde_json::Value> {
         serde_json::json!({"pin":proof.pin,"identity_sha256":proof.identity_sha256,"signature_valid":true,"identity_confirmed":false}),
     )
 }
-pub fn independent_check(model: &str, evidence: &str) -> Result<serde_json::Value> {
+fn validate_identity_digest(identity_sha256: &str) -> Result<()> {
+    if identity_sha256.len() != 64
+        || !identity_sha256
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return Err(Fault::Invalid);
+    }
+    Ok(())
+}
+
+fn recovery_proof(root: &Directory, expected: Option<&str>) -> Result<disk::Proof> {
+    if let Some(hash) = expected {
+        validate_identity_digest(hash)?;
+    }
+    let proof = disk::Proof::read(root).map_err(evidence_error)?;
+    if expected.is_some_and(|hash| hash != proof.identity_sha256) {
+        return Err(Fault::Damage);
+    }
+    Ok(proof)
+}
+
+pub fn independent_check(
+    model: &str,
+    evidence: &str,
+    expected: Option<&str>,
+) -> Result<serde_json::Value> {
     separate(Path::new(model), Path::new(evidence))?;
-    let proof = disk::Proof::read(&physical(evidence)?)?;
+    let proof = recovery_proof(&physical(evidence)?, expected)?;
     let c = proof.scan(&physical(model)?)?;
     Ok(
-        serde_json::json!({"pin":c.pin,"intact":c.intact(),"damaged_blocks":c.report.damaged_blocks,"deficit":c.report.deficit}),
+        serde_json::json!({"pin":c.pin,"identity_sha256":proof.identity_sha256,"intact":c.intact(),"damaged_blocks":c.report.damaged_blocks,"deficit":c.report.deficit}),
     )
 }
 
@@ -3128,6 +3154,7 @@ impl Emergency {
             model,
             to,
             evidence,
+            identity_sha256,
             from,
         } = &input
         else {
@@ -3151,7 +3178,7 @@ impl Emergency {
         separate(Path::new(model), Path::new(evidence))?;
         let source = physical(model)?;
         let root = physical(evidence)?;
-        let proof = disk::Proof::read(&root)?;
+        let proof = recovery_proof(&root, identity_sha256.as_deref())?;
         let check = proof.scan(&source)?;
         if check
             .replicas
@@ -3160,7 +3187,9 @@ impl Emergency {
             return Err(Fault::Damage);
         }
         let mut donors = vec![];
+        let location = |dir: &Directory| (dir.identity().device, dir.identity().inode);
         let mut observations = vec![
+            digest(&(location(&root), location(&source), &proof.identity_sha256))?,
             check.observation.clone(),
             proof.pin.record.clone(),
             proof.pin.fingerprint.clone(),
@@ -3176,7 +3205,7 @@ impl Emergency {
             {
                 return Err(Fault::Invalid);
             }
-            observations.push(c.observation);
+            observations.push(digest(&(location(&dir), c.observation))?);
             donors.push(dir);
         }
         let mut raw = vec![];
@@ -3243,7 +3272,7 @@ impl Emergency {
             private_context: proof.pin.fingerprint.clone(),
             destination: to.clone(),
             input,
-            vault_id: None,
+            vault_id: Some(proof.pin.vault.to_string()),
             device: destination.identity().device,
             directory: destination.identity().inode,
             baseline: digest(&observations)?,

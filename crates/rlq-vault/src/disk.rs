@@ -1733,11 +1733,12 @@ impl Proof {
         let (parent, name) = dest;
         parent.controlled()?;
         let _lock = parent.creation_lock()?;
-        ensure(
-            maybe(parent.child(name))?.is_none()
-                && self.scan(dir)? == *check
-                && Self::read(evidence)?.pin == self.pin,
-        )?;
+        let unchanged = || -> Result<bool> {
+            evidence.verify()?;
+            let current = Self::read(evidence)?;
+            Ok(current.pin == self.pin && current.identity_sha256 == self.identity_sha256)
+        };
+        ensure(maybe(parent.child(name))?.is_none() && self.scan(dir)? == *check && unchanged()?)?;
         let mut unique = vec![dir.identity()];
         let mut snapshots = vec![];
         for other in donors {
@@ -1772,7 +1773,7 @@ impl Proof {
             evidence,
             || parent.verify(),
         )?;
-        ensure(self.scan(&stage)?.intact() && self.scan(dir)? == *check)?;
+        ensure(self.scan(&stage)?.intact() && self.scan(dir)? == *check && unchanged()?)?;
         parent.promote(&job.to_string(), stage.identity(), parent, name)?;
         ensure(self.scan(&parent.child(name)?)?.intact())?;
         Ok(result)

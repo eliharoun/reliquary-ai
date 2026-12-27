@@ -1894,6 +1894,8 @@ struct Kit {
     #[arg(long)]
     evidence: String,
     #[arg(long)]
+    identity_sha256: Option<String>,
+    #[arg(long)]
     to: Option<String>,
     #[arg(long)]
     from: Vec<String>,
@@ -1916,7 +1918,7 @@ fn recovery(k: Kit) -> Result<(u8, Value)> {
         if k.to.is_some() || !k.from.is_empty() || k.yes || k.dry_run || k.apply_plan.is_some() {
             return Err(Fault::Invalid);
         }
-        let report = independent_check(&k.model, &k.evidence)?;
+        let report = independent_check(&k.model, &k.evidence, k.identity_sha256.as_deref())?;
         if report.get("intact") != Some(&Value::Bool(true)) {
             let (code, mut value) = error("recovery.verify", Fault::Damage);
             if let Some(e) = value.get_mut("error").and_then(Value::as_object_mut) {
@@ -1930,6 +1932,7 @@ fn recovery(k: Kit) -> Result<(u8, Value)> {
         model: k.model,
         to: k.to.ok_or(Fault::Invalid)?,
         evidence: k.evidence,
+        identity_sha256: k.identity_sha256,
         from: k.from,
     };
     let p = match k.apply_plan {

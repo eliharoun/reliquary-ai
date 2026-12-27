@@ -139,6 +139,8 @@ kit = Reliquary-ai offline recovery
     Use --from OTHER_MODEL_FOLDER for a second copy of the same seal.
     Review the plan before adding --yes. Choose a private destination parent.
     Use independently protected evidence from a previous verified export.
+    For either command, add --identity-sha256 HASH to check the exact identity.json
+    against the SHA-256 you kept separately at export. Repeat it when applying a plan.
 independent = Use only evidence you previously saved and kept separately.
 quick-match = Quick inspection found unchanged file details. Contents were not read in full.
 quick-change = File details changed or are incomplete. Run check with --no-repair.

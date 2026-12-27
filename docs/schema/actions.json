@@ -2608,6 +2608,12 @@
             },
             "type": "array"
           },
+          "identity_sha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "model": {
             "type": "string"
           },
@@ -4230,6 +4236,12 @@
                   "type": "string"
                 },
                 "type": "array"
+              },
+              "identity_sha256": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "model": {
                 "type": "string"
