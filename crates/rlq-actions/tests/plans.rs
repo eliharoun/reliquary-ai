@@ -390,3 +390,44 @@ fn r05_bind_existing_profile_host_and_fresh_parent() -> Result<()> {
     apply(&new_plan)?;
     fs::remove_dir_all(tmp).map_err(|_| Fault::Storage)
 }
+
+#[test]
+fn reservation_refuses_replaced_profile_and_host() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|_| Fault::Storage)?
+        .join(uuid::Uuid::now_v7().to_string());
+    let home = root.join("private");
+    let original = root.join("original");
+    let create = || -> Result<()> {
+        fs::create_dir(&home).map_err(|_| Fault::Storage)?;
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).map_err(|_| Fault::Storage)
+    };
+    fs::create_dir(&root).map_err(|_| Fault::Storage)?;
+    create()?;
+    let context = Context::new(home.clone(), root.join("vault"), true)?;
+    let hold = context.reserve_transfer(100)?;
+    fs::rename(&home, &original).map_err(|_| Fault::Storage)?;
+    create()?;
+    for name in ["host.id", "usage.json"] {
+        fs::copy(original.join(name), home.join(name)).map_err(|_| Fault::Storage)?;
+    }
+    let usage = home.join("usage.json");
+    let read = || fs::read(&usage).map_err(|_| Fault::Storage);
+    let before = read()?;
+    assert!(hold.settle(1).is_err());
+    assert_eq!(read()?, before);
+    assert!(!home.join("lock").exists());
+    let held = context.reserve_transfer(50)?;
+    let before = read()?;
+    fs::write(home.join("host.id"), uuid::Uuid::now_v7().to_string())
+        .map_err(|_| Fault::Storage)?;
+    assert!(held.settle(2).is_err());
+    assert_eq!(read()?, before);
+    fs::set_permissions(&usage, fs::Permissions::from_mode(0o644)).map_err(|_| Fault::Storage)?;
+    assert!(context.reserve_transfer(1).is_err());
+    assert_eq!(read()?, before);
+    fs::remove_dir_all(root).map_err(|_| Fault::Storage)?;
+    Ok(())
+}

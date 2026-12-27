@@ -365,3 +365,33 @@ fn r02_metadata_privacy_at_each_boundary() -> Result<(), Box<dyn std::error::Err
     }
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn usage_requires_the_reviewed_ledger_through_install() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::DirBuilderExt;
+    let root = std::env::temp_dir().canonicalize()?.join(temporary()?);
+    fs::DirBuilder::new().mode(0o700).create(&root)?;
+    let local = Directory::absolute(&root)?;
+    let lock = local.lock(local.local_id(true)?)?;
+    lock.save_usage(None, b"first", || Ok(()))?;
+    assert!(lock.save_usage(None, b"other", || Ok(())).is_err());
+    let stamp = Stamp::read(&local.read("usage.json")?)?;
+    let calls = std::cell::Cell::new(0);
+    let path = root.join("usage.json");
+    let result = lock.save_usage(Some(stamp), b"stale", || {
+        calls.set(calls.get() + 1);
+        if calls.get() == 2 {
+            fs::rename(&path, root.join("prior"))?;
+            local.put_new("usage.json", b"newer")?;
+        }
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert_eq!(fs::read(&path)?, b"newer");
+    assert_eq!(fs::read(root.join("prior"))?, b"first");
+    assert!(lock.save_usage(Some(stamp), b"stale", || Ok(())).is_err());
+    drop(lock);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}

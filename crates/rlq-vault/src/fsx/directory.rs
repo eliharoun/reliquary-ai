@@ -1292,16 +1292,36 @@ impl Directory {
 impl Writer<'_> {
     /// The private accounting record is replaceable only while the caller
     /// holds the per-user writer. No caller-selected path is accepted.
-    pub fn save_usage(&self, data: &[u8]) -> Result<()> {
-        self.verify()?;
-        self.dir.require_local_write()?;
-        let replace = match self.dir.read("usage.json") {
-            Ok(_) => true,
-            Err(Failure(io::ErrorKind::NotFound, ..)) => false,
-            Err(e) => return Err(e),
+    pub fn save_usage(
+        &self,
+        expected: Option<Stamp>,
+        data: &[u8],
+        profile: impl Fn() -> Result<()>,
+    ) -> Result<()> {
+        let verify = || {
+            self.verify()?;
+            profile()?;
+            let current = match self.dir.read("usage.json") {
+                Ok(file) => {
+                    self.dir.check_private_file("usage.json", &file)?;
+                    Some(Stamp::read(&file)?)
+                }
+                Err(Failure(io::ErrorKind::NotFound, ..)) => None,
+                Err(e) => return Err(e),
+            };
+            ensure(current == expected)
         };
-        super::install_named(&self.dir.file, "usage.json", data, replace, |_| {})?;
-        self.verify()
+        verify()?;
+        super::install_guarded(
+            &self.dir.file,
+            "usage.json",
+            data,
+            expected.is_some(),
+            |_| {},
+            verify,
+        )?;
+        self.verify()?;
+        profile()
     }
 }
 

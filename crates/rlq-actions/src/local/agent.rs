@@ -5,6 +5,7 @@ mod online;
 use super::*;
 pub use approval::Review;
 pub(super) use online::allowance;
+use rlq_vault::fsx::Stamp;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -844,15 +845,21 @@ impl Ledger {
 /// must reserve before transferring. Dropped receipts keep their full charge.
 pub struct Reservation {
     home: PathBuf,
+    local: Directory,
+    host: Uuid,
     id: String,
 }
-fn read_ledger(local: &Directory) -> Result<(Ledger, bool)> {
+fn read_ledger(local: &Directory) -> Result<(Ledger, bool, Option<Stamp>)> {
+    let mut stamp = None;
     let mut ledger: Ledger = if let Some(file) = optional(local.read("usage.json"))? {
+        local.require_private_data("usage.json")?;
+        stamp = Some(Stamp::read(&file)?);
         let mut data = Vec::new();
-        file.take(1_048_577)
+        (&file)
+            .take(1_048_577)
             .read_to_end(&mut data)
             .map_err(|_| Fault::Storage)?;
-        if data.len() > 1_048_576 {
+        if data.len() > 1_048_576 || Some(Stamp::read(&file)?) != stamp {
             return Err(Fault::Damage);
         }
         serde_json::from_value(records::parse(&data).map_err(|_| Fault::Damage)?)
@@ -881,43 +888,79 @@ fn read_ledger(local: &Directory) -> Result<(Ledger, bool)> {
         }
     }
     let recovered = ledger.outstanding.len() != outstanding;
-    Ok((ledger, recovered))
-}
-fn accounting(home: &Path, op: impl FnOnce(&mut Ledger) -> Result<()>) -> Result<()> {
-    let local = Directory::absolute(home)?;
-    local.require_local_write()?;
-    let lock = local.lock(local.local_id(true)?)?;
-    let (mut ledger, recovered) = read_ledger(&local)?;
-    // Persist the recovery independently of the next reservation. Otherwise
-    // a refused new request could keep charging a dead job on later days.
-    if recovered {
-        lock.save_usage(&serde_json::to_vec(&ledger).map_err(|_| Fault::Storage)?)?;
+    if optional(local.read("usage.json"))?
+        .as_ref()
+        .map(Stamp::read)
+        .transpose()?
+        != stamp
+    {
+        return Err(Fault::Changed);
     }
-    op(&mut ledger)?;
-    lock.save_usage(&serde_json::to_vec(&ledger).map_err(|_| Fault::Storage)?)?;
-    Ok(())
+    Ok((ledger, recovered, stamp))
+}
+impl Reservation {
+    fn accounting(&self, op: impl FnOnce(&mut Ledger) -> Result<()>) -> Result<()> {
+        let local = &self.local;
+        let verify = || {
+            local.require_local_write()?;
+            if Directory::absolute(&self.home)?.identity() != local.identity()
+                || local.local_id(false)? != self.host
+            {
+                return Err(Failure::io(std::io::ErrorKind::InvalidData));
+            }
+            Ok(())
+        };
+        verify()?;
+        let lock = local.lock(self.host)?;
+        let (mut ledger, recovered, stamp) = read_ledger(local)?;
+        // Keep a conservative recovery even if the new request is refused.
+        // A failed operation must never persist its own partial mutations.
+        let encode = |value: &Ledger| serde_json::to_vec(value).map_err(|_| Fault::Storage);
+        let fallback = recovered.then(|| encode(&ledger)).transpose()?;
+        match op(&mut ledger) {
+            Ok(()) => lock.save_usage(stamp, &encode(&ledger)?, verify)?,
+            Err(error) => {
+                if let Some(data) = fallback {
+                    lock.save_usage(stamp, &data, verify)?;
+                }
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+    pub fn settle(self, actual: u64) -> Result<()> {
+        self.accounting(|ledger| ledger.settle(&self.id, actual))
+    }
 }
 impl Context {
     pub fn reserve_transfer(&self, max_bytes: u64) -> Result<Reservation> {
-        self.reserve_with_id(Uuid::now_v7(), max_bytes, None)
+        self.reserve_with_id(Uuid::now_v7(), max_bytes, None, None)
     }
     fn reserve_with_id(
         &self,
         id: Uuid,
         max_bytes: u64,
         permit: Option<&Excess>,
+        expected: Option<(&Directory, Uuid)>,
     ) -> Result<Reservation> {
-        let id = id.to_string();
-        accounting(&self.home, |ledger| ledger.reserve(&id, max_bytes, permit))?;
-        Ok(Reservation {
+        let local = Directory::absolute(&self.home)?;
+        let host = match expected {
+            Some((profile, host)) => {
+                if profile.identity() != local.identity() {
+                    return Err(Fault::Changed);
+                }
+                host
+            }
+            None => local.local_id(true)?,
+        };
+        let reservation = Reservation {
             home: self.home.clone(),
-            id,
-        })
-    }
-}
-impl Reservation {
-    pub fn settle(self, actual: u64) -> Result<()> {
-        accounting(&self.home, |ledger| ledger.settle(&self.id, actual))
+            local,
+            host,
+            id: id.to_string(),
+        };
+        reservation.accounting(|ledger| ledger.reserve(&reservation.id, max_bytes, permit))?;
+        Ok(reservation)
     }
 }
 #[test]

@@ -485,6 +485,7 @@ impl Review {
             Ok(())
         };
         active()?;
+        let host = local.local_id(false)?;
         let grant = self.authorised(local)?;
         self.validate()?;
         active()?;
@@ -492,8 +493,12 @@ impl Review {
         let maximum = allowance(p)?;
         let reservation = (maximum > 0)
             .then(|| {
-                self.context
-                    .reserve_with_id(self.id, maximum, grant.excess.as_ref())
+                self.context.reserve_with_id(
+                    self.id,
+                    maximum,
+                    grant.excess.as_ref(),
+                    Some((local, host)),
+                )
             })
             .transpose()?;
         let meter = Meter {

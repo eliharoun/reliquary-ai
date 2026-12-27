@@ -95,6 +95,8 @@ Make the caller identity, policy, approvals and usage ledger authoritative outsi
 
 Agents cannot change their own level, quota, trust, client identity, approval source or scope. Separate local execution rights from storage rights. Require a person for permanent actions, trust decisions, sensitive disclosures and transfers exceeding a combined 50,000,000,000 bytes per day by default. Use a locked per-user ledger across clients, UTC days, atomic reservations and actual transferred bytes. Include downloads and copies, parallel jobs, retries and interrupted/resumed work. Reconcile conservative outstanding reservations after crashes. Ask before exceeding. Do not allow split jobs, midnight races or concurrent requests to evade accounting. Human confirmation comes from an authenticated client mechanism outside model-controlled arguments or a separate `reliquary approve <plan-id>` terminal. Bind it to one action, expiry, budget and recipient. Prevent replay.
 
+Hold the original private profile directory for each transfer reservation. Before taking the accounting lock, before replacing usage data and after saving, verify that the path still selects that directory and the same host ID. Only update the private usage file read for this operation under the lock. If a profile change prevents settlement, retain the outstanding charge in the original profile for recovery.
+
 `reliquary mcp` uses rmcp over stdio. Generate schemas and read-only/destructive hints from action definitions. Expose only permitted tools. Mark operations that disclose data and distinguish planning from mutation.
 
 | Tools | Result |
