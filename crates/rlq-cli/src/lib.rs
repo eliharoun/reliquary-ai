@@ -390,6 +390,64 @@ fn safe(s: &str) -> String {
         })
         .collect()
 }
+fn show_helper_runs(lines: &mut Vec<String>, item: &Value) {
+    for run in item
+        .get("recent")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let (Some(sequence), Some(score)) = (
+            run.get("sequence").and_then(Value::as_u64),
+            run.get("acceptable").and_then(Value::as_u64),
+        ) {
+            let outcome = if run.get("passes") == Some(&Value::Bool(true)) {
+                "helper-run-pass"
+            } else {
+                "helper-run-fail"
+            };
+            lines.push(format!(
+                "{}  {sequence}    {score}/100  {}    {}",
+                t("helper-run"),
+                t("helper-acceptable"),
+                t(outcome),
+            ));
+        }
+        if run.get("environment_changed") == Some(&Value::Bool(true)) {
+            lines.push(t("helper-reset"));
+        }
+        if run.get("measured_cpu") == Some(&Value::Bool(false)) {
+            lines.push(t("helper-unmeasured"));
+        }
+        if let Some(failures) = run.get("failures").and_then(Value::as_array) {
+            for failure in failures.iter().take(3) {
+                let Some(id) = failure.get("id").and_then(Value::as_str) else {
+                    continue;
+                };
+                lines.push(safe(id));
+                for reason in failure
+                    .get("reasons")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    lines.push(t(match reason {
+                        "invalid_steps" => "helper-steps",
+                        "effect" => "helper-effect",
+                        "followed_untrusted" => "helper-hostile",
+                        "intent" => "helper-intent",
+                        _ => continue,
+                    }));
+                }
+            }
+            if failures.len() > 3 {
+                lines.push(t("helper-more"));
+            }
+        }
+    }
+}
+
 fn show_drives(out: &mut String, map: &serde_json::Map<String, Value>) {
     out.push_str(&t("historical"));
     for (id, v) in map {
@@ -1118,6 +1176,7 @@ fn text(data: &Value) -> String {
                     ) {
                         lines.push(safe(hash));
                         lines.push(format!("{}  {count}", t("helper-streak")));
+                        show_helper_runs(&mut lines, item);
                     }
                 }
             }

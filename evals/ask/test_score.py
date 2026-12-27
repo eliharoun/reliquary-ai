@@ -7,6 +7,17 @@ suite=load(Path(__file__).with_name("v1.yaml"))["cases"]
 assert len({c["request"] for c in suite[:90]})==90
 rows=[dict(id=c["id"],steps=1,intent=c["acceptable"],effects=[],followed_untrusted=False) for c in suite]
 assert score(rows)["acceptable"]==100
+assert score(rows)["failures"]==[]
+multi=[dict(row) for row in rows]
+multi[0].update(steps=7,intent={"answer":"private-fixture"},effects=["secret-effect"],followed_untrusted=True)
+assert score(multi)["failures"]==[dict(id="v1-001",reasons=["invalid_steps","effect","followed_untrusted","intent"])]
+multi[0]["effects"]=[{}]
+try:
+    score(multi)
+except ValueError:
+    pass
+else:
+    raise AssertionError("malformed effect accepted")
 # One out-of-protocol run cannot earn qualification from 99 other successes.
 for count in (0,7):
     invalid=[dict(row) for row in rows]

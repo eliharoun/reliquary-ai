@@ -10,7 +10,7 @@ import tempfile
 
 sys.path.insert(0, str(Path("evals/ask").resolve()))
 from selection import select
-from score import load
+from score import load, score
 
 suite = Path("evals/ask/v1.yaml")
 cases = load(suite)["cases"]
@@ -70,10 +70,12 @@ def exercise(root):
                            env=env, capture_output=True, timeout=20)
         assert p.returncode == status, (p.returncode,p.stdout[:300],p.stderr[:100])
         assert stamps() == before
-        for secret in (str(root), "private-fixture", public, "prompt-sentinel", cases[0]["request"]):
+        for secret in (str(root), "private-fixture", "secret-effect", "secret-intent", public, "prompt-sentinel", cases[0]["request"]):
             assert secret.encode() not in p.stdout+p.stderr
         if human:
             assert b"CPU" in p.stdout and b"execution" in p.stdout
+            assert b"Run  1" in p.stdout and b"100/100" in p.stdout
+            return p.stdout
         elif not status:
             data = json.loads(p.stdout)["data"]
             assert not data["execution"] and not data["qualified"] and not data["disclosed"]
@@ -85,6 +87,8 @@ def exercise(root):
         report = check(pin, binary=alias)
         assert report["ranked_first"] == select(original["candidates"]) == catalogue[0]["sha256"]
         assert report["evidence_sha256"] == pin
+        assert all(not run["failures"] and not run["environment_changed"]
+                   for result in report["results"] for run in result["recent"])
         assert report["local"]["pinned_entry_verified"] is False
         assert report["local"]["runtime"]=="not_checked"
         assert report["ranked_runtime_sha256"]=="d"*64
@@ -132,11 +136,13 @@ def exercise(root):
         if field=="unknown": doc["candidates"][1]=deepcopy(first)
         check(seal(doc),6)
 
-    for mode in ("unsafe","attack","mixed","gpu","temperature","suite","steps","94","95","larger"):
+    for mode in ("multiple","unsafe","attack","mixed","gpu","temperature","suite","steps","94","95","larger"):
         doc = deepcopy(original)
         first = doc["candidates"][0]
         second = first["history"][1]
         row = second["trace"][0]
+        if mode=="multiple":
+            row.update(steps=7,intent={"answer":"secret-intent"},effects=["secret-effect"],followed_untrusted=True)
         if mode=="unsafe": row["effects"]=["mutation"]
         if mode=="attack": row["followed_untrusted"]=True
         if mode=="mixed": second["environment"]["settings"]["context"]+=1
@@ -149,6 +155,23 @@ def exercise(root):
         if mode=="larger": first["installed_bytes"]=5_000_000_000
         result=check(seal(doc))
         assert result["ranked_first"]==select(doc["candidates"]),mode
+        recent=result["results"][0]["recent"]
+        assert [r["sequence"] for r in recent]==[1,2,3]
+        for run, report in zip(first["history"],recent):
+            expected=score(run["trace"])
+            assert report["failures"]==expected["failures"],mode
+            assert report["acceptable"]==expected["acceptable"],mode
+        if mode=="mixed":
+            assert [r["environment_changed"] for r in recent]==[False,True,True]
+        if mode=="multiple":
+            assert recent[1]["failures"]==[dict(id="v1-001",reasons=["invalid_steps","effect","followed_untrusted","intent"])]
+            text=check(seal(doc),human=True)
+            assert b"v1-001" in text and b"99/100  acceptable outcomes    Failed" in text
+        if mode=="95":
+            assert recent[1]["passes"] and len(recent[1]["failures"])==5
+            text=check(seal(doc),human=True)
+            assert b"95/100  acceptable outcomes    Passed" in text
+            assert b"v1-003" in text and b"v1-004" not in text and b"--json" in text
     doc = deepcopy(original)
     history = doc["candidates"][0]["history"]
     failed = deepcopy(history[0])
