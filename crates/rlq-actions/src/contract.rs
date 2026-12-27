@@ -13,7 +13,7 @@ macro_rules! faults {
         #[schemars(from = "FaultName")]
         pub enum Fault {
             $($name,)+
-            RepairDeficit(u64),
+            RepairDeficit(Vec<rlq_vault::inspect::WindowDeficit>),
             ModelAmbiguous(Vec<String>),
             ContextExceeded(ContextExceeded),
             WriterBusy(rlq_vault::fsx::WriterInfo),

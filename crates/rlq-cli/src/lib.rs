@@ -1743,13 +1743,17 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
         Fault::InsufficientSpace => "space",
         Fault::FatLimit => "fat-limit",
         Fault::FatWrite => "fat-write",
-        Fault::RepairDeficit(deficit) => {
-            let message = format!(
-                "{} {}\n{}",
-                t("repair-deficit"),
-                deficit,
-                t("repair-another-copy")
-            );
+        Fault::RepairDeficit(windows) => {
+            use std::fmt::Write;
+            let deficit: u64 = windows.iter().map(|row| row.blocks).sum();
+            let mut message = format!("{} {}", t("repair-deficit"), deficit);
+            let label = t("repair-window");
+            let blocks = t("repair-window-blocks");
+            for row in &windows {
+                let _ = write!(message, "\n{label} {}  {blocks} {}", row.window, row.blocks);
+            }
+            message.push('\n');
+            message.push_str(&t("repair-another-copy"));
             let next = if action.starts_with("recovery") {
                 "rlq-recover --help"
             } else {
@@ -1757,7 +1761,7 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
             };
             return (
                 status,
-                json!({"schema":1,"action":action,"ok":false,"error":{"code":code,"deficit":deficit,"message":message,"safe":t("safe"),"next":[next]},"warnings":[]}),
+                json!({"schema":1,"action":action,"ok":false,"error":{"code":code,"deficit":deficit,"deficit_windows":windows,"message":message,"safe":t("safe"),"next":[next]},"warnings":[]}),
             );
         }
         Fault::Damage => "damaged",

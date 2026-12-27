@@ -176,6 +176,13 @@ fn f12_v07_last_window_refusal() -> Result<()> {
     assert_eq!(report.damaged_blocks, 38);
     assert_eq!(report.deficit, 1);
     assert_eq!(
+        report.deficit_windows,
+        [WindowDeficit {
+            window: 1,
+            blocks: 1
+        }]
+    );
+    assert_eq!(
         sample.reference.reconstruct(
             &sample,
             sample.reference.manifest.sums.as_bytes(),
@@ -588,7 +595,16 @@ fn f11_f13_two_damaged_copies() -> Result<()> {
         assert_eq!(
             src.reference
                 .deficit(&src, &[&donor, &donor], Cursor::new(&src.index))?,
-            3
+            [
+                WindowDeficit {
+                    window: 0,
+                    blocks: 1
+                },
+                WindowDeficit {
+                    window: 1,
+                    blocks: 2
+                }
+            ]
         );
     }
     Ok(())

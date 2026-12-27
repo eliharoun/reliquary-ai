@@ -2929,7 +2929,7 @@ impl Context {
                 &donors.iter().map(|(v, d)| (v, d)).collect::<Vec<_>>(),
             )
             .map_err(evidence_error)?;
-            if deficit > 0 {
+            if !deficit.is_empty() {
                 return Err(Fault::RepairDeficit(deficit));
             }
             if !donors.is_empty() {
@@ -3248,7 +3248,7 @@ impl Emergency {
         let deficit = proof
             .preflight_restore(&root, &source, &check, &donors)
             .map_err(evidence_error)?;
-        if deficit > 0 {
+        if !deficit.is_empty() {
             return Err(Fault::RepairDeficit(deficit));
         }
         let mut raw = vec![];

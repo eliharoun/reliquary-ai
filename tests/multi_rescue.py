@@ -41,7 +41,9 @@ def exercise(root):
     for flag in ["--dry-run", "--yes"]:
         failure = run(a, *args, flag, code=6)
         assert failure["code"] == "DAMAGED" and failure["deficit"] == 1
-    assert "Additional distinct blocks needed" in run(a, *args, "--dry-run", code=6, plain=True)
+        assert failure["deficit_windows"] == [{"window": 0, "blocks": 1}]
+    message = run(a, *args, "--dry-run", code=6, plain=True)
+    assert "Additional distinct blocks needed" in message and "Window 0" in message
     assert before == snapshot(root)
     damage(other, 8)
     saved = root/"saved"

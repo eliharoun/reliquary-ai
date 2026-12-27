@@ -42,6 +42,25 @@ pub trait Snapshot {
     fn length(&self, path: &str) -> Result<Option<u64>>;
     fn read_exact(&self, path: &str, offset: u64, out: &mut [u8]) -> Result<()>;
 }
+/// Zero-based index position and the remaining distinct blocks needed there.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct WindowDeficit {
+    pub window: u64,
+    pub blocks: u64,
+}
+
+fn note_deficit(rows: &mut Vec<WindowDeficit>, window: u64, blocks: usize) -> Result<()> {
+    if blocks > 0 {
+        rows.try_reserve(1)
+            .map_err(|_| Error::Io(io::ErrorKind::OutOfMemory))?;
+        rows.push(WindowDeficit {
+            window,
+            blocks: blocks as u64,
+        });
+    }
+    Ok(())
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Assessment {
     pub identity_confirmed: bool,
@@ -55,6 +74,7 @@ pub struct Assessment {
     pub damaged_recovery: u64,
     pub recovery_length_changed: bool,
     pub deficit: u64,
+    pub deficit_windows: Vec<WindowDeficit>,
     pub windows: u64,
 }
 #[derive(Debug)]
@@ -321,6 +341,7 @@ impl Integrity<'_> {
             }
             result.windows += 1;
             result.damaged_blocks += damage.missing.len() as u64;
+            note_deficit(&mut result.deficit_windows, damage.window, damage.deficit())?;
             result.deficit += damage.deficit() as u64;
             report(damage)?;
         }
@@ -710,12 +731,10 @@ impl Reference {
         source: &S,
         donors: &[&S],
         reader: impl Read + Seek,
-    ) -> Result<u64> {
-        match self.traverse(source, donors, reader, true, |_| Ok(())) {
-            Ok(_) => Ok(0),
-            Err(Error::Insufficient(n)) => Ok(n),
-            Err(e) => Err(e),
-        }
+    ) -> Result<Vec<WindowDeficit>> {
+        let mut shortages = Vec::new();
+        self.traverse(source, donors, reader, Some(&mut shortages), |_| Ok(()))?;
+        Ok(shortages)
     }
 
     /// Donor metadata and identities must be checked by the host. This method
@@ -728,7 +747,7 @@ impl Reference {
         reader: R,
         stage: impl FnMut(Replacement<'_>) -> Result<()>,
     ) -> Result<Rescue> {
-        self.traverse(source, donors, reader, false, stage)
+        self.traverse(source, donors, reader, None, stage)
     }
 
     fn traverse<R: Read + Seek, S: Snapshot>(
@@ -736,14 +755,13 @@ impl Reference {
         source: &S,
         donors: &[&S],
         mut reader: R,
-        measure: bool,
+        mut measure: Option<&mut Vec<WindowDeficit>>,
         mut stage: impl FnMut(Replacement<'_>) -> Result<()>,
     ) -> Result<Rescue> {
         if !self.confirmed {
             return Err(Error::Record(records::Fault::Unconfirmed));
         }
         let mut result = Rescue::default();
-        let mut deficit = 0u64;
         let mut index = Index::verify(&mut reader, self.manifest.layout, self.index)?;
         let mut positions = self.files.iter().flat_map(|e| {
             (0..e.length.div_ceil(BLOCK as u64)).map(move |i| {
@@ -826,7 +844,7 @@ impl Reference {
                     if blake3::hash(&buf).as_bytes() != &hash {
                         continue;
                     }
-                    if measure {
+                    if measure.is_some() {
                         good += 1;
                         break;
                     }
@@ -858,10 +876,8 @@ impl Reference {
                     break;
                 }
             }
-            if measure {
-                deficit = deficit
-                    .checked_add(rows.len().saturating_sub(good) as u64)
-                    .ok_or(Error::Conflict)?;
+            if let Some(shortages) = measure.as_deref_mut() {
+                note_deficit(shortages, w, rows.len().saturating_sub(good))?;
                 parity_base += parity_bytes;
                 continue;
             }
@@ -931,9 +947,6 @@ impl Reference {
                 }
             }
             parity_base += parity_bytes;
-        }
-        if deficit > 0 {
-            return Err(Error::Insufficient(deficit));
         }
         Ok(result)
     }

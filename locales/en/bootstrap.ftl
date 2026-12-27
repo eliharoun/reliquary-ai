@@ -810,6 +810,8 @@ seal-altered = A record or signature conflicts with its other copy.
     Keep the originals and check independent recovery evidence before proceeding.
 
 repair-deficit = Additional distinct blocks needed
+repair-window = Window
+repair-window-blocks = Missing blocks
 repair-another-copy = Try another matching copy with --from. Keep all originals.
 rescue-source = Source bytes read during recovery
 rescue-donor = Donor bytes read during recovery

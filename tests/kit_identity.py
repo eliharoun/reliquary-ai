@@ -117,6 +117,7 @@ def exercise(root):
     args = ["restore", damaged, "--evidence", evidence, "--from", other, "--to", result]
     shortage = run("restore", damaged, "--evidence", evidence, "--to", result, "--dry-run", code=6)
     assert shortage["deficit"] == 257 and not result.exists()
+    assert shortage["deficit_windows"] == [{"window": 0, "blocks": 257}]
     saved.write_text(json.dumps(run(*args, "--dry-run")))
     assert not result.exists()
     report = run(*args, *apply)

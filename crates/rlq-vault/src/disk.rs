@@ -1380,12 +1380,14 @@ fn coverage(
     check: &Check,
     sources: &[Tree<'_>],
     reader: Option<Pages>,
-) -> Result<u64> {
+) -> Result<Vec<scan::WindowDeficit>> {
     if check.report.index_valid.contains(&true) && (check.report.deficit == 0 || sources.is_empty())
     {
-        return Ok(check.report.deficit);
+        return Ok(check.report.deficit_windows.clone());
     }
-    let Some(reader) = reader else { return Ok(0) };
+    let Some(reader) = reader else {
+        return Ok(Vec::new());
+    };
     let tree = Tree::open(dir)?;
     let deficit = reference.deficit(&tree, &sources.iter().collect::<Vec<_>>(), reader)?;
     tree.stable()?;
@@ -1400,7 +1402,7 @@ pub fn preflight_replica(
     local: &Directory,
     check: &Check,
     donors: &[Origin<'_>],
-) -> Result<(String, u64)> {
+) -> Result<(String, Vec<scan::WindowDeficit>)> {
     ensure(
         check.report.identity_confirmed
             && check.report.sums_match
@@ -1877,7 +1879,7 @@ impl Proof {
         dir: &Directory,
         check: &Check,
         donors: &[(Directory, Check)],
-    ) -> Result<u64> {
+    ) -> Result<Vec<scan::WindowDeficit>> {
         let reader = Self::restore_reader(evidence, dir, check, donors)?;
         let sources = donors
             .iter()
