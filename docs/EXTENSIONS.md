@@ -72,6 +72,8 @@ The [scheduled gateway](RUNTIME.md) supports owner cancellation and bounded shut
 
 ### 3.6 Shrink and conversion
 
+GGUF selection for provider import, fit, runtime preparation and shrink previews checks declared tensor totals across each complete variant. Declarations may be absent on individual shards. Every supplied value must match the sum of the tensor counts for that variant. Plain archive preservation can retain an ineligible set.
+
 The output comparator tracks parent shard indices independently of filenames.
 Require one complete set with a consistent shard count. When present,
 `split.tensors.count` must be a positive 32-bit integer equal to the total

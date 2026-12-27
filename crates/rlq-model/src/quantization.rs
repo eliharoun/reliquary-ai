@@ -245,6 +245,39 @@ mod tests {
     }
 
     #[test]
+    fn declared_totals_apply_before_any_output_exists() -> Result<()> {
+        let first = "model-00001-of-00002.gguf";
+        let last = "model-00002-of-00002.gguf";
+        let shard = |i, n| declared(&[(if i == 0 { "a" } else { "b" }, 1)], Some(i), 2, n);
+        for (a, b, valid) in [
+            (None, None, true),
+            (Some(2), None, true),
+            (None, Some(2), true),
+            (Some(2), Some(2), true),
+            (Some(2), Some(3), false),
+            (Some(3), Some(3), false),
+            (None, Some(3), false),
+        ] {
+            let input = [
+                Candidate {
+                    path: last,
+                    facts: gguf(shard(1, b))?,
+                },
+                Candidate {
+                    path: first,
+                    facts: gguf_named(shard(0, a))?.0,
+                },
+            ];
+            assert_eq!(variants(&input).is_ok(), valid);
+        }
+        for n in [-1, 0, 1, 1_000_001] {
+            assert!(gguf(shard(0, Some(n))).is_err());
+        }
+        assert!(gguf(declared(&[("a", 1)], None, 2, Some(1))).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn comparison_requires_one_complete_parent_and_consistent_totals() -> Result<()> {
         let first = || QuantizationLayout::default().add_parent(file(&["a"], Some(0), 1, 2));
         let (part, _) = first()?;

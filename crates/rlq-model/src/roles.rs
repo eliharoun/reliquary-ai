@@ -285,6 +285,15 @@ pub fn variants<'a>(files: &[Candidate<'a>]) -> Result<Vec<Variant<'a>>> {
     for ((prefix, n), group) in groups {
         check(seen.insert(prefix) && group.len() as u64 == n)?;
         let first = group.get(&1).ok_or(Error::Invalid)?;
+        let tensors = group.values().try_fold(0u64, |sum, f| {
+            sum.checked_add(f.facts.tensors).ok_or(Error::Limit)
+        })?;
+        check(
+            tensors <= super::TENSORS
+                && group
+                    .values()
+                    .all(|f| f.facts.split_tensors.is_none_or(|total| total == tensors)),
+        )?;
         check(group.values().all(|f| {
             f.facts.architecture == first.facts.architecture
                 && f.facts.kind == first.facts.kind

@@ -10,10 +10,12 @@ def text(s):
     return struct.pack("<Q",len(s))+s.encode()
 
 
-def shard(index, limit=4096, unusual=False, parts=2):
+def shard(index, limit=4096, unusual=False, parts=2, total=None):
     ints = {"llama.block_count": 2, "llama.embedding_length":4096,
             "llama.attention.head_count":32,"llama.attention.head_count_kv":8,
             "llama.context_length":limit}
+    if total is not None:
+        ints["split.tensors.count"]=total
     if unusual:
         ints["llama.attention.sliding_window"]=128
     data = struct.pack("<4sIQQ",b"GGUF",3,1,len(ints)+3)
@@ -45,8 +47,11 @@ def exercise(root):
     second = src/"model-00002-of-00002.gguf"
     second.write_bytes(shard(1).replace(b"tensor1", b"tensor0"))
     run("rlq","add",src,"--source","lmstudio","--dry-run",status=6)
-    second.write_bytes(shard(1))
+    second.write_bytes(shard(1,total=3))
+    run("rlq","add",src,"--source","lmstudio","--dry-run",status=6)
+    second.write_bytes(shard(1,total=2))
     run("rlq","add",src,"--source","lmstudio","--dry-run")
+    second.write_bytes(shard(1))
     run("rlq","add",src,"--yes")
     def snapshot():
         return {p:p.stat().st_mtime_ns for p in root.rglob("*")}

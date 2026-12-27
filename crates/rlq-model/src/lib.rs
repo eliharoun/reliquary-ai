@@ -255,7 +255,7 @@ impl<R: Read + Seek> Header<R> {
     fn value(&mut self, key: &str, keep: bool) -> Result<Value> {
         let tag = self.u32()?;
         match key {
-            "split.tensors.count" if self.capture.is_some() => {
+            "split.tensors.count" => {
                 check(matches!(tag, 4 | 5))?;
                 // Accepted counts fit both signed and unsigned 32-bit fields.
                 let total = u64::from(self.u32()?);
@@ -312,6 +312,7 @@ pub struct Facts {
     pub context: Option<u64>,
     pub dimensions: BTreeMap<String, Vec<u64>>,
     pub split: Option<(u64, u64)>,
+    pub split_tensors: Option<u64>,
     pub tensors: u64,
     pub kind: Option<String>,
 }
@@ -447,8 +448,12 @@ fn parse_gguf(
         (Some(i), Some(n)) if i < n => Some((i, n)),
         _ => return Err(Error::Invalid),
     };
+    facts.split_tensors = number(&meta, "split.tensors.count")?;
+    if let Some(total) = facts.split_tensors {
+        check(facts.split.is_some_and(|(_, parts)| total >= parts) && total >= tensors)?;
+    }
     if let Some(result) = layout.as_deref_mut() {
-        result.register_part(facts.split, number(&meta, "split.tensors.count")?)?;
+        result.register_part(facts.split, facts.split_tensors)?;
     }
     let mut names = std::collections::BTreeSet::new();
     let mut spans = Vec::new();

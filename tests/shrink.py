@@ -139,6 +139,13 @@ def trial(root):
     print("Target memory, context, retained evidence, repair and nonstandard attention checks passed")
     shards={f"w-0000{i+1}-of-00002.gguf":gguf(str(i),1,i) for i in range(2)}
     assert inspect("complete",shards)["eligible_precision"]
+    def declared(a,b):
+        return {f"w-{i+1:05}-of-00002.gguf":gguf(str(i),1,i,True,total=n)
+                for i,n in enumerate((a,b))}
+    assert inspect("declared",declared(2,2))["eligible_precision"]
+    for label,a,b in [("short",3,3),("conflict",2,3),("last",None,3)]:
+        result=inspect(label,declared(a,b))
+        assert not result["eligible_precision"] and "target" not in result,label
     shards["w-00002-of-00002.gguf"]=gguf("0",1,1)
     inspect("duplicate",shards,2)
     tensors={"one.safetensors":original("a"),"two.safetensors":original("b")}
