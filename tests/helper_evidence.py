@@ -117,7 +117,9 @@ def exercise(root):
     if smoke:
         print("Frozen CPU history and signature checks passed. No inference.")
         return
-    for field in ("gap","duplicate","size","changed","missing","reordered","extra","unknown","version","quantisation","absent-intent"):
+    for field in ("gap","duplicate","size","changed","missing","reordered","extra","unknown","version","quantisation","absent-intent",
+                  "early-trace","unknown-env","unknown-run","oversize-id","wrong-type","negative-steps",
+                  "too-few","unknown-candidate"):
         doc = deepcopy(original)
         first = doc["candidates"][0]
         second = first["history"][1]
@@ -134,9 +136,26 @@ def exercise(root):
         if field=="reordered": second["trace"].reverse()
         if field=="extra": second["trace"][0]["certificate"]=True
         if field=="unknown": doc["candidates"][1]=deepcopy(first)
+        if field=="early-trace":
+            prior=deepcopy(second)
+            prior.update(sequence=0,run_id="prior",trace=prior["trace"][:-1])
+            first["history"].insert(0,prior)
+        if field=="unknown-env": second["environment"]["unknown"]=1
+        if field=="unknown-run": second["certificate"]=True
+        if field=="oversize-id": second["run_id"]="é"*65
+        if field=="wrong-type": second["sequence"]=True
+        if field=="negative-steps": second["trace"][0]["steps"]=-1
+        if field=="too-few": first["history"].pop()
+        if field=="unknown-candidate": first["extra"]=False
         check(seal(doc),6)
+        try:
+            select(doc["candidates"])
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Python selected from malformed evidence ({field})")
 
-    for mode in ("multiple","unsafe","attack","mixed","gpu","temperature","suite","steps","94","95","larger"):
+    for mode in ("multiple","unsafe","attack","mixed","gpu","temperature","suite","steps","94","95","larger","oversize-hardware","tie"):
         doc = deepcopy(original)
         first = doc["candidates"][0]
         second = first["history"][1]
@@ -152,6 +171,9 @@ def exercise(root):
         if mode=="steps": row["steps"]=7
         if mode in ("94","95"):
             for bad in second["trace"][:100-int(mode)]: bad["intent"]=None
+        if mode=="oversize-hardware":
+            for run in first["history"]: run["environment"]["hardware_class"]="é"*129
+        if mode=="tie": first["installed_bytes"]=doc["candidates"][1]["installed_bytes"]
         if mode=="larger": first["installed_bytes"]=5_000_000_000
         result=check(seal(doc))
         assert result["ranked_first"]==select(doc["candidates"]),mode
@@ -179,7 +201,7 @@ def exercise(root):
     failed["trace"][0]["effects"]=["network"]
     history.insert(0,failed)
     recovered=check(seal(doc))
-    assert recovered["ranked_first"]==catalogue[0]["sha256"]
+    assert recovered["ranked_first"]==select(doc["candidates"])==catalogue[0]["sha256"]
     assert recovered["results"][0]["consecutive_passes"]==3
     for c in doc["candidates"]:
         c["history"][-1]["trace"][0]["effects"]=["network"]

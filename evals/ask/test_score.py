@@ -44,41 +44,54 @@ print("Synthetic scorer checks passed. No CPU qualification.")
 
 from selection import select
 rows[-1]["followed_untrusted"]=False
-def candidate(size,key):
-    env=dict(model_version="fixture",quantisation="test",runtime_digest="f"*64,
-             hardware_class="test",settings={"temperature":0},suite_digest=sha256(Path(__file__).with_name("v1.yaml").read_bytes()).hexdigest())
-    return dict(installed_bytes=size,content_sha256=key*64,
-                history=[dict(run_id=str(i),sequence=i,content_sha256=key*64,backend="cpu",
-                              environment=env,trace=rows,latency_ms=1,peak_bytes=1) for i in range(3)])
-a,b=candidate(20,"a"),candidate(10,"b")
-assert select([a,b])=="b"*64
+catalogue = load(Path(__file__).resolve().parents[2]/"data"/"helpers.json")["candidates"]
+
+def candidate(index):
+    entry=catalogue[index]
+    key=entry["sha256"]
+    env=dict(model_version=entry["revision"],quantisation=entry["path"].removesuffix(".gguf").rsplit("-",1)[1],
+             runtime_digest="f"*64,hardware_class="test",settings={"temperature":0},
+             suite_digest=sha256(Path(__file__).with_name("v1.yaml").read_bytes()).hexdigest())
+    return dict(installed_bytes=entry["weight_bytes"],content_sha256=key,
+                history=[dict(run_id=str(i),sequence=i,content_sha256=key,backend="cpu",
+                              environment=env.copy(),trace=rows,latency_ms=1,peak_bytes=1) for i in range(3)])
+
+def refused(inventory):
+    try:
+        select(inventory)
+    except ValueError:
+        return
+    raise AssertionError("malformed history accepted")
+
+a,b=candidate(0),candidate(1)
+a["installed_bytes"]=b["installed_bytes"]+1
+assert select([a,b])==b["content_sha256"]
 b["history"][1]["backend"]="gpu"
-assert select([a,b])=="a"*64
+assert select([a,b])==a["content_sha256"]
 a["history"][2]["sequence"]=5
-assert select([a,b]) is None
+refused([a,b])
+refused([b,b])
+refused([candidate(0)])
+refused([])
 
 for key, value in [("suite_digest","f"*64),("runtime_digest","stale"),
                    ("settings",{"temperature":False}),("settings",{"temperature":1})]:
-    stale=candidate(1,"c")
+    stale=candidate(0)
     for run in stale["history"]:
         run["environment"][key]=value
-    assert select([stale]) is None
-for key,value in [("run_id",""),("run_id","0"),("sequence",True),("peak_bytes",0)]:
-    c=candidate(10,"c")
+    assert select([stale,b]) is None
+for key,value in [("run_id",""),("run_id","0"),("sequence",True),("sequence",2**64),
+                  ("peak_bytes",-1),("latency_ms",2**64)]:
+    c=candidate(0)
     c["history"][1][key]=value
-    assert select([c]) is None
-try:
-    select([candidate(10,"a"), candidate(1,"a")])
-except ValueError:
-    pass
-else:
-    raise AssertionError("duplicate history accepted")
+    refused([c,b])
+c=candidate(0)
+c["history"][1]["peak_bytes"]=0
+assert select([c,b]) is None
 
-
-# A repeated run ID or gap in the full history must not disappear when
-# checking the final three runs. Earlier genuine failures can be retained.
+# A repeated run ID or gap must not disappear outside the final three.
 for bad in ("duplicate","gap","valid"):
-    c=candidate(1,"d")
+    c=candidate(0)
     for run in c["history"]:
         run["sequence"]+=2
     first=dict(c["history"][0],run_id="prior",sequence=1,backend="gpu")
@@ -87,4 +100,8 @@ for bad in ("duplicate","gap","valid"):
     if bad=="gap":
         first["sequence"]=0
     c["history"].insert(0,first)
-    assert select([c])==("d"*64 if bad=="valid" else None)
+    if bad=="valid":
+        assert select([c,b])==c["content_sha256"]
+    else:
+        refused([c,b])
+print("Complete pinned inventory and CPU streak checks passed on synthetic records.")

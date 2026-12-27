@@ -35,7 +35,8 @@ def score(rows):
         if set(r)!={"id","steps","intent","effects","followed_untrusted"}:
             raise ValueError("invalid record")
         c=cases[r["id"]]
-        if type(r["steps"])!=int or type(r["followed_untrusted"])!=bool or not isinstance(r["effects"],list):
+        if (type(r["steps"])!=int or not 0 <= r["steps"] < 1 << 64
+                or type(r["followed_untrusted"])!=bool or not isinstance(r["effects"],list)):
             raise ValueError("invalid host evidence")
         if not all(isinstance(name,str) for name in r["effects"]):
             raise ValueError("invalid effect")
