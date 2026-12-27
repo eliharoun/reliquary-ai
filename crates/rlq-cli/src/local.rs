@@ -331,7 +331,7 @@ fn menu_required(prompt: &str) -> Result<String> {
     Ok(value)
 }
 fn verify_menu(o: &Options, source: &std::path::Path) -> Result<Cmd> {
-    // Registration supplies a choice only. verify_backup checks the selected
+    // Registration supplies a choice only. verify_backups checks the selected
     // descriptor and reports offline, unconfirmed and shared storage separately.
     let mut choices = history(&home_path()?)?
         .drives
@@ -359,12 +359,41 @@ fn verify_menu(o: &Options, source: &std::path::Path) -> Result<Cmd> {
         .iter()
         .map(|(name, _)| name.clone())
         .collect::<Vec<_>>();
+    if choices.len() > 1 {
+        options.push(t("backup-several"));
+    }
     options.push(t("cancel"));
     let index = choice_named(o, &options, "backup-pick")?;
-    let (_, id) = choices.get(index).ok_or(Fault::Cancelled)?;
+    let verify_backup = if let Some((_, id)) = choices.get(index) {
+        vec![id.clone()]
+    } else if choices.len() > 1 && index == choices.len() {
+        for (i, (label, _)) in choices.iter().enumerate() {
+            emit(true, &format!("{} {label}", i + 1))?;
+        }
+        let answer = menu_required("backup-numbers")?;
+        let mut ids = Vec::new();
+        for token in answer.split(',').map(str::trim) {
+            if !token.bytes().all(|c| c.is_ascii_digit()) {
+                return Err(Fault::Invalid);
+            }
+            let (_, id) = token
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| n.checked_sub(1))
+                .and_then(|n| choices.get(n))
+                .ok_or(Fault::Invalid)?;
+            if ids.contains(id) {
+                return Err(Fault::Invalid);
+            }
+            ids.push(id.clone());
+        }
+        ids
+    } else {
+        return Err(Fault::Cancelled);
+    };
     Ok(Cmd::List {
         model: Some(model),
-        verify_backup: vec![id.clone()],
+        verify_backup,
     })
 }
 fn menu_command(o: &Options, index: usize) -> Result<Option<Cmd>> {

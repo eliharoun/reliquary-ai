@@ -65,7 +65,13 @@ def rehearsal(root):
     before=snapshot(root)
     shown=menu(root,env,verify+[(b"Backup  Full check passed",None)],0)
     assert b"same volume" in shown and shown.count(b"Full check passed")==2,shown
-    menu(root,env,verify[:2]+[(b"Choose the registered backup","3")],130)
+    several=verify[:2]+[(b"Choose the registered backup","3")]
+    numbers=b"Enter backup numbers"
+    shown=menu(root,env,several+[(numbers,"2, 1"),(b"Independent copies confirmed  1",None)],6)
+    assert b"Copy missing" in shown and b"Vaults with verified files  2" in shown,shown
+    for reply,status in [("",130),("1,1",2),("0",2),("1,3",2),("1,",2),("+1",2)]:
+        menu(root,env,several+[(numbers,reply)],status)
+    menu(root,env,verify[:2]+[(b"Choose the registered backup","4")],130)
     assert snapshot(root)==before
     saved,=(root/"first/models").glob("*/*/files/notes.txt")
     backup,=(root/"second/models").glob("*/*/files/notes.txt")
@@ -101,6 +107,10 @@ def rehearsal(root):
     assert saved.read_bytes()==backup.read_bytes()==original
     assert "complete check passed" in run("first","check","lesson","--no-repair")
     assert "preservation" in run("first","run","lesson","--dry-run")
+    before=snapshot(root)
+    shown=menu(root,env,several+[(numbers,"1,2"),(b"Independent copies confirmed  1",None)],0)
+    assert b"Vaults with verified files  3" in shown,shown
+    assert snapshot(root)==before
     print("Offline rehearsal completed. Same device, no user or generation proof.")
 
 with tempfile.TemporaryDirectory() as folder:
