@@ -246,7 +246,17 @@ impl RetryWindow {
         }
     }
 }
+// A sibling range cannot dispatch a retry while an error body is being
+// screened. Dropping a cancelled future must also release its reservation.
+struct Screening<'a>(&'a Cell<usize>);
+impl Drop for Screening<'_> {
+    fn drop(&mut self) {
+        self.0.set(self.0.get().saturating_sub(1));
+    }
+}
+
 pub struct Hub {
+    screening: Cell<usize>,
     retry_window: Cell<RetryWindow>,
     budget: Option<PayloadBudget>,
     fixed_metadata_origin: bool,
@@ -386,6 +396,7 @@ impl Hub {
             client,
             stream: None,
             attempts: Default::default(),
+            screening: Cell::default(),
             retry_window: Cell::default(),
             refreshed: Default::default(),
             traffic: None,
@@ -471,6 +482,10 @@ impl Hub {
     async fn wait_for_window(&self) -> Result<()> {
         loop {
             poll()?;
+            if self.screening.get() != 0 {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                continue;
+            }
             match self.retry_window.get() {
                 RetryWindow::Ready => return Ok(()),
                 RetryWindow::Paused => return Err(Error::Throttled),
@@ -530,9 +545,9 @@ impl Hub {
                 }
                 request = request.header(h::RANGE, format!("bytes={}-{}", r.start, r.end - 1));
             }
-            let response = request.send().await;
+            let mut response = request.send().await;
             poll()?;
-            let (code, restricted, retry) = match &response {
+            let (code, restricted, retry) = match &mut response {
                 Ok(r) => {
                     let code = r.status().as_u16();
                     let restricted = challenged(r)
@@ -548,6 +563,15 @@ impl Hub {
                         || r.headers().contains_key("x-error-message");
                     if restricted {
                         return Err(Error::Restricted);
+                    }
+                    if matches!(code, 408 | 429 | 500..=599) {
+                        self.screening
+                            .set(self.screening.get().checked_add(1).ok_or(Error::Invalid)?);
+                        let _guard = Screening(&self.screening);
+                        if let Err(error) = access::transient(r).await {
+                            self.retry_window.set(RetryWindow::Paused);
+                            return Err(error);
+                        }
                     }
                     // Only the anonymous, fixed-origin pin probe may consume a
                     // typed negative. Acquisition and retry decisions stay unchanged.

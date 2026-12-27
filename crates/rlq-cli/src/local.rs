@@ -690,6 +690,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         && let Some(term) = args.folder.as_deref()
         && !term.contains('/')
         && args.variant.is_none()
+        && args.resume_check.is_none()
     {
         *action = "search";
         if stored.is_some()
@@ -706,7 +707,6 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             || args.between.is_some()
             || args.alternative_for.is_some()
             || args.sha256.is_some()
-            || args.resume_check.is_some()
         {
             return Err(Fault::Invalid);
         }

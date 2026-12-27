@@ -157,7 +157,7 @@ fn send(runtime: &Runtime, request: reqwest::RequestBuilder) -> Result<reqwest::
     loop {
         let mut delay = None;
         let next = request.try_clone().ok_or(Error::Invalid)?;
-        match send_once(runtime, next, &mut delay) {
+        match send_once(runtime, next, &mut delay, None) {
             Err(Error::Interrupted) => wait_retry(&mut attempts, delay)?,
             result => return result,
         }
@@ -173,8 +173,9 @@ fn send_once(
     runtime: &Runtime,
     request: reqwest::RequestBuilder,
     delay: &mut Option<u64>,
+    traffic: Option<&super::traffic::Traffic>,
 ) -> Result<reqwest::Response> {
-    let r = super::drive(runtime, async {
+    let mut r = super::drive_payload(runtime, traffic, async {
         request.send().await.map_err(|e| {
             if e.is_timeout() || e.is_connect() {
                 Error::Interrupted
@@ -185,6 +186,7 @@ fn send_once(
     })?;
     gate(&r)?;
     if matches!(r.status().as_u16(), 408 | 429 | 500..=599) {
+        super::drive_payload(runtime, traffic, super::access::transient(&mut r))?;
         *delay = header(&r, h::RETRY_AFTER)?
             .and_then(|v| web::retry_after(&v, std::time::SystemTime::now()));
         return Err(Error::Interrupted);
@@ -346,7 +348,12 @@ impl FileSource {
         if let Some(tag) = &self.etag {
             request = request.header(h::IF_MATCH, tag);
         }
-        let r = send_once(&self.runtime, request, &mut transfer.delay)?;
+        let r = send_once(
+            &self.runtime,
+            request,
+            &mut transfer.delay,
+            transfer.traffic.as_ref(),
+        )?;
         if validate(&r)? != (self.size, self.etag) {
             return Err(Error::Replan);
         }

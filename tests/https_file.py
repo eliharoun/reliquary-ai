@@ -36,6 +36,12 @@ class Handler(BaseHTTPRequestHandler):
         if send:
             times.append(time.monotonic())
         previous = requests.count(("GET",self.path))
+        if send and self.path.endswith("challenge.bin"):
+            self.send_response(503)
+            self.send_header("Retry-After","9"*80)
+            self.end_headers()
+            self.wfile.write(b"Authentication required")
+            return
         if self.path.endswith("overflow-head.bin") or (send and self.path.endswith("overflow-get.bin")):
             self.send_response(429)
             self.send_header("Retry-After", "9" * 80)
@@ -103,6 +109,8 @@ def run(base, port):
         assert b"private-segment" not in p.stdout+p.stderr
         result = json.loads(p.stdout)
         assert p.returncode == expected, (p.returncode, result.get("error", {}).get("code"))
+        if expected == 4:
+            assert result["error"]["code"] == "PLAN_CHANGED"
         return result.get("data")
 
     invoke("vault", "create", "--yes")
@@ -141,6 +149,8 @@ def run(base, port):
     for label, status in (("blocked",10),("drift",4)):
         invoke("save",url+label+".bin","--yes",expected=status)
         assert requests.count(("GET","/private-segment/"+label+".bin"))==1
+    invoke("save", url+"challenge.bin", "--yes", expected=10)
+    assert requests.count(("GET","/private-segment/challenge.bin"))==1
     invoke("save", url+"login.bin", "--yes", expected=10)
     invoke("save", url+"wrong.bin", "--sha256", "0"*64, "--yes", expected=6)
     assert not list((vault/"models").iterdir())

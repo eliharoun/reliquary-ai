@@ -45,6 +45,17 @@ def run(root, mode):
                 self.send_response(451)
             else:
                 wave.wait()
+                if mode=="wave-body" and span.startswith("bytes=0-"):
+                    denial = b'{"code":403,"detail":"Sign in to continue"}'
+                    self.send_response(503)
+                    self.send_header("Content-Length",str(len(denial)))
+                    self.end_headers()
+                    self.wfile.write(denial[:10])
+                    self.wfile.flush()
+                    # Outlive the sibling retry including its jitter.
+                    time.sleep(2.2)
+                    self.wfile.write(denial[10:])
+                    return
                 if mode=="bodygate" and span.startswith(f"bytes={chunk}-"):
                     denial = b"<html><title>Sign in to continue</title></html>"
                     self.send_response(200)
@@ -60,7 +71,7 @@ def run(root, mode):
                     self.send_header("Retry-After", "4" if mode=="wave-delay" else "9"*80)
                 elif mode.startswith("wave-") and span.startswith(f"bytes={chunk}-"):
                     self.send_response(503)
-                    self.send_header("Retry-After", "1" if mode=="wave-delay" else "120")
+                    self.send_header("Retry-After", "1" if mode in ("wave-delay","wave-body") else "120")
                 elif mode=="wave-denied":
                     time.sleep(0.3)
                     self.send_response(403)
@@ -126,6 +137,6 @@ def run(root, mode):
 
 if __name__ == "__main__":
     assert b"RLQ_FIXTURE_PORT" in BIN.read_bytes()
-    for scenario in ("bodygate","wave-delay","wave-pause","wave-denied","mixed","ignored","invalid","changed","conflict","expired","expiry-denial"):
+    for scenario in ("bodygate","wave-body","wave-delay","wave-pause","wave-denied","mixed","ignored","invalid","changed","conflict","expired","expiry-denial"):
         with tempfile.TemporaryDirectory() as tmp:
             run(Path(tmp).resolve(), scenario)

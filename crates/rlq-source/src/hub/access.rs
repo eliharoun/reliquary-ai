@@ -6,6 +6,89 @@ use std::io::{Chain, Cursor, Read};
 pub(super) const LIMIT: usize = 4096;
 pub(super) type Screened<R> = Chain<Cursor<Vec<u8>>, R>;
 
+const PROMPTS: &[&str] = &[
+    "sign in to continue",
+    "sign in to access",
+    "log in to continue",
+    "log in to access",
+    "please sign in",
+    "please log in",
+    "authentication required",
+    "access denied",
+    "you must be authenticated",
+    "you must accept the terms",
+    "accept the terms to access",
+    "accept the license to access",
+    "accept the licence to access",
+    "access to this model is restricted",
+    "access to this repository is restricted",
+    "gatedrepo",
+];
+
+// An HTTP error is never model content. Inspect explicit denials anywhere
+// in its bounded prefix, including a JSON envelope with fields in any order.
+// Ordinary proxy maintenance pages remain retryable.
+fn denial(text: &str) -> bool {
+    let normalized = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    PROMPTS.iter().any(|prompt| normalized.contains(prompt))
+}
+
+fn denied(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::String(s) => denial(s),
+        serde_json::Value::Object(map) => map.values().any(denied),
+        serde_json::Value::Array(items) => items.iter().any(denied),
+        _ => false,
+    }
+}
+fn error_prefix(bytes: &[u8]) -> Result<()> {
+    if denial(&String::from_utf8_lossy(bytes))
+        || serde_json::from_slice(bytes).is_ok_and(|v| denied(&v))
+    {
+        return Err(Error::Restricted);
+    }
+    Ok(())
+}
+
+pub(super) async fn transient(response: &mut reqwest::Response) -> Result<()> {
+    let mut prefix = Vec::with_capacity(LIMIT);
+    let read = async {
+        while prefix.len() < LIMIT {
+            super::poll()?;
+            // A transient response may close without a length or TLS shutdown.
+            // Retain its status and Retry-After even when the body is cut.
+            let Ok(Some(chunk)) = response.chunk().await else {
+                break;
+            };
+            let n = chunk.len().min(LIMIT - prefix.len());
+            prefix.extend_from_slice(chunk.get(..n).ok_or(Error::Invalid)?);
+        }
+        Ok(())
+    };
+    let result = tokio::time::timeout(std::time::Duration::from_secs(5), read).await;
+    // An observed denial takes precedence over truncation and timeouts.
+    error_prefix(&prefix)?;
+    result.map_err(|_| Error::Throttled)?
+}
+
+#[test]
+fn error_pages_preserve_denial_precedence() -> Result<()> {
+    for body in [
+        br#"{"code":503,"detail":"sign\u0020in to continue"}"#.as_slice(),
+        b"<p>ACCESS\nDenied</p>",
+        b"upstream: authentication required",
+    ] {
+        assert_eq!(error_prefix(body), Err(Error::Restricted));
+    }
+    error_prefix(b"<html>Maintenance, please retry later.</html>")?;
+    error_prefix(b"")?;
+    Ok(())
+}
+
 pub(super) fn check(bytes: &[u8], direct_start: bool) -> Result<()> {
     let prefix = bytes.get(..LIMIT).unwrap_or(bytes);
     let text = String::from_utf8_lossy(prefix).to_ascii_lowercase();
@@ -18,6 +101,19 @@ pub(super) fn check(bytes: &[u8], direct_start: bool) -> Result<()> {
             || text.contains("accept the terms"))
     {
         return Err(Error::Restricted);
+    }
+    // The error key can follow request IDs or status fields. Decode complete
+    // JSON messages without treating ordinary licence or model fields as gates.
+    if text.starts_with('{')
+        && let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(text)
+    {
+        for key in ["error", "message", "detail", "error_description"] {
+            if let Some(value) = fields.get(key)
+                && denied(value)
+            {
+                return Err(Error::Restricted);
+            }
+        }
     }
     let page = [
         "<!doctype html",
@@ -42,26 +138,8 @@ pub(super) fn check(bytes: &[u8], direct_start: bool) -> Result<()> {
             .iter()
             .any(|name| s.starts_with(name))
         });
-    let prompts = [
-        "sign in to continue",
-        "sign in to access",
-        "log in to continue",
-        "log in to access",
-        "please sign in",
-        "please log in",
-        "authentication required",
-        "access denied",
-        "you must be authenticated",
-        "you must accept the terms",
-        "accept the terms to access",
-        "accept the license to access",
-        "accept the licence to access",
-        "access to this model is restricted",
-        "access to this repository is restricted",
-        "gatedrepo",
-    ];
     if page
-        || prompts
+        || PROMPTS
             .iter()
             .any(|prompt| text.starts_with(prompt) || (message && text.contains(prompt)))
     {
@@ -97,6 +175,7 @@ fn split_or_truncated_access_prompts_are_terminal() -> Result<()> {
     for page in [
         b"\xef\xbb\xbf  <HTML>login</HTML>".as_slice(),
         br#"{ "error": "Sign in to continue" }"#,
+        br#"{"status":403,"error":{"message":"Sign\u0020in to continue"}}"#,
         b"Authentication required",
         b"Please log in to access the model",
     ] {

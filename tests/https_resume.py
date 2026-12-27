@@ -71,6 +71,12 @@ class Origin(BaseHTTPRequestHandler):
                       b'{"error":"You must accept the terms to access this repository"}')
             self.wfile.write(denial.ljust(end-start+1))
             return
+        if start and mode=="retrygate":
+            self.send_response(429)
+            self.send_header("Retry-After","9"*80)
+            self.end_headers()
+            self.wfile.write(b'{"code":403,"error":"Sign in to continue"}')
+            return
         if start and mode=="overflow":
             self.send_response(429)
             self.send_header("Retry-After","18446744073709551616")
@@ -139,7 +145,7 @@ def exercise(root,port):
         assert before == (len(heads), len(requests))
         return result["unfinished"]
     assert not unfinished()
-    for mode,status in (("deny",10),("htmlgate",10),("jsongate",10),("ignoredgate",10),("overflow",5),("changed",4),("unsatisfied",4),("swap",4),("wrong",2),
+    for mode,status in (("deny",10),("htmlgate",10),("jsongate",10),("ignoredgate",10),("retrygate",10),("overflow",5),("changed",4),("unsatisfied",4),("swap",4),("wrong",2),
                         ("401",10),("403",10),("404",5),("410",5),("451",10),
                         ("compressed",2),("shortlength",2),("weak",4),("duplicate",2),
                         ("end",2),("total",2),("407",10),("proxy",10)):

@@ -73,7 +73,7 @@ impl RangeSource<()> for Ranges<'_> {
             .header(h::ACCEPT_ENCODING, "identity")
             .header(h::IF_RANGE, tag)
             .header(h::RANGE, format!("bytes={}-{}", range.start, range.end - 1));
-        let r = drive_payload(&s.runtime, self.transfer.traffic.as_ref(), async {
+        let mut r = drive_payload(&s.runtime, self.transfer.traffic.as_ref(), async {
             request.send().await.map_err(|_| Error::Unavailable)
         })
         .map_err(|e| {
@@ -101,6 +101,11 @@ impl RangeSource<()> for Ranges<'_> {
             206 => (),
             412 | 416 => return Err(Error::Replan),
             408 | 429 | 500..=599 => {
+                drive_payload(
+                    &s.runtime,
+                    self.transfer.traffic.as_ref(),
+                    crate::hub::access::transient(&mut r),
+                )?;
                 self.transfer.delay = header(&r, h::RETRY_AFTER)?
                     .and_then(|v| web::retry_after(&v, SystemTime::now()));
                 return Err(Error::Interrupted);

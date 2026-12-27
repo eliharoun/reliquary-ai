@@ -54,6 +54,23 @@ def run(root):
                 self.end_headers()
                 self.wfile.write(content)
                 return
+            if mode in ("stall-error", "timeout-error"):
+                self.send_response(503)
+                self.send_header("Content-Length","100")
+                self.end_headers()
+                self.wfile.write(b"waiting")
+                self.wfile.flush()
+                ready.set()
+                done.wait(12)
+                return
+            if mode in ("gate503","gate429","gatecut"):
+                content = b'{"status":403,"error":"You must accept the terms to access this repository"}'
+                self.send_response(429 if mode=="gate429" else 503)
+                self.send_header("Content-Length", str(len(content) + int(mode=="gatecut")))
+                self.send_header("Retry-After","9"*80)
+                self.end_headers()
+                self.wfile.write(content)
+                return
             if mode == "overflow":
                 self.send_response(429)
                 self.send_header("Retry-After", "18446744073709552")
@@ -97,11 +114,23 @@ def run(root):
                 assert len(trace)==1 and trace[0].startswith("/api/")
                 assert not list((vault/".reliquary/staging").iterdir())
             trace.clear()
+            for mode in ("gate503","gate429","gatecut"):
+                trace.clear()
+                result = subprocess.run(args, env=env, capture_output=True, timeout=8)
+                assert result.returncode == 10, (mode, result.returncode)
+                assert len(trace)==1 and not ranges
+                assert b"accept the terms" not in result.stdout+result.stderr
+            trace.clear()
             mode = "overflow"
             result = subprocess.run(args, env=env, capture_output=True, timeout=8)
             assert result.returncode == 5 and json.loads(result.stdout)["error"]["code"] == "TRANSFER_PAUSED"
             assert len(trace) == 1 and not ranges
-            for mode in ("stall", "throttle"):
+            mode = "timeout-error"
+            trace.clear()
+            result = subprocess.run(args, env=env, capture_output=True, timeout=9)
+            assert result.returncode == 5 and len(trace)==1
+            assert json.loads(result.stdout)["error"]["code"] == "TRANSFER_PAUSED"
+            for mode in ("stall", "throttle", "stall-error"):
                 ready.clear()
                 with subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
                     try:
