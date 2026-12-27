@@ -82,6 +82,7 @@ help = Reliquary-ai · Local model archives
     trash finish --model ID
     Permanent scripts require --yes and --permanently.
     undo | log | settings get
+    recovery export-tails MODEL --to NEW_FOLDER
     recovery export MODEL --to FOLDER [--with-index] | recovery verify FOLDER
     recovery adopt MODEL_ID --evidence FOLDER --identity-sha256 HASH
 
@@ -177,6 +178,7 @@ plan-check = Check the model and repair verified damage
 plan-copy = Verify or update a backup
 plan-remove = Move a model to the trash
 plan-undo = Restore the last model moved to the trash
+plan-recovery-export-tails = Export extra bytes to a separate folder
 plan-recovery-export = Export independent recovery evidence
 plan-recovery-restore = Restore to a separate location
 plan-vault-create = Create a vault
@@ -820,3 +822,8 @@ device-io = The system reported an I/O error. Stop writing to the affected drive
 device-unavailable = The storage device became unavailable. Check its connection and confirm the drive identity before retrying.
 device-permission = Access was denied. Check your account’s permissions for the selected files and folders.
 device-read-only = The filesystem is read-only. Use check --no-repair to inspect a model or choose a writable destination.
+tail-found = Some files have extra bytes beyond their signed lengths. Keep the originals. Preview a separate copy with rlq recovery export-tails MODEL --to NEW_FOLDER --dry-run.
+tail-risk = Extra bytes are untrusted and may contain private data. Keep the export private. Do not run its files. The original files will stay unchanged.
+tail-source = Original file
+tail-size = Extra bytes to save
+tail-digest = SHA-256 of extra bytes

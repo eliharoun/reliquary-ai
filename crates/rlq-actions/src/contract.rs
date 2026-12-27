@@ -13,6 +13,7 @@ macro_rules! faults {
         #[schemars(from = "FaultName")]
         pub enum Fault {
             $($name,)+
+            LongFiles,
             RepairDeficit(Vec<rlq_vault::inspect::WindowDeficit>),
             ModelAmbiguous(Vec<String>),
             ContextExceeded(ContextExceeded),
@@ -29,7 +30,7 @@ macro_rules! faults {
             fn from(value:Fault)->Self {
                 match value{
                     $(Fault::$name=>Self::$name,)+
-                    Fault::RepairDeficit(_)=>Self::Damage,
+                    Fault::LongFiles|Fault::RepairDeficit(_)=>Self::Damage,
                     Fault::ContextExceeded(_)=>Self::Invalid,
                     Fault::WriterBusy(_)=>Self::Busy,
                     Fault::StorageIssue(_)=>Self::Storage,
@@ -80,7 +81,7 @@ impl Fault {
             Self::Storage | Self::StorageIssue(_) => (6, "CHECK_INCOMPLETE"),
             Self::Missing => (3, "NOT_FOUND"),
             Self::InsufficientSpace | Self::FatLimit => (8, "NOT_ENOUGH_SPACE"),
-            Self::Damage | Self::RepairDeficit(_) => (6, "DAMAGED"),
+            Self::Damage | Self::LongFiles | Self::RepairDeficit(_) => (6, "DAMAGED"),
             Self::UnknownIdentity => (4, "IDENTITY_UNCONFIRMED"),
             Self::Restricted => (10, "SOURCE_RESTRICTED"),
             Self::Paused => (5, "TRANSFER_PAUSED"),
@@ -216,6 +217,10 @@ pub enum Input {
         evidence: String,
         identity_sha256: String,
     },
+    ExportTails {
+        model: String,
+        to: String,
+    },
     Export {
         model: String,
         to: String,
@@ -327,6 +332,7 @@ impl Input {
             Self::Wish { .. } => "save.later",
             Self::Sources { .. } => "check.sources",
             Self::Adopt { .. } => "recovery.adopt",
+            Self::ExportTails { .. } => "recovery.export-tails",
             Self::Export { .. } => "recovery.export",
             Self::Restore { .. } => "recovery.restore",
             Self::Web { .. } | Self::Hub { .. } => "save",
@@ -758,6 +764,7 @@ pub struct Inspection {
     pub intact: bool,
     pub damaged_blocks: u64,
     pub missing_blocks: u64,
+    pub long_files: u64,
     pub altered: bool,
     pub lengths_changed: u64,
     pub repair_blocks_damaged: u64,
@@ -1443,6 +1450,8 @@ impl Inspection {
     pub fn fault(&self) -> Option<Fault> {
         if self.altered {
             Some(Fault::Altered)
+        } else if self.long_files > 0 && self.model.confirmed {
+            Some(Fault::LongFiles)
         } else if !self.integrity_matches {
             Some(Fault::Damage)
         } else if !self.intact {

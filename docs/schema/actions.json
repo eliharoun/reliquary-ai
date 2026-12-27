@@ -2618,6 +2618,27 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "export_tails",
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "model",
+          "to"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "export",
             "type": "string"
           },
@@ -3131,6 +3152,11 @@
         "minimum": 0,
         "type": "integer"
       },
+      "long_files": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
       "missing_blocks": {
         "format": "uint64",
         "minimum": 0,
@@ -3160,6 +3186,7 @@
       "intact",
       "damaged_blocks",
       "missing_blocks",
+      "long_files",
       "altered",
       "lengths_changed",
       "repair_blocks_damaged"
@@ -4264,6 +4291,27 @@
               "model",
               "evidence",
               "identity_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "export_tails",
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "model",
+              "to"
             ],
             "type": "object"
           },

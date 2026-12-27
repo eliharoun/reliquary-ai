@@ -1,0 +1,77 @@
+"""Unexpected bytes stay outside the signed payload and remain untrusted."""
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+def exercise(root):
+    vault, source, dest, saved = (root/n for n in ("vault", "sample", "output", "plan"))
+    env = dict(HOME=str(root), RELIQUARY_HOME=str(root/"home"), RELIQUARY_OFFLINE="1")
+
+    def run(*args, code=0, plain=False):
+        r = subprocess.run(["target/debug/rlq", "--plain" if plain else "--json", "--vault", vault, *args],
+                           env=env, capture_output=True, timeout=45, stdin=subprocess.DEVNULL)
+        assert r.returncode == code, (args, r.returncode, r.stdout[:300], r.stderr[:300])
+        if plain:
+            return (r.stderr if code else r.stdout).decode()
+        return json.loads(r.stdout)["error" if code else "data"]
+
+    def snapshot(path):
+        return {p: (p.stat().st_size, p.stat().st_mtime_ns) for p in path.rglob("*")}
+
+    source.mkdir()
+    (source/"data").write_bytes(b"prefix"*12000)
+    (source/"empty").write_bytes(b"")
+    run("vault", "create", "--yes")
+    mid = run("add", source, "--yes")["model_id"]
+    model, = (vault/"models/sample").iterdir()
+    args = ["recovery", "export-tails", mid, "--to", dest]
+    run(*args, "--dry-run", code=2)
+    tails = {"files/data": bytes(range(256))*4100, "files/empty": b"unexpected"}
+    tails.update({"repair/recovery.bin":b"recovery tail", "repair/index.bin":b"index tail",
+                  "repair/index.copy.bin":b"other index tail", "SHA256SUMS":b"extra sum"})
+    offsets = {name: (model/name).stat().st_size for name in tails}
+    for name, tail in tails.items():
+        with (model/name).open("ab") as f:
+            f.write(tail)
+    before = snapshot(root)
+    report = run("check", mid, "--no-repair", code=6)
+    assert report["inspection"]["long_files"] == len(tails)
+    assert "export-tails" in report["message"]
+    assert "export-tails" in run("check", mid, "--yes", code=6, plain=True)
+    preview = run(*args, "--dry-run", plain=True)
+    assert "Export extra bytes" in preview and "untrusted" in preview
+    plan = run(*args, "--dry-run")
+    assert plan["disclosure"] and not plan["execution"] and not plan["network"]
+    assert plan["copy_bytes"] > sum(map(len, tails.values()))
+    assert {f["path"]: f["sha256"] for f in plan["files"]} == {n: sha256(t).hexdigest() for n,t in tails.items()}
+    assert before == snapshot(root)
+    saved.write_text(json.dumps(plan))
+    with (model/"files/empty").open("wb") as f:
+        f.write(b"substitute")
+    run("--apply-plan", saved, "--yes", *args, code=4)
+    assert not dest.exists()
+    (model/"files/empty").write_bytes(tails["files/empty"])
+    before = snapshot(vault)
+    run(*args[:-1], model/"new", "--yes", code=2)
+    run(*args, "--yes")
+    assert snapshot(vault) == before
+    manifest = json.loads((dest/"tails.json").read_bytes())
+    assert len(manifest) == len(tails) and len(list(dest.iterdir())) == len(tails)+1
+    for row in manifest:
+        blob = dest/row["file"]
+        assert blob.suffix == ".bin" and blob.stat().st_mode & 0o177 == 0
+        assert blob.read_bytes() == tails[row["path"]]
+        assert row["offset"] == offsets[row["path"]]
+        assert row["sha256"] == sha256(blob.read_bytes()).hexdigest()
+    snapshot_before = snapshot(dest)
+    run(*args, "--yes", code=4)
+    assert snapshot_before == snapshot(dest)
+    assert not run("check", mid, "--no-repair", code=6)["inspection"]["intact"]
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    exercise(Path(tmp).resolve())
+print("Tail export, stale approval, exact offsets, untrusted output and source preservation passed")

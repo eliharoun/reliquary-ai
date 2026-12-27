@@ -23,7 +23,9 @@ pub use generation_copy::{
     GenerationBinding, GenerationCopy, GenerationEvidence, MeasuredRun, generations,
 };
 mod rate;
+mod tails;
 pub use rate::{RunReads, SAMPLE_BYTES, inspect_run};
+pub use tails::Tails;
 mod runtime_removal;
 pub use runtime_removal::{ModelCleanup, RuntimeCleanup, RuntimeRemoval};
 mod publish;
@@ -359,7 +361,11 @@ pub struct Check {
 impl Check {
     /// Reconcile a completed scan after reading input headers.
     pub fn verify_snapshot(&self, vault: &Vault, local: &Directory, dir: &Directory) -> Result<()> {
-        ensure(self.intact() && self.pin.vault == vault.id)?;
+        ensure(self.intact())?;
+        self.verify_observation(vault, local, dir)
+    }
+    fn verify_observation(&self, vault: &Vault, local: &Directory, dir: &Directory) -> Result<()> {
+        ensure(self.report.identity_confirmed && self.pin.vault == vault.id)?;
         vault.unchanged()?;
         let tree = Tree::open(dir)?;
         let meta = observations(dir)?;
@@ -488,7 +494,7 @@ fn examine_progress(
     hash.update(serde_json::to_vec(&start).map_err(|_| BAD)?);
     hash.update(serde_json::to_vec(&tree.files).map_err(|_| BAD)?);
     hash.update(dir.identity().inode.to_le_bytes());
-    let report = reference.check(
+    let mut report = reference.check(
         &rate::Observed {
             source: &tree,
             meter,
@@ -508,6 +514,7 @@ fn examine_progress(
             Ok(())
         },
     )?;
+    report.long_files += tails::count_auxiliary(dir, &reference)?;
     tree.stable()?;
     ensure(start == observations(dir)?)?;
     let (again, status) = auth(vault, dir, known)?;

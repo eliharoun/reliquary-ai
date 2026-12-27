@@ -389,6 +389,14 @@ fn summary(p: &Plan) -> String {
                 field(&mut rows, "history-content", &a.content_id);
             }
         }
+        Input::ExportTails { model, .. } => {
+            field(&mut rows, "model-name", model);
+            for item in &p.files {
+                field(&mut rows, "tail-source", &item.path);
+                field(&mut rows, "tail-size", &size(item.size));
+                field(&mut rows, "tail-digest", &item.sha256);
+            }
+        }
         Input::Export { model, index, .. } => {
             field(&mut rows, "model-name", model);
             if *index {

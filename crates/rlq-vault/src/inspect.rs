@@ -964,6 +964,9 @@ impl Reference {
                 .map(|e| e.length)
                 .eq(other.files.iter().map(|e| e.length))
     }
+    pub(crate) fn payload_lengths(&self) -> impl Iterator<Item = (&str, u64)> {
+        self.files.iter().map(|e| (e.path.as_str(), e.length))
+    }
     pub(crate) fn empty_paths(&self) -> impl Iterator<Item = &str> {
         self.files
             .iter()

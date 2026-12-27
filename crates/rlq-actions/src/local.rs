@@ -864,6 +864,7 @@ impl Context {
             intact: c.intact(),
             damaged_blocks: c.report.damaged_blocks,
             missing_blocks: c.report.deficit,
+            long_files: c.report.long_files,
             altered: c.replicas.contains(&rlq_vault::inspect::Replica::Altered),
             lengths_changed: c.report.lengths_changed,
             repair_blocks_damaged: c.report.damaged_recovery,
@@ -1116,6 +1117,34 @@ impl Context {
                     Some(review.pin.vault.to_string()),
                     review.baseline,
                     65536,
+                )
+            }
+            Input::ExportTails { model, to } => {
+                effect = Effect::Costly;
+                let (v, d, m, c, dest, tails) = self.tail_export(model, to)?;
+                let (unit, free) = dest.available()?;
+                let peak = rlq_vault::fsx::space(tails.sizes().chain([unit]), unit, free, false)
+                    .map_err(|_| Fault::InsufficientSpace)?
+                    .checked_sub(2u64 << 30)
+                    .ok_or(Fault::Invalid)?;
+                copy_bytes = tails
+                    .sizes()
+                    .try_fold(0u64, |n, b| n.checked_add(b))
+                    .ok_or(Fault::Invalid)?;
+                files = tails
+                    .items()
+                    .iter()
+                    .map(|t| Selection {
+                        path: t.path.clone(),
+                        size: t.size,
+                        sha256: t.sha256.clone(),
+                    })
+                    .collect();
+                (
+                    dest,
+                    Some(v.id.to_string()),
+                    digest(&(m, c.observation, d.identity().inode, tails.items()))?,
+                    peak,
                 )
             }
             Input::Export { model, to, index } => {
@@ -1560,6 +1589,7 @@ impl Context {
                 Input::FetchEngine { to, .. }
                 | Input::ExportEngineRecovery { to, .. }
                 | Input::PackExport { to }
+                | Input::ExportTails { to, .. }
                 | Input::Export { to, .. }
                 | Input::Copy { to, .. }
                 | Input::CopyAll { to } => to.clone(),
@@ -1582,6 +1612,7 @@ impl Context {
                 input,
                 Input::ImportOllama { .. }
                     | Input::InstallClient { .. }
+                    | Input::ExportTails { .. }
                     | Input::ExportEngineRecovery { .. }
                     | Input::Sources { .. }
                     | Input::SourceAlerts { targets: Some(_) }
@@ -2393,6 +2424,28 @@ impl Context {
                     .insert(review.pin.vault.to_string(), review.registration);
                 (review.pin.vault, Some(model.clone()))
             }
+            Input::ExportTails { model, to } => {
+                let (v, d, m, c, dest, tails) = self.tail_export(model, to)?;
+                if bound(digest(&(
+                    m,
+                    &c.observation,
+                    d.identity().inode,
+                    tails.items(),
+                ))?)?
+                    != p.baseline
+                    || p.device != dest.identity().device
+                    || p.directory != dest.identity().inode
+                    || p.vault_id != Some(v.id.to_string())
+                {
+                    return Err(Fault::Changed);
+                }
+                let leaf = Path::new(to)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .ok_or(Fault::Invalid)?;
+                tails.export(&v, &d, &local, &c, (&dest, leaf), id)?;
+                (v.id, Some(c.pin.model.to_string()))
+            }
             Input::Export { model, to, index } => {
                 let (v, d, m, c) = self.scan(model)?;
                 let (dest, leaf) = parent(Path::new(to))?;
@@ -2660,6 +2713,7 @@ impl Context {
                     | Input::ExportEngineRecovery { .. }
                     | Input::RemoveEngine { .. }
                     | Input::FinishDeletion { .. }
+                    | Input::ExportTails { .. }
                     | Input::SaveComparison { .. }
                     | Input::Forget { .. }
                     | Input::RememberFit
@@ -2833,6 +2887,36 @@ impl Context {
         let other = Self::new(self.home.clone(), path.into(), self.offline)?;
         separate(&self.vault, &other.vault)?;
         Ok(other)
+    }
+    fn tail_export(
+        &self,
+        model: &str,
+        to: &str,
+    ) -> Result<(Vault, Directory, Model, Check, Directory, disk::Tails)> {
+        if self.caller != "cli" {
+            return Err(Fault::Restricted);
+        }
+        let path = host_path(to.into())?;
+        separate(&path, &self.vault)?;
+        separate(&path, &self.home)?;
+        let (dest, leaf) = parent(&path)?;
+        dest.require_local_write()?;
+        if optional(dest.child(leaf))?.is_some() {
+            return Err(Fault::Changed);
+        }
+        let (v, d, m, c) = self.scan(model)?;
+        if c.replicas.contains(&rlq_vault::inspect::Replica::Altered) {
+            return Err(Fault::Altered);
+        }
+        if !m.confirmed || !c.report.identity_confirmed {
+            return Err(Fault::UnknownIdentity);
+        }
+        if c.report.long_files == 0 {
+            return Err(Fault::Invalid);
+        }
+        let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
+        let tails = disk::Tails::review(&v, &d, &local, &c)?;
+        Ok((v, d, m, c, dest, tails))
     }
     fn backup(&self, model: &str, to: &str, from: &[String]) -> Result<Backup> {
         self.backup_from(self.scan(model)?, to, from)
@@ -3530,8 +3614,10 @@ fn repair_cost(v: &Vault, dir: &Directory, c: &Check) -> Result<u64> {
     if !c.report.identity_confirmed {
         return Err(Fault::UnknownIdentity);
     }
+    if c.report.long_files != 0 {
+        return Err(Fault::LongFiles);
+    }
     if c.report.deficit != 0
-        || c.report.long_files != 0
         || c.report.extra
         || (!c.report.index_valid.contains(&true)
             && (c.report.differing_files > 0 || c.report.lengths_changed > 0))

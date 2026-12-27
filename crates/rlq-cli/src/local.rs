@@ -1234,6 +1234,9 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             index: with_index,
         },
         Some(Cmd::Recovery {
+            action: Recovery::ExportTails { model, to },
+        }) => Input::ExportTails { model, to },
+        Some(Cmd::Recovery {
             action: Recovery::Verify { folder },
         }) => look!("recovery.verify", verify_evidence(&folder)?),
         None => {
@@ -1796,6 +1799,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Input::Family { .. } | Input::PackSave { .. } => vec![t("remote"), t("pack-partial")],
         Input::Hub { .. } => vec![t("remote")],
         Input::Adopt { .. } => vec![t("adoption-risk")],
+        Input::ExportTails { .. } => vec![t("tail-risk")],
         Input::Export { .. } => vec![
             t("evidence-custody"),
             t(match p.evidence_storage {

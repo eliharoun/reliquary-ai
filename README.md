@@ -832,6 +832,25 @@ describes the last recorded pass only. The JSON
 Quick checks, previews and `--no-repair` never record new damage. Historical
 entries cannot confirm that a separate backup is healthy.
 
+### Preserve extra bytes before recovery
+
+If a full check reports extra bytes, keep the originals. Preview a private
+export outside the vault and Reliquary home. Choose a new folder under a
+private directory you control.
+
+```sh
+rlq recovery export-tails MODEL --to /private/location/extra --dry-run
+```
+
+Review the affected files, sizes and SHA-256 values. Repeat the command
+with `--yes` in place of `--dry-run` to save the extra bytes. The `tails.json`
+file maps each numbered binary file to its original relative path and byte
+offset. Keep this data private and do not execute it. The hashes check the
+export against the preview. The model signature does not cover these bytes.
+
+The export leaves the source untouched. Ordinary repair refuses to discard
+extra bytes. Keep the original when recovering a separate copy.
+
 ### Review other copies before removing a model
 
 Use `rlq remove MODEL --dry-run` to review the copies remembered on this

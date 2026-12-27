@@ -1764,6 +1764,7 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
                 json!({"schema":1,"action":action,"ok":false,"error":{"code":code,"deficit":deficit,"deficit_windows":windows,"message":message,"safe":t("safe"),"next":[next]},"warnings":[]}),
             );
         }
+        Fault::LongFiles => "tail-found",
         Fault::Damage => "damaged",
         Fault::UnknownIdentity => "unconfirmed",
         Fault::Offline => "unavailable",
@@ -1787,6 +1788,7 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
         ("ask", Fault::Damage) => "rlq check --no-repair",
         ("pack.save", _) => "rlq list",
         ("vault.forget", Fault::Changed) => "rlq settings get",
+        (_, Fault::LongFiles) => "rlq recovery export-tails --help",
         (_, Fault::FatLimit | Fault::FatWrite) => "rlq vault list",
         (_, Fault::Missing | Fault::UnknownIdentity) => "rlq vault list",
         (_, Fault::Replay | Fault::Expired | Fault::Changed) => "rlq log",
@@ -1921,6 +1923,11 @@ pub fn main() -> ExitCode {
 
 #[derive(Subcommand)]
 enum Recovery {
+    ExportTails {
+        model: String,
+        #[arg(long)]
+        to: String,
+    },
     Adopt {
         model: String,
         #[arg(long)]
