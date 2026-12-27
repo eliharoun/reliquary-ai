@@ -257,6 +257,93 @@ pub fn select_model(models: &[Model], selector: &str) -> Result<String> {
         _ => Err(Fault::ModelAmbiguous(ids)),
     }
 }
+fn historical_health(h: &disk::History, now: i64) -> Health {
+    if h.unresolved_fault {
+        Health::UnresolvedFault
+    } else if h.incomplete_scan {
+        Health::Unconfirmed
+    } else {
+        pass_age(h.last_full, now)
+    }
+}
+
+fn pinned_history(
+    local: &Directory,
+    vault: Uuid,
+    model: &Model,
+    fingerprint: &str,
+) -> Result<Option<(records::Pin, disk::History)>> {
+    let mid = records::id(&model.id).map_err(|_| Fault::Damage)?;
+    if !model.confirmed {
+        return Ok(None);
+    }
+    let Some(pin) = local.pin(vault, mid)? else {
+        return Ok(None);
+    };
+    if pin.vault != vault
+        || pin.model != mid
+        || pin.content != model.content_id
+        || pin.fingerprint != fingerprint
+    {
+        return Err(Fault::Damage);
+    }
+    let h = disk::check_history(local, &pin)?;
+    Ok(Some((pin, h)))
+}
+
+// Only the private catalogue and local check records. Opening another vault
+// here would silently widen the scope of a destructive action.
+fn removal_history(
+    local: &Directory,
+    catalogue: &Catalogue,
+    plan: &Plan,
+) -> Result<Vec<RemovalHistory>> {
+    let current = plan.vault_id.as_deref().ok_or(Fault::Changed)?;
+    let contents = plan
+        .removal
+        .iter()
+        .map(|p| &p.content_id)
+        .chain(plan.deletions.iter().map(|d| &d.model.content_id))
+        .collect::<std::collections::BTreeSet<_>>();
+    let now = Timestamp::now().as_second();
+    let mut rows = vec![];
+    for (id, drive) in &catalogue.drives {
+        if id == current {
+            continue;
+        }
+        let mut matches = drive
+            .models
+            .iter()
+            .filter(|m| contents.contains(&m.content_id))
+            .peekable();
+        if matches.peek().is_none() {
+            continue;
+        }
+        let vault = records::id(id).map_err(|_| Fault::Damage)?;
+        let fingerprint = records::digest(
+            records::public(&drive.key)
+                .map_err(|_| Fault::Damage)?
+                .as_bytes(),
+        );
+        for model in matches {
+            let record = pinned_history(local, vault, model, &fingerprint)?;
+            let h = record.as_ref().map(|(_, h)| h);
+            rows.push(RemovalHistory {
+                content_id: model.content_id.clone(),
+                vault_id: id.clone(),
+                model_id: model.id.clone(),
+                same_volume_history: drive.device == plan.device,
+                last_seen: drive.seen,
+                last_full: h.and_then(|h| h.last_full),
+                last_fault: h.and_then(|h| h.last_fault.as_ref().map(|f| f.time)),
+                incomplete_scan: h.is_some_and(|h| h.incomplete_scan),
+                status: h.map_or(Health::Unconfirmed, |h| historical_health(h, now)),
+            });
+        }
+    }
+    Ok(rows)
+}
+
 /// Read historical evidence without probing a remembered filesystem path.
 pub fn historical_checks(
     home: &Path,
@@ -290,12 +377,9 @@ pub fn historical_checks(
             if !model.confirmed || selected.as_ref().is_some_and(|id| id != &model.id) {
                 continue;
             }
-            let mid = records::id(&model.id).map_err(|_| Fault::Damage)?;
-            let pin = local.pin(vault, mid)?.ok_or(Fault::UnknownIdentity)?;
-            if pin.content != model.content_id || pin.fingerprint != fingerprint {
-                return Err(Fault::Damage);
-            }
-            let h = disk::check_history(&local, &pin)?;
+            let (pin, h) = pinned_history(&local, vault, model, &fingerprint)?
+                .ok_or(Fault::UnknownIdentity)?;
+            let status = historical_health(&h, now);
             let last_fault = if let Some(d) = h.last_fault {
                 Some(HistoricalFault {
                     time: date(d.time)?,
@@ -311,13 +395,7 @@ pub fn historical_checks(
                 None
             };
             rows.push(HistoricalCheck {
-                status: if h.unresolved_fault {
-                    Health::UnresolvedFault
-                } else if h.incomplete_scan {
-                    Health::Unconfirmed
-                } else {
-                    pass_age(h.last_full, now)
-                },
+                status,
                 vault_id: id.clone(),
                 model_id: model.id.clone(),
                 record_id: pin.record,
@@ -1383,6 +1461,7 @@ impl Context {
             Input::Web { .. } | Input::PackSave { .. } | Input::Family { .. }
         );
         let mut p = Plan {
+            removal_history: vec![],
             evidence_storage,
             trust_change: kit.is_some()
                 || matches!(
@@ -1489,8 +1568,12 @@ impl Context {
             files,
             plan_hash: String::new(),
         };
+        if p.removal.is_some() || !p.deletions.is_empty() {
+            let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
+            p.removal_history = removal_history(&local, &catalogue, &p)?;
+        }
         p.plan_hash = p.digest()?;
-        if !p.pack_items.is_empty() {
+        if !p.pack_items.is_empty() || !p.removal_history.is_empty() {
             let raw = serde_json::to_vec(&p).map_err(|_| Fault::Invalid)?;
             records::parse(&raw).map_err(|_| Fault::Unsupported)?;
         }
@@ -3087,6 +3170,7 @@ impl Emergency {
             remote: None,
             removal: None,
             backup: None,
+            removal_history: vec![],
             evidence_storage: None,
             batch: vec![],
             web_retry_bytes: None,

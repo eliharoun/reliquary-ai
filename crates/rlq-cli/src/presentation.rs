@@ -372,6 +372,9 @@ fn summary(p: &Plan) -> String {
             for target in &p.deletions {
                 field(&mut rows, "model-name", &target.model.name);
                 field(&mut rows, "delete-id", &target.model.id);
+                if p.deletions.len() > 1 && !p.removal_history.is_empty() {
+                    field(&mut rows, "history-content", &target.model.content_id);
+                }
                 field(&mut rows, "delete-size", &size(target.bytes));
                 field(
                     &mut rows,
@@ -537,6 +540,37 @@ fn summary(p: &Plan) -> String {
             "independent-count",
             &r.independent_backups_confirmed.to_string(),
         );
+    }
+    if !p.removal_history.is_empty() {
+        rows.push(t("removal-history"));
+        for item in &p.removal_history {
+            if p.deletions.len() > 1 {
+                field(&mut rows, "history-content", &item.content_id);
+            }
+            field(&mut rows, "history-vault", &item.vault_id);
+            field(&mut rows, "copy-id", &item.model_id);
+            for (key, seconds) in [
+                ("last-seen", Some(item.last_seen)),
+                ("history-full", item.last_full),
+                ("history-fault", item.last_fault),
+            ] {
+                if let Some(date) = seconds
+                    .and_then(display_time)
+                    .and_then(|date| history_date(&date))
+                {
+                    field(&mut rows, key, &date);
+                }
+            }
+            if item.same_volume_history {
+                rows.push(t("removal-same-volume"));
+            }
+            if item.incomplete_scan {
+                rows.push(t("history-incomplete"));
+            }
+            if let Ok(Value::String(status)) = serde_json::to_value(&item.status) {
+                rows.push(history_label(&status));
+            }
+        }
     }
     if let Some(kit) = &p.kit {
         field(&mut rows, "kit-source", &kit.source);

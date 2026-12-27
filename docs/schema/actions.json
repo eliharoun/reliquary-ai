@@ -5127,6 +5127,57 @@
         ],
         "type": "object"
       },
+      "RemovalHistory": {
+        "additionalProperties": false,
+        "properties": {
+          "content_id": {
+            "type": "string"
+          },
+          "incomplete_scan": {
+            "type": "boolean"
+          },
+          "last_fault": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last_full": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last_seen": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "model_id": {
+            "type": "string"
+          },
+          "same_volume_history": {
+            "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/$defs/Health"
+          },
+          "vault_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "content_id",
+          "vault_id",
+          "model_id",
+          "same_volume_history",
+          "last_seen",
+          "incomplete_scan",
+          "status"
+        ],
+        "type": "object"
+      },
       "SealReuse": {
         "additionalProperties": false,
         "properties": {
@@ -5387,6 +5438,12 @@
             "type": "null"
           }
         ]
+      },
+      "removal_history": {
+        "items": {
+          "$ref": "#/$defs/RemovalHistory"
+        },
+        "type": "array"
       },
       "trust_change": {
         "type": "boolean"

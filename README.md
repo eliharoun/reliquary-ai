@@ -754,6 +754,20 @@ describes the last recorded pass only. The JSON
 Quick checks, previews and `--no-repair` never record new damage. Historical
 entries cannot confirm that a separate backup is healthy.
 
+### Review other copies before removing a model
+
+Use `rlq remove MODEL --dry-run` to review the copies remembered on this
+computer. Permanent removal and trash previews include the same history.
+For each matching copy, look for the last sighting, last full check, any
+recorded damage or interruption and a same-volume warning. Missing local
+identity evidence leaves the copy unconfirmed. A remembered entry may be
+offline. These previews never inspect the other drives or count remembered
+copies as independent protection.
+
+Verify the backup separately with `rlq list MODEL --verify-backup VAULT_ID`.
+If the displayed history changes after a preview, review a new plan before
+proceeding.
+
 ## Refresh a backup
 
 From the source vault, preview `rlq copy /path/to/backup --dry-run` to check every

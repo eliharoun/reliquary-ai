@@ -775,3 +775,6 @@ evidence-same-volume = The evidence and vault share the same volume.
     One drive failure could destroy both. Choose a different drive.
 health-unresolved_fault = A recorded fault is unresolved. Run a full check before relying on this copy.
 history-recent = A full check passed within 180 days. Current files have not been checked here.
+removal-history = These remembered copies may be offline. Verify them before removing this copy.
+removal-same-volume = Last seen on the same volume. One failure could affect both copies.
+history-content = Content ID

@@ -400,6 +400,12 @@ fn full_date(row: &Value) -> Option<String> {
     let raw = display_time(row.get("last_full")?.as_i64()?)?;
     Some(format!("{}  {}", t("history-full"), history_date(&raw)?))
 }
+fn history_label(status: &str) -> String {
+    match status {
+        "recent" => t("history-recent"),
+        _ => t(&format!("health-{status}")),
+    }
+}
 fn show_checks(out: &mut String, data: &Value) {
     if let Some(rows) = data.get("checks").and_then(Value::as_array) {
         for row in rows {
@@ -417,10 +423,7 @@ fn show_checks(out: &mut String, data: &Value) {
                 safe(id)
             ));
             if let Some(status) = row.get("status").and_then(Value::as_str) {
-                let label = match status {
-                    "recent" => t("history-recent"),
-                    _ => t(&format!("health-{status}")),
-                };
+                let label = history_label(status);
                 out.push_str(&format!("\n  {label}"));
             }
             if row.get("incomplete_scan") == Some(&Value::Bool(true)) {

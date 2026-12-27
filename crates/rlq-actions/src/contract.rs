@@ -507,6 +507,8 @@ pub struct EngineDamage {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removal_history: Vec<RemovalHistory>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence_storage: Option<EvidenceStorage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1368,4 +1370,18 @@ pub enum EvidenceStorage {
     SameVolume,
     SharedBacking,
     Unconfirmed,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RemovalHistory {
+    pub content_id: String,
+    pub vault_id: String,
+    pub model_id: String,
+    pub same_volume_history: bool,
+    pub last_seen: i64,
+    pub last_full: Option<i64>,
+    pub last_fault: Option<i64>,
+    pub incomplete_scan: bool,
+    pub status: Health,
 }
