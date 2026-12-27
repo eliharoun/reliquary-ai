@@ -368,6 +368,7 @@ enum EngineCmd {
 }
 #[derive(Subcommand)]
 enum Drive {
+    AddKit,
     Kits {
         #[arg(long)]
         verify_key: Option<String>,

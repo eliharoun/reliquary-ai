@@ -665,6 +665,16 @@ impl Context {
         }
         Ok(json!({"recovery_kits":rows}))
     }
+    fn kit_destination(&self) -> Result<(Vault, String)> {
+        if self.caller != "cli" || self.kit.is_none() {
+            return Err(Fault::Invalid);
+        }
+        let v = self.open()?;
+        file_limits::writer(&v)?;
+        let recovery = v.recovery.identity();
+        let baseline = digest(&(v.descriptor_digest(), recovery.device, recovery.inode))?;
+        Ok((v, baseline))
+    }
     fn install_kit(
         &self,
         v: &Vault,
@@ -1003,7 +1013,7 @@ impl Context {
         if self.kit.is_some()
             && !matches!(
                 input,
-                Input::Create { .. } | Input::Copy { .. } | Input::CopyAll { .. }
+                Input::AddKit | Input::Create { .. } | Input::Copy { .. } | Input::CopyAll { .. }
             )
         {
             return Err(Fault::Invalid);
@@ -1642,6 +1652,10 @@ impl Context {
                 }
                 (d, Some(v.id.to_string()), digest(item)?, 0)
             }
+            Input::AddKit => {
+                let (v, baseline) = self.kit_destination()?;
+                (v.root, Some(v.id.to_string()), baseline, 0)
+            }
             Input::Create { name } => {
                 if !rlq_vault::paths::component(name) {
                     return Err(Fault::Invalid);
@@ -1678,6 +1692,8 @@ impl Context {
             let (media, mut detail) = self.media()?;
             if let Input::Copy { to, .. } | Input::CopyAll { to } = &input {
                 separate(Path::new(to), Path::new(&detail.source))?;
+            }
+            if !matches!(input, Input::Create { .. }) {
                 detail.present = media
                     .present(&root.child("recovery")?)
                     .map_err(|_| Fault::UnknownIdentity)?;
@@ -3123,6 +3139,19 @@ impl Context {
                 (v.id, Some(item.original.id))
             }
 
+            Input::AddKit => {
+                let (v, baseline) = self.kit_destination()?;
+                if p.kit.is_none()
+                    || p.baseline != bound(baseline)?
+                    || p.vault_id != Some(v.id.to_string())
+                    || (p.device, p.directory)
+                        != (v.root.identity().device, v.root.identity().inode)
+                {
+                    return Err(Fault::Changed);
+                }
+                self.install_kit(&v, p, host, &|| named(&self.vault, &v))?;
+                (v.id, None)
+            }
             Input::Create { name } => {
                 let (parent, leaf) = parent(&self.vault)?;
                 if (parent.identity().device, parent.identity().inode) != (p.device, p.directory) {
@@ -3166,7 +3195,8 @@ impl Context {
         ) {
             if !matches!(
                 input,
-                Input::Adopt { .. }
+                Input::AddKit
+                    | Input::Adopt { .. }
                     | Input::InstallClient { .. }
                     | Input::ImportOllama { .. }
                     | Input::CacheEngine { .. }

@@ -457,8 +457,16 @@ and private state. No production key or official kit has been distributed.
 
 ```sh
 rlq vault create /path/to/new-vault --kit /path/to/media --kit-key "$PUBLIC_KEY" --dry-run
+rlq --offline --vault /path/to/existing-vault vault add-kit --kit /path/to/media --kit-key "$PUBLIC_KEY" --dry-run
 rlq copy /path/to/backup --kit /path/to/media --kit-key "$PUBLIC_KEY" --dry-run
 ```
+
+On Unix, use `vault add-kit` to add a kit after setup or retry an interrupted
+installation without copying a model or registering the vault. The preview
+shows the kit ID for later verification. For a saved preview, repeat the
+subcommand with the same media and independently checked key when applying
+the plan. Up to 256 distinct kits can be stored. Reusing an identical verified
+kit still works at that limit.
 
 Review the signing key, platforms, missing builds, archive size and total
 space. Repeat the complete command with `--yes` instead of `--dry-run` to

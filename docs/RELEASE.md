@@ -27,6 +27,13 @@ Ship a minimal, versioned, offline-capable `rlq-recover` utility using the same 
 
 For inert offline media, bind the manifest, signature and archive to their original file identities during verification and installation. Read only the declared archive length after checking its size. Before each archive append, recheck the approval deadline, profile, writer, source directory and files, recovery directory, staging directory and staged private metadata. Use the private stream writer to reject a moved, linked or exposed archive before sending the next chunk. Before promotion, recheck the source path, all three source files and the exact private staging inventory. After the exclusive rename, verify the promoted directory and all three file identities as well as the signed bytes. Reuse requires the same private inventory checks. Apply the existing vault mount restrictions to stored data. Never execute files in place.
 
+For an existing Unix vault, `vault add-kit --kit DIR --kit-key KEY` uses
+the same offline verification, approval and guarded writer as creation.
+Bind the reviewed vault descriptor, root and recovery directory. Require
+fresh source and key arguments even for a saved plan. Check capacity in
+the planner, under the writer lock and before promotion. At 256 kits,
+permit verified reuse only.
+
 The Unix `vault kits` command lists up to 256 unverified kit IDs without
 reading an archive. With `--verify-key KEY` require a single kit or a full
 lowercase manifest digest supplied with `--id ID`. Verify the selected

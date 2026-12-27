@@ -24,10 +24,7 @@ def sign(media, target):
     return public
 
 
-def exercise(binary, media, key, root, target):
-    vault=root/"vault"
-    env=dict(RELIQUARY_OFFLINE="1", HOME=str(root), RELIQUARY_HOME=str(root/"state"))
-
+def command(binary,vault,env):
     def invoke(*args,status=0):
         r=subprocess.run([binary,"--vault",vault,"--json",*args],env=env,
                          capture_output=True,timeout=90)
@@ -35,6 +32,14 @@ def exercise(binary, media, key, root, target):
         assert r.returncode==status,(r.returncode,result.get("error"))
         return result.get("data")
 
+    return invoke
+
+
+def exercise(binary, media, key, root, target):
+    vault=root/"vault"
+    env=dict(RELIQUARY_OFFLINE="1", HOME=str(root), RELIQUARY_HOME=str(root/"state"))
+
+    invoke=command(binary,vault,env)
     flags=["--kit",media,"--kit-key",key]
     create=["vault","create",*flags]
     invoke(*create,"--dry-run",status=0)
@@ -61,6 +66,51 @@ def exercise(binary, media, key, root, target):
         with path.open("rb") as copy, (media/path.name).open("rb") as original:
             assert hashlib.file_digest(copy,"sha256").digest()==hashlib.file_digest(original,"sha256").digest()
     return invoke
+
+
+def add_to_existing(binary,media,key,root):
+    vault=root/"existing"
+    env=dict(RELIQUARY_OFFLINE="1", HOME=str(root), RELIQUARY_HOME=str(root/"state"))
+    flags=["--kit",media,"--kit-key",key]
+    preview=root/"add-plan"
+    run=["--apply-plan",preview,"--yes"]
+    installed,=(root/"vault"/"recovery").glob("kit-*")
+    invoke=command(binary,vault,env)
+    invoke("vault","create","--yes")
+    add=["vault","add-kit",*flags]
+    recovery=vault/"recovery"
+    invoke(*add,"--dry-run")
+    invoke("vault","add-kit","--yes",status=2)
+    invoke(*add[:-1],"ed25519:"+base64.b64encode(bytes(32)).decode(),"--yes",status=4)
+    slots=[recovery/f"kit-{i:064x}" for i in range(256)]
+    for slot in slots:
+        slot.mkdir()
+    invoke(*add,"--dry-run",status=4)
+    slots.pop().rmdir()
+    plan=invoke(*add,"--dry-run")
+    assert not plan["kit"]["present"] and plan["trust_change"]
+    plain=subprocess.run([binary,"--vault",vault,"--plain",*add,"--dry-run"],env=env,
+                         capture_output=True,timeout=30,check=True)
+    assert plan["kit"]["id"].encode() in plain.stdout
+    assert not (recovery/installed.name).exists()
+    preview.write_text(json.dumps(plan))
+    invoke(*run,*add)
+    member=recovery/installed.name/"kit.tar.gz"
+    assert member.read_bytes()==(media/"kit.tar.gz").read_bytes()
+    invoke(*run,*add,status=4)
+    before=member.stat()
+    assert invoke(*add,"--dry-run")["kit"]["present"]
+    invoke(*add,"--yes")
+    after=member.stat()
+    assert (after.st_ino,after.st_ctime_ns)==(before.st_ino,before.st_ctime_ns)
+    old_home=env["RELIQUARY_HOME"]
+    env["RELIQUARY_HOME"]=str(root/"kit-only")
+    invoke(*add,"--yes")
+    assert not invoke("vault","list")["drives"]
+    env["RELIQUARY_HOME"]=old_home
+    member.write_bytes(b"changed")
+    invoke(*add,"--yes",status=4)
+    assert member.read_bytes()==b"changed"
 
 
 def inspect_installed(root,binary,key,target):
@@ -142,6 +192,7 @@ def test(root,binary):
     target="aarch64-apple-darwin"
     key=sign(media,target)
     invoke=exercise(binary,media,key,root,target)
+    add_to_existing(binary,media,key,root)
     inspect_installed(root,binary,key,target)
     assert not (root/"outside").exists()
     model=root/"model"

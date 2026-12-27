@@ -530,7 +530,7 @@ fn summary(p: &Plan) -> String {
             }
         }
         Input::RememberFit => rows.push(t("fit-local")),
-        Input::Register => {}
+        Input::AddKit | Input::Register => {}
         Input::Undo => match &p.inverse {
             Some(Inverse::ChatHistory { previous, .. }) => rows.push(history_preference(*previous)),
             Some(Inverse::GatewayPort { previous, .. }) => field(
@@ -668,6 +668,7 @@ fn summary(p: &Plan) -> String {
         }
     }
     if let Some(kit) = &p.kit {
+        field(&mut rows, "kit-identifier", &kit.id);
         field(&mut rows, "kit-source", &kit.source);
         field(&mut rows, "kit-key", &kit.key);
         field(&mut rows, "kit-bytes", &size(kit.bytes));

@@ -26,6 +26,7 @@ pub struct Media {
     key: String,
 }
 impl Media {
+    const MAX_INSTALLED: usize = 256;
     pub fn verify(source: Directory, key: &str) -> Result<Self> {
         let (raw, record) = bounded(&source, "kit.json", 4096)?;
         let (signature, proof) = bounded(&source, "kit.sig", 88)?;
@@ -108,7 +109,7 @@ impl Media {
         let mut ids = Vec::new();
         for (name, dir) in recovery.entries()? {
             if let Some(id) = name.strip_prefix("kit-") {
-                if !dir || !records::hex(id, 64) || ids.len() >= 256 {
+                if !dir || !records::hex(id, 64) || ids.len() >= Self::MAX_INSTALLED {
                     return Err(BAD);
                 }
                 ids.push(id.to_owned());
@@ -184,12 +185,15 @@ impl Media {
         Ok(observed)
     }
     pub fn present(&self, recovery: &Directory) -> Result<bool> {
+        let ids = Self::installed_ids(recovery)?;
         match recovery.child(&self.leaf()) {
             Ok(dir) => {
                 self.compare(dir)?;
                 Ok(true)
             }
-            Err(Failure(io::ErrorKind::NotFound, ..)) => Ok(false),
+            Err(Failure(io::ErrorKind::NotFound, ..)) if ids.len() < Self::MAX_INSTALLED => {
+                Ok(false)
+            }
             Err(e) => Err(e),
         }
     }
@@ -265,6 +269,9 @@ impl Media {
         tx.record(op, Phase::Prepared, "kit")?;
         self.check_source(path)?;
         staged.stored()?;
+        if self.present(&v.recovery)? {
+            return Err(BAD);
+        }
         tx.verify()?;
         v.staging
             .promote(&name, identity, &v.recovery, &self.leaf())?;

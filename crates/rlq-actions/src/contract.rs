@@ -321,6 +321,7 @@ pub enum Input {
         to: String,
         from: Vec<String>,
     },
+    AddKit,
     Create {
         name: String,
     },
@@ -372,6 +373,7 @@ impl Input {
             Self::Remove { .. } => "remove",
             Self::Undo => "undo",
             Self::CopyAll { .. } | Self::Copy { .. } => "copy",
+            Self::AddKit => "vault.add-kit",
             Self::Create { .. } => "vault.create",
             Self::Check { .. } => "check",
         }

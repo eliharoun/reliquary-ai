@@ -527,7 +527,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             Some(
                 Cmd::Copy { .. }
                     | Cmd::Vault {
-                        action: Drive::Create { .. }
+                        action: Drive::Create { .. } | Drive::AddKit
                     }
             )
         )
@@ -1442,6 +1442,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             Drive::Create { name, .. } => Input::Create {
                 name: name.unwrap_or(archive_name(vault.to_str().ok_or(Fault::Invalid)?)?),
             },
+            Drive::AddKit => Input::AddKit,
             Drive::Kits { verify_key, id } => look!(
                 "vault.kits",
                 cx.recovery_kits(id.as_deref(), verify_key.as_deref())?
@@ -1996,7 +1997,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     };
     if matches!(
         input,
-        Input::Create { .. } | Input::Copy { .. } | Input::CopyAll { .. }
+        Input::AddKit | Input::Create { .. } | Input::Copy { .. } | Input::CopyAll { .. }
     ) {
         warnings.push(t(if p.kit.is_some() {
             "kit-trust"

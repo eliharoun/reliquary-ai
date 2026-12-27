@@ -74,6 +74,7 @@ help = Reliquary-ai · Local model archives
                                --check contacts GitHub for release metadata.
     vault create PATH [--name LABEL]     Set up a new vault.
     vault list | register PATH | forget ID
+    vault add-kit --kit DIR --kit-key KEY
     vault kits [--verify-key KEY [--id ID]]
         List recovery kits or check one with an independent public key.
     check MODEL --from DRIVE --restore-to DRIVE
@@ -202,6 +203,7 @@ plan-undo = Restore the last model moved to the trash
 plan-recovery-export-tails = Export extra bytes to a separate folder
 plan-recovery-export = Export independent recovery evidence
 plan-recovery-restore = Restore to a separate location
+plan-vault-add-kit = Store a signed recovery kit
 plan-vault-create = Create a vault
 plan-vault-register = Remember a vault
 plan-vault-forget = Forget a vault without deleting files
