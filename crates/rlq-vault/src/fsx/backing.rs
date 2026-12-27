@@ -610,13 +610,32 @@ mod linux {
 #[test]
 #[ignore = "requires separate direct Linux NVMe and USB test volumes"]
 fn direct_linux_pair() -> Result<(), super::Failure> {
+    linux_pair_trial("RLQ_TEST_NVME")
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+#[ignore = "requires separate direct Linux AHCI and USB test volumes"]
+fn direct_linux_sata_pair() -> Result<(), super::Failure> {
+    linux_pair_trial("RLQ_TEST_SATA")
+}
+
+#[cfg(all(test, target_os = "linux"))]
+fn linux_pair_trial(internal: &str) -> Result<(), super::Failure> {
     let select = |key: &str| {
         let path =
             std::env::var_os(key).ok_or(super::Failure::io(std::io::ErrorKind::InvalidInput))?;
         Directory::absolute(std::path::Path::new(&path))
     };
-    let a = select("RLQ_TEST_NVME")?;
+    let a = select(internal)?;
     let b = select("RLQ_TEST_USB")?;
+    let observed = DiskObservation::read(&a, &b)?;
+    assert!(
+        observed
+            .disks
+            .as_ref()
+            .is_some_and(|pair| linux::evidence::trial_matches(pair, internal == "RLQ_TEST_SATA"))
+    );
     assert!(!shared_backing(&a, &b)?);
     assert!(DiskObservation::read(&a, &b)?.confirm(&a, &b)?);
     assert!(DiskObservation::read(&b, &a)?.confirm(&b, &a)?);

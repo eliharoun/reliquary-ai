@@ -110,8 +110,9 @@ risk even if your goal is lower. This check never changes your records.
 
 The explicit backup check compares disk evidence before and after reading the
 vaults. On macOS it recognises a single-store APFS pair across internal Apple
-Fabric and external USB disks. On Linux it recognises a direct PCIe NVMe disk
-paired with a USB mass-storage disk on ext or kernel exFAT filesystems. The
+Fabric and external USB disks. On Linux it recognises a USB mass-storage disk paired with either a direct
+PCIe NVMe disk or a SATA disk on a direct AHCI port. The SATA case requires
+a 64-bit NAA-5 world wide name. Both filesystems must be ext or kernel exFAT. The
 Linux check requires distinct device identifiers and stable kernel disk
 sequence numbers. It does not count a stacked volume or a path name as proof.
 An inconclusive result means you still need to verify physical separation.

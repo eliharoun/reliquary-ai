@@ -14,7 +14,14 @@ pub(crate) struct Disk {
     volume: String,
     seq: u64,
     identifier: String,
-    usb: bool,
+    transport: Transport,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Transport {
+    Usb,
+    PcieNvme,
+    Ahci,
 }
 
 struct Tree(File);
@@ -34,6 +41,17 @@ pub(crate) fn pair(x: u64, y: u64) -> Option<[Disk; 2]> {
     }
     let name = |dev| format!("{}:{}", fs::major(dev), fs::minor(dev));
     Tree(sys).pair(&name(x), &name(y))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn trial_matches(disks: &[Disk; 2], sata: bool) -> bool {
+    let [internal, usb] = disks;
+    let expected = if sata {
+        Transport::Ahci
+    } else {
+        Transport::PcieNvme
+    };
+    internal.transport == expected && usb.transport == Transport::Usb
 }
 
 fn positive(s: &str) -> Option<u64> {
@@ -126,6 +144,39 @@ impl Tree {
         (self.same(&Path::new("dev/block").join(dev), path) && self.field(path, "dev")? == dev)
             .then(|| path.to_owned())
     }
+    fn scsi_transport(&self, scsi: &Path) -> Option<Transport> {
+        let target = scsi.parent()?;
+        let host = target.parent()?;
+        let port = host.parent()?;
+        let port_name = port.file_name()?.to_str()?;
+        if let Some(number) = port_name.strip_prefix("ata") {
+            // Direct SATA port with exactly the conventional target and LUN.
+            // RAID controllers, other drivers and non-disk units stay unknown.
+            positive(number)?;
+            let pci = port.parent()?;
+            let n = host
+                .file_name()?
+                .to_str()?
+                .strip_prefix("host")?
+                .parse::<u32>()
+                .ok()?;
+            if host.file_name()?.to_str()? != format!("host{n}")
+                || target.file_name()?.to_str()? != format!("target{n}:0:0")
+                || scsi.file_name()?.to_str()? != format!("{n}:0:0:0")
+                || self.field(scsi, "type")? != "0"
+                || self.field(pci, "class")? != "0x010601"
+                || !self.same(&pci.join("driver"), Path::new("bus/pci/drivers/ahci"))
+            {
+                return None;
+            }
+            return Some(Transport::Ahci);
+        }
+        (self.field(port, "bInterfaceClass")? == "08"
+            && ["uas", "usb-storage"]
+                .iter()
+                .any(|d| self.same(&port.join("driver"), &Path::new("bus/usb/drivers").join(d))))
+        .then_some(Transport::Usb)
+    }
     fn observe(&self, volume: &str) -> Option<Disk> {
         let node = self.block(volume)?;
         let (root, disk) = if let Some(n) = self.field(&node, "partition") {
@@ -151,21 +202,18 @@ impl Tree {
             }
         }
         let parent = root.parent()?;
-        let (usb, key) = if parent.file_name()? == "block" {
+        let (transport, key) = if parent.file_name()? == "block" {
             let scsi = parent.parent()?;
-            let interface = scsi.ancestors().nth(3)?;
-            if !root.file_name()?.to_str()?.starts_with("sd")
-                || self.field(interface, "bInterfaceClass")? != "08"
-                || !["uas", "usb-storage"].iter().any(|d| {
-                    self.same(
-                        &interface.join("driver"),
-                        &Path::new("bus/usb/drivers").join(d),
-                    )
-                })
-            {
+            let suffix = root.file_name()?.to_str()?.strip_prefix("sd")?;
+            if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_lowercase()) {
                 return None;
             }
-            (true, self.field(scsi, "wwid")?)
+            let transport = self.scsi_transport(scsi)?;
+            let key = self.field(scsi, "wwid")?;
+            if transport == Transport::Ahci && (!key.starts_with("naa.5") || key.len() != 20) {
+                return None;
+            }
+            (transport, key)
         } else {
             let subsystem = parent.parent()?;
             let pci = subsystem.parent()?;
@@ -176,7 +224,7 @@ impl Tree {
             {
                 return None;
             }
-            (false, self.field(root, "wwid")?)
+            (Transport::PcieNvme, self.field(root, "wwid")?)
         };
         if self.block(volume)? != node
             || self.block(&disk)? != root
@@ -190,13 +238,13 @@ impl Tree {
             volume: volume.into(),
             seq,
             identifier: identifier(&key)?,
-            usb,
+            transport,
         })
     }
     fn pair(&self, x: &str, y: &str) -> Option<[Disk; 2]> {
         let a = self.observe(x)?;
         let b = self.observe(y)?;
-        (a.usb != b.usb
+        ((a.transport == Transport::Usb) != (b.transport == Transport::Usb)
             && a.disk != b.disk
             && a.seq != b.seq
             && !a.identifier.contains(&b.identifier)
@@ -211,7 +259,7 @@ mod tests {
     use std::{fs as disk, io, os::unix::fs::symlink};
 
     #[test]
-    fn nvme_and_usb_require_stable_distinct_direct_devices() -> io::Result<()> {
+    fn direct_disks_require_stable_distinct_kernel_evidence() -> io::Result<()> {
         let base = std::env::temp_dir()
             .canonicalize()?
             .join(uuid::Uuid::now_v7().to_string());
@@ -221,11 +269,20 @@ mod tests {
         let usb = "devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0";
         let scsi = format!("{usb}/host3/target3:0:0/3:0:0:0");
         let drive = format!("{scsi}/block/sdb");
-        for folder in ["dev/block", "bus/pci/drivers/nvme", "bus/usb/drivers/uas"] {
+        let ahci = "devices/pci0000:00/0000:00:17.0";
+        let sata = format!("{ahci}/ata1/host0/target0:0:0/0:0:0:0");
+        let hdd = format!("{sata}/block/sda");
+        for folder in [
+            "dev/block",
+            "bus/pci/drivers/nvme",
+            "bus/usb/drivers/uas",
+            "bus/pci/drivers/ahci",
+        ] {
             disk::create_dir_all(base.join(folder))?;
         }
         for (path, part, whole, num, seq) in [
             (&ssd, "nvme0n1p1", "259:0", "259:1", "41"),
+            (&hdd, "sda1", "8:0", "8:1", "48"),
             (&drive, "sdb1", "8:16", "8:17", "56"),
         ] {
             let root = base.join(path);
@@ -241,7 +298,11 @@ mod tests {
                 base.join("dev/block").join(num),
             )?;
         }
-        for (path, target) in [(pci, "pci/drivers/nvme"), (usb, "usb/drivers/uas")] {
+        for (path, target) in [
+            (pci, "pci/drivers/nvme"),
+            (usb, "usb/drivers/uas"),
+            (ahci, "pci/drivers/ahci"),
+        ] {
             let up = "../".repeat(path.split('/').count());
             symlink(format!("{up}bus/{target}"), base.join(path).join("driver"))?;
         }
@@ -251,7 +312,53 @@ mod tests {
         disk::write(base.join(&ssd).join("wwid"), "eui.1234567890abcdef\n")?;
         let id = base.join(&scsi).join("wwid");
         disk::write(&id, "naa.5abcdef012345678\n")?;
+        disk::write(base.join(ahci).join("class"), "0x010601\n")?;
+        let sata_id = base.join(&sata).join("wwid");
+        disk::write(&sata_id, "naa.5123456789abcdff\n")?;
+        disk::write(base.join(&sata).join("type"), "0\n")?;
         let tree = Tree(File::open(&base)?);
+        let sata_pair = || tree.pair("8:1", "8:17");
+        let original = sata_pair().ok_or(io::ErrorKind::InvalidData)?;
+        assert!(tree.pair("8:1", "259:1").is_none());
+        assert!(tree.pair("8:1", "8:0").is_none());
+        assert!(
+            tree.scsi_transport(Path::new(&sata.replace("target0:0:0", "target0:1:0")))
+                .is_none()
+        );
+        assert!(
+            tree.scsi_transport(Path::new(&sata.replace("ata1/", "ata01/")))
+                .is_none()
+        );
+        assert!(tree.pair("8:16", "8:0").is_some());
+        for (field, bad) in [
+            (format!("{ahci}/class"), "0x010400\n"),
+            (format!("{sata}/type"), "5\n"),
+            (format!("{sata}/wwid"), "naa.5ABCDEF012345678\n"),
+            (format!("{sata}/wwid"), "t10.ATA_model\n"),
+            (format!("{sata}/wwid"), "naa.3123456789abcdff\n"),
+            (
+                format!("{sata}/wwid"),
+                "naa.5123456789abcdef0123456789abcdef\n",
+            ),
+            (format!("{hdd}/diskseq"), "56\n"),
+            (format!("{hdd}/sda1/partition"), "2\n"),
+        ] {
+            let f = base.join(field);
+            let saved = disk::read(&f)?;
+            disk::write(&f, bad)?;
+            assert!(sata_pair().is_none());
+            disk::write(&f, saved)?;
+        }
+        disk::write(&sata_id, "naa.5123456789abcdf0\n")?;
+        assert!(sata_pair().is_some_and(|changed| changed != original));
+        disk::remove_file(base.join(ahci).join("driver"))?;
+        assert!(sata_pair().is_none());
+        let up = "../".repeat(ahci.split('/').count());
+        symlink(
+            format!("{up}bus/pci/drivers/nvme"),
+            base.join(ahci).join("driver"),
+        )?;
+        assert!(sata_pair().is_none());
         let pair = || tree.pair("259:1", "8:17");
         let initial = pair().ok_or(io::ErrorKind::InvalidData)?;
         assert!(pair().as_ref() == Some(&initial));
