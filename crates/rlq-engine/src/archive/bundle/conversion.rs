@@ -1,5 +1,6 @@
 //! Two bounded scans of the signed bytes, without extraction. The first
 //! supplies candidate names and lengths only. The second checks the archive.
+mod wheel;
 use super::*;
 use std::io::Seek;
 
@@ -73,10 +74,10 @@ impl Audit {
         mut input: impl Read + Seek,
         asset: &Asset,
         windows: bool,
-        wheel: Option<(&str, &str)>,
+        wheel: Option<(&str, &str, &str)>,
     ) -> Result<(), Error> {
         let remaining = (32u64 << 30).checked_sub(self.bytes).ok_or(Error::Limit)?;
-        let inv = if let Some((distribution, version)) = wheel {
+        let inv = if let Some((distribution, version, _)) = wheel {
             let inv = zip::wheel_entries((&mut input).take(asset.size))?;
             let prefix = format!("{distribution}-{version}.dist-info/");
             for name in ["METADATA", "WHEEL", "RECORD"] {
@@ -112,8 +113,8 @@ impl Audit {
         }
         self.bytes += inv.total;
         input.rewind().map_err(|_| Error::Content)?;
-        if wheel.is_some() {
-            inv.audit_zip(asset, input)?;
+        if let Some(package) = wheel {
+            wheel::audit(&inv, asset, input, package)?;
             self.wheels.extend(inv.files.into_keys());
         } else {
             inv.audit_tar_gz(asset, input)?;
@@ -145,7 +146,7 @@ mod tests {
             Cursor::new(raw),
             &asset,
             false,
-            wheel.then_some(("test_pkg", "1.0.0")),
+            wheel.then_some(("test_pkg", "1.0.0", "test_pkg-1.0.0-py3-none-any.whl")),
         )
     }
     #[test]

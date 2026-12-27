@@ -644,6 +644,7 @@ private files and repair data in `engines/convert-kit/VERSION/TRIPLE`.
 An existing target blocks installation. Interrupted writes may leave
 private staging data. A failure after promotion may leave a directory
 that requires inspection. Python and wheel archives are scanned with expansion limits and remain compressed on disk.
+The verifier also checks each wheel’s identity, tags and recorded file hashes.
 No environment is installed, and model conversion is unavailable.
 
 Run `rlq --offline engines list` to locate stored conversion kits. Run

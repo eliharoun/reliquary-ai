@@ -197,7 +197,7 @@ impl<'a> ConversionPlan<'a> {
                     .packages
                     .iter()
                     .find(|p| p.wheel == *name)
-                    .map(|p| (p.name.as_str(), p.version.as_str()));
+                    .map(|p| (p.name.as_str(), p.version.as_str(), p.wheel.as_str()));
                 let asset = Asset {
                     name: if package.is_some() {
                         "wheel.zip".into()

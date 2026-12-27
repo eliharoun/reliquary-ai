@@ -99,6 +99,12 @@ The verifier hashes the signed archives before parsing. It reads each archive tw
 
 This development subset uses a regular executable at `python/bin/python3` or `python/python.exe` in a tar.gz under `python/`. Other files must be non-executable. ZIP32 wheels require nonempty METADATA, WHEEL and RECORD in the exact named dist-info tree. Reject overlapping wheel destinations, startup hooks, bytecode caches, .pth, .egg-link and .data layouts. The installer never extracts these files. Structural checks cannot prove archive safety, dependency completeness, ABI compatibility or execution eligibility. No extraction or installation into a Python environment occurs here. Evidence retains `qualified=false` and `execution=false`. Offline execution still requires isolated target qualification.
 
+### Wheel inventory validation
+
+Use the [PyPA wheel specification](https://packaging.python.org/en/latest/specifications/binary-distribution-format/) and [installed file record format](https://packaging.python.org/en/latest/specifications/recording-installed-packages/). The development reader accepts a strict subset. It requires unambiguous package name, version, metadata version, Wheel-Version 1.0, Root-Is-Purelib and the exact expanded tag set from the signed wheel name. Name comparison folds ASCII case and normalises runs of dash, dot and underscore to a single underscore. Build tags and ambiguous continuations are unsupported.
+
+METADATA, WHEEL and RECORD are each limited to 4 MiB. RECORD must list each file exactly once using simple unquoted paths, SHA-256 encoded in URL-safe base64 without padding and canonical decimal byte counts. Its own entry has empty hash and size fields. Compare every entry with the streamed archive, including both metadata files. These checks do not resolve dependency markers, verify target compatibility or authorise installation into an interpreter.
+
 ### Derived source records
 
 The development reader recognises one narrow case of the reserved derived source kind. The source contains kind, saved_at, null repo, revision and requested, a parent_content_id distinct from the output, transformation "quantize", tool and settings. Tool records specify name "llama-quantize", version as b plus one to ten decimal digits without a leading zero, and lowercase sha256. The only setting is target_size_bytes. Reject unknown source, tool or setting fields.

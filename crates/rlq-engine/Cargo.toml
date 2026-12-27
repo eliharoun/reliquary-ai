@@ -61,3 +61,6 @@ rustix = { version = "1", features = ["event","fs","process","net"] }
 landlock = "=0.4.8"
 rustix = { version = "1", features = ["thread"] }
 signal-hook = "0.3"
+
+[target.'cfg(unix)'.dependencies]
+base64 = "0.23"
