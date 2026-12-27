@@ -33,6 +33,8 @@ def exercise(binary, responses, code, created, switch=False):
                                 output.extend(os.read(master, 8192))
                     wait_for(b"Enter the full physical folder path")
                     assert b"Local storage" in output and b" GB" in output, output
+                    assert b"Suggested USB volume" in output or b"No suitable USB volume" in output, output
+                    assert b"largest listed volume" not in output
                     assert not vault.exists() and not home.exists()
                     start = 0
                     for prompt, response in responses:

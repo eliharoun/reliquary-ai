@@ -116,6 +116,33 @@ pub(super) fn observe(doc: &Value, physical: &Value, volume: &str) -> Option<Dis
     )
 }
 
+pub(super) fn suitable(
+    doc: &Value,
+    physical: &Value,
+    info: &Value,
+    volume: &Value,
+    id: &str,
+    mount: &str,
+) -> Option<bool> {
+    let disk = inspect(doc, physical, info, id)?;
+    Some(
+        !disk.internal
+            && device(volume)? == id
+            && identifier(volume)? == disk.volume_id
+            && volume.get("Internal")? == false
+            && volume.get("FilesystemType")? == "apfs"
+            && volume.get("MountPoint")? == mount
+            && [
+                "Writable",
+                "WritableVolume",
+                "WritableMedia",
+                "GlobalPermissionsEnabled",
+            ]
+            .iter()
+            .all(|key| volume.get(key).and_then(Value::as_bool) == Some(true)),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,6 +170,33 @@ mod tests {
         let info = json!({"DeviceIdentifier":whole,"ParentWholeDisk":whole,"WholeDisk":true,
             "Internal":!usb,"BusProtocol":bus,"VirtualOrPhysical":kind});
         (doc, physical, info)
+    }
+
+    #[test]
+    fn suggestion_requires_permissions_and_matching_volume() -> std::io::Result<()> {
+        let (doc, physical, info) = sample(true);
+        let id = doc
+            .pointer("/AllDisksAndPartitions/1/APFSVolumes/0/DiskUUID")
+            .ok_or(std::io::ErrorKind::InvalidData)?;
+        let mount = "/Volumes/Travel";
+        let volume = json!({"DiskUUID":id,"DeviceIdentifier":"disk5s5","Internal":false,"FilesystemType":"apfs","MountPoint":mount,"GlobalPermissionsEnabled":true,"Writable":true,"WritableVolume":true,"WritableMedia":true});
+        let check = |v: &Value| suitable(&doc, &physical, &info, v, "disk5s5", mount) == Some(true);
+        assert!(check(&volume));
+        for (key, value) in [
+            ("Internal", json!(true)),
+            ("DiskUUID", json!(Uuid::now_v7())),
+            ("FilesystemType", json!("exfat")),
+            ("MountPoint", json!("/Volumes/Other")),
+            ("GlobalPermissionsEnabled", json!(false)),
+            ("Writable", Value::Null),
+            ("WritableMedia", json!(false)),
+            ("WritableVolume", json!(false)),
+        ] {
+            let mut other = volume.clone();
+            *other.get_mut(key).ok_or(std::io::ErrorKind::InvalidData)? = value;
+            assert!(!check(&other));
+        }
+        Ok(())
     }
 
     #[test]

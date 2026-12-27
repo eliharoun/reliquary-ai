@@ -330,5 +330,7 @@ pub(crate) fn patch_hash(path: &str, offset: u64, data: &[u8]) -> blake3::Hash {
 
 #[cfg(unix)]
 mod backing;
+#[cfg(target_os = "macos")]
+pub use backing::suggested_usb_mount;
 #[cfg(unix)]
 pub use backing::{DiskObservation, shared_backing};

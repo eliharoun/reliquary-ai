@@ -1,6 +1,23 @@
 //! Disjoint device names alone never prove independence.
 use super::Directory;
 
+/// Read-only first-use suggestion. No mount names enter a command or a path lookup.
+#[cfg(target_os = "macos")]
+pub fn suggested_usb_mount(candidates: &[(&str, &str)]) -> Option<usize> {
+    apple::suggested(candidates)
+}
+
+#[cfg(target_os = "linux")]
+impl Directory {
+    /// A direct USB block device is only a hint, never backup evidence.
+    pub fn usb_storage_hint(&self) -> bool {
+        self.verify().is_ok()
+            && self.writable_hint()
+            && linux::usb(self.identity().device) == Some(true)
+            && self.verify().is_ok()
+    }
+}
+
 /// Local observation only. Never serialize device or partition identifiers.
 pub struct DiskObservation {
     #[cfg(target_os = "macos")]
@@ -231,6 +248,51 @@ mod apple {
 
     #[cfg(target_os = "macos")]
     fn query(args: &[&str]) -> Option<Value> {
+        query_until(
+            args,
+            std::time::Instant::now() + std::time::Duration::from_secs(2),
+        )
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn suggested(candidates: &[(&str, &str)]) -> Option<usize> {
+        use std::time::{Duration, Instant};
+        if candidates.is_empty() {
+            return None;
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let doc = query_until(&["list", "-plist"], deadline)?;
+        let physical = query_until(&["list", "-plist", "physical"], deadline)?;
+        let map = parse(&doc)?;
+        let disks = parse(&physical)?;
+        candidates.iter().take(32).position(|&(id, mount)| {
+            let Some(roots) = map.get(id) else {
+                return false;
+            };
+            let Some(&whole) = roots.first() else {
+                return false;
+            };
+            if roots.len() != 1 || !disks.contains_key(whole) || !mount.starts_with("/Volumes/") {
+                return false;
+            }
+            let Some(volume) = query_until(&["info", "-plist", id], deadline) else {
+                return false;
+            };
+            if volume.get("Internal") != Some(&Value::Bool(false)) {
+                return false;
+            }
+            let Some(info) = query_until(&["info", "-plist", whole], deadline) else {
+                return false;
+            };
+            evidence::suitable(&doc, &physical, &info, &volume, id, mount) == Some(true)
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn query_until(args: &[&str], deadline: std::time::Instant) -> Option<Value> {
+        if std::time::Instant::now() >= deadline {
+            return None;
+        }
         use rustix::fs::{OFlags, fcntl_setfl};
         use std::{
             io::{ErrorKind, Read},
@@ -262,7 +324,7 @@ mod apple {
             let mut pipe = child.stdout.take()?;
             fcntl_setfl(&pipe, OFlags::NONBLOCK).ok()?;
             let mut data = Vec::new();
-            let deadline = Instant::now() + Duration::from_secs(2);
+
             let mut buf = [0; 8192];
             while Instant::now() < deadline && data.len() <= 4 << 20 {
                 match pipe.read(&mut buf) {
@@ -402,6 +464,66 @@ mod linux {
         collections::BTreeSet,
         path::{Path, PathBuf},
     };
+
+    fn direct_usb(devices: &Path, bus: &Path, link: &Path) -> Option<bool> {
+        let device = link.canonicalize().ok()?;
+        if !device.starts_with(devices) || device == devices || !device.is_dir() {
+            return None;
+        }
+        let disk = if device.join("partition").try_exists().ok()? {
+            device.parent()?
+        } else {
+            &device
+        };
+        let parent = disk.parent()?;
+        if parent.file_name()? != "block" || disk.join("slaves").read_dir().ok()?.next().is_some() {
+            return None;
+        }
+        for ancestor in parent.ancestors().take(32) {
+            if ancestor == devices {
+                break;
+            }
+            let subsystem = ancestor.join("subsystem");
+            if subsystem.try_exists().ok()? && subsystem.canonicalize().ok()? == bus {
+                return Some(true);
+            }
+        }
+        Some(false)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn usb(dev: u64) -> Option<bool> {
+        let name = format!("{}:{}", rustix::fs::major(dev), rustix::fs::minor(dev));
+        direct_usb(
+            Path::new("/sys/devices"),
+            Path::new("/sys/bus/usb"),
+            &Path::new("/sys/dev/block").join(name),
+        )
+    }
+
+    #[test]
+    fn usb_hint_requires_a_direct_disk_and_usb_subsystem() -> std::io::Result<()> {
+        use std::{fs, os::unix::fs::symlink};
+        let tmp = std::env::temp_dir()
+            .canonicalize()?
+            .join(uuid::Uuid::now_v7().to_string());
+        let devices = tmp.join("devices");
+        let bus = tmp.join("usb");
+        let disk = devices.join("drive/block/sdb");
+        let part = disk.join("sdb1");
+        fs::create_dir_all(disk.join("slaves"))?;
+        fs::create_dir(&part)?;
+        fs::write(part.join("partition"), b"1")?;
+        fs::create_dir(&bus)?;
+        assert_eq!(direct_usb(&devices, &bus, &part), Some(false));
+        symlink(&bus, devices.join("drive/subsystem"))?;
+        assert_eq!(direct_usb(&devices, &bus, &part), Some(true));
+        assert_eq!(direct_usb(&devices, &bus, &disk), Some(true));
+        symlink(&part, disk.join("slaves/stacked"))?;
+        assert_eq!(direct_usb(&devices, &bus, &part), None);
+        assert_eq!(direct_usb(&devices, &bus, &tmp), None);
+        fs::remove_dir_all(tmp)
+    }
 
     // Follow kernel block mappings, including partitions of stacked devices.
     // Bound both the graph size and the symlink destinations.

@@ -7,6 +7,7 @@ use std::path::Path;
 pub struct StorageHint {
     pub mount: String,
     pub free: u64,
+    pub recommended: bool,
 }
 
 fn suitable(path: &str) -> bool {
@@ -32,6 +33,7 @@ fn apple(line: &str) -> Option<StorageHint> {
     (rlq_vault::paths::component(label) && suitable(mount)).then(|| StorageHint {
         mount: mount.into(),
         free,
+        recommended: false,
     })
 }
 
@@ -53,10 +55,29 @@ fn volumes() -> Vec<StorageHint> {
     if !output.status.success() {
         return vec![];
     }
-    output
+    let mut rows = output
         .stdout
         .split(|&b| b == b'\n')
-        .filter_map(|row| apple(std::str::from_utf8(row).ok()?))
+        .filter_map(|row| {
+            let line = std::str::from_utf8(row).ok()?;
+            let id = line.split_whitespace().next()?.strip_prefix("/dev/")?;
+            Some((id, apple(line)?))
+        })
+        .take(128)
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|(_, hint)| std::cmp::Reverse(hint.free));
+    let candidates = rows
+        .iter()
+        .take_while(|(_, h)| h.free > 2u64 << 30)
+        .map(|(id, h)| (*id, h.mount.as_str()))
+        .collect::<Vec<_>>();
+    let suggestion = rlq_vault::fsx::suggested_usb_mount(&candidates);
+    rows.into_iter()
+        .enumerate()
+        .map(|(i, (_, mut hint))| {
+            hint.recommended = suggestion == Some(i);
+            hint
+        })
         .collect()
 }
 
@@ -130,11 +151,13 @@ fn volumes() -> Vec<StorageHint> {
         .take(32)
         .filter(|mount| unstacked(&rows, mount))
         .filter_map(|mount| {
-            let (_, free) = Directory::absolute(Path::new(&mount))
-                .ok()?
-                .available()
-                .ok()?;
-            Some(StorageHint { mount, free })
+            let dir = Directory::absolute(Path::new(&mount)).ok()?;
+            let (_, free) = dir.available().ok()?;
+            Some(StorageHint {
+                mount,
+                free,
+                recommended: free > 2u64 << 30 && dir.usb_storage_hint(),
+            })
         })
         .collect()
 }
@@ -144,13 +167,24 @@ fn volumes() -> Vec<StorageHint> {
     vec![]
 }
 
+fn rank(hints: &mut Vec<StorageHint>) {
+    hints.sort_by_key(|v| std::cmp::Reverse(v.free));
+    let mut selected = false;
+    for hint in hints.iter_mut() {
+        hint.recommended = !selected && hint.recommended && hint.free > 2u64 << 30;
+        selected |= hint.recommended;
+    }
+    hints.sort_by_key(|v| !v.recommended);
+    hints.truncate(12);
+}
+
 pub fn storage_hints() -> Vec<StorageHint> {
     let mut hints = volumes();
-    hints.sort_by_key(|v| std::cmp::Reverse(v.free));
-    hints.truncate(12);
+    rank(&mut hints);
     if let Ok((_, free)) = Directory::absolute(Path::new("/")).and_then(|dir| dir.available()) {
         hints.push(StorageHint {
             mount: "/".into(),
+            recommended: false,
             free,
         });
     }
@@ -160,6 +194,34 @@ pub fn storage_hints() -> Vec<StorageHint> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pick_only_one_supported_drive_above_reserve() {
+        let hint = |free: u64, recommended| StorageHint {
+            mount: free.to_string(),
+            free: free << 30,
+            recommended,
+        };
+        let mut rows = vec![
+            hint(2, true),
+            hint(9, true),
+            hint(500, false),
+            hint(4, true),
+        ];
+        rank(&mut rows);
+        assert_eq!(
+            rows,
+            [
+                hint(9, true),
+                hint(500, false),
+                hint(4, false),
+                hint(2, false)
+            ]
+        );
+        let mut none = vec![hint(2, true), hint(10, false)];
+        rank(&mut none);
+        assert!(!none.iter().any(|h| h.recommended));
+    }
+
     #[test]
     fn filter_mounts() {
         let row = "/dev/disk4s1 123456 10 23456 10%   /Volumes/Travel Data";

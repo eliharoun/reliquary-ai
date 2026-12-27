@@ -494,6 +494,12 @@ impl Stamp {
 }
 
 impl Directory {
+    #[cfg(target_os = "linux")]
+    pub(super) fn writable_hint(&self) -> bool {
+        fs::fstatfs(&self.file).is_ok_and(|info| matches!(info.f_type as u64, 0xef53 | 0x58465342))
+            && fs::fstatvfs(&self.file)
+                .is_ok_and(|info| !info.f_flag.contains(fs::StatVfsMountFlags::RDONLY))
+    }
     pub(crate) fn controlled(&self) -> Result<()> {
         self.private()?;
         #[cfg(target_os = "macos")]

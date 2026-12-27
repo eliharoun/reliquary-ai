@@ -388,13 +388,20 @@ fn menu_command(o: &Options, index: usize) -> Result<Option<Cmd>> {
 }
 fn first_path() -> Result<PathBuf> {
     emit(true, &t("storage-heading"))?;
-    for hint in storage_hints() {
+    let hints = storage_hints();
+    for hint in &hints {
+        if hint.recommended {
+            emit(true, &t("storage-suggested"))?;
+        }
         emit(
             true,
             &format!("{}  {:.2} GB", safe(&hint.mount), hint.free as f64 / 1e9),
         )?;
     }
-    for key in ["storage-tip", "storage-note", "storage-cancel"] {
+    if !hints.iter().any(|hint| hint.recommended) {
+        emit(true, &t("storage-tip"))?;
+    }
+    for key in ["storage-note", "storage-cancel"] {
         emit(true, &t(key))?;
     }
     let path = line("choose-path")?;
