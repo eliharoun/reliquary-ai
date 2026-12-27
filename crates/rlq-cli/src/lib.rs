@@ -386,11 +386,21 @@ fn emit(err: bool, s: &str) -> Result<()> {
     r.map_err(|_| Fault::Storage)
 }
 fn safe(s: &str) -> String {
-    s.chars()
-        .filter(|c| {
-            !c.is_control() && !matches!(*c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
-        })
-        .collect()
+    let mut shown = String::with_capacity(s.len());
+    for c in s.chars() {
+        // These controls are all in the BMP. JSON escapes also keep the
+        // human-readable details view parseable without changing field values.
+        if c.is_control()
+            || matches!(c,
+            '\u{061c}' | '\u{200e}' | '\u{200f}' |
+            '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        {
+            shown.push_str(&format!("\\u{:04x}", c as u32));
+        } else {
+            shown.push(c);
+        }
+    }
+    shown
 }
 fn show_helper_runs(lines: &mut Vec<String>, item: &Value) {
     for run in item
@@ -2314,4 +2324,20 @@ fn storage_errors_keep_the_public_code_and_distinct_advice() {
         assert_ne!(t(key), key);
         assert_eq!(json!(Fault::StorageIssue(issue)), json!("STORAGE"));
     }
+}
+
+#[test]
+fn display_fields_keep_direction_and_line_controls_visible() -> serde_json::Result<()> {
+    let raw =
+        "模型\u{061c}\u{200e}\u{200f}\u{2028}\u{2029}\u{202e}\u{2066}\u{2069}\u{0085}\u{001b}é";
+    let shown = safe(raw);
+    assert_eq!(
+        shown,
+        r"模型\u061c\u200e\u200f\u2028\u2029\u202e\u2066\u2069\u0085\u001bé"
+    );
+    let data = json!({"name":raw,"other":"a\nb"});
+    let pretty = safe_json(&data);
+    assert!(pretty.contains(r"\u2028\u2029"));
+    assert_eq!(serde_json::from_str::<Value>(&pretty)?, data);
+    Ok(())
 }
