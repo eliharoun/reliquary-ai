@@ -23,6 +23,38 @@ const GB: u64 = 1_000_000_000;
 const RESERVE: u64 = 2 << 30;
 pub(crate) mod ratings;
 
+fn fresh_candidate(item: &CopyEstimate) -> bool {
+    !item.proposed
+        && item
+            .target_mode
+            .as_ref()
+            .is_none_or(|mode| *mode == CopyMode::Create)
+}
+
+// Each missing priority copy has equal value. Taking the smallest first
+// maximises their count, then minimises bytes before choosing new material.
+fn reserve_priority(items: &mut [CopyEstimate], remaining: &mut u64) -> Result<()> {
+    if items.len() > 128 {
+        return Err(Fault::Unsupported);
+    }
+    let mut candidates = items
+        .iter_mut()
+        .filter(|r| r.high_priority && fresh_candidate(r))
+        .collect::<Vec<_>>();
+    candidates.sort_by(|a, b| (a.peak_bytes, &a.content_id).cmp(&(b.peak_bytes, &b.content_id)));
+    for item in candidates {
+        if item.peak_bytes == 0 {
+            return Err(Fault::Invalid);
+        }
+        let Some(left) = remaining.checked_sub(item.peak_bytes) else {
+            break;
+        };
+        item.proposed = true;
+        *remaining = left;
+    }
+    Ok(())
+}
+
 // Select a bounded set of unique backup candidates. The caller sorts by
 // canonical content ID. Rounded costs can never understate actual bytes.
 fn choose(items: &[CopyEstimate], bytes: u64, protection: bool) -> Result<Vec<usize>> {
@@ -32,12 +64,7 @@ fn choose(items: &[CopyEstimate], bytes: u64, protection: bool) -> Result<Vec<us
     let values = items
         .iter()
         .map(|item| {
-            if item.proposed
-                || item
-                    .target_mode
-                    .as_ref()
-                    .is_some_and(|mode| *mode != CopyMode::Create)
-            {
+            if !fresh_candidate(item) {
                 None
             } else {
                 Some((
@@ -204,11 +231,6 @@ impl Context {
                 .recovery_bytes()
                 .checked_add(index.checked_mul(2).ok_or(Fault::Invalid)?)
                 .ok_or(Fault::Invalid)?;
-            let mut peak = m
-                .total_bytes
-                .checked_add(repair)
-                .and_then(|n| n.checked_add(index))
-                .ok_or(Fault::Invalid)?;
             if v.id != source.id || v.root.identity() != source.root.identity() {
                 return Err(Fault::Changed);
             }
@@ -216,20 +238,24 @@ impl Context {
             let mut target_mode = None;
             let mut allocated_bytes = None;
             let data_bytes = m.total_bytes;
-            let mut separate_cost = peak;
+            let unit = destination.as_ref().map_or(1, |(_, unit, ..)| *unit);
+            let rounded = allocated(&dir, unit, 0, &mut 100_000)?;
+            let history = disk::GenerationCopy::source_summary(&v, &local, &check.pin)?;
+            let history_bytes = history.as_ref().map_or(0, |(size, _)| *size);
+            let copy_bytes = data_bytes
+                .checked_add(history_bytes)
+                .ok_or(Fault::Invalid)?;
+            let separate_cost = rounded
+                .checked_add(index.checked_next_multiple_of(unit).ok_or(Fault::Invalid)?)
+                .and_then(|n| n.checked_add(history_bytes.checked_next_multiple_of(unit)?))
+                .and_then(|n| n.checked_add(64 << 20))
+                .ok_or(Fault::Invalid)?
+                .max(fresh_copy_peak(copy_bytes)?);
+            let mut peak = separate_cost;
             let mut peer = None;
             let source_check;
-            if let Some((dst, unit, _, path)) = &destination {
-                let rounded = allocated(&dir, *unit, 0, &mut 100_000)?;
+            if let Some((dst, _, _, path)) = &destination {
                 allocated_bytes = Some(rounded);
-                separate_cost = rounded
-                    .checked_add(
-                        index
-                            .checked_next_multiple_of(*unit)
-                            .ok_or(Fault::Invalid)?,
-                    )
-                    .and_then(|n| n.checked_add(64 << 20))
-                    .ok_or(Fault::Invalid)?;
                 let backup = self.backup_from((v, dir, m, check), path, &[])?;
                 if backup.dst.id != dst.id
                     || backup.dst.root.identity() != dst.root.identity()
@@ -251,7 +277,7 @@ impl Context {
             } else {
                 source_check = check;
             }
-            snapshots.push((location, source_check, peer));
+            snapshots.push((location, source_check, peer, history));
             if group.high_priority {
                 costs.insert(group.content_id.clone(), separate_cost);
             }
@@ -269,7 +295,10 @@ impl Context {
             });
         }
         copies.sort_by(|a, b| a.content_id.cmp(&b.content_id));
-        for (location, check, peer) in snapshots {
+        for (location, check, peer, history) in snapshots {
+            if disk::GenerationCopy::source_summary(&source, &local, &check.pin)? != history {
+                return Err(Fault::Changed);
+            }
             let (group, leaf) = location.split_once('/').ok_or(Fault::Changed)?;
             check
                 .verify_snapshot(&source, &local, &source.models.child(group)?.child(leaf)?)
@@ -345,15 +374,7 @@ impl Context {
         let budget = budget.saturating_sub(cost);
         let mut remaining = budget;
         if reserve_copies && !broad {
-            for i in choose(&copies, remaining, true)? {
-                let item = copies.get_mut(i).ok_or(Fault::Invalid)?;
-                if item.high_priority {
-                    item.proposed = true;
-                    remaining = remaining
-                        .checked_sub(item.peak_bytes)
-                        .ok_or(Fault::Invalid)?;
-                }
-            }
+            reserve_priority(&mut copies, &mut remaining)?;
         }
         let (mut new_peak_bytes, uncovered) =
             ratings::select(&mut recommendations, &uses, remaining)?;
@@ -432,6 +453,20 @@ fn protection_and_rounding() -> Result<()> {
         peak_bytes: size,
         proposed: false,
     };
+    let mut small = [
+        item(25, true),
+        item(31, true),
+        item(25, true),
+        item(1, false),
+        item(25, true),
+    ];
+    for (row, id) in small.iter_mut().zip(["c", "d", "a", "e", "b"]) {
+        row.content_id = id.into();
+    }
+    let mut remaining = 50;
+    reserve_priority(&mut small, &mut remaining)?;
+    assert_eq!(remaining, 0);
+    assert_eq!(small.map(|r| r.proposed), [false, false, true, false, true]);
     let rows = [item(GB + 1, true), item(1, false), item(1, false)];
     assert_eq!(choose(&rows, 2 * GB, true)?, vec![0]);
     assert_eq!(choose(&rows, 2 * GB, false)?, vec![1, 2]);

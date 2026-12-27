@@ -103,10 +103,19 @@ def copied_history(root,vault,auto,older,proof,write,state,check,drill):
     saved=json.loads(state.read_bytes())["generations"]
     write(dict(proof,transcript="private"))
     private=json.loads(state.read_bytes())["generations"]
+    def projected():
+        report=cli(vault,"save","--plan","3GB","--for","coding")
+        row,=report["copies"]
+        assert "transcript" not in json.dumps(report)
+        return row["peak_bytes"]
+    without=projected()
     state.write_text(json.dumps(dict(extra="private",generations=private+saved)))
     plan=cli(vault,*args,"--dry-run")
     summary=plan["backup"]["generation_copy"]
     assert summary["count"]==1 and summary["bytes"]>0
+    with_history=projected()
+    assert with_history>=plan["peak_bytes"]
+    assert summary["bytes"]<=with_history-without<=2*summary["bytes"]
     assert cli(vault,"copy",backup,"--dry-run")["batch"][0]["backup"]["generation_copy"]==summary
     path=root/"copy-approval.json"
     path.write_text(json.dumps(plan))

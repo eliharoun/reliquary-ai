@@ -29,6 +29,14 @@ def exercise(root):
     assert result["refresh_required"] and result["engine_bytes"] is None
     assert result["observed_utc"]=="2026-12-26" and not result["uncovered"]
     assert result["copies"][0]["proposed"]
+    tight=plan(3,"coding")
+    copy,=tight["copies"]
+    assert copy["proposed"], copy
+    assert copy["peak_bytes"]>=2*copy["data_bytes"]+(64<<20)
+    assert tight["extra_device_bytes"]==copy["peak_bytes"]+tight["reserve_bytes"]
+    assert tight["reserve_bytes"]+copy["peak_bytes"]<=tight["capacity_bytes"]
+    assert tight["uncovered"]==["coding"]
+    assert not plan(2,"coding")["copies"][0]["proposed"]
     rows=result["recommendations"]
     assert len(rows)==4 and len({r["repo"] for r in rows})==4
     assert sorted(g for r in rows for g in r["covers"])==result["uses"]

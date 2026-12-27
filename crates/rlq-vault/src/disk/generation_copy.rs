@@ -188,6 +188,30 @@ impl GenerationCopy {
         if maybe(dst.state.read(&name))?.is_some() {
             return Ok(None);
         }
+        Ok(
+            Self::portable_data(src, local, pin)?.map(|(count, data)| Self {
+                data,
+                count,
+                pin: pin.clone(),
+                destination: dst.id,
+            }),
+        )
+    }
+    /// The signed history that would accompany a copy to an empty vault.
+    pub fn source_summary(
+        src: &Vault,
+        local: &Directory,
+        pin: &Pin,
+    ) -> Result<Option<(u64, String)>> {
+        Ok(Self::portable_data(src, local, pin)?
+            .map(|(_, data)| (data.len() as u64, records::digest(&data))))
+    }
+    fn portable_data(
+        src: &Vault,
+        local: &Directory,
+        pin: &Pin,
+    ) -> Result<Option<(usize, Vec<u8>)>> {
+        ensure(src.id == pin.vault)?;
         let rows = entries(src, local, pin.model)?
             .into_iter()
             .map(|(_, row)| row)
@@ -198,12 +222,7 @@ impl GenerationCopy {
         ensure(local.pin(src.id, pin.model)?.as_ref() == Some(pin))?;
         let data = serde_json::to_vec(&json!({"generations":rows})).map_err(|_| BAD)?;
         ensure(data.len() as u64 <= LIMIT)?;
-        Ok(Some(Self {
-            data,
-            count: rows.len(),
-            pin: pin.clone(),
-            destination: dst.id,
-        }))
+        Ok(Some((rows.len(), data)))
     }
     pub fn summary(&self) -> (usize, u64, String) {
         (
