@@ -224,14 +224,13 @@ impl Browser {
         }
         let login = path == "/chat/session";
         if !login {
-            let token = one("cookie")?
-                .and_then(|v| v.strip_prefix("rlq="))
-                .ok_or(Denied::Forbidden)?;
+            let cookies = one("cookie")?.ok_or(Denied::Forbidden)?;
+            let page = one("x-rlq-page")?.ok_or(Denied::Forbidden)?;
             if !self
                 .session
                 .lock()
                 .map_err(|_| Denied::Forbidden)?
-                .allows(origin, token)
+                .allows(origin, cookies, page)
             {
                 return Err(Denied::Forbidden);
             }
@@ -261,11 +260,16 @@ impl Browser {
             if json != serde_json::json!({}) {
                 return Err(Denied::BadRequest);
             }
-            self.session.lock().map_err(|_| Denied::Forbidden)?.close();
+            let mut session = self.session.lock().map_err(|_| Denied::Forbidden)?;
+            session.close();
             let mut response = reply(StatusCode::NO_CONTENT, TEXT, Body::empty());
             response.headers_mut().insert(
                 "set-cookie",
-                HeaderValue::from_static("rlq=; HttpOnly; SameSite=Strict; Path=/chat; Max-Age=0"),
+                HeaderValue::from_str(&format!(
+                    "{}=; HttpOnly; SameSite=Strict; Path=/chat; Max-Age=0",
+                    session.cookie_name
+                ))
+                .map_err(|_| Denied::Forbidden)?,
             );
             return Ok(Action::Response(response));
         }
@@ -291,15 +295,17 @@ impl Browser {
             .get("ticket")
             .and_then(Value::as_str)
             .ok_or(Denied::BadRequest)?;
-        let cookie = self
-            .session
-            .lock()
-            .map_err(|_| Denied::Forbidden)?
-            .exchange(origin, token, Instant::now())?;
+        let mut session = self.session.lock().map_err(|_| Denied::Forbidden)?;
+        let cookie = session.exchange(origin, token, Instant::now())?;
+        let mut page =
+            HeaderValue::from_str(session.page.as_ref().ok_or(Denied::Forbidden)?.as_str())
+                .map_err(|_| Denied::Forbidden)?;
+        page.set_sensitive(true);
         let mut response = reply(StatusCode::NO_CONTENT, TEXT, Body::empty());
         let mut header = HeaderValue::from_str(&cookie).map_err(|_| Denied::Forbidden)?;
         header.set_sensitive(true);
         response.headers_mut().insert("set-cookie", header);
+        response.headers_mut().insert("x-rlq-page", page);
         if self.history.is_some() {
             response
                 .headers_mut()

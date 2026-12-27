@@ -17,6 +17,8 @@ pub struct Session {
     origin: String,
     ticket: Option<Zeroizing<String>>,
     cookie: Option<Zeroizing<String>>,
+    page: Option<Zeroizing<String>>,
+    cookie_name: String,
     created: Instant,
 }
 impl Session {
@@ -28,6 +30,8 @@ impl Session {
             origin: format!("http://127.0.0.1:{port}"),
             ticket: Some(Zeroizing::new(secret()?)),
             cookie: None,
+            page: None,
+            cookie_name: format!("rlq-{port}"),
             created: now,
         })
     }
@@ -54,13 +58,36 @@ impl Session {
             return Err(Denied::Forbidden);
         }
         self.ticket = None;
-        let key = secret()?;
-        let header = format!("rlq={key}; HttpOnly; SameSite=Strict; Path=/chat");
-        self.cookie = Some(Zeroizing::new(key));
+        let key = Zeroizing::new(secret()?);
+        let page = Zeroizing::new(secret()?);
+        if key == page || key.as_str() == token || page.as_str() == token {
+            return Err(Denied::Entropy);
+        }
+        let header = format!(
+            "{}={}; HttpOnly; SameSite=Strict; Path=/chat",
+            self.cookie_name,
+            key.as_str()
+        );
+        self.cookie = Some(key);
+        self.page = Some(page);
         Ok(header)
     }
-    pub fn allows(&self, origin: &str, cookie: &str) -> bool {
+    pub fn allows(&self, origin: &str, cookies: &str, page: &str) -> bool {
+        let mut values = cookies.split(';').filter_map(|part| {
+            let (name, value) = part.trim_start().split_once('=')?;
+            (name == self.cookie_name).then_some(value)
+        });
+        let Some(cookie) = values.next() else {
+            return false;
+        };
+        if values.next().is_some() {
+            return false;
+        }
         origin == self.origin
+            && self
+                .page
+                .as_ref()
+                .is_some_and(|key| bool::from(key.as_bytes().ct_eq(page.as_bytes())))
             && self
                 .cookie
                 .as_ref()
@@ -68,6 +95,7 @@ impl Session {
     }
     pub fn close(&mut self) {
         self.cookie = None;
+        self.page = None;
         self.ticket = None
     }
 }
@@ -181,11 +209,13 @@ fn f24_private_session() -> Result<(), Denied> {
     let header = session.exchange(origin, token, now)?;
     assert!(header.ends_with("; HttpOnly; SameSite=Strict; Path=/chat"));
     assert!(session.exchange(origin, token, now).is_err());
-    let key = session.cookie.clone().ok_or(Denied::Forbidden)?;
-    assert!(session.allows(origin, &key));
-    assert!(!session.allows("null", &key));
+    let key = header.split(';').next().ok_or(Denied::Forbidden)?;
+    let page = session.page.clone().ok_or(Denied::Forbidden)?;
+    assert!(!session.allows(origin, key, token));
+    assert!(session.allows(origin, key, &page));
+    assert!(!session.allows("null", key, &page));
     session.close();
-    assert!(!session.allows(origin, &key));
+    assert!(!session.allows(origin, key, &page));
     let mut s = Session::new(8642, now)?;
     let ticket = s.ticket.clone().ok_or(Denied::Forbidden)?;
     assert!(

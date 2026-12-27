@@ -766,6 +766,9 @@ rlq run MODEL --engine ollama --provider-folder "$STORE" \
 
 Check the tag and type the displayed service address to allow this
 session. Open the one-time browser link privately within one minute.
+Use the tab that opened the link. The server checks both its private
+cookie and a second value kept in that page. Reloading the page loses
+that value. Stop the session in the terminal and start a new one to reconnect.
 End the session on the page or press Ctrl+C in the terminal. Closing the
 tab alone may leave the listener running until the one-hour limit.
 Terminal chat accepts `/help`, `/new`, `/save` and `/quit`. To save a

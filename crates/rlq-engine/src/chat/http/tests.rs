@@ -99,11 +99,40 @@ async fn exercise(enabled: bool) -> io::Result<()> {
             .strip_suffix("; HttpOnly; SameSite=Strict; Path=/chat")
             .ok_or(io::ErrorKind::InvalidData)?
     );
+    let cookie_only = post("reply", &origin, r#"{"prompt":"test"}"#, &cookie);
+    assert!(
+        exchange(&mut server, addr, cookie_only)
+            .await?
+            .starts_with("HTTP/1.1 403 ")
+    );
+    let page = session
+        .lines()
+        .find_map(|s| s.strip_prefix("x-rlq-page: "))
+        .ok_or(io::ErrorKind::InvalidData)?;
+    assert_eq!(page.len(), 64);
+    assert!(!cookie.contains(page) && !value.contains(ticket));
+    assert!(value.starts_with(&format!("rlq-{}=", addr.port())));
+    let pair = value.split(';').next().ok_or(io::ErrorKind::InvalidData)?;
+    let cookie = format!("Cookie: rlq-0=other; {pair}; another=test\r\nX-Rlq-Page: {page}\r\n");
     let save = r#"{"turns":[["test","<b>hello</b>�end"]]}"#;
     assert_eq!(session.contains("x-rlq-history: review"), enabled);
     let prompt = r#"{"prompt":"test"}"#;
     for invalid in [
         login,
+        post("reply", &origin, prompt, &cookie.replace(page, ticket)),
+        post(
+            "reply",
+            &origin,
+            prompt,
+            &cookie.replace(pair, &format!("{pair}; {pair}")),
+        ),
+        post(
+            "reply",
+            &origin,
+            prompt,
+            &format!("{cookie}X-Rlq-Page: {page}\r\n"),
+        ),
+        post("reply", &origin, prompt, &format!("X-Rlq-Page: {page}\r\n")),
         post("save", &origin, save, &cookie),
         post("close", "null", "{}", &cookie),
         post("close", &origin, "{}", ""),
@@ -135,6 +164,7 @@ async fn exercise(enabled: bool) -> io::Result<()> {
         response.starts_with("HTTP/1.1 200 ") && response.contains("text/plain; charset=utf-8")
     );
     assert!(response.contains("<b>hello</b>") && response.contains("�end"));
+    assert!(!response.contains(page));
     assert!(!response.contains("secret-reasoning") && !response.contains(ticket));
     for invalid in [
         post("save", "null", save, &cookie),

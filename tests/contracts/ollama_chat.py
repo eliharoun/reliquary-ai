@@ -152,6 +152,9 @@ def exercise(root, vault, run, report, data, binary):
                     login, _ = post("session", dict(ticket=link.group(2).decode()), 204)
                     assert (login.getheader("x-rlq-history")=="review") == enabled
                     headers["Cookie"] = login.getheader("set-cookie").split(";")[0]
+                    post("close",{},403)
+                    headers["X-Rlq-Page"]=login.getheader("x-rlq-page")
+                    assert re.fullmatch("[0-9a-f]{64}",headers["X-Rlq-Page"])
                     if mode == "revoke-browser":
                         before = len(chats)
                         pin.rename(revoked)

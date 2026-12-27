@@ -237,7 +237,15 @@ The fixture gives no evidence for a particular upstream model, client or engine.
 
 The development browser listener uses an ephemeral IPv4 loopback port,
 the fixed embedded page, a one-minute single-use fragment ticket and a
-session-only HttpOnly cookie. Each prompt goes through the validated chat
+session-only HttpOnly cookie. Name the cookie for the listener port so
+two active chats do not overwrite one another. A cookie alone cannot
+establish possession of the original page. On a valid exchange return a
+separate random 256-bit value in the sensitive X-Rlq-Page response header.
+Keep it in page memory only. Require exactly one such request header and
+one matching session cookie for replies, save and close. Check the exact
+origin independently. The link, cookie and page value cannot substitute
+for each other. Closing invalidates both values on the server. Hiding the
+page during navigation clears its local value. Each prompt goes through the validated chat
 route. The backend supplies structured events. Only visible text deltas
 reach the page, limited to 64 KiB per delta and 1 MiB per response. The
 listener requires a single text choice, an explicit stop and a clean end

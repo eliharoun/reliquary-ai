@@ -1,4 +1,5 @@
 (async () => {
+  let proof = "";
   let ticket = location.hash.slice(1);
   history.replaceState(null, "", "/");
   const el = id => document.getElementById(id);
@@ -15,7 +16,7 @@
   const post = async (route, body, signal) => {
     const response = await fetch(route, {
       method: "POST", signal, body: JSON.stringify(body), redirect: "error",
-      headers: {"Content-Type": "application/json"}, cache: "no-store",
+      headers: {"Content-Type": "application/json", ...(proof ? {"X-Rlq-Page":proof} : {})}, cache: "no-store",
       mode: "same-origin", credentials: "same-origin", referrerPolicy: "no-referrer"
     });
     if (!response.ok) throw Error();
@@ -42,6 +43,7 @@
       if (response.status !== 204) throw Error();
       el("closed").hidden = false;
     } catch { stop(); }
+    finally { proof = ""; }
   };
   save.onclick = async () => {
     if (!authenticated || !historyOn || active || save.disabled || !turns.length) return;
@@ -64,7 +66,7 @@
       }
     }
   };
-  globalThis.addEventListener?.("pagehide", clear);
+  globalThis.addEventListener?.("pagehide", () => { authenticated = false; proof = ""; clear(); });
   document.querySelector("form").onsubmit = async event => {
     event.preventDefault();
     if (send.disabled || !input.value.trim()) return;
@@ -107,6 +109,9 @@
   try {
     if (!/^[a-f0-9]{64}$/.test(ticket)) throw Error();
     const login = await post("/chat/session", {ticket});
+    const page = login.headers.get("x-rlq-page");
+    if (!/^[a-f0-9]{64}$/.test(page) || page === ticket) throw Error();
+    proof = page;
     historyOn = login.headers.get("x-rlq-history") === "review";
     el("history").hidden = !historyOn;
     authenticated = true;

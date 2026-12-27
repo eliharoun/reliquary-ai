@@ -14,6 +14,12 @@ await vm.runInNewContext(readFileSync("crates/rlq-actions/chat/chat.js","utf8"),
     events.push(url);
     assert.equal(opts.mode,"same-origin");
     assert.equal(opts.redirect,"error");
+    if(url==="/chat/session"){
+      assert.equal(opts.headers["X-Rlq-Page"],undefined);
+      return new Response(null,{status:204,headers:{"x-rlq-page":"b".repeat(64)}});
+    }
+    assert.equal(opts.headers["X-Rlq-Page"],"b".repeat(64));
+    assert(!opts.body.includes("b".repeat(64)));
     if(url==="/chat/close")return new Response(null,{status:204});
     if(url==="/chat/reply"){
       bodies.push(JSON.parse(opts.body));
