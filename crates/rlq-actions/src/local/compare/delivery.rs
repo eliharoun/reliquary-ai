@@ -1,5 +1,6 @@
 //! No file paths, report bytes or HTML supplied by a caller.
 use super::*;
+use rlq_vault::fsx::Stamp;
 
 pub(in crate::local) struct Bundle {
     input: Input,
@@ -105,22 +106,75 @@ impl Bundle {
         let temporary = format!(".comparison-{id}.partial");
         let folder = local.mkdir(&temporary)?;
         folder.require_local_write()?;
+        let mut stamps = Vec::new();
         for (path, raw) in &self.data {
             folder.put_new(path, raw)?;
-            let mut actual = Vec::new();
-            folder
-                .read(path)?
-                .take(raw.len() as u64 + 1)
-                .read_to_end(&mut actual)
-                .map_err(|_| Fault::Storage)?;
-            if &actual != raw {
+            stamps.push(Stamp::read(&folder.read(path)?)?);
+        }
+        self.finish(local, id, &folder, &stamps)
+    }
+
+    fn verify_files(&self, folder: &Directory, stamps: &[Stamp]) -> Result<()> {
+        folder.require_local_write()?;
+        if stamps.len() != self.data.len()
+            || folder.entries()?
+                != [
+                    ("report.html".to_owned(), false),
+                    ("report.json".to_owned(), false),
+                ]
+        {
+            return Err(Fault::Changed);
+        }
+        for ((path, _), stamp) in self.data.iter().zip(stamps) {
+            folder.require_private_data(path)?;
+            if Stamp::read(&folder.read(path)?)? != *stamp {
+                return Err(Fault::Changed);
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(
+        &self,
+        local: &Directory,
+        id: Uuid,
+        folder: &Directory,
+        stamps: &[Stamp],
+    ) -> Result<()> {
+        self.verify_files(folder, stamps)?;
+        let mut buffer = vec![0; 65536];
+        for ((path, raw), stamp) in self.data.iter().zip(stamps) {
+            let mut file = folder.read(path)?;
+            if Stamp::read(&file)? != *stamp {
+                return Err(Fault::Changed);
+            }
+            for expected in raw.chunks(buffer.len()) {
+                let part = buffer.get_mut(..expected.len()).ok_or(Fault::Invalid)?;
+                file.read_exact(part).map_err(|_| Fault::Storage)?;
+                if part != expected {
+                    return Err(Fault::Damage);
+                }
+            }
+            if file.read(&mut buffer).map_err(|_| Fault::Storage)? != 0 {
                 return Err(Fault::Damage);
+            }
+            if Stamp::read(&file)? != *stamp {
+                return Err(Fault::Changed);
             }
         }
         local.require_local_write()?;
-        folder.require_local_write()?;
-        local.promote(&temporary, folder.identity(), local, &name(id))?;
-        Ok(())
+        self.verify_files(folder, stamps)?;
+        local.promote(
+            &format!(".comparison-{id}.partial"),
+            folder.identity(),
+            local,
+            &name(id),
+        )?;
+        let saved = local.child(&name(id))?;
+        if saved.identity() != folder.identity() {
+            return Err(Fault::Changed);
+        }
+        self.verify_files(&saved, stamps)
     }
 }
 
@@ -128,6 +182,69 @@ impl Bundle {
 mod tests {
     use super::*;
     use std::os::unix::fs::{PermissionsExt, symlink};
+    #[test]
+    fn f28_refuse_unreviewed_report_files() -> Result<()> {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .map_err(|_| Fault::Storage)?;
+        let root = Directory::absolute(&root)?;
+        let dir_name = format!("rlq-report-{}", Uuid::now_v7());
+        let local = root.mkdir(&dir_name)?;
+        let bundle = Bundle {
+            input: Input::SaveComparison {
+                blind: true,
+                ranking: vec![],
+            },
+            data: [
+                ("report.json", vec![1; 65537]),
+                ("report.html", vec![2; 77]),
+            ],
+        };
+        for change in ["extra", "replacement", "permissions", "content", "suffix"] {
+            let id = Uuid::now_v7();
+            let temporary = format!(".comparison-{id}.partial");
+            let folder = local.mkdir(&temporary)?;
+            let mut stamps = vec![];
+            for (path, raw) in &bundle.data {
+                let mut data = raw.clone();
+                if *path == "report.json" {
+                    match change {
+                        "content" => *data.last_mut().ok_or(Fault::Invalid)? = 4,
+                        "suffix" => data.push(3),
+                        _ => {}
+                    }
+                }
+                folder.put_new(path, &data)?;
+                stamps.push(Stamp::read(&folder.read(path)?)?);
+            }
+            match change {
+                "extra" => folder.put_new("other.html", b"unexpected")?,
+                "replacement" => {
+                    let path = std::env::temp_dir()
+                        .join(&dir_name)
+                        .join(&temporary)
+                        .join("report.html");
+                    std::fs::rename(&path, path.with_extension("old"))
+                        .map_err(|_| Fault::Storage)?;
+                    folder.put_new("report.html", &[2; 77])?;
+                    std::fs::remove_file(path.with_extension("old")).map_err(|_| Fault::Storage)?;
+                }
+                "permissions" => folder
+                    .read("report.html")?
+                    .set_permissions(std::fs::Permissions::from_mode(0o644))
+                    .map_err(|_| Fault::Storage)?,
+                _ => {}
+            }
+            assert!(
+                bundle.finish(&local, id, &folder, &stamps).is_err(),
+                "{change}"
+            );
+            assert!(local.child(&name(id)).is_err());
+            assert_eq!(local.child(&temporary)?.identity(), folder.identity());
+        }
+        std::fs::remove_dir_all(std::env::temp_dir().join(dir_name)).map_err(|_| Fault::Storage)?;
+        Ok(())
+    }
     #[test]
     fn f28_review_publish_lock_and_replay() -> Result<()> {
         let root = std::env::temp_dir()
