@@ -132,6 +132,7 @@ fn leader() -> Test {
     if Path::new("../session").exists()
         || Path::new("../health").exists()
         || Path::new("../redirect").exists()
+        || Path::new("../rekey").exists()
         || Path::new("../rebind").exists()
         || Path::new("../stalled").exists()
     {
@@ -304,7 +305,7 @@ fn watcher() -> Test {
     }
     #[cfg(feature = "gateway-http")]
     for mode in [
-        "health", "redirect", "impostor", "stalled", "session", "rebind",
+        "health", "redirect", "impostor", "stalled", "session", "rebind", "rekey",
     ] {
         if Path::new(mode).exists() {
             until(|| Path::new("private/descendant").exists())?;
@@ -489,6 +490,7 @@ fn f25_orphan_prevention() -> Test {
 #[ignore = "requires disposable loopback sockets and child processes"]
 fn socket_policy_supervised_gateway() -> Test {
     run_cases(&[
+        ("rekey", "rekey"),
         ("foreign", "session"),
         ("session", "session"),
         ("unlisted", "session"),
@@ -598,7 +600,7 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
         if mode == "crash" {
             until(|| path.join("stopped").exists())?;
         }
-        if mode == "replace" {
+        if matches!(mode, "replace" | "rekey") {
             let entries = keys.entries()?;
             let [(name, _)] = entries.as_slice() else {
                 return Err("missing replacement".into());
@@ -738,6 +740,21 @@ fn check_health(job: Job, mode: &str) -> Test {
             rt.block_on(async {
                 tokio::time::timeout(Duration::from_secs(3), forward::exercise(job)).await
             })??;
+        }
+        ("rekey", Ok(mut job)) => {
+            let name = job
+                .credential
+                .as_ref()
+                .ok_or("missing credential")?
+                .file
+                .name();
+            let path = Path::new("keys").join(name);
+            fs::remove_file(&path)?;
+            Directory::absolute(&env::current_dir()?.join("keys"))?.put_new(name, b"preserve")?;
+            assert!(job.stop().is_err());
+            assert!(!Path::new("private/engine.sock").try_exists()?);
+            assert!(job.stop().is_err());
+            assert_eq!(fs::read(path)?, b"preserve");
         }
         ("rebind", Ok(mut job)) => {
             fs::rename("private/engine.sock", "private/original.sock")?;

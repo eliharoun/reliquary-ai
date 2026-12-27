@@ -658,6 +658,26 @@ impl Job {
         }
         Ok(reason)
     }
+    fn remove_credential(&mut self) -> io::Result<()> {
+        if let Some(credential) = self.credential.as_mut() {
+            credential
+                .file
+                .remove()
+                .map_err(|_| io::ErrorKind::PermissionDenied)?;
+            self.credential = None;
+        }
+        Ok(())
+    }
+    #[cfg(feature = "gateway-http")]
+    fn remove_socket(&mut self) -> io::Result<()> {
+        if let Some(socket) = self.socket.get() {
+            workspace(&self.endpoint.0, self.endpoint.1)?
+                .remove_engine_socket(*socket)
+                .map_err(|_| io::ErrorKind::PermissionDenied)?;
+            self.socket.take();
+        }
+        Ok(())
+    }
     pub fn stop(&mut self) -> io::Result<()> {
         let start = Instant::now();
         if self.child.is_some() {
@@ -689,22 +709,12 @@ impl Job {
                 process::test_kill_process_group(self.group),
                 start.elapsed(),
             )? {
-                if let Some(credential) = self.credential.as_mut() {
-                    credential
-                        .file
-                        .remove()
-                        .map_err(|_| io::ErrorKind::PermissionDenied)?;
-                    self.credential = None;
-                }
+                // Evaluate every independent cleanup even when a name was
+                // replaced. Keep failed handles for retry and the first error.
+                let result = self.remove_credential();
                 #[cfg(feature = "gateway-http")]
-                if let Some(socket) = self.socket.get() {
-                    Directory::absolute(&self.endpoint.0)
-                        .and_then(|dir| dir.remove_engine_socket(*socket))
-                        .map_err(|_| io::ErrorKind::PermissionDenied)?;
-                    self.socket.take();
-                }
-                self.assets.cleanup()?;
-                return Ok(());
+                let result = result.and(self.remove_socket());
+                return result.and(self.assets.cleanup());
             }
             std::thread::sleep(Duration::from_millis(10));
         }
