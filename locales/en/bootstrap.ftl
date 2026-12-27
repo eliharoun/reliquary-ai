@@ -140,6 +140,11 @@ historical = Last known drives may be disconnected. Check them before relying on
 intact = The complete check passed.
 damaged = The check found damage or unconfirmed evidence. Keep your originals.
 done = The action finished.
+kit-windows = Reliquary-ai offline recovery (experimental Windows verification)
+    rlq-recover verify MODEL_FOLDER --evidence EVIDENCE_FOLDER
+    Use absolute local paths and independently protected recovery records.
+    Add --identity-sha256 HASH to check the digest you saved separately.
+    Windows restore is unavailable. Use a supported Unix host for restoration.
 kit = Reliquary-ai offline recovery
     rlq-recover verify MODEL_FOLDER --evidence EVIDENCE_FOLDER
     rlq-recover restore MODEL_FOLDER --evidence EVIDENCE_FOLDER --to NEW_FOLDER

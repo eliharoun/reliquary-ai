@@ -2189,7 +2189,7 @@ struct Kit {
     #[arg(long, requires = "yes")]
     apply_plan: Option<String>,
 }
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn recovery(k: Kit) -> Result<(u8, Value)> {
     if k.verb == "verify" {
         if k.to.is_some() || !k.from.is_empty() || k.yes || k.dry_run || k.apply_plan.is_some() {
@@ -2205,6 +2205,17 @@ fn recovery(k: Kit) -> Result<(u8, Value)> {
         }
         return Ok((0, success("recovery.verify", report, &[t("independent")])));
     }
+    #[cfg(windows)]
+    {
+        Err(Fault::Unsupported)
+    }
+    #[cfg(unix)]
+    {
+        restore(k)
+    }
+}
+#[cfg(unix)]
+fn restore(k: Kit) -> Result<(u8, Value)> {
     let input = Input::Restore {
         model: k.model,
         to: k.to.ok_or(Fault::Invalid)?,
@@ -2234,18 +2245,20 @@ pub fn recover() -> ExitCode {
     let result = if std::env::args_os().any(|a| a == "--help" || a == "--version") {
         let key = if std::env::args_os().any(|a| a == "--version") {
             "version"
+        } else if cfg!(windows) {
+            "kit-windows"
         } else {
             "kit"
         };
         Ok((0, success("help", json!(t(key)), &[])))
     } else {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             Kit::try_parse()
                 .map_err(|_| Fault::Invalid)
                 .and_then(recovery)
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             Err(Fault::Unsupported)
         }

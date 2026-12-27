@@ -16,3 +16,10 @@ pub mod kit;
 mod proof;
 #[cfg(any(unix, windows))]
 pub use proof::verify_export;
+
+#[cfg(any(unix, windows))]
+mod reader;
+#[cfg(any(unix, windows))]
+pub use proof::verify_model;
+#[cfg(windows)]
+pub use reader::Check;

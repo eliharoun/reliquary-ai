@@ -705,3 +705,63 @@ fn device_fault_during_index_validation_aborts_scan() -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(any(unix, windows))]
+#[test]
+fn standalone_tree_and_external_index() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use std::{fs, path::PathBuf};
+    let base = std::env::var_os("RUNNER_TEMP")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    #[cfg(unix)]
+    let base = base.canonicalize()?;
+    let temp = base.join(Uuid::now_v7().to_string());
+    let model = temp.join("model");
+    let proof = temp.join("evidence");
+    fs::create_dir(&temp)?;
+    fs::create_dir(&model)?;
+    fs::create_dir(&proof)?;
+    fs::create_dir(model.join("files"))?;
+    fs::create_dir(model.join("repair"))?;
+    let f = fixture(1024).map_err(|_| "fixture")?;
+    let mut data = vec![0; 1024];
+    f.read_exact(FILE, 0, &mut data).map_err(|_| "payload")?;
+    fs::write(model.join(FILE), data)?;
+    fs::write(model.join(RECOVERY), &f.parity)?;
+    let key = Identity(ed25519_dalek::SigningKey::from_bytes(&[7; 32]));
+    let record = f.reference.manifest.data.to_string();
+    let sig = key.sign(record.as_bytes()).map_err(|_| "signature")?;
+    let raw = serde_json::to_vec(&json!({"pin":f.reference.pin(),"public_key":key.public_key()}))?;
+    fs::write(proof.join("identity.json"), &raw)?;
+    for folder in [&proof, &model] {
+        fs::write(folder.join("model.json"), &record)?;
+        fs::write(folder.join("model.json.sig"), &sig)?;
+        fs::write(folder.join("SHA256SUMS"), &f.reference.manifest.sums)?;
+    }
+    fs::write(model.join("repair/model.json.copy"), &record)?;
+    fs::write(model.join("repair/model.json.sig.copy"), sig)?;
+    for path in [
+        proof.join("index.bin"),
+        model.join("repair/index.bin"),
+        model.join("repair/index.copy.bin"),
+    ] {
+        fs::write(path, &f.index)?;
+    }
+    let expected = digest(&raw);
+    let scan = || crate::verify_model(&model, &proof, Some(&expected));
+    let (check, external, hash) = scan()?;
+    assert!(check.intact() && !external && hash == expected);
+    assert!(crate::verify_model(&model, &proof, Some(&"0".repeat(64))).is_err());
+    fs::hard_link(model.join(FILE), temp.join("alias"))?;
+    assert!(scan().is_err());
+    fs::remove_file(temp.join("alias"))?;
+    fs::remove_file(model.join("repair/index.bin"))?;
+    fs::remove_file(model.join("repair/index.copy.bin"))?;
+    let (check, external, _) = scan()?;
+    assert!(!check.intact() && external);
+    fs::write(model.join(FILE), [0; 1024])?;
+    let (check, external, _) = scan()?;
+    assert!(external && !check.intact() && check.report.damaged_blocks == 1);
+    fs::remove_dir_all(temp)?;
+    Ok(())
+}

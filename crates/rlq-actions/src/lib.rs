@@ -140,7 +140,7 @@ fn evidence_error(e: rlq_vault::fsx::Failure) -> Fault {
 }
 
 #[cfg(any(unix, windows))]
-pub fn verify_evidence(folder: &str) -> Result<serde_json::Value> {
+fn export_path(folder: &str) -> Result<&std::path::Path> {
     let path = std::path::Path::new(folder);
     if !path.is_absolute()
         || path
@@ -149,8 +149,53 @@ pub fn verify_evidence(folder: &str) -> Result<serde_json::Value> {
     {
         return Err(Fault::Invalid);
     }
-    let (pin, identity_sha256) = rlq_vault::verify_export(path).map_err(evidence_error)?;
+    Ok(path)
+}
+#[cfg(any(unix, windows))]
+pub fn verify_evidence(folder: &str) -> Result<serde_json::Value> {
+    let (pin, identity_sha256) =
+        rlq_vault::verify_export(export_path(folder)?).map_err(evidence_error)?;
     Ok(
         serde_json::json!({"pin":pin,"identity_sha256":identity_sha256,"signature_valid":true,"identity_confirmed":false}),
     )
+}
+
+#[cfg(any(unix, windows))]
+fn validate_identity_digest(identity_sha256: &str) -> Result<()> {
+    if identity_sha256.len() != 64
+        || !identity_sha256
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return Err(Fault::Invalid);
+    }
+    Ok(())
+}
+
+#[cfg(any(unix, windows))]
+pub fn independent_check(
+    model: &str,
+    evidence: &str,
+    expected: Option<&str>,
+) -> Result<serde_json::Value> {
+    let model = export_path(model)?;
+    let evidence = export_path(evidence)?;
+    if model.starts_with(evidence) || evidence.starts_with(model) {
+        return Err(Fault::Invalid);
+    }
+    #[cfg(unix)]
+    local::separate(model, evidence)?;
+    if let Some(hash) = expected {
+        validate_identity_digest(hash)?;
+    }
+    let (c, external, identity_sha256) =
+        rlq_vault::verify_model(model, evidence, expected).map_err(evidence_error)?;
+    let indexed = external || c.report.index_valid.contains(&true);
+    Ok(serde_json::json!({
+        "pin":c.pin,"identity_sha256":identity_sha256,"intact":c.intact(),
+        "index_valid":c.report.index_valid,"external_index":external,
+        "differing_files":c.report.differing_files,
+        "damaged_blocks":indexed.then_some(c.report.damaged_blocks),
+        "deficit":indexed.then_some(c.report.deficit)
+    }))
 }

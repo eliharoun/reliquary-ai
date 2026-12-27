@@ -34,7 +34,6 @@ pub(crate) fn maybe<T>(r: Result<T>) -> Result<Option<T>> {
         Err(e) => Err(e),
     }
 }
-#[cfg(unix)]
 pub(crate) fn limited(dir: &Directory, path: &str, max: u64) -> Result<Option<Vec<u8>>> {
     let Some(f) = maybe(dir.read_path(path))? else {
         return Ok(None);
@@ -75,14 +74,15 @@ pub struct Proof {
     #[cfg(unix)]
     pub(crate) acceptance: Option<Vec<u8>>,
     pub pin: Pin,
-    #[cfg(unix)]
     pub key: String,
-    #[cfg(unix)]
     pub(crate) reference: Reference,
 }
 impl Proof {
     pub fn read(folder: &Directory) -> Result<Self> {
         let before = Held::open(folder)?;
+        Self::read_held(folder, &before)
+    }
+    fn read_held(folder: &Directory, before: &Held) -> Result<Self> {
         let limited = |name: &str, max| {
             before
                 .files
@@ -145,9 +145,7 @@ impl Proof {
             #[cfg(unix)]
             acceptance,
             pin,
-            #[cfg(unix)]
             key,
-            #[cfg(unix)]
             reference,
         })
     }
@@ -196,6 +194,24 @@ pub fn verify_export(path: &Path) -> Result<(Pin, String)> {
     Ok((proof.pin, proof.identity_sha256))
 }
 
+/// Verify the model without a profile, comparing an external digest when supplied.
+pub fn verify_model(
+    model: &Path,
+    evidence: &Path,
+    expected: Option<&str>,
+) -> Result<(crate::reader::Check, bool, String)> {
+    let root = Directory::absolute(model)?;
+    let folder = Directory::absolute(evidence)?;
+    root.separate(&folder)?;
+    let held = Held::open(&folder)?;
+    let proof = Proof::read_held(&folder, &held)?;
+    ensure(expected.is_none_or(|hash| hash == proof.identity_sha256))?;
+    let (check, external) = proof.scan_with_evidence(&root, &folder)?;
+    held.recheck(&folder)?;
+    ensure(Directory::absolute(evidence)?.identity() == folder.identity())?;
+    ensure(Directory::absolute(model)?.identity() == root.identity())?;
+    Ok((check, external, proof.identity_sha256))
+}
 #[cfg(all(test, unix))]
 #[test]
 fn recheck_rejects_substitution_and_new_optional_files() -> Result<()> {

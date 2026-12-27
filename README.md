@@ -395,6 +395,12 @@ For a new single-model copy, `source_bytes` and `donor_bytes` measure data and p
 
 Locate the sealed folder under `models` using the location in `list --json`. It contains `model.json`, `SHA256SUMS`, `repair` and `files`. The standalone program requires the exported evidence. Use a fresh path on healthy storage. Add `--from /path/to/other/sealed-folder` to restore from an additional copy of the exact signed record. No original signing key or catalogue is required.
 
+Experimental Windows builds support read-only `rlq-recover verify`. Use exact local paths with drive letters and backslashes. Windows restoration remains unavailable pending secure write support. Keep both trees stationary while checking. No native Windows trial has run.
+
+```powershell
+rlq-recover verify 'E:\models\example' --evidence 'C:\ReleaseRecords\Model' --identity-sha256 $RetainedDigest
+```
+
 If both local indexes fail, verification uses the exported index to count damaged blocks. Without an authenticated index, only whole-file checks are possible. Restore can also use the surviving index of an explicitly supplied matching donor. If every index is missing or damaged, restore can still rebuild the seal in a new folder when every signed file length and SHA-256 matches. Otherwise it refuses before approval. Recovery previews may read the payload again to check whether the available blocks suffice.
 
 Keep the source, evidence, donor folders and destination parent in place until the restore finishes. If one moves, stop and inspect the original location before retrying. A failed restore can leave an unpublished folder named with the operation ID. A failure detected after the final rename can leave a result that needs separate verification.

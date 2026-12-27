@@ -217,6 +217,47 @@ impl Directory {
         Ok((handle, id))
     }
 
+    pub(crate) fn entries(&self) -> Result<Vec<(String, bool)>> {
+        let mut names = Vec::new();
+        self.scan(100_000, |name| {
+            if names.len() >= 100_000 || !paths::component(name) {
+                return Err(BAD);
+            }
+            names.push(name.to_owned());
+            Ok(())
+        })?;
+        if !paths::distinct(names.iter().map(String::as_str)) {
+            return Err(BAD);
+        }
+        names.sort_unstable();
+        let mut opts = fs_at::OpenOptions::default();
+        opts.read(true).follow(false);
+        names
+            .into_iter()
+            .map(|name| {
+                // open_at accepts either file type. Classify the held object
+                // and reject invalid attributes before traversing any child.
+                let handle = opts.open_at(&self.file, &name)?;
+                let dir = handle.metadata()?.is_dir();
+                let (id, _) = info(&handle, dir)?;
+                if id.0 != self.ids.first().ok_or(BAD)?.0 || self.ids.contains(&id) {
+                    return Err(BAD);
+                }
+                Ok((name, dir))
+            })
+            .collect()
+    }
+
+    pub(crate) fn read_path(&self, path: &str) -> Result<File> {
+        if !paths::valid(path) {
+            return Err(BAD);
+        }
+        match path.rsplit_once('/') {
+            Some((parent, name)) => self.relative(parent, false)?.read(name),
+            None => self.read(path),
+        }
+    }
+
     pub(crate) fn read(&self, name: &str) -> Result<File> {
         Ok(self.open(name, false)?.0)
     }

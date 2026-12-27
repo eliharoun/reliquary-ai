@@ -51,7 +51,7 @@ pub use pack::pack_input;
 pub(crate) mod planner;
 mod wishes;
 use crate::contract::*;
-use crate::evidence_error;
+use crate::{evidence_error, validate_identity_digest};
 use jiff::Timestamp;
 use rlq_vault::{
     disk::{self, Check},
@@ -210,7 +210,7 @@ pub fn verify_programs(
     Ok(result)
 }
 
-fn separate(a: &Path, b: &Path) -> Result<()> {
+pub(super) fn separate(a: &Path, b: &Path) -> Result<()> {
     for (ancestor, child) in [(a, b), (b, a)] {
         if child.starts_with(ancestor) {
             return Err(Fault::Invalid);
@@ -3556,17 +3556,6 @@ fn evidence_location(v: &Vault, dest: &Directory) -> Result<EvidenceStorage> {
         EvidenceStorage::Unconfirmed
     })
 }
-fn validate_identity_digest(identity_sha256: &str) -> Result<()> {
-    if identity_sha256.len() != 64
-        || !identity_sha256
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-    {
-        return Err(Fault::Invalid);
-    }
-    Ok(())
-}
-
 fn recovery_proof(root: &Directory, expected: Option<&str>) -> Result<disk::Proof> {
     if let Some(hash) = expected {
         validate_identity_digest(hash)?;
@@ -3576,27 +3565,6 @@ fn recovery_proof(root: &Directory, expected: Option<&str>) -> Result<disk::Proo
         return Err(Fault::Damage);
     }
     Ok(proof)
-}
-
-pub fn independent_check(
-    model: &str,
-    evidence: &str,
-    expected: Option<&str>,
-) -> Result<serde_json::Value> {
-    separate(Path::new(model), Path::new(evidence))?;
-    let folder = physical(evidence)?;
-    let proof = recovery_proof(&folder, expected)?;
-    let (c, external) = proof
-        .scan_with_evidence(&physical(model)?, &folder)
-        .map_err(evidence_error)?;
-    let indexed = external || c.report.index_valid.contains(&true);
-    Ok(serde_json::json!({
-        "pin":c.pin,"identity_sha256":proof.identity_sha256,"intact":c.intact(),
-        "index_valid":c.report.index_valid,"external_index":external,
-        "differing_files":c.report.differing_files,
-        "damaged_blocks":indexed.then_some(c.report.damaged_blocks),
-        "deficit":indexed.then_some(c.report.deficit)
-    }))
 }
 
 pub struct Emergency {
