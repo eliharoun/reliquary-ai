@@ -9,8 +9,12 @@ import subprocess
 import tempfile
 import tarfile
 import platform
+import sys
 import tomllib
 import kit_media
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"packaging"))
+import native_dist
 
 if not __debug__:
     raise RuntimeError("The rehearsal requires Python assertions")
@@ -303,12 +307,10 @@ def native_package(key, allowed):
     tools.update({name: SOURCE/name for name in ("README.md", "LICENSE", "SECURITY.md")})
     for label in ("dependencies.json","provenance.json","source-digests.json","THIRD-PARTY-NOTICES.txt"):
         tools[label] = KIT/label
-    with private_archive(package) as tar:
-        for name, path in tools.items():
-            assert path.is_file() and not path.is_symlink()
-            if name in names:
-                assert b"RLQ_FIXTURE_" not in path.read_bytes()
-            tar.add(path, arcname=name, filter=public_header)
+    target = json.loads(tools["provenance.json"].read_bytes())["target"]
+    for name in names:
+        assert b"RLQ_FIXTURE_" not in tools[name].read_bytes()
+    native_dist.assemble(tools, target, package)
     sums = OUT/"native.sha256"
     sums.write_text(f"{digest(package)}  {package.name}\n")
     def verified():
@@ -388,6 +390,7 @@ def collisions():
 if __name__ == "__main__":
     parent = ROOT/"target"
     assert CARGO and shutil.disk_usage(parent).free >= 5 << 30
+    native_dist.plan()
     with rehearsal_workspace(parent) as (WORK, OUT):
         BUILT = WORK/"build/release"
         KIT = WORK/"kit"

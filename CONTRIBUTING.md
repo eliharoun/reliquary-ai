@@ -17,7 +17,11 @@ vector_two_disk_rescue -- --ignored as one command. Use 5 GiB or more
 disposable space. Build with cargo build --release --locked --workspace
 before python3 tests/local_gate.py. The latter creates a disposable synthetic
 archive, requires at least 7 GiB free and exercises only a local subset of
-Gate 1. Run python3 tests/rehearsal.py separately. Keep target artifacts
+Gate 1. For the separate private rehearsal, set `RLQ_DIST` to the absolute
+path of a trusted cargo-dist 0.34.0 executable, then run
+`python3 -B tests/dist_archives.py` and `python3 -B tests/rehearsal.py`.
+See [private archive preparation](docs/RELEASE.md#private-archive-preparation).
+Keep target artifacts
 private. The provider probe runs an isolated local server and requires the
 installed Ollama binary.
 

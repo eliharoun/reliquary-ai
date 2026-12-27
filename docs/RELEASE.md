@@ -100,6 +100,28 @@ The [Homebrew formula](https://docs.brew.sh/Formula-Cookbook) keeps programs in 
 
 Run `python3 -B tests/homebrew.py` on macOS for generator checks. For a disposable native installation trial add `--install "$HOST_ARCHIVE" "$TRUSTED_SHA256"` using only a separately authenticated private host build. The fixture copies the Homebrew code and portable Ruby into a temporary prefix, checks its configuration path and trusts only the generated local formula in the disposable profile. It tests a changed archive before installation, then checks all files, version output, collisions and removal. The separate `--api` mode tests staging, rejection of mismatched build records, the install method and version tests through Homebrew's Ruby API. Full package-manager installation, linking behaviour and removal require the ordinary trial on a supported toolchain.
 
+### Private archive preparation
+
+Use a trusted [cargo-dist](https://axodotdev.github.io/cargo-dist/book/install.html)
+0.34.0 executable. Set `RLQ_DIST` to its absolute path. The packaging scripts
+check its reported version. Verify the tool independently before running it.
+
+Run `python3 -B tests/dist_archives.py` to check the five-target manifest
+and exercise four tar.gz layouts and the Windows x64 ZIP with inert inputs.
+For an additional native Unix test, append the path to a trusted private
+rehearsal archive and its independently verified SHA-256. Use only controlled
+builds because the packaging tool can inspect native linkage.
+
+The rehearsal builds the two application commands and the offline recovery
+tool separately. It uses a [custom build](https://axodotdev.github.io/cargo-dist/book/custom-builds.html)
+to package those exact files with the licence, documentation, dependency
+inventory, notices and source and build evidence. The temporary workspace
+has no publishing workflow. It checks the target, checksums, member paths
+and contents, then normalizes archive metadata before computing the digest
+used for the test signature. Only the final archive matches that signature.
+The layout tests do not qualify a Windows installer, native startup on
+other platforms or a release signing identity.
+
 ### Local rehearsal storage
 
 Run `python3 -B tests/rehearsal.py` with at least 5 GiB free. The working directory under `target/.building-*` contains temporary builds and incomplete results. Use only the final `target/rehearsal-*/verified` directory printed after the checks succeed. Abrupt process termination can leave temporary data. The final directory retains test signatures, both archives, manifests, test verification material and any tested offline media. The extracted source tree, Cargo build and cache are temporary. Test signatures have no production authority.
