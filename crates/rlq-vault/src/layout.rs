@@ -138,15 +138,25 @@ impl Vault {
             &self.state,
             &self.journal,
         ] {
-            dir.controlled()?;
+            dir.writer_folder()?;
         }
         self.unchanged()
     }
-    pub fn writer(&self, host: Uuid) -> Result<Transaction<'_>> {
+    /// Read-only preflight. Neither creates files nor attempts to acquire a lock.
+    pub fn preflight_writer(&self) -> Result<()> {
         if self.needs_upgrade() {
             return Err(Failure::io(io::ErrorKind::Unsupported));
         }
         self.check_writer_layout()?;
+        self.control.existing_writer_file("lock")?;
+        let now = jiff::Timestamp::now().to_string();
+        let month = now.get(..7).ok_or(INVALID)?;
+        self.journal
+            .existing_writer_file(&format!("{month}.jsonl"))?;
+        self.unchanged()
+    }
+    pub fn writer(&self, host: Uuid) -> Result<Transaction<'_>> {
+        self.preflight_writer()?;
         let guard = self.control.vault_lock(host)?;
         self.check_writer_layout()?;
         Ok(Transaction {

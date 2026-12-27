@@ -1122,6 +1122,7 @@ impl Context {
             Input::DiscardTails { model } => {
                 effect = Effect::Permanent;
                 let (v, d, c, tails) = self.tail_discard(model)?;
+                file_limits::writer(&v)?;
                 files = tails
                     .items()
                     .iter()
@@ -1212,6 +1213,7 @@ impl Context {
             #[cfg(feature = "https")]
             Input::Web { .. } => {
                 let v = self.open()?;
+                file_limits::before_resolution(&v)?;
                 let web = self.probe(&input)?;
                 effect = Effect::Costly;
                 copy_bytes = web.size();
@@ -1233,6 +1235,7 @@ impl Context {
             #[cfg(feature = "https")]
             Input::PackSave { .. } | Input::Family { .. } => {
                 let v = self.open()?;
+                file_limits::before_resolution(&v)?;
                 let mut peak = 0u64;
                 let mut remaining = 16usize << 20;
                 for request in crate::remote::batch(&input)? {
@@ -1267,6 +1270,7 @@ impl Context {
             #[cfg(feature = "https")]
             Input::Hub { .. } => {
                 let v = self.open()?;
+                file_limits::before_resolution(&v)?;
                 let (_, snapshot, mut details) =
                     crate::remote::resolve_for(&input, self.offline, self.caller != "cli")?;
                 self.review_reuse(&v, &catalogue, &input, &snapshot, &mut details)?;
@@ -1295,6 +1299,7 @@ impl Context {
                 if v.staging.fat_file_limit()? {
                     file_limits::archive(true, &inv.sizes())?
                 }
+                file_limits::writer(&v)?;
                 let peak = disk::cost(&inv, unit, free)?
                     .checked_sub(2 << 30)
                     .ok_or(Fault::Invalid)?;
@@ -1444,6 +1449,7 @@ impl Context {
                 let v = self.open()?;
                 let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
                 let (selected, _) = self.deletion_set(&v, &local, &catalogue, &input)?;
+                file_limits::writer(&v)?;
                 deletions = selected;
                 effect = Effect::Permanent;
                 let baseline = digest(&(&deletions, v.descriptor_digest()))?;
@@ -1460,6 +1466,7 @@ impl Context {
                     return Err(Fault::Damage);
                 }
                 if matches!(input, Input::Remove { .. }) {
+                    file_limits::writer(&v)?;
                     let same = self
                         .list()?
                         .into_iter()
@@ -1491,6 +1498,7 @@ impl Context {
                     return Err(Fault::Changed);
                 }
                 let d = v.trash.child(&item.leaf)?;
+                file_limits::writer(&v)?;
                 let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
                 let check = disk::inspect(&v, &local, &d)?;
                 if check.observation != item.observation || !check.intact() {
@@ -1515,6 +1523,7 @@ impl Context {
             Input::Check { model } => {
                 let (v, dir, _, c) = self.scan(model)?;
                 let size = repair_cost(&v, &dir, &c)?;
+                file_limits::writer(&v)?;
                 (
                     dir,
                     Some(v.id.to_string()),
@@ -1551,7 +1560,8 @@ impl Context {
             return Err(Fault::FatWrite);
         }
         if matches!(input, Input::Create { .. }) {
-            root.require_vault_mount()?;
+            root.require_vault_mount()
+                .map_err(file_limits::writer_fault)?;
         }
         if peak.saturating_add(2u64 << 30) > free {
             return Err(Fault::InsufficientSpace);
@@ -3214,6 +3224,7 @@ impl Backup {
                 )
             }
         };
+        file_limits::writer(&b.dst)?;
         let backup = BackupPlan {
             generation_copy,
             mode,

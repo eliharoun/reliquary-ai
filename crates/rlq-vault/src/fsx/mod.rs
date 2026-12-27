@@ -11,6 +11,8 @@ pub enum StorageIssue {
     DeviceUnavailable,
     Permission,
     ReadOnly,
+    VaultMount,
+    VaultPermissions,
 }
 impl Failure {
     pub const fn io(kind: io::ErrorKind) -> Self {

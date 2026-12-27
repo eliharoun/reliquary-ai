@@ -2,6 +2,28 @@
 //! These checks never expand the set of writable filesystems.
 use super::*;
 
+pub(super) fn writer_fault(error: Failure) -> Fault {
+    match error.0 {
+        ErrorKind::Unsupported => Fault::StorageIssue(StorageIssue::VaultMount),
+        ErrorKind::PermissionDenied => Fault::StorageIssue(StorageIssue::VaultPermissions),
+        _ => error.into(),
+    }
+}
+// Preserve the more precise FAT file-size diagnostic after resolution.
+#[cfg(feature = "https")]
+pub(super) fn before_resolution(vault: &Vault) -> Result<()> {
+    if !vault.root.fat_file_limit()? {
+        vault.preflight_writer().map_err(writer_fault)?;
+    }
+    Ok(())
+}
+pub(super) fn writer(vault: &Vault) -> Result<()> {
+    if vault.root.fat_file_limit()? {
+        return Err(Fault::FatWrite);
+    }
+    vault.preflight_writer().map_err(writer_fault)
+}
+
 pub(super) fn files(fat: bool, lengths: impl IntoIterator<Item = u64>) -> Result<()> {
     if fat && lengths.into_iter().any(|n| n >= 1 << 32) {
         return Err(Fault::FatLimit);

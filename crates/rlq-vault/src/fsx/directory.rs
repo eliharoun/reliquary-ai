@@ -563,19 +563,40 @@ impl Directory {
     /// may be a volume root. Only the new subtree needs private permissions.
     pub fn require_vault_mount(&self) -> Result<()> {
         self.verify()?;
-        #[cfg(target_os = "linux")]
-        if fs::fstatfs(&self.file)?.f_type as u64 == exfat::MAGIC {
-            exfat::review(self)?;
-            return Ok(());
-        }
-        self.supported_filesystem()?;
         if fs::fstatvfs(&self.file)?
             .f_flag
             .contains(fs::StatVfsMountFlags::RDONLY)
         {
             return Err(Failure::io(io::ErrorKind::ReadOnlyFilesystem));
         }
+        let policy = |e: Failure| {
+            if e.0 == io::ErrorKind::InvalidData {
+                Failure::io(io::ErrorKind::Unsupported)
+            } else {
+                e
+            }
+        };
+        #[cfg(target_os = "linux")]
+        if fs::fstatfs(&self.file)?.f_type as u64 == exfat::MAGIC {
+            exfat::review(self).map_err(policy)?;
+            return Ok(());
+        }
+        self.supported_filesystem().map_err(policy)?;
         Ok(())
+    }
+    pub(crate) fn writer_folder(&self) -> Result<()> {
+        let meta = self.file.metadata()?;
+        if meta.uid() != rustix::process::geteuid().as_raw() || meta.mode() & 0o777 != 0o700 {
+            return Err(Failure::io(io::ErrorKind::PermissionDenied));
+        }
+        self.controlled()
+    }
+    pub(crate) fn existing_writer_file(&self, name: &str) -> Result<()> {
+        match self.read(name) {
+            Ok(file) => self.check_private_file(name, &file),
+            Err(Failure(io::ErrorKind::NotFound, ..)) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
     fn supported_filesystem(&self) -> Result<()> {
         #[cfg(target_os = "macos")]
@@ -740,7 +761,9 @@ impl Directory {
     }
     fn check_private_file(&self, name: &str, file: &File) -> Result<()> {
         let meta = file.metadata()?;
-        ensure(meta.uid() == rustix::process::geteuid().as_raw() && meta.mode() & 0o7777 == 0o600)?;
+        if meta.uid() != rustix::process::geteuid().as_raw() || meta.mode() & 0o7777 != 0o600 {
+            return Err(Failure::io(io::ErrorKind::PermissionDenied));
+        }
         self.same(name, file)
     }
     pub(crate) fn copy_verified(&self, path: &str, source: File, expected: &str) -> Result<()> {

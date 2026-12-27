@@ -1819,6 +1819,8 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
             rlq_actions::StorageIssue::DeviceUnavailable => "device-unavailable",
             rlq_actions::StorageIssue::Permission => "device-permission",
             rlq_actions::StorageIssue::ReadOnly => "device-read-only",
+            rlq_actions::StorageIssue::VaultMount => "device-vault-mount",
+            rlq_actions::StorageIssue::VaultPermissions => "device-vault-permissions",
         },
         Fault::Missing => "not-found",
         Fault::InsufficientSpace => "space",
@@ -2243,6 +2245,8 @@ fn storage_errors_keep_the_public_code_and_distinct_advice() {
         (DeviceUnavailable, "device-unavailable"),
         (Permission, "device-permission"),
         (ReadOnly, "device-read-only"),
+        (VaultMount, "device-vault-mount"),
+        (VaultPermissions, "device-vault-permissions"),
     ] {
         let (status, report) = error("check", Fault::StorageIssue(issue));
         assert_eq!(status, 6);
