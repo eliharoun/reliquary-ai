@@ -1125,6 +1125,8 @@ different folder now has the same name. Listing checks the folder identity
 against local records without opening its contents. This warning cannot
 identify the model or establish whether any data is reusable.
 Keep the folder untouched and check the original machine's records.
+Keep the approving profile, original source folder and selected vault in place through copying and sealing. If a change stops the operation, inspect the vault before approving a new attempt.
+
 Incomplete temporary data can still occupy space. Never move it into
 `models` manually.
 

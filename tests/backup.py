@@ -89,6 +89,8 @@ def run(root):
     origin.mkdir()
     payload=b"a"*(1<<20)
     (origin/"sample").write_bytes(payload)
+    change_host(env, source, source, "add", origin)
+    assert not list((source/"models").rglob("sample"))
     cli(source,"add",origin,"--yes")
     single=[*copy,"--model","large"]
     models=destination/"models"

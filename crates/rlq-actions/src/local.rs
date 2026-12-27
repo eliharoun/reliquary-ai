@@ -2118,7 +2118,8 @@ impl Context {
             } => {
                 use rlq_vault::fsx::Phase;
                 let v = self.open()?;
-                let tx = v.writer(host)?;
+                let verify = || named(&self.vault, &v);
+                let tx = v.guarded_writer(host, &verify)?;
                 let mut retry = false;
                 let mut transfer = rlq_source::hub::direct::Transfer::new(
                     p.download_bytes,
@@ -2147,6 +2148,7 @@ impl Context {
                     {
                         return Err(Fault::Expired);
                     }
+                    tx.verify()?;
                     if hint.is_none() {
                         let selection =
                             digest(&("web", source_digest, file, name, sha256, alternative))?;
@@ -2229,6 +2231,7 @@ impl Context {
                             continue;
                         }
                         if result.is_ok() {
+                            tx.verify()?;
                             incoming.finish()?;
                         }
                         (stage, result)
@@ -2269,8 +2272,8 @@ impl Context {
                 }
                 emit("file_done", Some(1), total);
                 tx.record(id, Phase::Completed, "download")?;
-                drop(tx);
-                let seal = disk::archive(&v, &local, host, &stage, &inv, name)?;
+                let seal = disk::archive_locked(&tx, &local, &stage, &inv, name, &|_| Ok(()))?;
+                tx.verify()?;
                 hint.ok_or(Fault::Changed)?.complete()?;
                 (v.id, Some(seal.pin.model.to_string()))
             }
@@ -2316,7 +2319,8 @@ impl Context {
                         return Err(Fault::Invalid);
                     };
                     v.unchanged()?;
-                    let tx = v.writer(host)?;
+                    let verify = || named(&self.vault, &v);
+                    let tx = v.guarded_writer(host, &verify)?;
                     let (mut hub, snapshot, mut details) =
                         crate::remote::resolve_for(request, self.offline, self.caller != "cli")?;
                     self.review_reuse(&v, &catalogue, request, &snapshot, &mut details)?;
@@ -2351,6 +2355,7 @@ impl Context {
                         &details.selected,
                         expected,
                     ))?;
+                    tx.verify()?;
                     let hint = disk::DownloadHint::begin(&v, &local, download_id, &selection)?;
                     tx.record(download_id, Phase::Intent, "download")?;
                     let budget = if self.caller != "cli" {
@@ -2438,9 +2443,11 @@ impl Context {
                     })?;
                     tx.verify()?;
                     tx.record(download_id, Phase::Completed, "download")?;
-                    drop(tx);
-                    let seal = disk::archive(&v, &local, host, &staged.directory, &inv, name)?;
-
+                    let seal =
+                        disk::archive_locked(&tx, &local, &staged.directory, &inv, name, &|_| {
+                            Ok(())
+                        })?;
+                    tx.verify()?;
                     hint.complete()?;
                     model_ids.push(seal.pin.model.to_string());
                     if matches!(input, Input::PackSave { .. } | Input::Family { .. }) {
@@ -2457,6 +2464,7 @@ impl Context {
                             .into(),
                             v.id.to_string(),
                         ));
+                        tx.verify()?;
                         persist_catalogue(&local, &catalogue)?;
                         emit("entry-sealed", Some(model_ids.len() as u64), offset);
                     }
@@ -2749,7 +2757,19 @@ impl Context {
                 {
                     return Err(Fault::Changed);
                 }
-                let seal = disk::archive_tracked(&v, &local, host, &dir, &inv, name, transfer)?;
+                if Timestamp::now().as_second() >= p.expires_at {
+                    return Err(Fault::Expired);
+                }
+                let verify = || {
+                    named(&self.vault, &v)?;
+                    if Directory::absolute(Path::new(source))?.identity() != dir.identity() {
+                        return Err(Failure::io(ErrorKind::InvalidData));
+                    }
+                    Ok(())
+                };
+                let tx = v.guarded_writer(host, &verify)?;
+                let seal = disk::archive_locked(&tx, &local, &dir, &inv, name, transfer)?;
+                tx.verify()?;
                 if seal.created {
                     catalogue.inverse.insert(
                         v.id.to_string(),

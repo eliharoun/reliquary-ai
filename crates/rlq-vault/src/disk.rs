@@ -957,6 +957,19 @@ pub fn archive_tracked(
     name: &str,
     transfer: Transfer<'_>,
 ) -> Result<Sealed> {
+    let tx = vault.writer(host)?;
+    archive_locked(&tx, local, source, plan, name, transfer)
+}
+pub fn archive_locked(
+    tx: &crate::layout::Transaction<'_>,
+    local: &Directory,
+    source: &Directory,
+    plan: &Inventory,
+    name: &str,
+    transfer: Transfer<'_>,
+) -> Result<Sealed> {
+    let vault = tx.vault();
+    tx.verify()?;
     ensure(crate::paths::slug(name) == name && &plan.refresh(source)? == plan)?;
     vault.root.controlled()?;
     vault.staging.controlled()?;
@@ -965,7 +978,7 @@ pub fn archive_tracked(
     ensure(signer.public_key() == vault.public_key)?;
     let (unit, free) = vault.staging.available()?;
     cost(plan, unit, free)?;
-    let tx = vault.writer(host)?;
+    tx.verify()?;
     let mut sums = String::new();
     for (path, (_, hash)) in &plan.files {
         sums.push_str(&format!("{}  files/{path}\n", hex_digest(*hash)));
@@ -987,7 +1000,7 @@ pub fn archive_tracked(
         Ok(publish::Target {
             vault,
             local,
-            tx: &tx,
+            tx,
             action: "save",
             leaf,
             slot: publish::slot(vault, ("save", name, leaf, &inventory))?,
@@ -1035,6 +1048,7 @@ pub fn archive_tracked(
         }
         transfer(TransferStep::Publish)?;
         plan.verify_source(source)?;
+        tx.verify()?;
         return Ok(Sealed {
             created: false,
             leaf: leaf.into(),
@@ -1065,8 +1079,16 @@ pub fn archive_tracked(
         let hex = hex_digest(*hash);
         let full = format!("files/{path}");
         if !verified.contains(&full) {
+            let mut remaining = 0u64;
             payload.copy_payload(path, f, physical, stamp.len, &hex, |n| {
-                transfer(TransferStep::Payload(n))
+                transfer(TransferStep::Payload(n))?;
+                // Bound repeated profile and vault reads during large private copies.
+                if remaining < n {
+                    tx.verify()?;
+                    remaining = 8 << 20;
+                }
+                remaining = remaining.checked_sub(n).ok_or(BAD)?;
+                Ok(())
             })?;
             #[cfg(test)]
             publish::crash("save", "file");
@@ -1096,6 +1118,7 @@ pub fn archive_tracked(
             sha256: *hash,
         })
         .collect::<Vec<_>>();
+    tx.verify()?;
     let mut parity = repair.fresh("recovery.bin")?;
     let mut index = repair.fresh("index.bin")?;
     let tree = Tree::open(&stage)?;
@@ -1106,6 +1129,7 @@ pub fn archive_tracked(
         &mut index,
         &mut vault.staging.scratch()?,
     )?;
+    tx.verify()?;
     repair.finish("recovery.bin", parity)?;
     #[cfg(test)]
     publish::crash("save", "recovery");
@@ -1171,17 +1195,19 @@ pub fn archive_tracked(
     "content_id":content,"made_by":"Reliquary-ai 0.1.0"
     });
     let raw = serde_json::to_vec(&record).map_err(|_| BAD)?;
+    tx.verify()?;
+    ensure(local.identity_key(false)?.public_key() == vault.public_key)?;
     let signature = signer.sign(&raw).map_err(|_| BAD)?;
     for (dir, record_name, sig_name) in [
         (&stage, "model.json", "model.json.sig"),
         (&repair, "model.json.copy", "model.json.sig.copy"),
     ] {
-        dir.put_new(record_name, &raw)?;
-        dir.put_new(sig_name, signature.as_bytes())?;
+        dir.put_new_guarded(record_name, &raw, || tx.verify())?;
+        dir.put_new_guarded(sig_name, signature.as_bytes(), || tx.verify())?;
     }
-    stage.put_new("SHA256SUMS", sums.as_bytes())?;
+    stage.put_new_guarded("SHA256SUMS", sums.as_bytes(), || tx.verify())?;
     let text = archive_text()?;
-    stage.put_new("README.txt", text.as_bytes())?;
+    stage.put_new_guarded("README.txt", text.as_bytes(), || tx.verify())?;
     ensure(limited(&stage, "README.txt", 65536)?.as_deref() == Some(text.as_bytes()))?;
     let pin = records::authenticate(
         vault.id,
@@ -1192,6 +1218,7 @@ pub fn archive_tracked(
     .map_err(|_| BAD)?;
     ensure(examine(vault, &stage, Some(&pin))?.intact())?;
     ensure(plan.refresh(source)? == *plan)?;
+    tx.verify()?;
     let destination = match maybe(vault.models.child(name))? {
         Some(d) => d,
         None => vault.models.mkdir(name)?,

@@ -3,6 +3,7 @@ from email.utils import formatdate
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from https_gate import BIN, tls
+from profile_change import change_host
 import hashlib
 import json
 import signal
@@ -236,6 +237,10 @@ def run(base, port):
         if p.poll() is None:
             p.kill()
             p.wait()
+    env["RELIQUARY_HOME"] = str(base/"home")
+    change_host(env, other_vault, other_vault, "save", url+"revoke.bin", "--name", "revoke",
+                "--sha256", digest, binary=BIN)
+    assert not list((other_vault/"models").rglob("model.json"))
     print("Offline denial, gate, redirect, length, ETag, restart, HTML, digest and seal OK")
 
 
