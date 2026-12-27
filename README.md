@@ -611,8 +611,10 @@ block deficit means the affected set lacks enough intact recovery blocks.
 Keep the damaged files and look for a verified copy. Repair also refuses
 extra payload bytes, missing signed manifests and mismatched receipts.
 The command never contacts a model source or runs the stored programs.
-After an interruption obtain a fresh preview. In-place repairs can be
-partly complete.
+Keep the installation profile, vault and any external receipt file in place.
+If the host ID, profile lock or receipt files change during repair, the
+writer stops at the next check. In-place repairs can be partly complete.
+Obtain a fresh preview before retrying.
 
 ### Prepare a second computer for offline runtime recovery
 

@@ -231,7 +231,13 @@ impl Assets {
         proof: &AssetProof,
         approved: &AssetCheck,
         tx: &Transaction<'_>,
+        authority: impl Fn() -> Result<()>,
     ) -> Result<()> {
+        let guard = || {
+            tx.verify()?;
+            authority()
+        };
+        guard()?;
         let staging = tx.runtime_staging(root)?;
         ensure(approved.repairable() && self.assess(root, proof)? == *approved)?;
         if approved.intact() {
@@ -261,7 +267,7 @@ impl Assets {
                 self.sums.as_bytes(),
                 page(root, idx)?.ok_or(BAD)?,
                 |part| {
-                    tx.verify()?;
+                    guard()?;
                     Directory::save_patch(
                         &mut patches,
                         &format!("files/{}", part.path),
@@ -277,7 +283,7 @@ impl Assets {
         ensure(count == report.damaged_blocks && self.assess(root, proof)? == *approved)?;
         let mut stamps = approved.stamps.clone();
         replay_patches(patches, count, |name, offset, bytes| {
-            tx.verify()?;
+            guard()?;
             let path = name.strip_prefix("files/").ok_or(BAD)?;
             let key = if self.source {
                 path
@@ -309,7 +315,7 @@ impl Assets {
                 rebuilt.seal.index_hash == proof.seal.index_hash
                     && rebuilt.seal.recovery_hash == proof.seal.recovery_hash,
             )?;
-            tx.verify()?;
+            guard()?;
             let repair = match maybe(root.child("repair"))? {
                 Some(dir) => dir,
                 None => root.mkdir("repair")?,
@@ -335,12 +341,13 @@ impl Assets {
                 ),
             ] {
                 if invalid {
-                    tx.verify()?;
+                    guard()?;
                     repair.swap_verified(
                         path.strip_prefix("repair/").ok_or(BAD)?,
                         file.try_clone()?,
                         stamps.get(path).copied(),
                         &expected,
+                        guard,
                     )?;
                 }
             }
@@ -354,7 +361,7 @@ impl Assets {
             )?;
         }
         if !report.sums_match {
-            tx.verify()?;
+            guard()?;
             let mut sums = staging.scratch()?;
             sums.write_all(proof.sums.as_bytes())?;
             root.swap_verified(
@@ -362,9 +369,10 @@ impl Assets {
                 sums,
                 stamps.get("SHA256SUMS").copied(),
                 &proof.content_id(),
+                guard,
             )?;
         }
-        tx.verify()?;
+        guard()?;
         proof.verify(root)?;
         ensure(self.assess(root, proof)?.intact())
     }

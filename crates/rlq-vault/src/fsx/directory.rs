@@ -172,19 +172,41 @@ impl Directory {
         self.open(name, OFlags::RDONLY)
     }
     /// Publish a portable recovery record exclusively in a controlled folder.
-    pub fn export_receipts(&self, name: &str, bytes: &[u8]) -> Result<()> {
+    pub fn export_receipts(
+        &self,
+        name: &str,
+        bytes: &[u8],
+        verify: impl Fn() -> Result<()>,
+    ) -> Result<()> {
         ensure(!bytes.is_empty() && bytes.len() <= 16384)?;
         let _lock = self.creation_lock()?;
         self.controlled()?;
         let (unit, free) = self.available()?;
         super::space([bytes.len() as u64], unit, free, false)
             .map_err(|_| Failure::io(io::ErrorKind::StorageFull))?;
-        self.put_new(name, bytes)?;
+        ensure(paths::component(name))?;
+        self.check_alias(name)?;
+        verify()?;
+        super::install_guarded(
+            &self.file,
+            name,
+            bytes,
+            false,
+            |_| {},
+            || {
+                self.require_local_write()?;
+                verify()
+            },
+        )?;
         self.require_private_data(name)?;
+        let file = self.read(name)?;
+        let stamp = Stamp::read(&file)?;
         ensure(
-            crate::records::hex_digest(crate::disk::sha(self.read(name)?)?)
-                == crate::records::digest(bytes),
-        )
+            stamp.len == bytes.len() as u64
+                && crate::disk::checked_digest(file, stamp)? == crate::records::digest(bytes),
+        )?;
+        ensure(Stamp::read(&self.read(name)?)? == stamp)?;
+        verify()
     }
     pub(crate) fn save_run(
         &self,
@@ -902,27 +924,60 @@ impl Directory {
         file: File,
         old: Option<Stamp>,
         expected: &str,
+        guard: impl Fn() -> Result<()>,
     ) -> Result<()> {
         use io::Seek;
         self.controlled()?;
         ensure(paths::component(name))?;
-        let tmp = super::temporary()?;
-        let mut out = self.fresh(&tmp)?;
+        let prior = old
+            .map(|stamp| -> Result<_> {
+                let file = self.read(name)?;
+                ensure(Stamp::read(&file)? == stamp)?;
+                Ok((file, stamp))
+            })
+            .transpose()?;
         let mut input = file;
         input.rewind()?;
-
-        io::copy(&mut input, &mut out)?;
-        self.finish(&tmp, out)?;
-        ensure(crate::records::hex_digest(crate::disk::sha(self.read(&tmp)?)?) == expected)?;
-        self.verify()?;
-        if let Some(expected) = old {
-            ensure(Stamp::read(&self.read(name)?)? == expected)?;
-            fs::renameat(&self.file, &tmp, &self.file, name)?;
-        } else {
-            fs::renameat_with(&self.file, &tmp, &self.file, name, RenameFlags::NOREPLACE)?;
+        let tmp = super::temporary()?;
+        let mut out = self.fresh(&tmp)?;
+        let mut verified = None;
+        let result = (|| -> Result<()> {
+            self.check_private_file(&tmp, &out)?;
+            io::copy(&mut input, &mut out)?;
+            self.finish(&tmp, out.try_clone()?)?;
+            let stamp = Stamp::read(&out)?;
+            ensure(crate::disk::checked_digest(out.try_clone()?, stamp)? == expected)?;
+            verified = Some(stamp);
+            guard()?;
+            self.controlled()?;
+            self.check_private_file(&tmp, &out)?;
+            ensure(Stamp::read(&out)? == stamp)?;
+            if let Some((file, original)) = prior {
+                self.same(name, &file)?;
+                ensure(Stamp::read(&file)? == original)?;
+                fs::renameat(&self.file, &tmp, &self.file, name)?;
+            } else {
+                fs::renameat_with(&self.file, &tmp, &self.file, name, RenameFlags::NOREPLACE)?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            // A refused commit must not strand an unexpected inventory member.
+            // Only the exact sibling we still hold is ours to remove.
+            if self.controlled().is_ok()
+                && self.check_private_file(&tmp, &out).is_ok()
+                && verified.is_none_or(|stamp| Stamp::read(&out) == Ok(stamp))
+            {
+                fs::unlinkat(&self.file, &tmp, AtFlags::empty())?;
+                self.file.sync_all()?;
+            }
+            return Err(error);
         }
         self.file.sync_all()?;
-        ensure(crate::records::hex_digest(crate::disk::sha(self.read(name)?)?) == expected)
+        self.check_private_file(name, &out)?;
+        let stamp = Stamp::read(&out)?;
+        ensure(crate::disk::checked_digest(out.try_clone()?, stamp)? == expected)?;
+        self.same(name, &out)
     }
 }
 

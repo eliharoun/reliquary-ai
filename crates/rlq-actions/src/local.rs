@@ -1885,14 +1885,32 @@ impl Context {
                 (review.vault, None)
             }
             Input::ExportEngineRecovery { .. } => {
-                let export = self.runtime_export(effective, &catalogue, Some(p))?;
+                let export = self.runtime_export(
+                    effective,
+                    &catalogue,
+                    Some(EngineApproval {
+                        plan: p,
+                        verify_profile: &verify_profile,
+                    }),
+                )?;
                 (export.vault, None)
             }
             Input::RepairEngine { .. } => {
                 if p.engine_damage.iter().any(|d| !d.intact) {
                     emit("repairing", None, 0);
                 }
-                let review = self.runtime_repair(effective, &catalogue, Some((p, host, id)))?;
+                let review = self.runtime_repair(
+                    effective,
+                    &catalogue,
+                    Some((
+                        EngineApproval {
+                            plan: p,
+                            verify_profile: &verify_profile,
+                        },
+                        host,
+                        id,
+                    )),
+                )?;
                 (review.vault, None)
             }
             #[cfg(not(feature = "https"))]

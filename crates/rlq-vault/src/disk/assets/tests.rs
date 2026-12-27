@@ -177,7 +177,7 @@ fn authenticated_asset_repair_requires_whole_set_preflight() -> Result<()> {
     let tool = path.join("payload/bin/tool");
     let check = || set()?.assess(&target, &proof);
     let tx = vault.writer(Uuid::now_v7())?;
-    let apply = |plan: &AssetCheck| set()?.repair(&target, &proof, plan, &tx);
+    let apply = |plan: &AssetCheck| set()?.repair(&target, &proof, plan, &tx, || Ok(()));
     assert!(check()?.intact());
     std::fs::remove_file(&tool)?;
     std::fs::remove_file(path.join(INDEX))?;
@@ -191,6 +191,18 @@ fn authenticated_asset_repair_requires_whole_set_preflight() -> Result<()> {
     assert!(!tool.exists() && !path.join(INDEX).exists());
     std::fs::write(path.join("payload/NOTICE"), b"x")?;
     assert!(apply(&stale).is_err());
+    // Revoke after reconstruction starts, before the first payload patch.
+    let calls = std::cell::Cell::new(0);
+    assert!(
+        set()?
+            .repair(&target, &proof, &check()?, &tx, || {
+                calls.set(calls.get() + 1);
+                ensure(calls.get() <= 3)
+            })
+            .is_err()
+    );
+    assert_eq!(calls.get(), 4);
+    assert!(!tool.exists() && !path.join(INDEX).exists());
     apply(&check()?)?;
     assert_eq!(std::fs::read(&tool)?, bytes);
     assert!(check()?.intact());
@@ -217,7 +229,7 @@ fn authenticated_asset_repair_requires_whole_set_preflight() -> Result<()> {
     let seal = source()?.protect(&root)?;
     std::fs::write(base_path.join("source.tar.gz"), b"short")?;
     let review = source()?.assess(&root, &seal)?;
-    source()?.repair(&root, &seal, &review, &tx)?;
+    source()?.repair(&root, &seal, &review, &tx, || Ok(()))?;
     assert_eq!(std::fs::read(base_path.join("source.tar.gz"))?, bytes);
     assert!(source()?.assess(&root, &seal)?.intact());
     drop(tx);

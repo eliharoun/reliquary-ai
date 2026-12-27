@@ -416,3 +416,75 @@ fn incoming_stops_when_private_mode_is_lost() -> Result<(), Box<dyn std::error::
     fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn receipt_export_rechecks_the_destination_before_rename() -> Result<(), Box<dyn std::error::Error>>
+{
+    use std::os::unix::fs::DirBuilderExt;
+    let root = std::env::temp_dir().canonicalize()?.join(temporary()?);
+    fs::DirBuilder::new().mode(0o700).create(&root)?;
+    let parent = Directory::absolute(&root)?;
+    let dir = parent.mkdir("destination")?;
+    let path = root.join("destination");
+    let moved = root.join("moved");
+    let calls = std::cell::Cell::new(0);
+    let result = dir.export_receipts("engine.json", b"receipts", || {
+        calls.set(calls.get() + 1);
+        if calls.get() == 2 {
+            fs::rename(&path, &moved)?;
+            parent.mkdir("destination")?;
+        }
+        if Directory::absolute(&path)?.identity() != dir.identity() {
+            return Err(Failure::io(io::ErrorKind::InvalidData));
+        }
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert_eq!(calls.get(), 2);
+    assert_eq!(fs::read_dir(path)?.count(), 0);
+    assert_eq!(fs::read_dir(moved)?.count(), 0);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn cancelled_repair_preserves_only_substituted_siblings() -> Result<(), Box<dyn std::error::Error>>
+{
+    use std::os::unix::fs::DirBuilderExt;
+    let root = std::env::temp_dir().canonicalize()?.join(temporary()?);
+    fs::DirBuilder::new().mode(0o700).create(&root)?;
+    let dir = Directory::absolute(&root)?;
+    dir.put_new("sum", b"old")?;
+    dir.put_new("source", b"new")?;
+    let prior = Stamp::read(&dir.read("sum")?)?;
+    for replace in [false, true] {
+        let result = dir.swap_verified(
+            "sum",
+            dir.read("source")?,
+            Some(prior),
+            &crate::records::digest(b"new"),
+            || {
+                if replace {
+                    let tmp = fs::read_dir(&root)?
+                        .filter_map(Result::ok)
+                        .map(|d| d.path())
+                        .find(|p| p.extension().is_some_and(|e| e == "tmp"))
+                        .ok_or(Failure::io(io::ErrorKind::NotFound))?;
+                    fs::rename(&tmp, root.join("held"))?;
+                    fs::write(tmp, b"unrelated")?;
+                }
+                Err(Failure::io(io::ErrorKind::Interrupted))
+            },
+        );
+        assert!(matches!(
+            result,
+            Err(Failure(io::ErrorKind::Interrupted, ..))
+        ));
+        assert_eq!(fs::read(root.join("sum"))?, b"old");
+        assert_eq!(fs::read_dir(&root)?.count(), if replace { 4 } else { 2 });
+    }
+    fs::remove_dir_all(root)?;
+    Ok(())
+}

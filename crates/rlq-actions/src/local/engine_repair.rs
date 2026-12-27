@@ -89,7 +89,7 @@ impl Context {
         &self,
         input: &Input,
         catalogue: &Catalogue,
-        apply: Option<(&Plan, Uuid, Uuid)>,
+        apply: Option<(EngineApproval<'_>, Uuid, Uuid)>,
     ) -> Result<Review> {
         let Input::RepairEngine {
             version,
@@ -112,7 +112,21 @@ impl Context {
             return Err(Fault::UnknownIdentity);
         }
         let v = self.open()?;
-        let tx = apply.map(|(_, host, _)| v.writer(host)).transpose()?;
+        let state = self.receipt_state()?;
+        let current_authority = || {
+            if let Some((approval, _, _)) = &apply {
+                (approval.verify_profile)()?;
+            }
+            self.verify_receipts(&v, &state)
+        };
+        current_authority()?;
+        if apply.is_some() && digest(&self.catalogue()?)? != digest(catalogue)? {
+            return Err(Fault::Changed);
+        }
+        let tx = apply
+            .as_ref()
+            .map(|(_, host, _)| v.writer(*host))
+            .transpose()?;
         let evidence =
             self.recovery_evidence(&v, catalogue, version, signer, recovery_sha256.as_deref())?;
         let receipts = &evidence.receipts;
@@ -207,8 +221,10 @@ impl Context {
             &self.engine_evidence,
         ))?;
         members(&dir, receipts)?;
-        v.unchanged()?;
-        if let (Some((p, _, id)), Some(tx)) = (apply, tx.as_ref()) {
+        current_authority()?;
+        if let (Some((approval, _, id)), Some(tx)) = (apply.as_ref(), tx.as_ref()) {
+            let id = *id;
+            let p = approval.plan;
             if p.vault_id != Some(v.id.to_string())
                 || p.device != dir.identity().device
                 || p.directory != dir.identity().inode
@@ -224,11 +240,13 @@ impl Context {
             let (unit, free) = dir.available()?;
             rlq_vault::fsx::space([peak], unit, free, false)
                 .map_err(|_| Fault::InsufficientSpace)?;
+            current_authority()?;
             tx.record(id, Phase::Intent, "engines_repair")?;
             for part in parts {
                 if part.check.intact() {
                     continue;
                 }
+                current_authority()?;
                 tx.verify()?;
                 with_root(&dir, &part.target, |root| {
                     let current = stored::repair_inventory(root, version, &part.target, key)
@@ -236,11 +254,14 @@ impl Context {
                     if current.manifest_sha256 != part.inventory.manifest_sha256 {
                         return Err(Fault::Changed);
                     }
-                    part.inventory
-                        .assets
-                        .repair(root, &part.proof, &part.check, tx)
-                        .map_err(stored::Failure::from)
-                        .map_err(fault)
+                    let result =
+                        part.inventory
+                            .assets
+                            .repair(root, &part.proof, &part.check, tx, || {
+                                current_authority().map_err(|_| Failure::io(ErrorKind::InvalidData))
+                            });
+                    current_authority()?;
+                    result.map_err(stored::Failure::from).map_err(fault)
                 })?;
             }
             members(&dir, receipts)?;
@@ -259,6 +280,7 @@ impl Context {
             }
             members(&dir, receipts)?;
             tx.verify()?;
+            current_authority()?;
             tx.record(id, Phase::Completed, "engines_repair")?;
         }
         Ok(Review {

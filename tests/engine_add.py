@@ -37,6 +37,29 @@ def confirm_removal(env, vault, args, response, expected):
         os.close(slave)
 
 
+def change_during_repair(env, vault, repair, change, restore, missing):
+    """Change a disposable approval input after the vault writer takes its lock."""
+    import time
+    lock=vault/".reliquary/lock"
+    original=lock.read_bytes()
+    with subprocess.Popen(["target/debug/rlq","--vault",vault,"--json",*repair,"--yes"],
+                          env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as child:
+        try:
+            deadline=time.monotonic()+45
+            while lock.read_bytes()==original and child.poll() is None and time.monotonic()<deadline:
+                time.sleep(.001)
+            assert child.poll() is None and lock.read_bytes()!=original
+            change()
+            output,errors=child.communicate(timeout=45)
+            assert child.returncode!=0 and not json.loads(output)["ok"],(output[:300],errors[:160])
+            assert not missing.exists()
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+            restore()
+
+
 def exercise(root):
     vault = root / "vault"
     source = root / "external"
@@ -204,6 +227,20 @@ def exercise(root):
     call(*repair, "--yes", status=4)
     assert snapshot() == before
     store.write_bytes(backup)
+    host=root/"state/host.id"
+    host_bytes=host.read_bytes()
+    change_during_repair(env,vault,repair,
+        lambda:host.write_text("018f7c60-2222-7777-9999-111111111111"),
+        lambda:host.write_bytes(host_bytes),data)
+    assert archive.read_bytes()==b"alter"
+    lock=root/"state/lock"
+    held=root/"held-lock"
+    def replace_lock():
+        lock.rename(held)
+        lock.write_bytes(held.read_bytes())
+        lock.chmod(0o600)
+    change_during_repair(env,vault,repair,replace_lock,lambda:held.replace(lock),data)
+    assert archive.read_bytes()==b"alter"
     saved.write_text(json.dumps(call(*repair, "--dry-run")))
     call(*replay, *repair)
     assert data.read_bytes() == raw and data.stat().st_mode & 0o777 == 0o600
@@ -250,6 +287,13 @@ def exercise(root):
     call(*external[:-1], hashlib.sha256(evidence.read_bytes()).hexdigest(), "--yes", status=4)
     assert not foreign.exists() and not data.exists()
     evidence.write_bytes(raw_evidence)
+    alternate=dict(env,RELIQUARY_HOME=str(root/"other-repair-profile"))
+    held_evidence=root/"held-evidence"
+    def replace_evidence():
+        evidence.rename(held_evidence)
+        evidence.write_bytes(raw_evidence)
+    change_during_repair(alternate,vault,external,replace_evidence,
+                         lambda:held_evidence.replace(evidence),data)
     call(*replay, *external)
     assert data.read_bytes() == raw
     assert not (foreign/"identity.key").exists()

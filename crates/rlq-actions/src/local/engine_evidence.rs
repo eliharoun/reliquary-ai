@@ -1,7 +1,52 @@
 //! Detached data only. The external record's digest must come from the
 //! caller, independently of both the record and the supplied plan.
 use super::*;
+use rlq_vault::fsx::{Object, Stamp};
 use std::collections::BTreeMap;
+
+// Short-lived observations. A digest supplied by the operator remains
+// mandatory for external receipts. Never serialize local file metadata.
+#[derive(PartialEq, Eq)]
+pub(super) struct ReceiptState {
+    local: Option<(Object, Option<Stamp>, Option<Stamp>)>,
+    external: Option<(Object, Stamp)>,
+}
+impl Context {
+    pub(super) fn receipt_state(&self) -> Result<ReceiptState> {
+        let local = if let Some(dir) = self.local(false)? {
+            let stamp = |name| {
+                optional(dir.read(name))?
+                    .as_ref()
+                    .map(Stamp::read)
+                    .transpose()
+                    .map_err(Fault::from)
+            };
+            Some((
+                dir.identity(),
+                stamp("drives.json")?,
+                stamp("identity.key")?,
+            ))
+        } else {
+            None
+        };
+        let external = if let Some(path) = &self.engine_evidence {
+            let (dir, name) = parent(path)?;
+            Some((dir.identity(), Stamp::read(&dir.read(name)?)?))
+        } else {
+            None
+        };
+        Ok(ReceiptState { local, external })
+    }
+    pub(super) fn verify_receipts(&self, v: &Vault, state: &ReceiptState) -> Result<()> {
+        if Directory::absolute(&self.vault)?.identity() != v.root.identity()
+            || self.receipt_state()? != *state
+        {
+            return Err(Fault::Changed);
+        }
+        v.unchanged()?;
+        Ok(())
+    }
+}
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -124,7 +169,7 @@ impl Context {
         &self,
         input: &Input,
         catalogue: &Catalogue,
-        apply: Option<&Plan>,
+        apply: Option<EngineApproval<'_>>,
     ) -> Result<Export> {
         let Input::ExportEngineRecovery {
             version,
@@ -141,6 +186,23 @@ impl Context {
             return Err(Fault::Changed);
         }
         let v = self.open()?;
+        let state = self.receipt_state()?;
+        let generation = v.generation(&self.vault)?;
+        let current = || {
+            if let Some(approval) = &apply {
+                (approval.verify_profile)()?;
+            }
+            self.verify_receipts(&v, &state)?;
+            generation.verify()?;
+            if self.evidence_dir(&path)?.0.identity() != dir.identity() {
+                return Err(Fault::Changed);
+            }
+            Ok(())
+        };
+        current()?;
+        if apply.is_some() && digest(&self.catalogue()?)? != digest(catalogue)? {
+            return Err(Fault::Changed);
+        }
         let evidence = self.recovery_evidence(&v, catalogue, version, signer, None)?;
         let audit = self.runtime_repair(
             &Input::RepairEngine {
@@ -168,8 +230,9 @@ impl Context {
             .checked_next_multiple_of(dir.available()?.0)
             .ok_or(Fault::Invalid)?;
         let baseline = digest(&(&file, audit.baseline))?;
-        v.unchanged()?;
-        if let Some(p) = apply {
+        current()?;
+        if let Some(approval) = &apply {
+            let p = approval.plan;
             if p.device != dir.identity().device
                 || p.directory != dir.identity().inode
                 || p.vault_id != Some(v.id.to_string())
@@ -183,7 +246,11 @@ impl Context {
             if Timestamp::now().as_second() >= p.expires_at {
                 return Err(Fault::Expired);
             }
-            dir.export_receipts(name, &bytes)?;
+            let result = dir.export_receipts(name, &bytes, || {
+                current().map_err(|_| Failure::io(ErrorKind::InvalidData))
+            });
+            current()?;
+            result?;
         }
         Ok(Export {
             dir,

@@ -1463,7 +1463,7 @@ fn repair_locked(
                     .and_then(|r| r.get(key))
                     .and_then(|h| h.as_str())
                     .ok_or(BAD)?;
-                repair.swap_verified(path, file.try_clone()?, stamp, expected)?;
+                repair.swap_verified(path, file.try_clone()?, stamp, expected, || tx.verify())?;
                 #[cfg(test)]
                 if path == "recovery.bin" {
                     publish::crash("repair", "parity");
@@ -1489,7 +1489,13 @@ fn repair_locked(
         ensure(records::digest(sums) == current.pin.content)?;
         let mut staged = vault.staging.scratch()?;
         std::io::Write::write_all(&mut staged, sums)?;
-        dir.swap_verified("SHA256SUMS", staged, previous_sums, &current.pin.content)?;
+        dir.swap_verified(
+            "SHA256SUMS",
+            staged,
+            previous_sums,
+            &current.pin.content,
+            || tx.verify(),
+        )?;
     }
     let after = inspect(vault, local, dir)?;
     after.record_pass(local)?;
