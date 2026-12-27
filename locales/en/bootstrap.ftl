@@ -738,3 +738,6 @@ ollama-save = Save the completed conversation in private local history? [y/N]
 ollama-chat-review = Verify the local Ollama service and store independently. The service can log or forward your prompts and earlier turns even with history off. It must already have this model loaded. Type the address above to allow this session or press Enter to cancel.
 ollama-chat-end = Chat stopped. Any prompts already sent may remain with the service. Check the local model, context and service before retrying.
 ollama-chat-closed = Chat closed.
+chat-request-save = Request a local save
+chat-review-save = Review the save request in the terminal.
+chat-save-uncertain = Save unconfirmed. Check local history before trying again.

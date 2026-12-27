@@ -211,12 +211,34 @@ pub fn clear_history(home: &Path, plan: &Plan, approval: Approval) -> Result<Val
 }
 
 impl Context {
+    /// Freeze the session preference before exchanging the one-time link.
+    /// Each save must independently pass the local host's plan review.
+    #[cfg(feature = "https")]
+    pub async fn browser_session(
+        &self,
+        model: &str,
+        no_history: bool,
+        approve: impl FnMut(&Plan) -> Result<Approval> + Send + 'static,
+    ) -> Result<rlq_engine::chat::http::Browser> {
+        use rlq_engine::{
+            chat::http::{Browser, Save},
+            gateway::Denied,
+        };
+        let save = self.chat_saver(no_history, approve)?.map(|mut saver| {
+            let callback: Save = Box::new(move |turns| saver(turns).map_err(|_| Denied::Forbidden));
+            callback
+        });
+        Browser::bind_with_history(model, crate::chat_asset, save)
+            .await
+            .map_err(|_| Fault::Storage)
+    }
+
     /// Bind /save to one host directory at session start. Enabling history
     /// mid-session cannot grant access to earlier messages.
     pub fn chat_saver<'a>(
         &self,
         no_history: bool,
-        mut approve: impl FnMut(&Plan) -> Result<Approval> + 'a,
+        mut approve: impl FnMut(&Plan) -> Result<Approval> + Send + 'a,
     ) -> Result<Option<Box<crate::SaveTranscript<'a>>>> {
         if self.caller != "cli" {
             return Err(Fault::Restricted);

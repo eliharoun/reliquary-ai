@@ -16,7 +16,58 @@ fn private_chat_browser() -> io::Result<()> {
 }
 
 async fn exercise() -> io::Result<()> {
-    let mut server = rlq_actions::browser_chat("demo").await?;
+    #[cfg(unix)]
+    {
+        use rlq_actions::{Approval, Context, Input};
+        let root = std::env::temp_dir()
+            .canonicalize()?
+            .join(uuid::Uuid::now_v7().to_string());
+        std::fs::create_dir(&root)?;
+        let home = root.join("private");
+        let cx = Context::new(home.clone(), root.join("vault"), true)
+            .map_err(|_| io::ErrorKind::InvalidData)?;
+        for input in [
+            Input::Create {
+                name: "demo".into(),
+            },
+            Input::ChatHistory {
+                enabled: Some(true),
+            },
+        ] {
+            let plan = cx
+                .plan(input.clone())
+                .map_err(|_| io::ErrorKind::InvalidData)?;
+            cx.apply(&input, &plan, Approval::script(&plan), |_| {})
+                .map_err(|_| io::ErrorKind::InvalidData)?;
+        }
+        let history = home.join("chat-history");
+        for enabled in [false, true] {
+            let server = cx
+                .browser_session("demo", !enabled, move |plan| {
+                    assert!(enabled && plan.input == Input::SaveChat);
+                    assert!(!serde_json::json!(plan).to_string().contains("<img"));
+                    Ok(Approval::script(plan))
+                })
+                .await
+                .map_err(|_| io::ErrorKind::InvalidData)?;
+            trial(server, enabled).await?;
+            assert_eq!(history.exists(), enabled);
+        }
+        let saved = std::fs::read_dir(history)?.collect::<io::Result<Vec<_>>>()?;
+        assert_eq!(saved.len(), 1);
+        let bytes = std::fs::read(saved.first().ok_or(io::ErrorKind::NotFound)?.path())?;
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bytes)?,
+            serde_json::json!({"version":1,"turns":[["sample","<img src=x>hello"],["second","<img src=x>hello"]]})
+        );
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    trial(rlq_actions::browser_chat("demo").await?, false).await
+}
+
+async fn trial(mut server: rlq_engine::chat::http::Browser, enabled: bool) -> io::Result<()> {
     let link = server.private_link().ok_or(io::ErrorKind::InvalidData)?;
     let mut cmd = Command::new("node");
     cmd.env_clear();
@@ -24,6 +75,9 @@ async fn exercise() -> io::Result<()> {
         if let Some(v) = std::env::var_os(name) {
             cmd.env(name, v);
         }
+    }
+    if enabled {
+        cmd.env("RLQ_TEST_HISTORY", "1");
     }
     let mut child = cmd
         .arg("../../tests/browser.cjs")
@@ -78,6 +132,7 @@ async fn exercise() -> io::Result<()> {
                 Ok(futures_util::stream::iter([
                     Ok(serde_json::json!({"choices":[{"delta":{"reasoning_content":"hidden"}}]})),
                     Ok(serde_json::json!({"choices":[{"delta":{"content":"<img src=x>hello"}}]})),
+                    Ok(serde_json::json!({"choices":[{"delta":{},"finish_reason":"stop"}]})),
                 ]))
             }),
         )

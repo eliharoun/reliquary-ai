@@ -6,7 +6,12 @@
   const enable = () => { input.disabled = send.disabled = false; input.focus(); };
   const stop = () => { el("failure").hidden = false; };
   const turns = [];
-  let active, authenticated = false;
+  let active, authenticated = false, historyOn = false;
+  const save = el("save");
+  const resetSave = () => {
+    save.disabled = true;
+    el("saved").hidden = el("review").hidden = el("unsaved").hidden = true;
+  };
   const post = async (route, body, signal) => {
     const response = await fetch(route, {
       method: "POST", signal, body: JSON.stringify(body), redirect: "error",
@@ -17,6 +22,7 @@
     return response;
   };
   const clear = () => {
+    resetSave();
     active?.abort();
     active = undefined;
     turns.length = 0;
@@ -26,10 +32,32 @@
     if (authenticated) enable();
   };
   el("clear").onclick = clear;
+  save.onclick = async () => {
+    if (!authenticated || !historyOn || active || save.disabled || !turns.length) return;
+    const request = active = new AbortController();
+    const limited = send.disabled;
+    save.disabled = send.disabled = input.disabled = el("clear").disabled = true;
+    el("review").hidden = false;
+    try {
+      const response = await post("/chat/save", {turns}, request.signal);
+      if (response.status !== 204) throw Error();
+      if (request === active) el("saved").hidden = false;
+    } catch {
+      if (request === active) el("unsaved").hidden = false;
+    } finally {
+      if (request === active) {
+        active = undefined;
+        el("review").hidden = true;
+        el("clear").disabled = false;
+        if (!limited) enable();
+      }
+    }
+  };
   globalThis.addEventListener?.("pagehide", clear);
   document.querySelector("form").onsubmit = async event => {
     event.preventDefault();
     if (send.disabled || !input.value.trim()) return;
+    resetSave();
     input.disabled = send.disabled = true;
     const request = active = new AbortController();
     const prompt = input.value;
@@ -52,6 +80,7 @@
       }
       if (!text.trim()) throw Error();
       turns.push([prompt, text]);
+      save.disabled = !historyOn;
       if (turns.length >= 16 || new TextEncoder().encode(JSON.stringify(turns)).length > 524288) {
         el("limit").hidden = false;
       } else enable();
@@ -66,7 +95,9 @@
   };
   try {
     if (!/^[a-f0-9]{64}$/.test(ticket)) throw Error();
-    await post("/chat/session", {ticket});
+    const login = await post("/chat/session", {ticket});
+    historyOn = login.headers.get("x-rlq-history") === "review";
+    el("history").hidden = !historyOn;
     authenticated = true;
     enable();
   } catch { stop(); }

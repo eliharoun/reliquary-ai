@@ -1,5 +1,5 @@
 //! Private, single-session browser transport. Only the fixed asset map and
-//! two session routes are reachable. The browser never sees an API key.
+//! authenticated session routes are reachable. The browser never sees an API key.
 use super::{HEADERS, ResponseBudget, Session};
 use crate::gateway::{Denied, Dispatch, Gateway};
 use axum::body::{Body, to_bytes};
@@ -23,16 +23,21 @@ use std::{
 };
 use tokio::{net::TcpListener, time::timeout};
 
+mod history;
+pub use history::Save;
+use history::{History, Recording};
 type Assets = fn(&str) -> Option<(&'static str, String)>;
 pub struct Browser {
     listener: TcpListener,
     session: Mutex<Session>,
     gateway: Gateway,
     assets: Assets,
+    history: Option<History>,
 }
 enum Action {
     Response(Response<Body>),
     Prompt(Prompt),
+    Save(Vec<[String; 2]>),
 }
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -86,13 +91,35 @@ fn deny(error: Denied) -> Response<Body> {
     };
     reply(code, TEXT, Body::empty())
 }
-fn answers(events: impl Stream<Item = Result<Value, Denied>> + Send + 'static) -> Body {
+fn answers(
+    events: impl Stream<Item = Result<Value, Denied>> + Send + 'static,
+    mut recording: Option<Recording>,
+) -> Body {
     let mut budget = ResponseBudget::default();
+    let mut failed = false;
     let chunks = events
+        .map(Some)
+        .chain(futures_util::stream::once(ready(None)))
         .map(move |event| {
-            event
-                .and_then(|e| budget.consume(&e))
-                .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))
+            let result = (|| {
+                if failed {
+                    return Err(Denied::BadRequest);
+                }
+                if let Some(row) = event {
+                    let text = budget.consume(&row?)?;
+                    if let Some(r) = &mut recording {
+                        r.append(&text)
+                    }
+                    return Ok(text);
+                }
+                budget.finish()?;
+                if let Some(r) = recording.take() {
+                    r.finish()?
+                }
+                Ok(String::new())
+            })();
+            failed = result.is_err();
+            result.map_err(|_| io::Error::from(io::ErrorKind::InvalidData))
         })
         .filter_map(|item| {
             ready(match item {
@@ -105,6 +132,13 @@ fn answers(events: impl Stream<Item = Result<Value, Denied>> + Send + 'static) -
 
 impl Browser {
     pub async fn bind(model: &str, assets: Assets) -> io::Result<Self> {
+        Self::bind_with_history(model, assets, None).await
+    }
+    pub async fn bind_with_history(
+        model: &str,
+        assets: Assets,
+        save: Option<Save>,
+    ) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let port = listener.local_addr()?.port();
         let session = Session::new(port, Instant::now()).map_err(|_| io::ErrorKind::Other)?;
@@ -114,6 +148,7 @@ impl Browser {
             session: Mutex::new(session),
             gateway,
             assets,
+            history: save.map(History::new),
         })
     }
     pub fn private_link(&self) -> Option<String> {
@@ -121,6 +156,7 @@ impl Browser {
     }
     pub fn close(&mut self) {
         self.gateway.revoke();
+        self.history = None;
         if let Ok(s) = self.session.get_mut() {
             s.close();
         }
@@ -171,7 +207,7 @@ impl Browser {
             )));
         }
         if parts.method != "POST"
-            || !matches!(path, "/chat/session" | "/chat/reply")
+            || !matches!(path, "/chat/session" | "/chat/reply" | "/chat/save")
             || one("content-type")? != Some("application/json")
             || size == 0
         {
@@ -195,7 +231,17 @@ impl Browser {
                 return Err(Denied::Forbidden);
             }
         }
-        let limit = if login { 256 } else { 524_288 + 100_000 };
+        let saving = path == "/chat/save";
+        if saving && self.history.is_none() {
+            return Err(Denied::Forbidden);
+        }
+        let limit = if login {
+            256
+        } else if saving {
+            2 << 20
+        } else {
+            524_288 + 100_000
+        };
         if size > limit {
             return Err(Denied::Limit);
         }
@@ -206,6 +252,17 @@ impl Browser {
             return Err(Denied::BadRequest);
         }
         let json = rlq_vault::records::parse(&bytes).map_err(|_| Denied::BadRequest)?;
+        if saving {
+            let mut obj = json;
+            let turns = obj
+                .as_object_mut()
+                .filter(|map| map.len() == 1)
+                .and_then(|map| map.remove("turns"))
+                .ok_or(Denied::BadRequest)?;
+            return Ok(Action::Save(
+                serde_json::from_value(turns).map_err(|_| Denied::BadRequest)?,
+            ));
+        }
         if !login {
             return Ok(Action::Prompt(Prompt::parse(json)?));
         }
@@ -226,6 +283,11 @@ impl Browser {
         let mut header = HeaderValue::from_str(&cookie).map_err(|_| Denied::Forbidden)?;
         header.set_sensitive(true);
         response.headers_mut().insert("set-cookie", header);
+        if self.history.is_some() {
+            response
+                .headers_mut()
+                .insert("x-rlq-history", HeaderValue::from_static("review"));
+        }
         Ok(Action::Response(response))
     }
     pub async fn serve_one<S>(
@@ -243,10 +305,28 @@ impl Browser {
         let service = service_fn(|req| async {
             let response = match timeout(Duration::from_secs(10), this.decode(req)).await {
                 Ok(Ok(Action::Response(response))) => response,
+                Ok(Ok(Action::Save(turns))) => match &this.history {
+                    Some(history) => match history.submit(turns).await {
+                        Ok(()) => reply(StatusCode::NO_CONTENT, TEXT, Body::empty()),
+                        Err(e) => deny(e),
+                    },
+                    None => deny(Denied::Forbidden),
+                },
                 Ok(Ok(Action::Prompt(prompt))) => {
-                    match this.gateway.chat_request(&prompt.prompt, &prompt.turns) {
-                        Ok(call) => match backend(call).await {
-                            Ok(stream) => reply(StatusCode::OK, TEXT, answers(stream)),
+                    let prepared = this
+                        .gateway
+                        .chat_request(&prompt.prompt, &prompt.turns)
+                        .and_then(|call| {
+                            let recording = this
+                                .history
+                                .as_ref()
+                                .map(|history| history.begin(prompt))
+                                .transpose()?;
+                            Ok((call, recording))
+                        });
+                    match prepared {
+                        Ok((call, recording)) => match backend(call).await {
+                            Ok(stream) => reply(StatusCode::OK, TEXT, answers(stream, recording)),
                             Err(e) => deny(e),
                         },
                         Err(e) => deny(e),

@@ -200,12 +200,32 @@ the fixed embedded page, a one-minute single-use fragment ticket and a
 session-only HttpOnly cookie. Each prompt goes through the validated chat
 route. The backend supplies structured events. Only visible text deltas
 reach the page, limited to 64 KiB per delta and 1 MiB per response. The
-listener retains no transcript. The page resends complete prior question
+listener requires a single text choice, an explicit stop and a clean end
+of stream with visible content. Truncated, tool, refusal and post-stop
+events fail the turn. The page resends complete prior question
 and visible answer pairs from memory. The gateway assigns the roles. The
 page asks for a fresh conversation after 16 completed turns or more than
 512 KiB of encoded prior turns. These transport limits do not predict a
 model's token budget. Clearing the page aborts a pending fetch and drops
 the conversation. Closing the session revokes access.
+
+The default listener and sessions with history disabled have no save
+capability. Context::browser_session takes the host approval callback and
+session override. When local history is enabled at startup, the authenticated
+ticket exchange advertises the save control. The host collects just the
+visible response during streaming and retains only the digest of the
+completed pairs between requests. Prior turns for a continuation and the
+body of a save must match that digest. A new prompt without prior turns
+starts over. Clearing the page removes the page copy. Existing local files
+are unchanged. Use clear-history separately for deletion.
+
+The save request uses the same cookie and origin checks and accepts only
+a turns array under a 2 MiB body limit. One request per completed transcript
+may reach the host. The host reviews the private save plan separately and
+rechecks the history preference and home identity before writing. A refused
+or uncertain save consumes that request. Closing the page cannot recall
+a request already handed to the host. Review local history before retrying.
+No paths, credentials or model instructions can be supplied by this route.
 
 The socket command above includes the browser protocol fixture. To test
 the real page with synthetic events, use a local Node installation with
@@ -219,7 +239,9 @@ cargo test --locked --offline -p rlq-actions --features https --test browser pri
 
 This test uses a disposable browser profile and passes the one-time link
 on a private pipe. It covers the page, cookie exchange, content display
-and replay refusal. It supplies no inference, model or isolation proof.
+and replay refusal. On Unix it also checks a session override and reads
+back one approved private save of exactly two synthetic turns using a
+test-only approval callback. It supplies no inference, model or isolation proof.
 
 ### Scheduled gateway integration
 

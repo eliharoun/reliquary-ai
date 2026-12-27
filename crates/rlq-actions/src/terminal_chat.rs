@@ -8,7 +8,7 @@ use rlq_engine::{
 use serde_json::Value;
 use std::io::{BufRead, Read, Write};
 
-pub type SaveTranscript<'a> = dyn FnMut(&[[String; 2]]) -> Result<()> + 'a;
+pub type SaveTranscript<'a> = dyn FnMut(&[[String; 2]]) -> Result<()> + Send + 'a;
 
 fn display(out: &mut impl Write, text: &str) -> Result<()> {
     out.write_all(text.as_bytes())
@@ -102,7 +102,6 @@ where
         let mut events = backend(request)?;
         let mut budget = ResponseBudget::default();
         let mut reply = String::new();
-        let mut finished = false;
         loop {
             if cancelled() {
                 return Err(Fault::Cancelled);
@@ -112,39 +111,14 @@ where
             if cancelled() {
                 return Err(Fault::Cancelled);
             }
-            if finished
-                || event
-                    .get("choices")
-                    .and_then(Value::as_array)
-                    .is_none_or(|rows| rows.len() != 1)
-                || event.pointer("/choices/0/delta").is_none_or(|delta| {
-                    !delta.is_object()
-                        || ["tool_calls", "function_call", "refusal"]
-                            .iter()
-                            .any(|key| delta.get(key).is_some_and(|v| !v.is_null()))
-                })
-            {
-                return Err(Fault::Invalid);
-            }
             let text = budget.consume(&event).map_err(|_| Fault::Invalid)?;
             if !text.is_empty() {
                 display(&mut out, &text)?;
                 reply.push_str(&text);
             }
-            if let Some(end) = event
-                .pointer("/choices/0/finish_reason")
-                .filter(|v| !v.is_null())
-            {
-                if end != "stop" {
-                    return Err(Fault::Invalid);
-                }
-                finished = true;
-            }
         }
         display(&mut out, "\n")?;
-        if !finished || reply.trim().is_empty() {
-            return Err(Fault::Invalid);
-        }
+        budget.finish().map_err(|_| Fault::Invalid)?;
         turns.push([prompt.into(), reply]);
     }
 }

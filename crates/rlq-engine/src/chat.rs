@@ -95,8 +95,17 @@ pub fn terminal(line: &str, history: bool) -> Input<'_> {
 pub struct ResponseBudget {
     frames: usize,
     bytes: usize,
+    stopped: bool,
+    visible: bool,
 }
 impl ResponseBudget {
+    pub fn finish(&self) -> Result<(), Denied> {
+        if self.stopped && self.visible {
+            Ok(())
+        } else {
+            Err(Denied::BadRequest)
+        }
+    }
     pub fn consume(&mut self, event: &serde_json::Value) -> Result<String, Denied> {
         self.frames = self.frames.checked_add(1).ok_or(Denied::Limit)?;
         if self.frames > 65536 {
@@ -104,6 +113,30 @@ impl ResponseBudget {
         }
         if event.get("error").is_some() {
             return Err(Denied::Unavailable);
+        }
+        if self.stopped
+            || event
+                .get("choices")
+                .and_then(serde_json::Value::as_array)
+                .is_none_or(|rows| rows.len() != 1)
+            || event.pointer("/choices/0/delta").is_none_or(|delta| {
+                !delta.is_object()
+                    || delta.get("role").is_some_and(|role| role != "assistant")
+                    || ["tool_calls", "function_call", "refusal"]
+                        .iter()
+                        .any(|key| delta.get(key).is_some_and(|v| !v.is_null()))
+            })
+        {
+            return Err(Denied::BadRequest);
+        }
+        if let Some(reason) = event
+            .pointer("/choices/0/finish_reason")
+            .filter(|v| !v.is_null())
+        {
+            if reason != "stop" {
+                return Err(Denied::BadRequest);
+            }
+            self.stopped = true;
         }
         if let Some(value) = event
             .pointer("/choices/0/delta/content")
@@ -113,6 +146,7 @@ impl ResponseBudget {
             return Err(Denied::Limit);
         }
         let text = visible_delta(event).unwrap_or_default();
+        self.visible |= !text.trim().is_empty();
         self.bytes = self.bytes.checked_add(text.len()).ok_or(Denied::Limit)?;
         if self.bytes > 1 << 20 {
             return Err(Denied::Limit);

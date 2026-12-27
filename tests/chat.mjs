@@ -2,6 +2,7 @@ import {readFileSync} from "node:fs";
 import vm from "node:vm";
 import assert from "node:assert/strict";
 const bodies=[], events = [], elements = {send:{disabled:true}, prompt:{focus(){}}, clear:{}, failure:{hidden:true}, limit:{hidden:true}, messages:{replaceChildren(){this.nodes=[];},append(...nodes){this.nodes=nodes}}};
+for (const id of ["history","save","saved","review","unsaved"]) elements[id]={hidden:true,disabled:true};
 const form = {};
 const hostile = "<img src=x onerror=alert(1)>";
 await vm.runInNewContext(readFileSync("crates/rlq-actions/chat/chat.js","utf8"),{
@@ -32,6 +33,10 @@ const submit=async prompt=>{
   elements.prompt.value=prompt;
   await form.onsubmit({preventDefault(){}});
 };
+assert.equal(elements.history.hidden,true);
+assert.equal(elements.save.disabled,true);
+await elements.save.onclick();
+assert.equal(events.includes("/chat/save"),false);
 assert.deepEqual(bodies[0],{prompt:hostile});
 await submit("next");
 assert.deepEqual(bodies[1],{prompt:"next",turns:[[hostile,hostile]]});

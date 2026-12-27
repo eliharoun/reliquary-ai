@@ -17,4 +17,11 @@
 <button id="send" disabled>{{chat-send}}</button>
 <button id="clear" type="button">{{chat-clear}}</button>
 </form>
+<section id="history" hidden>
+<p id="save-risk">{{chat-save-risk}}</p>
+<button id="save" type="button" aria-describedby="save-risk" disabled>{{chat-request-save}}</button>
+<p id="review" role="status" hidden>{{chat-review-save}}</p>
+<p id="saved" role="status" hidden>{{terminal-saved}}</p>
+<p id="unsaved" role="alert" hidden>{{chat-save-uncertain}}</p>
+</section>
 </main></html>

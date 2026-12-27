@@ -84,6 +84,11 @@ pub fn chat_asset(route: &str) -> Option<(&'static str, String)> {
                 "chat-clear",
                 "chat-failure",
                 "chat-limit",
+                "chat-save-risk",
+                "chat-request-save",
+                "chat-review-save",
+                "terminal-saved",
+                "chat-save-uncertain",
             ] {
                 let escaped = translate(key)?
                     .replace('&', "&amp;")

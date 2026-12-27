@@ -35,6 +35,9 @@ async function test() {
         assert.equal(await page.evaluate(()=>document.cookie),"");
         const [cookie]=await context.cookies();
         assert(cookie.httpOnly && cookie.sameSite==="Strict" && cookie.path==="/chat");
+        const history=process.env.RLQ_TEST_HISTORY==="1";
+        assert.equal(await page.isVisible("#history"),history);
+        assert.equal(await page.isDisabled("#save"),true);
         await page.fill("#prompt","sample");
         await page.click("#send");
         await page.waitForSelector("#prompt:enabled");
@@ -44,7 +47,14 @@ async function test() {
         await page.click("#send");
         await page.waitForSelector("#prompt:enabled");
         assert.equal(await page.locator("#messages p").count(),4);
+        if(history){
+            await page.click("#save");
+            await page.waitForSelector("#saved:not([hidden])");
+            assert.equal(await page.isDisabled("#save"),true);
+        }
         await page.click("#clear");
+        assert.equal(await page.isVisible("#saved"),false);
+        assert.equal(await page.isDisabled("#save"),true);
         assert.equal(await page.locator("#messages").textContent(),"");
         await page.fill("#prompt","reset");
         await page.click("#send");
@@ -53,7 +63,8 @@ async function test() {
         await page.goto(link);
         await page.reload();
         await page.waitForSelector("#failure:not([hidden])");
-        assert.deepEqual(statuses,[[204,true,false],[200,true,false],[200,true,false],[200,true,false],[403,true,false]]);
+        const expected=[204,200,200,...(history?[204]:[]),200,403];
+        assert.deepEqual(statuses,expected.map(code=>[code,true,false]));
         assert.equal(external.length,0);
     } finally {
         await browser.close();

@@ -19,6 +19,7 @@ async fn exchange(server: &mut Browser, addr: SocketAddr, request: String) -> io
             Ok(serde_json::json!({"choices":[{"delta":{"reasoning_content":"secret-reasoning"}}]})),
             Ok(serde_json::json!({"choices":[{"delta":{"content":"<b>hello</b>"}}]})),
             Ok(serde_json::json!({"choices":[{"delta":{"content":"\u{1b}end"}}]})),
+            Ok(serde_json::json!({"choices":[{"delta":{},"finish_reason":"stop"}]})),
         ]))
     }).await?;
     client.await?
@@ -29,10 +30,13 @@ fn browser_socket_policy() -> io::Result<()> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
-        .block_on(exercise())
+        .block_on(async {
+            exercise(false).await?;
+            exercise(true).await
+        })
 }
 
-async fn exercise() -> io::Result<()> {
+async fn exercise(enabled: bool) -> io::Result<()> {
     let mut server = Browser::bind("demo", |p| {
         if p == "/" {
             Some(("text/html; charset=utf-8", "page".into()))
@@ -41,6 +45,15 @@ async fn exercise() -> io::Result<()> {
         }
     })
     .await?;
+    let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    if enabled {
+        let calls = count.clone();
+        server.history = Some(History::new(Box::new(move |turns| {
+            assert_eq!(turns, &[["test", "<b>hello</b>�end"]]);
+            calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        })));
+    }
     let addr = server.listener.local_addr()?;
     let link = server.private_link().ok_or(io::ErrorKind::InvalidData)?;
     let ticket = link.split_once('#').ok_or(io::ErrorKind::InvalidData)?.1;
@@ -86,9 +99,12 @@ async fn exercise() -> io::Result<()> {
             .strip_suffix("; HttpOnly; SameSite=Strict; Path=/chat")
             .ok_or(io::ErrorKind::InvalidData)?
     );
+    let save = r#"{"turns":[["test","<b>hello</b>�end"]]}"#;
+    assert_eq!(session.contains("x-rlq-history: review"), enabled);
     let prompt = r#"{"prompt":"test"}"#;
     for invalid in [
         login,
+        post("save", &origin, save, &cookie),
         post("reply", "null", prompt, &cookie),
         post("reply", &origin, prompt, &cookie.repeat(2)),
         post(
@@ -117,6 +133,32 @@ async fn exercise() -> io::Result<()> {
     );
     assert!(response.contains("<b>hello</b>") && response.contains("�end"));
     assert!(!response.contains("secret-reasoning") && !response.contains(ticket));
+    for invalid in [
+        post("save", "null", save, &cookie),
+        post("save", &origin, save, ""),
+        post("save", &origin, &save.replace("test", "changed"), &cookie),
+        post("save", &origin, &save.replace("hello", "fake"), &cookie),
+        post("save", &origin, r#"{"turns":[],"path":"x"}"#, &cookie),
+    ] {
+        assert!(
+            exchange(&mut server, addr, invalid)
+                .await?
+                .starts_with("HTTP/1.1 4")
+        );
+    }
+    let request = post("save", &origin, save, &cookie);
+    for allow in [enabled, false] {
+        let res = exchange(&mut server, addr, request.clone()).await?;
+        assert!(res.starts_with(if allow {
+            "HTTP/1.1 204"
+        } else {
+            "HTTP/1.1 403"
+        }));
+    }
+    assert_eq!(
+        count.load(std::sync::atomic::Ordering::Relaxed),
+        usize::from(enabled)
+    );
     server.close();
     assert!(
         exchange(&mut server, addr, reply)
@@ -135,7 +177,7 @@ fn bounded_answers_drop_the_producer() -> io::Result<()> {
         let _live = &held;
         Ok(serde_json::json!({"choices":[{"delta":{"content":"a".repeat(65536)}}]}))
     });
-    let body = answers(events);
+    let body = answers(events, None);
     assert_eq!(Arc::strong_count(&handle), 2);
     drop(body);
     assert_eq!(Arc::strong_count(&handle), 1);
@@ -148,7 +190,7 @@ fn bounded_answers_drop_the_producer() -> io::Result<()> {
         }));
         assert!(
             runtime
-                .block_on(to_bytes(answers(events), 2 << 20))
+                .block_on(to_bytes(answers(events, None), 2 << 20))
                 .is_err()
         );
     }
@@ -168,4 +210,39 @@ fn bounded_turns_do_not_accept_client_roles() {
         assert!(Prompt::parse(json!({"prompt":"next","turns":turns})).is_err());
     }
     assert!(Prompt::parse(json!({"prompt":"next","turns":[["q","a"]]})).is_ok());
+}
+
+#[test]
+fn browser_requires_clean_end_and_visible_answer() -> io::Result<()> {
+    use serde_json::json;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let part = json!({"choices":[{"delta":{"content":"part"}}]});
+    let end = json!({"choices":[{"delta":{},"finish_reason":"stop"}]});
+    let read = |rows: Vec<Value>| {
+        runtime.block_on(to_bytes(
+            answers(futures_util::stream::iter(rows.into_iter().map(Ok)), None),
+            2 << 20,
+        ))
+    };
+    for rows in [
+        vec![part.clone()],
+        vec![end.clone()],
+        vec![part.clone(), end.clone(), part.clone()],
+        vec![
+            json!({"choices":[{"delta":{"content":"x","tool_calls":[{}]},"finish_reason":"stop"}]}),
+        ],
+        vec![json!({"choices":[{"delta":{"content":"x"},"finish_reason":"length"}]})],
+        vec![json!({"choices":[{"delta":{"content":"x","role":"user"},"finish_reason":"stop"}]})],
+    ] {
+        assert!(read(rows).is_err())
+    }
+    assert_eq!(
+        read(vec![part, end])
+            .map_err(|_| io::ErrorKind::InvalidData)?
+            .as_ref(),
+        b"part"
+    );
+    Ok(())
 }
