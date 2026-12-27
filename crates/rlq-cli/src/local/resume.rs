@@ -5,8 +5,8 @@ fn quote(value: &str) -> Option<String> {
     (safe(value) == value).then(|| format!("'{}'", value.replace('\'', "'\\''")))
 }
 
-fn command(plan: &Plan) -> Option<String> {
-    let (input, check) = plan.retry_input().ok()?;
+fn command(cx: &Context, plan: &Plan) -> Option<String> {
+    let (input, check) = cx.interrupted_input(plan).ok()?;
     let mut args = vec![
         "rlq save --dry-run --resume-check".to_string(),
         quote(&check)?,
@@ -81,8 +81,8 @@ fn command(plan: &Plan) -> Option<String> {
     Some(args.join(" "))
 }
 
-pub(super) fn stopped(plan: &Plan, fault: Fault) -> (u8, Value) {
-    let Some(next) = command(plan) else {
+pub(super) fn stopped(cx: &Context, plan: &Plan, fault: Fault) -> (u8, Value) {
+    let Some(next) = command(cx, plan) else {
         return error(plan.input.id(), fault);
     };
     let (status, code) = fault.status();

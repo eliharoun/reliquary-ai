@@ -19,6 +19,8 @@ mod storage;
 pub use storage::{StorageHint, storage_hints};
 mod transcripts;
 pub use transcripts::{clear_history, clear_history_plan};
+mod profile;
+use profile::Profile;
 mod preferences;
 pub use preferences::settings;
 mod compare;
@@ -882,6 +884,7 @@ impl Context {
         {
             return Err(Fault::Invalid);
         }
+        let profile = Profile::capture(self)?;
         let mut engine_damage = vec![];
         let mut cache_destination = None;
         let mut client_destination = None;
@@ -1599,7 +1602,7 @@ impl Context {
             created_at: now,
             expires_at: now.checked_add(1800).ok_or(Fault::Invalid)?,
             caller: self.caller.clone(),
-            private_context: digest(&(&self.home, &self.vault))?,
+            private_context: profile.binding(self)?,
             destination: match &input {
                 Input::Adopt { .. } => self.home.to_str().ok_or(Fault::Invalid)?.into(),
                 Input::FinishDeletion { .. } | Input::RemoveEngine { .. }
@@ -1687,6 +1690,7 @@ impl Context {
             files,
             plan_hash: String::new(),
         };
+        profile.verify(self, &p.private_context)?;
         if p.removal.is_some() || !p.deletions.is_empty() {
             let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
             p.removal_history = removal_history(&local, &catalogue, &p)?;
@@ -1736,25 +1740,19 @@ impl Context {
         {
             return Err(Fault::Replay);
         }
+        let profile = Profile::capture(self)?;
+        profile.verify(self, &p.private_context)?;
         let current = self.build(input.clone(), id, p.created_at)?;
         if current.plan_hash != p.plan_hash {
             return Err(Fault::Changed);
         }
-        let local = if matches!(
-            input,
-            Input::Adopt {
-                initialize: true,
-                ..
-            } | Input::CacheEngine {
-                initialize: true,
-                ..
+        let (local, host, active_context) = profile.activate(self, p)?;
+        let verify_profile = || {
+            local.verify().map_err(|_| Fault::Changed)?;
+            if Profile::capture(self)?.binding(self)? != active_context {
+                return Err(Fault::Changed);
             }
-        ) {
-            self.create_planned_home(p)?
-        } else if matches!(input, Input::Adopt { .. }) {
-            self.local(false)?.ok_or(Fault::Changed)?
-        } else {
-            self.local(true)?.ok_or(Fault::Storage)?
+            Ok(())
         };
         if matches!(
             input,
@@ -1766,18 +1764,26 @@ impl Context {
         {
             return Err(Fault::Changed);
         }
-        let host = local.local_id(true)?;
         let _lock = local.lock(host)?;
         if optional(local.read(&key))?.is_some() {
             return Err(Fault::Replay);
         }
-        if self.build(input.clone(), id, p.created_at)?.plan_hash != p.plan_hash {
+        verify_profile()?;
+        let mut locked = self.build(input.clone(), id, p.created_at)?;
+        if locked.private_context != active_context {
+            return Err(Fault::Changed);
+        }
+        // Only our own exclusive initialization can change this binding.
+        // Compare every other approved field under the profile lock.
+        locked.private_context.clone_from(&p.private_context);
+        if locked.digest()? != p.plan_hash {
             return Err(Fault::Changed);
         }
         if Timestamp::now().as_second() >= p.expires_at {
             return Err(Fault::Expired);
         }
         before_commit(&local)?;
+        verify_profile()?;
         if Timestamp::now().as_second() >= p.expires_at {
             return Err(Fault::Expired);
         }
@@ -1797,6 +1803,7 @@ impl Context {
             });
         };
         emit("started", None, 0);
+        verify_profile()?;
         let mut catalogue = self.catalogue()?;
         #[cfg(feature = "https")]
         let mut reused_bytes = None;
@@ -2825,6 +2832,7 @@ impl Context {
                 .history
                 .push((id.to_string(), input.id().into(), vault_id.to_string()));
         }
+        verify_profile()?;
         persist_catalogue(&local, &catalogue)?;
         emit("finished", None, total);
         Ok(Output {

@@ -1996,7 +1996,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Err(fault @ (Fault::Paused | Fault::Cancelled))
             if started && matches!(input, Input::Hub { .. } | Input::Web { .. }) =>
         {
-            return Ok(resume::stopped(&p, fault));
+            return Ok(resume::stopped(&cx, &p, fault));
         }
         Err(fault) if started && matches!(input, Input::ImportOllama { .. }) => {
             let (code, mut value) = error(action, fault);

@@ -7,6 +7,7 @@ import hashlib
 import json
 import signal
 import shlex
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -194,6 +195,9 @@ def run(base, port):
     assert times[-1]-times[-2]>=2 and times[-2]-times[-3]>=2
     folder,=(vault/"models/mixed").iterdir()
     assert (folder/"files/mixed.bin").read_bytes()==body
+    fresh = base/"fresh"
+    env["RELIQUARY_HOME"] = str(fresh)
+    assert not fresh.exists()
     p=subprocess.Popen([BIN,"--json","--vault",vault,"save",url+"pause.bin","--yes"],
                        env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
     try:
@@ -213,6 +217,13 @@ def run(base, port):
             invoke(*substitute(value),expected=4)
             assert len(requests)==previous
         same=substitute(url+"pause.bin")
+        saved = base/"held"
+        fresh.rename(saved)
+        shutil.copytree(saved,fresh)
+        invoke(*same,expected=4)
+        assert len(requests)==previous
+        fresh.rename(base/"clone")
+        saved.rename(fresh)
         refusal=subprocess.run([BIN,"--json","--vault",other_vault,*same],capture_output=True,env=env,timeout=10)
         assert refusal.returncode==4 and len(requests)==previous
         before={p:p.lstat().st_mtime_ns for p in base.rglob("*")}

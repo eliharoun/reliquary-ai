@@ -256,7 +256,10 @@ If an approved single download pauses or you interrupt it, use the new
 `RELIQUARY_SOURCE` to the original HTTPS URL. The command keeps that link
 out of error output. Hub previews request the previously resolved commit.
 The `--resume-check` value checks for accidental changes to the input, local
-profile, vault and reviewed metadata. It grants no authority. Review the
+profile, vault and reviewed metadata. If you replace the profile folder or
+change the host identity, make a new preview. Plans saved before profile
+identity checks were added also need a new preview. The retry command
+grants no authority. Review the
 preview before replacing `--dry-run` with `--yes`. If the check fails, inspect
 the vault and start a new preview using the original pinned source.
 

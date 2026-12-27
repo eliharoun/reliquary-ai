@@ -325,3 +325,60 @@ fn shared_agent_reservations() -> std::result::Result<(), Fault> {
     fs::remove_dir_all(root).map_err(|_| Fault::Storage)?;
     Ok(())
 }
+
+#[test]
+fn r05_bind_existing_profile_host_and_fresh_parent() -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    let tmp = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|_| Fault::Storage)?
+        .join(uuid::Uuid::now_v7().to_string());
+    let parent = tmp.join("profiles");
+    let home = parent.join("local");
+    let vault = tmp.join("vault");
+    let mkdir = |path: &std::path::Path| {
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(path)
+            .map_err(|_| Fault::Storage)
+    };
+    mkdir(&tmp)?;
+    mkdir(&parent)?;
+    let cx = Context::new(home.clone(), vault.clone(), true)?;
+    let create = Input::Create {
+        name: "test".into(),
+    };
+    let plan = cx.plan(create.clone())?;
+    let apply = |p: &Plan| cx.apply(&p.input, p, Approval::script(p), |_| {});
+    fs::rename(&parent, tmp.join("original")).map_err(|_| Fault::Storage)?;
+    mkdir(&parent)?;
+    assert_eq!(apply(&plan).err(), Some(Fault::Changed));
+    assert!(!home.exists() && !vault.exists());
+    let fresh = cx.plan(create.clone())?;
+    mkdir(&home)?;
+    assert_eq!(apply(&fresh).err(), Some(Fault::Changed));
+    assert!(
+        fs::read_dir(&home)
+            .map_err(|_| Fault::Storage)?
+            .next()
+            .is_none()
+    );
+    apply(&cx.plan(create)?)?;
+    let next = cx.plan(Input::Register)?;
+    let saved = parent.join("saved");
+    fs::rename(&home, &saved).map_err(|_| Fault::Storage)?;
+    mkdir(&home)?;
+    for entry in fs::read_dir(&saved).map_err(|_| Fault::Storage)? {
+        let entry = entry.map_err(|_| Fault::Storage)?;
+        fs::copy(entry.path(), home.join(entry.file_name())).map_err(|_| Fault::Storage)?;
+    }
+    assert_eq!(apply(&next).err(), Some(Fault::Changed));
+    let new_plan = cx.plan(Input::Register)?;
+    let host = home.join("host.id");
+    let original = fs::read(&host).map_err(|_| Fault::Storage)?;
+    fs::write(&host, uuid::Uuid::now_v7().to_string()).map_err(|_| Fault::Storage)?;
+    assert_eq!(apply(&new_plan).err(), Some(Fault::Changed));
+    fs::write(&host, original).map_err(|_| Fault::Storage)?;
+    apply(&new_plan)?;
+    fs::remove_dir_all(tmp).map_err(|_| Fault::Storage)
+}

@@ -183,14 +183,4 @@ impl Context {
             baseline,
         })
     }
-
-    pub(super) fn create_planned_home(&self, p: &Plan) -> Result<Directory> {
-        let (root, name) = parent(&self.home)?;
-        if root.identity().device != p.device || root.identity().inode != p.directory {
-            return Err(Fault::Changed);
-        }
-        let dir = root.mkdir(name)?;
-        dir.require_local_write()?;
-        Ok(dir)
-    }
 }

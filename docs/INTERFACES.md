@@ -28,6 +28,8 @@ Context contains authenticated caller, policy, selected vault handles, clock, fi
 5. Record intent and operation ID before mutation. Concurrent apply of one plan can yield only one job. Replay returns the existing result or a refusal. Recovery must be idempotent across crashes. Do not consume approval on a failed preflight in a way that loses staging.
 6. Started, bytes_done, file_done, checking, repairing, warning and finished events include an operation ID, monotonically increasing sequence, optional file reference, completed and total bytes and a message key. Keep terminal progress separate from results. Guarantee a final result for every normally terminated invocation.
 
+For Unix vault action plans, the private context digest covers the selected paths, profile directory identity and local host ID when present. If the profile is absent, bind its parent directory and absence instead. Require an exclusive create for a new directory or host ID. Verify the active profile under lock, after any approval callback and before saving the catalogue. Reject older path-only approvals. An interrupted first download can offer a new preview bound to the initialized profile after checking its receipt. Recheck the binding before resolving a retry source.
+
 | Caller | Approval |
 | --- | --- |
 | Human terminal | Show plan first. Default yes for ordinary Change and Costly. Default no for Permanent. Require typed target confirmation for permanent deletion. Trust changes, surprise loss or external disclosure require active human choice. |
