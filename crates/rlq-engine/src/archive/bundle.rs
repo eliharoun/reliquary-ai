@@ -78,6 +78,16 @@ impl Inventory {
         n: u64,
         sha256: &str,
     ) -> Result<(), Error> {
+        self.add_signed_member(path, kind, n, sha256, false)
+    }
+    pub(super) fn add_signed_member(
+        &mut self,
+        path: &str,
+        kind: Kind,
+        n: u64,
+        sha256: &str,
+        quantizer: bool,
+    ) -> Result<(), Error> {
         if sha256.len() != 64
             || !sha256
                 .bytes()
@@ -85,7 +95,7 @@ impl Inventory {
         {
             return Err(Error::Content);
         }
-        self.add(path, kind, n)?;
+        self.insert_member(path, kind, n, quantizer.then_some(path))?;
         self.hashes.insert(path.to_owned(), sha256.to_owned());
         Ok(())
     }

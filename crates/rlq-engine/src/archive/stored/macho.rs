@@ -126,7 +126,7 @@ impl<'a> Review<'a> {
                     review.server = Some(&f.path);
                     review.programs.push(&f.path);
                 }
-                Role::Cli => review.programs.push(&f.path),
+                Role::Cli | Role::Quantizer => review.programs.push(&f.path),
                 Role::Notice => {}
             }
         }

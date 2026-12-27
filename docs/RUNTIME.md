@@ -439,6 +439,8 @@ The ignored socket_policy_supervised_gateway test runs a loopback client, a temp
 
 StagePlan::review expects a caller-confirmed independent signer, a local source directory with engine.json, engine.json.sig and the named archive, and an existing controlled staging area. It checks the release, target, role inventory, file and archive digests, available publisher digest and allocation including the 2 GiB reserve. Review does not write. Only after write approval, stage repeats the archive checks while streaming the signed file list into fresh 0600 files. Reopening the payload must reproduce the signed inventory. A failed operation can leave a private partial directory. Its presence never establishes an installation or permission to run.
 
+A signed server target may include one file with role quantizer and exact leaf llama-quantize (llama-quantize.exe on Windows). Companion archives cannot contain one. The role goes through the executable mode, hash, repair and static import checks. It cannot substitute for the server or CLI. The JSON inventory returns the optional SHA-256 independently of dependency status. The server code selection excludes the quantizer and calculates required libraries from server imports alone. No sizing invocation, executable qualification or conversion permission follows from this digest.
+
 The tar and ZIP fixtures under archive/stored/stage use an ephemeral test signer whose private key was discarded. Both contain inert text. The ZIP fixture also carries a simulated publisher digest. Neither fixture describes an actual upstream release.
 
 ### Staged target recovery

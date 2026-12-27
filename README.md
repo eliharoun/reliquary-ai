@@ -473,6 +473,9 @@ For a development runtime inventory, use `rlq engines list --verify-key KEY`.
 Supply the Ed25519 public key from an independent trusted source. Never use
 a key found on the drive as the trust anchor. This reads each target's
 signed inventory and checks all bytes and names under `payload/` offline.
+A signed target can also include one `llama-quantize` program. Its digest
+appears as `quantizer_sha256` in JSON inventory results. This does not test
+sizing options or authorize execution.
 If local state exists, the command also checks the corresponding private
 cache or estimates the space needed for a copy. No cache is created by
 listing. The verifier reads declared dependencies in each executable and

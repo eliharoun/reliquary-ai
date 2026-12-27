@@ -123,7 +123,7 @@ impl<'a> Review<'a> {
                         return None;
                     }
                 }
-                Role::Server | Role::Cli => {
+                Role::Server | Role::Cli | Role::Quantizer => {
                     data.programs.insert(&f.path);
                 }
                 Role::Notice => {}

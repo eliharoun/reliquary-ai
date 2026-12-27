@@ -62,7 +62,7 @@ impl SelectedCode {
                     }
                     libraries.push(asset);
                 }
-                Role::Cli | Role::Notice => (),
+                Role::Cli | Role::Quantizer | Role::Notice => (),
             }
         }
         if required.len() != data.required.len() {

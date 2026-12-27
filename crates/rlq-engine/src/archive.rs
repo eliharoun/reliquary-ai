@@ -39,7 +39,7 @@ impl Inventory {
         path: &str,
         kind: Kind,
         bytes: u64,
-        interpreter: Option<&str>,
+        additional_program: Option<&str>,
     ) -> Result<(), Error> {
         let total = self.total.checked_add(bytes).ok_or(Error::Limit)?;
         if self.files.len() >= 4096
@@ -66,7 +66,7 @@ impl Inventory {
             .next()
             .ok_or(Error::Unsafe)?
             .to_ascii_lowercase();
-        let program = interpreter == Some(path)
+        let program = additional_program == Some(path)
             || matches!(
                 leaf.as_str(),
                 "llama-server" | "llama-server.exe" | "llama-cli" | "llama-cli.exe"

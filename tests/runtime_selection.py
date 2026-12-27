@@ -25,16 +25,17 @@ def exercise(root, vault, run, *, budget=False, generation=False):
         "tool.dylib":build("tool.dylib",b"int tool(void){return 2;}"),
         "llama-server":build("llama-server",b"int middle(void); int main(void){return middle();}", "middle.dylib"),
         "llama-cli":build("llama-cli",b"int tool(void); int main(void){return tool();}", "tool.dylib"),
+        "llama-quantize":build("llama-quantize",b"int tool(void); int main(void){return tool()+1;}", "tool.dylib"),
         "LICENSE":b"fixture",
     }
-    roles={"llama-server":"server","llama-cli":"cli","leaf.dylib":"library",
+    roles={"llama-quantize":"quantizer","llama-server":"server","llama-cli":"cli","leaf.dylib":"library",
            "middle.dylib":"library","tool.dylib":"library","LICENSE":"notice"}
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.USTAR_FORMAT) as archive:
         for name, value in data.items():
             entry = tarfile.TarInfo(name)
             entry.size = len(value)
-            entry.mode = 0o755 if name in ("llama-server","llama-cli") else 0o644
+            entry.mode = 0o755 if name in ("llama-server","llama-cli","llama-quantize") else 0o644
             archive.addfile(entry, io.BytesIO(value))
     body = buf.getvalue()
     target = "macos-arm64-metal"
@@ -113,6 +114,12 @@ def exercise(root, vault, run, *, budget=False, generation=False):
     for version in ["v1.9.0","v1.10.0"]:
         install(version, "13.3")
     install("v2.0.0", "99.0")
+    versions = run("engines","list","--verify-key",public)["engine_versions"]
+    assert len(versions)==3
+    for version in versions:
+        inventory, = version["inventories"]
+        assert inventory["quantizer_sha256"] == sha(data["llama-quantize"])
+        assert inventory["static_dependencies"] == "matched" and not inventory["execution"]
     auto = check()
     assert auto["status"] == "runtime_checks_pending", auto
     assert public not in json.dumps(auto)

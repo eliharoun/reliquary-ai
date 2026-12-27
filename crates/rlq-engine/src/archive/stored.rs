@@ -59,6 +59,7 @@ struct File {
 enum Role {
     Server,
     Cli,
+    Quantizer,
     Library,
     Notice,
 }
@@ -77,6 +78,8 @@ pub struct Evidence {
     execution: bool,
     recovery_verified: bool,
     static_dependencies: DependencyStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quantizer_sha256: Option<String>,
 }
 #[derive(Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -187,6 +190,12 @@ impl Manifest {
         let mut runtime = false;
         let mut servers = 0;
         let mut notices = 0;
+        let quantizer_name = if windows {
+            "llama-quantize.exe"
+        } else {
+            "llama-quantize"
+        };
+        let mut quantizer = false;
         let mut cli = false;
         for item in &self.files {
             if item.size == 0 {
@@ -200,6 +209,10 @@ impl Manifest {
                 }
                 Role::Cli if !cli && leaf == cli_name => {
                     cli = true;
+                    Kind::Executable
+                }
+                Role::Quantizer if !quantizer && leaf == quantizer_name && !companion => {
+                    quantizer = true;
                     Kind::Executable
                 }
                 Role::Library if library(leaf, target) => {
@@ -221,8 +234,14 @@ impl Manifest {
                 }
                 _ => return Err(Payload),
             };
-            inv.add_hashed(&item.path, kind, item.size, &item.sha256)
-                .map_err(|_| Payload)?;
+            inv.add_signed_member(
+                &item.path,
+                kind,
+                item.size,
+                &item.sha256,
+                matches!(item.role, Role::Quantizer),
+            )
+            .map_err(|_| Payload)?;
         }
         if notices == 0
             || if companion {
@@ -468,6 +487,11 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
         Some(server) if review.is_some() => server_imports(&server.path, &edges).ok_or(Payload)?,
         _ => BTreeSet::new(),
     };
+    let quantizer_sha256 = m
+        .files
+        .iter()
+        .find(|f| matches!(f.role, Role::Quantizer))
+        .map(|f| f.sha256.clone());
     Ok(Checked {
         required,
         roles: m.files,
@@ -487,6 +511,7 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
             execution: false,
             recovery_verified,
             static_dependencies,
+            quantizer_sha256,
         },
         inv,
         raw,
@@ -522,7 +547,15 @@ fn signed_metadata_does_not_override_role_or_target_policy() {
     assert!(m.inventory(version, target).is_err());
     m.minimum_os = "22.04".into();
     assert!(m.inventory(version, target).is_ok());
+    assert!(
+        Inventory::default()
+            .add("llama-quantize", Kind::Executable, 1)
+            .is_err()
+    );
+    m.files.push(item("llama-quantize", Role::Quantizer));
+    assert!(m.inventory(version, target).is_ok());
     for extra in [
+        item("bin/llama-quantize", Role::Quantizer),
         item("bin/llama-server", Role::Server),
         item("readme", Role::Library),
         item("../escape.so", Role::Library),
@@ -531,6 +564,16 @@ fn signed_metadata_does_not_override_role_or_target_policy() {
         item("bad.dll", Role::Library),
     ] {
         m.files.push(extra);
+        assert!(m.inventory(version, target).is_err());
+        m.files.pop();
+    }
+    m.files.pop();
+    for wrong in [
+        item("other", Role::Quantizer),
+        item("llama-quantize.exe", Role::Quantizer),
+        item("llama-quantize", Role::Cli),
+    ] {
+        m.files.push(wrong);
         assert!(m.inventory(version, target).is_err());
         m.files.pop();
     }
@@ -560,6 +603,16 @@ fn signed_metadata_does_not_override_role_or_target_policy() {
         m.files.push(item(lib, Role::Library));
         assert!(m.inventory(version, id).is_ok());
         let windows = id.starts_with("windows-");
+        m.files.push(item(
+            if windows {
+                "llama-quantize.exe"
+            } else {
+                "llama-quantize"
+            },
+            Role::Quantizer,
+        ));
+        assert!(m.inventory(version, id).is_err());
+        m.files.pop();
         m.files.push(item(
             if windows {
                 "llama-server.exe"
