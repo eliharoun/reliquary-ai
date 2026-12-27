@@ -172,6 +172,8 @@ pub enum Input {
         signer: String,
         initialize: bool,
         clear: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        finish_removal: bool,
     },
     SaveChat,
     ClearHistory,

@@ -584,6 +584,7 @@ clear-chats-risk = This removes local chats and interrupted saves. It cannot be 
     Signing keys, settings and caches are unchanged. Secure erasure is not assured.
 cleared-chats = Local chat files removed
 plan-engines-clear-cache = Permanently remove the selected local runtime copy
+engine-finish-risk = Permanently delete the reviewed leftovers from an interrupted cache removal. Keep the original vault connected. Any active cache stays in place.
 engine-clear-risk = This deletes the reviewed private cache. Keep the original vault connected. Other caches, signing keys and chat history stay in place.
 journal-torn = Preserve the journal before retrying. Files with an incomplete final line
 journal-invalid = Keep the journal for diagnosis. Files with an invalid record or month

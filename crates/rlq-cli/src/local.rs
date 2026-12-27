@@ -1329,15 +1329,16 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     target,
                     verify_key,
                 },
-        }) => cx.select_engine_cache(version, target, verify_key, false)?,
+        }) => cx.select_engine_cache(version, target, verify_key, false, false)?,
         Some(Cmd::Engines {
             action:
                 EngineCmd::ClearCache {
+                    finish_removal,
                     version,
                     target,
                     verify_key,
                 },
-        }) => cx.select_engine_cache(version, target, verify_key, true)?,
+        }) => cx.select_engine_cache(version, target, verify_key, true, finish_removal)?,
         Some(Cmd::Engines {
             action: EngineCmd::List { check, verify_key },
         }) => look!("engines.list", cx.engines(check, verify_key.as_deref())?),
@@ -1868,6 +1869,10 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             warnings
         }
         Input::ImportOllama { .. } => vec![t("ollama-import-risk")],
+        Input::CacheEngine {
+            finish_removal: true,
+            ..
+        } => vec![t("engine-finish-risk")],
         Input::CacheEngine { clear: true, .. } => vec![t("engine-clear-risk")],
         Input::CacheEngine { .. } => vec![t("engine-cache-risk")],
         Input::InstallClient { registration } => vec![

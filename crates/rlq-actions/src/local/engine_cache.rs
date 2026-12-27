@@ -27,6 +27,7 @@ impl Context {
         target: String,
         key: String,
         clear: bool,
+        finish_removal: bool,
     ) -> Result<Input> {
         if self.caller != "cli"
             || self.kit.is_some()
@@ -48,13 +49,19 @@ impl Context {
             signer,
             initialize,
             clear,
+            finish_removal,
         })
     }
 
     pub(super) fn cache_review(
         &self,
         input: &Input,
-        apply: Option<(&Plan, &Catalogue, &Directory, &rlq_vault::fsx::Writer<'_>)>,
+        apply: Option<(
+            EngineApproval<'_>,
+            &Catalogue,
+            &Directory,
+            &rlq_vault::fsx::Writer<'_>,
+        )>,
     ) -> Result<Review> {
         let Input::CacheEngine {
             version,
@@ -62,12 +69,14 @@ impl Context {
             signer,
             initialize,
             clear,
+            finish_removal,
         } = input
         else {
             return Err(Fault::Invalid);
         };
         if self.caller != "cli"
             || !rlq_engine::release::stable_tag(version)
+            || (*finish_removal && (!*clear || *initialize))
             || !rlq_vault::paths::component(target)
         {
             return Err(Fault::Invalid);
@@ -96,6 +105,9 @@ impl Context {
         let home = self.local(false)?;
         let unit = root.available()?.0;
         let cache = match &home {
+            Some(_) if *finish_removal => {
+                CachePlan::preview_new(&source, unit, version, target, key)
+            }
             Some(dir) => CachePlan::review(&source, dir, version, target, key),
             None if *initialize => CachePlan::preview_new(&source, unit, version, target, key),
             None => return Err(Fault::Changed),
@@ -104,11 +116,48 @@ impl Context {
         if !cache.eligible() {
             return Err(Fault::Unsupported);
         }
-        let destination = format!("RELIQUARY_HOME/{}", cache.name());
+        let removal = if *clear {
+            if *initialize || (!*finish_removal && !cache.present()) {
+                return Err(Fault::Missing);
+            }
+            let selection = rlq_vault::fsx::CacheRemoval::review(
+                &root,
+                &cache.name(),
+                cache.files(),
+                *finish_removal,
+            )
+            .map_err(|e| {
+                if e.0 == ErrorKind::NotFound {
+                    Fault::Missing
+                } else {
+                    Fault::Damage
+                }
+            })?;
+            if let Some((_, stamps)) = cache.duplicate()
+                && stamps != selection.files()
+            {
+                return Err(Fault::Changed);
+            }
+            Some(selection)
+        } else {
+            None
+        };
+        let destination = format!(
+            "RELIQUARY_HOME/{}",
+            removal
+                .as_ref()
+                .map_or_else(|| cache.name(), |r| r.destination())
+        );
         let mut bytes = 0u64;
         let mut files = Vec::new();
         for (path, (size, sha256)) in cache.files() {
-            if !cache.present() {
+            if removal
+                .as_ref()
+                .is_some_and(|r| !r.files().contains_key(path))
+            {
+                continue;
+            }
+            if !*clear && !cache.present() {
                 bytes = bytes.checked_add(*size).ok_or(Fault::Invalid)?
             }
             files.push(Selection {
@@ -120,9 +169,6 @@ impl Context {
         let duplicate = cache
             .duplicate()
             .map(|(id, stamps)| (id.device, id.inode, stamps));
-        if *clear && (*initialize || duplicate.is_none()) {
-            return Err(Fault::Missing);
-        }
         let obj = source.identity();
         let baseline = digest(&(
             v.descriptor_digest(),
@@ -131,14 +177,24 @@ impl Context {
             &cache,
             &files,
             &duplicate,
+            &removal,
+            cache.originals(),
         ))?;
-        let peak = cache
-            .peak_bytes()
+        let peak = if *clear { 0 } else { cache.peak_bytes() }
             .checked_add(if *initialize { unit } else { 0 })
             .ok_or(Fault::Invalid)?;
         source.verify()?;
         v.unchanged()?;
-        if let Some((p, catalogue, locked, writer)) = apply {
+        if let Some((
+            EngineApproval {
+                plan: p,
+                verify_profile,
+            },
+            catalogue,
+            locked,
+            writer,
+        )) = apply
+        {
             if home.as_ref().map(Directory::identity) != Some(locked.identity())
                 || p.device != root.identity().device
                 || p.directory != root.identity().inode
@@ -154,18 +210,27 @@ impl Context {
             if Timestamp::now().as_second() >= p.expires_at {
                 return Err(Fault::Expired);
             }
-            if *clear {
-                let (device, inode, stamps) = duplicate.ok_or(Fault::Changed)?;
+            verify_profile()?;
+            if let Some(selection) = removal {
                 if !p.permanent || p.effect != Effect::Permanent {
                     return Err(Fault::Invalid);
                 }
-                writer.clear_engine_cache(
-                    &cache.name(),
-                    rlq_vault::fsx::Object { device, inode },
-                    stamps,
-                    &source,
-                    cache.originals(),
-                )?;
+                let stopped = std::cell::Cell::new(None);
+                let removal =
+                    selection.apply(writer, &source, cache.originals(), cache.files(), || {
+                        let current = verify_profile().and_then(|()| {
+                            if Timestamp::now().as_second() >= p.expires_at {
+                                return Err(Fault::Expired);
+                            }
+                            Ok(())
+                        });
+                        current.map_err(|reason| {
+                            stopped.set(Some(reason));
+                            Failure::io(ErrorKind::Interrupted)
+                        })?;
+                        v.unchanged()
+                    });
+                removal.map_err(|e| stopped.take().unwrap_or_else(|| e.into()))?;
             } else {
                 cache.materialize().map_err(fault)?;
             }

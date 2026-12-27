@@ -229,6 +229,7 @@ fn summary(p: &Plan) -> String {
             signer,
             initialize,
             clear,
+            finish_removal,
         } => {
             field(&mut rows, "engine-release", version);
             field(&mut rows, "engine-target", target);
@@ -238,7 +239,11 @@ fn summary(p: &Plan) -> String {
                 rows.push(t("engine-cache-home"));
             }
             if *clear {
-                rows.push(t("engine-clear-risk"));
+                rows.push(t(if *finish_removal {
+                    "engine-finish-risk"
+                } else {
+                    "engine-clear-risk"
+                }));
                 if let Ok(id) = p.confirmation() {
                     field(&mut rows, "confirmation-id", id);
                 }

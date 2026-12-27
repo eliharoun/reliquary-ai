@@ -1,7 +1,9 @@
 //! Unix descriptor-relative primitives. The root handle must come from an
 //! authorised directory. Do not use on media without reliable exclusion.
 mod access;
+mod cache_removal;
 mod contention;
+pub use cache_removal::CacheRemoval;
 #[cfg(any(target_os = "linux", test))]
 mod exfat;
 mod ollama;
@@ -24,7 +26,7 @@ const PRIVATE: Mode = Mode::RUSR.union(Mode::WUSR);
 fn ensure(ok: bool) -> Result<()> {
     if ok { Ok(()) } else { Err(INVALID) }
 }
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 pub struct Object {
     pub device: u64,
     pub inode: u64,
@@ -1604,51 +1606,6 @@ impl Writer<'_> {
         folder.file.sync_all()?;
         folder.same(&name, &file)?;
         self.verify()
-    }
-
-    /// Only a verified duplicate in a content-addressed private cache is eligible.
-    pub fn clear_engine_cache(
-        &self,
-        name: &str,
-        expected: Object,
-        files: &std::collections::BTreeMap<String, Stamp>,
-        source: &Directory,
-        originals: &std::collections::BTreeMap<String, Stamp>,
-    ) -> Result<()> {
-        self.verify()?;
-        self.dir.require_local_write()?;
-        let key = name.strip_prefix("engine-cache-").ok_or(INVALID)?;
-        ensure(
-            key.len() == 64
-                && key
-                    .bytes()
-                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
-        )?;
-        let folder = self.dir.child(name)?;
-        ensure(folder.identity() == expected && source.identity() != expected)?;
-        ensure(
-            files.contains_key("engine.json")
-                && files.contains_key("engine.json.sig")
-                && files.len() > 2,
-        )?;
-        ensure(originals.len() == files.len())?;
-        for (path, stamp) in files {
-            ensure(
-                matches!(path.as_str(), "engine.json" | "engine.json.sig")
-                    || path.starts_with("payload/"),
-            )?;
-            let original = Stamp::read(&source.read_path(path)?)?;
-            ensure(original.len == stamp.len && original != *stamp)?;
-            ensure(originals.get(path) == Some(&original))?;
-        }
-        folder.unlink_checked_with(files, |current| {
-            self.verify()?;
-            source.verify()?;
-            if let Some(path) = current {
-                ensure(Some(&Stamp::read(&source.read_path(path)?)?) == originals.get(path))?;
-            }
-            Ok(())
-        })
     }
 
     /// Restrict permanent cleanup to the dedicated flat transcript directory.

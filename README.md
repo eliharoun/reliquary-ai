@@ -662,8 +662,20 @@ rlq --offline --apply-plan removal.json --yes --permanently engines clear-cache 
 ```
 
 Changes to the reviewed cache, extra files or a missing or damaged original
-block removal. This command leaves partial copies, other caches, history and
-signing keys alone. Interruption during deletion can leave a partial cache.
+block removal. The app moves a verified copy out of its active location
+before deleting any files. If removal stops after that move, leave the
+original vault connected. Preview the remaining files and inspect the
+destination before giving fresh approval.
+
+```sh
+rlq --offline --json engines clear-cache VERSION TARGET --verify-key KEY --finish-removal --dry-run > remaining.json
+rlq --offline --apply-plan remaining.json --yes --permanently engines clear-cache VERSION TARGET --verify-key KEY --finish-removal
+```
+
+This selects only the matching removal folder. A newer active copy, incomplete
+cache builds, chat history and signing keys stay in place. If the move never
+happened, preview the normal clear-cache action again. Cache plans created
+before source file identities were included need a fresh preview.
 
 The development verifier reads `engine.json`, its detached `engine.json.sig`
 and a separate `payload/` directory under each version and target. The

@@ -330,6 +330,8 @@ enum EngineCmd {
         all: bool,
     },
     ClearCache {
+        #[arg(long)]
+        finish_removal: bool,
         version: String,
         target: String,
         #[arg(long)]

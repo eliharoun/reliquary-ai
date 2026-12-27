@@ -2400,6 +2400,9 @@
           "clear": {
             "type": "boolean"
           },
+          "finish_removal": {
+            "type": "boolean"
+          },
           "initialize": {
             "type": "boolean"
           },
@@ -4487,6 +4490,9 @@
                 "type": "string"
               },
               "clear": {
+                "type": "boolean"
+              },
+              "finish_removal": {
                 "type": "boolean"
               },
               "initialize": {

@@ -1939,7 +1939,18 @@ impl Context {
                 (review.vault, Some(model.clone()))
             }
             Input::CacheEngine { .. } => {
-                let review = self.cache_review(effective, Some((p, &catalogue, &local, &_lock)))?;
+                let review = self.cache_review(
+                    effective,
+                    Some((
+                        EngineApproval {
+                            plan: p,
+                            verify_profile: &verify_profile,
+                        },
+                        &catalogue,
+                        &local,
+                        &_lock,
+                    )),
+                )?;
                 emit(
                     if p.permanent {
                         "delete-finished"

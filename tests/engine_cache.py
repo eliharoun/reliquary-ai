@@ -50,6 +50,10 @@ def exercise_cache(root, vault, version, target, public, inputs):
         sig.write_bytes(signed[::-1])
         call(alias,*replay,*args,expected=4)
         sig.write_bytes(signed)
+        # Restoring the bytes does not restore the original file stamp.
+        call(alias,*replay,*args,expected=4)
+        plan=call(alias,*args,"--dry-run")
+        stored.write_text(json.dumps(plan))
         assert before.get(state)==snapshot(root).get(state)
         original=snapshot(vault)
         result=call(alias,*replay,*args)
@@ -117,4 +121,46 @@ def exercise_cache(root, vault, version, target, public, inputs):
         call(alias,*erase,expected=4)
         call(alias,*clear,"--dry-run",expected=3)
         assert original==snapshot(vault)
+        # Simulate exit after retirement and the first file unlink.
+        call(alias,*args,"--yes")
+        pending=state/(".removing-"+cache.name)
+        cache.rename(pending)
+        finish=[*clear,"--finish-removal"]
+        # An arbitrary gap is not a valid interrupted deletion.
+        held=state/"held-sig"
+        (pending/"engine.json.sig").rename(held)
+        call(alias,*finish,"--dry-run",expected=6)
+        held.rename(pending/"engine.json.sig")
+        (pending/"engine.json").unlink()
+        before=snapshot(root)
+        review=call(alias,*finish,"--dry-run")
+        assert review["permanent"] and review["effect"]=="permanent"
+        assert review["destination"]=="RELIQUARY_HOME/"+pending.name
+        assert review["files"]==[f for f in plan["files"] if f["path"]!="engine.json"]
+        call(alias,*finish,"--yes",expected=4)
+        call(alias,*finish,"--permanently",expected=4)
+        assert before==snapshot(root)
+        stored.write_text(json.dumps(review))
+        resume=[*replay,"--permanently",*finish]
+        extra=pending/"unexpected"
+        extra.write_bytes(b"keep")
+        call(alias,*resume,expected=6)
+        assert extra.read_bytes()==b"keep"
+        extra.unlink()
+        victim=pending/"payload"/"LICENSE"
+        data=victim.read_bytes()
+        victim.write_bytes(b"bad")
+        call(alias,*resume,expected=6)
+        victim.write_bytes(data)
+        call(alias,*resume,expected=4)
+        assert victim.read_bytes()==data
+        # A fresh runtime cache must stay outside the cleanup selection.
+        call(alias,*args,"--yes")
+        live=snapshot(cache)
+        stored.write_text(json.dumps(call(alias,*finish,"--dry-run")))
+        call(alias,*resume)
+        assert not pending.exists() and snapshot(cache)==live
+        call(alias,*resume,expected=4)
+        call(alias,*finish,"--dry-run",expected=3)
+        assert original==snapshot(vault) and marker.read_bytes()==b"keep"
     print("Cache preview, fresh profile, independent key, one-use replay, permissions and drift passed")
