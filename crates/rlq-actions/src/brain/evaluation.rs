@@ -53,6 +53,7 @@ impl Case {
             action,
             reply,
             failure,
+            interrupted: trace.interrupted,
             rejections: trace.rejections,
             inspections: trace.inspections,
             inputs: trace.inputs,
@@ -237,6 +238,7 @@ pub struct Attempt {
     action: Option<Value>,
     pub rejections: Vec<Fault>,
     pub failure: Option<Fault>,
+    interrupted: bool,
     pub inspections: Vec<Value>,
     pub inputs: Vec<Value>,
     pub reply: Option<Reply>,
@@ -267,7 +269,7 @@ mod tests {
     use crate::{Approval, Context, Input};
     fn respond(reply: Value) -> Result<Vec<u8>> {
         Ok(
-            json!({"done":true,"message":{"role":"assistant","content":reply.to_string()}})
+            json!({"model":"demo","done":true,"message":{"role":"assistant","content":reply.to_string()}})
                 .to_string()
                 .into_bytes(),
         )
@@ -301,6 +303,26 @@ mod tests {
         }
         let id = cx.list()?.first().ok_or(Fault::Missing)?.id.clone();
         let look = Look::new(home.clone(), vault.clone(), true)?;
+        for metadata in [
+            json!({}),
+            json!({"model":"other"}),
+            json!({"model":"demo","details":[{"remoteHost":"x"}]}),
+        ] {
+            let mut count = 0;
+            let answer = ask(&look, Provider::Ollama, "demo", "Question", |_| {
+                count += 1;
+                let mut reply = metadata.clone();
+                let fields = reply.as_object_mut().ok_or(Fault::Invalid)?;
+                fields.insert("done".into(), json!(true));
+                fields.insert(
+                    "message".into(),
+                    json!({"role":"assistant","content":r#"{"answer":"ok"}"#}),
+                );
+                Ok(reply.to_string().into_bytes())
+            });
+            assert!(matches!(answer, Err(Fault::Restricted)));
+            assert_eq!(count, 1);
+        }
         collector::exercise(&look)?;
         let cases = suite()?;
         assert_eq!(cases.len(), 100);
@@ -456,7 +478,27 @@ mod tests {
             error.review(&[], false, Judgment::Other).get("intent"),
             Some(&Value::Null)
         );
-        let privileged = Look::new(home, vault, true)?.delegated(true)?;
+        let privileged = Look::new(home.clone(), vault.clone(), true)?.delegated(true)?;
+        assert!(
+            ask(
+                &privileged,
+                Provider::Ollama,
+                "demo",
+                "Question",
+                |_| panic!()
+            )
+            .is_err()
+        );
+        let mut requests = 0;
+        let changed = ask(&look, Provider::Ollama, "demo", "Question", |_| {
+            requests += 1;
+            let dir = rlq_vault::fsx::Directory::absolute(&vault)?;
+            let local = rlq_vault::fsx::Directory::absolute(&home)?;
+            drop(rlq_vault::layout::Vault::open(dir)?.writer(local.local_id(false)?)?);
+            respond(json!({"answer":"unverified"}))
+        });
+        assert!(matches!(changed, Err(Fault::Changed)));
+        assert_eq!(requests, 1);
         assert!(
             case.run(&privileged, None, Provider::Ollama, "demo", |_| panic!())
                 .is_err()

@@ -1830,3 +1830,7 @@ After bd4759c an incomplete parent passed the initial lower-level comparison. Al
 ### 4.7 Stop partial runner starts and recheck trust before judging replies
 
 After c95eca1 both partial startup and mid-reply revocation regressions failed before the fix. Eight focused tests and the separate sealed comparison handoff passed with the rebuilt disposable Hub fixture. CLI comparison, workspace tests (327 passed, 38 ignored), format, schema, policy, language, strict Clippy, four cross-target checks and cargo deny passed. The host must still qualify live generation, monitoring and actual process shutdown.
+
+### 4.4 Bind helper exchanges and evaluation collection to local scope and provider identity
+
+After 2f791ea the public helper accepted a response without identity. The updated test rejects it, changed generations, privileged sessions, nested remote markers and model mismatches. Synthetic 100-case collection and independent scorer checks passed. A legacy empty-response retry fixture failed and now separately checks malformed answers and missing envelopes. Both agent tests, isolated Ollama and LM Studio, final workspace (327 passed, 38 ignored), policy, schema, formatting, language, strict Clippy, four cross-target checks and cargo deny passed. A real monitored provider and three consecutive qualifying CPU runs are still required.

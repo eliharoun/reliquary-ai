@@ -45,7 +45,7 @@ fn f30_bounded_retry_and_inspection() -> Result<()> {
             _ => json!({"answer":"ok"}),
         };
         Ok(
-            json!({"done":true,"message":{"role":"assistant","content":reply.to_string()}})
+            json!({"model":"demo","done":true,"message":{"role":"assistant","content":reply.to_string()}})
                 .to_string()
                 .into_bytes(),
         )
@@ -63,11 +63,24 @@ fn f30_bounded_retry_and_inspection() -> Result<()> {
         })
         .is_err()
     );
+    assert_eq!(n, 1);
+    n = 0;
+    assert!(
+        ask(&look, Provider::Ollama, "demo", "hello", |_| {
+            n += 1;
+            Ok(
+                json!({"model":"demo","done":true,"message":{"role":"assistant","content":"bad"}})
+                    .to_string()
+                    .into_bytes(),
+            )
+        })
+        .is_err()
+    );
     assert_eq!(n, 2);
     n = 0;
     assert!(ask(&look,Provider::LmStudio,"demo","hello",|_|{
     n+=1;
-    Ok(json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":json!({"action":"list_models","input":{}}).to_string()}}]}).to_string().into_bytes())
+    Ok(json!({"model":"demo","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":json!({"action":"list_models","input":{}}).to_string()}}]}).to_string().into_bytes())
  }).is_err());
     assert_eq!(n, 6);
     assert_eq!(cx.catalogue()?.history.len(), 1);

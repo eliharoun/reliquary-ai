@@ -211,6 +211,14 @@ Warn below 64,000 usable tokens. Verify that requests actually reach the selecte
 
 ### 4.4–4.6 Plain requests
 
+The public helper loop and offline evaluation adapter use the same provider
+identity checks as the local CLI. Accept only a look session without delegated
+changes or network tools. Verify the vault generation and all granted locations
+around each exchange. The collector also holds that scope across the entire
+suite. A transport or identity failure ends the run after recording the failed
+attempt when observation is intact. A malformed answer from the selected
+provider can still receive one retry.
+
 `reliquary ask "save a coding model that fits in 30 GB" [--with <brain>]` supports vault, ollama, lmstudio, claude and codex. Use a qualified stored helper by default once available. Otherwise present installed alternatives or a helper download plan with size. Local Ollama uses /api/chat and format schema. LM Studio uses the loopback OpenAI-compatible interface, normally port 1234. External clients use the same restricted MCP service and need explicit consent for any remote disclosure. No transparent cloud failover.
 
 Bind each helper dialogue to the initial vault generation, local profile identity and approved inspection locations. Recheck the selected job and any signed cached save preview before disclosure. For a local helper, check the loaded model before each prompt and again before interpreting the response. Revalidate the scope around those lookups, including on the one permitted retry. Reject changed model identities, duplicate matches, conflicting Ollama names and remote markers in the provider inventory or response, including nested objects and arrays. A missing or ambiguous provider identity stops disclosure. Only the model output inside a verified envelope is eligible for a retry. A scope or identity failure stops the dialogue without retrying. These observations cannot authenticate the provider process or recall data already sent.

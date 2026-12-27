@@ -86,7 +86,6 @@ impl ToolSpec {
     }
 }
 pub struct Look {
-    #[cfg(feature = "https")]
     helper: Option<HelperBinding>,
     search: Option<SearchGrant>,
     save: Option<online::Save>,
@@ -104,7 +103,6 @@ pub struct Look {
     source: Option<(String, Directory, String)>,
     destination: Option<(String, String)>,
 }
-#[cfg(feature = "https")]
 struct HelperBinding {
     generation: rlq_vault::layout::Generation,
     profile: Option<rlq_vault::fsx::Object>,
@@ -116,7 +114,6 @@ impl Look {
         let profile = context.local(false)?;
         let identity = context.scope_at(profile.as_ref())?;
         Ok(Self {
-            #[cfg(feature = "https")]
             helper: None,
             context,
             identity,
@@ -308,22 +305,51 @@ impl Look {
             json!({"action":"check","model_id":model_id,"repair":false,"effect":"look","intact":true}),
         )
     }
-    #[cfg(feature = "https")]
-    pub(super) fn bind_helper(mut self) -> Result<Self> {
+    fn helper_binding(&self) -> Result<HelperBinding> {
         let vault = self.context.open()?;
-        self.helper = Some(HelperBinding {
+        Ok(HelperBinding {
             generation: vault.generation(&self.context.vault)?,
             profile: self.context.local(false)?.map(|dir| dir.identity()),
-        });
+        })
+    }
+    pub(crate) fn dialogue_guard(&self) -> Result<impl Fn() -> Result<()> + '_> {
+        if self.plans.is_some()
+            || self.search.is_some()
+            || self.save.is_some()
+            || !self.context.offline
+        {
+            return Err(Fault::Restricted);
+        }
+        let initial = if self.helper.is_none() {
+            Some(self.helper_binding()?)
+        } else {
+            None
+        };
+        let verify = move || {
+            let bound = self
+                .helper
+                .as_ref()
+                .or(initial.as_ref())
+                .ok_or(Fault::Restricted)?;
+            self.verify_binding(bound).map_err(|_| Fault::Changed)
+        };
+        verify()?;
+        Ok(verify)
+    }
+    #[cfg(feature = "https")]
+    pub(super) fn bind_helper(mut self) -> Result<Self> {
+        self.helper = Some(self.helper_binding()?);
         self.verify_scope()?;
         Ok(self)
     }
     #[cfg(feature = "https")]
     pub(super) fn verify_scope(&self) -> Result<()> {
+        self.verify_binding(self.helper.as_ref().ok_or(Fault::Restricted)?)
+    }
+    fn verify_binding(&self, bound: &HelperBinding) -> Result<()> {
         if self.context.scope()? != self.identity {
             return Err(Fault::Changed);
         }
-        let bound = self.helper.as_ref().ok_or(Fault::Restricted)?;
         if let Some((path, handle, _)) = &self.source
             && physical(path)?.identity() != handle.identity()
         {

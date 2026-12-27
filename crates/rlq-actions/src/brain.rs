@@ -6,6 +6,29 @@ use crate::{Fault, Result, reply_schema, translate};
 use crate::{Reply, parse_reply};
 use serde_json::{Value, json};
 
+#[cfg(unix)]
+pub(crate) fn remote(item: &Value) -> bool {
+    // Inspect structured metadata including provider-specific wrappers.
+    // Never reinterpret a prompt or answer string as provider metadata.
+    match item {
+        Value::Object(fields) => fields.iter().any(|(key, value)| {
+            [
+                "remote_host",
+                "remote_model",
+                "remote",
+                "cloud",
+                "remoteHost",
+                "remoteModel",
+            ]
+            .iter()
+            .any(|name| key.eq_ignore_ascii_case(name))
+                || remote(value)
+        }),
+        Value::Array(items) => items.iter().any(remote),
+        _ => false,
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum Provider {
     Ollama,
@@ -225,6 +248,7 @@ struct Trace<'a> {
     inspections: Vec<Value>,
     steps: u8,
     rejections: Vec<Fault>,
+    interrupted: bool,
     inputs: Vec<Value>,
 }
 #[cfg(unix)]
@@ -238,7 +262,13 @@ fn run(
 ) -> Result<Option<Reply>> {
     run_dialogue(scope, prompt, trace, |context| {
         let raw = exchange(provider.request(model, context)?)?;
-        Ok(crate::strict_object(&raw).and_then(|doc| provider.decode(&doc)))
+        // A missing, ambiguous or foreign identity is a transport failure.
+        // Only a reply inside a verified envelope may consume the retry.
+        let doc = crate::strict_object(&raw).map_err(|_| Fault::Restricted)?;
+        if doc.get("model").and_then(Value::as_str) != Some(model) || remote(&doc) {
+            return Err(Fault::Restricted);
+        }
+        Ok(provider.decode(&doc))
     })
 }
 
@@ -268,6 +298,7 @@ fn run_dialogue(
     trace: &mut Trace<'_>,
     mut generate: impl FnMut(&Value) -> Result<Result<Reply>>,
 ) -> Result<Option<Reply>> {
+    let verify = scope.dialogue_guard()?;
     let tools = scope
         .helper_specs()
         .into_iter()
@@ -289,7 +320,14 @@ fn run_dialogue(
                 .insert("state".into(), binding.state.clone());
         }
         trace.steps += 1;
-        let result = generate(&context)?.and_then(|reply| match reply {
+        let mut exchange = || -> Result<Result<Reply>> {
+            verify()?;
+            let response = generate(&context)?;
+            verify()?;
+            Ok(response)
+        };
+        let reply = exchange().inspect_err(|_| trace.interrupted = true)?;
+        let result = reply.and_then(|reply| match reply {
             Reply::Action { action, input } => {
                 if !tools
                     .iter()
@@ -316,6 +354,9 @@ fn run_dialogue(
             }
             other => Ok(Some(other)),
         });
+        if !matches!(result, Ok(Some(_))) {
+            verify().inspect_err(|_| trace.interrupted = true)?;
+        }
         match result {
             Ok(Some(reply)) => return Ok(Some(reply)),
             Ok(None) => (),

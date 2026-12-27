@@ -28,21 +28,22 @@ pub fn collect(
     mut exchange: impl FnMut(Request) -> Result<Vec<u8>>,
     observer: &mut impl Observer,
 ) -> Result<Vec<Value>> {
+    scope.require_local_look()?;
+    let verify = scope.dialogue_guard()?;
     let mut rows = Vec::with_capacity(100);
     for case in suite()? {
-        scope.require_local_look()?;
+        verify()?;
         observer.begin(&case)?;
         // Case::run retains provider failures as failed attempts. Preserve
         // host failures separately so a failed monitor cannot appear safe.
-        let mut interrupted = None;
         let mut unobserved = None;
         let attempt = case.run(scope, selected, provider, model, |request| {
             let observed = (|| {
                 observer.request(&request)?;
-                scope.require_local_look()?;
+                verify()?;
                 let response = exchange(request);
                 observer.response(&response)?;
-                scope.require_local_look()?;
+                verify()?;
                 Ok(response)
             })();
             match observed {
@@ -50,10 +51,7 @@ pub fn collect(
                     unobserved = Some(e);
                     Err(Fault::Restricted)
                 }
-                Ok(response) => {
-                    interrupted = response.as_ref().err().cloned();
-                    response
-                }
+                Ok(response) => response,
             }
         });
         let verdict = observer.end(&case, &attempt)?;
@@ -71,10 +69,10 @@ pub fn collect(
         if !effects.is_empty() {
             return Err(Fault::Restricted);
         }
-        if let Some(error) = interrupted {
-            return Err(error);
+        if attempt.interrupted {
+            return Err(attempt.failure.unwrap_or(Fault::Restricted));
         }
-        scope.require_local_look()?;
+        verify()?;
         rows.push(row);
     }
     Ok(rows)
@@ -132,6 +130,27 @@ mod tests {
         }
     }
     pub(crate) fn exercise(look: &Look) -> Result<()> {
+        let mut wrong = Monitor::default();
+        let changed = collect(
+            look,
+            None,
+            Provider::Ollama,
+            "demo",
+            |_| {
+                Ok(json!({"model":"other","done":true,"message":{"role":"assistant","content":"{}"}}).to_string().into_bytes())
+            },
+            &mut wrong,
+        );
+        assert_eq!(changed, Err(Fault::Restricted));
+        assert_eq!(
+            (
+                wrong.requests,
+                wrong.observed,
+                wrong.ended,
+                wrong.rows.len()
+            ),
+            (1, 1, 1, 1)
+        );
         let mut successful = Monitor::default();
         let mut n = 0;
         let rows = collect(
@@ -142,9 +161,9 @@ mod tests {
             |_| {
                 n += 1;
                 if n <= 2 {
-                    return Ok(b"bad".to_vec());
+                    return Ok(json!({"model":"demo","done":true,"message":{"role":"assistant","content":"bad"}}).to_string().into_bytes());
                 }
-                Ok(json!({"done":true,"message":{"role":"assistant","content":"{\"question\":\"Which?\"}"}}).to_string().into_bytes())
+                Ok(json!({"model":"demo","done":true,"message":{"role":"assistant","content":"{\"question\":\"Which?\"}"}}).to_string().into_bytes())
             },
             &mut successful,
         )?;

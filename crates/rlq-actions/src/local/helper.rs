@@ -277,13 +277,6 @@ impl Context {
                 let bytes =
                     exchange(request.endpoint, Some(&request.body)).map_err(|_| Fault::Offline)?;
                 verify_provider()?;
-                // Provider identity must be unambiguous before malformed model
-                // output can consume the one dialogue retry.
-                let response = crate::strict_object(&bytes).map_err(|_| Fault::Restricted)?;
-                if response.get("model").and_then(Value::as_str) != Some(model) || remote(&response)
-                {
-                    return Err(Fault::Restricted);
-                }
                 Ok(bytes)
             },
             &mut inspections,
@@ -297,27 +290,7 @@ impl Context {
 }
 
 #[cfg(feature = "https")]
-pub(super) fn remote(item: &Value) -> bool {
-    // Inspect structured metadata including provider-specific wrappers.
-    // Never reinterpret a prompt or answer string as provider metadata.
-    match item {
-        Value::Object(fields) => fields.iter().any(|(key, value)| {
-            [
-                "remote_host",
-                "remote_model",
-                "remote",
-                "cloud",
-                "remoteHost",
-                "remoteModel",
-            ]
-            .iter()
-            .any(|name| key.eq_ignore_ascii_case(name))
-                || remote(value)
-        }),
-        Value::Array(items) => items.iter().any(remote),
-        _ => false,
-    }
-}
+pub(super) use crate::brain::remote;
 #[cfg(feature = "https")]
 pub(super) fn loaded(provider: &str, model: &str, doc: &Value) -> Result<String> {
     if remote(doc) {
