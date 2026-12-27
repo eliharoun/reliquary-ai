@@ -1,6 +1,6 @@
 //! Offline review of independently pinned host observations. No launch authority.
 use super::*;
-use rlq_vault::fsx::Stamp;
+use rlq_vault::fsx::{Object, Stamp};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -56,7 +56,7 @@ fn check(ok: bool) -> Result<()> {
     if ok { Ok(()) } else { Err(Fault::Damage) }
 }
 
-fn read(dir: &Directory, name: &str, limit: u64) -> Result<Vec<u8>> {
+fn read(dir: &Directory, name: &str, limit: u64) -> Result<(Stamp, Vec<u8>)> {
     dir.require_private_data(name).map_err(|_| Fault::Damage)?;
     let file = dir.read(name)?;
     let stamp = Stamp::read(&file)?;
@@ -69,7 +69,68 @@ fn read(dir: &Directory, name: &str, limit: u64) -> Result<Vec<u8>> {
         return Err(Fault::Changed);
     }
     dir.require_private_data(name).map_err(|_| Fault::Damage)?;
-    Ok(bytes)
+    Ok((stamp, bytes))
+}
+
+#[derive(PartialEq)]
+struct HistoryFiles {
+    directory: Object,
+    history: Stamp,
+    signature: Stamp,
+    digest: String,
+    signature_digest: String,
+}
+
+impl HistoryFiles {
+    fn inspect(path: &Path) -> Result<(Self, Vec<u8>, Vec<u8>)> {
+        let dir = Directory::absolute(path)?;
+        let (history, raw) = read(&dir, "evaluation.json", 4 << 20)?;
+        let (signature, sig) = read(&dir, "evaluation.json.sig", 88)?;
+        if Directory::absolute(path)?.identity() != dir.identity()
+            || Stamp::read(&dir.read("evaluation.json")?)? != history
+        {
+            return Err(Fault::Changed);
+        }
+        Ok((
+            Self {
+                directory: dir.identity(),
+                history,
+                signature,
+                digest: records::digest(&raw),
+                signature_digest: records::digest(&sig),
+            },
+            raw,
+            sig,
+        ))
+    }
+    fn verify(&self, path: &Path) -> Result<()> {
+        if &Self::inspect(path)?.0 != self {
+            return Err(Fault::Changed);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn reject_replaced_history_or_signature_even_when_bytes_match() -> Result<()> {
+    let base = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|_| Fault::Storage)?;
+    let name = Uuid::now_v7().to_string();
+    let dir = Directory::absolute(&base)?.mkdir(&name)?;
+    let path = base.join(name);
+    for file in ["evaluation.json", "evaluation.json.sig"] {
+        dir.put_new(file, b"fixture")?;
+    }
+    for file in ["evaluation.json", "evaluation.json.sig"] {
+        let (seen, _, _) = HistoryFiles::inspect(&path)?;
+        seen.verify(&path)?;
+        std::fs::rename(path.join(file), path.join(format!("{file}.old")))
+            .map_err(|_| Fault::Storage)?;
+        dir.put_new(file, b"fixture")?;
+        assert_eq!(seen.verify(&path), Err(Fault::Changed));
+    }
+    std::fs::remove_dir_all(path).map_err(|_| Fault::Storage)
 }
 
 impl Run {
@@ -235,8 +296,39 @@ impl Context {
         pin: &str,
         runtime: Option<(&str, &str)>,
     ) -> Result<Value> {
-        let mut evidence = self.helper_evidence(path, observer, pin)?;
+        if self.caller != "cli" {
+            return Err(Fault::Restricted);
+        }
+        let path = host_path(path.to_owned())?;
+        separate(&path, &self.home)?;
+        separate(&path, &self.vault)?;
         let vault = self.open()?;
+        let generation = vault.generation(&self.vault)?;
+        let profile = self.local(false)?.map(|dir| dir.identity());
+        let verify = || -> Result<()> {
+            let local = self.local(false)?;
+            if local.as_ref().map(Directory::identity) != profile {
+                return Err(Fault::Changed);
+            }
+            // Check public records only. Never open a signing secret for review.
+            if vault.public_key == observer
+                || local
+                    .as_ref()
+                    .map(read_catalogue)
+                    .transpose()?
+                    .is_some_and(|catalogue| catalogue.drives.values().any(|d| d.key == observer))
+            {
+                return Err(Fault::UnknownIdentity);
+            }
+            if self.local(false)?.map(|dir| dir.identity()) != profile {
+                return Err(Fault::Changed);
+            }
+            generation
+                .verify_vault(&vault, &self.vault)
+                .map_err(|_| Fault::Changed)
+        };
+        verify()?;
+        let (files, mut evidence) = Self::helper_evidence(&path, observer, pin)?;
         let actual = if let Some((signer, version)) = runtime {
             self.validate_runtime_review(signer, Some(version))?;
             self.native_candidate(&vault, signer, Some(version))?
@@ -274,31 +366,23 @@ impl Context {
                 .ok_or(Fault::Damage)?
                 .insert("local".into(), local);
         }
-        vault.unchanged()?;
+        files.verify(&path)?;
+        verify()?;
         helper
             .as_object_mut()
             .ok_or(Fault::Invalid)?
             .insert("evaluation".into(), evidence);
         Ok(helper)
     }
-    fn helper_evidence(&self, path: &Path, key: &str, pin: &str) -> Result<Value> {
-        if self.caller != "cli" {
-            return Err(Fault::Restricted);
-        }
-        let path = host_path(path.to_owned())?;
-        separate(&path, &self.home)?;
-        separate(&path, &self.vault)?;
-        let dir = Directory::absolute(&path)?;
-        let raw = read(&dir, "evaluation.json", 4 << 20)?;
-        let sig = read(&dir, "evaluation.json.sig", 88)?;
-        if records::digest(&raw) != pin {
+    fn helper_evidence(path: &Path, key: &str, pin: &str) -> Result<(HistoryFiles, Value)> {
+        let (files, raw, sig) = HistoryFiles::inspect(path)?;
+        if files.digest != pin {
             return Err(Fault::UnknownIdentity);
         }
         records::authenticate_evaluation(key, &raw, &sig).map_err(|_| Fault::UnknownIdentity)?;
         let evidence = serde_json::from_value(records::parse(&raw).map_err(|_| Fault::Damage)?)
             .map_err(|_| Fault::Damage)?;
         let report = rank(evidence, pin)?;
-        dir.verify()?;
-        Ok(report)
+        Ok((files, report))
     }
 }

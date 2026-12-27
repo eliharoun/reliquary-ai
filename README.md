@@ -1072,7 +1072,7 @@ None of these flags grants access to apply, execute or contact a network.
 
 ### Review signed helper evaluations
 
-On Unix, obtain the current history digest and the observer's public key through an independent trusted channel. Prepare the [private evaluation folder](evals/ask/README.md#signed-history-review). Replace the path, key and digest in this example.
+On Unix, obtain the current history digest and the observer's public key through an independent trusted channel. Use a dedicated observer key. The CLI rejects known vault signers in that role. Prepare the [private evaluation folder](evals/ask/README.md#signed-history-review). Replace the path, key and digest in this example.
 
 ```sh
 rlq --offline ask "Review helper candidates" --dry-run \

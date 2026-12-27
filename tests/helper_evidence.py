@@ -184,6 +184,25 @@ def exercise(root):
     for c in doc["candidates"]:
         c["history"][-1]["trace"][0]["effects"]=["network"]
     assert check(seal(doc))["ranked_first"] is None
+    # Reuse only the ephemeral fixture observer as a disposable vault signer.
+    # No real identity file is accessed. The same signed bytes pass in isolation.
+    pin=seal(original)
+    check(pin)
+    conflict=root/"collision"
+    conflict.mkdir(mode=0o700)
+    private=conflict/"identity.key"
+    private.write_bytes(key.private_bytes_raw())
+    private.chmod(0o600)
+    env["RELIQUARY_HOME"]=str(conflict)
+    alternate=root/"alternate"
+    subprocess.run(["target/debug/rlq","--vault",alternate,"--json","vault","create","--yes"],
+                   env=env,check=True,capture_output=True,timeout=15)
+    check(pin,4)  # Remembered key, different selected vault.
+    base[1]=alternate
+    env["RELIQUARY_HOME"]=str(root/"home")
+    check(pin,4)  # Selected vault key, different profile.
+    base[1]=root/"drive"
+    check(pin)
     print("Signed synthetic CPU history, selection, privacy and refusals passed. No inference.")
 
 
