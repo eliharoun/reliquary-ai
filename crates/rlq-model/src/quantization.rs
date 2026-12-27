@@ -29,29 +29,24 @@ pub struct QuantizationLayout {
     parts: std::collections::BTreeSet<u64>,
     expected_parts: Option<u64>,
     expected_tensors: Option<u64>,
-    fields: BTreeMap<String, [u8; 32]>,
+    pub(super) headers: ShrinkHeaders,
     tensors: BTreeMap<String, Tensor>,
+}
+
+/// Compare typed metadata across shards without streaming tensor payloads.
+/// A key can be supplied by just one shard. Repeated keys must agree.
+#[derive(Default)]
+pub struct ShrinkHeaders {
+    fields: BTreeMap<String, [u8; 32]>,
     key_bytes: usize,
 }
 
-impl QuantizationLayout {
-    pub(super) fn register_part(
+impl ShrinkHeaders {
+    pub fn inspect(
         &mut self,
-        split: Option<(u64, u64)>,
-        total: Option<u64>,
-    ) -> Result<()> {
-        let (index, count) = split.unwrap_or((0, 1));
-        check(self.expected_parts.is_none_or(|n| n == count) && self.parts.insert(index))?;
-        self.expected_parts = Some(count);
-        if let Some(n) = total {
-            check(
-                split.is_some()
-                    && n >= count
-                    && self.expected_tensors.is_none_or(|prior| prior == n),
-            )?;
-            self.expected_tensors = Some(n);
-        }
-        Ok(())
+        reader: impl Read + Seek,
+    ) -> Result<(Facts, std::collections::BTreeSet<String>)> {
+        parse_gguf(reader, |_| {}, None, Some(self))
     }
     pub(super) fn metadata(&mut self, key: &str, hash: [u8; 32]) -> Result<()> {
         if matches!(
@@ -71,6 +66,27 @@ impl QuantizationLayout {
         self.key_bytes = self.key_bytes.checked_add(key.len()).ok_or(Error::Limit)?;
         check(self.key_bytes <= MAX as usize && self.fields.len() < 65536)?;
         self.fields.insert(key.to_owned(), hash);
+        Ok(())
+    }
+}
+
+impl QuantizationLayout {
+    pub(super) fn register_part(
+        &mut self,
+        split: Option<(u64, u64)>,
+        total: Option<u64>,
+    ) -> Result<()> {
+        let (index, count) = split.unwrap_or((0, 1));
+        check(self.expected_parts.is_none_or(|n| n == count) && self.parts.insert(index))?;
+        self.expected_parts = Some(count);
+        if let Some(n) = total {
+            check(
+                split.is_some()
+                    && n >= count
+                    && self.expected_tensors.is_none_or(|prior| prior == n),
+            )?;
+            self.expected_tensors = Some(n);
+        }
         Ok(())
     }
     // The header reader is at the first payload byte. Physical order can
@@ -125,7 +141,7 @@ impl QuantizationLayout {
     /// Consume on each addition so a failed parse cannot leave usable state.
     /// Callers also validate the set of shard paths with variants().
     pub fn add_parent(mut self, reader: impl Read + Seek) -> Result<(Self, Facts)> {
-        let (facts, _) = parse_gguf(reader, |_| {}, Some(&mut self))?;
+        let (facts, _) = parse_gguf(reader, |_| {}, Some(&mut self), None)?;
         check(facts.shrinkable())?;
         Ok((self, facts))
     }
@@ -141,9 +157,11 @@ impl QuantizationLayout {
                     .is_none_or(|n| n == self.count() as u64),
         )?;
         let mut result = Self::default();
-        let (facts, _) = parse_gguf(reader, |_| {}, Some(&mut result))?;
+        let (facts, _) = parse_gguf(reader, |_| {}, Some(&mut result), None)?;
         check(
-            facts.split.is_none() && self.fields == result.fields && self.count() == result.count(),
+            facts.split.is_none()
+                && self.headers.fields == result.headers.fields
+                && self.count() == result.count(),
         )?;
         let mut smaller = false;
         for (name, after) in result.tensors {
@@ -219,6 +237,24 @@ mod tests {
         }
         bytes.resize(bytes.len().next_multiple_of(32) + offset as usize, 0);
         Cursor::new(bytes)
+    }
+
+    #[test]
+    fn preview_checks_q8_version_without_reading_tensor_payloads() -> Result<()> {
+        for version in [1, 2, 3] {
+            let mut parent = file(&["matrix"], None, 8, version);
+            let len = parent.get_ref().len() as u64;
+            let (facts, names) = ShrinkHeaders::default().inspect(&mut parent)?;
+            assert!(names.contains("matrix"));
+            assert_eq!(parent.position() + 64, len);
+            assert_eq!(facts.shrinkable(), version == 2);
+            parent.set_position(0);
+            assert_eq!(
+                QuantizationLayout::default().add_parent(parent).is_ok(),
+                version == 2
+            );
+        }
+        Ok(())
     }
 
     #[test]

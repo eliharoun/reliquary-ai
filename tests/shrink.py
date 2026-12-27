@@ -7,9 +7,9 @@ import subprocess
 import tempfile
 from fit import text
 
-def gguf(name, tag=1, shard=None, attention=False, unusual=False, shape=(32,1), token=None,aux=None,total=None):
+def gguf(name, tag=1, shard=None, attention=False, unusual=False, shape=(32,1), token=None,aux=None,total=None,version=2):
     meta = text("general.architecture")+struct.pack("<I",8)+text("llama")
-    meta += text("general.quantization_version")+struct.pack("<II",4,2)
+    meta += text("general.quantization_version")+struct.pack("<II",4,version)
     if shard is not None:
         for key,v in [("split.no",shard),("split.count",2)]:
             meta+=text(key)+struct.pack("<IH",2,v)
@@ -68,6 +68,15 @@ def trial(root):
         assert r["eligible_precision"]==(tag!=2)
         assert r["weight_bytes"]==r["original_bytes"]-4
         assert "target" not in r
+    for version in (1,3):
+        unsupported=inspect(f"unknown{version}",{"q8.gguf":gguf("a",8,attention=True,version=version)})
+        assert not unsupported["eligible_precision"] and "target" not in unsupported
+    def tokens(a,b):
+        return {f"w-{i+1:05}-of-00002.gguf":gguf(str(i),1,i,True,token=t)
+                for i,t in enumerate((a,b))}
+    for name,second in [("same","chat"),("primary",None)]:
+        assert "target" in inspect(name,tokens("chat",second))
+    inspect("different",tokens("chat","CHAT"),2)
     single=gguf("a",attention=True)
     r=inspect("budget",{"model.gguf":single,"LICENSE":b"licence","README.md":b"card"})
     assert not r["target"]["hypothetical"]

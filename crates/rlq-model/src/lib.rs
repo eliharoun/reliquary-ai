@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 mod quantization;
 mod roles;
-pub use quantization::QuantizationLayout;
+pub use quantization::{QuantizationLayout, ShrinkHeaders};
 pub use roles::*;
 use serde::{
     Deserialize, Deserializer,
@@ -304,6 +304,7 @@ impl<R: Read + Seek> Header<R> {
 #[derive(Default, Debug)]
 pub struct Facts {
     pub matrix_types: u32,
+    pub quantization_version: Option<u64>,
     pub nonstandard_attention: bool,
     pub architecture: Option<String>,
     pub template: bool,
@@ -371,13 +372,14 @@ pub fn gguf_observe_template(
     reader: impl Read + Seek,
     observe: impl FnOnce(&[u8]),
 ) -> Result<(Facts, std::collections::BTreeSet<String>)> {
-    parse_gguf(reader, observe, None)
+    parse_gguf(reader, observe, None, None)
 }
 
 fn parse_gguf(
     reader: impl Read + Seek,
     observe: impl FnOnce(&[u8]),
     mut layout: Option<&mut QuantizationLayout>,
+    headers: Option<&mut ShrinkHeaders>,
 ) -> Result<(Facts, std::collections::BTreeSet<String>)> {
     let mut h = Header::new(reader)?;
     check(h.number::<4>()? == *b"GGUF" && matches!(h.u32()?, 2 | 3))?;
@@ -392,22 +394,27 @@ fn parse_gguf(
         "attention.value_length",
         "embedding_length",
     ];
+    let mut headers = match layout.as_deref_mut() {
+        Some(full) => Some(&mut full.headers),
+        None => headers,
+    };
     for _ in 0..pairs {
         let key = h.text(65535)?;
         check(!key.is_empty() && !key.contains('\0') && !meta.contains_key(&key))?;
-        if layout.is_some() {
+        if headers.is_some() {
             h.capture = Some(Sha256::new());
         }
         let value = h.value(&key, fields.iter().any(|f| key.ends_with(f)))?;
-        if let Some(layout) = layout.as_deref_mut() {
+        if let Some(headers) = headers.as_deref_mut() {
             let hash = h.capture.take().ok_or(Error::Invalid)?.finalize().into();
-            layout.metadata(&key, hash)?;
+            headers.metadata(&key, hash)?;
         }
         meta.insert(key, value);
     }
     let alignment = number(&meta, "general.alignment")?.unwrap_or(32);
     check(alignment.is_multiple_of(8) && (8..=65536).contains(&alignment))?;
     let mut facts = Facts {
+        quantization_version: number(&meta, "general.quantization_version")?,
         architecture: text(&meta, "general.architecture")?,
         kind: text(&meta, "general.type")?,
         template: matches!(meta.get("tokenizer.chat_template"),Some(Value::Text(t)) if !t.is_empty()),
@@ -496,7 +503,7 @@ fn parse_gguf(
             facts.matrix_types |= 1u32.checked_shl(tag).ok_or(Error::Unsupported)?;
         }
         if matches!(tag, 2 | 3 | 6..=15) {
-            let version = number(&meta, "general.quantization_version")?;
+            let version = facts.quantization_version;
             check(if layout.is_some() {
                 version == Some(2)
             } else {
@@ -545,6 +552,7 @@ impl Facts {
     /// quantisation eligibility from repository labels or filenames.
     pub fn shrinkable(&self) -> bool {
         self.matrix_types != 0
+            && (self.matrix_types & (1 << 8) == 0 || self.quantization_version == Some(2))
             && self.matrix_types & !((1u32 << 1) | (1u32 << 30) | (1u32 << 8)) == 0
     }
 }

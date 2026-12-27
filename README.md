@@ -162,7 +162,9 @@ No automatic update or removal follows a notice.
 Use `--limit 5MB/s` on a Hub or direct HTTPS save. The limit applies to payload bytes and allows short bursts after checkpoint writes. Hub and resumable direct saves also accept `--between 22:00-07:00`. For a direct save, supply `--sha256 DIGEST` and use a server that supports byte ranges with a strong ETag. The client checks the window even while waiting for response headers or stalled payloads. It closes the interrupted transfer, retains completed checkpoints and checks the source again before resuming. Constrained transfers use one stream. The local time window applies to weight transfers. Metadata requests can occur while planning. Keep the process open during a scheduled pause.
 
 Use `rlq shrink MODEL --dry-run` to check sealed GGUF tensor types or
-the complete safetensors shard map. The budget is free disk space after the
+the complete safetensors shard map. Q8 shrink targets require quantization
+version 2. Conflicting tokenizer data across shards stops the preview.
+The budget is free disk space after the
 safety reserve. Keep the original and allow additional room for the output,
 its repair data and work files. No output estimate is available until the
 matching tool has been verified. Quantization may reduce quality.

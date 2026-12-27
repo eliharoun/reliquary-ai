@@ -726,6 +726,7 @@ impl Context {
         {
             return Err(Fault::Invalid);
         }
+        let mut headers = rlq_model::ShrinkHeaders::default();
         let mut layout = output.map(|_| rlq_model::QuantizationLayout::default());
         let mut candidate = None;
         let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
@@ -807,8 +808,9 @@ impl Context {
                 layout = Some(updated);
                 facts
             } else {
-                let (facts, part) =
-                    rlq_model::gguf_named(dir.read_path(path)?).map_err(|_| Fault::Unsupported)?;
+                let (facts, part) = headers
+                    .inspect(dir.read_path(path)?)
+                    .map_err(|_| Fault::Unsupported)?;
                 if names.len().saturating_add(part.len()) > 1_000_000
                     || !part.into_iter().all(|n| names.insert(n))
                 {
