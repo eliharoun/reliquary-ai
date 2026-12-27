@@ -3,6 +3,7 @@ from pathlib import Path
 import json
 import subprocess
 import tempfile
+from profile_change import change_host
 
 
 def run(root):
@@ -84,6 +85,23 @@ def run(root):
     assert verified["extra_device_bytes"]==proposal["extra_device_bytes"]>2<<30
     assert "either disk alone" not in cli(source,*target,human=True)
     assert before=={p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+    origin=root/"large"
+    origin.mkdir()
+    payload=b"a"*(1<<20)
+    (origin/"sample").write_bytes(payload)
+    cli(source,"add",origin,"--yes")
+    single=[*copy,"--model","large"]
+    models=destination/"models"
+    change_host(env, source, destination, *single)
+    assert not list(models.rglob("sample")), "published after a host change"
+    cli(source,*single,"--yes")
+    target,=models.rglob("sample")
+    damaged=b"X"+payload[1:]
+    target.write_bytes(damaged)
+    change_host(env, source, destination, *single)
+    assert target.read_bytes()==damaged, "repaired after a host change"
+    cli(source,*copy,"--yes")
+    assert target.read_bytes()==payload
     print("Both CLI names, whole-vault approval, selection mismatch, replay and verified skips OK")
 
 

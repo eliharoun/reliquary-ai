@@ -215,16 +215,21 @@ impl GenerationCopy {
     pub(super) fn install(
         &self,
         src: &Vault,
-        dst: &Vault,
+        tx: &crate::layout::Transaction<'_>,
         local: &Directory,
         pin: &Pin,
     ) -> Result<()> {
+        let dst = tx.vault();
         ensure(&self.pin == pin && self.destination == dst.id)?;
         let fresh = Self::review(src, dst, local, pin)?.ok_or(BAD)?;
         ensure(fresh.data == self.data)?;
         let name = format!("{}.json", pin.model);
+        tx.verify()?;
         dst.state.put_new(&name, &self.data)?;
-        let verify = || ensure(limited(&dst.state, &name, LIMIT)?.as_ref() == Some(&self.data));
+        let verify = || {
+            tx.verify()?;
+            ensure(limited(&dst.state, &name, LIMIT)?.as_ref() == Some(&self.data))
+        };
         verify()?;
         // Only an exact copy of an independently witnessed history can narrow retention.
         if matches!(
@@ -232,6 +237,7 @@ impl GenerationCopy {
             Ok(Some(_))
         ) && matches!(witness(dst, local, pin.model, None), Ok(None))
         {
+            verify()?;
             local.save_witness(
                 dst.id,
                 pin.model,

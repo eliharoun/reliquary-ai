@@ -296,6 +296,7 @@ impl Target<'_> {
             inode,
         })
         .map_err(|_| BAD)?;
+        self.tx.verify()?;
         self.local.publication(&self.work_key(), &data)
     }
 
@@ -385,15 +386,19 @@ impl Target<'_> {
         #[cfg(test)]
         crash(self.action, "promoted");
         if known.is_none() {
+            self.tx.verify()?;
             self.local.remember(pin)?;
         }
+        self.tx.verify()?;
         check.record_pass(self.local)?;
         if phase != Phase::Completed {
             self.tx.record(state.job, Phase::Completed, self.action)?;
         }
         #[cfg(test)]
         crash(self.action, "completed");
+        self.tx.verify()?;
         self.local.publication(&self.work_key(), b"done")?;
+        self.tx.verify()?;
         self.local.publication(&self.slot, b"done")
     }
 }
@@ -432,9 +437,8 @@ mod tests {
             ("demo", &sealed.leaf),
         )? {
             refresh_replica(
-                &dst,
+                &dst.writer(host)?,
                 &local,
-                host,
                 (&check, &vault.public_key),
                 ("demo", &sealed.leaf),
                 &existing,

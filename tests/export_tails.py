@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import time
+from profile_change import change_host
 
 
 def exercise(root):
@@ -129,29 +130,10 @@ def exercise(root):
         run(*trim, "--yes", "--permanently", code=9)
     assert snapshot(model) == intact_tails
     def change_profile(*command):
-        # The vault writer starts only after the approved plan has been
-        # consumed. Change the private profile during the locked scan.
-        host=root/"home/host.id"
-        original=host.read_bytes()
-        lock=vault/".reliquary/lock"
-        stamp=lock.read_bytes()
-        frozen=snapshot(model)
-        with subprocess.Popen(["target/debug/rlq","--json","--vault",vault,*command,"--yes"],
-                env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
-            try:
-                deadline=time.monotonic()+45
-                while lock.read_bytes()==stamp and proc.poll() is None and time.monotonic()<deadline:
-                    time.sleep(.001)
-                assert proc.poll() is None and lock.read_bytes()!=stamp
-                host.write_text("018f7c60-2222-7777-9999-111111111111")
-                stdout,_=proc.communicate(timeout=45)
-                assert proc.returncode!=0 and not json.loads(stdout)["ok"]
-                assert snapshot(model)==frozen,command
-            finally:
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.wait()
-                host.write_bytes(original)
+        frozen = snapshot(model)
+        change_host(env, vault, vault, *command)
+        assert snapshot(model) == frozen, command
+
     change_profile(*trim,"--permanently")
     assert target.read_bytes()==data
     saved.write_text(json.dumps(run(*trim, "--dry-run")))

@@ -1633,8 +1633,8 @@ pub fn replicate(
     replicate_tracked(
         (src, dir),
         donors,
-        dst,
-        (local, host),
+        &dst.writer(host)?,
+        local,
         (approved, None, None),
         (group, leaf),
         &|_| Ok(()),
@@ -1643,12 +1643,14 @@ pub fn replicate(
 pub fn replicate_tracked(
     (src, dir): Origin<'_>,
     donors: &[Origin<'_>],
-    dst: &Vault,
-    (local, host): (&Directory, Uuid),
+    tx: &crate::layout::Transaction<'_>,
+    local: &Directory,
     (approved, history, binding): (&Check, Option<&GenerationCopy>, Option<&str>),
     (group, leaf): (&str, &str),
     transfer: Transfer<'_>,
 ) -> Result<scan::Rescue> {
+    let dst = tx.vault();
+    tx.verify()?;
     ensure(donors.iter().all(|(v, _)| v.id != dst.id))?;
     ensure(
         src.id != dst.id
@@ -1660,6 +1662,7 @@ pub fn replicate_tracked(
     )?;
     ensure(&inspect(src, local, dir)? == approved)?;
     ensure(src.models.child(group)?.child(leaf)?.identity() == dir.identity())?;
+    tx.verify()?;
     let key = local.identity_key(false)?;
     ensure(key.public_key() == dst.public_key)?;
     let (reference, status) = auth(src, dir, Some(&approved.pin))?;
@@ -1671,10 +1674,11 @@ pub fn replicate_tracked(
         vault: dst.id,
         ..approved.pin.clone()
     };
+    tx.verify()?;
     let acceptance = key.acceptance(&pin, &src.public_key).map_err(|_| BAD)?;
     let copy_history = || -> Result<()> {
         if let Some(history) = history {
-            history.install(src, dst, local, &approved.pin)?;
+            history.install(src, tx, local, &approved.pin)?;
         }
         Ok(())
     };
@@ -1682,11 +1686,10 @@ pub fn replicate_tracked(
     for place in [&dst.root, &dst.staging, &dst.models, &dst.state] {
         place.controlled()?;
     }
-    let tx = dst.writer(host)?;
     let publication = publish::Target {
         vault: dst,
         local,
-        tx: &tx,
+        tx,
         action: "copy",
         leaf,
         slot: publish::slot(dst, ("copy", group, leaf, &pin))?,
@@ -1754,12 +1757,14 @@ pub fn replicate_tracked(
         )?;
     }
     ensure(examine(dst, &stage, Some(&pin))?.intact() && &inspect(src, local, dir)? == approved)?;
+    tx.verify()?;
     let dest = match dest {
         Some(g) => g,
         None => dst.models.mkdir(group)?,
     };
     dest.controlled()?;
     if maybe(dst.state.read(&name))?.is_none() {
+        tx.verify()?;
         dst.state.put_new(&name, &acceptance)?;
     }
     ensure(limited(&dst.state, &name, 4096)?.as_ref() == Some(&acceptance))?;
@@ -1783,6 +1788,7 @@ fn materialize(
     let mut stamps = BTreeMap::new();
     for p in reference.empty_paths() {
         if !verified.contains(p) {
+            verify()?;
             stage.patch(p, None, 0, &[])?;
         }
     }
@@ -1833,6 +1839,7 @@ fn materialize(
     for snap in sources {
         snap.stable()?;
     }
+    verify()?;
     let mut recovery = repair.fresh("recovery.bin")?;
     let mut index = repair.fresh("index.bin")?;
     reference.rebuild(
@@ -1841,6 +1848,7 @@ fn materialize(
         &mut index,
         &mut stage.scratch()?,
     )?;
+    verify()?;
     repair.finish("recovery.bin", recovery)?;
     repair.finish("index.bin", index)?;
     repair.copy_verified(
@@ -1852,11 +1860,13 @@ fn materialize(
         ("model.json", seal.record),
         ("model.json.sig", seal.signature),
     ] {
+        verify()?;
         stage.put_new(name, &data)?;
         repair.put_new(&format!("{name}.copy"), &data)?;
     }
     let sums = reference.manifest().sums.as_bytes();
     ensure(records::digest(sums) == reference.pin().content)?;
+    verify()?;
     stage.put_new("SHA256SUMS", sums)?;
     stage.put_new("README.txt", archive_text()?.as_bytes())?;
     Ok(result)
@@ -2416,15 +2426,15 @@ pub fn replica_status(
 }
 
 pub fn refresh_replica(
-    dst: &Vault,
+    tx: &crate::layout::Transaction<'_>,
     local: &Directory,
-    host: Uuid,
     source: (&Check, &str),
     location: (&str, &str),
     approved: &(Check, bool),
 ) -> Result<()> {
+    let dst = tx.vault();
     dst.control.controlled()?;
-    let tx = dst.writer(host)?;
+    tx.verify()?;
     let current = replica_status(dst, local, source.0, source.1, location)?.ok_or(BAD)?;
     ensure(current == *approved)?;
     let dir = dst.models.child(location.0)?.child(location.1)?;
@@ -2433,7 +2443,7 @@ pub fn refresh_replica(
     let target = publish::Target {
         vault: dst,
         local,
-        tx: &tx,
+        tx,
         action: "copy",
         leaf: location.1,
         slot: publish::slot(dst, ("copy", location.0, location.1, &current.0.pin))?,
@@ -2444,9 +2454,10 @@ pub fn refresh_replica(
     }
     if current.1 {
         ensure(current.0.intact())?;
+        tx.verify()?;
         local.remember(&current.0.pin)?;
     }
-    repair_locked(&tx, local, &dir, &current.0, Uuid::now_v7())?;
+    repair_locked(tx, local, &dir, &current.0, Uuid::now_v7())?;
     Ok(())
 }
 

@@ -590,7 +590,13 @@ impl Context {
         };
         Ok((media, plan))
     }
-    fn install_kit(&self, v: &Vault, p: &Plan, host: Uuid) -> Result<()> {
+    fn install_kit(
+        &self,
+        v: &Vault,
+        p: &Plan,
+        host: Uuid,
+        authority: &dyn Fn() -> std::result::Result<(), Failure>,
+    ) -> Result<()> {
         if let Some(expected) = &p.kit {
             let (media, mut observed) = self.media()?;
             observed.present = media
@@ -602,7 +608,11 @@ impl Context {
             if Timestamp::now().as_second() >= p.expires_at {
                 return Err(Fault::Expired);
             }
-            media.install(v, host, observed.present, Path::new(&observed.source))?;
+            media.install(
+                &v.guarded_writer(host, authority)?,
+                observed.present,
+                Path::new(&observed.source),
+            )?;
         }
         Ok(())
     }
@@ -1783,6 +1793,39 @@ impl Context {
             }
             Ok(())
         };
+        let named = |path: &Path, v: &Vault| {
+            let invalid = Failure::io(ErrorKind::InvalidData);
+            verify_profile().map_err(|_| invalid)?;
+            if Directory::absolute(path)?.identity() != v.root.identity() {
+                return Err(invalid);
+            }
+            v.unchanged()
+        };
+        let copy = |b: &Backup, to: &str, from: &[String]| -> Result<_> {
+            let verify = || {
+                named(&self.vault, &b.src)?;
+                named(Path::new(to), &b.dst)?;
+                b.dir.verify()?;
+                if b.donors.len() != from.len()
+                    || local.pin(b.src.id, b.check.pin.model)?.as_ref() != Some(&b.check.pin)
+                {
+                    return Err(Failure::io(ErrorKind::InvalidData));
+                }
+                for ((v, dir), path) in b.donors.iter().zip(from) {
+                    named(Path::new(path), v)?;
+                    dir.verify()?;
+                }
+                Ok(())
+            };
+            if Timestamp::now().as_second() >= p.expires_at {
+                return Err(Fault::Expired);
+            }
+            verify().map_err(|_| Fault::Changed)?;
+            let tx = b.dst.guarded_writer(host, &verify)?;
+            let result = b.execute(&local, &tx, transfer);
+            verify().map_err(|_| Fault::Changed)?;
+            result
+        };
         let mut locked = self.build(input.clone(), id, p.created_at)?;
         if locked.private_context != active_context {
             return Err(Fault::Changed);
@@ -2704,11 +2747,11 @@ impl Context {
                     if Timestamp::now().as_second() >= p.expires_at {
                         return Err(Fault::Expired);
                     }
-                    b.execute(&local, host, transfer)?;
+                    copy(&b, to, &[])?;
                     copied = copied.checked_add(item.copy_bytes).ok_or(Fault::Invalid)?;
                     emit("model_done", None, copied);
                 }
-                self.install_kit(&dst, p, host)?;
+                self.install_kit(&dst, p, host, &|| named(Path::new(to), &dst))?;
                 dst.unchanged()?;
                 destination.remember(&mut catalogue)?;
                 (dst.id, None)
@@ -2724,8 +2767,8 @@ impl Context {
                 {
                     return Err(Fault::Changed);
                 }
-                rescue = b.execute(&local, host, transfer)?;
-                self.install_kit(&b.dst, p, host)?;
+                rescue = copy(&b, to, from)?;
+                self.install_kit(&b.dst, p, host, &|| named(Path::new(to), &b.dst))?;
                 self.other(to)?.remember(&mut catalogue)?;
                 (b.dst.id, Some(b.m.id))
             }
@@ -2859,7 +2902,7 @@ impl Context {
                 }
                 let text = crate::english(crate::Message::Start).ok_or(Fault::Invalid)?;
                 let v = Vault::create(&parent, leaf, name, &identity, text.as_bytes())?;
-                self.install_kit(&v, p, host)?;
+                self.install_kit(&v, p, host, &|| named(&self.vault, &v))?;
                 (v.id, None)
             }
             Input::Check { model } => {
@@ -3340,26 +3383,19 @@ impl Backup {
     fn execute(
         &self,
         local: &Directory,
-        host: Uuid,
+        tx: &rlq_vault::layout::Transaction<'_>,
         transfer: disk::Transfer<'_>,
     ) -> Result<Option<rlq_vault::inspect::Rescue>> {
         let b = self;
         let location = b.m.location.split_once('/').ok_or(Fault::Invalid)?;
         if let Some(existing) = &b.existing {
-            disk::refresh_replica(
-                &b.dst,
-                local,
-                host,
-                (&b.check, &b.src.public_key),
-                location,
-                existing,
-            )?;
+            disk::refresh_replica(tx, local, (&b.check, &b.src.public_key), location, existing)?;
         } else {
             return Ok(Some(disk::replicate_tracked(
                 (&b.src, &b.dir),
                 &b.donors.iter().map(|(v, d)| (v, d)).collect::<Vec<_>>(),
-                &b.dst,
-                (local, host),
+                tx,
+                local,
                 (&b.check, b.history.as_ref(), b.donor_binding.as_deref()),
                 location,
                 transfer,

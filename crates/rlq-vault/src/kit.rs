@@ -1,7 +1,6 @@
 //! Offline recovery media is stored as inert bytes. Never extract or run it.
 use crate::{
     fsx::{self, Directory, Failure, Phase, Stamp},
-    layout::Vault,
     records,
 };
 use base64::prelude::*;
@@ -176,8 +175,14 @@ impl Media {
             Err(e) => Err(e),
         }
     }
-    pub fn install(&self, v: &Vault, host: Uuid, present: bool, path: &Path) -> Result<()> {
-        let tx = v.writer(host)?;
+    pub fn install(
+        &self,
+        tx: &crate::layout::Transaction<'_>,
+        present: bool,
+        path: &Path,
+    ) -> Result<()> {
+        let v = tx.vault();
+        tx.verify()?;
         v.recovery.require_vault_write()?;
         if self.present(&v.recovery)? != present {
             return Err(BAD);

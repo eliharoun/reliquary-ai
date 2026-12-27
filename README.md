@@ -985,7 +985,7 @@ proceeding.
 From the source vault, preview `rlq copy /path/to/backup --dry-run` to check every
 sealed model, or add `--model ID` for a single model. Review the byte totals
 and per-model decisions before replacing `--dry-run` with `--yes`. Each model
-is committed separately. If interrupted, repeat the preview and approve a new
+is committed separately. Keep the approving profile, source, destination and donor vaults in place. A change can stop publication or repair and leave partial work. If interrupted, repeat the preview and approve a new
 plan. Completed copies are rechecked and their payloads are skipped.
 A damaged source requiring rescue needs a separate check before a bulk copy.
 The plan distinguishes a new copy from a verified destination, a local repair

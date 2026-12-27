@@ -173,7 +173,7 @@ fn signed_runs_preserve_state_and_refuse_conflicts() -> Result<()> {
         ..check.pin.clone()
     };
     local.remember(&pin)?;
-    copy.install(&v, &dst, &local, &check.pin)?;
+    copy.install(&v, &dst.writer(host)?, &local, &check.pin)?;
     assert!(protects(&dst, &local, pin.model, "v1.2.5").is_err());
     let acceptance = key.acceptance(&pin, &v.public_key).map_err(|_| BAD)?;
     dst.state
