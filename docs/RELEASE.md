@@ -122,6 +122,36 @@ used for the test signature. Only the final archive matches that signature.
 The layout tests do not qualify a Windows installer, native startup on
 other platforms or a release signing identity.
 
+### Private x64 Windows installer rehearsal
+
+On a controlled packaging host with cargo-dist 0.34.0, msitools 0.106
+(including wixl), clang and the Rust toolchain, run
+`python3 -B tests/windows_msi.py`. This builds three unsigned MSIs with inert
+x64 console programs and checks their tables and extracted files. It never
+installs or runs the payload.
+
+For a trusted private build, stage the three Windows executables, README.md,
+LICENSE, SECURITY.md, THIRD-PARTY-NOTICES.txt, dependencies.json,
+source-digests.json and provenance.json together. Use the private rehearsal
+record with version, Windows target, output hashes keyed by full executable
+name and both inventory digests. Run these steps only in private storage.
+
+```sh
+python3 -B packaging/windows_package.py prepare "$STAGE" private.zip
+python3 -B packaging/windows_package.py build private.zip "$TRUSTED_SHA256" short private.msi
+```
+
+Authenticate the ZIP digest independently before the second step. Choose
+`short` for rlq, `long` for reliquary or `both`. Each choice includes
+rlq-recover. Each uses a separate Program Files directory keyed by version,
+choice and archive digest prefix. No PATH changes or custom actions are
+included. Both installer sequences use [AppSearch](https://learn.microsoft.com/en-us/windows/desktop/Msi/appsearch-action)
+with a [directory lookup](https://learn.microsoft.com/en-us/windows/win32/msi/drlocator-table)
+before launch conditions to check for an occupied directory on first install.
+This is a preflight check. Native collision handling, concurrent directory changes,
+repair and removal need disposable Windows trials. Neither the printed hashes
+nor these checks supply a trusted production signature.
+
 ### Local rehearsal storage
 
 Run `python3 -B tests/rehearsal.py` with at least 5 GiB free. The working directory under `target/.building-*` contains temporary builds and incomplete results. Use only the final `target/rehearsal-*/verified` directory printed after the checks succeed. Abrupt process termination can leave temporary data. The final directory retains test signatures, both archives, manifests, test verification material and any tested offline media. The extracted source tree, Cargo build and cache are temporary. Test signatures have no production authority.
