@@ -1,0 +1,141 @@
+"""Inert vault, synthetic Ollama HTTP server and real terminal. No inference."""
+from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+import pty
+import select
+import subprocess
+import threading
+import time
+
+
+def exercise(root, vault, run, report, data, binary):
+    store = root/"models"
+    store.mkdir(mode=0o700)
+    (store/"blobs").mkdir(mode=0o700)
+    slug = "reliquary/"+report["model_id"]
+    tag = slug+":latest"
+    item = "manifests/registry.ollama.ai/"+slug+"/latest"
+    manifest = store/item
+    manifest.parent.mkdir(parents=True)
+
+    def layer(payload, kind):
+        digest = sha256(payload).hexdigest()
+        (store/"blobs"/("sha256-"+digest)).write_bytes(payload)
+        return dict(mediaType=kind, size=len(payload), digest="sha256:"+digest)
+
+    manifest.write_bytes(json.dumps(dict(schemaVersion=2, config=layer(b"{}", "config"),
+        layers=[layer(data, "application/vnd.ollama.image.model")])).encode())
+    digest = sha256(manifest.read_bytes()).hexdigest()
+    args = ["run", "sample", "--engine", "ollama", "--provider-folder", store, "--provider-item", item]
+    assert run(*args, "--dry-run")["provider"]["weight_match"]
+    requests, chats = [], []
+
+    class Server(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def reply(self, data, mime="application/json"):
+            assert "Authorization" not in self.headers and "X-Api-Key" not in self.headers
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data[:17])
+            self.wfile.flush()
+            self.wfile.write(data[17:])
+
+        def do_GET(self):
+            requests.append(self.path)
+            row = dict(name=tag, model=tag, digest=digest, context_length=4096, size=len(data))
+            if self.path == "/api/tags" and mode == "remote-tag":
+                row["remote_model"] = "untrusted"
+            if self.path == "/api/ps":
+                if mode == "rewrite" and requests.count("/api/ps")==2:
+                    manifest.write_bytes(manifest.read_bytes())
+                if mode == "remote":
+                    row["remote_host"] = "untrusted"
+                if mode == "changed":
+                    row["digest"] = "a"*64
+                if mode == "context":
+                    row["context_length"] = 128
+            assert self.path in ("/api/ps", "/api/version", "/api/tags")
+            self.reply(json.dumps(dict(version="0.35.1") if self.path == "/api/version"
+                                  else dict(models=[row])).encode())
+
+        def do_POST(self):
+            assert self.path == "/api/chat"
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            chats.append(body)
+            msg = dict(role="assistant", content="visible\x1b!", thinking="hidden-sentinel")
+            if mode == "tool":
+                msg["tool_calls"] = [{}]
+            part = json.dumps(dict(model=tag, message=msg, done=False)).encode()+b"\n"
+            end = json.dumps(dict(model=tag, message=dict(role="assistant", content=""),
+                                  done=True, done_reason="stop")).encode()+b"\n"
+            wire = {"partial": part, "trailing": part+end+part, "fragment": part+end[:-1],
+                    "duplicate": b'{"done":false,"done":true}\n'+end,
+                    "large": b"x"*((1<<20)+1)+b"\n"}.get(mode, part+end)
+            self.reply(wire, "application/x-ndjson")
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Server) as server:
+        assert server.server_port >= 49152
+        address = "127.0.0.1:"+str(server.server_port)
+        env = dict(HOME=str(root), RELIQUARY_HOME=str(root/"state"), TERM="dumb",
+                   RLQ_FIXTURE_OLLAMA=str(server.server_port))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+        def session(lines, ok=False, *flags):
+            master, slave = pty.openpty()
+            with subprocess.Popen([binary, "--vault", vault, *args, *flags], env=env,
+                                  stdin=slave, stdout=slave, stderr=slave) as child:
+                try:
+                    os.write(master, (lines+"\n").encode())
+                    out = bytearray()
+                    deadline = time.monotonic()+25
+                    while time.monotonic() < deadline:
+                        if select.select([master], [], [], .1)[0]:
+                            out.extend(os.read(master, 4096))
+                        elif child.poll() is not None:
+                            break
+                    assert child.poll() is not None and (child.returncode == 0) == ok, (mode, out)
+                    assert b"hidden-sentinel" not in out and b"\x1b" not in out
+                    return out
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                    os.close(master)
+                    os.close(slave)
+
+        try:
+            mode = "refuse"
+            session("no")
+            session(address, False, "--offline")
+            assert not requests
+            for mode in ("remote", "changed", "context", "remote-tag", "rewrite"):
+                requests.clear()
+                session(address+"\nsecret-prompt\n/quit")
+                assert not chats and requests
+            for mode in ("tool", "partial", "trailing", "fragment", "duplicate", "large"):
+                count = len(chats)
+                session(address+"\nsecret-prompt\n/quit")
+                assert len(chats) == count+1
+            mode = "valid"
+            run("settings", "set", "history", "on", "--yes")
+            out = session(address+"\nsecret-prompt\nsecond\n/new\nthird\n/save\n/quit", True, "--no-history")
+            assert out.count("visible�!".encode()) == 3 and b"Chat closed" in out
+            assert not (root/"state/chat-history").exists()
+            assert chats[-3] == dict(model=tag, stream=True, options=dict(num_ctx=4096),
+                                     messages=[dict(role="user", content="secret-prompt")])
+            assert chats[-2]["messages"][1] == dict(role="assistant", content="visible�!")
+            assert len(chats[-1]["messages"]) == 1
+            session(address+"\nsave-me\n/save\ny\n/quit", True)
+            saved, = (root/"state/chat-history").glob("*.json")
+            assert json.loads(saved.read_bytes())["turns"] == [["save-me", "visible�!"]]
+            for path in root.rglob("*"):
+                if path.is_file():
+                    assert b"secret-prompt" not in path.read_bytes()
+        finally:
+            server.shutdown()
+    print("Synthetic Ollama terminal checks passed")

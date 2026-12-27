@@ -1009,6 +1009,55 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             if o.dry_run {
                 return Ok((0, success("run", report, &[])));
             }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+            if interactive
+                && io::stdout().is_terminal()
+                && !o.yes
+                && engine.as_deref() == Some("ollama")
+                && engine_version.is_none()
+                && let (Some(folder), Some(item)) = (provider_folder, provider_item)
+                && report.pointer("/provider/weight_match") == Some(&Value::Bool(true))
+            {
+                let id = report
+                    .get("model_id")
+                    .and_then(Value::as_str)
+                    .ok_or(Fault::Invalid)?;
+                let mut save = cx.chat_saver(no_history, |plan| {
+                    emit(true, &presentation::render(&json!(plan), o.details))?;
+                    if !confirmed(&line("ollama-save")?, true) {
+                        return Err(Fault::Cancelled);
+                    }
+                    Ok(Approval::script(plan))
+                })?;
+                let history = save.is_some();
+                cx.ollama_terminal(
+                    id,
+                    context,
+                    &folder,
+                    &item,
+                    |tag, port| {
+                        let address = format!("127.0.0.1:{port}");
+                        emit(true, &format!("{id}  {tag}  {address}"))?;
+                        emit(
+                            true,
+                            &t(if history {
+                                "ollama-history"
+                            } else {
+                                "terminal-no-history"
+                            }),
+                        )?;
+                        if line("ollama-chat-review")? != address {
+                            return Err(Fault::Cancelled);
+                        }
+                        install_interrupt()
+                    },
+                    save.as_deref_mut(),
+                )
+                .inspect_err(|_| {
+                    let _ = emit(true, &t("ollama-chat-end"));
+                })?;
+                return Ok((0, success("run", json!({"chat_closed":true}), &[])));
+            }
             return Ok((
                 6,
                 json!({"schema":1,"action":"run","ok":false,"error":{"code":"RUN_UNAVAILABLE","message":text(&report),"inspection":report,"safe":t("safe"),"next":["rlq fit","rlq engines list"]},"warnings":[]}),

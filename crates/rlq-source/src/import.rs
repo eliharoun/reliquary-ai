@@ -71,12 +71,13 @@ pub fn verified_ollama_import(
     item: &str,
     weight: &str,
     manifest: &str,
-) -> Result<()> {
+) -> Result<Inventory> {
     let (inv, models) = ollama(root, item)?;
     ensure(
         matches!(models.as_slice(),[one] if one==weight)
             && records::hex_digest(inv.files.get("manifest.json").ok_or(BAD)?.1) == manifest,
-    )
+    )?;
+    Ok(inv)
 }
 
 /// Match exactly one model weight. An Ollama config or adapter blob can

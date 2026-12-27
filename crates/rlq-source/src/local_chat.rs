@@ -30,21 +30,29 @@ pub fn ollama_import_check(tags: bool) -> Result<Vec<u8>> {
     )
 }
 
+fn loopback() -> Result<Client> {
+    Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .http1_only()
+        .connect_timeout(Duration::from_secs(2))
+        .timeout(Duration::from_secs(90))
+        .build()
+        .map_err(|_| Error::Unavailable)
+}
+
+pub fn ollama_running() -> Result<Vec<u8>> {
+    request(&format!("http://127.0.0.1:{}/api/ps", ollama_port()), None)
+}
+
 fn request(endpoint: &str, body: Option<&Value>) -> Result<Vec<u8>> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|_| Error::Unavailable)?;
     rt.block_on(async {
-        let client = Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .http1_only()
-            .connect_timeout(Duration::from_secs(2))
-            .timeout(Duration::from_secs(90))
-            .build()
-            .map_err(|_| Error::Unavailable)?;
+        let client = loopback()?;
         let request = match body {
             Some(doc) => client.post(endpoint).json(doc),
             None => client.get(endpoint),
@@ -109,4 +117,101 @@ pub fn ollama_blob_visible(hash: &str) -> Result<bool> {
             _ => Err(Error::Unavailable),
         }
     })
+}
+
+/// Pull one record at a time. Dropping the iterator closes the request.
+pub struct OllamaStream {
+    response: reqwest::Response,
+    runtime: tokio::runtime::Runtime,
+    pending: bytes::Bytes,
+    remaining: usize,
+    closed: bool,
+}
+
+const WIRE_LIMIT: usize = 8 << 20;
+
+pub fn ollama_stream(body: &Value) -> Result<OllamaStream> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| Error::Unavailable)?;
+    let response = runtime.block_on(async {
+        loopback()?
+            .post(format!("http://127.0.0.1:{}/api/chat", ollama_port()))
+            .json(body)
+            .send()
+            .await
+            .map_err(|_| Error::Unavailable)
+    })?;
+    let mut types = response.headers().get_all(header::CONTENT_TYPE).iter();
+    if response.status() != reqwest::StatusCode::OK
+        || response.headers().contains_key(header::CONTENT_ENCODING)
+        || response
+            .content_length()
+            .is_some_and(|n| n > WIRE_LIMIT as u64)
+        || !types
+            .next()
+            .and_then(|h| h.to_str().ok())
+            .and_then(|h| h.split(';').next())
+            .is_some_and(|h| h.trim().eq_ignore_ascii_case("application/x-ndjson"))
+        || types.next().is_some()
+    {
+        return Err(Error::Unavailable);
+    }
+    Ok(OllamaStream {
+        response,
+        runtime,
+        pending: bytes::Bytes::new(),
+        remaining: WIRE_LIMIT,
+        closed: false,
+    })
+}
+
+impl OllamaStream {
+    fn read_event(&mut self) -> Result<Option<Value>> {
+        let mut line = Vec::new();
+        loop {
+            if self.pending.is_empty() {
+                let Some(chunk) = self
+                    .runtime
+                    .block_on(self.response.chunk())
+                    .map_err(|_| Error::Unavailable)?
+                else {
+                    return if line.is_empty() {
+                        Ok(None)
+                    } else {
+                        Err(Error::Invalid)
+                    };
+                };
+                self.remaining = self
+                    .remaining
+                    .checked_sub(chunk.len())
+                    .ok_or(Error::Invalid)?;
+                self.pending = chunk;
+            }
+            let end = self.pending.iter().position(|c| *c == b'\n');
+            let n = end.unwrap_or(self.pending.len());
+            if n > (1 << 20) - line.len() {
+                return Err(Error::Invalid);
+            }
+            line.extend_from_slice(&self.pending.split_to(n));
+            if end.is_some() {
+                let _ = self.pending.split_to(1);
+                return rlq_vault::records::parse(&line)
+                    .map(Some)
+                    .map_err(|_| Error::Invalid);
+            }
+        }
+    }
+}
+impl Iterator for OllamaStream {
+    type Item = Result<Value>;
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.closed {
+            return None;
+        }
+        let event = self.read_event();
+        self.closed = !matches!(event, Ok(Some(_)));
+        event.transpose()
+    }
 }

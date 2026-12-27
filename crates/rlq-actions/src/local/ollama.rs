@@ -52,7 +52,7 @@ fn port() -> u16 {
 mod native {
     use super::*;
     use rlq_vault::fsx::{SessionTree, Stamp};
-    fn service(id: Uuid, imported: bool) -> Result<Option<String>> {
+    pub(super) fn service(id: Uuid, imported: bool) -> Result<Option<String>> {
         let get = |tags| {
             let data =
                 rlq_source::local_chat::ollama_import_check(tags).map_err(|_| Fault::Offline)?;
@@ -77,7 +77,12 @@ mod native {
             if !current.to_ascii_lowercase().contains(&tag) {
                 continue;
             }
-            if !imported || current != name || matched.is_some() {
+            if !imported
+                || current != name
+                || matched.is_some()
+                || helper::remote(item)
+                || item.get("model").is_some_and(|other| other != &name)
+            {
                 return Err(Fault::Changed);
             }
             matched = Some(
@@ -309,3 +314,6 @@ mod native {
         }
     }
 }
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+mod chat;

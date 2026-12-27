@@ -772,6 +772,9 @@ fn cache_summary(out: &mut String, item: &Value, flag: &str) {
 }
 
 fn text(data: &Value) -> String {
+    if data.get("chat_closed") == Some(&Value::Bool(true)) {
+        return t("ollama-chat-closed");
+    }
     if let Some(removed) = data.get("removed").and_then(Value::as_u64) {
         return format!("{}  {removed}", t("cleared-chats"));
     }

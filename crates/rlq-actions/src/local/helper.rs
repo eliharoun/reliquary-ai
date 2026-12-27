@@ -229,7 +229,7 @@ impl Context {
 }
 
 #[cfg(feature = "https")]
-fn remote(item: &Value) -> bool {
+pub(super) fn remote(item: &Value) -> bool {
     [
         "remote_host",
         "remote_model",
@@ -242,7 +242,7 @@ fn remote(item: &Value) -> bool {
     .any(|k| item.get(*k).is_some())
 }
 #[cfg(feature = "https")]
-fn loaded(provider: &str, model: &str, doc: &Value) -> Result<String> {
+pub(super) fn loaded(provider: &str, model: &str, doc: &Value) -> Result<String> {
     let mut found = None;
     for item in doc
         .get("models")
