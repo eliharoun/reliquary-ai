@@ -194,6 +194,33 @@ fn review_every_external_payload() -> Result<()> {
     assert_eq!(limited.get("step_limit"), Some(&json!(true)));
     assert_eq!(limited.get("turns"), Some(&json!(6)));
     assert!(cx.list()?.is_empty());
+    let replaced = cx.external_ask(
+        &target(),
+        scope(false),
+        "question",
+        |r| {
+            fs::rename(root.join("home"), root.join("original")).map_err(|_| Fault::Storage)?;
+            Ok(r.challenge.clone())
+        },
+        |_, _| panic!("sent after profile detachment"),
+    );
+    assert!(replaced.is_err());
+    fs::rename(root.join("original"), root.join("home")).map_err(|_| Fault::Storage)?;
+    let changed = cx.external_ask(
+        &target(),
+        scope(false),
+        "question",
+        |r| {
+            let local = rlq_vault::fsx::Directory::absolute(&root.join("home"))?;
+            let vault = rlq_vault::layout::Vault::open(rlq_vault::fsx::Directory::absolute(
+                &root.join("vault"),
+            )?)?;
+            drop(vault.writer(local.local_id(false)?)?);
+            Ok(r.challenge.clone())
+        },
+        |_, _| panic!("sent after writer activity"),
+    );
+    assert_eq!(changed.err(), Some(Fault::Changed));
     let detached = cx.external_ask(
         &target(),
         scope(false),

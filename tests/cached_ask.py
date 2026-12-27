@@ -30,6 +30,8 @@ def trial(root,origin):
             pass
         def do_GET(self):
             assert self.path=="/api/ps"
+            if mode=="revoked":
+                request.rename(root/"withheld")
             self.respond(dict(models=[dict(model="demo",size=100,digest="b"*64)]))
         def do_POST(self):
             assert self.path=="/api/chat"
@@ -80,6 +82,10 @@ def trial(root,origin):
             run(code=10)
             assert len(requests)==2 and before==snapshot()
             request=root/"home"/f"agent-{pid}.request"
+            mode="revoked"
+            run(code=4)
+            assert not requests and (root/"withheld").exists()
+            (root/"withheld").rename(request)
             request.write_bytes(request.read_bytes()[:-1])
             run(code=6)
             assert not requests

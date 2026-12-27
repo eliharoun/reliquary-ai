@@ -85,6 +85,8 @@ impl ToolSpec {
     }
 }
 pub struct Look {
+    #[cfg(feature = "https")]
+    helper: Option<HelperBinding>,
     search: Option<SearchGrant>,
     save: Option<online::Save>,
     jobs: approval::Jobs,
@@ -98,11 +100,19 @@ pub struct Look {
     source: Option<(String, Directory, String)>,
     destination: Option<(String, String)>,
 }
+#[cfg(feature = "https")]
+struct HelperBinding {
+    generation: rlq_vault::layout::Generation,
+    profile: Option<rlq_vault::fsx::Object>,
+}
+
 impl Look {
     pub fn new(home: PathBuf, vault: PathBuf, inventory: bool) -> Result<Self> {
         let context = Context::new(home, vault, true)?;
         let identity = context.scope()?;
         Ok(Self {
+            #[cfg(feature = "https")]
+            helper: None,
             context,
             identity,
             plans: None,
@@ -293,11 +303,43 @@ impl Look {
         )
     }
     #[cfg(feature = "https")]
+    pub(super) fn bind_helper(mut self) -> Result<Self> {
+        let vault = self.context.open()?;
+        self.helper = Some(HelperBinding {
+            generation: vault.generation(&self.context.vault)?,
+            profile: self.context.local(false)?.map(|dir| dir.identity()),
+        });
+        self.verify_scope()?;
+        Ok(self)
+    }
+    #[cfg(feature = "https")]
     pub(super) fn verify_scope(&self) -> Result<()> {
         if self.context.scope()? != self.identity {
             return Err(Fault::Changed);
         }
-        Ok(())
+        let bound = self.helper.as_ref().ok_or(Fault::Restricted)?;
+        if let Some((path, handle, _)) = &self.source
+            && physical(path)?.identity() != handle.identity()
+        {
+            return Err(Fault::Changed);
+        }
+        if let Some((path, expected)) = &self.destination
+            && self.backup_scope(path)? != *expected
+        {
+            return Err(Fault::Changed);
+        }
+        if let Some((id, preview)) = &self.cached_save
+            && self.cached_preview(id)? != *preview
+        {
+            return Err(Fault::Changed);
+        }
+        if let Some(id) = &self.selected_job {
+            self.job_preview(id)?;
+        }
+        if self.context.local(false)?.map(|dir| dir.identity()) != bound.profile {
+            return Err(Fault::Changed);
+        }
+        bound.generation.verify().map_err(|_| Fault::Changed)
     }
     pub(crate) fn helper_specs(&self) -> Vec<ToolSpec> {
         self.tools()

@@ -30,6 +30,9 @@ def trial(root,provider,port,inventory,chat):
         def do_GET(self):
             requests.append((self.path,None))
             assert self.path==inventory
+            if mode in ("swap-vault","swap-home","swap-source","swap-destination"):
+                (root/swaps[mode]).rename(root/"displaced")
+                (root/"replacement").rename(root/swaps[mode])
             key="other" if mode=="unknown" else model
             item={"model":key,"size":200,"digest":"a"*64} if provider=="ollama" else {
                 "type":"llm","key":key,"loaded_instances":[{"id":key}]}
@@ -37,7 +40,10 @@ def trial(root,provider,port,inventory,chat):
                 item.update(digest="b"*64,key="changed")
             if mode=="remote":
                 item["remote_host"]="external"
-            self.send({"models":[item]})
+            payload={"models":[item]}
+            if mode=="remote-inventory":
+                payload["remote"]=True
+            self.send(payload)
         def do_POST(self):
             assert self.path==chat
             assert not self.headers.get("Authorization") and not self.headers.get("Cookie")
@@ -78,6 +84,9 @@ def trial(root,provider,port,inventory,chat):
                     if len(seen)==3:
                         selected,=json.loads(seen[0]["result"])["models"]
                         reply["input"]={"model_id":selected["model_id"]}
+            if mode=="swap-reply":
+                (root/"vault").rename(root/"displaced")
+                (root/"replacement").rename(root/"vault")
             msg={"role":"assistant","content":json.dumps(reply)}
             self.send({"model":model,"done":True,"message":msg} if provider=="ollama" else
                 {"model":model,"choices":[{"finish_reason":"stop","message":msg}]})
@@ -140,11 +149,28 @@ def trial(root,provider,port,inventory,chat):
             assert not requests
         menu(endpoint,6,"2",True)
         assert not requests
+        swaps={"swap-home":"home","swap-vault":"vault","swap-source":"private-folder",
+               "swap-destination":"backup","swap-reply":"vault"}
+        for mode, name in swaps.items():
+            flags=["--allow-inventory"]
+            if name=="private-folder":
+                flags.extend(["--add-from",root/name])
+            if name=="backup":
+                flags.extend(["--copy-to",root/name])
+            try:
+                run(*flags,code=4)
+                assert (root/"displaced").exists()
+                assert [r[0] for r in requests]==([inventory,chat] if mode=="swap-reply" else [inventory])
+            finally:
+                if (root/"displaced").exists():
+                    (root/name).rename(root/"replacement")
+                    (root/"displaced").rename(root/name)
+        mode="answer"
         menu(endpoint,0)
-        assert len(requests)==2 and not requests[1][1]["permitted"]
+        assert [r[0] for r in requests]==[inventory,chat,inventory] and not requests[1][1]["permitted"]
         mode="inventory"
         menu(endpoint,0,"2")
-        assert requests[-1][1]["observations"][0]["action"]=="list_models"
+        assert requests[-2][1]["observations"][0]["action"]=="list_models"
         mode="answer"
         assert not run("--dry-run")["disclosed"] and not requests
         run("--offline",code=5)
@@ -155,16 +181,16 @@ def trial(root,provider,port,inventory,chat):
         run(code=10)
         assert not requests
         cmd[-1]=endpoint
-        for mode in ("unknown","remote"):
+        for mode in ("unknown","remote","remote-inventory"):
             run(code=10)
             assert requests==[(inventory,None)]
         mode="answer"
         assert run()["reply"]=={"answer":"ok"}
-        assert len(requests)==2 and not requests[1][1]["permitted"]
+        assert [r[0] for r in requests]==[inventory,chat,inventory] and not requests[1][1]["permitted"]
         mode="inventory"
         result=run("--allow-inventory")
         assert result["inspections"][0]["action"]=="list_models" and result["disclosed"]
-        assert requests[-1][1]["observations"][0]["action"]=="list_models"
+        assert requests[-2][1]["observations"][0]["action"]=="list_models"
         mode="changed"
         run("--allow-inventory",code=4)
         assert [r[0] for r in requests]==[inventory,chat,inventory]
@@ -202,14 +228,14 @@ def trial(root,provider,port,inventory,chat):
             payload.write_bytes(b"x"*len(prior))
             run("--allow-inventory",code=6)
             assert payload.read_bytes()==b"x"*len(prior)
-            assert len(requests)==2
+            assert len(requests)==3
         finally:
             payload.write_bytes(prior)
             os.utime(payload,ns=(previous.st_atime_ns,previous.st_mtime_ns))
         mode="limit"
         limited=run("--allow-inventory")
         assert limited["step_limit"] and limited["reply"] is None and limited["next"]
-        assert len(limited["inspections"])==6 and len(requests)==12
+        assert len(limited["inspections"])==6 and [r[0] for r in requests]==[inventory,chat,inventory]*6
         mode="deny"
         run(code=10)
         assert len([r for r in requests if r[0]==chat])==2
@@ -246,6 +272,7 @@ with tempfile.TemporaryDirectory() as tmp:
             time.sleep(.05)
     def snapshot():
         return {p:p.stat().st_mtime_ns for p in root.rglob("*")}
+    (root/"replacement").mkdir(mode=0o700)
     before=snapshot()
     trial(root,"ollama",11434,"/api/ps","/api/chat")
     trial(root,"lmstudio",1234,"/api/v1/models","/v1/chat/completions")

@@ -144,10 +144,13 @@ impl Context {
         if self.caller != "cli" {
             return Err(Fault::Restricted);
         }
-        Look::new(self.home.clone(), self.vault.clone(), permissions.inventory)?
+        let scope = Look::new(self.home.clone(), self.vault.clone(), permissions.inventory)?
+            .bind_helper()?
             .with_previews(permissions.log, permissions.destination, permissions.source)?
             .select_job(permissions.job)?
-            .select_save(permissions.cached_save)
+            .select_save(permissions.cached_save)?;
+        scope.verify_scope()?;
+        Ok(scope)
     }
     pub fn local_ask(
         &self,
@@ -190,21 +193,28 @@ impl Context {
             scope.verify_scope()?;
         }
         let mut inspections = vec![];
+        let verify = || scope.verify_scope().map_err(|_| Fault::Changed);
         let mut identity = None;
+        let mut verify_provider = || -> Result<()> {
+            verify()?;
+            let raw = exchange(endpoint, None).map_err(|_| Fault::Offline)?;
+            let doc = records::parse(&raw).map_err(|_| Fault::Invalid)?;
+            let current = loaded(provider, model, &doc)?;
+            if identity.get_or_insert_with(|| current.clone()) != &current {
+                return Err(Fault::Changed);
+            }
+            verify()
+        };
         let reply = dialogue(
             &scope,
             brain,
             model,
             prompt,
             |request| {
-                let raw = exchange(endpoint, None).map_err(|_| Fault::Offline)?;
-                let doc = records::parse(&raw).map_err(|_| Fault::Invalid)?;
-                let current = loaded(provider, model, &doc)?;
-                if identity.get_or_insert_with(|| current.clone()) != &current {
-                    return Err(Fault::Changed);
-                }
+                verify_provider()?;
                 let bytes =
                     exchange(request.endpoint, Some(&request.body)).map_err(|_| Fault::Offline)?;
+                verify_provider()?;
                 if let Ok(response) = crate::strict_object(&bytes)
                     && (response.get("model").and_then(Value::as_str) != Some(model)
                         || remote(&response))
@@ -215,6 +225,7 @@ impl Context {
             },
             &mut inspections,
         )?;
+        verify()?;
         let fields = out.as_object_mut().ok_or(Fault::Invalid)?;
         fields.insert("disclosed".into(), json!(true));
         fields.insert("execution".into(), json!(true));
@@ -243,6 +254,9 @@ pub(super) fn remote(item: &Value) -> bool {
 }
 #[cfg(feature = "https")]
 pub(super) fn loaded(provider: &str, model: &str, doc: &Value) -> Result<String> {
+    if remote(doc) {
+        return Err(Fault::Restricted);
+    }
     let mut found = None;
     for item in doc
         .get("models")
