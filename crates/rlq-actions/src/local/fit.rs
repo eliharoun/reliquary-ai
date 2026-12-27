@@ -700,7 +700,19 @@ impl Context {
         context: Option<u64>,
         output: Option<&str>,
     ) -> Result<ShrinkCheck> {
-        if output.is_some() && self.caller != "cli" {
+        self.shrink_preview_with_kit(selector, on, context, output, None)
+    }
+    pub fn shrink_preview_with_kit(
+        &self,
+        selector: &str,
+        on: Option<&str>,
+        context: Option<u64>,
+        output: Option<&str>,
+        kit: Option<KitSelection<'_>>,
+    ) -> Result<ShrinkCheck> {
+        if (output.is_some() || kit.is_some()) && self.caller != "cli"
+            || output.is_some() && kit.is_some()
+        {
             return Err(Fault::Invalid);
         }
         let mut layout = output.map(|_| rlq_model::QuantizationLayout::default());
@@ -880,6 +892,13 @@ impl Context {
                 }
             }
         }
+        let conversion_kit = match kit {
+            Some(selection) if matches!(input_kind, ShrinkInput::Safetensors) => {
+                Some(conversion::shrink_proof(&v.root, selection)?)
+            }
+            Some(_) => return Err(Fault::Unsupported),
+            None => None,
+        };
         if output.is_some() && candidate.is_none() {
             return Err(Fault::Unsupported);
         }
@@ -906,7 +925,8 @@ impl Context {
             tensor_count,
             free_bytes,
             budget_bytes: free_bytes.saturating_sub(2 << 30),
-            conversion_kit_verified: false,
+            conversion_kit_verified: conversion_kit.is_some(),
+            conversion_kit,
             model_id: m.id,
             original_bytes: m.total_bytes,
             eligible_precision,

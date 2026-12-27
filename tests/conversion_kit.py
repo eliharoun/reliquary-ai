@@ -110,15 +110,41 @@ def exercise(root):
     assert b"Conversion kit" in plain and TARGET.encode() in plain
     assert signer.encode() not in plain and b"3.12.1" in plain
     assert before == snapshot()
+    weights = root/"original"
+    weights.mkdir()
+    header = json.dumps({"a":dict(dtype="F16",shape=[2],data_offsets=[0,4])}).encode()
+    (weights/"model.safetensors").write_bytes(len(header).to_bytes(8,"little")+header+bytes(4))
+    run("add",weights,"--yes")
+    preview = ["shrink","original","--dry-run","--convert-kit",VERSION,"--target",TARGET,"--verify-key",signer]
+    before = snapshot()
+    result = run(*preview)
+    proof = result["conversion_kit"]
+    assert proof["release"] == VERSION and proof["target"] == TARGET
+    assert proof["manifest_sha256"] == run("engines","list","--verify-key",signer)["conversion_kits"][0]["evidence"]["manifest_sha256"]
+    assert result["conversion_kit_verified"] and not result["execution"] and not proof["qualified"]
+    assert not result["eligible_precision"] and not result["quantizer_verified"]
+    assert "conversion_kit" not in run("shrink","original","--dry-run")
+    for index, value in [(4,"../bad"),(4,"v1.2.4"),(6,"x86_64-apple-darwin"),(8,"bad")]:
+        invalid = preview.copy()
+        invalid[index] = value
+        run(*invalid,ok=False)
+    run(*preview[:-2],ok=False)
+    run(*preview[:2],*preview[3:],ok=False)
+    run(*preview,"--check-output",weights,ok=False)
+    plain = subprocess.check_output(["target/debug/rlq","--vault",vault,"--plain",*preview],env=env,timeout=45)
+    assert b"Kit signatures" in plain and TARGET.encode() in plain and signer.encode() not in plain
+    assert snapshot() == before
     for name in ["payload/python.tar.gz", "repair/index.copy.bin", "conversion.json.sig"]:
         file = dest/name
         data = file.read_bytes()
         file.write_bytes(b"bad")
+        run(*preview,ok=False)
         run("engines", "list", "--verify-key", signer, ok=False)
         file.write_bytes(data)
     installed()
     original = vault/"engines/llama.cpp"/VERSION
     original.rename(root/"detached")
+    run(*preview,ok=False)
     row, = run("engines","list")["conversion_kits"]
     assert not row["source_present"] and row["evidence"] is None
     run("engines","list","--verify-key",signer,ok=False)

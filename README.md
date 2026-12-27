@@ -167,6 +167,13 @@ safety reserve. Keep the original and allow additional room for the output,
 its repair data and work files. No output estimate is available until the
 matching tool has been verified. Quantization may reduce quality.
 
+For a safetensors parent, check a specific installed conversion kit with
+`rlq shrink MODEL --dry-run --convert-kit VERSION --target TRIPLE --verify-key KEY`.
+Use a public key obtained independently. The JSON report includes the kit and
+source manifest digests, signer fingerprint and Python version. This checks
+stored files and recovery data only. Nothing runs. Leave out all three options
+for a parent-only preview.
+
 Use `rlq shrink MODEL --on "16GB Mac" --context 4096 --dry-run` to
 check a target machine. Omit `--on` to use currently available memory.
 For eligible GGUF inputs with known context and attention settings,

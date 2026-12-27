@@ -154,6 +154,12 @@ enum Cmd {
         model: String,
         #[arg(long, value_name = "FOLDER")]
         check_output: Option<String>,
+        #[arg(long, value_name = "VERSION")]
+        convert_kit: Option<String>,
+        #[arg(long)]
+        target: Option<String>,
+        #[arg(long)]
+        verify_key: Option<String>,
         #[arg(long)]
         on: Option<String>,
         #[arg(long)]
@@ -1048,11 +1054,21 @@ fn text(data: &Value) -> String {
     if let Some(eligible) = data.get("eligible_precision").and_then(Value::as_bool) {
         let mut lines = vec![t(if eligible {
             "shrink-tool"
+        } else if data.get("conversion_kit_verified").and_then(Value::as_bool) == Some(true) {
+            "shrink-kit-verified"
         } else if data.get("input_kind").and_then(Value::as_str) == Some("safetensors") {
             "shrink-conversion"
         } else {
             "shrink-format"
         })];
+        if let (Some(version), Some(target)) = (
+            data.pointer("/conversion_kit/release")
+                .and_then(Value::as_str),
+            data.pointer("/conversion_kit/target")
+                .and_then(Value::as_str),
+        ) {
+            lines.push(format!("{version}  {target}"));
+        }
         for (key, label) in [
             ("original_bytes", "shrink-parent"),
             ("weight_bytes", "fit-weights"),

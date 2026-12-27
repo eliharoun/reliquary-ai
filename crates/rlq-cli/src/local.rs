@@ -1052,6 +1052,9 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             on,
             context,
             check_output,
+            convert_kit,
+            target,
+            verify_key,
         }) => {
             *action = "shrink";
             if stored.is_some() || o.yes && o.dry_run {
@@ -1060,11 +1063,27 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             if check_output.is_some() && !o.dry_run {
                 return Err(Fault::Invalid);
             }
-            let report = json!(cx.shrink_preview(
+            let kit = match (
+                convert_kit.as_deref(),
+                target.as_deref(),
+                verify_key.as_deref(),
+            ) {
+                (None, None, None) => None,
+                (Some(release), Some(target), Some(key)) if o.dry_run => {
+                    Some(rlq_actions::KitSelection {
+                        release,
+                        target,
+                        key,
+                    })
+                }
+                _ => return Err(Fault::Invalid),
+            };
+            let report = json!(cx.shrink_preview_with_kit(
                 &model,
                 on.as_deref(),
                 context,
-                check_output.as_deref()
+                check_output.as_deref(),
+                kit
             )?);
             if o.dry_run {
                 return Ok((0, success("shrink", report, &[])));

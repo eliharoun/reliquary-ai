@@ -25,6 +25,42 @@ fn signer(key: &str) -> Result<String> {
             .as_bytes(),
     ))
 }
+pub(super) fn shrink_proof(root: &Directory, selection: KitSelection<'_>) -> Result<KitProof> {
+    let KitSelection {
+        release,
+        target,
+        key,
+    } = selection;
+    if !rlq_engine::release::stable_tag(release) || !rlq_vault::kit::TARGETS.contains(&target) {
+        return Err(Fault::Invalid);
+    }
+    let signer_sha256 = signer(key)?;
+    let engines = root.child("engines")?;
+    let llama = engines.child("llama.cpp")?;
+    let source = llama.child(release)?;
+    let kits = engines.child("convert-kit")?;
+    let version = kits.child(release)?;
+    let installed = version.child(target)?;
+    let proof = verify_conversion(&installed, &source, release, target, key).map_err(fault)?;
+    if proof.execution || proof.qualified || !proof.recovery_verified {
+        return Err(Fault::Damage);
+    }
+    for dir in [&installed, &version, &kits, &source, &llama, &engines] {
+        if dir.identity().device != root.identity().device {
+            return Err(Fault::Changed);
+        }
+        dir.verify()?;
+    }
+    Ok(KitProof {
+        release: proof.release,
+        target: proof.target,
+        manifest_sha256: proof.manifest_sha256,
+        source_sha256: proof.source_sha256,
+        signer_sha256,
+        python: proof.python,
+        qualified: proof.qualified,
+    })
+}
 impl Context {
     pub fn select_conversion(
         &mut self,

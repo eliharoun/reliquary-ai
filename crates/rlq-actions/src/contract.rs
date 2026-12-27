@@ -1313,7 +1313,24 @@ pub struct ShrinkOutput {
     pub measured: bool,
 }
 #[derive(Serialize, JsonSchema)]
+pub struct KitProof {
+    pub release: String,
+    pub target: String,
+    pub manifest_sha256: String,
+    pub source_sha256: String,
+    pub signer_sha256: String,
+    pub python: String,
+    pub qualified: bool,
+}
+pub struct KitSelection<'a> {
+    pub release: &'a str,
+    pub target: &'a str,
+    pub key: &'a str,
+}
+#[derive(Serialize, JsonSchema)]
 pub struct ShrinkCheck {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conversion_kit: Option<KitProof>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub candidate: Option<ShrinkOutput>,
     #[serde(skip_serializing_if = "Option::is_none")]
