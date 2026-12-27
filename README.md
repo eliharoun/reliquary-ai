@@ -949,7 +949,10 @@ file maps each numbered binary file to its original relative path and byte
 offset. Keep this data private and do not execute it. The hashes check the
 export against the preview. The model signature does not cover these bytes.
 
-The export leaves the source untouched. Ordinary repair refuses to discard
+Keep the selected output folder’s parent in place throughout the export.
+The writer stops if it detects a change to the parent, the vault or the
+private permissions of an output file. Inspect any unfinished folder before
+retrying. The export leaves the source untouched. Ordinary repair refuses to discard
 extra bytes. Keep the original when recovering a separate copy.
 
 If you decide to permanently remove the extra bytes, preview

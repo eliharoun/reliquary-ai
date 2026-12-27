@@ -1,5 +1,6 @@
 //! Preserve untrusted bytes beyond the signed prefix. No source mutations.
 use super::*;
+use std::path::Path;
 
 #[derive(serde::Serialize, Debug, PartialEq, Eq)]
 pub struct Tail {
@@ -141,52 +142,67 @@ impl Tails {
             .chain([self.index.len() as u64])
     }
 
-    fn verify(&self, folder: &Directory) -> Result<()> {
-        let mut stamps = BTreeMap::new();
+    fn verify(&self, folder: &Directory, stamps: &BTreeMap<String, Stamp>) -> Result<()> {
+        folder.checked_tree(stamps)?;
         for item in &self.items {
-            let file = folder.read(&item.file)?;
-            let stamp = Stamp::read(&file)?;
-            ensure(stamp.len == item.size && hex_digest(sha(file)?) == item.sha256)?;
-            stamps.insert(item.file.clone(), stamp);
+            folder.require_private_data(&item.file)?;
+            let stamp = *stamps.get(&item.file).ok_or(BAD)?;
+            ensure(
+                stamp.len == item.size
+                    && checked_digest(folder.read(&item.file)?, stamp)? == item.sha256,
+            )?;
         }
-        let stamp = Stamp::read(&folder.read("tails.json")?)?;
+        folder.require_private_data("tails.json")?;
         ensure(
             limited(folder, "tails.json", self.index.len() as u64)?.as_ref() == Some(&self.index),
         )?;
-        stamps.insert("tails.json".to_owned(), stamp);
-        folder.checked_tree(&stamps)
+        folder.checked_tree(stamps)
     }
 
     pub fn export(
         &self,
-        v: &Vault,
+        (v, vault_path): (&Vault, &Path),
         dir: &Directory,
         local: &Directory,
         check: &Check,
-        dest: (&Directory, &str),
+        (parent, path): (&Directory, &Path),
         job: Uuid,
     ) -> Result<()> {
-        let (parent, name) = dest;
+        let name = path.file_name().and_then(|s| s.to_str()).ok_or(BAD)?;
         ensure(self.observation == check.observation)?;
-        parent.controlled()?;
+        let generation = v.generation(vault_path)?;
+        let current = || {
+            generation.verify()?;
+            check.verify_observation(v, local, dir)?;
+            verify_export_parent(parent, path)
+        };
+        current()?;
         let _lock = parent.creation_lock()?;
         let stage_name = job.to_string();
         ensure(!stage_name.eq_ignore_ascii_case(name) && maybe(parent.child(name))?.is_none())?;
-        check.verify_observation(v, local, dir)?;
         let stage = parent.mkdir(&stage_name)?;
+        let mut stamps = BTreeMap::new();
         for item in &self.items {
-            let stamp = Stamp::read(&dir.read_path(&item.path)?)?;
-            ensure(stamp.len.checked_sub(item.offset) == Some(item.size))?;
+            verify_export_parent(parent, path)?;
             let sink = stage.private_member(&item.file, item.size)?;
-            ensure(stream(dir, &item.path, stamp, item.offset, Some(sink))? == item.sha256)?;
+            ensure(stream(dir, &item.path, item.stamp, item.offset, Some(sink))? == item.sha256)?;
+            stamps.insert(item.file.clone(), Stamp::read(&stage.read(&item.file)?)?);
         }
+        verify_export_parent(parent, path)?;
         stage.put_new("tails.json", &self.index)?;
-        self.verify(&stage)?;
-        check.verify_observation(v, local, dir)?;
+        stamps.insert(
+            "tails.json".to_owned(),
+            Stamp::read(&stage.read("tails.json")?)?,
+        );
+        self.verify(&stage, &stamps)?;
+        current()?;
+        stage.checked_tree(&stamps)?;
         parent.promote(&stage_name, stage.identity(), parent, name)?;
         let result = parent.child(name)?;
         ensure(result.identity() == stage.identity())?;
-        self.verify(&result)
+        self.verify(&result, &stamps)?;
+        current()?;
+        result.verify()
     }
 }
 

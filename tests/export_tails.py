@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
 
 def exercise(root):
@@ -57,6 +58,36 @@ def exercise(root):
     (model/"files/empty").write_bytes(tails["files/empty"])
     before = snapshot(vault)
     run(*args[:-1], model/"new", "--yes", code=2)
+    for change in ("move-parent","executable"):
+        folder=root/change
+        folder.mkdir(mode=0o700)
+        output=folder/"extra"
+        export=[*args[:-1],output]
+        approved=run(*export,"--dry-run")
+        saved.write_text(json.dumps(approved))
+        stage=folder/approved["plan_id"]
+        with subprocess.Popen(["target/debug/rlq","--json","--vault",vault,
+                "--apply-plan",saved,"--yes",*export],env=env,stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
+            try:
+                deadline=time.monotonic()+45
+                first=stage/"tail-000001.bin"
+                while not first.exists() and proc.poll() is None and time.monotonic()<deadline:
+                    time.sleep(.001)
+                assert first.is_file(),change
+                if change=="move-parent":
+                    folder.rename(root/"moved")
+                    folder.mkdir(mode=0o700)
+                    stage=root/"moved"/approved["plan_id"]
+                else:
+                    first.chmod(0o700)
+                stdout,_=proc.communicate(timeout=45)
+                assert proc.returncode!=0 and not json.loads(stdout)["ok"],change
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        assert stage.is_dir() and not (stage.parent/"extra").exists() and not output.exists()
+        assert snapshot(vault)==before
     run(*args, "--yes")
     assert snapshot(vault) == before
     manifest = json.loads((dest/"tails.json").read_bytes())

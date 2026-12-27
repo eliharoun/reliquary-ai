@@ -1169,14 +1169,16 @@ impl Incoming {
         super::space([bytes.len() as u64], unit, free, false)
             .map_err(|_| Failure::io(io::ErrorKind::StorageFull))?;
         self.dir.controlled()?;
-        self.dir.same(&self.name, &self.file)?;
+        self.dir.check_private_file(&self.name, &self.file)?;
         self.file.write_all(bytes)?;
         self.position = end;
         Ok(())
     }
     pub fn finish(self) -> Result<()> {
         ensure(self.position == self.size && self.file.metadata()?.len() == self.size)?;
-        self.dir.finish(&self.name, self.file)
+        self.dir.check_private_file(&self.name, &self.file)?;
+        self.dir.finish(&self.name, self.file)?;
+        self.dir.require_private_data(&self.name)
     }
 }
 

@@ -2199,6 +2199,11 @@ impl Proof {
         Ok(result)
     }
 }
+fn verify_export_parent(parent: &Directory, path: &std::path::Path) -> Result<()> {
+    parent.require_local_write()?;
+    ensure(Directory::absolute(path.parent().ok_or(BAD)?)?.identity() == parent.identity())
+}
+
 mod evidence;
 pub use evidence::EvidenceExport;
 

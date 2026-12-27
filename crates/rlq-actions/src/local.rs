@@ -2583,11 +2583,14 @@ impl Context {
                 {
                     return Err(Fault::Changed);
                 }
-                let leaf = Path::new(to)
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .ok_or(Fault::Invalid)?;
-                tails.export(&v, &d, &local, &c, (&dest, leaf), id)?;
+                tails.export(
+                    (&v, &self.vault),
+                    &d,
+                    &local,
+                    &c,
+                    (&dest, Path::new(to)),
+                    id,
+                )?;
                 (v.id, Some(c.pin.model.to_string()))
             }
             Input::Export { model, to, index } => {

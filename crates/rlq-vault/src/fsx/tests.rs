@@ -395,3 +395,24 @@ fn usage_requires_the_reviewed_ledger_through_install() -> Result<(), Box<dyn st
     fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn incoming_stops_when_private_mode_is_lost() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let root = std::env::temp_dir().canonicalize()?.join(temporary()?);
+    fs::DirBuilder::new().mode(0o700).create(&root)?;
+    let dir = Directory::absolute(&root)?;
+    let mut sink = dir.private_member("first.bin", 6)?;
+    sink.append(0, b"one")?;
+    let first = root.join("first.bin");
+    fs::set_permissions(&first, fs::Permissions::from_mode(0o644))?;
+    assert!(sink.append(3, b"two").is_err());
+    assert_eq!(fs::read(first)?, b"one");
+    let mut complete = dir.private_member("second.bin", 3)?;
+    complete.append(0, b"end")?;
+    fs::set_permissions(root.join("second.bin"), fs::Permissions::from_mode(0o700))?;
+    assert!(complete.finish().is_err());
+    fs::remove_dir_all(root)?;
+    Ok(())
+}

@@ -128,10 +128,7 @@ impl<'a> EvidenceExport<'a> {
     }
     pub fn export(&self, parent: &Directory, path: &Path, job: Uuid) -> Result<String> {
         let name = path.file_name().and_then(|n| n.to_str()).ok_or(BAD)?;
-        let destination = || {
-            parent.require_local_write()?;
-            ensure(Directory::absolute(path.parent().ok_or(BAD)?)?.identity() == parent.identity())
-        };
+        let destination = || verify_export_parent(parent, path);
         destination()?;
         let _lock = parent.creation_lock()?;
         ensure(
