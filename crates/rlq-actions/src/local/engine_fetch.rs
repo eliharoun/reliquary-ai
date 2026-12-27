@@ -189,7 +189,7 @@ impl Context {
         &self,
         input: &Input,
         catalogue: &Catalogue,
-        apply: Option<&Plan>,
+        apply: Option<EngineApproval<'_>>,
     ) -> Result<Fetch> {
         self.fetch_allowed()?;
         let Input::FetchEngine {
@@ -288,7 +288,11 @@ impl Context {
         dir.verify()?;
         root.verify()?;
         v.unchanged()?;
-        if let Some(p) = apply {
+        if let Some(EngineApproval {
+            plan: p,
+            verify_profile,
+        }) = apply
+        {
             if p.baseline != digest(&(&baseline, catalogue))?
                 || p.device != root.identity().device
                 || p.directory != root.identity().inode
@@ -307,6 +311,7 @@ impl Context {
             }
             let current = || {
                 hub::poll().map_err(crate::remote::fault)?;
+                verify_profile()?;
                 set.verify_records(&dir, key).map_err(|_| Fault::Changed)?;
                 hub::poll().map_err(crate::remote::fault)?;
                 if Timestamp::now().as_second() >= p.expires_at {
@@ -314,7 +319,7 @@ impl Context {
                 }
                 v.unchanged()?;
                 root.verify()?;
-                Ok(())
+                verify_profile()
             };
             current()?;
             let tmp = format!(".fetch-{}.partial", p.plan_id);
@@ -341,6 +346,7 @@ impl Context {
                 }
                 let mut sink = dest.private_member(&entry.name, entry.bytes)?;
                 let mut failed = None;
+                let mut next_check = 0;
                 let result = hub::llama_archive(
                     self.offline,
                     version,
@@ -349,6 +355,13 @@ impl Context {
                     entry.bytes,
                     &entry.sha256,
                     |offset, bytes| {
+                        if offset >= next_check {
+                            if let Err(error) = verify_profile() {
+                                failed = Some(error);
+                                return Err(rlq_source::Error::Cancelled);
+                            }
+                            next_check = offset.saturating_add(8 << 20);
+                        }
                         if Timestamp::now().as_second() >= p.expires_at {
                             failed = Some(Fault::Expired);
                             return Err(rlq_source::Error::Cancelled);
@@ -365,6 +378,7 @@ impl Context {
                 result.map_err(crate::remote::fault)?;
                 sink.finish()?;
             }
+            verify_profile()?;
             set.audit(&stage, &root, version, key).map_err(fault)?;
             current()?;
             root.promote(&tmp, stage.identity(), &root, &name)?;

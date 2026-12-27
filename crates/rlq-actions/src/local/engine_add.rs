@@ -131,7 +131,7 @@ impl Context {
     pub(super) fn bundle_review(
         &self,
         input: &Input,
-        apply: Option<(&Plan, &mut Catalogue, Uuid, Uuid, &Directory)>,
+        apply: Option<(EngineApproval<'_>, &mut Catalogue, Uuid, Uuid, &Directory)>,
     ) -> Result<Review> {
         let Input::AddEngine {
             staging,
@@ -209,7 +209,20 @@ impl Context {
         ))?;
         dir.verify()?;
         v.unchanged()?;
-        if let (Some((p, catalogue, _, id, local)), Some(tx)) = (apply, tx.as_ref()) {
+        if let (
+            Some((
+                EngineApproval {
+                    plan: p,
+                    verify_profile,
+                },
+                catalogue,
+                _,
+                id,
+                local,
+            )),
+            Some(tx),
+        ) = (apply, tx.as_ref())
+        {
             if p.baseline != digest(&(&baseline, &*catalogue))?
                 || p.vault_id != Some(v.id.to_string())
                 || (p.device, p.directory) != identity(&v.root)
@@ -226,6 +239,7 @@ impl Context {
             if home.as_ref().map(identity) != Some(identity(local)) {
                 return Err(Fault::Changed);
             }
+            verify_profile()?;
             let local_key = match local_identity {
                 Some(key) => key,
                 None => local.identity_key(true)?,
@@ -247,6 +261,7 @@ impl Context {
             };
             // Persist expectations while the fully authenticated data is still
             // staged. These receipts assert content only, never installation.
+            verify_profile()?;
             let receipts = sign(item.proofs)?;
             tx.verify()?;
             if local.identity_key(false)?.public_key() != local_key.public_key() {
@@ -257,6 +272,7 @@ impl Context {
                 .entry(v.id.to_string())
                 .or_default()
                 .insert(version.clone(), receipts.clone());
+            verify_profile()?;
             persist_catalogue(local, catalogue)?;
             tx.record(id, Phase::Prepared, "engines_add")?;
             tx.verify()?;
@@ -268,6 +284,7 @@ impl Context {
             if local.identity_key(false)?.public_key() != local_key.public_key() {
                 return Err(Fault::Changed);
             }
+            verify_profile()?;
             v.staging
                 .promote(&item.name, item.directory.identity(), &dest, version)?;
             tx.record(id, Phase::Promoted, "engines_add")?;
@@ -284,6 +301,7 @@ impl Context {
                 return Err(Fault::Changed);
             }
             tx.verify()?;
+            verify_profile()?;
             tx.record(id, Phase::Completed, "engines_add")?;
         }
         drop(tx);

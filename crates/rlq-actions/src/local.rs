@@ -21,6 +21,12 @@ mod transcripts;
 pub use transcripts::{clear_history, clear_history_plan};
 mod profile;
 use profile::Profile;
+
+struct EngineApproval<'a> {
+    plan: &'a Plan,
+    verify_profile: &'a dyn Fn() -> Result<()>,
+}
+
 mod preferences;
 pub use preferences::settings;
 mod compare;
@@ -1747,13 +1753,6 @@ impl Context {
             return Err(Fault::Changed);
         }
         let (local, host, active_context) = profile.activate(self, p)?;
-        let verify_profile = || {
-            local.verify().map_err(|_| Fault::Changed)?;
-            if Profile::capture(self)?.binding(self)? != active_context {
-                return Err(Fault::Changed);
-            }
-            Ok(())
-        };
         if matches!(
             input,
             Input::Adopt {
@@ -1765,6 +1764,13 @@ impl Context {
             return Err(Fault::Changed);
         }
         let _lock = local.lock(host)?;
+        let verify_profile = || {
+            _lock.verify().map_err(|_| Fault::Changed)?;
+            if Profile::capture(self)?.binding(self)? != active_context {
+                return Err(Fault::Changed);
+            }
+            Ok(())
+        };
         if optional(local.read(&key))?.is_some() {
             return Err(Fault::Replay);
         }
@@ -1897,14 +1903,32 @@ impl Context {
             Input::FetchEngine { .. } => return Err(Fault::Offline),
             #[cfg(feature = "https")]
             Input::FetchEngine { .. } => {
-                let fetch = self.fetch_review(effective, &catalogue, Some(p))?;
+                let fetch = self.fetch_review(
+                    effective,
+                    &catalogue,
+                    Some(EngineApproval {
+                        plan: p,
+                        verify_profile: &verify_profile,
+                    }),
+                )?;
                 reused_bytes = Some(fetch.reused);
                 emit("promoted", None, total);
                 (fetch.vault, None)
             }
             Input::AddEngine { .. } => {
-                let review =
-                    self.bundle_review(effective, Some((p, &mut catalogue, host, id, &local)))?;
+                let review = self.bundle_review(
+                    effective,
+                    Some((
+                        EngineApproval {
+                            plan: p,
+                            verify_profile: &verify_profile,
+                        },
+                        &mut catalogue,
+                        host,
+                        id,
+                        &local,
+                    )),
+                )?;
                 emit("promoted", None, review.bytes);
                 (review.vault, None)
             }
