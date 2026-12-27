@@ -1,5 +1,7 @@
 """Standalone offline recovery binds approvals to the original evidence."""
 from hashlib import sha256
+import fcntl
+import os
 import json
 from pathlib import Path
 import shutil
@@ -149,7 +151,21 @@ def exercise(root):
     saved.write_text(json.dumps(plan))
     run(*restore, *apply, code=4)
     assert not dest.exists()
+    intent = root/(".rlq-restore-"+plan["plan_id"]+".intent")
+    assert not intent.exists()
+    fd = os.open(root,os.O_RDONLY|os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        assert run(*restore,*pin,*apply,code=9)["code"] == "VAULT_BUSY"
+        assert not intent.exists() and not dest.exists()
+    finally:
+        os.close(fd)
     assert run(*restore, *pin, *apply)["intact"]
+    assert intent.read_text()==plan["plan_hash"] and intent.stat().st_mode & 0o777 == 0o600
+    dest.rename(root/"completed")
+    assert run(*restore,*pin,*apply,code=4)["code"]=="PLAN_USED"
+    assert not dest.exists()
+    (root/"completed").rename(dest)
     assert (dest/"files"/"weights").read_bytes() == payload
     assert (model/"files"/"weights").read_bytes() == b"X"+payload[1:]
     # Exercise the 16 MiB donor cache boundary through both CLI phases.
@@ -203,7 +219,7 @@ def exercise(root):
     assert shortage["deficit"] == 257 and not result.exists()
     assert shortage["deficit_windows"] == [{"window": 0, "blocks": 257}]
     # Intervene only after the worker creates its own unpublished stage.
-    for change in ("move-parent","replace-donor-record"):
+    for change in ("move-parent","replace-donor-record","replace-intent"):
         parent=root/change
         parent.mkdir(mode=0o700)
         alternate=[*args[:-1],parent/"restored"]
@@ -224,6 +240,12 @@ def exercise(root):
                     parent.rename(moved)
                     parent.mkdir(mode=0o700)
                     stage=moved/approved["plan_id"]
+                elif change=="replace-intent":
+                    marker=parent/(".rlq-restore-"+approved["plan_id"]+".intent")
+                    replacement=root/"new-marker"
+                    replacement.write_bytes(marker.read_bytes())
+                    replacement.chmod(0o600)
+                    replacement.replace(marker)
                 else:
                     # The donor read has finished. Replace its checksum list
                     # with identical bytes while output protection is built.

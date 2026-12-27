@@ -3742,12 +3742,13 @@ impl Emergency {
             })
             .collect::<Result<Vec<_>>>()?;
         let (unit, free) = destination.available()?;
+        observations.push(digest(&("restore-intent-v1", unit))?);
         let peak = rlq_vault::fsx::space(
             files
                 .iter()
                 .map(|f| f.size)
                 .chain([manifest.layout.index_bytes(); 3])
-                .chain([manifest.layout.recovery_bytes(), 64 << 20]),
+                .chain([manifest.layout.recovery_bytes(), 64 << 20, 64]),
             unit,
             free,
             false,
@@ -3814,6 +3815,14 @@ impl Emergency {
             return Err(Fault::Changed);
         }
         let id = records::id(&p.plan_id).map_err(|_| Fault::Invalid)?;
+        let Input::Restore { to, .. } = &input else {
+            return Err(Fault::Invalid);
+        };
+        let (held, _) = parent(&host_path(to.into())?)?;
+        if held.identity().device != p.device || held.identity().inode != p.directory {
+            return Err(Fault::Changed);
+        }
+        let guard = disk::RestoreLock::acquire(&held, id)?.ok_or(Fault::Replay)?;
         let job = Self::build(input, id, p.created_at)?;
         if job.plan.plan_hash != p.plan_hash {
             return Err(Fault::Changed);
@@ -3826,9 +3835,9 @@ impl Emergency {
             &job.root,
             &job.source,
             &job.donors,
-            (&job.destination, job.paths()?),
+            (guard, job.paths()?),
             &job.check,
-            id,
+            &p.plan_hash,
         )?;
         Ok(
             serde_json::json!({"operation_id":p.plan_id,"source_bytes":result.source_bytes,"donor_bytes":result.donor_bytes,"reconstructed_blocks":result.reconstructed,"intact":true}),

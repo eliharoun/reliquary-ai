@@ -142,6 +142,7 @@ historical = Last known drives may be disconnected. Check them before relying on
 intact = The complete check passed.
 damaged = The check found damage or unconfirmed evidence. Keep your originals.
 done = The action finished.
+restore-intent = Restore keeps a private .rlq-restore-<operation ID>.intent file beside the new folder to prevent repeat use of the plan.
 kit-version = This vault requires a different reader. Use an independently verified compatible version of rlq-recover.
 kit-windows = Reliquary-ai offline recovery (experimental Windows verification)
     rlq-recover verify MODEL_FOLDER [--evidence EVIDENCE_FOLDER]

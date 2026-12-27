@@ -11,7 +11,7 @@ impl Directory {
         self.outside(other)?;
         other.outside(self)
     }
-    fn outside(&self, other: &Self) -> Result<()> {
+    pub(crate) fn outside(&self, other: &Self) -> Result<()> {
         let mut ancestor = self.file.try_clone()?;
         for _ in 0..256 {
             let id = object(&ancestor)?;

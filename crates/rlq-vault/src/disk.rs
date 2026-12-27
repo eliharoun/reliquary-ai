@@ -1677,6 +1677,33 @@ pub fn recovery_acceptance(v: &Vault, pin: &Pin) -> Result<Option<Vec<u8>>> {
     Ok(bytes)
 }
 
+/// Hold the private destination parent while rebuilding a standalone plan.
+/// A consumed intent survives relocation of the published model.
+pub struct RestoreLock<'a> {
+    parent: &'a Directory,
+    _lock: crate::fsx::ExclusiveFile,
+    job: Uuid,
+    marker: String,
+}
+impl<'a> RestoreLock<'a> {
+    pub fn acquire(parent: &'a Directory, job: Uuid) -> Result<Option<Self>> {
+        parent.require_local_write()?;
+        let lock = parent.creation_lock()?;
+        let marker = format!(".rlq-restore-{job}.intent");
+        if maybe(parent.read(&marker))?.is_some()
+            || maybe(parent.child(&job.to_string()))?.is_some()
+        {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            parent,
+            _lock: lock,
+            job,
+            marker,
+        }))
+    }
+}
+
 /// Original locations from the approved standalone restore request.
 pub struct RestorePaths<'a> {
     pub model: &'a str,
@@ -1707,6 +1734,7 @@ impl RestorePaths<'_> {
             )
         {
             ensure(Directory::absolute(path.as_ref())?.identity() == dir.identity())?;
+            parent.outside(dir)?;
         }
         self.destination(parent)
     }
@@ -1791,15 +1819,25 @@ impl Proof {
         evidence: &Directory,
         dir: &Directory,
         donors: &[(Directory, Check)],
-        dest: (&Directory, RestorePaths<'_>),
+        dest: (RestoreLock<'_>, RestorePaths<'_>),
         check: &Check,
-        job: Uuid,
+        plan_hash: &str,
     ) -> Result<scan::Rescue> {
-        let (parent, paths) = dest;
+        let (guard, paths) = dest;
+        let parent = guard.parent;
+        let job = guard.job;
+        let marker = &guard.marker;
+        ensure(
+            plan_hash.len() == 64
+                && plan_hash
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+        )?;
         let name = paths.to.file_name().and_then(|s| s.to_str()).ok_or(BAD)?;
         let locations = || paths.verify(parent, dir, evidence, donors);
         locations()?;
-        let _lock = parent.creation_lock()?;
+        let folded = crate::paths::comparison_key(name);
+        ensure(folded != *marker && folded != job.to_string())?;
         let unchanged = || -> Result<bool> {
             evidence.verify()?;
             let current = Self::read(evidence)?;
@@ -1830,6 +1868,19 @@ impl Proof {
             ],
         )?;
         locations()?;
+        parent.put_new_guarded(marker, plan_hash.as_bytes(), locations)?;
+        let intent = parent.read(marker)?;
+        let stamp = Stamp::read(&intent)?;
+        let active = || -> Result<()> {
+            paths.destination(parent)?;
+            parent.require_private_data(marker)?;
+            ensure(
+                Stamp::read(&intent)? == stamp
+                    && Stamp::read(&parent.read(marker)?)? == stamp
+                    && limited(parent, marker, 64)?.as_deref() == Some(plan_hash.as_bytes()),
+            )
+        };
+        active()?;
         let stage = parent.mkdir(&job.to_string())?;
         stage.mkdir("files")?;
         stage.mkdir("repair")?;
@@ -1840,18 +1891,20 @@ impl Proof {
             reader,
             (&stage, &BTreeSet::new(), &|_| Ok(())),
             seal,
-            || paths.destination(parent),
+            active,
         )?;
         ensure(self.scan(&stage)?.intact() && self.scan(dir)? == *check && unchanged()?)?;
         for (other, approved) in donors {
             check_standalone(other, approved)?;
         }
         locations()?;
+        active()?;
         parent.promote(&job.to_string(), stage.identity(), parent, name)?;
         let saved = parent.child(name)?;
         ensure(saved.identity() == stage.identity() && self.scan(&saved)?.intact())?;
         saved.verify()?;
         locations()?;
+        active()?;
         Ok(result)
     }
 }

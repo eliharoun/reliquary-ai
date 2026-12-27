@@ -2305,7 +2305,7 @@ fn restore(k: Kit) -> Result<(u8, Value)> {
         Some(path) => local::load(&path)?,
         None => Emergency::preview(input.clone())?.plan().clone(),
     };
-    let warnings = [t("independent"), t("independence")];
+    let warnings = [t("independent"), t("independence"), t("restore-intent")];
     if k.dry_run {
         return Ok((0, success(input.id(), json!(p), &warnings)));
     }

@@ -425,6 +425,13 @@ and locate independently held evidence for the same model.
 
 If both local indexes fail, verification uses the exported index to count damaged blocks. Without an authenticated index, only whole-file checks are possible. Restore can also use the surviving index of an explicitly supplied matching donor. If every index is missing or damaged, restore can still rebuild the seal in a new folder when every signed file length and SHA-256 matches. Otherwise it refuses before approval. Recovery previews may read the payload again to check whether the available blocks suffice.
 
+A restore plan can be used once. The tool locks the private destination
+parent and leaves a small `.rlq-restore-<operation ID>.intent` file beside
+the restored folder. It contains only the approved plan digest. Keep it
+in place even if you move the result. If restoration stops after that file
+appears, preserve any staging folder and review a fresh plan. A preview or
+a failed preflight creates no intent file.
+
 Keep the source, evidence, donor folders and destination parent in place until the restore finishes. If one moves, stop and inspect the original location before retrying. A failed restore can leave an unpublished folder named with the operation ID. A failure detected after the final rename can leave a result that needs separate verification.
 
 The decoder keeps up to 16 MiB of donor blocks in memory per repair window. Larger repairs can reread additional positions from the selected donor. Each read must match the authenticated block hash. The restore result includes those repeated reads in `donor_bytes`. Diagnostic scans and preview reads are separate.
