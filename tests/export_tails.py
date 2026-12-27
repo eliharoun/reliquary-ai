@@ -128,6 +128,32 @@ def exercise(root):
         fcntl.flock(locked, fcntl.LOCK_EX | fcntl.LOCK_NB)
         run(*trim, "--yes", "--permanently", code=9)
     assert snapshot(model) == intact_tails
+    def change_profile(*command):
+        # The vault writer starts only after the approved plan has been
+        # consumed. Change the private profile during the locked scan.
+        host=root/"home/host.id"
+        original=host.read_bytes()
+        lock=vault/".reliquary/lock"
+        stamp=lock.read_bytes()
+        frozen=snapshot(model)
+        with subprocess.Popen(["target/debug/rlq","--json","--vault",vault,*command,"--yes"],
+                env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
+            try:
+                deadline=time.monotonic()+45
+                while lock.read_bytes()==stamp and proc.poll() is None and time.monotonic()<deadline:
+                    time.sleep(.001)
+                assert proc.poll() is None and lock.read_bytes()!=stamp
+                host.write_text("018f7c60-2222-7777-9999-111111111111")
+                stdout,_=proc.communicate(timeout=45)
+                assert proc.returncode!=0 and not json.loads(stdout)["ok"]
+                assert snapshot(model)==frozen,command
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                host.write_bytes(original)
+    change_profile(*trim,"--permanently")
+    assert target.read_bytes()==data
     saved.write_text(json.dumps(run(*trim, "--dry-run")))
     run("--apply-plan", saved, "--yes", "--permanently", *trim)
     events = [json.loads(line) for path in (vault/".reliquary/journal").glob("*.jsonl")
@@ -140,6 +166,18 @@ def exercise(root):
     assert [e["result"] for e in events] == ["pending", "discarded"]
     for name, length in offsets.items():
         assert (model/name).stat().st_size == length
+    missing=model/"files/data"
+    missing.write_bytes(b"X"+missing.read_bytes()[1:])
+    change_profile("check",mid)
+    assert missing.read_bytes().startswith(b"X")
+    repair_plan=run("check",mid,"--dry-run")
+    repair_file=root/"repair.json"
+    repair_file.write_text(json.dumps(repair_plan))
+    run("--apply-plan",repair_file,"--yes","check",mid)
+    events=[json.loads(line) for path in (vault/".reliquary/journal").glob("*.jsonl")
+            for line in path.read_bytes().splitlines()]
+    assert [e["phase"] for e in events if e["operation"]==repair_plan["plan_id"]]==["intent","completed"]
+    assert missing.read_bytes()==(source/"data").read_bytes()
     assert run("check", mid, "--no-repair")["intact"]
     assert snapshot_before == snapshot(dest)
     run("--apply-plan", saved, "--yes", "--permanently", *trim, code=4)

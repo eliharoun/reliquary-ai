@@ -622,7 +622,13 @@ mod tests {
             let dir = group.child(&group.entries()?.first().ok_or(BAD)?.0)?;
             let c = inspect(&v, &local, &dir)?;
             let review = Tails::review(&v, &dir, &local, &c)?;
-            review.discard(&v, &dir, &local, &c, local.local_id(false)?, Uuid::now_v7())?;
+            review.discard(
+                &v.writer(local.local_id(false)?)?,
+                &dir,
+                &local,
+                &c,
+                Uuid::now_v7(),
+            )?;
             panic!("missed discard boundary");
         }
         for (point, left) in [
@@ -683,7 +689,7 @@ mod tests {
             if left > 0 {
                 let fresh = Tails::review(&v, &dir, &local, &current)?;
                 assert_eq!(fresh.items().len() as u64, left);
-                fresh.discard(&v, &dir, &local, &current, host, Uuid::now_v7())?;
+                fresh.discard(&v.writer(host)?, &dir, &local, &current, Uuid::now_v7())?;
             } else {
                 assert!(recheck(&root)?.intact());
             }

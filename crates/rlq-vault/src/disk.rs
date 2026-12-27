@@ -1246,18 +1246,20 @@ pub fn repair(
     dir.belongs_to(&vault.models)?;
     vault.control.controlled()?;
     let tx = vault.writer(host)?;
-    repair_locked(vault, local, dir, approved, &tx)
+    repair_locked(&tx, local, dir, approved, Uuid::now_v7())
 }
-fn repair_locked(
-    vault: &Vault,
+pub fn repair_locked(
+    tx: &crate::layout::Transaction<'_>,
     local: &Directory,
     dir: &Directory,
     approved: &Check,
-    tx: &crate::layout::Transaction<'_>,
+    job: Uuid,
 ) -> Result<Check> {
+    let vault = tx.vault();
+    dir.belongs_to(&vault.models)?;
+    vault.control.controlled()?;
     // There is no immutable filesystem snapshot on this path. An interrupted
     // scan is evidence of progress only, never authority to skip earlier bytes.
-    let job = Uuid::now_v7();
     let generation = Uuid::now_v7();
     let pin = &approved.pin;
     ensure(pin.vault == vault.id && local.pin(vault.id, pin.model)?.as_ref() == Some(pin))?;
@@ -1312,8 +1314,10 @@ fn repair_locked(
             && current.report.identity_confirmed
             && !current.replicas.contains(&Replica::Altered),
     )?;
+    tx.verify()?;
     if current.intact() {
         current.record_pass(local)?;
+        tx.verify()?;
         local.scan_progress(&progress_name, b"done")?;
         return Ok(current);
     }
@@ -1333,6 +1337,7 @@ fn repair_locked(
         recovery_length_changed: report.recovery_length_changed,
         differing_files: report.differing_files,
     };
+    tx.verify()?;
     local.record_fault(
         &format!("{}-{}.fault", pin.vault, pin.model),
         &serde_json::to_vec(&fault).map_err(|_| BAD)?,
@@ -1381,6 +1386,7 @@ fn repair_locked(
             COPY
         };
         reference.reconstruct(&tree, sums, page(dir, idx)?.ok_or(BAD)?, |part| {
+            tx.verify()?;
             Directory::save_patch(&mut patches, part.path, part.offset, part.bytes)?;
             count += 1;
             Ok(())
@@ -1395,6 +1401,7 @@ fn repair_locked(
     {
         let path = file.get("path").and_then(|v| v.as_str()).ok_or(BAD)?;
         if file.get("size").and_then(|v| v.as_u64()) == Some(0) && !tree.files.contains_key(path) {
+            tx.verify()?;
             Directory::save_patch(&mut patches, path, 0, &[])?;
             count += 1;
         }
@@ -1498,9 +1505,12 @@ fn repair_locked(
         )?;
     }
     let after = inspect(vault, local, dir)?;
+    ensure(after.pin == *pin)?;
+    tx.verify()?;
     after.record_pass(local)?;
-    local.scan_progress(&progress_name, b"done")?;
     tx.repair_event(job, Phase::Completed, current.pin.model)?;
+    tx.verify()?;
+    local.scan_progress(&progress_name, b"done")?;
     Ok(after)
 }
 
@@ -2436,7 +2446,7 @@ pub fn refresh_replica(
         ensure(current.0.intact())?;
         local.remember(&current.0.pin)?;
     }
-    repair_locked(dst, local, &dir, &current.0, &tx)?;
+    repair_locked(&tx, local, &dir, &current.0, Uuid::now_v7())?;
     Ok(())
 }
 

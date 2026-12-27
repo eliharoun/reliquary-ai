@@ -264,14 +264,13 @@ impl Tails {
 
     pub fn discard(
         &self,
-        v: &Vault,
+        tx: &crate::layout::Transaction<'_>,
         dir: &Directory,
         local: &Directory,
         check: &Check,
-        host: Uuid,
         job: Uuid,
     ) -> Result<()> {
-        let tx = v.writer(host)?;
+        let v = tx.vault();
         self.validate_discard(v, dir, local, check)?;
         let locks = self
             .items
@@ -284,6 +283,7 @@ impl Tails {
         let start = json!({"v":1,"operation":job,"generation":Uuid::now_v7(),"record":pin.record,
             "device":dir.identity().device,"directory":dir.identity().inode,"scanned_windows":0,
             "time":jiff::Timestamp::now().to_string(),"full_pass":false});
+        tx.verify()?;
         local.scan_progress(&progress, start.to_string().as_bytes())?;
         tx.discard_event(job, Phase::Intent, pin.model)?;
         #[cfg(test)]
@@ -312,6 +312,7 @@ impl Tails {
         #[cfg(test)]
         publish::crash("discard", "pass");
         tx.discard_event(job, Phase::Completed, pin.model)?;
+        tx.verify()?;
         local.scan_progress(&progress, b"done")
     }
 }

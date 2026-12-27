@@ -156,10 +156,20 @@ impl Vault {
         self.unchanged()
     }
     pub fn writer(&self, host: Uuid) -> Result<Transaction<'_>> {
+        self.guarded_writer(host, &|| Ok(()))
+    }
+    pub fn guarded_writer<'a>(
+        &'a self,
+        host: Uuid,
+        authority: &'a dyn Fn() -> Result<()>,
+    ) -> Result<Transaction<'a>> {
         self.preflight_writer()?;
+        authority()?;
         let guard = self.control.vault_lock(host)?;
         self.check_writer_layout()?;
+        authority()?;
         Ok(Transaction {
+            authority,
             vault: self,
             guard,
             host,
@@ -168,6 +178,7 @@ impl Vault {
 }
 
 pub struct Transaction<'a> {
+    authority: &'a dyn Fn() -> Result<()>,
     vault: &'a Vault,
     guard: Writer<'a>,
     host: Uuid,
@@ -195,6 +206,7 @@ impl Transaction<'_> {
     }
     pub fn record(&self, operation: Uuid, phase: Phase, action: &str) -> Result<()> {
         self.vault.check_writer_layout()?;
+        (self.authority)()?;
         self.guard.append(
             &self.vault.journal,
             &Event {
@@ -324,7 +336,8 @@ pub enum Location {
 impl Transaction<'_> {
     pub fn verify(&self) -> Result<()> {
         self.guard.verify()?;
-        self.vault.unchanged()
+        self.vault.unchanged()?;
+        (self.authority)()
     }
     pub(crate) fn repair_event(&self, operation: Uuid, phase: Phase, model: Uuid) -> Result<()> {
         self.model_event(operation, phase, model, ("check", "repair", "repaired"))

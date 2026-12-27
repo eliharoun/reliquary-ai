@@ -1771,6 +1771,18 @@ impl Context {
             return Err(Fault::Replay);
         }
         verify_profile()?;
+        let maintenance = |v: &Vault, dir: &Directory, check: &Check| {
+            let invalid = Failure::io(ErrorKind::InvalidData);
+            verify_profile().map_err(|_| invalid)?;
+            if Directory::absolute(&self.vault)?.identity() != v.root.identity()
+                || p.vault_id != Some(v.id.to_string())
+                || (p.device, p.directory) != (dir.identity().device, dir.identity().inode)
+                || local.pin(v.id, check.pin.model)?.as_ref() != Some(&check.pin)
+            {
+                return Err(invalid);
+            }
+            Ok(())
+        };
         let mut locked = self.build(input.clone(), id, p.created_at)?;
         if locked.private_context != active_context {
             return Err(Fault::Changed);
@@ -2583,7 +2595,15 @@ impl Context {
                 {
                     return Err(Fault::Changed);
                 }
-                tails.discard(&v, &d, &local, &c, host, id)?;
+                if Timestamp::now().as_second() >= p.expires_at {
+                    return Err(Fault::Expired);
+                }
+                let verify = || maintenance(&v, &d, &c);
+                verify().map_err(|_| Fault::Changed)?;
+                let tx = v.guarded_writer(host, &verify)?;
+                let result = tails.discard(&tx, &d, &local, &c, id);
+                verify_profile()?;
+                result?;
                 (v.id, Some(c.pin.model.to_string()))
             }
             Input::ExportTails { model, to } => {
@@ -2851,7 +2871,15 @@ impl Context {
                 if !c.intact() {
                     emit("repairing", None, 0);
                 }
-                disk::repair(&v, &local, host, &dir, &c)?;
+                if Timestamp::now().as_second() >= p.expires_at {
+                    return Err(Fault::Expired);
+                }
+                let verify = || maintenance(&v, &dir, &c);
+                verify().map_err(|_| Fault::Changed)?;
+                let tx = v.guarded_writer(host, &verify)?;
+                let result = disk::repair_locked(&tx, &local, &dir, &c, id);
+                verify_profile()?;
+                result?;
                 (v.id, Some(m.id))
             }
         };

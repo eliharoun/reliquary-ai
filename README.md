@@ -1126,6 +1126,8 @@ Keep the folder untouched and check the original machine's records.
 Incomplete temporary data can still occupy space. Never move it into
 `models` manually.
 
+Keep your original profile and vault connected during repair and permanent tail removal. A change can stop the operation after some writes. Review the remaining damage and any extra bytes before approving another attempt.
+
 A check interrupted after writing progress leaves a private scan record.
 Repeat the check. Without an immutable snapshot it rereads the full model.
 Until an approved check finishes, a quick check reports the interruption
