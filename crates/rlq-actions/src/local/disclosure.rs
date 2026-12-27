@@ -55,9 +55,17 @@ fn client(name: &str) -> Result<Client> {
         _ => Err(Fault::Invalid),
     }
 }
+// Registration compatibility is independent of the external disclosure contract.
+fn disclosure_version(client: Client) -> &'static str {
+    match client {
+        Client::ClaudeCode => "2.1.153",
+        Client::Codex => "0.138.0",
+    }
+}
+
 impl ExternalTarget<'_> {
     fn provider(&self) -> Result<&'static str> {
-        if self.client.registration(false).tested_version.as_deref() != Some(self.version)
+        if disclosure_version(self.client) != self.version
             || self.executable_sha256.len() != 64
             || !self
                 .executable_sha256
@@ -107,10 +115,7 @@ impl Context {
             .collect::<Vec<_>>();
         let fields = view.as_object_mut().ok_or(Fault::Invalid)?;
         fields.insert("external".into(), json!(true));
-        fields.insert(
-            "client_version".into(),
-            json!(selected.registration(false).tested_version),
-        );
+        fields.insert("client_version".into(), json!(disclosure_version(selected)));
         fields.insert("offline".into(), json!(self.offline));
         fields.insert("inventory".into(), json!(inventory));
         fields.insert("permitted".into(), json!(permitted));

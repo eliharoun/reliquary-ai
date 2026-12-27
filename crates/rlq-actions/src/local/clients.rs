@@ -24,7 +24,7 @@ impl Client {
             ),
             Client::ClaudeCode => (
                 "claude",
-                Some("2.1.153"),
+                Some("2.1.358"),
                 vec![
                     "mcp",
                     "add",

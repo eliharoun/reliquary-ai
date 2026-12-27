@@ -39,11 +39,20 @@ with tempfile.TemporaryDirectory() as tmp:
         return p.stdout
     def product(*args):
         return json.loads(subprocess.run([cli,"--vault",vault,"--json",*args],cwd=root,env=env,capture_output=True,check=True,timeout=45).stdout)["data"]
-    assert client("--version").strip()=="2.1.153 (Claude Code)"
+    version=client("--version").strip()
+    mode=sys.argv[2:]
+    if not __debug__ or mode not in ([],["--legacy"],["--route"],["--jobs"]):
+        raise ValueError("Expected registration, --legacy, --route or --jobs with assertions enabled")
+    expected = "2.1.153" if mode in (["--legacy"],["--route"]) else "2.1.358"
+    assert version==expected+" (Claude Code)",version
     help_text=client("mcp","add","--help")
     assert "--scope" in help_text and "--transport" in help_text
     product("vault","create","--yes")
-    if sys.argv[2:]==["--route"]:
+    if mode==["--jobs"]:
+        from claude_jobs import exercise
+        exercise(root,vault,cli,env,product,client)
+        sys.exit(0)
+    if mode==["--route"]:
         from claude_route import exercise
         exercise(root,product,client)
         sys.exit(0)
@@ -57,7 +66,7 @@ with tempfile.TemporaryDirectory() as tmp:
         preview=product(*install,"--dry-run")
         assert not settings.exists() and not preview["execution"] and preview["trust_change"]
         registration=preview["input"]["registration"]
-        assert registration["tested_version"]=="2.1.153"
+        assert registration["tested_version"]=="2.1.358"
         args=[{"<program>":str(cli),"<vault>":str(vault)}.get(x,x) for x in registration["arguments"]]
         client(*args)
         entry=json.loads(settings.read_bytes())["mcpServers"]["reliquary"]
@@ -70,4 +79,4 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "Connected" in live and str(cli) in live and str(vault) in live,live.replace(str(root),"TEMP").replace(str(cli),"CLI")
         client("mcp","remove","reliquary","-s","user")
         assert "reliquary" not in json.loads(settings.read_bytes()).get("mcpServers",{})
-    print("Claude Code 2.1.153 added, parsed, connected to and removed both isolated registrations")
+    print(f"Claude Code {expected} added, parsed, connected to and removed both isolated registrations")

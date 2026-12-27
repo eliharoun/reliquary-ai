@@ -69,7 +69,7 @@ def trial(root):
     plan=run(*command,"--dry-run")
     assert initial==files() and plan["destination"]=="CLAUDE_CONFIG_DIR/.claude.json"
     assert plan["trust_change"] and plan["disclosure"] and not plan["execution"]
-    assert plan["input"]["registration"]["tested_version"]=="2.1.153"
+    assert plan["input"]["registration"]["tested_version"]=="2.1.358"
     assert "sentinel" not in json.dumps(plan) and str(root) not in json.dumps(plan)
     stored.write_text(json.dumps(plan))
     run(*replay,"mcp","--install","codex",code=4)

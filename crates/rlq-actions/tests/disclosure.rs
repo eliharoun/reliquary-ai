@@ -49,6 +49,12 @@ fn review_every_external_payload() -> Result<()> {
     };
     assert_eq!(reject(&offline, &target()), Some(Fault::Offline));
     for bad in [
+        // A newer registration contract alone cannot grant disclosure rights.
+        ExternalTarget {
+            client: Client::ClaudeCode,
+            version: "2.1.358",
+            ..target()
+        },
         ExternalTarget {
             version: "other",
             ..target()
