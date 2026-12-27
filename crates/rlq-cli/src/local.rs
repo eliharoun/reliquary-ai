@@ -520,6 +520,14 @@ pub(super) fn load(path: &str) -> Result<Plan> {
     Plan::parse(&bytes)
 }
 pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8, Value)> {
+    if let Some(Cmd::VerifyPrograms { from, verify_key }) = o.command {
+        *action = "programs.verify";
+        if o.yes || o.permanently || o.apply_plan.is_some() || o.kit.is_some() {
+            return Err(Fault::Invalid);
+        }
+        let report = verify_programs(o.vault.ok_or(Fault::Invalid)?, from, &verify_key)?;
+        return Ok((0, success(action, json!(report), &[t("programs-boundary")])));
+    }
     let interactive = !o.json && io::stdin().is_terminal() && io::stderr().is_terminal();
     if o.kit.is_some()
         && !matches!(
@@ -854,7 +862,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     }
     let mut resume_check = None;
     let input = match o.command {
-        Some(Cmd::ClearHistory) => return Err(Fault::Invalid),
+        Some(Cmd::ClearHistory | Cmd::VerifyPrograms { .. }) => return Err(Fault::Invalid),
         #[cfg(feature = "mcp")]
         Some(Cmd::Mcp {
             install: Some(client),

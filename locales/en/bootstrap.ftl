@@ -59,6 +59,8 @@ help = Reliquary-ai · Local model archives
     fit --device-stdin Vulkan0 --on "dedicated + 32GB"
                                Read a supplied device list for an estimate.
     engines list               List local engine folders without running them.
+    verify-programs            Check portable files with a trusted release key.
+                               --vault DRIVE --from RECORDS --verify-key KEY
     engines export-recovery VERSION --verify-key KEY --to FILE
     engines remove VERSION --verify-key KEY [--release-retention]
     engines repair VERSION --verify-key KEY
@@ -147,6 +149,9 @@ kit = Reliquary-ai offline recovery
     For either command, add --identity-sha256 HASH to check the exact identity.json
     against the SHA-256 you kept separately at export. Repeat it when applying a plan.
 independent = Use only evidence you previously saved and kept separately.
+programs-checked = The signature and all eight file hashes match. Inventory SHA-256
+programs-boundary = This check covers only the three launchers and five programs at inspection time. It cannot confirm startup safety or later changes. Confirm the key independently.
+programs-refused = Portable files could not be verified. Do not start them. Check the drive, separate release records, matching version and trusted key.
 quick-match = Quick inspection found unchanged file details. Contents were not read in full.
 quick-change = File details changed or are incomplete. Run check with --no-repair.
 quick-unknown = No previous full check is available. Run check with --no-repair.

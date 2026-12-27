@@ -1,4 +1,5 @@
 //! Offline recovery media is stored as inert bytes. Never extract or run it.
+pub mod programs;
 use crate::{
     fsx::{self, Directory, Failure, Phase, Stamp},
     records,

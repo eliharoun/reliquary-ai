@@ -205,6 +205,12 @@ enum Cmd {
         #[arg(long)]
         context: Option<u64>,
     },
+    VerifyPrograms {
+        #[arg(long)]
+        from: PathBuf,
+        #[arg(long)]
+        verify_key: String,
+    },
     Engines {
         #[command(subcommand)]
         action: EngineCmd,
@@ -888,6 +894,9 @@ fn selected_storage_explains_why_a_copy_was_skipped() {
 }
 
 fn text(data: &Value) -> String {
+    if let Some(hash) = data.get("programs_sha256").and_then(Value::as_str) {
+        return format!("{}  {}", t("programs-checked"), safe(hash));
+    }
     if data.get("chat_closed") == Some(&Value::Bool(true)) {
         return t("ollama-chat-closed");
     }
@@ -1952,6 +1961,8 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
     let msg =
         if action == "ask" && !matches!(f, Fault::Unsupported | Fault::Damage | Fault::Cancelled) {
             t("ask-stop")
+        } else if action == "programs.verify" {
+            t("programs-refused")
         } else if action == "shrink" && f == Fault::Unsupported {
             t("shrink-rejected")
         } else if action == "pack.export" && f == Fault::Unsupported {
@@ -1960,6 +1971,7 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
             msg
         };
     let next = match (action, f) {
+        ("programs.verify", _) => "rlq verify-programs --help",
         ("recovery" | "recovery.verify" | "recovery.restore", _) => "rlq-recover --help",
         ("fit", Fault::HardwareDescription) => "rlq fit --on \"16GB laptop\"",
         ("ask", Fault::Damage) => "rlq check --no-repair",

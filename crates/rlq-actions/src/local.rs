@@ -195,6 +195,20 @@ fn describe(
         evidence,
     ))
 }
+pub fn verify_programs(
+    root: PathBuf,
+    evidence: PathBuf,
+    signer: &str,
+) -> Result<rlq_vault::kit::programs::Observation> {
+    let root = host_path(root)?;
+    let evidence = host_path(evidence)?;
+    separate(&root, &evidence)?;
+    let result = rlq_vault::kit::programs::verify(&root, &evidence, signer)
+        .map_err(|_| Fault::UnknownIdentity)?;
+    separate(&root, &evidence)?;
+    Ok(result)
+}
+
 fn separate(a: &Path, b: &Path) -> Result<()> {
     for (ancestor, child) in [(a, b), (b, a)] {
         if child.starts_with(ancestor) {

@@ -196,6 +196,20 @@ private state directory from the environment. These shell checks cannot
 authenticate a drive or protect against concurrent replacement. Use an
 independently trusted installation on untrusted media.
 
+On macOS or Linux, a separately trusted installation of the same release can
+verify all three launchers and five portable program files without running
+them. Use absolute paths and an Ed25519 public key confirmed independently
+of the drive. No production key or signed program set ships with this build.
+
+```sh
+rlq verify-programs --vault "$DRIVE" --from "$RELEASE_RECORDS" --verify-key "$PUBLIC_KEY"
+```
+
+Compare the reported inventory digest with your independently retained
+release information. A match covers the listed bytes at inspection time.
+It does not check libraries, runtime assets, OS signatures, bootability or
+later changes. Stop on any discrepancy. See [release evidence](docs/RUNTIME.md#detached-program-evidence).
+
 ### Local MCP inspection and offline jobs
 
 Keep the same private profile and vault connected during an MCP session. If you move or replace the profile, start a new session and review a fresh plan. Earlier vault-only requests cannot be reused for delegation or helper previews.
