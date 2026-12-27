@@ -1,0 +1,64 @@
+"""F20 Windows launcher fixture. Run only a disposable argument checker."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+PROBE = r'''
+#![forbid(unsafe_code)]
+use std::{env, path::PathBuf, process::ExitCode};
+
+fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
+    let mut args = env::args_os().skip(1);
+    assert_eq!(args.next(), Some("open".into()));
+    assert_eq!(args.next(), Some("--vault".into()));
+    let root = PathBuf::from(args.next().ok_or("missing drive")?);
+    assert!(root.is_absolute());
+    assert_eq!(root.canonicalize()?, PathBuf::from(env::var_os("EXPECTED").ok_or("fixture")?).canonicalize()?);
+    assert_eq!(args.next(), None);
+    let system = PathBuf::from(env::var_os("SystemRoot").ok_or("system")?).join("System32");
+    assert_eq!(env::current_dir()?.canonicalize()?, system.canonicalize()?);
+    assert_eq!(env::var("RELIQUARY_OFFLINE")?, "1");
+    for key in ["HF_TOKEN", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "ERRORLEVEL"] {
+        assert!(env::var_os(key).is_none());
+    }
+    println!("verified");
+    Ok(ExitCode::from(23))
+}
+'''
+
+
+def check(root):
+    drive = root / "A & B = one ! (test)"
+    drive.mkdir()
+    launcher = drive / "Start on Windows.cmd"
+    shutil.copyfile(Path("packaging/launchers") / launcher.name, launcher)
+    system = Path(os.environ["SystemRoot"])
+    cmd = system / "System32" / "cmd.exe"
+    env = dict(SystemRoot=str(system), ComSpec=str(cmd), PATH=str(cmd.parent),
+               EXPECTED=str(drive), RELIQUARY_OFFLINE="0", ERRORLEVEL="45",
+               HF_TOKEN="fake", HTTP_PROXY="fake", HTTPS_PROXY="fake", ALL_PROXY="fake")
+
+    def invoke(machine, code, output=b""):
+        command = r'cmd.exe /d /v:off /s /c "".\Start on Windows.cmd""'
+        result = subprocess.run(command, executable=str(cmd),
+                                cwd=drive, env=dict(env, PROCESSOR_ARCHITECTURE=machine),
+                                timeout=15, capture_output=True)
+        assert result.returncode == code and result.stdout.strip() == output, result
+
+    invoke("AMD64", 6)
+    app = drive / "reliquary" / "x86_64-pc-windows-msvc" / "reliquary.exe"
+    app.parent.mkdir(parents=True)
+    source = root / "probe.rs"
+    source.write_text(PROBE, encoding="ascii")
+    subprocess.run(["rustc", "--edition=2024", "-Dwarnings", source, "-o", app], check=True)
+    invoke("ARM64", 6)
+    invoke("AMD64", 23, b"verified")
+
+
+if __name__ == "__main__":
+    if os.name != "nt" or not __debug__:
+        raise RuntimeError("Run with Python assertions on Windows")
+    with tempfile.TemporaryDirectory() as tmp:
+        check(Path(tmp).resolve())

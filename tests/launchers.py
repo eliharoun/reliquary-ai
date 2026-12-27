@@ -5,11 +5,17 @@ import shutil
 import subprocess
 import tempfile
 
+if not __debug__:
+    raise RuntimeError("Launcher tests require Python assertions")
 
-def test(root):
-    drive=root/"A & B ! $(false) 'test'"
+
+def test(root, label, linux_fixture=None):
+    drive=root/label
     drive.mkdir()
-    if platform.system()=="Darwin":
+    if linux_fixture:
+        name="start-on-linux.sh"
+        target=linux_fixture+"-unknown-linux-musl"
+    elif platform.system()=="Darwin":
         name="Start on Mac.command"
         target={"arm64":"aarch64","x86_64":"x86_64"}[platform.machine()]+"-apple-darwin"
     else:
@@ -17,6 +23,10 @@ def test(root):
         target=platform.machine()+"-unknown-linux-musl"
     launcher=drive/name
     shutil.copy2(Path("packaging/launchers")/name, launcher)
+    if linux_fixture:
+        source=launcher.read_text()
+        assert source.count("case $(uname -m) in")==1
+        launcher.write_text(source.replace("case $(uname -m) in", f"case {linux_fixture} in"))
     env=dict(HOME=str(root),RELIQUARY_HOME=str(root/"state"),HF_TOKEN="fake",
              HTTPS_PROXY="unused",RELIQUARY_OFFLINE="0",CDPATH=str(root))
     def invoke(path=launcher):
@@ -57,17 +67,24 @@ printf "%s\\n" "$@"
 ''')
     result=invoke()
     assert result.returncode==0 and result.stdout.decode().splitlines()==expected,result
-    print("F20",target,"argument, environment, working directory and link checks passed")
+    print("F20",target,"synthetic architecture" if linux_fixture else "native shell",
+          "argument, environment, working directory and link checks passed")
 
 # Check shared controls without claiming native execution on other systems.
 launchers=Path("packaging/launchers")
 for script in ("Start on Mac.command","start-on-linux.sh"):
     subprocess.run(["/bin/sh","-n",launchers/script],check=True)
+    # Guard before running an equals-path case. A regression could run system "open".
+    assert '''set -- /bin/sh -c 'exec "$@"' sh "$app" open --vault "$root"''' in (launchers/script).read_text()
 windows=(launchers/"Start on Windows.cmd").read_text().splitlines()
 start=next(i for i,line in enumerate(windows) if " open --vault " in line)
 assert 'set "RELIQUARY_OFFLINE=1"' in windows[:start]
 for name in ("HF_TOKEN","HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","ERRORLEVEL"):
     assert f'set "{name}="' in windows[:start]
 
-with tempfile.TemporaryDirectory() as tmp:
-    test(Path(tmp).resolve())
+for label in ("A & B ! $(false) 'test'", "disk=one ; $(false) `false` 'two'"):
+    with tempfile.TemporaryDirectory() as tmp:
+        test(Path(tmp).resolve(), label)
+for machine in ("x86_64", "aarch64"):
+    with tempfile.TemporaryDirectory() as tmp:
+        test(Path(tmp).resolve(), "archive=1", machine)

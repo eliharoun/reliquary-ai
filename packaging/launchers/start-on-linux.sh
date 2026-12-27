@@ -34,7 +34,8 @@ app=$base/$target/reliquary
 [ -f "$app" ] && [ -x "$app" ] && [ ! -L "$app" ] || exit 6
 root=$PWD
 cd /
-set -- "$app" open --vault "$root"
+# Give env a fixed command. It treats paths containing '=' as assignments.
+set -- /bin/sh -c 'exec "$@"' sh "$app" open --vault "$root"
 if [ -n "${RELIQUARY_HOME-}" ]; then
   set -- "RELIQUARY_HOME=$RELIQUARY_HOME" "$@"
 fi

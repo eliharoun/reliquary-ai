@@ -32,6 +32,9 @@ jobs:
       - name: Qualify the draft checksum instructions under Windows PowerShell
         if: runner.os == 'Windows'
         run: python tests/windows_checksums.py
+      - name: Exercise the Windows launcher with a disposable argument checker
+        if: runner.os == 'Windows'
+        run: python -B tests/windows_launcher.py
       - name: Test offline CLI and isolated HTTPS fixtures
         if: runner.os != 'Windows'
         shell: bash
