@@ -624,11 +624,22 @@ impl Context {
             if Timestamp::now().as_second() >= p.expires_at {
                 return Err(Fault::Expired);
             }
-            media.install(
-                &v.guarded_writer(host, authority)?,
-                observed.present,
-                Path::new(&observed.source),
-            )?;
+            let expired = std::cell::Cell::new(false);
+            let current = || {
+                authority()?;
+                if Timestamp::now().as_second() >= p.expires_at {
+                    expired.set(true);
+                    return Err(Failure::io(ErrorKind::InvalidData));
+                }
+                Ok(())
+            };
+            let result = v
+                .guarded_writer(host, &current)
+                .and_then(|tx| media.install(&tx, observed.present, Path::new(&observed.source)));
+            if expired.get() {
+                return Err(Fault::Expired);
+            }
+            result?;
         }
         Ok(())
     }

@@ -3,7 +3,7 @@ use crate::fsx::{self, Failure, Phase};
 use base64::prelude::*;
 use ed25519_dalek::Signature;
 use std::{
-    io::{self, Read, Write},
+    io::{self, Read},
     path::Path,
 };
 use uuid::Uuid;
@@ -178,7 +178,25 @@ impl Media {
         self.cost(unit, free)?;
         stage.put_new("kit.json", &self.raw)?;
         stage.put_new("kit.sig", &self.signature)?;
-        let mut out = stage.fresh(FILE)?;
+        let metadata = [
+            ("kit.json", Stamp::read(&stage.read("kit.json")?)?),
+            ("kit.sig", Stamp::read(&stage.read("kit.sig")?)?),
+        ];
+        let current = || -> Result<()> {
+            tx.verify()?;
+            self.check_source(path)?;
+            v.recovery.require_vault_write()?;
+            stage.require_vault_write()?;
+            for (name, stamp) in metadata {
+                stage.require_private_data(name)?;
+                if Stamp::read(&stage.read(name)?)? != stamp {
+                    return Err(BAD);
+                }
+            }
+            Ok(())
+        };
+        current()?;
+        let mut out = stage.private_member(FILE, self.manifest.size)?;
         let mut file = self.source.read(FILE)?;
         let [_, _, expected] = self.stamps;
         if Stamp::read(&file)? != expected {
@@ -187,20 +205,22 @@ impl Media {
         let mut buf = vec![0; 1 << 20];
         let mut remaining = self.manifest.size;
         while remaining > 0 {
-            tx.verify()?;
             let (unit, free) = stage.available()?;
             fsx::space([remaining], unit, free, false)
                 .map_err(|_| Failure::io(io::ErrorKind::StorageFull))?;
             let n = remaining.min(buf.len() as u64) as usize;
             let piece = buf.get_mut(..n).ok_or(BAD)?;
             file.read_exact(piece)?;
-            out.write_all(piece)?;
+            current()?;
+            out.append(self.manifest.size - remaining, piece)?;
             remaining -= n as u64;
         }
         if file.read(&mut [0])? != 0 || Stamp::read(&file)? != expected {
             return Err(BAD);
         }
-        stage.finish(FILE, out)?;
+        current()?;
+        out.finish()?;
+        current()?;
         let identity = stage.identity();
         let staged = self.compare(stage)?;
         tx.record(op, Phase::Prepared, "kit")?;
@@ -214,6 +234,8 @@ impl Media {
         if saved.identity() != identity || self.compare(saved)?.stamps != staged.stamps {
             return Err(BAD);
         }
+        self.check_source(path)?;
+        tx.verify()?;
         tx.record(op, Phase::Completed, "kit")
     }
 }
@@ -263,5 +285,89 @@ fn recovery_media_keeps_the_verified_source() -> Result<()> {
     fs::create_dir(&path)?;
     assert!(media.check_source(&path).is_err());
     fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn stop_kit_copy_when_authority_changes_between_chunks() -> Result<()> {
+    use crate::layout::Vault;
+    use ed25519_dalek::{Signer, SigningKey};
+    use std::{
+        cell::Cell,
+        fs,
+        os::unix::fs::{DirBuilderExt, PermissionsExt},
+    };
+    let base = std::env::temp_dir()
+        .canonicalize()?
+        .join(Uuid::now_v7().to_string());
+    fs::DirBuilder::new().mode(0o700).create(&base)?;
+    let root = Directory::absolute(&base)?;
+    let identity = root.mkdir("state")?.identity_key(true)?;
+    let signer = SigningKey::from_bytes(&[58; 32]);
+    let public = format!(
+        "ed25519:{}",
+        BASE64_STANDARD.encode(signer.verifying_key().as_bytes())
+    );
+    let payload = vec![21; (1 << 20) + 17];
+    let raw = serde_json::to_vec(&serde_json::json!({
+        "version":1,"targets":["aarch64-apple-darwin"],
+        "size":payload.len(),"sha256":records::digest(&payload)
+    }))
+    .map_err(|_| BAD)?;
+    let sig = signer.sign(&[b"Reliquary-ai recovery kit v1\n".as_slice(), &raw].concat());
+    for change in [
+        "exposed", "linked", "moved", "source", "metadata", "replaced", "stage",
+    ] {
+        let folder = root.mkdir(change)?;
+        let dir = folder.mkdir("source")?;
+        let path = base.join(change).join("source");
+        dir.put_new("kit.json", &raw)?;
+        dir.put_new("kit.sig", BASE64_STANDARD.encode(sig.to_bytes()).as_bytes())?;
+        dir.put_new(FILE, &payload)?;
+        let media = Media::verify(dir, &public)?;
+        let v = Vault::create(&folder, "vault", "Test", &identity, b"test")?;
+        let before = v.recovery.entries()?;
+        let fired = Cell::new(false);
+        let stage = base.join(change).join("vault/.reliquary/staging");
+        let authority = || -> Result<()> {
+            if !fired.get()
+                && let Some(entry) = fs::read_dir(&stage)?.next()
+            {
+                let parent = entry?.path();
+                let out = parent.join(FILE);
+                if fs::metadata(&out).is_ok_and(|m| m.len() == 1 << 20) {
+                    fired.set(true);
+                    match change {
+                        "exposed" => fs::set_permissions(&out, fs::Permissions::from_mode(0o644))?,
+                        "linked" => fs::hard_link(&out, parent.join("alias"))?,
+                        "moved" => fs::rename(&out, parent.join("moved"))?,
+                        "source" => fs::rename(path.join("kit.sig"), path.join("missing"))?,
+                        "replaced" => {
+                            fs::rename(parent.join("kit.json"), parent.join("former"))?;
+                            fs::write(parent.join("kit.json"), &raw)?;
+                            fs::set_permissions(
+                                parent.join("kit.json"),
+                                fs::Permissions::from_mode(0o600),
+                            )?;
+                        }
+                        "metadata" => fs::set_permissions(
+                            parent.join("kit.json"),
+                            fs::Permissions::from_mode(0o644),
+                        )?,
+                        _ => fs::set_permissions(parent, fs::Permissions::from_mode(0o755))?,
+                    }
+                }
+            }
+            Ok(())
+        };
+        let tx = v.guarded_writer(Uuid::now_v7(), &authority)?;
+        assert!(media.install(&tx, false, &path).is_err(), "{change}");
+        assert!(fired.get());
+        let partial = fs::read_dir(&stage)?.next().ok_or(BAD)??.path();
+        let saved = partial.join(if change == "moved" { "moved" } else { FILE });
+        assert_eq!(fs::metadata(saved)?.len(), 1 << 20, "{change}");
+        assert_eq!(v.recovery.entries()?, before);
+    }
+    fs::remove_dir_all(base)?;
     Ok(())
 }
