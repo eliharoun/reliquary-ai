@@ -104,7 +104,7 @@ pub fn hex_digest(hash: [u8; 32]) -> String {
     }
     hex
 }
-fn hex(s: &str, len: usize) -> bool {
+pub(crate) fn hex(s: &str, len: usize) -> bool {
     s.len() == len
         && s.bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())

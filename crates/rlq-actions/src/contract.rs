@@ -456,6 +456,7 @@ pub struct CopyEvidence {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum Health {
+    UnresolvedFault,
     Changed,
     Unconfirmed,
     NeverChecked,
@@ -731,6 +732,7 @@ pub struct Inspection {
 
 #[derive(Serialize, JsonSchema)]
 pub struct QuickInspection {
+    pub status: Health,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub incomplete_scan: bool,
     pub model: Model,
@@ -965,6 +967,7 @@ pub struct PendingDisposal {
 
 #[derive(Serialize, JsonSchema)]
 pub struct HistoricalCheck {
+    pub status: Health,
     pub vault_id: String,
     pub model_id: String,
     pub record_id: String,

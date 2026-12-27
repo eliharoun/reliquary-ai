@@ -396,6 +396,10 @@ fn show_drives(out: &mut String, map: &serde_json::Map<String, Value>) {
         }
     }
 }
+fn full_date(row: &Value) -> Option<String> {
+    let raw = display_time(row.get("last_full")?.as_i64()?)?;
+    Some(format!("{}  {}", t("history-full"), history_date(&raw)?))
+}
 fn show_checks(out: &mut String, data: &Value) {
     if let Some(rows) = data.get("checks").and_then(Value::as_array) {
         for row in rows {
@@ -412,6 +416,13 @@ fn show_checks(out: &mut String, data: &Value) {
                 t("copy-id"),
                 safe(id)
             ));
+            if let Some(status) = row.get("status").and_then(Value::as_str) {
+                let label = match status {
+                    "recent" => t("history-recent"),
+                    _ => t(&format!("health-{status}")),
+                };
+                out.push_str(&format!("\n  {label}"));
+            }
             if row.get("incomplete_scan") == Some(&Value::Bool(true)) {
                 out.push_str(&format!("\n  {}", t("history-incomplete")));
             }
@@ -1253,15 +1264,19 @@ fn text(data: &Value) -> String {
         };
     }
     if data.get("quick") == Some(&Value::Bool(true)) {
+        let mut lines = vec![];
         if data.get("incomplete_scan") == Some(&Value::Bool(true)) {
-            return t("incomplete-scan");
+            lines.push(t("incomplete-scan"));
         }
-        let status = match data.get("unchanged").and_then(Value::as_bool) {
-            Some(true) => "quick-match",
-            Some(false) => "quick-change",
-            None => "quick-unknown",
+        let label = match data.get("status").and_then(Value::as_str) {
+            Some("recent") => t("quick-match"),
+            Some("changed") => t("quick-change"),
+            Some("never_checked") | None => t("quick-unknown"),
+            Some(status) => t(&format!("health-{status}")),
         };
-        return t(status);
+        lines.push(label);
+        lines.extend(full_date(data));
+        return lines.join("\n");
     }
     if let Some(rows) = data.get("estimates").and_then(Value::as_array) {
         let mut out = t("fit-estimate");
@@ -1553,6 +1568,7 @@ fn text(data: &Value) -> String {
                                     status,
                                     g.get("copy_goal").and_then(Value::as_u64),
                                     e.get("incomplete_scan") == Some(&Value::Bool(true)),
+                                    full_date(e),
                                 ),
                             );
                         }
@@ -1586,7 +1602,10 @@ fn text(data: &Value) -> String {
                 {
                     out.push_str(&format!("\n  {}", t("high-priority")));
                 }
-                if let Some((status, goal, interrupted)) = states.get(id) {
+                if let Some((status, goal, interrupted, last_full)) = states.get(id) {
+                    if let Some(date) = last_full {
+                        out.push_str(&format!("\n  {date}"));
+                    }
                     if *interrupted {
                         out.push_str(&format!("\n  {}", t("incomplete-scan")));
                     }

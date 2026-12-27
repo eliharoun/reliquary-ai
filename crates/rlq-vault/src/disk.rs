@@ -1110,6 +1110,7 @@ fn repair_locked(
     }
     let report = &current.report;
     let fault = DamageRecord {
+        operation: Some(job),
         v: 1,
         record: pin.record.clone(),
         time: jiff::Timestamp::now().as_second(),
@@ -1804,6 +1805,8 @@ fn stamp_digest(dir: &Directory, meta: &[Option<Stamp>], tree: &Tree<'_>) -> Res
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DamageRecord {
+    #[serde(default)]
+    operation: Option<Uuid>,
     v: u8,
     record: String,
     pub time: i64,
@@ -1817,40 +1820,62 @@ pub struct DamageRecord {
 }
 
 pub struct History {
+    snapshot: Option<String>,
+    pub unresolved_fault: bool,
     pub last_full: Option<i64>,
     pub last_fault: Option<DamageRecord>,
     pub incomplete_scan: bool,
+}
+
+fn fault_history(local: &Directory, pin: &Pin) -> Result<Option<(DamageRecord, String)>> {
+    let name = format!("{}-{}.fault", pin.vault, pin.model);
+    let Some(raw) = limited(local, &name, 4096)? else {
+        return Ok(None);
+    };
+    let record: DamageRecord =
+        serde_json::from_value(records::parse(&raw).map_err(|_| BAD)?).map_err(|_| BAD)?;
+    ensure(record.v == 1 && record.record == pin.record)?;
+    Ok(Some((record, records::digest(&raw))))
 }
 
 /// Only use the private pin and its matching local records. No drive access.
 pub fn check_history(local: &Directory, pin: &Pin) -> Result<History> {
     local.require_local_write()?;
     let stem = format!("{}-{}", pin.vault, pin.model);
-    let last_full = match limited(local, &pass_name(pin), 4096)? {
-        None => None,
-        Some(raw) => {
-            let data = records::parse(&raw).map_err(|_| BAD)?;
+    let pass = limited(local, &pass_name(pin), 4096)?
+        .map(|raw| records::parse(&raw).map_err(|_| BAD))
+        .transpose()?;
+    let last_full = pass
+        .as_ref()
+        .map(|data| {
             ensure(
                 data.get("v") == Some(&json!(1)) && data.get("record") == Some(&json!(pin.record)),
             )?;
-            Some(data.get("time").and_then(|x| x.as_i64()).ok_or(BAD)?)
-        }
-    };
-    let last_fault = match limited(local, &format!("{stem}.fault"), 4096)? {
-        None => None,
-        Some(raw) => {
-            let record: DamageRecord =
-                serde_json::from_value(records::parse(&raw).map_err(|_| BAD)?).map_err(|_| BAD)?;
-            ensure(record.v == 1 && record.record == pin.record)?;
-            Some(record)
-        }
+            data.get("time").and_then(|x| x.as_i64()).ok_or(BAD)
+        })
+        .transpose()?;
+    let snapshot = pass
+        .as_ref()
+        .and_then(|v| v.get("snapshot")?.as_str())
+        .map(str::to_owned);
+    ensure(pass.is_none() || snapshot.as_deref().is_some_and(|s| records::hex(s, 64)))?;
+    let fault = fault_history(local, pin)?;
+    // Bind new passes to the exact fault they supersede. Older timestamps
+    // have second precision and cannot order a fault and pass on a tie.
+    let unresolved_fault = match pass.as_ref().and_then(|v| v.get("fault_sha256")) {
+        Some(expected) => expected != &json!(fault.as_ref().map(|(_, digest)| digest)),
+        None => fault
+            .as_ref()
+            .is_some_and(|(f, _)| last_full.is_none_or(|t| f.time <= 0 || f.time >= t)),
     };
     let incomplete_scan =
         limited(local, &format!("{stem}.scan"), 4096)?.is_some_and(|data| data != b"done");
     Ok(History {
         last_full,
-        last_fault,
+        last_fault: fault.map(|(record, _)| record),
         incomplete_scan,
+        unresolved_fault,
+        snapshot,
     })
 }
 
@@ -1860,11 +1885,13 @@ fn pass_name(pin: &Pin) -> String {
 impl Check {
     fn record_pass(&self, local: &Directory) -> Result<()> {
         ensure(self.intact())?;
-        let data = json!({"v":1,"record":self.pin.record,"snapshot":self.snapshot,"time":jiff::Timestamp::now().as_second()});
+        let fault_sha256 = fault_history(local, &self.pin)?.map(|(_, digest)| digest);
+        let data = json!({"v":1,"fault_sha256":fault_sha256,"record":self.pin.record,"snapshot":self.snapshot,"time":jiff::Timestamp::now().as_second()});
         local.record_pass(&pass_name(&self.pin), data.to_string().as_bytes())
     }
 }
 pub struct Quick {
+    pub unresolved_fault: bool,
     pub incomplete_scan: bool,
     pub complete: bool,
     pub unchanged: Option<bool>,
@@ -1899,23 +1926,25 @@ pub fn quick(
         complete &= tree.length(path)? == entry.get("size").and_then(|x| x.as_u64());
     }
     let mut result = Quick {
+        unresolved_fault: false,
         incomplete_scan: false,
         complete,
         unchanged: None,
         last_full: None,
     };
-    if let (Some(local), Some(pin)) = (local, pin)
-        && let Some(raw) = limited(local, &pass_name(&pin), 4096)?
-    {
-        let data = records::parse(&raw).map_err(|_| BAD)?;
-        ensure(data.get("v") == Some(&json!(1)) && data.get("record") == Some(&json!(pin.record)))?;
-        result.last_full = Some(data.get("time").and_then(|x| x.as_i64()).ok_or(BAD)?);
-        result.unchanged = Some(data.get("snapshot") == Some(&json!(snapshot)));
-    }
     if let Some(local) = local {
-        let name = format!("{}-{}.scan", v.id, expected);
-        result.incomplete_scan = limited(local, &name, 4096)?.is_some_and(|data| data != b"done");
-        if result.incomplete_scan && result.unchanged == Some(true) {
+        if let Some(pin) = pin {
+            let history = check_history(local, &pin)?;
+            result.last_full = history.last_full;
+            result.incomplete_scan = history.incomplete_scan;
+            result.unresolved_fault = history.unresolved_fault;
+            result.unchanged = history.snapshot.map(|previous| previous == snapshot);
+        } else {
+            let name = format!("{}-{}.scan", v.id, expected);
+            result.incomplete_scan =
+                limited(local, &name, 4096)?.is_some_and(|data| data != b"done");
+        }
+        if (result.incomplete_scan || result.unresolved_fault) && result.unchanged == Some(true) {
             result.unchanged = None;
         }
     }

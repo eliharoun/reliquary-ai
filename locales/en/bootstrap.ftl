@@ -773,3 +773,5 @@ evidence-custody = Keep this evidence on another drive under your control.
     It cannot replace missing model files. Protect the original and the evidence.
 evidence-same-volume = The evidence and vault share the same volume.
     One drive failure could destroy both. Choose a different drive.
+health-unresolved_fault = A recorded fault is unresolved. Run a full check before relying on this copy.
+history-recent = A full check passed within 180 days. Current files have not been checked here.

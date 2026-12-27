@@ -269,6 +269,7 @@ pub fn historical_checks(
     }
     let local = Directory::absolute(&host_path(home.to_owned())?)?;
     local.require_local_write()?;
+    let now = Timestamp::now().as_second();
     let date = |seconds| {
         Timestamp::from_second(seconds)
             .map(|ts| ts.to_string())
@@ -310,6 +311,13 @@ pub fn historical_checks(
                 None
             };
             rows.push(HistoricalCheck {
+                status: if h.unresolved_fault {
+                    Health::UnresolvedFault
+                } else if h.incomplete_scan {
+                    Health::Unconfirmed
+                } else {
+                    pass_age(h.last_full, now)
+                },
                 vault_id: id.clone(),
                 model_id: model.id.clone(),
                 record_id: pin.record,
@@ -730,6 +738,7 @@ impl Context {
             records::id(&model.id).map_err(|_| Fault::Damage)?,
         )?;
         Ok(QuickInspection {
+            status: health(model.confirmed, &q, Timestamp::now().as_second()),
             incomplete_scan: q.incomplete_scan,
             model,
             quick: true,
@@ -3317,16 +3326,25 @@ fn repair_cost(v: &Vault, dir: &Directory, c: &Check) -> Result<u64> {
 }
 
 fn health(confirmed: bool, q: &disk::Quick, now: i64) -> Health {
+    if q.unresolved_fault {
+        return Health::UnresolvedFault;
+    }
     if !q.complete || q.unchanged == Some(false) {
         return Health::Changed;
     }
     if !confirmed || q.incomplete_scan {
         return Health::Unconfirmed;
     }
-    let Some(t) = q.last_full else {
+    if q.last_full.is_some() && q.unchanged != Some(true) {
+        return Health::Unconfirmed;
+    }
+    pass_age(q.last_full, now)
+}
+fn pass_age(last_full: Option<i64>, now: i64) -> Health {
+    let Some(t) = last_full else {
         return Health::NeverChecked;
     };
-    if q.unchanged != Some(true) || t <= 0 || t > now {
+    if t <= 0 || t > now {
         return Health::Unconfirmed;
     }
     if now - t > 180 * 86400 {
@@ -3568,6 +3586,7 @@ mod health_tests {
     fn f13_age_and_change_supersede_prior_pass() {
         let now = 2_000_000_000;
         let mut q = disk::Quick {
+            unresolved_fault: false,
             incomplete_scan: false,
             complete: true,
             unchanged: Some(true),

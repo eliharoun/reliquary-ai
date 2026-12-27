@@ -828,6 +828,17 @@
   },
   "checks": {
     "$defs": {
+      "Health": {
+        "enum": [
+          "unresolved_fault",
+          "changed",
+          "unconfirmed",
+          "never_checked",
+          "stale",
+          "recent"
+        ],
+        "type": "string"
+      },
       "HistoricalCheck": {
         "properties": {
           "incomplete_scan": {
@@ -855,11 +866,15 @@
           "record_id": {
             "type": "string"
           },
+          "status": {
+            "$ref": "#/$defs/Health"
+          },
           "vault_id": {
             "type": "string"
           }
         },
         "required": [
+          "status",
           "vault_id",
           "model_id",
           "record_id",
@@ -3539,6 +3554,7 @@
       },
       "Health": {
         "enum": [
+          "unresolved_fault",
           "changed",
           "unconfirmed",
           "never_checked",
@@ -5453,6 +5469,7 @@
       },
       "Health": {
         "enum": [
+          "unresolved_fault",
           "changed",
           "unconfirmed",
           "never_checked",
@@ -5891,6 +5908,17 @@
   },
   "quick": {
     "$defs": {
+      "Health": {
+        "enum": [
+          "unresolved_fault",
+          "changed",
+          "unconfirmed",
+          "never_checked",
+          "stale",
+          "recent"
+        ],
+        "type": "string"
+      },
       "Model": {
         "properties": {
           "confirmed": {
@@ -5946,6 +5974,9 @@
       "quick": {
         "type": "boolean"
       },
+      "status": {
+        "$ref": "#/$defs/Health"
+      },
       "unchanged": {
         "type": [
           "boolean",
@@ -5954,6 +5985,7 @@
       }
     },
     "required": [
+      "status",
       "model",
       "quick",
       "complete"
