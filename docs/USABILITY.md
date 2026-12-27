@@ -21,4 +21,4 @@ Provide the prepared damaged fixture only for task 5. Never damage participant d
 
 For each session use a random code and record consent, build, language, task number, unaided outcome, elapsed minutes, confusing wording, corrective commit and retest result. Keep the log private. Report only aggregate results. Gate 3 requires all five unaided sessions and the other engineering evidence in ACCEPTANCE.md.
 
-The automated rehearsal uses one temporary volume and an inert text fixture. It provides no human or independent-drive evidence.
+The automated rehearsal uses three vaults on one temporary volume and an inert text fixture. It exercises the plain terminal menu for read-only backup inspection before and after damage, cancellation and recovery onto a spare. It checks source and backup files for changes, compares the recovered SHA-256 independently and separately exercises in-place repair. The chat step only checks the archive-only response. It provides no human or independent-drive evidence.

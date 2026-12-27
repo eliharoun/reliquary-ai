@@ -223,12 +223,12 @@ fn settings_menu(o: &Options) -> Result<Cmd> {
     })
 }
 fn menu(o: &mut Options) -> Result<()> {
-    if let Some(path) = o
+    let selected = o
         .vault
         .clone()
-        .or_else(|| std::env::var_os("RELIQUARY_VAULT").map(PathBuf::from))
-    {
-        dashboard(path, offline_mode(o.offline))?;
+        .or_else(|| std::env::var_os("RELIQUARY_VAULT").map(PathBuf::from));
+    if let Some(path) = &selected {
+        dashboard(path.clone(), offline_mode(o.offline))?;
     }
     let options = [
         "save-local",
@@ -242,6 +242,8 @@ fn menu(o: &mut Options) -> Result<()> {
         "cancel",
         "menu-chat",
         "menu-ask",
+        "menu-rescue",
+        "menu-verify-backup",
     ]
     .map(t);
     let index = choice(o, &options)?;
@@ -251,6 +253,7 @@ fn menu(o: &mut Options) -> Result<()> {
             Some(Cmd::Open)
         }
         10 => Some(ask_menu(o)?),
+        12 => Some(verify_menu(o, selected.as_deref().ok_or(Fault::Missing)?)?),
         _ => menu_command(o, index)?,
     };
     Ok(())
@@ -320,6 +323,50 @@ fn ask_menu(o: &mut Options) -> Result<Cmd> {
         cached_save: None,
     })
 }
+fn menu_required(prompt: &str) -> Result<String> {
+    let value = line(prompt)?;
+    if value.is_empty() {
+        return Err(Fault::Cancelled);
+    }
+    Ok(value)
+}
+fn verify_menu(o: &Options, source: &std::path::Path) -> Result<Cmd> {
+    // Registration supplies a choice only. verify_backup checks the selected
+    // descriptor and reports offline, unconfirmed and shared storage separately.
+    let mut choices = history(&home_path()?)?
+        .drives
+        .into_iter()
+        .filter(|(_, drive)| std::path::Path::new(&drive.path) != source)
+        .map(|(id, drive)| {
+            let label = safe(drive.label.as_deref().unwrap_or_default());
+            (
+                format!(
+                    "{}  {}",
+                    label.chars().take(32).collect::<String>(),
+                    safe(&id)
+                ),
+                id,
+            )
+        })
+        .collect::<Vec<_>>();
+    if choices.is_empty() {
+        emit(true, &t("backup-no-peer"))?;
+        return Err(Fault::Cancelled);
+    }
+    choices.sort();
+    let model = menu_required("choose-model")?;
+    let mut options = choices
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect::<Vec<_>>();
+    options.push(t("cancel"));
+    let index = choice_named(o, &options, "backup-pick")?;
+    let (_, id) = choices.get(index).ok_or(Fault::Cancelled)?;
+    Ok(Cmd::List {
+        model: Some(model),
+        verify_backup: Some(id.clone()),
+    })
+}
 fn menu_command(o: &Options, index: usize) -> Result<Option<Cmd>> {
     Ok(match index {
         0 => Some(Cmd::Add {
@@ -383,6 +430,17 @@ fn menu_command(o: &Options, index: usize) -> Result<Option<Cmd>> {
             discover: true,
         }),
         8 => return Err(Fault::Cancelled),
+        11 => Some(Cmd::Check {
+            model: Some(menu_required("choose-model")?),
+            drill: false,
+            verify_key: None,
+            engine_version: None,
+            sources: false,
+            no_repair: false,
+            quick: false,
+            from: vec![menu_required("rescue-choose-backup")?],
+            restore_to: Some(menu_required("rescue-choose-spare")?),
+        }),
         _ => return Err(Fault::Invalid),
     })
 }
@@ -1744,6 +1802,11 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     if o.permanently && !p.permanent {
         return Err(Fault::Invalid);
     }
+    let menu_rescue = from_menu && matches!(&input, Input::Copy {from, ..} if !from.is_empty());
+    if menu_rescue && p.backup.as_ref().is_none_or(|b| b.mode != CopyMode::Create) {
+        emit(true, &t("rescue-existing"))?;
+        return Err(Fault::Cancelled);
+    }
     let mut warnings = match &input {
         Input::RemoveEngine {
             release_retention, ..
@@ -1893,7 +1956,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             emit(true, w)?;
         }
         emit(true, &presentation::render(&json!(p), o.details))?;
-        let active = p.execution || p.disclosure || p.trust_change || p.permanent;
+        let active = menu_rescue || p.execution || p.disclosure || p.trust_change || p.permanent;
         let response = line(if active {
             "confirm-sensitive"
         } else {

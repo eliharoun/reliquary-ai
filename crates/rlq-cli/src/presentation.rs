@@ -73,6 +73,13 @@ fn summary(p: &Plan) -> String {
         Some(Inverse::Added { .. }) => t("undo-added"),
         Some(Inverse::CopyGoal { .. }) => t("undo-goal"),
         Some(Inverse::Priority { .. }) => t("undo-priority"),
+        None if matches!(&p.input, Input::Copy {from, ..} if !from.is_empty())
+            && p.backup
+                .as_ref()
+                .is_some_and(|b| b.mode == CopyMode::Create) =>
+        {
+            t("rescue-new")
+        }
         None => t(&format!("plan-{}", p.input.id().replace('.', "-"))),
     }];
     field(&mut rows, "destination", &p.destination);
@@ -354,8 +361,11 @@ fn summary(p: &Plan) -> String {
         }
         Input::Copy { model, from, .. } | Input::Restore { model, from, .. } => {
             field(&mut rows, "model-name", model);
+            if let Some(backup) = &p.backup {
+                field(&mut rows, "source-id", &backup.source_vault);
+            }
             for source in from {
-                field(&mut rows, "source", source)
+                field(&mut rows, "rescue-backup-path", source)
             }
             if let Input::Restore {
                 evidence,
