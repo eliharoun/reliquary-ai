@@ -297,6 +297,23 @@ impl Transaction<'_> {
         self.vault.unchanged()
     }
     pub(crate) fn repair_event(&self, operation: Uuid, phase: Phase, model: Uuid) -> Result<()> {
+        self.model_event(operation, phase, model, ("check", "repair", "repaired"))
+    }
+    pub(crate) fn discard_event(&self, operation: Uuid, phase: Phase, model: Uuid) -> Result<()> {
+        self.model_event(
+            operation,
+            phase,
+            model,
+            ("discard_tails", "discard_tails", "discarded"),
+        )
+    }
+    fn model_event(
+        &self,
+        operation: Uuid,
+        phase: Phase,
+        model: Uuid,
+        (action, summary, completed): (&str, &str, &str),
+    ) -> Result<()> {
         self.verify()?;
         self.guard.append(
             &self.vault.journal,
@@ -305,12 +322,12 @@ impl Transaction<'_> {
                 operation,
                 host: self.host,
                 phase,
-                action: "check".into(),
-                summary: "repair".into(),
+                action: action.into(),
+                summary: summary.into(),
                 caller: "cli".into(),
                 inputs: vec![model],
                 result: if phase == Phase::Completed {
-                    "repaired"
+                    completed
                 } else {
                     "pending"
                 }

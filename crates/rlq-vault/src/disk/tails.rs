@@ -269,7 +269,9 @@ impl Tails {
             "device":dir.identity().device,"directory":dir.identity().inode,"scanned_windows":0,
             "time":jiff::Timestamp::now().to_string(),"full_pass":false});
         local.scan_progress(&progress, start.to_string().as_bytes())?;
-        tx.repair_event(job, Phase::Intent, pin.model)?;
+        tx.discard_event(job, Phase::Intent, pin.model)?;
+        #[cfg(test)]
+        publish::crash("discard", "intent");
         for (item, locked) in self.items.iter().zip(&locks) {
             tx.verify()?;
             dir.discard_suffix(locked, &item.path, item.stamp, item.offset, |mut file| {
@@ -282,12 +284,18 @@ impl Tails {
                 ensure(current.pin() == pin && status == check.replicas)?;
                 tx.verify()
             })?;
+            #[cfg(test)]
+            publish::crash("discard", "file");
         }
+        #[cfg(test)]
+        publish::crash("discard", "before_verify");
         let after = inspect(v, local, dir)?;
         ensure(after.intact() && &after.pin == pin)?;
         tx.verify()?;
         after.record_pass(local)?;
-        local.scan_progress(&progress, b"done")?;
-        tx.repair_event(job, Phase::Completed, pin.model)
+        #[cfg(test)]
+        publish::crash("discard", "pass");
+        tx.discard_event(job, Phase::Completed, pin.model)?;
+        local.scan_progress(&progress, b"done")
     }
 }

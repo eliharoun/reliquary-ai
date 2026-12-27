@@ -99,6 +99,14 @@ def exercise(root):
     assert snapshot(model) == intact_tails
     saved.write_text(json.dumps(run(*trim, "--dry-run")))
     run("--apply-plan", saved, "--yes", "--permanently", *trim)
+    events = [json.loads(line) for path in (vault/".reliquary/journal").glob("*.jsonl")
+              for line in path.read_bytes().splitlines()]
+    operation = json.loads(saved.read_bytes())["plan_id"]
+    events = [event for event in events if event["operation"] == operation]
+    assert [e["phase"] for e in events] == ["intent", "completed"]
+    assert all(e["action"] == "discard_tails" and e["inputs"] == [mid] and e["undo"] is None
+               for e in events)
+    assert [e["result"] for e in events] == ["pending", "discarded"]
     for name, length in offsets.items():
         assert (model/name).stat().st_size == length
     assert run("check", mid, "--no-repair")["intact"]

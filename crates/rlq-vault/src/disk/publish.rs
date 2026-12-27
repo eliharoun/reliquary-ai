@@ -609,6 +609,88 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_discard_requires_reinspection() -> Test {
+        if let Some(path) = std::env::var_os("RLQ_DISCARD_FIXTURE") {
+            let root = Directory::trusted(File::open(path)?)?;
+            let local = root.child("local")?;
+            let v = Vault::open(root.child("a")?)?;
+            let group = v.models.child("demo")?;
+            let dir = group.child(&group.entries()?.first().ok_or(BAD)?.0)?;
+            let c = inspect(&v, &local, &dir)?;
+            let review = Tails::review(&v, &dir, &local, &c)?;
+            review.discard(&v, &dir, &local, &c, local.local_id(false)?, Uuid::now_v7())?;
+            panic!("missed discard boundary");
+        }
+        for (point, left) in [
+            ("intent", 2),
+            ("file", 1),
+            ("before_verify", 0),
+            ("pass", 0),
+        ] {
+            let tmp = std::env::temp_dir().join(Uuid::now_v7().to_string());
+            fs::DirBuilder::new().mode(0o700).create(&tmp)?;
+            let root = Directory::trusted(File::open(&tmp)?)?;
+            let local = root.mkdir("local")?;
+            let host = local.local_id(true)?;
+            let v = Vault::create(&root, "a", "First", &local.identity_key(true)?, b"test")?;
+            let input = root.mkdir("input")?;
+            let names = ["a.bin", "b.bin"];
+            for name in names {
+                input.put_new(name, b"original")?;
+            }
+            let pin = run(&root, false)?;
+            let group = v.models.child("demo")?;
+            let entries = group.entries()?;
+            let leaf = &entries.first().ok_or(BAD)?.0;
+            let dir = group.child(leaf)?;
+            let files = tmp.join("a/models/demo").join(leaf).join("files");
+            for name in names {
+                let file = File::options().write(true).open(files.join(name))?;
+                file.write_all_at(b"extra", 8)?;
+                file.sync_all()?;
+            }
+            let old = inspect(&v, &local, &dir)?;
+            let previous = Tails::review(&v, &dir, &local, &old)?;
+            let status = Command::new(std::env::current_exe()?)
+                .args([
+                    "--exact",
+                    "disk::publish::tests::interrupted_discard_requires_reinspection",
+                ])
+                .env("RLQ_DISCARD_FIXTURE", &tmp)
+                .env("RLQ_TEST_PUBLISH", format!("discard-{point}"))
+                .status()?;
+            assert_eq!(status.code(), Some(77), "{point}");
+            assert!(quick(&v, Some(&local), &dir, pin.model)?.incomplete_scan);
+            let current = inspect(&v, &local, &dir)?;
+            assert_eq!(current.report.long_files, left);
+            assert_eq!(current.intact(), left == 0);
+            assert!(check_history(&local, &pin)?.incomplete_scan);
+            for (i, name) in names.iter().enumerate() {
+                let expected: &[u8] = if i < 2 - left as usize {
+                    b"original"
+                } else {
+                    b"originalextra"
+                };
+                assert_eq!(fs::read(files.join(name))?, expected);
+            }
+            if left != 2 {
+                assert!(previous.validate_discard(&v, &dir, &local, &old).is_err());
+            }
+            if left > 0 {
+                let fresh = Tails::review(&v, &dir, &local, &current)?;
+                assert_eq!(fresh.items().len() as u64, left);
+                fresh.discard(&v, &dir, &local, &current, host, Uuid::now_v7())?;
+            } else {
+                assert!(recheck(&root)?.intact());
+            }
+            assert!(!quick(&v, Some(&local), &dir, pin.model)?.incomplete_scan);
+            assert!(inspect(&v, &local, &dir)?.intact());
+            fs::remove_dir_all(tmp)?;
+        }
+        Ok(())
+    }
+
+    #[test]
     fn c13_c14_c15() -> Test {
         if let Some(tmp) = std::env::var_os("RLQ_REPAIR_FIXTURE") {
             let root = Directory::trusted(File::open(tmp)?)?;
