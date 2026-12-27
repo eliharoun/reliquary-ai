@@ -91,6 +91,42 @@ def exercise(root):
     run(*apply, *args, ok=False)
     assert before == snapshot()
 
+    def installed():
+        listing = run("engines", "list", "--verify-key", signer)
+        item, = listing["conversion_kits"]
+        assert item["target"] == TARGET and item["release"] == VERSION
+        assert item["source_present"] and not item["execution"]
+        proof = item["evidence"]
+        assert proof["recovery_verified"] and not proof["qualified"] and not proof["execution"]
+        assert proof["packages"] == 1 and proof["python"] == "3.12.1"
+
+    row, = run("engines", "list")["conversion_kits"]
+    assert row["evidence"] is None and not row["execution"]
+    installed()
+    plain = subprocess.check_output(["target/debug/rlq","--vault",vault,"--plain",
+                                     "engines","list","--verify-key",signer],env=env,timeout=45)
+    assert b"Conversion kit" in plain and TARGET.encode() in plain
+    assert signer.encode() not in plain and b"3.12.1" in plain
+    assert before == snapshot()
+    for name in ["payload/python.tar.gz", "repair/index.copy.bin", "conversion.json.sig"]:
+        file = dest/name
+        data = file.read_bytes()
+        file.write_bytes(b"bad")
+        run("engines", "list", "--verify-key", signer, ok=False)
+        file.write_bytes(data)
+    installed()
+    original = vault/"engines/llama.cpp"/VERSION
+    original.rename(root/"detached")
+    row, = run("engines","list")["conversion_kits"]
+    assert not row["source_present"] and row["evidence"] is None
+    run("engines","list","--verify-key",signer,ok=False)
+    (root/"detached").rename(original)
+    extra = dest.parent/"unknown"
+    extra.mkdir()
+    run("engines","list",ok=False)
+    extra.rmdir()
+    installed()
+
 
 with tempfile.TemporaryDirectory() as tmp:
     exercise(Path(tmp).resolve())

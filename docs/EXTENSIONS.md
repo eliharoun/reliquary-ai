@@ -93,6 +93,8 @@ The JSON object contains exactly these fields.
 
 Use lowercase distribution names separated by single underscores. Wheel names must contain the declared name and version followed by three tag fields and `.whl`. Supply one `<name>.LICENSE` per package, `python.tar.gz`, `python.LICENSE`, `LICENSE` and `convert_hf_to_gguf.py`. The last two must match the corresponding files in the independently audited source archive for this release. Limits are 4 MiB for the inventory, 8 GiB per member and 32 GiB total payload. Exact membership, single links, file identities, private copies and the ordinary repair set are checked during staging.
 
+The `engines list` result includes `conversion_kits`. Each entry reports release, target, whether the matching source directory is present, and `execution=false`. Without a verification key, evidence is null. With an independently supplied key the command requires the source and validates each signed kit, payload and repair set. A missing source or invalid inventory fails the check. Check the vault generation before returning the combined list.
+
 The verifier treats Python and wheels as opaque data. A valid inventory cannot prove archive safety, dependency completeness, ABI compatibility or execution eligibility. No extraction or installation into a Python environment occurs here. Evidence retains `qualified=false` and `execution=false`. Offline execution still requires isolated target qualification.
 
 ### Derived source records

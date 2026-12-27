@@ -207,3 +207,60 @@ impl Context {
         })
     }
 }
+
+/// Report only fixed target IDs and validated release tags. Never consult
+/// the source or kit for a signing key. No proof is a launch permit.
+pub(super) fn inventory(v: &Vault, key: Option<&str>) -> Result<Vec<serde_json::Value>> {
+    let Some(engines) = optional(v.root.child("engines"))? else {
+        return Ok(vec![]);
+    };
+    let Some(kits) = optional(engines.child("convert-kit"))? else {
+        return Ok(vec![]);
+    };
+    let versions = kits.entries()?;
+    let llama = optional(engines.child("llama.cpp"))?;
+    let mut result = vec![];
+    for (release, dir) in &versions {
+        if !dir || !rlq_engine::release::stable_tag(release) {
+            return Err(Fault::Damage);
+        }
+        let source = llama
+            .as_ref()
+            .map(|d| optional(d.child(release)))
+            .transpose()?
+            .flatten();
+        let version = kits.child(release)?;
+        let targets = version.entries()?;
+        for (target, dir) in &targets {
+            if !dir || !rlq_vault::kit::TARGETS.contains(&target.as_str()) {
+                return Err(Fault::Damage);
+            }
+            let installed = version.child(target)?;
+            let evidence = if let Some(key) = key {
+                let origin = source.as_ref().ok_or(Fault::Damage)?;
+                let proof =
+                    verify_conversion(&installed, origin, release, target, key).map_err(fault)?;
+                if proof.execution || proof.qualified || !proof.recovery_verified {
+                    return Err(Fault::Damage);
+                }
+                Some(proof)
+            } else {
+                None
+            };
+            installed.verify()?;
+            result.push(serde_json::json!({"release":release,"target":target,"source_present":source.is_some(),"evidence":evidence,"execution":false}));
+        }
+        if version.entries()? != targets {
+            return Err(Fault::Changed);
+        }
+        version.verify()?;
+        if let Some(d) = source {
+            d.verify()?;
+        }
+    }
+    if kits.entries()? != versions {
+        return Err(Fault::Changed);
+    }
+    kits.verify()?;
+    Ok(result)
+}

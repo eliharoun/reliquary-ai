@@ -682,6 +682,7 @@ impl Context {
         use rlq_engine::release;
         use serde_json::json;
         let v = self.open()?;
+        let generation = v.generation(&self.vault)?;
         if let Some(key) = verify_key {
             records::public(key).map_err(|_| Fault::UnknownIdentity)?;
         }
@@ -753,8 +754,8 @@ impl Context {
             .flat_map(|m| m.keys())
             .filter(|version| release::stable_tag(version))
             .collect();
-        let result =
-            json!({"engine_versions":stored,"checked_online":check,"pending_removals":pending});
+        let kits = conversion::inventory(&v, verify_key)?;
+        let result = json!({"engine_versions":stored,"conversion_kits":kits,"checked_online":check,"pending_removals":pending});
         #[cfg(feature = "https")]
         let mut result = result;
         if check {
@@ -782,6 +783,7 @@ impl Context {
                 );
             }
         }
+        generation.verify_vault(&v, &self.vault)?;
         v.unchanged()?;
         Ok(result)
     }

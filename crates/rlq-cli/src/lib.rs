@@ -1635,6 +1635,41 @@ fn text(data: &Value) -> String {
                 }
             }
         }
+        if let Some(kits) = data.get("conversion_kits").and_then(Value::as_array) {
+            for kit in kits {
+                let (Some(release), Some(target)) = (
+                    kit.get("release").and_then(Value::as_str),
+                    kit.get("target").and_then(Value::as_str),
+                ) else {
+                    continue;
+                };
+                out.push_str(&format!(
+                    "\n{}  {}  {}",
+                    t("conversion-title"),
+                    safe(release),
+                    safe(target)
+                ));
+                if let Some(version) = kit.pointer("/evidence/python").and_then(Value::as_str)
+                    && kit.pointer("/evidence/recovery_verified") == Some(&Value::Bool(true))
+                {
+                    out.push_str(&format!(
+                        "\n{}  {}\n{}",
+                        t("conversion-python"),
+                        safe(version),
+                        t("conversion-verified")
+                    ));
+                } else {
+                    out.push_str(&format!(
+                        "\n{}",
+                        t(if kit.get("source_present") == Some(&Value::Bool(false)) {
+                            "conversion-missing"
+                        } else {
+                            "conversion-unchecked"
+                        })
+                    ));
+                }
+            }
+        }
         if let Some(pending) = data.get("pending_removals").and_then(Value::as_array) {
             for version in pending.iter().filter_map(Value::as_str) {
                 out.push_str(&format!(

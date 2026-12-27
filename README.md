@@ -646,6 +646,13 @@ private staging data. A failure after promotion may leave a directory
 that requires inspection. Python and wheel archives remain unopened.
 No environment is installed, and model conversion is unavailable.
 
+Run `rlq --offline engines list` to locate stored conversion kits. Run
+`rlq --offline engines list --verify-key KEY` with an independently
+confirmed key to recheck the source, signed kit inventory, file hashes
+and repair data. Keep the matching llama.cpp version on the vault.
+Removing it also removes the source needed to check that kit. A missing
+source blocks verification. No local kit or engine key is trusted automatically.
+
 ### Repair a stored runtime version
 
 By default, use the installation computer with its original private catalogue
