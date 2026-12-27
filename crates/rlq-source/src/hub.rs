@@ -507,7 +507,8 @@ impl Hub {
         range: Option<Range<u64>>,
         attempts: &RefCell<web::Attempts>,
     ) -> Result<Option<reqwest::Response>> {
-        self.fetch_inner(path, range, attempts, false).await
+        self.fetch_inner(path, range, attempts, false, &|| true)
+            .await
     }
 
     async fn fetch_inner(
@@ -516,6 +517,7 @@ impl Hub {
         range: Option<Range<u64>>,
         attempts: &RefCell<web::Attempts>,
         pinned_probe: bool,
+        permitted: &dyn Fn() -> bool,
     ) -> Result<Option<reqwest::Response>> {
         if !path.starts_with('/') || path.starts_with("//") {
             return Err(Error::Invalid);
@@ -544,6 +546,10 @@ impl Hub {
                     return Err(Error::Invalid);
                 }
                 request = request.header(h::RANGE, format!("bytes={}-{}", r.start, r.end - 1));
+            }
+            // The profile or consent can change while waiting for backoff.
+            if !permitted() {
+                return Err(Error::Cancelled);
             }
             let mut response = request.send().await;
             poll()?;
@@ -867,6 +873,14 @@ impl Hub {
     /// Anonymous availability observation. Only a scoped Hub may probe a
     /// full commit, and ordinary missing pages remain inconclusive.
     pub fn pin_available(&self, repo: &str, pin: &str) -> Result<bool> {
+        self.pin_available_guarded(repo, pin, || true)
+    }
+    pub fn pin_available_guarded(
+        &self,
+        repo: &str,
+        pin: &str,
+        permitted: impl Fn() -> bool,
+    ) -> Result<bool> {
         if !self.fixed_metadata_origin
             || self.authorization.is_some()
             || !valid_repo(repo)
@@ -877,7 +891,7 @@ impl Hub {
         let path = format!("/api/models/{repo}/revision/{pin}?blobs=true");
         let r = drive(
             &self.runtime,
-            self.fetch_inner(&path, None, &RefCell::default(), true),
+            self.fetch_inner(&path, None, &RefCell::default(), true, &permitted),
         )?
         .ok_or(Error::Restricted)?;
         if r.status().as_u16() == 404 {
@@ -905,16 +919,24 @@ impl Hub {
         Ok(bytes)
     }
     pub fn resolve(&self, repo: &str, revision: &str) -> Result<Snapshot> {
+        self.resolve_guarded(repo, revision, || true)
+    }
+    pub fn resolve_guarded(
+        &self,
+        repo: &str,
+        revision: &str,
+        permitted: impl Fn() -> bool,
+    ) -> Result<Snapshot> {
         if !valid_repo(repo) || !identifier(revision) {
             return Err(Error::Invalid);
         }
-        snapshot(
-            repo,
-            revision,
-            &self.json(&format!(
-                "/api/models/{repo}/revision/{revision}?blobs=true"
-            ))?,
-        )
+        let path = format!("/api/models/{repo}/revision/{revision}?blobs=true");
+        let response = drive(
+            &self.runtime,
+            self.fetch_inner(&path, None, &RefCell::default(), false, &permitted),
+        )?
+        .ok_or(Error::Restricted)?;
+        snapshot(repo, revision, &self.read_json(response)?)
     }
     pub fn search(&self, term: &str) -> Result<Vec<String>> {
         self.ranked_search(term, false, |_| false)

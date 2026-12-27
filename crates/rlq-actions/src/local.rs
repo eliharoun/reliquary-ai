@@ -1894,6 +1894,12 @@ impl Context {
         };
         emit("started", None, 0);
         verify_profile()?;
+        #[cfg(feature = "https")]
+        let mut source_watch = if matches!(input, Input::Sources { .. }) {
+            Some(wishes::Watch::new(self, &local, &_lock, host, Some(p))?)
+        } else {
+            None
+        };
         let mut catalogue = self.catalogue()?;
         #[cfg(feature = "https")]
         let mut reused_bytes = None;
@@ -1903,7 +1909,16 @@ impl Context {
         let effective = inverse.as_ref().unwrap_or(input);
         #[cfg(feature = "https")]
         let observations = if let Input::Sources { targets } = input {
-            wishes::check(targets, &mut catalogue)?
+            if digest(&(digest(targets)?, &catalogue))? != p.baseline
+                || *targets != self.source_targets()?
+            {
+                return Err(Fault::Changed);
+            }
+            wishes::check(
+                targets,
+                &mut catalogue,
+                source_watch.as_ref().ok_or(Fault::Changed)?,
+            )?
         } else {
             vec![]
         };
@@ -3084,7 +3099,14 @@ impl Context {
                 .push((id.to_string(), input.id().into(), vault_id.to_string()));
         }
         verify_profile()?;
-        persist_catalogue(&local, &catalogue)?;
+        match input {
+            #[cfg(feature = "https")]
+            Input::Sources { .. } => source_watch
+                .as_mut()
+                .ok_or(Fault::Changed)?
+                .save(&catalogue)?,
+            _ => persist_catalogue(&local, &catalogue)?,
+        }
         emit("finished", None, total);
         Ok(Output {
             source_bytes: rescue.as_ref().map(|r| r.source_bytes),

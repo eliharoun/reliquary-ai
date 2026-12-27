@@ -58,7 +58,109 @@ impl Context {
     }
 }
 #[cfg(feature = "https")]
-pub(super) fn check(targets: &[SourceTarget], c: &mut Catalogue) -> Result<Vec<SourceNotice>> {
+use rlq_vault::fsx::{Stamp, Writer};
+
+#[cfg(feature = "https")]
+pub(super) struct Watch<'a> {
+    context: &'a Context,
+    local: &'a Directory,
+    lock: &'a Writer<'a>,
+    host: Uuid,
+    generation: rlq_vault::layout::Generation,
+    catalogue: Option<Stamp>,
+    window: Option<(i64, i64)>,
+}
+
+#[cfg(feature = "https")]
+impl<'a> Watch<'a> {
+    pub(super) fn new(
+        context: &'a Context,
+        local: &'a Directory,
+        lock: &'a Writer<'a>,
+        host: Uuid,
+        plan: Option<&Plan>,
+    ) -> Result<Self> {
+        let vault = context.open()?;
+        let root = vault.root.identity();
+        if let Some(p) = plan
+            && (p.vault_id != Some(vault.id.to_string())
+                || (p.device, p.directory) != (root.device, root.inode))
+        {
+            return Err(Fault::Changed);
+        }
+        let watch = Self {
+            context,
+            local,
+            lock,
+            host,
+            generation: vault.generation(&context.vault)?,
+            catalogue: Self::stamp(local)?,
+            window: plan.map(|p| (p.created_at, p.expires_at)),
+        };
+        watch.verify()?;
+        Ok(watch)
+    }
+
+    fn stamp(local: &Directory) -> Result<Option<Stamp>> {
+        let Some(file) = optional(local.read("drives.json"))? else {
+            return Ok(None);
+        };
+        local.require_private_data("drives.json")?;
+        Ok(Some(Stamp::read(&file)?))
+    }
+
+    fn scope(&self) -> Result<()> {
+        if let Some((start, end)) = self.window
+            && !(start..end).contains(&Timestamp::now().as_second())
+        {
+            return Err(Fault::Expired);
+        }
+        self.lock.verify()?;
+        self.local.require_local_write()?;
+        if Directory::absolute(&self.context.home)?.identity() != self.local.identity()
+            || self.local.local_id(false)? != self.host
+        {
+            return Err(Fault::Changed);
+        }
+        self.generation.verify().map_err(|_| Fault::Changed)
+    }
+
+    fn verify(&self) -> Result<()> {
+        self.scope()?;
+        if Self::stamp(self.local)? != self.catalogue {
+            return Err(Fault::Changed);
+        }
+        Ok(())
+    }
+
+    pub(super) fn save(&mut self, c: &Catalogue) -> Result<()> {
+        let raw = serde_json::to_vec(c).map_err(|_| Fault::Invalid)?;
+        records::parse(&raw).map_err(|_| Fault::Storage)?;
+        self.verify()?;
+        self.lock.save_catalogue_checked(self.catalogue, &raw, || {
+            self.scope()
+                .map_err(|_| Failure::io(std::io::ErrorKind::InvalidData))
+        })?;
+        self.catalogue = Self::stamp(self.local)?;
+        let mut actual = Vec::new();
+        self.local
+            .read("drives.json")?
+            .take(raw.len() as u64 + 1)
+            .read_to_end(&mut actual)
+            .map_err(|_| Fault::Storage)?;
+        if actual != raw {
+            return Err(Fault::Changed);
+        }
+        self.verify()
+    }
+}
+
+#[cfg(feature = "https")]
+pub(super) fn check(
+    targets: &[SourceTarget],
+    c: &mut Catalogue,
+    watch: &Watch<'_>,
+) -> Result<Vec<SourceNotice>> {
     use rlq_source::{Error, hub::Hub};
     let hub = Hub::scoped(false).map_err(crate::remote::fault)?;
     let mut rows = vec![];
@@ -72,7 +174,9 @@ pub(super) fn check(targets: &[SourceTarget], c: &mut Catalogue) -> Result<Vec<S
             uncertain: false,
             changed: false,
         };
-        match hub.resolve(&t.repo, "main") {
+        let observed = hub.resolve_guarded(&t.repo, "main", || watch.verify().is_ok());
+        watch.verify()?;
+        match observed {
             Ok(s) => {
                 notice.revision = s.files.first().map(|f| f.revision.clone());
                 notice.licence = s.licence;
@@ -89,7 +193,9 @@ pub(super) fn check(targets: &[SourceTarget], c: &mut Catalogue) -> Result<Vec<S
             if Some(pin) == notice.revision.as_ref() {
                 notice.pin_available = Some(true)
             } else {
-                match hub.pin_available(&t.repo, pin) {
+                let available = hub.pin_available_guarded(&t.repo, pin, || watch.verify().is_ok());
+                watch.verify()?;
+                match available {
                     Ok(present) => notice.pin_available = Some(present),
                     Err(Error::Cancelled) => return Err(Fault::Cancelled),
                     Err(_) => notice.uncertain = true,
@@ -194,7 +300,9 @@ impl Context {
             if read_catalogue(&local)?.source_alerts.is_empty() {
                 return Ok(vec![]);
             }
-            let _lock = local.lock(local.local_id(false)?)?;
+            let host = local.local_id(false)?;
+            let lock = local.lock(host)?;
+            let mut watch = Watch::new(self, &local, &lock, host, None)?;
             let mut c = read_catalogue(&local)?;
             let id = self.open()?.id.to_string();
             let Some(grant) = c.source_alerts.get(&id) else {
@@ -213,9 +321,9 @@ impl Context {
                 return Err(Fault::Changed);
             }
             c.alert_attempts.insert(id, now);
-            persist_catalogue(&local, &c)?;
-            let rows = check(&targets, &mut c)?;
-            persist_catalogue(&local, &c)?;
+            watch.save(&c)?;
+            let rows = check(&targets, &mut c, &watch)?;
+            watch.save(&c)?;
             return Ok(rows
                 .into_iter()
                 .filter(|r| r.changed || r.uncertain)

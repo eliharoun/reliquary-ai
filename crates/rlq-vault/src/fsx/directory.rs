@@ -1375,12 +1375,31 @@ impl Writer<'_> {
         data: &[u8],
         profile: impl Fn() -> Result<()>,
     ) -> Result<()> {
+        self.save_private_record("usage.json", expected, data, profile)
+    }
+
+    pub fn save_catalogue_checked(
+        &self,
+        expected: Option<Stamp>,
+        data: &[u8],
+        profile: impl Fn() -> Result<()>,
+    ) -> Result<()> {
+        self.save_private_record("drives.json", expected, data, profile)
+    }
+
+    fn save_private_record(
+        &self,
+        name: &str,
+        expected: Option<Stamp>,
+        data: &[u8],
+        profile: impl Fn() -> Result<()>,
+    ) -> Result<()> {
         let verify = || {
             self.verify()?;
             profile()?;
-            let current = match self.dir.read("usage.json") {
+            let current = match self.dir.read(name) {
                 Ok(file) => {
-                    self.dir.check_private_file("usage.json", &file)?;
+                    self.dir.check_private_file(name, &file)?;
                     Some(Stamp::read(&file)?)
                 }
                 Err(Failure(io::ErrorKind::NotFound, ..)) => None,
@@ -1391,7 +1410,7 @@ impl Writer<'_> {
         verify()?;
         super::install_guarded(
             &self.dir.file,
-            "usage.json",
+            name,
             data,
             expected.is_some(),
             |_| {},

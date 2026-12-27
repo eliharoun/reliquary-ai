@@ -20,6 +20,18 @@ class Origin(BaseHTTPRequestHandler):
     def do_GET(self):
         s = self.server
         s.calls.append((self.path, self.headers.get("Authorization")))
+        if len(s.calls)==1 and getattr(s,"detach",None):
+            s.detach.rename(s.detach.with_suffix(".detached"))
+        if len(s.calls)==getattr(s,"replace_at",None):
+            s.db.rename(s.db.with_suffix(".original"))
+            s.db.write_bytes(s.db.with_suffix(".original").read_bytes())
+            s.db.chmod(0o600)
+            s.replaced = (s.db.stat().st_ino, s.db.read_bytes())
+            if s.mode=="retry-swap":
+                self.send_response(503)
+                self.send_header("Content-Length","0")
+                self.end_headers()
+                return
         prefix = f"/api/models/{REPO}/revision/"
         if self.path == f"/{REPO}/resolve/{REV}/model.safetensors":
             self.send_response(206)
@@ -104,6 +116,26 @@ def trial(root, s):
     assert observe("available")["changed"]
     assert not observe("available")["changed"]
     assert [n["pin_available"] for n in cli("settings")["notices"]] == [False, True]
+    s.db=root/"state"/"drives.json"
+    for replace_at,s.mode in [(1,"available"),(2,"available"),(1,"retry-swap"),(2,"retry-swap")]:
+        s.calls.clear()
+        s.replace_at=replace_at
+        r=subprocess.run([BIN,"--json","--vault",drive,*check],env=env,capture_output=True,timeout=30)
+        assert len(s.calls)==replace_at, s.calls
+        assert r.returncode!=0 and (s.db.stat().st_ino,s.db.read_bytes())==s.replaced
+        s.db.with_suffix(".original").replace(s.db)
+    s.replace_at=None
+    original=s.db.read_bytes()
+    for path in [drive,root/"state"]:
+        s.calls.clear()
+        s.detach=path
+        try:
+            r=subprocess.run([BIN,"--json","--vault",drive,*check],env=env,capture_output=True,timeout=30)
+            assert r.returncode!=0 and len(s.calls)==1 and not path.exists(),s.calls
+        finally:
+            s.detach=None
+            path.with_suffix(".detached").rename(path)
+        assert s.db.read_bytes()==original
     assert snapshot == {p:p.stat().st_mtime_ns for p in drive.rglob("*")}
     print("Pinned revision loss, ambiguous replies, origin scope, recovery and deduplication passed")
 

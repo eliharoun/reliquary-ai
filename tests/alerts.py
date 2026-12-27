@@ -13,6 +13,12 @@ class Origin(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.server.calls.append(self.path)
+        if getattr(self.server, "db", None):
+            db=self.server.db
+            db.rename(db.with_suffix(".previous"))
+            db.write_bytes(db.with_suffix(".previous").read_bytes())
+            db.chmod(0o600)
+            self.server.substitute=(db.stat().st_ino, db.read_bytes())
         assert "Authorization" not in self.headers
         assert self.path == f"/api/models/{REPO}/revision/main?blobs=true"
         data = json.dumps(dict(id=REPO, sha=self.server.rev, private=False, gated=False,
@@ -81,10 +87,20 @@ def trial(root, server):
     run("open", code=6)
     assert len(server.calls) == 2
     run(*opt, "on", "--yes")
-    run("save", "--later", "other/private", "--yes")
+    run("save", "--later", "z-other/private", "--yes")
     assert run("open", code=6)["warnings"]
     assert len(server.calls) == 2
     run(*opt, "off", "--offline", "--yes")
+    run(*opt, "on", "--yes")
+    server.db=db
+    server.calls.clear()
+    run("open",code=6)
+    assert len(server.calls)==1,server.calls
+    assert (db.stat().st_ino,db.read_bytes())==server.substitute
+    server.db=None
+    db.with_suffix(".previous").replace(db)
+    run("open",code=6)
+    assert len(server.calls)==1
     assert before == {p:p.stat().st_mtime_ns for p in drive.rglob("*")}
     print("Daily alerts, exact consent, private history, offline, rollback and revocation passed")
 
