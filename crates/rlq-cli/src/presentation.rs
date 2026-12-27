@@ -361,6 +361,25 @@ fn summary(p: &Plan) -> String {
                 field(&mut rows, "evidence", evidence);
             }
         }
+        Input::Adopt {
+            model,
+            evidence,
+            identity_sha256,
+            ..
+        } => {
+            field(&mut rows, "copy-id", model);
+            field(&mut rows, "evidence", evidence);
+            field(&mut rows, "identity-sha256", identity_sha256);
+            if let Some(vault) = &p.vault_id {
+                field(&mut rows, "vault-id", vault);
+            }
+            if let Some(a) = &p.adoption {
+                field(&mut rows, "source-id", &a.source_vault);
+                field(&mut rows, "engine-signer", &a.fingerprint);
+                field(&mut rows, "record-sha256", &a.record);
+                field(&mut rows, "history-content", &a.content_id);
+            }
+        }
         Input::Export { model, index, .. } => {
             field(&mut rows, "model-name", model);
             if *index {
@@ -714,8 +733,29 @@ pub(super) fn render(data: &Value, details: bool) -> String {
             field(&mut rows, "bad-blocks", &count.to_string());
         }
         rows.join("\n")
+    } else if data.get("signature_valid") == Some(&Value::Bool(true))
+        && data.get("identity_sha256").is_some()
+    {
+        let mut rows = vec![t("proof-status")];
+        for (pointer, label) in [
+            ("/identity_sha256", "identity-sha256"),
+            ("/pin/vault", "vault-id"),
+            ("/pin/model", "copy-id"),
+            ("/pin/fingerprint", "engine-signer"),
+            ("/pin/record", "record-sha256"),
+            ("/pin/content", "history-content"),
+        ] {
+            if let Some(value) = data.pointer(pointer).and_then(Value::as_str) {
+                field(&mut rows, label, value);
+            }
+        }
+        rows.join("\n")
     } else if data.get("operation_id").is_some() {
         let mut rows = vec![t("done")];
+        if let Some(hash) = data.get("identity_sha256").and_then(Value::as_str) {
+            field(&mut rows, "identity-sha256", hash);
+            rows.push(t("retain-identity"));
+        }
         if let Some(items) = data.get("newly_fitting").and_then(Value::as_array) {
             rows.push(t(if items.is_empty() {
                 "fit-no-change"

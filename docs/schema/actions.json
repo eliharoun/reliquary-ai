@@ -2541,6 +2541,35 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "adopt",
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "identity_sha256": {
+            "type": "string"
+          },
+          "initialize": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "initialize",
+          "model",
+          "evidence",
+          "identity_sha256"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "export",
             "type": "string"
           },
@@ -3201,6 +3230,12 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
+      "identity_sha256": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "model_id": {
         "type": [
           "string",
@@ -3258,6 +3293,30 @@
   },
   "plan": {
     "$defs": {
+      "Adoption": {
+        "additionalProperties": false,
+        "properties": {
+          "content_id": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "record": {
+            "type": "string"
+          },
+          "source_vault": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "record",
+          "content_id",
+          "source_vault"
+        ],
+        "type": "object"
+      },
       "Alternative": {
         "additionalProperties": false,
         "properties": {
@@ -4082,6 +4141,35 @@
             "required": [
               "action",
               "targets"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "adopt",
+                "type": "string"
+              },
+              "evidence": {
+                "type": "string"
+              },
+              "identity_sha256": {
+                "type": "string"
+              },
+              "initialize": {
+                "type": "boolean"
+              },
+              "model": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "initialize",
+              "model",
+              "evidence",
+              "identity_sha256"
             ],
             "type": "object"
           },
@@ -5272,6 +5360,16 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "properties": {
+      "adoption": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Adoption"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "backup": {
         "anyOf": [
           {

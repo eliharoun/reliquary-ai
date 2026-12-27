@@ -1185,6 +1185,14 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }) => look!("engines.list", cx.engines(check, verify_key.as_deref())?),
         Some(Cmd::Recovery {
             action:
+                Recovery::Adopt {
+                    model,
+                    evidence,
+                    identity_sha256,
+                },
+        }) => cx.select_adoption(model, evidence, identity_sha256)?,
+        Some(Cmd::Recovery {
+            action:
                 Recovery::Export {
                     model,
                     to,
@@ -1756,6 +1764,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         } => vec![t("remote"), t("token")],
         Input::Family { .. } | Input::PackSave { .. } => vec![t("remote"), t("pack-partial")],
         Input::Hub { .. } => vec![t("remote")],
+        Input::Adopt { .. } => vec![t("adoption-risk")],
         Input::Export { .. } => vec![
             t("evidence-custody"),
             t(match p.evidence_storage {

@@ -81,6 +81,7 @@ help = Reliquary-ai · Local model archives
     Permanent scripts require --yes and --permanently.
     undo | log | settings get
     recovery export MODEL --to FOLDER [--with-index] | recovery verify FOLDER
+    recovery adopt MODEL_ID --evidence FOLDER --identity-sha256 HASH
 
     For an offline kit on creation or copy, add --kit PATH --kit-key KEY.
     Use --details for full records and exact byte counts.
@@ -778,3 +779,13 @@ history-recent = A full check passed within 180 days. Current files have not bee
 removal-history = These remembered copies may be offline. Verify them before removing this copy.
 removal-same-volume = Last seen on the same volume. One failure could affect both copies.
 history-content = Content ID
+plan-recovery-adopt = Confirm one saved model on this computer
+identity-sha256 = SHA-256 of identity.json
+record-sha256 = SHA-256 of model.json
+proof-status = Signature valid. Confirm the identity against independent evidence.
+retain-identity = Keep this hash separately from the vault and recovery folder.
+    A new computer can use it with recovery adopt to confirm this model.
+adoption-risk = This records trust for one signed model on this computer.
+    It registers the vault locally and allows future repair after approval.
+    Use only a hash kept independently since export. A replacement drive and
+    evidence folder could both be forged. No signing key will be imported.

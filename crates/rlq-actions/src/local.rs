@@ -1,3 +1,4 @@
+mod adoption;
 mod backup_check;
 mod engine_add;
 pub use engine_add::EngineRequest;
@@ -864,6 +865,7 @@ impl Context {
         let web_retry_bytes = None;
         let mut backup = None;
         let mut evidence_storage = None;
+        let mut adoption = None;
         #[cfg(feature = "https")]
         let mut pack_items = vec![];
         #[cfg(not(feature = "https"))]
@@ -1074,6 +1076,16 @@ impl Context {
             }
             Input::Restore { .. } | Input::SaveChat | Input::ClearHistory => {
                 return Err(Fault::Invalid);
+            }
+            Input::Adopt { .. } => {
+                let review = self.adoption(&input, &catalogue)?;
+                adoption = Some(review.details);
+                (
+                    review.destination,
+                    Some(review.pin.vault.to_string()),
+                    review.baseline,
+                    65536,
+                )
             }
             Input::Export { model, to, index } => {
                 let (v, d, m, c) = self.scan(model)?;
@@ -1461,12 +1473,14 @@ impl Context {
             Input::Web { .. } | Input::PackSave { .. } | Input::Family { .. }
         );
         let mut p = Plan {
+            adoption,
             removal_history: vec![],
             evidence_storage,
             trust_change: kit.is_some()
                 || matches!(
                     input,
-                    Input::InstallClient { .. }
+                    Input::Adopt { .. }
+                        | Input::InstallClient { .. }
                         | Input::RepairEngine {
                             recovery_sha256: Some(_),
                             ..
@@ -1488,6 +1502,7 @@ impl Context {
             caller: self.caller.clone(),
             private_context: digest(&(&self.home, &self.vault))?,
             destination: match &input {
+                Input::Adopt { .. } => self.home.to_str().ok_or(Fault::Invalid)?.into(),
                 Input::FinishDeletion { .. } | Input::RemoveEngine { .. }
                     if cleanup_destination.is_some() =>
                 {
@@ -1623,15 +1638,30 @@ impl Context {
         }
         let local = if matches!(
             input,
-            Input::CacheEngine {
+            Input::Adopt {
+                initialize: true,
+                ..
+            } | Input::CacheEngine {
                 initialize: true,
                 ..
             }
         ) {
-            self.create_cache_home(p)?
+            self.create_planned_home(p)?
+        } else if matches!(input, Input::Adopt { .. }) {
+            self.local(false)?.ok_or(Fault::Changed)?
         } else {
             self.local(true)?.ok_or(Fault::Storage)?
         };
+        if matches!(
+            input,
+            Input::Adopt {
+                initialize: false,
+                ..
+            }
+        ) && (p.device, p.directory) != (local.identity().device, local.identity().inode)
+        {
+            return Err(Fault::Changed);
+        }
         let host = local.local_id(true)?;
         let _lock = local.lock(host)?;
         if optional(local.read(&key))?.is_some() {
@@ -1699,6 +1729,7 @@ impl Context {
         #[cfg(not(feature = "https"))]
         let model_ids = Vec::new();
         let mut newly_fitting = None;
+        let mut identity_sha256 = None;
         let (vault_id, model_id) = match effective {
             Input::FinishDeletion { model } => {
                 let v = self.open()?;
@@ -2306,6 +2337,30 @@ impl Context {
             Input::Restore { .. } | Input::SaveChat | Input::ClearHistory => {
                 return Err(Fault::Invalid);
             }
+            Input::Adopt { model, .. } => {
+                let review = self.adoption(effective, &catalogue)?;
+                if p.adoption.as_ref() != Some(&review.details)
+                    || !p.trust_change
+                    || p.vault_id != Some(review.pin.vault.to_string())
+                    || bound(review.baseline)? != p.baseline
+                    || (p.device, p.directory)
+                        != (
+                            review.destination.identity().device,
+                            review.destination.identity().inode,
+                        )
+                    || Directory::absolute(&self.home)?.identity() != local.identity()
+                {
+                    return Err(Fault::Changed);
+                }
+                if Timestamp::now().as_second() >= p.expires_at {
+                    return Err(Fault::Expired);
+                }
+                local.remember(&review.pin)?;
+                catalogue
+                    .drives
+                    .insert(review.pin.vault.to_string(), review.registration);
+                (review.pin.vault, Some(model.clone()))
+            }
             Input::Export { model, to, index } => {
                 let (v, d, m, c) = self.scan(model)?;
                 let (dest, leaf) = parent(Path::new(to))?;
@@ -2323,7 +2378,7 @@ impl Context {
                 {
                     return Err(Fault::Changed);
                 }
-                disk::export(
+                identity_sha256 = Some(disk::export(
                     &v,
                     &d,
                     &local,
@@ -2331,7 +2386,7 @@ impl Context {
                     (&dest, leaf),
                     (*index, acceptance.as_deref()),
                     id,
-                )?;
+                )?);
                 (v.id, Some(c.pin.model.to_string()))
             }
             Input::Add {
@@ -2565,7 +2620,8 @@ impl Context {
         ) {
             if !matches!(
                 input,
-                Input::InstallClient { .. }
+                Input::Adopt { .. }
+                    | Input::InstallClient { .. }
                     | Input::ImportOllama { .. }
                     | Input::CacheEngine { .. }
                     | Input::FetchEngine { .. }
@@ -2586,6 +2642,7 @@ impl Context {
         persist_catalogue(&local, &catalogue)?;
         emit("finished", None, total);
         Ok(Output {
+            identity_sha256,
             ollama_tag: matches!(input, Input::ImportOllama { .. })
                 .then(|| format!("reliquary/{id}")),
             model_ids,
@@ -3005,7 +3062,9 @@ fn evidence_location(v: &Vault, dest: &Directory) -> Result<EvidenceStorage> {
 }
 pub fn verify_evidence(folder: &str) -> Result<serde_json::Value> {
     let proof = disk::Proof::read(&physical(folder)?).map_err(evidence_error)?;
-    Ok(serde_json::json!({"pin":proof.pin,"signature_valid":true,"identity_confirmed":false}))
+    Ok(
+        serde_json::json!({"pin":proof.pin,"identity_sha256":proof.identity_sha256,"signature_valid":true,"identity_confirmed":false}),
+    )
 }
 pub fn independent_check(model: &str, evidence: &str) -> Result<serde_json::Value> {
     separate(Path::new(model), Path::new(evidence))?;
@@ -3170,6 +3229,7 @@ impl Emergency {
             remote: None,
             removal: None,
             backup: None,
+            adoption: None,
             removal_history: vec![],
             evidence_storage: None,
             batch: vec![],

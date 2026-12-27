@@ -1857,6 +1857,13 @@ pub fn main() -> ExitCode {
 
 #[derive(Subcommand)]
 enum Recovery {
+    Adopt {
+        model: String,
+        #[arg(long)]
+        evidence: String,
+        #[arg(long)]
+        identity_sha256: String,
+    },
     Export {
         model: String,
         #[arg(long)]

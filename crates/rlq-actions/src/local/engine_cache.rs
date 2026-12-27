@@ -184,7 +184,7 @@ impl Context {
         })
     }
 
-    pub(super) fn create_cache_home(&self, p: &Plan) -> Result<Directory> {
+    pub(super) fn create_planned_home(&self, p: &Plan) -> Result<Directory> {
         let (root, name) = parent(&self.home)?;
         if root.identity().device != p.device || root.identity().inode != p.directory {
             return Err(Fault::Changed);

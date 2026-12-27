@@ -1574,6 +1574,9 @@ struct EvidenceFiles {
 }
 
 pub struct Proof {
+    pub identity_sha256: String,
+    descriptor: Option<String>,
+    acceptance: Option<Vec<u8>>,
     pub pin: Pin,
     pub key: String,
     reference: Reference,
@@ -1617,6 +1620,7 @@ impl Proof {
             )?;
         }
         if let Some(file) = index {
+            ensure(Stamp::read(&file)?.len == manifest.layout.index_bytes())?;
             ensure(
                 manifest
                     .data
@@ -1626,10 +1630,37 @@ impl Proof {
             )?;
         }
         Ok(Self {
+            identity_sha256: records::digest(&raw),
+            descriptor: value
+                .get("vault_descriptor_sha256")
+                .and_then(|x| x.as_str())
+                .map(str::to_owned),
+            acceptance,
             pin,
             key,
             reference,
         })
+    }
+    /// Match all authority to one externally retained identity digest. The
+    /// descriptor is meaningful only through this independently supplied value.
+    pub fn inspect_adoption(&self, expected: &str, v: &Vault, dir: &Directory) -> Result<Check> {
+        ensure(
+            self.identity_sha256 == expected
+                && self.key == v.public_key
+                && self.pin.vault == v.id
+                && self.descriptor.as_deref() == Some(v.descriptor_digest())
+                && self.acceptance == recovery_acceptance(v, &self.pin)?,
+        )?;
+        publish::shape(dir)?;
+        let check = examine(v, dir, Some(&self.pin))?;
+        publish::shape(dir)?;
+        ensure(
+            check.intact()
+                && check.pin == self.pin
+                && self.acceptance == recovery_acceptance(v, &self.pin)?,
+        )?;
+        dir.verify()?;
+        Ok(check)
     }
     pub fn scan(&self, dir: &Directory) -> Result<Check> {
         let start = observations(dir)?;
@@ -1745,7 +1776,7 @@ pub fn export(
     dest: (&Directory, &str),
     options: (bool, Option<&[u8]>),
     job: Uuid,
-) -> Result<()> {
+) -> Result<String> {
     let (parent, name) = dest;
     let (index, acceptance) = options;
     ensure(recovery_acceptance(v, &approved.pin)?.as_deref() == acceptance)?;
@@ -1764,7 +1795,7 @@ pub fn export(
         acceptance_sha256: acceptance.map(records::digest),
     };
     let identity =
-        json!({"pin":approved.pin,"public_key":v.public_key,"export_files":files}).to_string();
+        json!({"pin":approved.pin,"public_key":v.public_key,"export_files":files,"vault_descriptor_sha256":v.descriptor_digest()}).to_string();
     stage.put_new("identity.json", identity.as_bytes())?;
     if let Some(raw) = acceptance {
         stage.put_new("acceptance.json", raw)?;
@@ -1793,7 +1824,8 @@ pub fn export(
     verify(&stage)?;
     ensure(inspect(v, local, dir)? == *approved)?;
     parent.promote(&job.to_string(), stage.identity(), parent, name)?;
-    verify(&parent.child(name)?)
+    verify(&parent.child(name)?)?;
+    Ok(records::digest(identity.as_bytes()))
 }
 
 fn stamp_digest(dir: &Directory, meta: &[Option<Stamp>], tree: &Tree<'_>) -> Result<String> {

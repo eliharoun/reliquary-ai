@@ -202,6 +202,12 @@ pub enum Input {
     Sources {
         targets: Vec<SourceTarget>,
     },
+    Adopt {
+        initialize: bool,
+        model: String,
+        evidence: String,
+        identity_sha256: String,
+    },
     Export {
         model: String,
         to: String,
@@ -310,6 +316,7 @@ impl Input {
             Self::PackExport { .. } => "pack.export",
             Self::Wish { .. } => "save.later",
             Self::Sources { .. } => "check.sources",
+            Self::Adopt { .. } => "recovery.adopt",
             Self::Export { .. } => "recovery.export",
             Self::Restore { .. } => "recovery.restore",
             Self::Web { .. } | Self::Hub { .. } => "save",
@@ -507,6 +514,8 @@ pub struct EngineDamage {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adoption: Option<Adoption>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removal_history: Vec<RemovalHistory>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -690,6 +699,8 @@ pub struct Event {
 }
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Output {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity_sha256: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ollama_tag: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1384,4 +1395,13 @@ pub struct RemovalHistory {
     pub last_fault: Option<i64>,
     pub incomplete_scan: bool,
     pub status: Health,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Adoption {
+    pub fingerprint: String,
+    pub record: String,
+    pub content_id: String,
+    pub source_vault: String,
 }

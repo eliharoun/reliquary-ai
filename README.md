@@ -237,6 +237,36 @@ target/release/rlq recovery export sample --to /other/private/evidence --with-in
 target/release/rlq recovery verify /other/private/evidence
 ```
 
+### Confirm one model in a fresh profile
+
+Keep the SHA-256 of `identity.json` printed at export time in a trusted
+location separate from both drives. The JSON field is `identity_sha256`.
+On a new computer you can compare it with `rlq recovery verify FOLDER`.
+A hash obtained only from the folder you are checking cannot establish its
+origin. If you lost the independent reference, leave the identity unconfirmed.
+
+For an intact model, replace the placeholders with the exact model ID,
+absolute paths and your previously retained 64-character lowercase hash.
+
+```sh
+rlq --vault /path/to/vault recovery adopt MODEL_ID --evidence /other/private/evidence --identity-sha256 HASH --dry-run
+```
+
+Compare the vault and model IDs, signer fingerprint and record digest with
+your evidence. To approve, repeat the command without `--dry-run` at a
+terminal or replace it with `--yes` in a script. To apply an exact saved plan,
+repeat the full command with the independent reference and place
+`--apply-plan PLAN_FILE --yes` before `recovery` instead of using `--dry-run`.
+
+The operation reads the complete seal, registers the vault and remembers
+only that model's identity in the local profile. It does not copy a signing
+key, confirm other models, write to the vault or authorize execution. Future
+repairs require separate approval. Keep the original export. Older exports
+without a vault descriptor digest still work for verification and recovery.
+They cannot establish the descriptor for this command.
+
+### Recover to a separate folder
+
 Locate the sealed folder under `models` using the location in `list --json`. It contains `model.json`, `SHA256SUMS`, `repair` and `files`. The standalone program requires the exported evidence. Use a fresh path on healthy storage. Add `--from /path/to/other/sealed-folder` to restore from an additional copy of the exact signed record. No original signing key or catalogue is required.
 
 ```sh
