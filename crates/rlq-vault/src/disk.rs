@@ -1876,6 +1876,55 @@ struct EvidenceFiles {
     acceptance_sha256: Option<String>,
 }
 
+/// Original locations from the approved standalone restore request.
+pub struct RestorePaths<'a> {
+    pub model: &'a str,
+    pub evidence: &'a str,
+    pub from: &'a [String],
+    pub to: &'a std::path::Path,
+}
+impl RestorePaths<'_> {
+    fn destination(&self, parent: &Directory) -> Result<()> {
+        parent.controlled()?;
+        ensure(Directory::absolute(self.to.parent().ok_or(BAD)?)?.identity() == parent.identity())
+    }
+    pub fn verify(
+        &self,
+        parent: &Directory,
+        source: &Directory,
+        evidence: &Directory,
+        donors: &[(Directory, Check)],
+    ) -> Result<()> {
+        ensure(self.from.len() == donors.len())?;
+        for (path, dir) in [(self.model, source), (self.evidence, evidence)]
+            .into_iter()
+            .chain(
+                self.from
+                    .iter()
+                    .zip(donors)
+                    .map(|(path, (dir, _))| (path.as_str(), dir)),
+            )
+        {
+            ensure(Directory::absolute(path.as_ref())?.identity() == dir.identity())?;
+        }
+        self.destination(parent)
+    }
+}
+
+fn standalone_observation(
+    dir: &Directory,
+    meta: &[Option<Stamp>],
+    tree: &Tree<'_>,
+) -> Result<String> {
+    Ok(records::digest(
+        &serde_json::to_vec(&(meta, &tree.files, dir.identity().inode)).map_err(|_| BAD)?,
+    ))
+}
+fn check_standalone(dir: &Directory, approved: &Check) -> Result<()> {
+    let tree = Tree::open(dir)?;
+    ensure(standalone_observation(dir, &observations(dir)?, &tree)? == approved.observation)
+}
+
 pub struct Proof {
     pub identity_sha256: String,
     descriptor: Option<String>,
@@ -2030,9 +2079,7 @@ impl Proof {
         }
         tree.stable()?;
         ensure(start == observations(dir)?)?;
-        let observation = records::digest(
-            &serde_json::to_vec(&(start, tree.files, dir.identity().inode)).map_err(|_| BAD)?,
-        );
+        let observation = standalone_observation(dir, &start, &tree)?;
         Ok((
             Check {
                 sums_absent: sums.is_none(),
@@ -2089,12 +2136,14 @@ impl Proof {
         evidence: &Directory,
         dir: &Directory,
         donors: &[(Directory, Check)],
-        dest: (&Directory, &str),
+        dest: (&Directory, RestorePaths<'_>),
         check: &Check,
         job: Uuid,
     ) -> Result<scan::Rescue> {
-        let (parent, name) = dest;
-        parent.controlled()?;
+        let (parent, paths) = dest;
+        let name = paths.to.file_name().and_then(|s| s.to_str()).ok_or(BAD)?;
+        let locations = || paths.verify(parent, dir, evidence, donors);
+        locations()?;
         let _lock = parent.creation_lock()?;
         let unchanged = || -> Result<bool> {
             evidence.verify()?;
@@ -2123,6 +2172,7 @@ impl Proof {
                 Replica::Absent,
             ],
         )?;
+        locations()?;
         let stage = parent.mkdir(&job.to_string())?;
         stage.mkdir("files")?;
         stage.mkdir("repair")?;
@@ -2133,11 +2183,18 @@ impl Proof {
             reader,
             (&stage, &BTreeSet::new(), &|_| Ok(())),
             seal,
-            || parent.verify(),
+            || paths.destination(parent),
         )?;
         ensure(self.scan(&stage)?.intact() && self.scan(dir)? == *check && unchanged()?)?;
+        for (other, approved) in donors {
+            check_standalone(other, approved)?;
+        }
+        locations()?;
         parent.promote(&job.to_string(), stage.identity(), parent, name)?;
-        ensure(self.scan(&parent.child(name)?)?.intact())?;
+        let saved = parent.child(name)?;
+        ensure(saved.identity() == stage.identity() && self.scan(&saved)?.intact())?;
+        saved.verify()?;
+        locations()?;
         Ok(result)
     }
 }

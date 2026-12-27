@@ -3441,10 +3441,27 @@ pub struct Emergency {
     donors: Vec<(Directory, Check)>,
     check: Check,
     destination: Directory,
-    leaf: String,
     plan: Plan,
 }
 impl Emergency {
+    fn paths(&self) -> Result<disk::RestorePaths<'_>> {
+        let Input::Restore {
+            model,
+            evidence,
+            from,
+            to,
+            ..
+        } = &self.plan.input
+        else {
+            return Err(Fault::Invalid);
+        };
+        Ok(disk::RestorePaths {
+            model,
+            evidence,
+            from,
+            to: Path::new(to),
+        })
+    }
     pub fn plan(&self) -> &Plan {
         &self.plan
     }
@@ -3609,16 +3626,19 @@ impl Emergency {
             plan_hash: String::new(),
         };
         plan.plan_hash = plan.digest()?;
-        Ok(Self {
+        let job = Self {
             proof,
             root,
             source,
             donors,
             check,
             destination,
-            leaf: leaf.to_owned(),
             plan,
-        })
+        };
+        job.paths()?
+            .verify(&job.destination, &job.source, &job.root, &job.donors)
+            .map_err(|_| Fault::Changed)?;
+        Ok(job)
     }
     pub fn apply(input: Input, p: &Plan, approval: Approval) -> Result<serde_json::Value> {
         if input != p.input || p.digest()? != p.plan_hash || !approval.matches(p) {
@@ -3637,7 +3657,7 @@ impl Emergency {
             &job.root,
             &job.source,
             &job.donors,
-            (&job.destination, &job.leaf),
+            (&job.destination, job.paths()?),
             &job.check,
             id,
         )?;

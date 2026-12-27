@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 
 
 def exercise(root):
@@ -118,6 +119,42 @@ def exercise(root):
     shortage = run("restore", damaged, "--evidence", evidence, "--to", result, "--dry-run", code=6)
     assert shortage["deficit"] == 257 and not result.exists()
     assert shortage["deficit_windows"] == [{"window": 0, "blocks": 257}]
+    # Intervene only after the worker creates its own unpublished stage.
+    for change in ("move-parent","replace-donor-record"):
+        parent=root/change
+        parent.mkdir(mode=0o700)
+        alternate=[*args[:-1],parent/"restored"]
+        approved=run(*alternate,"--dry-run")
+        saved.write_text(json.dumps(approved))
+        stage=parent/approved["plan_id"]
+        observed=stage if change=="move-parent" else stage/"repair"/"recovery.bin"
+        with subprocess.Popen(["target/debug/rlq-recover","--json",*alternate,*apply],
+                env=dict(HOME=str(root),RELIQUARY_HOME=str(root/"unused"),RELIQUARY_OFFLINE="1"),
+                stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
+            try:
+                deadline=time.monotonic()+45
+                while not observed.exists() and proc.poll() is None and time.monotonic()<deadline:
+                    time.sleep(.005)
+                assert observed.exists(), ("missing stage",change)
+                if change=="move-parent":
+                    moved=root/"moved"
+                    parent.rename(moved)
+                    parent.mkdir(mode=0o700)
+                    stage=moved/approved["plan_id"]
+                else:
+                    # The donor read has finished. Replace its checksum list
+                    # with identical bytes while output protection is built.
+                    replacement=root/"replacement"
+                    shutil.copyfile(other/"SHA256SUMS",replacement)
+                    replacement.replace(other/"SHA256SUMS")
+                stdout,_=proc.communicate(timeout=45)
+                assert proc.returncode!=0 and not json.loads(stdout)["ok"],change
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        assert stage.is_dir() and not (stage.parent/"restored").exists()
+        if change=="move-parent":
+            assert not list(parent.iterdir())
     saved.write_text(json.dumps(run(*args, "--dry-run")))
     assert not result.exists()
     report = run(*args, *apply)
