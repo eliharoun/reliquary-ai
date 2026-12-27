@@ -12,7 +12,15 @@ case $0 in
   *) self=$PWD/$0 ;;
 esac
 drive=${self%/*}
-[ -d "$drive" ] && [ ! -L "$drive" ] || exit 6
+# Check every supplied component before cd -P resolves any aliases.
+case $drive in
+  /*) part=$drive ;;
+  *) exit 6 ;;
+esac
+while [ -n "$part" ]; do
+  [ -d "$part" ] && [ ! -L "$part" ] || exit 6
+  part=${part%/*}
+done
 cd -P -- "$drive" || exit 6
 case $(uname -m) in
   x86_64) target=x86_64-apple-darwin ;;

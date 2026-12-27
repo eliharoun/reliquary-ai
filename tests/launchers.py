@@ -43,6 +43,11 @@ def test(root):
     shadow=root/"alias"
     shadow.symlink_to(drive,target_is_directory=True)
     assert invoke(shadow/name).returncode==6
+    parent_alias=root/"parent link"
+    parent_alias.symlink_to(root,target_is_directory=True)
+    for indirect in [parent_alias/drive.name/name,parent_alias/drive.name/".."/drive.name/name]:
+        attempt=invoke(indirect)
+        assert attempt.returncode==6 and not attempt.stdout,attempt
     app.write_text('''#!/bin/sh
 [ "$PWD" = / ] || exit 11
 [ "$RELIQUARY_OFFLINE" = 1 ] || exit 12
@@ -53,6 +58,16 @@ printf "%s\\n" "$@"
     result=invoke()
     assert result.returncode==0 and result.stdout.decode().splitlines()==expected,result
     print("F20",target,"argument, environment, working directory and link checks passed")
+
+# Check shared controls without claiming native execution on other systems.
+launchers=Path("packaging/launchers")
+for script in ("Start on Mac.command","start-on-linux.sh"):
+    subprocess.run(["/bin/sh","-n",launchers/script],check=True)
+windows=(launchers/"Start on Windows.cmd").read_text().splitlines()
+start=next(i for i,line in enumerate(windows) if " open --vault " in line)
+assert 'set "RELIQUARY_OFFLINE=1"' in windows[:start]
+for name in ("HF_TOKEN","HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","ERRORLEVEL"):
+    assert f'set "{name}="' in windows[:start]
 
 with tempfile.TemporaryDirectory() as tmp:
     test(Path(tmp).resolve())
