@@ -88,6 +88,16 @@ def test(root,binary):
     invoke(*args,"--yes")
     assert invoke(*args,"--dry-run")["kit"]["present"]
     stored,=(dest/"recovery").glob("kit-*")
+    for member,mode in [("kit.tar.gz",0o700),("kit.json",0o644),("kit.sig",0o660),("",0o755)]:
+        path=stored/member
+        previous=path.stat().st_mode & 0o777
+        path.chmod(mode)
+        try:
+            invoke(*args,"--dry-run",status=4)
+            assert path.stat().st_mode & 0o777 == mode
+        finally:
+            path.chmod(previous)
+    assert invoke(*args,"--dry-run")["kit"]["present"]
     (stored/"kit.tar.gz").write_bytes(b"altered")
     invoke(*args,"--yes",status=4)
     assert (stored/"kit.tar.gz").read_bytes()==b"altered"

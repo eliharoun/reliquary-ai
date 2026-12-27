@@ -1,12 +1,13 @@
 //! Offline recovery media is stored as inert bytes. Never extract or run it.
 use crate::{
-    fsx::{self, Directory, Failure, Phase},
+    fsx::{self, Directory, Failure, Phase, Stamp},
     layout::Vault,
     records,
 };
 use base64::prelude::*;
 use ed25519_dalek::Signature;
 use std::io::{self, Read, Write};
+use std::path::Path;
 use uuid::Uuid;
 
 pub const TARGETS: [&str; 5] = [
@@ -29,23 +30,27 @@ struct Manifest {
 }
 pub struct Media {
     source: Directory,
+    stamps: [Stamp; 3],
     manifest: Manifest,
     raw: Vec<u8>,
     signature: Vec<u8>,
     key: String,
 }
-fn bounded(d: &Directory, name: &str, limit: u64) -> Result<Vec<u8>> {
+fn bounded(d: &Directory, name: &str, limit: u64) -> Result<(Vec<u8>, Stamp)> {
+    let file = d.read(name)?;
+    let stamp = Stamp::read(&file)?;
     let mut bytes = Vec::new();
-    d.read(name)?.take(limit + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > limit {
+    (&file).take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit || bytes.len() as u64 != stamp.len || Stamp::read(&file)? != stamp
+    {
         return Err(BAD);
     }
-    Ok(bytes)
+    Ok((bytes, stamp))
 }
 impl Media {
     pub fn verify(source: Directory, key: &str) -> Result<Self> {
-        let raw = bounded(&source, "kit.json", 4096)?;
-        let signature = bounded(&source, "kit.sig", 88)?;
+        let (raw, record) = bounded(&source, "kit.json", 4096)?;
+        let (signature, proof) = bounded(&source, "kit.sig", 88)?;
         let sig = Signature::from_slice(&BASE64_STANDARD.decode(&signature).map_err(|_| BAD)?)
             .map_err(|_| BAD)?;
         let message = [b"Reliquary-ai recovery kit v1\n".as_slice(), raw.as_slice()].concat();
@@ -72,18 +77,53 @@ impl Media {
             return Err(BAD);
         }
         let archive = source.read(FILE)?;
-        if archive.metadata()?.len() != manifest.size
-            || records::hex_digest(crate::disk::sha(archive)?) != manifest.sha256
+        let payload = Stamp::read(&archive)?;
+        if payload.len != manifest.size
+            || crate::disk::checked_digest(archive, payload)? != manifest.sha256
         {
             return Err(BAD);
         }
-        Ok(Self {
+        let media = Self {
             source,
+            stamps: [record, proof, payload],
             manifest,
             raw,
             signature,
             key: key.into(),
-        })
+        };
+        media.unchanged()?;
+        Ok(media)
+    }
+    fn unchanged(&self) -> Result<()> {
+        self.source.verify()?;
+        for (name, stamp) in ["kit.json", "kit.sig", FILE].into_iter().zip(self.stamps) {
+            if Stamp::read(&self.source.read(name)?)? != stamp {
+                return Err(BAD);
+            }
+        }
+        Ok(())
+    }
+    pub fn check_source(&self, path: &Path) -> Result<()> {
+        if Directory::absolute(path)?.identity() != self.source.identity() {
+            return Err(BAD);
+        }
+        self.unchanged()
+    }
+    fn stored(&self) -> Result<()> {
+        self.source.require_vault_write()?;
+        if self.source.entries()?
+            != [
+                ("kit.json".to_owned(), false),
+                ("kit.sig".to_owned(), false),
+                (FILE.to_owned(), false),
+            ]
+        {
+            return Err(BAD);
+        }
+        for name in ["kit.json", "kit.sig", FILE] {
+            self.source.require_private_data(name)?;
+        }
+        self.unchanged()
     }
     pub fn id(&self) -> String {
         records::digest(&self.raw)
@@ -115,7 +155,7 @@ impl Media {
     fn leaf(&self) -> String {
         format!("kit-{}", self.id())
     }
-    fn compare(&self, dir: Directory) -> Result<()> {
+    fn compare(&self, dir: Directory) -> Result<Self> {
         if dir.entries()?.len() != 3 {
             return Err(BAD);
         }
@@ -123,7 +163,8 @@ impl Media {
         if observed.raw != self.raw || observed.signature != self.signature {
             return Err(BAD);
         }
-        Ok(())
+        observed.stored()?;
+        Ok(observed)
     }
     pub fn present(&self, recovery: &Directory) -> Result<bool> {
         match recovery.child(&self.leaf()) {
@@ -135,12 +176,13 @@ impl Media {
             Err(e) => Err(e),
         }
     }
-    pub fn install(&self, v: &Vault, host: Uuid, present: bool) -> Result<()> {
+    pub fn install(&self, v: &Vault, host: Uuid, present: bool, path: &Path) -> Result<()> {
         let tx = v.writer(host)?;
-        v.recovery.require_local_write()?;
+        v.recovery.require_vault_write()?;
         if self.present(&v.recovery)? != present {
             return Err(BAD);
         }
+        self.check_source(path)?;
         if present {
             return Ok(());
         }
@@ -154,6 +196,10 @@ impl Media {
         stage.put_new("kit.sig", &self.signature)?;
         let mut out = stage.fresh(FILE)?;
         let mut file = self.source.read(FILE)?;
+        let [_, _, expected] = self.stamps;
+        if Stamp::read(&file)? != expected {
+            return Err(BAD);
+        }
         let mut buf = vec![0; 1 << 20];
         let mut remaining = self.manifest.size;
         while remaining > 0 {
@@ -167,20 +213,71 @@ impl Media {
             out.write_all(piece)?;
             remaining -= n as u64;
         }
-        if file.read(&mut [0])? != 0 {
+        if file.read(&mut [0])? != 0 || Stamp::read(&file)? != expected {
             return Err(BAD);
         }
         stage.finish(FILE, out)?;
         let identity = stage.identity();
-        self.compare(stage)?;
+        let staged = self.compare(stage)?;
         tx.record(op, Phase::Prepared, "kit")?;
+        self.check_source(path)?;
+        staged.stored()?;
         tx.verify()?;
         v.staging
             .promote(&name, identity, &v.recovery, &self.leaf())?;
         tx.record(op, Phase::Promoted, "kit")?;
-        if !self.present(&v.recovery)? {
+        let saved = v.recovery.child(&self.leaf())?;
+        if saved.identity() != identity || self.compare(saved)?.stamps != staged.stamps {
             return Err(BAD);
         }
         tx.record(op, Phase::Completed, "kit")
     }
+}
+
+#[cfg(test)]
+#[test]
+fn recovery_media_keeps_the_verified_source() -> Result<()> {
+    use ed25519_dalek::{Signer, SigningKey};
+    use std::fs;
+    let root = std::env::temp_dir()
+        .canonicalize()?
+        .join(Uuid::now_v7().to_string());
+    fs::create_dir(&root)?;
+    let path = root.join("source");
+    let dir = Directory::absolute(&root)?.mkdir("source")?;
+    let signer = SigningKey::from_bytes(&[24; 32]);
+    let public = format!(
+        "ed25519:{}",
+        BASE64_STANDARD.encode(signer.verifying_key().as_bytes())
+    );
+    let payload = b"inert";
+    let raw = serde_json::to_vec(&serde_json::json!({
+        "version":1,"targets":["aarch64-apple-darwin"],
+        "size":payload.len(),"sha256":records::digest(payload)
+    }))
+    .map_err(|_| BAD)?;
+    let signed = signer.sign(&[b"Reliquary-ai recovery kit v1\n".as_slice(), &raw].concat());
+    dir.put_new(FILE, payload)?;
+    dir.put_new("kit.json", &raw)?;
+    dir.put_new(
+        "kit.sig",
+        BASE64_STANDARD.encode(signed.to_bytes()).as_bytes(),
+    )?;
+    let review = || Media::verify(Directory::absolute(&path)?, &public);
+    for name in ["kit.json", "kit.sig", FILE] {
+        let media = review()?;
+        media.check_source(&path)?;
+        media.stored()?;
+        let moved = root.join(name);
+        fs::rename(path.join(name), &moved)?;
+        dir.put_new(name, &fs::read(moved)?)?;
+        assert!(media.check_source(&path).is_err());
+        assert!(media.stored().is_err());
+    }
+    let media = review()?;
+    fs::rename(&path, root.join("moved"))?;
+    fs::create_dir(&path)?;
+    assert!(media.check_source(&path).is_err());
+    fs::remove_dir_all(root)?;
+    Ok(())
 }

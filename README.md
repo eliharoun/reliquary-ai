@@ -394,7 +394,11 @@ space. Repeat the complete command with `--yes` instead of `--dry-run` to
 approve. The program checks the signature and checksum before copying and
 again before and after publishing a new directory under `recovery/`. An
 identical verified kit uses no additional archive space. Existing conflicting
-files stop installation. An interrupted operation can leave a new vault,
+files stop installation. Keep the source folder and all three files in place
+during installation. Stored files must belong to the current user with
+mode 0600 in a private kit folder. The installer refuses to reuse a kit
+with executable or shared files and leaves it untouched.
+An interrupted operation can leave a new vault,
 verified model copies or unpublished staging behind. Inspect the outcome
 before approving another copy.
 

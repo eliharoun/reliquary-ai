@@ -570,6 +570,7 @@ impl Context {
         let dir = Directory::absolute(source).map_err(|_| Fault::UnknownIdentity)?;
         let obj = dir.identity();
         let media = rlq_vault::kit::Media::verify(dir, key).map_err(|_| Fault::UnknownIdentity)?;
+        media.check_source(source).map_err(|_| Fault::Changed)?;
         let targets = media.targets().to_vec();
         let missing = rlq_vault::kit::TARGETS
             .into_iter()
@@ -601,7 +602,7 @@ impl Context {
             if Timestamp::now().as_second() >= p.expires_at {
                 return Err(Fault::Expired);
             }
-            media.install(v, host, observed.present)?;
+            media.install(v, host, observed.present, Path::new(&observed.source))?;
         }
         Ok(())
     }
