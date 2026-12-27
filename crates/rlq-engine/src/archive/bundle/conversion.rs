@@ -28,6 +28,25 @@ fn allowed(path: &str) -> Result<(), Error> {
     Ok(())
 }
 
+fn wheel_path(path: &str, filename: &str) -> Result<(), Error> {
+    allowed(path)?;
+    let platforms = filename
+        .strip_suffix(".whl")
+        .and_then(|s| s.rsplit('-').next())
+        .ok_or(Error::Content)?;
+    if platforms.split('.').any(|tag| tag == "any") {
+        let lower = path.to_ascii_lowercase();
+        if lower.contains(".so.")
+            || [".so", ".dylib", ".pyd", ".dll", ".exe", ".bundle"]
+                .iter()
+                .any(|ext| lower.ends_with(ext))
+        {
+            return Err(Error::Content);
+        }
+    }
+    Ok(())
+}
+
 fn runtime(input: impl Read, interpreter: &str, remaining: u64) -> Result<Inventory, Error> {
     let mut gz = GzDecoder::new(BufReader::new(input));
     let mut inv = Inventory::default();
@@ -79,7 +98,7 @@ impl Audit {
         wheel: Option<(&str, &str, &str)>,
     ) -> Result<(), Error> {
         let remaining = (32u64 << 30).checked_sub(self.bytes).ok_or(Error::Limit)?;
-        let inv = if let Some((distribution, version, _)) = wheel {
+        let inv = if let Some((distribution, version, filename)) = wheel {
             let inv = zip::wheel_entries((&mut input).take(asset.size))?;
             let prefix = format!("{distribution}-{version}.dist-info/");
             for name in ["METADATA", "WHEEL", "RECORD"] {
@@ -92,7 +111,7 @@ impl Audit {
                 }
             }
             for path in inv.files.keys() {
-                allowed(path)?;
+                wheel_path(path, filename)?;
                 if path.to_ascii_lowercase().contains(".dist-info/") && !path.starts_with(&prefix) {
                     return Err(Error::Unsafe);
                 }
@@ -158,6 +177,21 @@ mod tests {
             false,
             wheel.then_some(("test_pkg", "1.0.0", "test_pkg-1.0.0-py3-none-any.whl")),
         )
+    }
+    #[test]
+    fn portable_wheels_cannot_ship_native_libraries() {
+        for path in [
+            "pkg/mod.so",
+            "pkg/mod.so.1",
+            "lib.DLL",
+            "pkg/test.pyd",
+            "lib.dylib",
+            "tools/run.exe",
+        ] {
+            assert!(wheel_path(path, "p-1-py3-none-any.whl").is_err());
+            assert!(wheel_path(path, "p-1-py3-none-win_amd64.any.whl").is_err());
+            assert!(wheel_path(path, "p-1-cp312-cp312-win_amd64.whl").is_ok());
+        }
     }
     #[test]
     fn archive_bounds_and_colliding_distributions() -> Result<(), Error> {

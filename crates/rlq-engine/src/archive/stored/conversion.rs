@@ -1,5 +1,6 @@
 //! Verify and protect opaque offline kit files. No extraction, import or launch.
 use super::*;
+mod tags;
 use crate::release::stable_tag;
 use crate::{archive::bundle::conversion::Audit, release::Asset};
 use rlq_vault::{
@@ -52,7 +53,7 @@ pub struct ConversionEvidence {
 }
 
 impl Package {
-    fn valid(&self) -> bool {
+    fn valid(&self, python: &str, target: &str) -> bool {
         let clean = |s: &str| {
             !s.is_empty()
                 && s.len() <= 96
@@ -80,6 +81,7 @@ impl Package {
             && !self.version.contains("..")
             && !self.version.ends_with('.')
             && tags.split('-').count() == 3
+            && tags::compatible(tags, python, target)
             && tags
                 .split('-')
                 .all(|s| clean(s) && s.split('.').all(|part| !part.is_empty()))
@@ -122,7 +124,7 @@ impl Kit {
             expected.insert(name.to_owned());
         }
         for item in &self.packages {
-            if !item.valid()
+            if !item.valid(&self.python, target)
                 || !expected.insert(item.wheel.clone())
                 || !expected.insert(format!("{}.LICENSE", item.name))
             {

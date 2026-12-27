@@ -644,7 +644,9 @@ private files and repair data in `engines/convert-kit/VERSION/TRIPLE`.
 An existing target blocks installation. Interrupted writes may leave
 private staging data. A failure after promotion may leave a directory
 that requires inspection. Python and wheel archives are scanned with expansion limits and remain compressed on disk.
-The verifier also checks each wheel’s identity, tags and recorded file hashes.
+The verifier checks each wheel’s identity and recorded file hashes. At least
+one tag must match the kit’s Python version, ABI and target platform.
+These checks cannot prove a particular operating system can load the code.
 It compares the converter requirements in the signed source archive and
 each wheel’s declared dependencies with the local package set for the
 selected Python target. This requires no package registry access.
