@@ -18,8 +18,21 @@ pub enum Error {
     Replan,
     Restart,
     Storage,
+    InsufficientSpace,
+    StorageIssue(rlq_vault::fsx::StorageIssue),
     Cancelled,
     Mismatch,
+}
+impl From<rlq_vault::fsx::Failure> for Error {
+    fn from(failure: rlq_vault::fsx::Failure) -> Self {
+        if let Some(issue) = failure.storage_issue() {
+            Self::StorageIssue(issue)
+        } else if failure.capacity_limit() {
+            Self::InsufficientSpace
+        } else {
+            Self::Storage
+        }
+    }
 }
 pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, PartialEq, Eq, Clone, Serialize)]
@@ -435,16 +448,16 @@ impl RemoteFile {
 #[cfg(unix)]
 impl Sink for rlq_vault::fsx::Part<'_> {
     fn stored_limit(&self) -> Result<u64> {
-        self.stored_len().map_err(|_| Error::Storage)
+        self.stored_len().map_err(Error::from)
     }
     fn checkpoints(&self) -> Result<Vec<Checkpoint>> {
-        let Some(raw) = self.sidecar().map_err(|_| Error::Storage)? else {
+        let Some(raw) = self.sidecar()? else {
             return Ok(Vec::new());
         };
         serde_json::from_slice(&raw).map_err(|_| Error::Invalid)
     }
     fn read(&self, start: u64, buf: &mut [u8]) -> Result<()> {
-        self.read(start, buf).map_err(|_| Error::Storage)
+        self.read(start, buf).map_err(Error::from)
     }
     fn commit(&mut self, part: Checkpoint, data: &[u8]) -> Result<()> {
         let mut parts = self.checkpoints()?;
@@ -462,7 +475,7 @@ impl Sink for rlq_vault::fsx::Part<'_> {
         }
         parts.push(part);
         let raw = serde_json::to_vec(&parts).map_err(|_| Error::Invalid)?;
-        self.commit(start, data, &raw).map_err(|_| Error::Storage)
+        self.commit(start, data, &raw).map_err(Error::from)
     }
 }
 

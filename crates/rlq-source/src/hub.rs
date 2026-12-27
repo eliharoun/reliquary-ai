@@ -1160,18 +1160,16 @@ impl Snapshot {
         fn folder(parent: &Directory, name: &str) -> Result<Directory> {
             let dir = match parent.child(name) {
                 Ok(d) => d,
-                Err(Failure(io::ErrorKind::NotFound, ..)) => {
-                    parent.mkdir(name).map_err(|_| Error::Storage)?
-                }
-                Err(_) => return Err(Error::Storage),
+                Err(Failure(io::ErrorKind::NotFound, ..)) => parent.mkdir(name)?,
+                Err(e) => return Err(e.into()),
             };
-            dir.require_vault_write().map_err(|_| Error::Storage)?;
+            dir.require_vault_write()?;
             Ok(dir)
         }
         if !rlq_vault::paths::payload_set(self.files.iter().map(|file| file.path.as_str())) {
             return Err(Error::Invalid);
         }
-        parent.require_vault_write().map_err(|_| Error::Storage)?;
+        parent.require_vault_write()?;
         let raw = serde_json::to_vec(self).map_err(|_| Error::Invalid)?;
         let directory = folder(parent, &format!("transfer-{}", records::digest(&raw)))?;
         let mut result = Staged {
@@ -1193,7 +1191,7 @@ impl Snapshot {
             let retry_exists = match result.directory.child(&retry) {
                 Ok(_) => true,
                 Err(Failure(io::ErrorKind::NotFound, ..)) => false,
-                Err(_) => return Err(Error::Storage),
+                Err(e) => return Err(e.into()),
             };
             let mut attempt = |name: &str| -> Result<(u64, String)> {
                 poll()?;
@@ -1201,7 +1199,7 @@ impl Snapshot {
                     source.isolated_retry(file)?;
                 }
                 let sub = folder(&result.directory, name)?;
-                let mut sink = sub.part().map_err(|_| Error::Storage)?;
+                let mut sink = sub.part()?;
                 let previous = sink.present_end()?;
                 let transfer =
                     super::transfer_reporting(file, source, &mut sink, &mut poll, |end| {
@@ -1217,15 +1215,12 @@ impl Snapshot {
                 // Otherwise a new approval would replay the same corrupt tail.
                 if name == retry && matches!(transfer, Err(Error::Mismatch | Error::Restart)) {
                     let object = sub.identity();
-                    result
-                        .directory
-                        .promote(
-                            name,
-                            object,
-                            &result.directory,
-                            &format!("failed-{key}-{}", object.inode),
-                        )
-                        .map_err(|_| Error::Storage)?;
+                    result.directory.promote(
+                        name,
+                        object,
+                        &result.directory,
+                        &format!("failed-{key}-{}", object.inode),
+                    )?;
                 }
                 Ok((previous, transfer?))
             };

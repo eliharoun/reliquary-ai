@@ -18,6 +18,8 @@ pub fn fault(e: Error) -> Fault {
         Error::Invalid => Fault::Invalid,
         Error::Replan => Fault::Changed,
         Error::Storage => Fault::Storage,
+        Error::StorageIssue(issue) => Fault::StorageIssue(issue),
+        Error::InsufficientSpace => Fault::InsufficientSpace,
         Error::Restart | Error::Mismatch => Fault::Damage,
         Error::Cancelled => Fault::Cancelled,
         Error::Interrupted | Error::Throttled => Fault::Paused,
@@ -501,5 +503,23 @@ mod variant_tests {
             12
         );
         Ok(())
+    }
+}
+
+#[test]
+fn checkpoint_storage_diagnostics_match_local_writes() {
+    use std::io::ErrorKind::*;
+    for (kind, code) in [
+        (StorageFull, 8),
+        (FileTooLarge, 8),
+        (QuotaExceeded, 8),
+        (ReadOnlyFilesystem, 6),
+        (PermissionDenied, 6),
+        (UnexpectedEof, 6),
+    ] {
+        let failure = rlq_vault::fsx::Failure::io(kind);
+        let received = fault(Error::from(failure));
+        assert_eq!(received, Fault::from(failure));
+        assert_eq!(received.status().0, code);
     }
 }

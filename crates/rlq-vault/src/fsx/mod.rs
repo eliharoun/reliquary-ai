@@ -18,6 +18,12 @@ impl Failure {
     pub const fn io(kind: io::ErrorKind) -> Self {
         Self(kind, None, None)
     }
+    pub fn capacity_limit(&self) -> bool {
+        matches!(
+            self.0,
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded | io::ErrorKind::FileTooLarge
+        )
+    }
     pub fn storage_issue(&self) -> Option<StorageIssue> {
         #[cfg(unix)]
         if let Some(code) = self.2 {

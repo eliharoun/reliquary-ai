@@ -8,6 +8,7 @@ import tempfile
 import subprocess
 import json
 import time
+import sys
 
 chunk = 8 << 20
 data = b'x'*chunk + b'y'*32768
@@ -226,6 +227,29 @@ def exercise(root,port):
     for name in ("sample","cut","ignore","corrupt","shortened"):
         folder,=(vault/"models"/name).iterdir()
         assert (folder/"files"/(name+".bin")).read_bytes()==data
+    if sys.platform in ("darwin", "linux"):
+        # Limit only the disposable child. Permit the first checkpoint but
+        # force its next write to fail with EFBIG without filling any drive.
+        mode="ok"
+        cap = """
+import os, resource, signal, sys
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+resource.setrlimit(resource.RLIMIT_FSIZE, (8 << 20, 8 << 20))
+os.execv(sys.argv[1], sys.argv[1:])
+"""
+        p=subprocess.run([sys.executable,"-I","-S","-c",cap,BIN,"--json","--vault",vault,
+                          "save","https://fixture.invalid/private-path/limited.bin","--name","limited",
+                          "--sha256",digest,"--yes"],env=env,capture_output=True,timeout=90)
+        assert p.returncode==8,(p.returncode,p.stdout[:300],p.stderr[-300:])
+        assert json.loads(p.stdout)["error"]["code"]=="NOT_ENOUGH_SPACE"
+        assert not (vault/"models"/"limited").exists()
+        assert len(unfinished())==1
+        requests.clear()
+        assert save("limited")["reused_bytes"]==chunk
+        assert [r for _,r,_ in requests]==[f"bytes={chunk}-{len(data)-1}"]
+        folder,=(vault/"models"/"limited").iterdir()
+        assert (folder/"files"/"limited.bin").read_bytes()==data
+        assert not unfinished()
     print("Direct ranges, gate precedence, changed validators, offset refusal, retry and sealed bytes passed")
 
 

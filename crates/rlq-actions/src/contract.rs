@@ -102,7 +102,7 @@ impl From<rlq_vault::fsx::Failure> for Fault {
             WouldBlock => e.1.map_or(Self::Busy, Self::WriterBusy),
             AlreadyExists => Self::Changed,
             NotFound => Self::Missing,
-            StorageFull => Self::InsufficientSpace,
+            _ if e.capacity_limit() => Self::InsufficientSpace,
             InvalidInput => Self::Invalid,
             _ => Self::Storage,
         }

@@ -91,7 +91,7 @@ pub(super) async fn error_body(response: &mut reqwest::Response, pin: bool) -> R
             let n = chunk.len().min(LIMIT - prefix.len());
             prefix.extend_from_slice(chunk.get(..n).ok_or(Error::Invalid)?);
         }
-        Ok(false)
+        Ok::<bool, Error>(false)
     };
     let result = tokio::time::timeout(std::time::Duration::from_secs(5), read).await;
     // An observed denial takes precedence over truncation and timeouts.
