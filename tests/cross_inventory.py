@@ -70,6 +70,55 @@ def trial(root, windows, arm):
         assert item["static_dependencies"]==expected and not item["execution"],(target,item)
         assert before=={p:p.lstat().st_mtime_ns for p in root.rglob("*")}
     review("matched")
+    def layout(file):
+        raw=file.read_bytes()
+        def n(at,width=4):
+            return int.from_bytes(raw[at:at+width],"little")
+        if windows:
+            opt=n(60)+24
+            text=opt+240
+            data=text+40
+            cases=[(opt+16,4,n(data+12)),(opt+16,4,n(text+12)+n(text+8)),
+                   (opt+32,4,1),(opt+36,4,3),(opt+56,4,4096),(opt+60,4,1),
+                   (opt+70,2,n(opt+70,2)&~0x100),(opt+70,2,n(opt+70,2)&~0x40),
+                   (text+36,4,n(text+36)|0x80000000),(text+36,4,0x40000020),
+                   (text+20,4,0),(text+8,4,0xffffffff),(text+16,4,0xfffffe00),
+                   (data+20,4,n(text+20)),(data+12,4,n(text+12)+256),
+                   (opt+112+8*4,4,n(text+20))]
+            if file.name==server:
+                cases.append((opt+16,4,0))
+            if arm:
+                cases.append((opt+16,4,n(text+12)+1))
+        else:
+            rows=range(n(32,8),n(32,8)+56*n(56,2),56)
+            phdr=next(i for i in rows if n(i)==6)
+            loads=[i for i in rows if n(i)==1]
+            text=next(i for i in loads if n(i+4)==5)
+            data=next(i for i in loads if n(i+4)==6)
+            stack=next(i for i in rows if n(i)==0x6474e551)
+            dynamic=next(i for i in rows if n(i)==2)
+            cases=[(24,8,n(data+16,8)),(24,8,n(text+16,8)+n(text+32,8)),
+                   (text+4,4,7),(text+4,4,4),(text+48,8,3),
+                   (text+40,8,(1<<64)-1),(text+40,8,n(data+16,8)-n(text+16,8)+1),
+                   (phdr+16,8,0),(phdr+8,8,0),(phdr+32,8,56),
+                   (stack+4,4,7),(stack,4,0),(dynamic+4,4,7),
+                   (text+16,8,n(text+16,8)+1),(dynamic+40,8,1),
+                   (n(dynamic+8,8),8,22)]
+            if file.name==server:
+                cases.append((24,8,0))
+            if arm:
+                cases.append((24,8,n(text+16,8)+1))
+        for offset,width,value in cases:
+            assert n(offset,width)!=value
+            file.write_bytes(raw[:offset]+value.to_bytes(width,"little")+raw[offset+width:])
+            try:
+                review("unresolved")
+            except AssertionError as error:
+                raise AssertionError((target,file.name,offset,width,value)) from error
+        file.write_bytes(raw)
+        review("matched")
+        return len(cases)
+    print(target,layout(base/server)+layout(base/mid),"unsafe image layouts rejected")
     (base/leaf).rename(root/"missing")
     review("unresolved")
     (root/"missing").rename(base/leaf)

@@ -1,4 +1,5 @@
-//! Static dependency names only. Never ask a host loader to inspect a bundle.
+//! Static dependency names and image layouts. Never ask a host loader to inspect a bundle.
+mod layout;
 use super::{Manifest, Role, macho};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -205,17 +206,12 @@ impl<'a> Imports<'a> {
             return None;
         }
         let headers = image.read(long(&h, 32)?, usize::from(count) * 56)?;
+        layout::elf(image, &h, &headers, self.arm, program)?;
         let mut dynamic = None;
         let mut interpreter = false;
         for row in headers.chunks_exact(56) {
             let (offset, address, size) = (long(row, 8)?, long(row, 16)?, long(row, 32)?);
             match word(row, 0)? {
-                1 if size > 0 => {
-                    if size > long(row, 40)? {
-                        return None;
-                    }
-                    image.segment(address, offset, size)?;
-                }
                 2 if dynamic.is_none() => dynamic = Some((address, offset, size)),
                 2 => return None,
                 3 => {
@@ -255,9 +251,13 @@ impl<'a> Imports<'a> {
             match tag {
                 0 => ended = true,
                 1 if needed.len() < 512 => needed.push(n),
+                // Reject text relocations in either encoding.
+                22 => return None,
+                30 if n & 4 != 0 => return None,
                 // Do not accept audit, filter, auxiliary or legacy RPATH entries.
                 2..=14
-                | 16..=30
+                | 16..=21
+                | 23..=30
                 | 32..=37
                 | 0x6fff_fef5
                 | 0x6fff_fff0
@@ -348,12 +348,14 @@ impl<'a> Imports<'a> {
             }
         }
         let raw = image.read(pos + 264, usize::from(sections) * 40)?;
-        for row in raw.chunks_exact(40) {
-            let size = word(row, 8)?.min(word(row, 16)?);
-            if size != 0 {
-                image.segment(word(row, 12)?.into(), word(row, 20)?.into(), size.into())?
-            }
-        }
+        layout::pe(
+            image,
+            &opt,
+            &raw,
+            pos + 264 + raw.len() as u64,
+            self.arm,
+            program,
+        )?;
         // Exported forwarders can introduce another DLL without an import.
         let (exports, size) = directory(0)?;
         if (exports, size) != (0, 0) {
