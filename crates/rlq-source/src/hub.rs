@@ -477,6 +477,16 @@ impl Hub {
         range: Option<Range<u64>>,
         attempts: &RefCell<web::Attempts>,
     ) -> Result<Option<reqwest::Response>> {
+        self.fetch_inner(path, range, attempts, false).await
+    }
+
+    async fn fetch_inner(
+        &self,
+        path: &str,
+        range: Option<Range<u64>>,
+        attempts: &RefCell<web::Attempts>,
+        pinned_probe: bool,
+    ) -> Result<Option<reqwest::Response>> {
         if !path.starts_with('/') || path.starts_with("//") {
             return Err(Error::Invalid);
         }
@@ -523,6 +533,28 @@ impl Hub {
                         || r.headers().contains_key("x-error-message");
                     if restricted {
                         return Err(Error::Restricted);
+                    }
+                    // Only the anonymous, fixed-origin pin probe may consume a
+                    // typed negative. Acquisition and retry decisions stay unchanged.
+                    if pinned_probe
+                        && code == 404
+                        && hops == 0
+                        && header(r, h::HeaderName::from_static("x-error-code"))?.as_deref()
+                            == Some("RevisionNotFound")
+                        && !r.headers().contains_key(h::LOCATION)
+                        && !r.headers().contains_key(h::RETRY_AFTER)
+                        && header(r, h::CONTENT_TYPE)?.is_none_or(|t| {
+                            t.split(';')
+                                .next()
+                                .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json"))
+                        })
+                        && header(r, h::CONTENT_ENCODING)?
+                            .is_none_or(|v| v.eq_ignore_ascii_case("identity"))
+                    {
+                        return response.map(Some).map_err(|_| Error::Unavailable);
+                    }
+                    if pinned_probe && code == 200 && r.headers().contains_key("x-error-code") {
+                        return Err(Error::Invalid);
                     }
                     if matches!(code, 301 | 302 | 303 | 307 | 308) {
                         if self.fixed_metadata_origin && range.is_none() {
@@ -790,6 +822,34 @@ impl Hub {
     fn json(&self, path: &str) -> Result<Vec<u8>> {
         let r = drive(&self.runtime, self.fetch(path, None, &RefCell::default()))?
             .ok_or(Error::Restricted)?;
+        self.read_json(r)
+    }
+    /// Anonymous availability observation. Only a scoped Hub may probe a
+    /// full commit, and ordinary missing pages remain inconclusive.
+    pub fn pin_available(&self, repo: &str, pin: &str) -> Result<bool> {
+        if !self.fixed_metadata_origin
+            || self.authorization.is_some()
+            || !valid_repo(repo)
+            || !super::hex(pin, 40)
+        {
+            return Err(Error::Invalid);
+        }
+        let path = format!("/api/models/{repo}/revision/{pin}?blobs=true");
+        let r = drive(
+            &self.runtime,
+            self.fetch_inner(&path, None, &RefCell::default(), true),
+        )?
+        .ok_or(Error::Restricted)?;
+        if r.status().as_u16() == 404 {
+            return Ok(false);
+        }
+        let observed = snapshot(repo, pin, &self.read_json(r)?)?;
+        if observed.files.is_empty() {
+            return Err(Error::Invalid);
+        }
+        Ok(true)
+    }
+    fn read_json(&self, r: reqwest::Response) -> Result<Vec<u8>> {
         if r.status().as_u16() != 200 || r.content_length().is_some_and(|n| n > LIMIT) {
             return Err(Error::Invalid);
         }

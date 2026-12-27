@@ -80,6 +80,7 @@ jobs:
           python3 -B tests/provider_review.py --split
           python3 -B tests/provider_review.py --read-sample
           python3 -B tests/alerts.py
+          python3 -B tests/pin_alerts.py
           python3 -B tests/agent_search.py
           python3 -B tests/agent_save.py
           python3 -B tests/cached_ask.py

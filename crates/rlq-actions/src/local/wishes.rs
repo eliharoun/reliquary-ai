@@ -60,7 +60,7 @@ impl Context {
 #[cfg(feature = "https")]
 pub(super) fn check(targets: &[SourceTarget], c: &mut Catalogue) -> Result<Vec<SourceNotice>> {
     use rlq_source::{Error, hub::Hub};
-    let hub = Hub::new(false).map_err(crate::remote::fault)?;
+    let hub = Hub::scoped(false).map_err(crate::remote::fault)?;
     let mut rows = vec![];
     for t in targets {
         let mut notice = SourceNotice {
@@ -86,10 +86,14 @@ pub(super) fn check(targets: &[SourceTarget], c: &mut Catalogue) -> Result<Vec<S
             && !notice.restricted
             && !notice.uncertain
         {
-            if Some(pin) == notice.revision.as_ref() || hub.resolve(&t.repo, pin).is_ok() {
+            if Some(pin) == notice.revision.as_ref() {
                 notice.pin_available = Some(true)
             } else {
-                notice.uncertain = true
+                match hub.pin_available(&t.repo, pin) {
+                    Ok(present) => notice.pin_available = Some(present),
+                    Err(Error::Cancelled) => return Err(Fault::Cancelled),
+                    Err(_) => notice.uncertain = true,
+                }
             }
         }
         record(c, &mut notice)?;

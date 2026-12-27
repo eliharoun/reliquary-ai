@@ -899,26 +899,34 @@ fn text(data: &Value) -> String {
                     "source-unknown"
                 } else if flag("restricted") {
                     "restricted"
+                } else if r.get("pin_available").and_then(Value::as_bool) == Some(false) {
+                    "source-pin-missing"
                 } else if flag("changed") {
                     "source-change"
                 } else {
                     "source-same"
                 };
-                format!(
-                    "{}  {}  {}  {}",
+                let mut parts = vec![
                     safe(
                         r.pointer("/target/repo")
                             .and_then(Value::as_str)
-                            .unwrap_or_default()
+                            .unwrap_or_default(),
                     ),
                     t(key),
-                    safe(
-                        r.get("revision")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                    ),
-                    safe(r.get("licence").and_then(Value::as_str).unwrap_or_default())
-                )
+                ];
+                for (pointer, label) in [
+                    ("/target/pin", "source-saved-revision"),
+                    ("/revision", "source-current-revision"),
+                    ("/licence", "licence-id"),
+                ] {
+                    if let Some(value) = r.pointer(pointer).and_then(Value::as_str) {
+                        parts.push(format!("{} {}", t(label), safe(value)));
+                    }
+                }
+                if flag("pin_available") {
+                    parts.push(t("source-pin-present"));
+                }
+                parts.join("  ")
             })
             .collect::<Vec<_>>()
             .join("\n");

@@ -835,6 +835,9 @@ pub(super) fn render(data: &Value, details: bool) -> String {
         rows.join("\n")
     } else if data.get("operation_id").is_some() {
         let mut rows = vec![t("done")];
+        if data.get("observations").is_some_and(Value::is_array) {
+            rows.push(text(data));
+        }
         rescue_counts(&mut rows, data);
         if let Some(hash) = data.get("identity_sha256").and_then(Value::as_str) {
             field(&mut rows, "identity-sha256", hash);

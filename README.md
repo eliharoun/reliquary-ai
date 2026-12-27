@@ -132,6 +132,12 @@ consent. Review local transition history with `rlq settings get --details`.
 No background service runs and no files are fetched automatically beyond
 source metadata.
 
+A source check shows the saved revision separately from the repository’s current
+default. A missing-revision notice means the public metadata endpoint specifically
+reported that revision missing. Access challenges, redirects and ordinary missing
+pages cannot establish that a saved revision disappeared. Keep your local copy.
+No automatic update or removal follows a notice.
+
 Use `--limit 5MB/s` on a Hub or direct HTTPS save. The limit applies to payload bytes and allows short bursts after checkpoint writes. Hub and resumable direct saves also accept `--between 22:00-07:00`. For a direct save, supply `--sha256 DIGEST` and use a server that supports byte ranges with a strong ETag. The client checks the source again after a time-window pause. Constrained transfers use one stream. The local time window applies to weight transfers. Metadata requests can occur while planning. Keep the process open during a scheduled pause.
 
 Use `rlq shrink MODEL --dry-run` to check sealed GGUF tensor types or
