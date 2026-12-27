@@ -3,6 +3,7 @@ use super::*;
 pub(super) mod delivery;
 #[cfg(test)]
 mod handoff;
+mod judge;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -226,6 +227,16 @@ impl Context {
         if tasks.tasks.len() * models.len() * usize::from(repeat) > 1000 {
             return Err(Fault::Invalid);
         }
+        self.prepare_selected(tasks, models, repeat, blind, runtime)
+    }
+    fn prepare_selected(
+        &self,
+        tasks: Tasks,
+        models: &[String],
+        repeat: u8,
+        blind: bool,
+        runtime: Option<(&str, &str)>,
+    ) -> Result<(Comparison, Option<bool>)> {
         let mut identities = vec![];
         let mut labels = BTreeSet::new();
         let mut selections = std::collections::BTreeMap::new();
@@ -357,6 +368,13 @@ impl Comparison {
         json!({"eligible_count":self.eligible,"model_count":self.identities.len(),"task_count":self.tasks.tasks.len(),"repeat":self.repeat,"blind":self.blind,"execution":false,"runtime_verified":false})
     }
     pub fn evaluate(&self, runner: &mut impl Runner) -> Result<Reports> {
+        self.evaluate_checked(runner, |_| Ok(()))
+    }
+    fn evaluate_checked(
+        &self,
+        runner: &mut impl Runner,
+        mut check: impl FnMut(&Result<Measurement>) -> Result<()>,
+    ) -> Result<Reports> {
         if self.eligible != self.identities.len() {
             return Err(Fault::Unsupported);
         }
@@ -382,7 +400,9 @@ impl Comparison {
                     let mut variants = BTreeSet::new();
                     for _ in 0..self.repeat {
                         (self.verify)(content)?;
-                        match runner.generate(&task.prompt, &self.tasks.settings) {
+                        let response = runner.generate(&task.prompt, &self.tasks.settings);
+                        check(&response)?;
+                        match response {
                             Ok(m) => {
                                 used = used.checked_add(m.text.len()).ok_or(Fault::Invalid)?;
                                 if m.text.len() > 65536
@@ -572,9 +592,17 @@ fn render(report: &Value) -> Result<String> {
         }
         html.push_str("</article>");
     }
+    if let Some(verdict) = report.get("ai_judging") {
+        let heading = label("comparison-ai-judge")?;
+        html.push_str(&format!(
+            "<section><h2>{heading}</h2><pre>{}</pre></section>",
+            pretty(verdict)?
+        ));
+    }
     let mut metadata = report.clone();
     if let Some(obj) = metadata.as_object_mut() {
         obj.remove("tasks");
+        obj.remove("ai_judging");
         if let Some(rows) = obj.get_mut("models").and_then(Value::as_array_mut) {
             for row in rows {
                 row.as_object_mut().ok_or(Fault::Invalid)?.remove("tasks");

@@ -10,6 +10,7 @@ struct Probe {
     revoke: Option<PathBuf>,
     deny: bool,
     manifest: Option<String>,
+    verdict: Option<String>,
 }
 
 impl Runner for Probe {
@@ -17,7 +18,20 @@ impl Runner for Probe {
         self.starts += 1;
         Ok(self.manifest.clone().unwrap_or_else(|| "a".repeat(64)))
     }
-    fn generate(&mut self, _: &str, _: &Settings) -> Result<Measurement> {
+    fn generate(&mut self, prompt: &str, _: &Settings) -> Result<Measurement> {
+        if self.verdict.is_some() {
+            assert!(prompt.contains("responses"));
+            for hidden in [
+                "first-model",
+                "second-model",
+                "runtime_digest",
+                "first_visible_ms",
+                "peak_bytes",
+                "tokens_per_second",
+            ] {
+                assert!(!prompt.contains(hidden));
+            }
+        }
         self.calls += 1;
         if let Some(pin) = self.revoke.take() {
             fs::rename(&pin, pin.with_extension("revoked")).map_err(|_| Fault::Storage)?;
@@ -26,7 +40,7 @@ impl Runner for Probe {
             return Err(Fault::Restricted);
         }
         Ok(Measurement {
-            text: "fixture".into(),
+            text: self.verdict.clone().unwrap_or_else(|| "fixture".into()),
             first_visible_ms: 2,
             tokens_per_second: 1.0,
             peak_bytes: None,
@@ -120,8 +134,65 @@ print(*fixture.trial(Path(sys.argv[1]),pair=True))
     };
     let run = prepare()?;
     let mut probe = matching();
-    run.evaluate(&mut probe)?;
+    let mut original = run.evaluate(&mut probe)?;
+    assert_eq!(
+        original.judge_locally(&cx, "sample", (key, "v1.10.0"), &mut probe, |_| Ok(())),
+        Err(Fault::Restricted)
+    );
     assert_eq!((probe.starts, probe.calls, probe.stops), (2, 8, 2));
+    let mut judge = Probe {
+        verdict: Some("[2,1]".into()),
+        ..matching()
+    };
+    let mut reports = Comparison {
+        tasks: Tasks::parse(tests::RAW)?,
+        identities: vec!["first-model".into(), "second-model".into()],
+        labels: BTreeSet::new(),
+        eligible: 2,
+        blind: true,
+        repeat: 2,
+        verify: Box::new(|_| Ok(())),
+        runtime: Box::new(|| Ok("a".repeat(64))),
+    }
+    .evaluate(&mut tests::Synthetic::default())?;
+    let engine = (key, "v1.10.0");
+    assert_eq!(
+        reports.judge_locally(&cx, "sample", engine, &mut judge, |review| {
+            assert_eq!(review.get("task_count"), Some(&json!(2)));
+            assert!(!review.to_string().contains("budget"));
+            Err(Fault::Cancelled)
+        }),
+        Err(Fault::Cancelled)
+    );
+    assert_eq!(judge.starts, 0);
+    let mut bad = Probe {
+        verdict: Some("[1,1]".into()),
+        ..matching()
+    };
+    assert_eq!(
+        reports.judge_locally(&cx, "sample", engine, &mut bad, |_| Ok(())),
+        Err(Fault::Invalid)
+    );
+    assert_eq!((bad.calls, bad.stops), (1, 1));
+    assert!(reports.judging().get("ai_judging").is_none());
+    reports.judge_locally(&cx, "sample", engine, &mut judge, |_| Ok(()))?;
+    assert_eq!((judge.starts, judge.calls, judge.stops), (1, 2, 1));
+    assert_eq!(
+        reports.judging().pointer("/ai_judging/rankings"),
+        Some(&json!([[2, 1], [2, 1]]))
+    );
+    assert!(!reports.html().contains(&digest));
+    assert!(reports.html().contains("AI judge"));
+    assert_eq!(
+        reports.judge_locally(&cx, "sample", engine, &mut judge, |_| Ok(())),
+        Err(Fault::Replay)
+    );
+    let locked = reports.lock_choices(&[1, 2])?;
+    assert_eq!(locked.get("ranking"), Some(&json!([1, 2])));
+    assert_eq!(
+        locked.pointer("/report/ai_judging/runtime_digest"),
+        Some(&json!(digest))
+    );
     let mut revoked = Probe {
         revoke: Some(pin.clone()),
         ..matching()
