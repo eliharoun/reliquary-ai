@@ -1,6 +1,8 @@
 //! Comparison input is data. The host supplies a separately qualified runner.
 use super::*;
 pub(super) mod delivery;
+#[cfg(test)]
+mod handoff;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -100,7 +102,9 @@ impl Tasks {
         Ok(plan)
     }
 }
+type VerifySelection = Box<dyn Fn(&str) -> Result<()> + Send + Sync>;
 pub struct Comparison {
+    verify: VerifySelection,
     eligible: usize,
     tasks: Tasks,
     identities: Vec<String>,
@@ -182,7 +186,7 @@ impl Context {
         }
         let mut identities = vec![];
         let mut labels = BTreeSet::new();
-        let mut selections = Vec::new();
+        let mut selections = std::collections::BTreeMap::new();
         let source = self.open()?;
         let generation = source.generation(&self.vault)?;
         for selector in models {
@@ -197,10 +201,11 @@ impl Context {
                 return Err(Fault::Invalid);
             }
             labels.extend([m.id.clone(), m.name.clone(), m.content_id.clone()]);
-            identities.push(m.content_id.clone());
+            let content = m.content_id.clone();
+            identities.push(content.clone());
             let (_, selection) = self.assess_inputs(&vault, &dir, m, c, None)?;
             if let Some(selection) = selection {
-                selections.push(selection);
+                selections.insert(content, selection);
             }
             dir.verify()?;
             vault.unchanged()?;
@@ -221,13 +226,23 @@ impl Context {
             ),
             None => None,
         };
-        for input in &selections {
+        for input in selections.values() {
             self.verify_input(&source, input)?;
         }
         source.unchanged()?;
         generation.verify().map_err(|_| Fault::Changed)?;
+        let home = self.home.clone();
+        let path = self.vault.clone();
         let run = Comparison {
             eligible: selections.len(),
+            verify: Box::new(move |content| {
+                let source = generation.open_vault().map_err(|_| Fault::Changed)?;
+                let input = selections.get(content).ok_or(Fault::Changed)?;
+                Context::new(home.clone(), path.clone(), true)?
+                    .verify_input(&source, input)
+                    .map_err(|_| Fault::Changed)?;
+                generation.verify().map_err(|_| Fault::Changed)
+            }),
             tasks,
             identities,
             labels,
@@ -277,6 +292,7 @@ impl Comparison {
         let mut labels = self.labels.clone();
         let mut used = 0usize;
         for (i, content) in self.identities.iter().enumerate() {
+            (self.verify)(content)?;
             let digest = runner.start(content)?;
             let execute = || -> Result<Value> {
                 if digest.len() != 64 || !digest.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -288,6 +304,7 @@ impl Comparison {
                     let mut runs = vec![];
                     let mut variants = BTreeSet::new();
                     for _ in 0..self.repeat {
+                        (self.verify)(content)?;
                         match runner.generate(&task.prompt, &self.tasks.settings) {
                             Ok(m) => {
                                 used = used.checked_add(m.text.len()).ok_or(Fault::Invalid)?;
@@ -301,8 +318,12 @@ impl Comparison {
                                 variants.insert(records::digest(m.text.as_bytes()));
                                 runs.push(json!({"response":m.text,"checks":task.checks.iter().map(|c|c.passes(&m.text)).collect::<Vec<_>>(),"first_visible_ms":m.first_visible_ms,"tokens_per_second":m.tokens_per_second,"peak_bytes":m.peak_bytes}));
                             }
-                            Err(Fault::Cancelled) => return Err(Fault::Cancelled),
-                            Err(e) => runs.push(json!({"error":e.status().1})),
+                            Err(
+                                e @ (Fault::Unsupported
+                                | Fault::Offline
+                                | Fault::ContextExceeded(_)),
+                            ) => runs.push(json!({"error":e.status().1})),
+                            Err(e) => return Err(e),
                         }
                     }
                     tasks.push(
@@ -315,6 +336,10 @@ impl Comparison {
             let row = execute();
             runner.stop()?;
             rows.push(row?);
+            (self.verify)(content)?;
+        }
+        for content in &self.identities {
+            (self.verify)(content)?;
         }
         let private = json!({"name":self.tasks.name,"settings":self.tasks.settings,"tasks":self.tasks.tasks,"models":rows});
         let mut judging = private.clone();
@@ -556,6 +581,7 @@ tasks:
             eligible: 2,
             blind: true,
             repeat: 2,
+            verify: Box::new(|_| Ok(())),
         };
         let reports = run.evaluate(&mut fake)?;
         assert!(!fake.loaded);

@@ -150,6 +150,7 @@ mod tests {
             eligible: 2,
             blind: true,
             repeat: 2,
+            verify: Box::new(|_| Ok(())),
         };
         let make = || compare.evaluate(&mut super::super::tests::Synthetic::default());
         let reports = make()?;

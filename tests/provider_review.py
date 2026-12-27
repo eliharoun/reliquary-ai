@@ -42,7 +42,7 @@ class Origin(BaseHTTPRequestHandler):
         pass
     def do_GET(self):
         assert "Authorization" not in self.headers
-        revision,files=(SECOND_REV,SMALL) if LARGE and SECOND_REV in self.path else (REV,FILES)
+        revision,files=(SECOND_REV,SMALL) if SECOND_REV in self.path else (REV,FILES)
         if self.path==f"/api/models/{REPO}/revision/{revision}?blobs=true":
             data=json.dumps(dict(id=REPO,sha=revision,private=False,gated=False,siblings=[
                 dict(rfilename=name,size=len(raw),lfs=dict(size=len(raw),sha256=sha256(raw).hexdigest())) for name,raw in files.items()])).encode()
@@ -60,7 +60,7 @@ class Origin(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-def trial(root, *, generation=False):
+def trial(root, *, generation=False, pair=False):
     vault=root/"vault"
     env=dict(HOME=str(root),RELIQUARY_HOME=str(root/"state"))
     def run(*args,code=0,binary=BIN,where=vault):
@@ -83,7 +83,7 @@ def trial(root, *, generation=False):
         thread.start()
         try:
             run("save",REPO,"--name","sample","--revision",REV,"--variant","gguf","--yes")
-            if LARGE:
+            if LARGE or pair:
                 run("save",REPO,"--name","small","--revision",SECOND_REV,"--variant","gguf","--yes")
         finally:
             server.shutdown()
@@ -97,6 +97,9 @@ def trial(root, *, generation=False):
                                   template_sha256=sha256(b"inert").hexdigest(),
                                   inputs_sha256=sha256(json.dumps(expected,separators=(",",":")).encode()).hexdigest())
     assert not any(name in json.dumps(report) for name in FILES)
+    if pair:
+        assert run("run","small","--dry-run")["status"]=="missing_runtime"
+        return report["model_id"]
     if SPLIT:
         assert run("check","--drill",code=6)["outcomes"]==[report]
         short=run("run","sample","--context","512","--dry-run")
