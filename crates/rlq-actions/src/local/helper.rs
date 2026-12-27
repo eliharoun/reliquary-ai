@@ -19,30 +19,56 @@ fn pinned_entry(manifest: &Value, file: &Value, candidate: &Value) -> bool {
         && file.get("size") == candidate.get("weight_bytes")
 }
 
+struct HelperMatches {
+    generation: rlq_vault::layout::Generation,
+    profile: Option<rlq_vault::fsx::Object>,
+    evidence: Vec<(String, disk::Check)>,
+    checked: std::collections::BTreeSet<String>,
+    pinned: std::collections::BTreeSet<String>,
+}
+
+impl HelperMatches {
+    fn verify(&self, ctx: &Context, vault: &Vault) -> Result<()> {
+        let local = ctx.local(false)?;
+        if local.as_ref().map(Directory::identity) != self.profile {
+            return Err(Fault::Changed);
+        }
+        for (location, scan) in &self.evidence {
+            let (group, leaf) = location.split_once('/').ok_or(Fault::Changed)?;
+            let dir = vault.models.child(group)?.child(leaf)?;
+            scan.verify_snapshot(vault, local.as_ref().ok_or(Fault::Changed)?, &dir)
+                .map_err(|_| Fault::Changed)?;
+        }
+        if ctx.local(false)?.as_ref().map(Directory::identity) != self.profile {
+            return Err(Fault::Changed);
+        }
+        self.generation
+            .verify_vault(vault, &ctx.vault)
+            .map_err(|_| Fault::Changed)
+    }
+}
+
 /// Embedded metadata never authorises installation or execution. Match locally
 /// by verified bytes only, without exposing model names or private locations.
 impl Context {
-    pub fn helper_preview(&self) -> Result<Value> {
-        let mut plan = records::parse(include_bytes!("../../../../data/helpers.json"))
-            .map_err(|_| Fault::Invalid)?;
-        let candidates = plan
-            .get_mut("candidates")
-            .and_then(Value::as_array_mut)
-            .ok_or(Fault::Invalid)?;
-        let v = self.open()?;
+    fn scan_helpers(&self, v: &Vault, candidates: &[Value]) -> Result<HelperMatches> {
+        let generation = v.generation(&self.vault)?;
+        let local = self.local(false)?;
+        let mut evidence = Vec::new();
         let mut pinned = std::collections::BTreeSet::new();
         let mut checked = std::collections::BTreeSet::new();
         for model in self.list()?.into_iter().filter(|m| m.confirmed) {
             let (a, b) = model.location.split_once('/').ok_or(Fault::Damage)?;
             let dir = v.models.child(a)?.child(b)?;
-            let (r, _) = disk::metadata(&v, &dir)?;
+            let (r, _) = disk::metadata(v, &dir)?;
             let files = r
                 .manifest()
                 .data
                 .get("files")
                 .and_then(Value::as_array)
                 .ok_or(Fault::Damage)?;
-            let mut intact = None;
+            let mut scan = None;
+            let mut contributes = false;
             for item in files {
                 let hash = item
                     .get("sha256")
@@ -52,26 +78,49 @@ impl Context {
                     c.get("sha256").and_then(Value::as_str) == Some(hash)
                         && c.get("weight_bytes") == item.get("size")
                 }) {
-                    if intact.is_none() {
-                        let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
-                        let scan = disk::inspect(&v, &local, &dir)?;
-                        if scan.pin.model.to_string() != model.id
-                            || scan.pin.content != model.content_id
-                            || r.pin() != &scan.pin
+                    if scan.is_none() {
+                        let local = local.as_ref().ok_or(Fault::UnknownIdentity)?;
+                        let current = disk::inspect(v, local, &dir)?;
+                        if current.pin.model.to_string() != model.id
+                            || current.pin.content != model.content_id
+                            || r.pin() != &current.pin
                         {
                             return Err(Fault::Changed);
                         }
-                        intact = Some(scan.intact());
-                    }
-                    if intact == Some(true) {
-                        checked.insert(hash.to_owned());
-                        if pinned_entry(&r.manifest().data, item, candidate) {
-                            pinned.insert(hash.to_owned());
+                        if !current.intact() {
+                            break;
                         }
+                        scan = Some(current);
+                    }
+                    contributes |= checked.insert(hash.to_owned());
+                    if pinned_entry(&r.manifest().data, item, candidate) {
+                        contributes |= pinned.insert(hash.to_owned());
                     }
                 }
             }
+            // Keep at most two supporting scans per candidate regardless of duplicates.
+            if contributes {
+                evidence.push((model.location, scan.ok_or(Fault::Changed)?));
+            }
         }
+        Ok(HelperMatches {
+            generation,
+            profile: local.as_ref().map(Directory::identity),
+            evidence,
+            checked,
+            pinned,
+        })
+    }
+
+    pub fn helper_preview(&self) -> Result<Value> {
+        let mut plan = records::parse(include_bytes!("../../../../data/helpers.json"))
+            .map_err(|_| Fault::Invalid)?;
+        let candidates = plan
+            .get_mut("candidates")
+            .and_then(Value::as_array_mut)
+            .ok_or(Fault::Invalid)?;
+        let v = self.open()?;
+        let matches = self.scan_helpers(&v, candidates)?;
         let free = v.staging.available()?.1;
         v.unchanged()?;
         for c in candidates {
@@ -79,8 +128,8 @@ impl Context {
                 .get("sha256")
                 .and_then(Value::as_str)
                 .ok_or(Fault::Invalid)?;
-            let present = checked.contains(hash);
-            let matched = pinned.contains(hash);
+            let present = matches.checked.contains(hash);
+            let matched = matches.pinned.contains(hash);
             let preview = json!([
                 "rlq",
                 "save",
@@ -116,6 +165,7 @@ impl Context {
             }
             fields.insert("qualified".into(), json!(false));
         }
+        matches.verify(self, &v)?;
         Ok(
             json!({"inventory":plan,"free_bytes":free,"suite_sha256":records::digest(include_bytes!("../../../../evals/ask/v1.yaml")),"required_consecutive_cpu_runs":3,"refresh_required":true,"selected":null}),
         )
@@ -342,4 +392,67 @@ fn archive_or_unrelated_entry_cannot_satisfy_helper_pin() -> Result<()> {
         assert!(!pinned_entry(&manifest, &other, candidate));
     }
     Ok(())
+}
+
+#[test]
+fn helper_presence_expires_with_local_trust_or_vault_changes() -> Result<()> {
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|_| Fault::Storage)?
+        .join(Uuid::now_v7().to_string());
+    let home = root.join("home");
+    let source = root.join("source");
+    std::fs::create_dir_all(&source).map_err(|_| Fault::Storage)?;
+    std::fs::write(source.join("inert.bin"), b"test").map_err(|_| Fault::Storage)?;
+    let cx = Context::new(home.clone(), root.join("vault"), true)?;
+    for input in [
+        Input::Create {
+            name: "demo".into(),
+        },
+        Input::Add {
+            source: source.to_str().ok_or(Fault::Invalid)?.into(),
+            name: "fixture".into(),
+            kind: "folder".into(),
+            item: None,
+        },
+    ] {
+        let plan = cx.plan(input.clone())?;
+        cx.apply(&input, &plan, crate::Approval::script(&plan), |_| {})?;
+    }
+    let hash = records::digest(b"test");
+    let candidates = [json!({"sha256":hash,"weight_bytes":4})];
+    let v = cx.open()?;
+    let review = cx.scan_helpers(&v, &candidates)?;
+    assert!(review.checked.contains(&hash) && !review.pinned.contains(&hash));
+    review.verify(&cx, &v)?;
+    let models = cx.list()?;
+    let [model] = models.as_slice() else {
+        return Err(Fault::Invalid);
+    };
+    let pin = home.join(format!("{}-{}.pin", v.id, model.id));
+    let revoked = root.join("revoked");
+    let old = root.join("old-profile");
+    std::fs::rename(&home, &old).map_err(|_| Fault::Storage)?;
+    let other = Directory::absolute(&root)?.mkdir("home")?;
+    let (_, scan) = review.evidence.first().ok_or(Fault::Missing)?;
+    other.remember(&scan.pin)?;
+    assert_eq!(review.verify(&cx, &v), Err(Fault::Changed));
+    std::fs::rename(&home, root.join("duplicate")).map_err(|_| Fault::Storage)?;
+    std::fs::rename(&old, &home).map_err(|_| Fault::Storage)?;
+    std::fs::rename(&pin, &revoked).map_err(|_| Fault::Storage)?;
+    assert!(review.verify(&cx, &v).is_err());
+    std::fs::rename(&revoked, &pin).map_err(|_| Fault::Storage)?;
+    review.verify(&cx, &v)?;
+    let local = cx.local(false)?.ok_or(Fault::Missing)?;
+    drop(v.writer(local.local_id(false)?)?);
+    assert!(review.verify(&cx, &v).is_err());
+    let fresh = cx.scan_helpers(&v, &candidates)?;
+    let weight = root
+        .join("vault/models")
+        .join(&model.location)
+        .join("files/inert.bin");
+    std::fs::write(weight, b"edit").map_err(|_| Fault::Storage)?;
+    assert!(fresh.verify(&cx, &v).is_err());
+    assert!(cx.scan_helpers(&v, &candidates)?.checked.is_empty());
+    std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
 }
