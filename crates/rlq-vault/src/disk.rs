@@ -1972,13 +1972,14 @@ impl Proof {
             )?;
         }
         if let Some(file) = index {
-            ensure(Stamp::read(&file)?.len == manifest.layout.index_bytes())?;
+            let stamp = Stamp::read(&file)?;
+            ensure(stamp.len == manifest.layout.index_bytes())?;
             ensure(
                 manifest
                     .data
                     .pointer("/repair/index_sha256")
                     .and_then(|v| v.as_str())
-                    == Some(hex_digest(sha(file)?).as_str()),
+                    == Some(checked_digest(file, stamp)?.as_str()),
             )?;
         }
         Ok(Self {
@@ -2198,65 +2199,8 @@ impl Proof {
         Ok(result)
     }
 }
-pub fn export(
-    v: &Vault,
-    dir: &Directory,
-    local: &Directory,
-    approved: &Check,
-    dest: (&Directory, &str),
-    options: (bool, Option<&[u8]>),
-    job: Uuid,
-) -> Result<String> {
-    let (parent, name) = dest;
-    let (index, acceptance) = options;
-    ensure(recovery_acceptance(v, &approved.pin)?.as_deref() == acceptance)?;
-    parent.controlled()?;
-    let _lock = parent.creation_lock()?;
-    ensure(
-        maybe(parent.child(name))?.is_none()
-            && approved.intact()
-            && inspect(v, local, dir)? == *approved,
-    )?;
-    let stage = parent.mkdir(&job.to_string())?;
-    let guide = include_bytes!("../../../locales/en/recovery.txt");
-    let files = EvidenceFiles {
-        guide_sha256: records::digest(guide),
-        with_index: index,
-        acceptance_sha256: acceptance.map(records::digest),
-    };
-    let identity =
-        json!({"pin":approved.pin,"public_key":v.public_key,"export_files":files,"vault_descriptor_sha256":v.descriptor_digest()}).to_string();
-    stage.put_new("identity.json", identity.as_bytes())?;
-    if let Some(raw) = acceptance {
-        stage.put_new("acceptance.json", raw)?;
-    }
-    for n in ["model.json", "model.json.sig", "SHA256SUMS"] {
-        stage.put_new(n, &limited(dir, n, 16 << 20)?.ok_or(BAD)?)?;
-    }
-    stage.put_new("README.txt", guide)?;
-    if index {
-        stage.copy_verified(
-            "index.bin",
-            dir.read_path(INDEX)?,
-            &hex_digest(sha(dir.read_path(INDEX)?)?),
-        )?;
-    }
-    let verify = |folder: &Directory| {
-        ensure(
-            folder.identity() == stage.identity()
-                && folder.entries()?.len()
-                    == 5 + usize::from(index) + usize::from(acceptance.is_some())
-                && limited(folder, "identity.json", 4096)?.as_deref() == Some(identity.as_bytes())
-                && Proof::read(folder)?.pin == approved.pin
-                && recovery_acceptance(v, &approved.pin)?.as_deref() == acceptance,
-        )
-    };
-    verify(&stage)?;
-    ensure(inspect(v, local, dir)? == *approved)?;
-    parent.promote(&job.to_string(), stage.identity(), parent, name)?;
-    verify(&parent.child(name)?)?;
-    Ok(records::digest(identity.as_bytes()))
-}
+mod evidence;
+pub use evidence::EvidenceExport;
 
 fn stamp_digest(dir: &Directory, meta: &[Option<Stamp>], tree: &Tree<'_>) -> Result<String> {
     let obj = dir.identity();

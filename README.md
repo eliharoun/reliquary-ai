@@ -292,6 +292,13 @@ below with `--dry-run` in place of `--yes`. A same-volume warning means
 one failure could destroy both the archive and the evidence. Even without
 that warning, confirm the destination is physically separate.
 
+The JSON preview lists each evidence file, its size and its SHA-256.
+The total includes the recovery guide and identity record. Storage estimates
+round each file up to a full allocation unit. Use a fresh preview for older
+export plans. Keep the source and destination folders in place until the
+command reports success. A failed export may leave a folder named with the
+operation ID. Verify any final folder separately before relying on it.
+
 The evidence identifies the signed archive. It cannot restore missing model
 weights by itself. New exports include recovery instructions and the signed
 destination acceptance statement when one is present. A local inventory

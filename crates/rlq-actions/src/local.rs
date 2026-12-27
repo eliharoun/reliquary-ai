@@ -1191,26 +1191,20 @@ impl Context {
                     return Err(Fault::Changed);
                 }
                 evidence_storage = Some(evidence_location(&v, &dest)?);
-                let acceptance = disk::recovery_acceptance(&v, &c.pin).map_err(evidence_error)?;
-                copy_bytes = acceptance.as_ref().map_or(0, |raw| raw.len() as u64);
-                for n in [
-                    "model.json",
-                    "model.json.sig",
-                    "SHA256SUMS",
-                    "repair/index.bin",
-                ] {
-                    if !index && n.starts_with("repair/") {
-                        continue;
-                    }
-                    copy_bytes = copy_bytes
-                        .checked_add(rlq_vault::fsx::Stamp::read(&d.read_path(n)?)?.len)
-                        .ok_or(Fault::Invalid)?;
-                }
+                let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
+                let review = disk::EvidenceExport::review(&v, &self.vault, &d, &local, &c, *index)
+                    .map_err(evidence_error)?;
+                files = evidence_files(&review);
+                copy_bytes = files
+                    .iter()
+                    .try_fold(0u64, |sum, f| sum.checked_add(f.size))
+                    .ok_or(Fault::Invalid)?;
+                let peak = review.peak(&dest)?;
                 (
                     dest,
                     Some(v.id.to_string()),
-                    digest(&(m, c.observation, acceptance, evidence_storage))?,
-                    copy_bytes.checked_add(65536).ok_or(Fault::Invalid)?,
+                    digest(&(m, &c.observation, &files, evidence_storage))?,
+                    peak,
                 )
             }
             #[cfg(not(feature = "https"))]
@@ -1665,6 +1659,7 @@ impl Context {
                 Input::ImportOllama { .. }
                     | Input::InstallClient { .. }
                     | Input::ExportTails { .. }
+                    | Input::Export { .. }
                     | Input::ExportEngineRecovery { .. }
                     | Input::Sources { .. }
                     | Input::SourceAlerts { targets: Some(_) }
@@ -2597,30 +2592,21 @@ impl Context {
             }
             Input::Export { model, to, index } => {
                 let (v, d, m, c) = self.scan(model)?;
-                let (dest, leaf) = parent(Path::new(to))?;
-                let acceptance = disk::recovery_acceptance(&v, &c.pin).map_err(evidence_error)?;
+                let (dest, _) = parent(Path::new(to))?;
+                let review = disk::EvidenceExport::review(&v, &self.vault, &d, &local, &c, *index)
+                    .map_err(evidence_error)?;
+                let files = evidence_files(&review);
                 if Some(evidence_location(&v, &dest)?) != p.evidence_storage
-                    || bound(digest(&(
-                        m,
-                        &c.observation,
-                        &acceptance,
-                        p.evidence_storage,
-                    ))?)?
+                    || files != p.files
+                    || bound(digest(&(m, &c.observation, &files, p.evidence_storage))?)?
                         != p.baseline
                     || dest.identity().inode != p.directory
                     || dest.identity().device != p.device
+                    || review.peak(&dest)? != p.peak_bytes
                 {
                     return Err(Fault::Changed);
                 }
-                identity_sha256 = Some(disk::export(
-                    &v,
-                    &d,
-                    &local,
-                    &c,
-                    (&dest, leaf),
-                    (*index, acceptance.as_deref()),
-                    id,
-                )?);
+                identity_sha256 = Some(review.export(&dest, Path::new(to), id)?);
                 (v.id, Some(c.pin.model.to_string()))
             }
             Input::Add {
@@ -3333,6 +3319,16 @@ impl Backup {
 
         Ok(None)
     }
+}
+fn evidence_files(review: &disk::EvidenceExport<'_>) -> Vec<Selection> {
+    review
+        .files()
+        .map(|(path, size, sha256)| Selection {
+            path: path.into(),
+            size,
+            sha256: sha256.into(),
+        })
+        .collect()
 }
 fn selections(inv: &disk::Inventory) -> Vec<Selection> {
     inv.files

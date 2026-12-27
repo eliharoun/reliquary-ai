@@ -110,6 +110,39 @@ def exercise(root):
         for i in range(288):
             out.write(sha256(str(i).encode()).digest() * (block//32))
     mid = run("add", large, "--yes", kit=False)["model_id"]
+    # Wait for actual output so each change follows plan validation.
+    for change in ("move-export","expose-guide"):
+        folder=root/change
+        folder.mkdir(mode=0o700)
+        output=folder/"records"
+        export=["recovery","export",mid,"--to",output,"--with-index"]
+        preview=run(*export,"--dry-run",kit=False)
+        assert preview["disclosure"] and not preview["network"]
+        saved.write_text(json.dumps(preview))
+        staged=folder/preview["plan_id"]
+        with subprocess.Popen(["target/debug/rlq","--json","--vault",vault,*apply,*export],
+                env=dict(HOME=str(root),RELIQUARY_HOME=str(root/"original"),RELIQUARY_OFFLINE="1"),
+                stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
+            try:
+                deadline=time.monotonic()+45
+                while not (staged/"README.txt").exists() and proc.poll() is None and time.monotonic()<deadline:
+                    time.sleep(.005)
+                if not (staged/"README.txt").exists():
+                    assert proc.poll() is not None, ("stage timeout",change)
+                    stdout,stderr=proc.communicate()
+                    raise AssertionError((change,proc.returncode,stdout[:350],stderr[-150:]))
+                if change=="move-export":
+                    folder.rename(root/"moved-export")
+                    folder.mkdir(mode=0o700)
+                    staged=root/"moved-export"/preview["plan_id"]
+                else:
+                    (staged/"README.txt").chmod(0o700)
+                stdout,_=proc.communicate(timeout=45)
+                assert proc.returncode!=0 and not json.loads(stdout)["ok"],change
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        assert staged.is_dir() and not output.exists() and not (staged.parent/"records").exists()
     run("recovery", "export", mid, "--to", evidence, "--yes", kit=False)
     damaged, = (vault/"models"/"large").iterdir()
     shutil.copytree(damaged, other)

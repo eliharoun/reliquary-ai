@@ -102,6 +102,12 @@ def exercise(root):
     assert not proof.exists()
     statement.write_bytes(signed)
     run(b,*export,"--yes")
+    from hashlib import sha256
+    actual=[dict(path=p.name,size=p.stat().st_size,sha256=sha256(p.read_bytes()).hexdigest())
+            for p in sorted(proof.iterdir())]
+    assert plan["copy_bytes"]==sum(f["size"] for f in actual)
+    assert plan["files"]==actual
+    assert plan["peak_bytes"]>=plan["copy_bytes"]
     assert (proof/"acceptance.json").read_bytes()==signed
     assert b"rlq-recover verify" in (proof/"README.txt").read_bytes()
     run(b,"recovery","verify",proof)
