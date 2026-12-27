@@ -20,14 +20,24 @@ impl Directory {
 
 /// Local observation only. Never serialize device or partition identifiers.
 pub struct DiskObservation {
+    roots: [super::Object; 2],
     #[cfg(target_os = "macos")]
     disks: Option<[apple::evidence::Disk; 2]>,
+    #[cfg(target_os = "linux")]
+    disks: Option<[linux::evidence::Disk; 2]>,
 }
 impl DiskObservation {
     pub fn read(a: &Directory, b: &Directory) -> Result<Self, super::Failure> {
         a.verify()?;
         b.verify()?;
         let result = Self {
+            roots: [a.identity(), b.identity()],
+            #[cfg(target_os = "linux")]
+            disks: (a.identity().device != b.identity().device
+                && a.single_device_format()
+                && b.single_device_format())
+            .then(|| linux::evidence::pair(a.identity().device, b.identity().device))
+            .flatten(),
             #[cfg(target_os = "macos")]
             disks: (a.identity().device != b.identity().device)
                 .then(|| apple::pair(a.identity().device, b.identity().device))
@@ -39,11 +49,14 @@ impl DiskObservation {
     }
     pub fn confirm(self, a: &Directory, b: &Directory) -> Result<bool, super::Failure> {
         let other = Self::read(a, b)?;
-        #[cfg(target_os = "macos")]
+        if self.roots != other.roots {
+            return Ok(false);
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             Ok(self.disks.is_some() && self.disks == other.disks)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             let _ = other;
             Ok(false)
@@ -460,6 +473,7 @@ mod apple {
 
 #[cfg(any(target_os = "linux", test))]
 mod linux {
+    pub(super) mod evidence;
     use std::{
         collections::BTreeSet,
         path::{Path, PathBuf},
@@ -590,4 +604,23 @@ mod linux {
         assert!(roots(&devices, devices.join("stack")).is_none());
         fs::remove_dir_all(tmp)
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+#[ignore = "requires separate direct Linux NVMe and USB test volumes"]
+fn direct_linux_pair() -> Result<(), super::Failure> {
+    let select = |key: &str| {
+        let path =
+            std::env::var_os(key).ok_or(super::Failure::io(std::io::ErrorKind::InvalidInput))?;
+        Directory::absolute(std::path::Path::new(&path))
+    };
+    let a = select("RLQ_TEST_NVME")?;
+    let b = select("RLQ_TEST_USB")?;
+    assert!(!shared_backing(&a, &b)?);
+    assert!(DiskObservation::read(&a, &b)?.confirm(&a, &b)?);
+    assert!(DiskObservation::read(&b, &a)?.confirm(&b, &a)?);
+    assert!(!DiskObservation::read(&a, &b)?.confirm(&b, &a)?);
+    assert!(!DiskObservation::read(&b, &b)?.confirm(&b, &b)?);
+    Ok(())
 }

@@ -86,8 +86,18 @@ To check a backup now, find the destination ID with `rlq vault list`. Run
 to check every listed model. This reads the files on both sides and can take
 time. The registered destination must have a valid signed acceptance statement
 for each copy. It leaves both vaults and remembered checks unchanged. Exit 6 means at
-least one pair could not be verified. A successful check cannot establish
-that the two copies are on independent physical drives.
+least one pair could not be verified. Check the separate disk finding as well.
+Two valid copies can still be on the same physical drive.
+
+The explicit backup check compares disk evidence before and after reading both
+vaults. On macOS it recognises a single-store APFS pair across internal Apple
+Fabric and external USB disks. On Linux it recognises a direct PCIe NVMe disk
+paired with a USB mass-storage disk on ext or kernel exFAT filesystems. The
+Linux check requires distinct device identifiers and stable kernel disk
+sequence numbers. It does not count a stacked volume or a path name as proof.
+An inconclusive result means you still need to verify physical separation.
+The finding applies only to that check. A virtual machine, storage controller
+or misleading device firmware can hide shared hardware.
 
 Use a model ID from `rlq list` for an exact selection. If a name matches several models, the command exits 4 with `MODEL_AMBIGUOUS`. The JSON error includes sorted `model_ids` and a read-only command for each match. A canonical model ID always means that identity, even if another model uses the same text as a display name.
 
@@ -913,7 +923,7 @@ in sysfs. A detected overlap excludes the destination from proposed
 independent backups. You can still explicitly copy there. In JSON,
 `shared_backing_detected: false` means no overlap was detected. Incomplete
 device information, storage pools and virtual devices can hide shared
-hardware. Physical independence remains unconfirmed.
+hardware. Use the separate `--verify-backup` check for current disk evidence.
 
 ### Local copy goals
 

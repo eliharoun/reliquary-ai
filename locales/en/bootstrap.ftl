@@ -126,7 +126,7 @@ choose-path = Enter the full physical folder path.
 choose-model = Enter the exact model name or ID.
 confirm = Apply this plan? [Y/n]
 risk = This may be the last checked copy. Moving it to trash frees no space.
-separate-disks = macOS identified separate internal and USB disks. Check each model’s results below.
+separate-disks = The system identified separate disks for these vaults. Check each model’s results below.
 independence = Independent storage is unconfirmed. Keep a checked second drive.
 unknown = Publisher and licence are unconfirmed. Check the terms before sharing.
     This is an archive. Offline use and hardware fit are untested.

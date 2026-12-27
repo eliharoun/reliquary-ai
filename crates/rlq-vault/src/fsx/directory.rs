@@ -531,6 +531,11 @@ impl Stamp {
 
 impl Directory {
     #[cfg(target_os = "linux")]
+    pub(super) fn single_device_format(&self) -> bool {
+        fs::fstatfs(&self.file)
+            .is_ok_and(|info| matches!(info.f_type as u64, 0xef53 | exfat::MAGIC))
+    }
+    #[cfg(target_os = "linux")]
     pub(super) fn writable_hint(&self) -> bool {
         fs::fstatfs(&self.file).is_ok_and(|info| matches!(info.f_type as u64, 0xef53 | 0x58465342))
             && fs::fstatvfs(&self.file)
