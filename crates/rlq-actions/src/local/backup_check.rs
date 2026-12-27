@@ -1,7 +1,7 @@
 //! Explicit, read-only comparison. Never probe the other catalogue paths.
 use super::*;
 use BackupState::*;
-use rlq_vault::layout::Generation;
+use rlq_vault::{fsx::DiskObservation, layout::Generation};
 
 struct Side {
     vault: Vault,
@@ -108,6 +108,11 @@ impl Context {
                 },
             }
         })();
+        let observation = peer
+            .as_ref()
+            .ok()
+            .map(|p| DiskObservation::read(&source.vault.root, &p.vault.root))
+            .transpose()?;
         let mut checks = Vec::new();
         for m in &models {
             let a = source.inspect(&local, m);
@@ -123,6 +128,12 @@ impl Context {
         let shared_backing_detected = match &peer {
             Ok(p) => shared_backing(&source.vault.root, &p.vault.root)?,
             Err(_) => false,
+        };
+        let independence_confirmed = match (observation, &peer) {
+            (Some(before), Ok(p)) if !same_volume && !shared_backing_detected => {
+                before.confirm(&source.vault.root, &p.vault.root)?
+            }
+            _ => false,
         };
         let mut backup_checks = Vec::new();
         for (m, a, b) in checks {
@@ -179,7 +190,7 @@ impl Context {
             backup_vault: target.into(),
             same_volume,
             shared_backing_detected,
-            independence_confirmed: false,
+            independence_confirmed,
             backup_checks,
         })
     }

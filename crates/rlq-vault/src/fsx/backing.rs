@@ -1,5 +1,38 @@
-//! Negative evidence only. Disjoint device names never prove independence.
+//! Disjoint device names alone never prove independence.
 use super::Directory;
+
+/// Local observation only. Never serialize device or partition identifiers.
+pub struct DiskObservation {
+    #[cfg(target_os = "macos")]
+    disks: Option<[apple::evidence::Disk; 2]>,
+}
+impl DiskObservation {
+    pub fn read(a: &Directory, b: &Directory) -> Result<Self, super::Failure> {
+        a.verify()?;
+        b.verify()?;
+        let result = Self {
+            #[cfg(target_os = "macos")]
+            disks: (a.identity().device != b.identity().device)
+                .then(|| apple::pair(a.identity().device, b.identity().device))
+                .flatten(),
+        };
+        a.verify()?;
+        b.verify()?;
+        Ok(result)
+    }
+    pub fn confirm(self, a: &Directory, b: &Directory) -> Result<bool, super::Failure> {
+        let other = Self::read(a, b)?;
+        #[cfg(target_os = "macos")]
+        {
+            Ok(self.disks.is_some() && self.disks == other.disks)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = other;
+            Ok(false)
+        }
+    }
+}
 
 pub fn shared_backing(a: &Directory, b: &Directory) -> Result<bool, super::Failure> {
     a.verify()?;
@@ -21,6 +54,7 @@ pub fn shared_backing(a: &Directory, b: &Directory) -> Result<bool, super::Failu
 
 #[cfg(any(target_os = "macos", test))]
 mod apple {
+    pub(super) mod evidence;
     use serde_json::Value;
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -140,23 +174,63 @@ mod apple {
     }
 
     #[cfg(target_os = "macos")]
-    pub(super) fn shared(x: u64, y: u64) -> Option<bool> {
+    fn resolve<'a>(map: &BTreeMap<&'a str, BTreeSet<&str>>, wanted: u64) -> Option<&'a str> {
         use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        let mut matches = map.keys().copied().filter(|id| {
+            std::fs::symlink_metadata(format!("/dev/{id}"))
+                .is_ok_and(|meta| meta.file_type().is_block_device() && meta.rdev() == wanted)
+        });
+        let item = matches.next()?;
+        matches.next().is_none().then_some(item)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn shared(x: u64, y: u64) -> Option<bool> {
         let doc = inventory()?;
         let map = parse(&doc)?;
-        let find = |wanted| {
-            let mut matches = map.iter().filter_map(|(id, roots)| {
-                let meta = std::fs::symlink_metadata(format!("/dev/{id}")).ok()?;
-                (meta.file_type().is_block_device() && meta.rdev() == wanted).then_some(roots)
-            });
-            let item = matches.next()?;
-            matches.next().is_none().then_some(item)
-        };
-        Some(!find(x)?.is_disjoint(find(y)?))
+        Some(
+            !map.get(resolve(&map, x)?)?
+                .is_disjoint(map.get(resolve(&map, y)?)?),
+        )
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn pair(x: u64, y: u64) -> Option<[evidence::Disk; 2]> {
+        let doc = inventory()?;
+        let map = parse(&doc)?;
+        let (a, b) = (resolve(&map, x)?, resolve(&map, y)?);
+        if !map.get(a)?.is_disjoint(map.get(b)?) {
+            return None;
+        }
+        let physical = query(&["list", "-plist", "physical"])?;
+        let first = evidence::observe(&doc, &physical, a)?;
+        let second = evidence::observe(&doc, &physical, b)?;
+        (evidence::distinct(&first, &second) && resolve(&map, x)? == a && resolve(&map, y)? == b)
+            .then_some([first, second])
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires Apple Fabric internal APFS workspace and DiskManagement"]
+    fn internal_disk_evidence() -> std::io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let bad = std::io::ErrorKind::InvalidData;
+        let dev = std::fs::metadata(".")?.dev();
+        let doc = inventory().ok_or(bad)?;
+        let physical = query(&["list", "-plist", "physical"]).ok_or(bad)?;
+        let volume = resolve(&parse(&doc).ok_or(bad)?, dev).ok_or(bad)?;
+        assert!(evidence::observe(&doc, &physical, volume).is_some());
+        assert!(pair(dev, dev).is_none());
+        Ok(())
     }
 
     #[cfg(target_os = "macos")]
     fn inventory() -> Option<Value> {
+        query(&["list", "-plist"])
+    }
+
+    #[cfg(target_os = "macos")]
+    fn query(args: &[&str]) -> Option<Value> {
         use rustix::fs::{OFlags, fcntl_setfl};
         use std::{
             io::{ErrorKind, Read},
@@ -166,7 +240,7 @@ mod apple {
         let mut list = Command::new("/usr/sbin/diskutil")
             .env_clear()
             .current_dir("/")
-            .args(["list", "-plist"])
+            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

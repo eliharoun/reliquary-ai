@@ -1524,6 +1524,8 @@ fn text(data: &Value) -> String {
             "same-volume"
         } else if data.get("shared_backing_detected") == Some(&Value::Bool(true)) {
             "shared-backing"
+        } else if data.get("independence_confirmed") == Some(&Value::Bool(true)) {
+            "separate-disks"
         } else {
             "independence"
         });
