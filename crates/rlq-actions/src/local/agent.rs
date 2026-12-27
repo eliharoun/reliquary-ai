@@ -20,6 +20,13 @@ struct Selected {
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct ShrinkSelection {
+    model_id: String,
+    on: Option<String>,
+    context: Option<u64>,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct RemoveSelection {
     model_id: String,
     #[serde(default)]
@@ -385,6 +392,10 @@ impl Look {
                 if spec.name == "plan_check" {
                     spec.description = "ask-check"
                 }
+                if spec.name == "plan_shrink" {
+                    spec.description = "agent-shrink";
+                    spec.schema = json!(schemars::schema_for!(Selected));
+                }
                 spec
             })
             .collect()
@@ -442,8 +453,8 @@ impl Look {
             },
             ToolSpec {
                 name: "plan_shrink",
-                description: "agent-shrink",
-                schema: json!(schemars::schema_for!(Selected)),
+                description: "agent-shrink-host",
+                schema: json!(schemars::schema_for!(ShrinkSelection)),
             },
         ]);
         if let Some((_, preview)) = &self.cached_save {
@@ -517,31 +528,51 @@ impl Look {
     }
     // Neither selectors by name nor a serialised CLI plan cross this boundary.
     // The preview ID is ephemeral. No receipt or approval is created.
-    fn preview(&self, name: &str, selected: Selected, permanent: bool) -> Result<Value> {
-        let id = selected.model_id;
-        records::id(&id).map_err(|_| Fault::Invalid)?;
-        let before = self.context.resolve(&id)?.2;
-        if before.id != id || !before.confirmed {
+    fn confirmed_model(&self, id: &str) -> Result<Model> {
+        records::id(id).map_err(|_| Fault::Invalid)?;
+        let model = self.context.resolve(id)?.2;
+        if model.id != id || !model.confirmed {
             return Err(Fault::Restricted);
         }
-        if name == "plan_shrink" {
-            let check = self.context.shrink_check(&id)?;
-            if check.model_id != id
-                || check.parent_content_id != before.content_id
-                || check.execution
-            {
-                return Err(Fault::Changed);
-            }
-            let now = Timestamp::now().as_second();
-            return Ok(
-                json!({"action":"shrink","model_id":id,"model_bytes":before.total_bytes,
-                "plan_id":Uuid::now_v7().to_string(),"created_at":now,"expires_at":now+1800,
-                "effect":"costly","input_kind":check.input_kind,"eligible_precision":check.eligible_precision,
-                "weight_bytes":check.weight_bytes,"output_bytes":check.output_bytes,"workspace_bytes":check.workspace_bytes,
-                "permanent":false,"warnings":["tool_unavailable","quality_loss_possible"],"blocked":true,
-                "execution":false,"requires_approval":true,"preview_only":true}),
-            );
+        Ok(model)
+    }
+    fn shrink(&self, selection: ShrinkSelection) -> Result<Value> {
+        let id = selection.model_id;
+        let before = self.confirmed_model(&id)?;
+        let check = match selection.on.as_deref() {
+            Some(spec) => self.context.shrink_on(&id, Some(spec), selection.context)?,
+            None if selection.context.is_none() => self.context.inventory_shrink(&id)?,
+            None => return Err(Fault::Invalid),
+        };
+        if check.model_id != id
+            || check.parent_content_id != before.content_id
+            || check.original_bytes != before.total_bytes
+            || check.execution
+            || check
+                .target
+                .as_ref()
+                .is_some_and(|t| !t.hypothetical || selection.on.is_none())
+        {
+            return Err(Fault::Changed);
         }
+        let now = Timestamp::now().as_second();
+        let mut preview = json!({"action":"shrink","model_id":id,"model_bytes":before.total_bytes,
+            "plan_id":Uuid::now_v7().to_string(),"created_at":now,"expires_at":now+1800,
+            "effect":"costly","input_kind":check.input_kind,"eligible_precision":check.eligible_precision,
+            "weight_bytes":check.weight_bytes,"output_bytes":check.output_bytes,"workspace_bytes":check.workspace_bytes,
+            "permanent":false,"warnings":["tool_unavailable","quality_loss_possible"],"blocked":true,
+            "execution":false,"requires_approval":true,"preview_only":true});
+        if let Some(target) = check.target {
+            preview
+                .as_object_mut()
+                .ok_or(Fault::Invalid)?
+                .insert("target".into(), json!(target));
+        }
+        Ok(preview)
+    }
+    fn preview(&self, name: &str, selected: Selected, permanent: bool) -> Result<Value> {
+        let id = selected.model_id;
+        let before = self.confirmed_model(&id)?;
         let input = match name {
             "plan_copy" => {
                 let (path, expected) = self.destination.as_ref().ok_or(Fault::Restricted)?;
@@ -747,7 +778,10 @@ impl Look {
                     r.now,
                 )?
             }
-            "plan_check" | "plan_remove" | "plan_copy" | "plan_shrink" => self.preview(
+            "plan_shrink" => {
+                self.shrink(serde_json::from_value(args).map_err(|_| Fault::Invalid)?)?
+            }
+            "plan_check" | "plan_remove" | "plan_copy" => self.preview(
                 name,
                 serde_json::from_value(args).map_err(|_| Fault::Invalid)?,
                 false,

@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import time
 import select
+from shrink import gguf
 
 def exercise(root):
     env={"RELIQUARY_HOME":str(root/"home"),"RELIQUARY_OFFLINE":"1","HF_TOKEN":"token-sentinel"}
@@ -14,6 +15,7 @@ def exercise(root):
     src=root/"private-name"
     src.mkdir()
     (src/"private-file.txt").write_text("secret data")
+    (src/"private-file.gguf").write_bytes(gguf("weights",attention=True))
     cmd=["target/debug/rlq","--vault",vault]
     for args in [["vault","create"],["add",src]]:
         subprocess.run(cmd+args+["--yes"],env=env,check=True,capture_output=True,timeout=30)
@@ -81,9 +83,26 @@ def exercise(root):
                                                 dict(uses="private-name")],160):
                         assert "error" in call("plan_set",{"size":"4GB","uses":"code",**extra},idx)
                     selected={"model_id":item["model_id"]}
+                    schema=next(t["inputSchema"] for t in tools if t["name"]=="plan_shrink")
+                    assert set(schema["properties"])=={"model_id","on","context"}
+                    assert schema["required"]==["model_id"] and schema["additionalProperties"] is False
                     shrink=call("plan_shrink",selected,90)["result"]["structuredContent"]
                     assert shrink["preview_only"] and shrink["blocked"] and not shrink["execution"]
                     assert "parent_content_id" not in shrink
+                    assert shrink["eligible_precision"] and "target" not in shrink
+                    for n,host in enumerate(["4GB","3GB"],180):
+                        args=dict(selected,on=host,context=512)
+                        proposed=call("plan_shrink",args,n)["result"]["structuredContent"]
+                        cli=json.loads(subprocess.run(cmd+["--json","shrink",item["model_id"],"--dry-run",
+                            "--on",host,"--context","512"],env=env,capture_output=True,check=True,timeout=15).stdout)["data"]
+                        assert proposed["target"]==cli["target"] and proposed["target"]["hypothetical"]
+                        assert (proposed["target"]["weight_ceiling_bytes"]>0)==(host=="4GB")
+                        assert proposed["blocked"] and not proposed["execution"] and proposed["preview_only"]
+                        assert not {"parent_content_id","free_bytes","hardware","on"} & proposed.keys()
+                        assert "error" in call("apply_plan",dict(plan_id=proposed["plan_id"]),n+10)
+                    for n,bad in enumerate([dict(context=512),dict(on="detected"),dict(on="4GB",context=0),
+                            dict(on="4GB",context=4097),dict(on="4GB",path=str(root)),dict(probe=True)],200):
+                        assert "error" in call("plan_shrink",dict(selected,**bad),n)
                     assert "error" in call("plan_shrink",dict(selected,execute=True),91)
                     for n,(tool,args) in enumerate([("get_log",{}),("plan_add",{}),("plan_copy",selected)],100):
                         result=call(tool,args,n)

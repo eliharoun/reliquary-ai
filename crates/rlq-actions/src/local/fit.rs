@@ -691,7 +691,16 @@ impl Context {
         })
     }
 }
+enum ShrinkHost {
+    Local,
+    Hypothetical(Hardware),
+    Inventory,
+}
+
 impl Context {
+    pub(super) fn inventory_shrink(&self, selector: &str) -> Result<ShrinkCheck> {
+        self.inspect_shrink(selector, ShrinkHost::Inventory, None, None, None)
+    }
     pub fn shrink_check(&self, selector: &str) -> Result<ShrinkCheck> {
         self.shrink_on(selector, None, None)
     }
@@ -721,6 +730,22 @@ impl Context {
         output: Option<&str>,
         kit: Option<ShrinkTool<'_>>,
     ) -> Result<ShrinkCheck> {
+        let host = match on {
+            Some(spec) => ShrinkHost::Hypothetical(
+                Hardware::parse(spec).map_err(|_| Fault::HardwareDescription)?,
+            ),
+            None => ShrinkHost::Local,
+        };
+        self.inspect_shrink(selector, host, context, output, kit)
+    }
+    fn inspect_shrink(
+        &self,
+        selector: &str,
+        machine: ShrinkHost,
+        context: Option<u64>,
+        output: Option<&str>,
+        kit: Option<ShrinkTool<'_>>,
+    ) -> Result<ShrinkCheck> {
         if (output.is_some() || kit.is_some()) && self.caller != "cli"
             || output.is_some() && kit.is_some()
         {
@@ -733,10 +758,6 @@ impl Context {
         if context == Some(0) {
             return Err(Fault::Invalid);
         }
-        let hardware = on
-            .map(Hardware::parse)
-            .transpose()
-            .map_err(|_| Fault::HardwareDescription)?;
         let generation = self.open()?.generation(&self.vault)?;
         let (v, dir, m, c) = self.scan(selector)?;
         generation
@@ -841,7 +862,10 @@ impl Context {
         };
         let (unit, free_bytes) = v.staging.available()?;
         let mut target = None;
-        if eligible_precision && !v.staging.fat_file_limit()? {
+        if eligible_precision
+            && !matches!(machine, ShrinkHost::Inventory)
+            && !v.staging.fat_file_limit()?
+        {
             let primary = variants
                 .as_ref()
                 .ok()
@@ -864,9 +888,12 @@ impl Context {
                 }));
             }
             if facts.context.is_some() {
-                let host = match hardware {
-                    Some(h) => h,
-                    None => Hardware::detect().map_err(|_| Fault::Unsupported)?,
+                let (host, hypothetical) = match machine {
+                    ShrinkHost::Local => {
+                        (Hardware::detect().map_err(|_| Fault::Unsupported)?, false)
+                    }
+                    ShrinkHost::Hypothetical(host) => (host, true),
+                    ShrinkHost::Inventory => return Err(Fault::Restricted),
                 };
                 let parent = estimate(weight_bytes, 0, Some(facts), context, &host)
                     .map_err(|_| Fault::Invalid)?;
@@ -890,7 +917,7 @@ impl Context {
                         )?);
                     }
                     target = Some(ShrinkBudget {
-                        hypothetical: on.is_some(),
+                        hypothetical,
                         context: parent.context,
                         kv_bytes,
                         memory_ceiling_bytes,

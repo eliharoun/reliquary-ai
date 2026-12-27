@@ -515,6 +515,7 @@ shrink-conversion = Safetensors weights checked. No conversion kit was checked.
 shrink-kit-verified = Kit signatures, files and recovery data verified. Compatibility is untested. Nothing ran.
     Output size and temporary space are unknown. The original is unchanged.
 agent-shrink = Preview weight eligibility and size. Conversion is unavailable.
+agent-shrink-host = Preview weight eligibility. Supply on and optional context for a hypothetical budget. No hardware probe or conversion.
 agent-log = Disclose up to 50 recent action types in this vault, newest first.
 agent-copy = Preview one model on the approved backup drive. No writes.
 agent-add = Disclose the count and size of files in the approved folder.

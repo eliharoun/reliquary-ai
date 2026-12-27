@@ -1314,7 +1314,13 @@ these options. Each exposes additional data to the client.
   a preview of that exact snapshot. It discloses file count and byte estimates.
 
 The client cannot change those paths. A changed source requires a new
-session. A shrink preview is blocked until verified tools are available.
+session. With inventory permission, `plan_shrink` accepts a confirmed
+`model_id` to inspect weight eligibility without detecting local hardware.
+Supply `on` (for example `"4GB"`) and optionally `context` (for example
+`512`) to estimate the weight limit and repair costs on a hypothetical
+machine using the selected vault’s storage budget. A zero limit means no
+positive size fits. A missing target means no budget was calculated.
+The preview ID cannot authorise conversion.
 None of these flags grants access to apply, execute or contact a network.
 
 ### Review signed helper evaluations

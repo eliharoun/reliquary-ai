@@ -215,6 +215,14 @@ Hold the original private profile directory for each transfer reservation. Befor
 | apply_plan | Authorised job ID immediately. No raw command or destination override. |
 | cancel_job | Stop an authorised job under the same ownership rules and retain recoverable work. |
 
+MCP `plan_shrink` with a confirmed model ID checks the parent without
+probing local hardware. Accept optional hypothetical `on` and only with
+it an optional `context`. Use the same limits as the CLI and return the
+aggregate hypothetical target when available. Do not expose paths, content
+IDs, raw hardware descriptions or host memory. Keep this preview blocked
+and outside the approval store. The local helper keeps its model-ID-only
+schema. No plan permits tool selection, probing or conversion here.
+
 Store requested agent plans via a separate authorised local orchestration step after pure planning. Detached workers may continue after a client exits. Use authenticated private IPC, caller-scoped receipts, job progress, cancellation and recovery. No client can inspect or cancel another's job without permission. Stdout contains protocol only. Local logs are private and redacted. Stop the MCP transport within 400 ms of interrupt without corrupting active jobs.
 
 An MCP session holds its original private profile directory open if present. Its scope digest binds the vault ID, descriptor and physical root plus the private profile directory identity and local host ID, including absence. Check the scope before and after tool calls. Bind the same scope in the signed request and recheck it during approval, claim and worker authorisation. Copying the profile to another directory or changing host identity cannot transfer an approval. Old requests with vault-only scope require a new preview and approval. Historical requests from that older scope are ineligible for helper reuse.
