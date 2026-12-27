@@ -138,7 +138,9 @@ mod native {
             };
             absent()?;
             let generation = self.open()?.generation(&self.vault)?;
-            let report = self.provider_review(model, None, "ollama", false, None, None)?;
+            let (report, selection) =
+                self.provider_selection(model, None, "ollama", false, None, None)?;
+            let selection = selection.ok_or(Fault::Unsupported)?;
             let cost = report.provider.ok_or(Fault::Unsupported)?;
             if cost.tested_cli_version.as_ref() != Some(version) || report.run.model_id != *model {
                 return Err(Fault::Unsupported);
@@ -210,6 +212,7 @@ mod native {
             let peak = bound(root.available()?.0)?
                 .checked_add(stage)
                 .ok_or(Fault::Invalid)?;
+            self.verify_input(&v, &selection)?;
             if let Some((p, catalogue, local, lock)) = apply {
                 if !p.execution
                     || !p.network
@@ -234,7 +237,12 @@ mod native {
                         return Err(Fault::Cancelled);
                     }
                     lock.verify()?;
-                    if root.ollama_store()? != blobs {
+                    if root.ollama_store()? != blobs
+                        || self
+                            .local(false)?
+                            .is_none_or(|current| current.identity() != obj)
+                        || local.pin(v.id, check.pin.model)?.as_ref() != Some(&check.pin)
+                    {
                         return Err(Fault::Changed);
                     }
                     generation.verify().map_err(|_| Fault::Changed)?;
@@ -274,6 +282,7 @@ mod native {
                     if root.available()?.1 < bound(root.available()?.0)?.saturating_add(2 << 30) {
                         return Err(Fault::InsufficientSpace);
                     }
+                    self.verify_input(&v, &selection)?;
                     rlq_engine::supervision::import(
                         &tree,
                         &work,
@@ -298,6 +307,7 @@ mod native {
                     return Err(Fault::Damage);
                 }
                 valid()?;
+                self.verify_input(&v, &selection)?;
                 cleaned?;
                 attempt?;
             }

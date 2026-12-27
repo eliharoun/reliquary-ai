@@ -94,7 +94,8 @@ impl Context {
         .map_err(|_| Fault::Invalid)?;
         let tag = format!("reliquary/{id}:latest");
         let generation = self.open()?.generation(&self.vault)?;
-        let report = self.provider_review(model, context, "ollama", false, None, None)?;
+        let (report, selection) =
+            self.provider_selection(model, context, "ollama", false, None, None)?;
         if report
             .provider
             .and_then(|p| p.tested_cli_version)
@@ -104,6 +105,7 @@ impl Context {
         {
             return Err(Fault::Unsupported);
         }
+        let selection = selection.ok_or(Fault::Unsupported)?;
         let ctx = report.run.inputs.ok_or(Fault::Unsupported)?.context;
         let folder = host_path(folder.to_owned())?;
         separate(&folder, &self.home)?;
@@ -166,10 +168,17 @@ impl Context {
         {
             return Err(Fault::Restricted);
         }
+        self.verify_input(&v, &selection)?;
         approve(&tag, port())?;
         let flag = crate::transfer_cancellation();
         let cancelled = || flag.load(std::sync::atomic::Ordering::Acquire);
+        let rejected = std::cell::Cell::new(false);
         let verify = || -> Result<()> {
+            if rejected.replace(true) {
+                return Err(Fault::Changed);
+            }
+            self.verify_input(&v, &selection)?;
+            generation.verify().map_err(|_| Fault::Changed)?;
             running(id, &tag, &digest, ctx)?;
             if Directory::absolute(&folder)?.identity() != root.identity()
                 || Stamp::read(&dir.read_path(entry)?)? != stamp
@@ -183,10 +192,12 @@ impl Context {
                 }
             }
             dir.verify()?;
+            self.verify_input(&v, &selection)?;
             generation.verify().map_err(|_| Fault::Changed)?;
             if cancelled() {
                 return Err(Fault::Cancelled);
             }
+            rejected.set(false);
             Ok(())
         };
         verify()?;

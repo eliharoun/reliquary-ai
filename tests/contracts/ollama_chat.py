@@ -33,6 +33,9 @@ def exercise(root, vault, run, report, data, binary):
     args = ["run", "sample", "--engine", "ollama", "--provider-folder", store, "--provider-item", item]
     assert run(*args, "--dry-run")["provider"]["weight_match"]
     requests, chats = [], []
+    pin, = (root/"state").glob("*-"+report["model_id"]+".pin")
+    revoked = root/"revoked"
+    signature, = (vault/"models/sample").glob("*/repair/model.json.sig.copy")
 
     class Server(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -54,6 +57,10 @@ def exercise(root, vault, run, report, data, binary):
             if self.path == "/api/tags" and mode == "remote-tag":
                 row["remote_model"] = "untrusted"
             if self.path == "/api/ps":
+                if mode == "revoke" and requests.count("/api/ps")==2:
+                    pin.rename(revoked)
+                if mode == "seal" and requests.count("/api/ps")==2:
+                    signature.rename(revoked)
                 if mode == "rewrite" and requests.count("/api/ps")==2:
                     manifest.write_bytes(manifest.read_bytes())
                 if mode == "remote":
@@ -145,6 +152,18 @@ def exercise(root, vault, run, report, data, binary):
                     login, _ = post("session", dict(ticket=link.group(2).decode()), 204)
                     assert (login.getheader("x-rlq-history")=="review") == enabled
                     headers["Cookie"] = login.getheader("set-cookie").split(";")[0]
+                    if mode == "revoke-browser":
+                        before = len(chats)
+                        pin.rename(revoked)
+                        try:
+                            post("reply",dict(prompt="secret-prompt", turns=[]),503)
+                        finally:
+                            revoked.rename(pin)
+                        post("reply",dict(prompt="secret-prompt", turns=[]),503)
+                        assert len(chats) == before
+                        post("close",{},204)
+                        assert child.wait(timeout=12)==0
+                        return
                     turns = []
                     for prompt in ("browser-first","browser-second"):
                         _, reply = post("reply",dict(prompt=prompt, turns=turns),200)
@@ -171,6 +190,17 @@ def exercise(root, vault, run, report, data, binary):
                 requests.clear()
                 session(address+"\nsecret-prompt\n/quit")
                 assert not chats and requests
+            for mode, target in (("revoke",pin), ("seal",signature)):
+                requests.clear()
+                try:
+                    session(address+"\nsecret-prompt\n/quit")
+                    assert revoked.exists() and not chats, mode
+                finally:
+                    if revoked.exists():
+                        revoked.rename(target)
+            mode = "revoke-browser"
+            browser(False)
+            print("Removed pin and seal prevented prompt delivery. Restoring trust required a new browser session.")
             for mode in ("tool", "partial", "trailing", "fragment", "duplicate", "large"):
                 count = len(chats)
                 session(address+"\nsecret-prompt\n/quit")

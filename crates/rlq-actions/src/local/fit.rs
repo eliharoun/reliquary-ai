@@ -867,6 +867,19 @@ impl Context {
         folder: Option<&Path>,
         item: Option<&str>,
     ) -> Result<ProviderReview> {
+        self.provider_selection(selector, context, engine, connected, folder, item)
+            .map(|(report, _)| report)
+    }
+
+    pub(super) fn provider_selection(
+        &self,
+        selector: &str,
+        context: Option<u64>,
+        engine: &str,
+        connected: bool,
+        folder: Option<&Path>,
+        item: Option<&str>,
+    ) -> Result<(ProviderReview, Option<rlq_engine::inputs::InputReview>)> {
         use rlq_engine::provider::{Mode, Preview};
         let mode = match (engine, connected) {
             ("ollama", false) if folder.is_some() == item.is_some() => Mode::Ollama,
@@ -884,7 +897,8 @@ impl Context {
                 {
                     return Err(Fault::Invalid);
                 }
-                Ok(Directory::absolute(&path)?)
+                let dir = Directory::absolute(&path)?;
+                Ok((path, dir))
             })
             .transpose()?;
         let generation = self.open()?.generation(&self.vault)?;
@@ -892,13 +906,16 @@ impl Context {
         generation
             .verify_vault(&v, &self.vault)
             .map_err(|_| Fault::Changed)?;
-        let run = self.assess(&v, &dir, m.clone(), check, context)?;
+        let (run, selection) = self.assess_inputs(&v, &dir, m.clone(), check, context)?;
         generation.verify().map_err(|_| Fault::Changed)?;
         if !matches!(run.status, RunStatus::MissingRuntime) {
-            return Ok(ProviderReview {
-                run,
-                provider: None,
-            });
+            return Ok((
+                ProviderReview {
+                    run,
+                    provider: None,
+                },
+                None,
+            ));
         }
         let (record, _) = disk::metadata(&v, &dir)?;
         if record.pin().model.to_string() != m.id || record.pin().content != m.content_id {
@@ -951,7 +968,7 @@ impl Context {
         .ok_or(Fault::Unsupported)?;
         let weight_match = provider
             .as_ref()
-            .map(|root| rlq_source::import::weight_match(root, engine, item, digest))
+            .map(|(_, root)| rlq_source::import::weight_match(root, engine, item, digest))
             .transpose()?;
         if !plan.matches(dir.read_path(entry)?) {
             return Err(Fault::Damage);
@@ -960,20 +977,30 @@ impl Context {
         v.unchanged()?;
         generation.verify().map_err(|_| Fault::Changed)?;
         let tested_cli_version = rlq_engine::provider::tested_cli(mode).map(str::to_owned);
+        let selection = selection.ok_or(Fault::Changed)?;
+        self.verify_input(&v, &selection)?;
+        if let Some((path, root)) = provider
+            && Directory::absolute(&path)?.identity() != root.identity()
+        {
+            return Err(Fault::Changed);
+        }
         generation.verify().map_err(|_| Fault::Changed)?;
         let existing = weight_match == Some(true);
-        Ok(ProviderReview {
-            run,
-            provider: Some(ProviderCost {
-                engine: engine.into(),
-                weight_match,
-                weight_copy_bytes: if existing { 0 } else { plan.weight_copy_bytes },
-                requires_drive: !existing && plan.requires_drive,
-                installation_checked: tested_cli_version.is_some(),
-                tested_cli_version,
-                import_approved: false,
-            }),
-        })
+        Ok((
+            ProviderReview {
+                run,
+                provider: Some(ProviderCost {
+                    engine: engine.into(),
+                    weight_match,
+                    weight_copy_bytes: if existing { 0 } else { plan.weight_copy_bytes },
+                    requires_drive: !existing && plan.requires_drive,
+                    installation_checked: tested_cli_version.is_some(),
+                    tested_cli_version,
+                    import_approved: false,
+                }),
+            },
+            Some(selection),
+        ))
     }
 }
 

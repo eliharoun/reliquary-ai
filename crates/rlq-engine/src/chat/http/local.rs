@@ -2,11 +2,12 @@
 //! Never send an upstream key over the channel or retain queued prompts.
 use super::*;
 use std::sync::mpsc::sync_channel;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 type Event = Result<Value, Denied>;
 struct Work {
     body: Value,
+    ready: oneshot::Sender<Result<(), Denied>>,
     output: mpsc::Sender<Event>,
 }
 
@@ -53,11 +54,15 @@ where
                             return Err(Denied::Forbidden);
                         }
                         let (output, rx) = mpsc::channel(1);
+                        let (ready, accepted) = oneshot::channel();
                         send.try_send(Work {
+                            ready,
                             body: call.body.ok_or(Denied::BadRequest)?,
                             output,
                         })
                         .map_err(|_| Denied::Unavailable)?;
+                        // Resolve provider preflight before committing HTTP success.
+                        accepted.await.map_err(|_| Denied::Unavailable)??;
                         Ok(futures_util::stream::unfold(rx, |mut rx| async move {
                             rx.recv().await.map(|event| (event, rx))
                         }))
@@ -73,15 +78,23 @@ where
                 Ok(())
             })
         })?;
-        for Work { body, output } in recv {
+        for Work {
+            body,
+            ready,
+            output,
+        } in recv
+        {
             if output.is_closed() {
                 continue;
             }
             match generate(body, &|| output.is_closed()) {
                 Err(e) => {
-                    let _ = output.blocking_send(Err(e));
+                    let _ = ready.send(Err(e));
                 }
                 Ok(mut events) => {
+                    if ready.send(Ok(())).is_err() {
+                        continue;
+                    }
                     while !output.is_closed() {
                         let Some(event) = events.next() else { break };
                         let failed = event.is_err();
