@@ -170,7 +170,7 @@ def check_client_save(server, level, home, vault, product):
     assert file.read_bytes() == BODY
     assert product("check", file.parents[2].name, "--no-repair")["intact"]
 
-def replaced_claim(root,server):
+def changed_authority(root,server,change):
     delegation.BIN=BIN
     drive,home=root/"drive",root/"state"
     env=dict(HOME=str(root),RELIQUARY_HOME=str(home),
@@ -196,8 +196,17 @@ def replaced_claim(root,server):
                     pass
                 else:
                     raise AssertionError("No active claim")
-                copy.replace(path)
-                call("get_job",job,True)
+                if change=="claim":
+                    copy.replace(path)
+                    call("get_job",job,True)
+                else:
+                    kind="started" if change=="start" else "decision"
+                    decision=home/f"agent-{pid}.{kind}"
+                    if change=="remove":
+                        decision.unlink()
+                    else:
+                        shutil.copyfile(decision,copy)
+                        copy.replace(decision)
                 deadline=time.monotonic()+5
                 while True:
                     try:
@@ -212,10 +221,11 @@ def replaced_claim(root,server):
             assert server.payloads==1
         finally:
             server.resume.set()
-    print("Replaced worker claim stopped stalled download and retained reservation")
+    print("Stalled worker stopped with reservation retained:",change)
 
 if __name__=="__main__":
-    with fixture() as (root,s):
-        replaced_claim(root,s)
+    for change in ("remove","replace","start","claim"):
+        with fixture() as (root,s):
+            changed_authority(root,s,change)
     with fixture() as (root,s):
         trial(root,s)

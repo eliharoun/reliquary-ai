@@ -542,8 +542,7 @@ impl Review {
                 {
                     return Err(Fault::Changed);
                 }
-                lease.verify(current)?;
-                current.agent_put(self.id, Decision, b"applying")?;
+                lease.begin_apply(current)?;
                 *committing = true;
                 Ok(())
             },
@@ -675,10 +674,9 @@ pub(super) fn interrupted_charge(local: &Directory, id: Uuid, max: u64) -> Resul
     }
     // Once a transfer could have started, its last reported progress is
     // only a lower bound. Account for the full possible amount on a crash.
-    match optional(local.agent_read(id, Decision))?.as_deref() {
-        Some(b"failed" | b"cancelled") => Ok(0),
-        _ => Ok(max),
-    }
+    // A deleted applying record can be followed by a fresh cancellation.
+    // Only a signed measurement proves a smaller charge for a reservation.
+    Ok(max)
 }
 struct Meter<'a> {
     lease: &'a rlq_vault::fsx::WorkerLease,
@@ -816,4 +814,40 @@ impl Look {
             "missing_count":remote.missing.len(),"warnings":["cached_estimate","untrusted_source"]}),
         )
     }
+}
+
+#[test]
+fn late_cancellation_cannot_erase_unmeasured_bytes() -> Result<()> {
+    use AgentRecord::*;
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|_| Fault::Storage)?;
+    let id = Uuid::now_v7();
+    let name = format!("rlq-charge-{id}");
+    let dir = Directory::absolute(&root)?.mkdir(&name)?;
+    dir.agent_put(id, Request, b"fixture")?;
+    let claim = Claim {
+        job_id: Uuid::now_v7().to_string(),
+        caller: "test".into(),
+        hash: "a".repeat(64),
+        total: 75,
+        launch_by: 1,
+    };
+    dir.agent_put(
+        id,
+        Claimed,
+        &serde_json::to_vec(&claim).map_err(|_| Fault::Invalid)?,
+    )?;
+    let lease = dir.worker_lease(id, dir.launch_proof(id)?)?;
+    lease.begin_apply(&dir)?;
+    std::fs::remove_file(root.join(&name).join(format!("agent-{id}.decision")))
+        .map_err(|_| Fault::Storage)?;
+    dir.agent_put(id, Decision, b"cancelled")?;
+    assert!(lease.verify(&dir).is_err());
+    drop(lease);
+    assert_eq!(interrupted_charge(&dir, id, 75)?, 75);
+    dir.agent_put(id, Measured, &13u64.to_be_bytes())?;
+    assert_eq!(interrupted_charge(&dir, id, 75)?, 13);
+    std::fs::remove_dir_all(root.join(name)).map_err(|_| Fault::Storage)?;
+    Ok(())
 }

@@ -234,6 +234,11 @@ stamp and private permissions before and after writing the signed start.
 New local start records bind the profile and stamp. Previously signed
 literal `started` records remain readable for historical jobs only.
 An older launch proof cannot start a new worker.
+Keep the verified signed start open and bind the signed applying decision
+to its open file when the worker wins the cancellation race. Check both
+names, permissions and stamps on subsequent lease checks. On interruption
+charge an outstanding reservation at its maximum unless a signed measurement
+exists. A cancellation alone cannot prove that no bytes arrived.
 
 Recheck the held lease during preflight, at the decision, at transfer
 callbacks, during stalled HTTPS reads and before measurement and outcome

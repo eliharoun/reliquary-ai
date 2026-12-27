@@ -1548,11 +1548,41 @@ pub struct WorkerLease {
     id: uuid::Uuid,
     stamp: Stamp,
     profile: Object,
+    started: std::sync::OnceLock<(File, Stamp)>,
+    applying: std::sync::OnceLock<(File, Stamp)>,
 }
 impl WorkerLease {
+    fn bind(
+        &self,
+        dir: &Directory,
+        kind: AgentRecord,
+        body: &[u8],
+        held: &std::sync::OnceLock<(File, Stamp)>,
+    ) -> Result<()> {
+        self.verify(dir)?;
+        dir.agent_put(self.id, kind, body)?;
+        let file = dir.read(&kind.name(self.id))?;
+        let stamp = Stamp::read(&file)?;
+        ensure(dir.agent_read(self.id, kind)? == body)?;
+        held.set((file, stamp)).map_err(|_| INVALID)?;
+        self.verify(dir)
+    }
+    pub fn begin_apply(&self, dir: &Directory) -> Result<()> {
+        ensure(self.started.get().is_some() && self.applying.get().is_none())?;
+        self.bind(dir, AgentRecord::Decision, b"applying", &self.applying)
+    }
     pub fn verify(&self, dir: &Directory) -> Result<()> {
         dir.verify()?;
         dir.check_private_file(&AgentRecord::Claimed.name(self.id), &self.lock.0)?;
+        for (kind, held) in [
+            (AgentRecord::Started, &self.started),
+            (AgentRecord::Decision, &self.applying),
+        ] {
+            if let Some((file, stamp)) = held.get() {
+                dir.check_private_file(&kind.name(self.id), file)?;
+                ensure(Stamp::read(file)? == *stamp)?;
+            }
+        }
         ensure(dir.identity() == self.profile && Stamp::read(&self.lock.0)? == self.stamp)
     }
 }
@@ -1600,10 +1630,15 @@ impl Directory {
             stamp,
             profile: self.identity(),
             id,
+            started: Default::default(),
+            applying: Default::default(),
         };
-        lease.verify(self)?;
-        self.agent_put(id, AgentRecord::Started, &self.claim_binding(stamp)?)?;
-        lease.verify(self)?;
+        lease.bind(
+            self,
+            AgentRecord::Started,
+            &self.claim_binding(stamp)?,
+            &lease.started,
+        )?;
         Ok(lease)
     }
     pub fn worker_started(&self, id: uuid::Uuid) -> Result<bool> {
