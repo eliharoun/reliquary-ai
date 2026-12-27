@@ -35,39 +35,13 @@ const BAD: Failure = Failure::io(io::ErrorKind::InvalidData);
 fn ensure(ok: bool) -> Result<()> {
     if ok { Ok(()) } else { Err(BAD) }
 }
-impl From<scan::Error> for Failure {
-    fn from(e: scan::Error) -> Self {
-        match e {
-            scan::Error::Io(k) => Failure::io(k),
-            scan::Error::Os(n) => io::Error::from_raw_os_error(n).into(),
-            scan::Error::Cancelled => Failure::io(io::ErrorKind::Interrupted),
-            _ => BAD,
-        }
-    }
-}
 impl From<Failure> for scan::Error {
     fn from(e: Failure) -> Self {
         e.2.map_or(Self::Io(e.0), Self::Os)
     }
 }
-fn maybe<T>(r: Result<T>) -> Result<Option<T>> {
-    match r {
-        Ok(v) => Ok(Some(v)),
-        Err(Failure(io::ErrorKind::NotFound, ..)) => Ok(None),
-        Err(e) => Err(e),
-    }
-}
-fn limited(dir: &Directory, path: &str, max: u64) -> Result<Option<Vec<u8>>> {
-    let Some(f) = maybe(dir.read_path(path))? else {
-        return Ok(None);
-    };
-    let stamp = Stamp::read(&f)?;
-    ensure(stamp.len <= max)?;
-    let mut v = Vec::new();
-    (&f).take(max + 1).read_to_end(&mut v)?;
-    ensure(stamp == Stamp::read(&f)? && v.len() as u64 == stamp.len)?;
-    Ok(Some(v))
-}
+pub use crate::proof::Proof;
+use crate::proof::{EvidenceFiles, check_acceptance, limited, maybe};
 /// Digest exactly the observed bytes through the handle used for parsing.
 pub fn checked_digest(file: File, stamp: Stamp) -> Result<String> {
     Ok(hex_digest(digest_prefix(file, stamp, stamp.len)?))
@@ -1910,25 +1884,6 @@ pub fn recovery_acceptance(v: &Vault, pin: &Pin) -> Result<Option<Vec<u8>>> {
     Ok(bytes)
 }
 
-fn check_acceptance(raw: &[u8], pin: &Pin, key: &str) -> Result<()> {
-    records::verify_acceptance(raw, pin, key, key).map_err(|_| BAD)?;
-    let doc = records::parse(raw).map_err(|_| BAD)?;
-    ensure(
-        doc.as_object().is_some_and(|o| o.len() == 3)
-            && serde_json::to_vec(&doc).map_err(|_| BAD)? == raw,
-    )
-}
-
-// Local export inventory for accidental loss. The signed seal and acceptance
-// remain authoritative. Older evidence folders have no inventory.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct EvidenceFiles {
-    guide_sha256: String,
-    with_index: bool,
-    acceptance_sha256: Option<String>,
-}
-
 /// Original locations from the approved standalone restore request.
 pub struct RestorePaths<'a> {
     pub model: &'a str,
@@ -1978,75 +1933,7 @@ fn check_standalone(dir: &Directory, approved: &Check) -> Result<()> {
     ensure(standalone_observation(dir, &observations(dir)?, &tree)? == approved.observation)
 }
 
-pub struct Proof {
-    pub identity_sha256: String,
-    descriptor: Option<String>,
-    acceptance: Option<Vec<u8>>,
-    pub pin: Pin,
-    pub key: String,
-    reference: Reference,
-}
 impl Proof {
-    pub fn read(folder: &Directory) -> Result<Self> {
-        let raw = limited(folder, "identity.json", 4096)?.ok_or(BAD)?;
-        let value = records::parse(&raw).map_err(|_| BAD)?;
-        let pin: Pin =
-            serde_json::from_value(value.get("pin").ok_or(BAD)?.clone()).map_err(|_| BAD)?;
-        let key = value
-            .get("public_key")
-            .and_then(|s| s.as_str())
-            .ok_or(BAD)?
-            .to_string();
-        let record = limited(folder, "model.json", 16 << 20)?.ok_or(BAD)?;
-        let signature = limited(folder, "model.json.sig", 1024)?.ok_or(BAD)?;
-        let reference = Reference::new(
-            pin.vault,
-            &key,
-            &record,
-            std::str::from_utf8(&signature).map_err(|_| BAD)?,
-            Some(&pin),
-        )?;
-        let manifest = records::Manifest::read(&record).map_err(|_| BAD)?;
-        ensure(
-            limited(folder, "SHA256SUMS", 16 << 20)?.as_deref() == Some(manifest.sums.as_bytes()),
-        )?;
-        let index = maybe(folder.read("index.bin"))?;
-        let acceptance = limited(folder, "acceptance.json", 4096)?;
-        if let Some(raw) = &acceptance {
-            check_acceptance(raw, &pin, &key)?;
-        }
-        if let Some(files) = value.get("export_files") {
-            let files: EvidenceFiles = serde_json::from_value(files.clone()).map_err(|_| BAD)?;
-            let guide = limited(folder, "README.txt", 65536)?.ok_or(BAD)?;
-            ensure(
-                files.guide_sha256 == records::digest(&guide)
-                    && files.with_index == index.is_some()
-                    && files.acceptance_sha256 == acceptance.as_deref().map(records::digest),
-            )?;
-        }
-        if let Some(file) = index {
-            let stamp = Stamp::read(&file)?;
-            ensure(stamp.len == manifest.layout.index_bytes())?;
-            ensure(
-                manifest
-                    .data
-                    .pointer("/repair/index_sha256")
-                    .and_then(|v| v.as_str())
-                    == Some(checked_digest(file, stamp)?.as_str()),
-            )?;
-        }
-        Ok(Self {
-            identity_sha256: records::digest(&raw),
-            descriptor: value
-                .get("vault_descriptor_sha256")
-                .and_then(|x| x.as_str())
-                .map(str::to_owned),
-            acceptance,
-            pin,
-            key,
-            reference,
-        })
-    }
     /// Match all authority to one externally retained identity digest. The
     /// descriptor is meaningful only through this independently supplied value.
     pub fn inspect_adoption(&self, expected: &str, v: &Vault, dir: &Directory) -> Result<Check> {

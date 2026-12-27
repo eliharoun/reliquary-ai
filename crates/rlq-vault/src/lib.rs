@@ -11,3 +11,8 @@ pub mod layout;
 
 #[cfg(any(unix, windows))]
 pub mod kit;
+
+#[cfg(any(unix, windows))]
+mod proof;
+#[cfg(any(unix, windows))]
+pub use proof::verify_export;

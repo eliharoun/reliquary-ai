@@ -353,7 +353,7 @@ impl Identity {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn acceptance_statement(pin: &Pin) -> Value {
     serde_json::json!([
         "rlq-accept-v1",
@@ -364,7 +364,7 @@ fn acceptance_statement(pin: &Pin) -> Value {
         pin.fingerprint
     ])
 }
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn verify_acceptance(
     raw: &[u8],
     pin: &Pin,

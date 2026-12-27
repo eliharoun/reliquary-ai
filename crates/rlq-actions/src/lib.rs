@@ -129,3 +129,28 @@ pub fn verify_programs(
 ) -> Result<rlq_vault::kit::programs::Observation> {
     rlq_vault::kit::programs::verify(&root, &evidence, signer).map_err(|_| Fault::UnknownIdentity)
 }
+
+#[cfg(any(unix, windows))]
+fn evidence_error(e: rlq_vault::fsx::Failure) -> Fault {
+    if e.0 == std::io::ErrorKind::InvalidData {
+        Fault::Damage
+    } else {
+        e.into()
+    }
+}
+
+#[cfg(any(unix, windows))]
+pub fn verify_evidence(folder: &str) -> Result<serde_json::Value> {
+    let path = std::path::Path::new(folder);
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|p| matches!(p, std::path::Component::ParentDir))
+    {
+        return Err(Fault::Invalid);
+    }
+    let (pin, identity_sha256) = rlq_vault::verify_export(path).map_err(evidence_error)?;
+    Ok(
+        serde_json::json!({"pin":pin,"identity_sha256":identity_sha256,"signature_valid":true,"identity_confirmed":false}),
+    )
+}

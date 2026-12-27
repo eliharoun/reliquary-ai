@@ -2098,6 +2098,20 @@ pub fn main() -> ExitCode {
             let report = verify_programs(o.vault.ok_or(Fault::Invalid)?, from, &verify_key)?;
             return Ok((0, success(action, json!(report), &[t("programs-boundary")])));
         }
+        #[cfg(windows)]
+        if let Some(Cmd::Recovery {
+            action: Recovery::Verify { ref folder },
+        }) = o.command
+        {
+            action = "recovery.verify";
+            if o.yes || o.dry_run || o.permanently || o.apply_plan.is_some() || o.kit.is_some() {
+                return Err(Fault::Invalid);
+            }
+            return Ok((
+                0,
+                success(action, verify_evidence(folder)?, &[t("independent")]),
+            ));
+        }
         #[cfg(unix)]
         {
             local::dispatch(o, &mut action)

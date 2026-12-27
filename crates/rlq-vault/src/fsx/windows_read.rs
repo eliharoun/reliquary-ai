@@ -194,15 +194,22 @@ impl Directory {
             Ok(())
         })?;
         if !exact {
-            return Err(BAD);
+            return Err(Failure::io(io::ErrorKind::NotFound));
         }
         let mut opts = fs_at::OpenOptions::default();
         opts.read(true).follow(false);
         let handle = if directory {
-            opts.open_dir_at(&self.file, name)?
+            opts.open_dir_at(&self.file, name)
         } else {
-            opts.open_at(&self.file, name)?
-        };
+            opts.open_at(&self.file, name)
+        }
+        .map_err(|err| {
+            if err.kind() == io::ErrorKind::NotFound {
+                BAD
+            } else {
+                err.into()
+            }
+        })?;
         let (id, _) = info(&handle, directory)?;
         if id.0 != self.ids.first().ok_or(BAD)?.0 || self.ids.contains(&id) {
             return Err(BAD);

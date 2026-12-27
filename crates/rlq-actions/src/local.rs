@@ -51,6 +51,7 @@ pub use pack::pack_input;
 pub(crate) mod planner;
 mod wishes;
 use crate::contract::*;
+use crate::evidence_error;
 use jiff::Timestamp;
 use rlq_vault::{
     disk::{self, Check},
@@ -3546,13 +3547,6 @@ impl Context {
 fn physical(s: &str) -> Result<Directory> {
     Ok(Directory::absolute(&host_path(s.into())?)?)
 }
-fn evidence_error(e: Failure) -> Fault {
-    if e.0 == ErrorKind::InvalidData {
-        Fault::Damage
-    } else {
-        e.into()
-    }
-}
 fn evidence_location(v: &Vault, dest: &Directory) -> Result<EvidenceStorage> {
     Ok(if dest.identity().device == v.root.identity().device {
         EvidenceStorage::SameVolume
@@ -3561,12 +3555,6 @@ fn evidence_location(v: &Vault, dest: &Directory) -> Result<EvidenceStorage> {
     } else {
         EvidenceStorage::Unconfirmed
     })
-}
-pub fn verify_evidence(folder: &str) -> Result<serde_json::Value> {
-    let proof = disk::Proof::read(&physical(folder)?).map_err(evidence_error)?;
-    Ok(
-        serde_json::json!({"pin":proof.pin,"identity_sha256":proof.identity_sha256,"signature_valid":true,"identity_confirmed":false}),
-    )
 }
 fn validate_identity_digest(identity_sha256: &str) -> Result<()> {
     if identity_sha256.len() != 64
