@@ -1,4 +1,4 @@
-//! Translate only the tool-disabled Claude Code 2.1.153 Messages envelope.
+//! Translate only the tool-disabled Claude Code 2.1.153 and 2.1.358 Messages envelopes.
 //! The gateway authenticates the route and model first, then revalidates the result.
 use super::Denied::{self, Unsupported};
 use serde_json::Value;
@@ -62,6 +62,24 @@ pub(super) fn normalize(data: &mut Value) -> Result<(), Denied> {
     if !(1..=1024).contains(&messages.len()) {
         return Err(Unsupported);
     }
+    // The 2.1.358 single-print client appends environment details in a
+    // separate message. Discard the whole trailer. Never promote its text
+    // to a system instruction or forward it as part of the user prompt.
+    if let [user, trailer] = messages.as_slice()
+        && user.get("role").and_then(Value::as_str) == Some("user")
+        && trailer.get("role").and_then(Value::as_str) == Some("system")
+        && trailer.as_object().is_some_and(|m| m.len() == 2)
+        && trailer
+            .get("content")
+            .and_then(Value::as_str)
+            .is_some_and(|s| {
+                s.len() <= 16384
+                    && s.strip_prefix("# Environment\n")
+                        .is_some_and(|rest| !rest.trim().is_empty())
+            })
+    {
+        messages.pop();
+    }
     for msg in messages {
         if !matches!(
             msg.get("role").and_then(Value::as_str),
@@ -105,6 +123,37 @@ fn scoped_text_translation() -> Result<(), Denied> {
         Some(json!({"model":"demo","max_tokens":2048,"stream":true,
         "system":"sys","messages":[{"role":"user","content":"one\n\ntwo"}]}))
     );
+    // 2.1.358 adds a trailing environment description outside the typed blocks.
+    let mut with_environment = doc.clone();
+    let messages = with_environment
+        .get_mut("messages")
+        .and_then(Value::as_array_mut)
+        .ok_or(Unsupported)?;
+    let trailer = json!({"role":"system","content":"# Environment\nprivate-machine-details"});
+    messages.push(trailer.clone());
+    assert_eq!(call(path, &with_environment)?.body, request.body);
+    for bad in [
+        json!({"role":"system","content":"other"}),
+        json!({"role":"system","content":"# Environment\n"}),
+        json!({"role":"system","content":format!("# Environment\n{}", "x".repeat(16384))}),
+        json!({"role":"system","content":"# Environment\nprivate","extra":true}),
+        json!({"role":"assistant","content":"# Environment\nprivate"}),
+        json!({"role":"system","content":[{"type":"tool_use"}]}),
+    ] {
+        let mut changed = with_environment.clone();
+        *changed.pointer_mut("/messages/1").ok_or(Unsupported)? = bad;
+        assert!(call(path, &changed).is_err());
+    }
+    for bad in [
+        json!([trailer]),
+        json!([trailer, doc.pointer("/messages/0")]),
+        json!([doc.pointer("/messages/0"), trailer, trailer]),
+        json!([{"role":"assistant","content":[{"type":"text","text":"a"}]},trailer]),
+    ] {
+        let mut changed = with_environment.clone();
+        *changed.get_mut("messages").ok_or(Unsupported)? = bad;
+        assert!(call(path, &changed).is_err());
+    }
     for target in [
         "/v1/messages",
         "/v1/messages?beta=true&x=1",

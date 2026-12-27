@@ -41,9 +41,9 @@ with tempfile.TemporaryDirectory() as tmp:
         return json.loads(subprocess.run([cli,"--vault",vault,"--json",*args],cwd=root,env=env,capture_output=True,check=True,timeout=45).stdout)["data"]
     version=client("--version").strip()
     mode=sys.argv[2:]
-    if not __debug__ or mode not in ([],["--legacy"],["--route"],["--jobs"]):
+    if not __debug__ or mode not in ([],["--legacy"],["--route"],["--jobs"],["--legacy","--route"]):
         raise ValueError("Expected registration, --legacy, --route or --jobs with assertions enabled")
-    expected = "2.1.153" if mode in (["--legacy"],["--route"]) else "2.1.358"
+    expected = "2.1.153" if "--legacy" in mode else "2.1.358"
     assert version==expected+" (Claude Code)",version
     help_text=client("mcp","add","--help")
     assert "--scope" in help_text and "--transport" in help_text
@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory() as tmp:
         from claude_jobs import exercise
         exercise(root,vault,cli,env,product,client)
         sys.exit(0)
-    if mode==["--route"]:
+    if "--route" in mode:
         from claude_route import exercise
         exercise(root,product,client)
         sys.exit(0)

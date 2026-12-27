@@ -64,6 +64,11 @@ fn exercise(route: &'static str) -> io::Result<()> {
                             assert!(doc.get("max_tokens").is_some_and(|v| v == 2048));
                             assert!(doc.get("system").is_some_and(|v| v.is_string()));
                             assert!(
+                                doc.get("messages")
+                                    .and_then(serde_json::Value::as_array)
+                                    .is_some_and(|rows| rows.len() == 1)
+                            );
+                            assert!(
                                 doc.pointer("/messages/0/content")
                                     .and_then(|v| v.as_str())
                                     .is_some_and(|v| v.ends_with("Return the fixture marker."))
