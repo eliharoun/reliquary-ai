@@ -46,30 +46,33 @@ pub fn device_memory(line: &str) -> Result<(u64, u64), Error> {
     memory(total, free)
 }
 
-/// Require a completed stream. Validate even rows after the selected device.
-fn select(raw: &[u8], id: &str) -> Result<(u64, u64), Error> {
-    if raw.len() > LIMIT || !raw.ends_with(b"\n") || id.len() > 16 {
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub struct DeviceMemory {
+    pub id: String,
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+}
+
+/// Parse the entire listing before releasing even one row. Labels do not
+/// leave the parser and backend-local IDs never imply distinct hardware.
+pub fn inventory(raw: &[u8]) -> Result<Vec<DeviceMemory>, Error> {
+    if raw.len() > LIMIT || !raw.ends_with(b"\n") {
         return Err(Error::Invalid);
     }
     let mut rows = std::str::from_utf8(raw)
         .map_err(|_| Error::Invalid)?
-        .lines();
-    let csv = id.strip_prefix("nvidia");
-    let key = if let Some(n) = csv {
-        index(n)?;
-        n
-    } else {
-        if rows.next() != Some("Available devices:") {
-            return Err(Error::Invalid);
-        }
-        id
-    };
+        .lines()
+        .peekable();
+    let csv = rows.peek() != Some(&"Available devices:");
+    if !csv {
+        rows.next();
+    }
     let mut devices = BTreeMap::new();
     for line in rows {
         if devices.len() >= 32 || line.len() > 514 {
             return Err(Error::Invalid);
         }
-        let (name, pair) = if csv.is_some() {
+        let (name, pair) = if csv {
             let mut fields = line.split(',').map(|field| field.trim_matches(' '));
             let name = fields.next().ok_or(Error::Invalid)?;
             index(name)?;
@@ -80,17 +83,38 @@ fn select(raw: &[u8], id: &str) -> Result<(u64, u64), Error> {
             if fields.next().is_some() {
                 return Err(Error::Invalid);
             }
-            (name, pair)
+            (format!("nvidia{name}"), pair)
         } else {
             let line = line.strip_prefix("  ").ok_or(Error::Invalid)?;
             let name = line.split_once(": ").ok_or(Error::Invalid)?.0;
-            (name, device_memory(line)?)
+            (name.to_owned(), device_memory(line)?)
         };
         if devices.insert(name, pair).is_some() {
             return Err(Error::Invalid);
         }
     }
-    devices.get(key).copied().ok_or(Error::Unknown)
+    if devices.is_empty() {
+        return Err(Error::Invalid);
+    }
+    Ok(devices
+        .into_iter()
+        .map(|(id, (total_bytes, free_bytes))| DeviceMemory {
+            id,
+            total_bytes,
+            free_bytes,
+        })
+        .collect())
+}
+
+fn select(raw: &[u8], id: &str) -> Result<(u64, u64), Error> {
+    if id.len() > 16 {
+        return Err(Error::Invalid);
+    }
+    inventory(raw)?
+        .into_iter()
+        .find(|row| row.id == id)
+        .map(|row| (row.total_bytes, row.free_bytes))
+        .ok_or(Error::Unknown)
 }
 
 impl Hardware {
@@ -104,18 +128,32 @@ impl Hardware {
         {
             return Err(Error::Invalid);
         }
-        let (total, free) = select(raw, id)?;
         let (kind, system) = match description.split_once('+') {
             Some((kind, _)) if kind.trim().is_empty() => return Err(Error::Invalid),
             Some((kind, system)) => (kind.trim().to_ascii_lowercase(), system.trim()),
             None => (String::new(), description),
         };
-        let mut host = Self::parse(system)?;
-        if host.graphics_profile.is_some() {
+        let host = Self::parse(system)?;
+        let placement = match (kind.as_str(), host.unified) {
+            ("", true) => "unified",
+            (name @ ("dedicated" | "integrated"), false) => name,
+            _ => return Err(Error::Invalid),
+        };
+        host.with_listing(placement, id, raw)
+    }
+
+    pub fn with_listing(self, placement: &str, id: &str, raw: &[u8]) -> Result<Self, Error> {
+        let (total, free) = select(raw, id)?;
+        let mut host = self;
+        if host.graphics_profile.is_some()
+            || host.shared_graphics_limit.is_some()
+            || host.graphics_bytes != 0
+            || host.graphics_free_bytes.is_some()
+        {
             return Err(Error::Invalid);
         }
-        match (kind.as_str(), host.unified, id.starts_with("Metal")) {
-            ("", true, true) => {
+        match (placement, host.unified, id.starts_with("Metal")) {
+            ("unified", true, true) => {
                 host.shared_graphics_limit = Some(free.min(host.total_bytes));
             }
             ("integrated", false, false) => {
@@ -174,6 +212,28 @@ mod tests {
         }
         Ok(())
     }
+    #[test]
+    fn supplied_device_never_stacks_or_replaces_system_memory() -> Result<(), Error> {
+        let raw = b"0, 24576, 12800\n1, 8192, 2048\n";
+        let mut pc = Hardware::parse("16GB PC")?;
+        pc.available_bytes = Some(3 << 30);
+        let host = pc.with_listing("dedicated", "nvidia1", raw)?;
+        assert_eq!(host.available_bytes, Some(3 << 30));
+        assert_eq!(host.graphics_bytes, 8 << 30);
+        assert_eq!(host.graphics_free_bytes, Some(2 << 30));
+        assert!(host.with_listing("dedicated", "nvidia0", raw).is_err());
+        let integrated = Hardware::parse("16GB PC")?.with_listing("integrated", "nvidia1", raw)?;
+        assert_eq!(integrated.graphics_bytes, 0);
+        assert!(
+            integrated
+                .with_listing("dedicated", "nvidia0", raw)
+                .is_err()
+        );
+        let mac = Hardware::parse("16GB Mac")?;
+        assert!(mac.with_listing("dedicated", "nvidia0", raw).is_err());
+        Ok(())
+    }
+
     #[test]
     fn shared_memory_only_tightens_the_existing_budget() -> Result<(), Error> {
         let raw = b"Available devices:\n  Metal0: label (32768 MiB, 30000 MiB free)\n";

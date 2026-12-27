@@ -190,8 +190,12 @@ enum Cmd {
         model: Option<String>,
         #[arg(long)]
         on: Option<String>,
-        #[arg(long, requires = "on", conflicts_with = "remember")]
+        #[arg(long, conflicts_with = "remember")]
         device_stdin: Option<String>,
+        #[arg(long, requires="device_stdin", conflicts_with="on",value_parser=["integrated","dedicated","unified"])]
+        device_memory: Option<String>,
+        #[arg(long,conflicts_with_all=["model","context","on","device_stdin","device_memory","remember"])]
+        list_devices_stdin: bool,
         #[arg(long)]
         context: Option<u64>,
     },
@@ -1281,9 +1285,31 @@ fn text(data: &Value) -> String {
         lines.extend(full_date(data));
         return lines.join("\n");
     }
+    if let Some(rows) = data.get("devices").and_then(Value::as_array) {
+        let mut lines = vec![t("fit-listed")];
+        for row in rows {
+            if let (Some(id), Some(total), Some(free)) = (
+                row.get("id").and_then(Value::as_str),
+                row.get("total_bytes").and_then(Value::as_u64),
+                row.get("free_bytes").and_then(Value::as_u64),
+            ) {
+                lines.push(format!(
+                    "{}  {}  {}  {}  {}",
+                    safe(id),
+                    t("fit-listed-total"),
+                    memory_size(total),
+                    t("fit-listed-free"),
+                    memory_size(free)
+                ));
+            }
+        }
+        return lines.join("\n");
+    }
     if let Some(rows) = data.get("estimates").and_then(Value::as_array) {
         let mut out = t("fit-estimate");
-        if data.get("hypothetical").and_then(Value::as_bool) == Some(true) {
+        if let Some(id) = data.get("supplied_device").and_then(Value::as_str) {
+            out.push_str(&format!("\n{}  {}", t("fit-listed-local"), safe(id)));
+        } else if data.get("hypothetical").and_then(Value::as_bool) == Some(true) {
             out.push_str(&format!("\n{}", t("fit-hypothetical")));
         }
         if let Some(profile) = data

@@ -804,7 +804,7 @@ pub struct JournalReport {
     pub incomplete: bool,
 }
 pub fn schemas() -> serde_json::Value {
-    serde_json::json!({"backup_report":schemars::schema_for!(BackupReport),"journal":schemars::schema_for!(JournalReport),"evidence":schemars::schema_for!(BTreeMap<String,FileEvidence>),"ask_reply":crate::reply_schema(),"shrink":schemars::schema_for!(ShrinkCheck),"space_plan":schemars::schema_for!(SpacePlan),"drill":schemars::schema_for!(Drill),"provider_review":schemars::schema_for!(ProviderReview),"run":schemars::schema_for!(RunCheck),"fit":schemars::schema_for!(FitReport),"checks":schemars::schema_for!(Vec<HistoricalCheck>),"unfinished":schemars::schema_for!(Vec<Unfinished>),"discovery":schemars::schema_for!(Discovery),"protection":schemars::schema_for!(Vec<Protection>),"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection":schemars::schema_for!(Inspection)})
+    serde_json::json!({"backup_report":schemars::schema_for!(BackupReport),"journal":schemars::schema_for!(JournalReport),"evidence":schemars::schema_for!(BTreeMap<String,FileEvidence>),"ask_reply":crate::reply_schema(),"shrink":schemars::schema_for!(ShrinkCheck),"space_plan":schemars::schema_for!(SpacePlan),"drill":schemars::schema_for!(Drill),"provider_review":schemars::schema_for!(ProviderReview),"run":schemars::schema_for!(RunCheck),"device_inventory":schemars::schema_for!(DeviceInventory),"fit":schemars::schema_for!(FitReport),"checks":schemars::schema_for!(Vec<HistoricalCheck>),"unfinished":schemars::schema_for!(Vec<Unfinished>),"discovery":schemars::schema_for!(Discovery),"protection":schemars::schema_for!(Vec<Protection>),"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection":schemars::schema_for!(Inspection)})
 }
 
 use std::collections::BTreeMap;
@@ -1016,7 +1016,20 @@ pub struct HistoricalFault {
 }
 
 #[derive(Serialize, JsonSchema)]
+pub struct DeviceInventory {
+    pub devices: Vec<rlq_fit::DeviceMemory>,
+}
+pub fn device_inventory(input: impl std::io::Read) -> Result<DeviceInventory> {
+    let data = rlq_fit::read_listing(input).map_err(|_| Fault::DeviceListing)?;
+    Ok(DeviceInventory {
+        devices: rlq_fit::inventory(&data).map_err(|_| Fault::DeviceListing)?,
+    })
+}
+
+#[derive(Serialize, JsonSchema)]
 pub struct FitReport {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub supplied_device: Option<String>,
     pub hardware: rlq_fit::Hardware,
     pub estimates: Vec<FitRow>,
     pub hypothetical: bool,

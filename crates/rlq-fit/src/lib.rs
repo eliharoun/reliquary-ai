@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 mod devices;
-pub use devices::{device_memory, read_listing};
+pub use devices::{DeviceMemory, device_memory, inventory, read_listing};
 mod profiles;
 #[cfg(test)]
 mod tests;

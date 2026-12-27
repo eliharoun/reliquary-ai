@@ -160,6 +160,43 @@ def exercise(root):
         local=run(binary,"fit","sample","--context","512")
         assert local["estimates"][0]["estimate"]["context"]==512
         assert local["hardware"]["total_bytes"]>0
+        def inventory(raw, *args, code=0, plain=False):
+            proc=subprocess.run([Path("target/debug")/binary,"--plain" if plain else "--json","fit",
+                                 "--list-devices-stdin",*args],env=env,input=raw,capture_output=True,timeout=20)
+            assert proc.returncode==code,(proc.returncode,proc.stdout[:350])
+            assert b"PRIVATE" not in proc.stdout+proc.stderr
+            if not code:
+                return proc.stdout if plain else json.loads(proc.stdout)["data"]["devices"]
+        rows=inventory(listing)
+        assert {x["id"] for x in rows}=={"Vulkan0","CUDA0"}
+        assert all(x["total_bytes"]==16368<<20 for x in rows)
+        assert inventory(b"2, 8192, 4096\n")==[dict(id="nvidia2",total_bytes=8192<<20,free_bytes=4096<<20)]
+        assert b"Vulkan0" in inventory(listing,plain=True)
+        for bad in [header,listing+second,listing+b"bad\n",b"1, 2, 3\n",b"0, 2, 2"]:
+            inventory(bad,code=2)
+        inventory(listing,"--remember",code=2)
+        inventory(listing,"--yes",code=2)
+        unified=local["hardware"]["unified"]
+        selected,kind,raw=("Metal0","unified",metal) if unified else ("Vulkan0","dedicated",listing)
+        def detected(memory,*extra,code=0):
+            proc=subprocess.run([Path("target/debug")/binary,"--json","--vault",vault,"fit","sample",
+                                "--device-stdin",selected,"--device-memory",memory,*extra],
+                                env=env,input=raw,capture_output=True,timeout=20)
+            assert proc.returncode==code,(proc.returncode,proc.stdout[:350])
+            assert b"PRIVATE" not in proc.stdout+proc.stderr
+            if not code:
+                return json.loads(proc.stdout)["data"]
+        mixed=detected(kind)
+        assert mixed["hypothetical"] and not mixed["measured"]
+        assert mixed["supplied_device"]==selected and mixed["hardware"]["total_bytes"]==local["hardware"]["total_bytes"]
+        assert mixed["hardware"]["available_bytes"]<=mixed["hardware"]["total_bytes"]
+        if unified:
+            assert mixed["estimates"][0]["estimate"]["usable_graphics_bytes"]<=4<<30
+        else:
+            assert detected("integrated")["estimates"][0]["estimate"]["usable_graphics_bytes"]==0
+        detected("dedicated" if unified else "unified",code=2)
+        detected(kind,"--on","32GB Mac",code=2)
+        detected(kind,"--remember","--yes",code=2)
         run(binary,"fit","--context","4097",status=2)
         run(binary,"fit","--on","unspecified",status=2)
     assert before==snapshot()

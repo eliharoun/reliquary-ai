@@ -729,8 +729,25 @@ share system memory. The estimate never adds several GPUs together.
 These profiles describe hypothetical hardware. They do not probe devices
 or establish that the selected engine supports acceleration.
 
-If you already have a device listing, supply it on standard input.
-Choose one index and specify whether its memory is dedicated or shared.
+If you already have a device listing, inspect its IDs and memory figures
+without opening a vault. Different backends can list the same physical card.
+Choose one ID for an estimate. Use the example that matches your computer.
+
+```sh
+rlq fit --list-devices-stdin < devices.txt
+rlq fit --device-stdin Metal0 --device-memory unified < metal.txt
+rlq fit --device-stdin Vulkan0 --device-memory integrated < devices.txt
+rlq fit --device-stdin nvidia1 --device-memory dedicated < memory.csv
+```
+
+These estimates use detected system memory and one supplied device row.
+Use `unified` for Metal on Apple Silicon. On other hosts use `integrated` for
+shared memory or `dedicated` for separate video memory. The listing might
+be stale or come from another machine. It cannot establish installed
+hardware or backend support.
+
+To compare a hypothetical computer, replace `--device-memory` with `--on`
+and include its memory size.
 
 ```sh
 rlq fit --on "dedicated + 32GB" --device-stdin Vulkan0 < devices.txt

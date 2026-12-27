@@ -51,6 +51,10 @@ fit without a model lists all. Parse --on descriptions such as “32GB Mac”, �
 
 ### Supplied device listings
 
+The read-only `fit --list-devices-stdin` action takes a complete redirected listing without a vault. It returns only validated backend IDs, total bytes and free bytes. IDs are local to this listing. No card names, raw output, estimated device count or combined memory figure are retained.
+
+To combine a supplied row with detected system memory use `fit --device-stdin ID --device-memory TYPE`. Use unified with Metal on Apple Silicon, or dedicated or integrated for non-Metal rows on other systems. Keep the detected RAM total and current availability. Only one row can contribute. A supplied row leaves the estimate hypothetical and cannot be remembered, count as proof or authorise execution.
+
 For read-only hypothetical comparisons, `fit --on` can take `--device-stdin ID` with redirected input. Require the complete newline-terminated UTF-8 stream, up to 16 KiB and 32 unique rows. Validate every row, including unselected devices. Reject malformed identifiers, missing selections, unsupported layouts, overflows, free memory above total and ambiguous memory placement. Never store labels or infer eligibility from their contents.
 
 The parser follows the [llama.cpp listing printer](https://github.com/ggml-org/llama.cpp/blob/master/common/arg.cpp) for CUDA, Vulkan and Metal and [NVIDIA selective CSV](https://docs.nvidia.com/deploy/nvidia-smi/index.html) for `index,memory.total,memory.free` in MiB without header or units. NVIDIA indices use the nvidia prefix only in the selector. Never equate indices across backends. For Apple unified memory, the supplied free amount can only lower the usual allowance. A declared integrated device adds no separate budget. A declared dedicated device uses one row with the existing reserve.

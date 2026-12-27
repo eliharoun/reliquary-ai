@@ -46,14 +46,26 @@ impl Context {
     pub fn fit_listing(
         &self,
         selector: Option<&str>,
-        on: &str,
+        on: Option<&str>,
         context: Option<u64>,
         device: &str,
+        placement: Option<&str>,
         input: impl std::io::Read,
     ) -> Result<FitReport> {
         let data = rlq_fit::read_listing(input).map_err(|_| Fault::DeviceListing)?;
-        let host = Hardware::from_listing(on, device, &data).map_err(|_| Fault::DeviceListing)?;
-        self.fit_on(selector, context, host, true)
+        let host = match (on, placement) {
+            (Some(description), None) => Hardware::from_listing(description, device, &data),
+            (None, Some(kind)) => Hardware::detect()
+                .map_err(|_| Fault::Unsupported)?
+                .with_listing(kind, device, &data),
+            _ => return Err(Fault::DeviceListing),
+        }
+        .map_err(|_| Fault::DeviceListing)?;
+        let mut report = self.fit_on(selector, context, host, true)?;
+        if on.is_none() {
+            report.supplied_device = Some(device.to_owned());
+        }
+        Ok(report)
     }
     pub fn fit(
         &self,
@@ -250,6 +262,7 @@ impl Context {
             suggest_smaller(&mut estimates);
         }
         Ok(FitReport {
+            supplied_device: None,
             hardware: host,
             estimates,
             hypothetical,

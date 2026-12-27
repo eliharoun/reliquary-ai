@@ -440,6 +440,29 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     {
         return Err(Fault::Invalid);
     }
+    if matches!(
+        &o.command,
+        Some(Cmd::Fit {
+            list_devices_stdin: true,
+            ..
+        })
+    ) {
+        *action = "fit.devices";
+        if o.yes || o.permanently || o.dry_run || o.apply_plan.is_some() {
+            return Err(Fault::Invalid);
+        }
+        if io::stdin().is_terminal() {
+            return Err(Fault::DeviceListing);
+        }
+        return Ok((
+            0,
+            success(
+                "fit.devices",
+                json!(device_inventory(io::stdin().lock())?),
+                &[],
+            ),
+        ));
+    }
     #[cfg(feature = "mcp")]
     if let Some(Cmd::Job { plan_id }) = &o.command {
         *action = "job";
@@ -1091,19 +1114,22 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             model,
             on,
             device_stdin,
+            device_memory,
+            list_devices_stdin: _,
             context,
             remember: false,
         }) => look!(
             "fit",
             json!(if let Some(device) = device_stdin {
-                if io::stdin().is_terminal() {
+                if on.is_some() == device_memory.is_some() || io::stdin().is_terminal() {
                     return Err(Fault::DeviceListing);
                 }
                 cx.fit_listing(
                     model.as_deref(),
-                    on.as_deref().ok_or(Fault::DeviceListing)?,
+                    on.as_deref(),
                     context,
                     &device,
+                    device_memory.as_deref(),
                     io::stdin().lock(),
                 )?
             } else {

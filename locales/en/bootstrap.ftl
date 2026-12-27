@@ -54,6 +54,8 @@ help = Reliquary-ai · Local model archives
     fit --remember             Compare and remember this computer locally.
     fit [MODEL]                Estimate memory. Try --on "32GB Mac".
                                --context sets the number of tokens.
+    fit --list-devices-stdin
+    fit --device-stdin Metal0 --device-memory unified
     fit --device-stdin Vulkan0 --on "dedicated + 32GB"
                                Read a supplied device list for an estimate.
     engines list               List local engine folders without running them.
@@ -721,8 +723,14 @@ fit-weight-files = Weight files in this set
 fit-aux-files = Companion files included
 fit-alternative = Smaller saved chat model at this context
 fit-local-review = Check its estimated fit on this computer before use.
+fit-listed = Supplied device rows may describe the same card. Choose one ID.
+fit-listed-total = Total
+fit-listed-free = Free
+fit-listed-local = Detected system memory with an unverified device listing
 fit-listing-invalid = Supply a complete device listing on standard input.
+    Use fit --list-devices-stdin to see the available IDs.
     Select one listed device with --device-stdin Vulkan0 or nvidia0.
+    For this computer add --device-memory dedicated, integrated or unified.
     Specify the memory type with --on "dedicated + 32GB" or
     --on "integrated + 32GB". For Metal use --on "32GB Mac".
 fit-hypothetical = Using the supplied hardware description. No device was probed.

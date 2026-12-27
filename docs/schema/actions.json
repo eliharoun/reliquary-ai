@@ -937,6 +937,47 @@
     "title": "Array_of_HistoricalCheck",
     "type": "array"
   },
+  "device_inventory": {
+    "$defs": {
+      "DeviceMemory": {
+        "properties": {
+          "free_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "total_bytes",
+          "free_bytes"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "devices": {
+        "items": {
+          "$ref": "#/$defs/DeviceMemory"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "devices"
+    ],
+    "title": "DeviceInventory",
+    "type": "object"
+  },
   "discovery": {
     "$defs": {
       "LocalCandidate": {
@@ -1828,6 +1869,12 @@
       },
       "measured": {
         "type": "boolean"
+      },
+      "supplied_device": {
+        "type": [
+          "string",
+          "null"
+        ]
       }
     },
     "required": [
