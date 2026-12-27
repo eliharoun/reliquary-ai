@@ -307,6 +307,8 @@ impl Context {
             }
             let current = || {
                 hub::poll().map_err(crate::remote::fault)?;
+                set.verify_records(&dir, key).map_err(|_| Fault::Changed)?;
+                hub::poll().map_err(crate::remote::fault)?;
                 if Timestamp::now().as_second() >= p.expires_at {
                     return Err(Fault::Expired);
                 }

@@ -62,6 +62,21 @@ impl FetchSet {
         Ok(Self { commit, archives })
     }
 
+    /// Recheck the external signed instructions independently of the staged
+    /// copies. A successful audit of those copies cannot detect a withdrawal.
+    pub fn verify_records(&self, input: &Directory, key: &str) -> Result<(), Failure> {
+        input.verify()?;
+        for item in &self.archives {
+            if let Some(id) = &item.target {
+                item.verify_record(&input.child(id)?, key)?;
+            } else {
+                item.verify_record(input, key)?;
+            }
+        }
+        input.verify()?;
+        Ok(())
+    }
+
     /// Reopen every completed archive through the same signed, bounded
     /// parsers used by the offline installer. No extracted file is written.
     pub fn audit(
@@ -110,10 +125,7 @@ impl FetchSet {
                 dir.require_private_data(name)?;
                 names.push((name.to_owned(), false));
             }
-            let (raw, sig) = signed(dir, item.record(), key)?;
-            if raw != item.raw || sig != item.sig {
-                return Err(Authentication);
-            }
+            item.verify_record(dir, key)?;
             let mut stamp = None;
             if listing.contains(&(item.name.clone(), false)) {
                 names.push((item.name.clone(), false));
@@ -161,6 +173,13 @@ impl FetchSet {
     }
 }
 impl Requirement {
+    fn verify_record(&self, dir: &Directory, key: &str) -> Result<(), Failure> {
+        let (raw, sig) = signed(dir, self.record(), key)?;
+        if raw != self.raw || sig != self.sig {
+            return Err(Authentication);
+        }
+        Ok(())
+    }
     pub fn path(&self) -> String {
         match &self.target {
             Some(id) => format!("{id}/{}", self.name),

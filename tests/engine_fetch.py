@@ -41,6 +41,8 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == SRC:
             s.requests.append("source")
             data, kind = SOURCE, "application/x-gzip"
+            if s.mode=="withdraw":
+                (s.records/"source.json.sig").rename(s.records/"withdrawn")
         elif self.path == PATH:
             s.requests.append("github")
             self.send_response(302)
@@ -53,6 +55,9 @@ class Handler(BaseHTTPRequestHandler):
             assert self.path == CDN+"?sig=private-sentinel", self.path
             s.requests.append("delivery")
             data, kind = ARCHIVE, "application/octet-stream"
+            if s.mode=="late-edit":
+                record=s.records/TARGET/"engine.json"
+                record.write_bytes(record.read_bytes()+b" ")
             if s.mode=="bodygate":
                 data=b"<html>sign in to continue".ljust(len(data))
             if s.mode=="corrupt":
@@ -110,6 +115,21 @@ def exercise(root,s):
     for s.mode in ["mismatch","unstable","missing","tag","lost-checksum"]:
         call("--apply-plan",saved,"--yes",*args,fail=True)
     assert not s.requests and not dest.exists()
+    s.records=src
+    for s.mode in ("late-edit","withdraw"):
+        s.requests=[]
+        prior=set(dest.parent.iterdir())
+        error=call(*args,"--yes",fail=True)["error"]
+        assert error["code"]=="PLAN_CHANGED",error
+        partial,=set(dest.parent.iterdir())-prior
+        assert partial.name.endswith(".partial") and not dest.exists()
+        assert not (vault/"engines").exists()
+        if s.mode=="withdraw":
+            assert s.requests==["source"]
+            (src/"withdrawn").rename(src/"source.json.sig")
+        else:
+            assert s.requests==["source","github","delivery"]
+            record.write_bytes(raw)
     interrupted={}
     for s.mode in ["redirect","login","corrupt","extra","gate","bodygate"]:
         prior=set(dest.parent.iterdir())

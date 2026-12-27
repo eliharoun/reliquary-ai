@@ -527,6 +527,10 @@ nonstandard selection. The fetch preview contacts GitHub for metadata.
 Only approval allows the archives to transfer. The source archive comes
 from the exact commit on codeload.github.com. Runtime archives come from
 GitHub releases and may use release-assets.githubusercontent.com.
+Keep the original signed records available until the fetch finishes. The
+command reopens and authenticates them between archives and before renaming
+the completed folder. If a record changes or disappears, review the current
+signer and records before making a new plan.
 An interruption can leave a private `.fetch-PLAN_ID.partial` folder
 beside the destination. To retry, add `--resume-from .fetch-PLAN_ID.partial`
 to both fetch commands with the earlier plan ID. Use the folder name alone.
