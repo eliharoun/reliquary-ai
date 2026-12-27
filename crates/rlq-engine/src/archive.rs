@@ -32,6 +32,15 @@ pub struct Inventory {
 }
 impl Inventory {
     pub fn add(&mut self, path: &str, kind: Kind, bytes: u64) -> Result<(), Error> {
+        self.insert_member(path, kind, bytes, None)
+    }
+    fn insert_member(
+        &mut self,
+        path: &str,
+        kind: Kind,
+        bytes: u64,
+        interpreter: Option<&str>,
+    ) -> Result<(), Error> {
         let total = self.total.checked_add(bytes).ok_or(Error::Limit)?;
         if self.files.len() >= 4096
             || path.len() > 512
@@ -57,10 +66,11 @@ impl Inventory {
             .next()
             .ok_or(Error::Unsafe)?
             .to_ascii_lowercase();
-        let program = matches!(
-            leaf.as_str(),
-            "llama-server" | "llama-server.exe" | "llama-cli" | "llama-cli.exe"
-        );
+        let program = interpreter == Some(path)
+            || matches!(
+                leaf.as_str(),
+                "llama-server" | "llama-server.exe" | "llama-cli" | "llama-cli.exe"
+            );
         if !matches!(kind, Kind::File | Kind::Executable)
             || program != (kind == Kind::Executable)
             || (!program

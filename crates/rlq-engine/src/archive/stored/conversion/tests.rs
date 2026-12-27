@@ -1,5 +1,5 @@
 use super::*;
-const KEY: &str = "ed25519:TVzWV7o89ZDjmDAT72E7rDL4crDPFIeEYJ1PZNwFIQk=";
+const KEY: &str = "ed25519:Lh6j/iilmieYJcJPLLIUqWK6ah51c39NJxnddEAy5zY=";
 const RAW: &[u8] = include_bytes!("conversion.json");
 const VERSION: &str = "v1.2.3";
 const TARGET: &str = "aarch64-apple-darwin";
@@ -21,15 +21,15 @@ fn private_kit_requires_signed_source_and_all_pins() -> Result<(), Failure> {
     input.put_new("conversion.json", RAW)?;
     input.put_new("conversion.json.sig", include_bytes!("conversion.sig"))?;
     for (path, data) in [
-        ("python.tar.gz", "runtime"),
         ("python.LICENSE", "licence"),
-        ("test_pkg-1.0.0-py3-none-any.whl", "wheel"),
         ("test_pkg.LICENSE", "notice"),
         ("convert_hf_to_gguf.py", "# inert signed fixture\n"),
         ("LICENSE", "fixture notice"),
     ] {
         payload.put_new(path, data.as_bytes())?;
     }
+    payload.put_new("python.tar.gz", include_bytes!("tar.bin"))?;
+    payload.put_new("test_pkg-1.0.0-py3-none-any.whl", include_bytes!("zip.bin"))?;
     let review = || ConversionPlan::review(&input, &source, VERSION, TARGET, KEY);
     assert!(ConversionPlan::review(&input, &source, VERSION, "x86_64-apple-darwin", KEY).is_err());
     assert!(ConversionPlan::review(&input, &source, VERSION, TARGET, "bad").is_err());

@@ -9,6 +9,8 @@ use std::{
 };
 use tar::{EntryType, Header};
 
+#[cfg(unix)]
+pub(super) mod conversion;
 mod zip;
 
 #[derive(Debug)]

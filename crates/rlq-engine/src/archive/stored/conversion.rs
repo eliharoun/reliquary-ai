@@ -1,11 +1,13 @@
 //! Verify and protect opaque offline kit files. No extraction, import or launch.
 use super::*;
 use crate::release::stable_tag;
+use crate::{archive::bundle::conversion::Audit, release::Asset};
 use rlq_vault::{
     disk::{assets::Assets, checked_digest},
     fsx::space,
     kit::TARGETS,
 };
+use std::io::Seek;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -41,6 +43,8 @@ pub struct ConversionEvidence {
     pub python: String,
     pub packages: usize,
     pub bytes: u64,
+    pub expanded_files: usize,
+    pub expanded_bytes: u64,
     pub recovery_verified: bool,
     pub qualified: bool,
     pub execution: bool,
@@ -146,6 +150,7 @@ pub struct ConversionPlan<'a> {
     payload: Directory,
     stamps: BTreeMap<String, Stamp>,
     installed: bool,
+    expanded: (usize, u64),
 }
 impl<'a> ConversionPlan<'a> {
     pub fn review(
@@ -178,11 +183,38 @@ impl<'a> ConversionPlan<'a> {
         kit.validate(version, target, &trusted)?;
         let payload = root.child("payload")?;
         let mut stamps = BTreeMap::new();
+        let mut audit = Audit::default();
         for (name, member) in &kit.files {
-            let file = payload.read(name)?;
+            let mut file = payload.read(name)?;
             let stamp = Stamp::read(&file)?;
-            if stamp.len != member.size || checked_digest(file, stamp)? != member.sha256 {
+            if stamp.len != member.size
+                || checked_digest(file.try_clone().map_err(|_| Payload)?, stamp)? != member.sha256
+            {
                 return Err(Payload);
+            }
+            if name == "python.tar.gz" || name.ends_with(".whl") {
+                let package = kit
+                    .packages
+                    .iter()
+                    .find(|p| p.wheel == *name)
+                    .map(|p| (p.name.as_str(), p.version.as_str()));
+                let asset = Asset {
+                    name: if package.is_some() {
+                        "wheel.zip".into()
+                    } else {
+                        name.clone()
+                    },
+                    size: stamp.len,
+                    digest: Some(format!("sha256:{}", member.sha256)),
+                    browser_download_url: String::new(),
+                };
+                file.rewind().map_err(|_| Payload)?;
+                audit
+                    .check(&mut file, &asset, target.contains("windows"), package)
+                    .map_err(|_| Payload)?;
+                if stamp != Stamp::read(&file)? {
+                    return Err(Payload);
+                }
             }
             stamps.insert(name.clone(), stamp);
         }
@@ -198,6 +230,7 @@ impl<'a> ConversionPlan<'a> {
             payload,
             stamps,
             installed,
+            expanded: audit.finish().map_err(|_| Payload)?,
         };
         plan.current()?;
         Ok(plan)
@@ -276,6 +309,8 @@ impl<'a> ConversionPlan<'a> {
             python: self.kit.python.clone(),
             packages: self.kit.packages.len(),
             bytes: self.kit.files.values().map(|f| f.size).sum(),
+            expanded_files: self.expanded.0,
+            expanded_bytes: self.expanded.1,
             recovery_verified: false,
             qualified: false,
             execution: false,

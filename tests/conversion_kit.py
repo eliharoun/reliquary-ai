@@ -15,7 +15,7 @@ VERSION = "v1.2.3"
 def exercise(root):
     vault, source, kit = (root / name for name in ("vault", "source", "kit"))
     env = dict(HOME=str(root), RELIQUARY_HOME=str(root/"state"), RELIQUARY_OFFLINE="1")
-    signer = "ed25519:TVzWV7o89ZDjmDAT72E7rDL4crDPFIeEYJ1PZNwFIQk="
+    signer = "ed25519:Lh6j/iilmieYJcJPLLIUqWK6ah51c39NJxnddEAy5zY="
 
     def signed(folder, name, raw, signature):
         (folder/name).write_bytes(raw)
@@ -40,8 +40,8 @@ def exercise(root):
     payload = kit/"payload"
     payload.mkdir(parents=True)
     signed(kit, "conversion.json", (FIX/"conversion/conversion.json").read_bytes(), "conversion.sig")
-    members = {"python.tar.gz": b"runtime", "python.LICENSE": b"licence",
-               "test_pkg-1.0.0-py3-none-any.whl": b"wheel", "test_pkg.LICENSE": b"notice",
+    members = {"python.tar.gz": (FIX/"conversion/tar.bin").read_bytes(), "python.LICENSE": b"licence",
+               "test_pkg-1.0.0-py3-none-any.whl": (FIX/"conversion/zip.bin").read_bytes(), "test_pkg.LICENSE": b"notice",
                "convert_hf_to_gguf.py": b"# inert signed fixture\n", "LICENSE": b"fixture notice"}
     for name, data in members.items():
         (payload/name).write_bytes(data)
@@ -98,6 +98,7 @@ def exercise(root):
         assert item["source_present"] and not item["execution"]
         proof = item["evidence"]
         assert proof["recovery_verified"] and not proof["qualified"] and not proof["execution"]
+        assert proof["expanded_files"] == 6 and 0 < proof["expanded_bytes"] < 4096
         assert proof["packages"] == 1 and proof["python"] == "3.12.1"
 
     row, = run("engines", "list")["conversion_kits"]

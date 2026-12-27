@@ -228,3 +228,33 @@ impl Inventory {
         report(asset, r.hash, files)
     }
 }
+
+/// Discover only bounded local entries. The complete stream verifier must
+/// recheck the central directory, expanded bytes, CRC and signed outer hash.
+#[cfg(unix)]
+pub(super) fn wheel_entries(mut input: impl Read) -> Result<Inventory, Error> {
+    let mut inv = Inventory::default();
+    for _ in 0..=4096 {
+        match long(&mut input)? {
+            0x02014b50 => return Ok(inv),
+            0x04034b50 => (),
+            _ => return Err(Error::Unsafe),
+        }
+        let header = Entry::read(&mut input)?;
+        let path = header.filename(&mut input)?;
+        if path.ends_with('/') {
+            if header.size != 0 || header.packed != 0 {
+                return Err(Error::Unsafe);
+            }
+        } else {
+            inv.add(&path, Kind::File, u64::from(header.size))?;
+        }
+        let packed = u64::from(header.packed);
+        if io::copy(&mut (&mut input).take(packed), &mut io::sink()).map_err(|_| Error::Content)?
+            != packed
+        {
+            return Err(Error::Content);
+        }
+    }
+    Err(Error::Limit)
+}
