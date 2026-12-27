@@ -148,13 +148,31 @@ impl Job {
 }
 
 pub(super) struct Recording {
-    binding: rlq_vault::disk::GenerationBinding,
-    model: PathBuf,
+    review: crate::inputs::InputReview,
     code: SelectedCode,
     payload: PathBuf,
     context: u32,
 }
 impl Recording {
+    pub(super) fn deliver(
+        &self,
+        gateway: &mut crate::gateway::Gateway,
+        home: &std::path::Path,
+        path: &std::path::Path,
+        vault: rlq_vault::layout::Vault,
+    ) -> io::Result<PathBuf> {
+        gateway
+            .issue_checked(home, path, vault, |vault, dir| {
+                self.code
+                    .verify_cache(&self.payload)
+                    .map_err(|_| Denied::Forbidden)?;
+                self.review
+                    .verify(vault, dir)
+                    .map_err(|_| Denied::Forbidden)
+            })
+            .map_err(|_| io::ErrorKind::PermissionDenied.into())
+    }
+
     pub(super) fn take(
         inputs: SelectedInputs,
         code: SelectedCode,
@@ -166,8 +184,7 @@ impl Recording {
             return None;
         }
         Some(Self {
-            binding: review.binding,
-            model: review.root,
+            review,
             context,
             code,
             payload,
@@ -221,7 +238,8 @@ impl PendingChat {
         use io::ErrorKind::PermissionDenied as Deny;
         let r = self.recording;
         let relative = r
-            .model
+            .review
+            .root
             .strip_prefix(path.join("models"))
             .map_err(|_| Deny)?
             .to_str()
@@ -242,7 +260,8 @@ impl PendingChat {
             .and_then(|d| d.child("llama.cpp"))
             .map_err(|_| Deny)?;
         let current = r.code.recheck_selection(&versions, local, &r.payload)?;
-        r.binding
+        r.review
+            .binding
             .record(
                 &tx,
                 local,

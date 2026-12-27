@@ -37,10 +37,17 @@ impl Session {
             .ok_or(io::ErrorKind::PermissionDenied)?
             .key;
         let mut listener = Listener::bind_engine(port, &job.scope.model, key).await?;
-        let file = listener
-            .gateway
-            .issue_file(home, path, vault)
-            .map_err(|_| io::ErrorKind::PermissionDenied)?;
+        job.alive().map_err(|_| io::ErrorKind::PermissionDenied)?;
+        let file = match &job.scope.recording {
+            Some(review) => review.deliver(&mut listener.gateway, home, path, vault)?,
+            #[cfg(test)]
+            None => listener
+                .gateway
+                .issue_file(home, path, vault)
+                .map_err(|_| io::ErrorKind::PermissionDenied)?,
+            #[cfg(not(test))]
+            None => return Err(io::ErrorKind::PermissionDenied.into()),
+        };
         job.alive().map_err(|_| io::ErrorKind::PermissionDenied)?;
         Ok((
             Self {

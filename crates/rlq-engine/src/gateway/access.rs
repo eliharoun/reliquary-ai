@@ -49,6 +49,18 @@ impl Gateway {
         path: &Path,
         vault: Vault,
     ) -> Result<PathBuf, Denied> {
+        self.issue_checked(home, path, vault, |_, _| Ok(()))
+    }
+
+    /// Check the actual directory handle used to create the key. A separate
+    /// pathname check could approve one profile and write into another.
+    pub(crate) fn issue_checked(
+        &mut self,
+        home: &Path,
+        path: &Path,
+        vault: Vault,
+        review: impl FnOnce(&Vault, &Directory) -> Result<(), Denied>,
+    ) -> Result<PathBuf, Denied> {
         if self.access.is_some()
             || path.starts_with(home)
             || home.starts_with(path)
@@ -60,6 +72,10 @@ impl Gateway {
         if Directory::absolute(path).map_err(|_| Forbidden)?.identity() != vault.root.identity()
             || vault.unchanged().is_err()
         {
+            return Err(Forbidden);
+        }
+        review(&vault, &dir)?;
+        if Directory::absolute(home).map_err(|_| Forbidden)?.identity() != dir.identity() {
             return Err(Forbidden);
         }
         let prior = self.private_key().ok_or(Forbidden)?;
@@ -120,6 +136,20 @@ mod tests {
                 .map_err(|_| std::io::Error::other("issue"))?)
         };
         let prior = g.private_key().map(str::to_owned);
+        let before = dir.entries()?;
+        let moved = tmp.join("moved");
+        let result = g.issue_checked(&home, &path, open()?, |_, checked| {
+            assert_eq!(checked.identity(), dir.identity());
+            fs::rename(&home, &moved).map_err(|_| Unavailable)?;
+            root.mkdir("home").map_err(|_| Unavailable)?;
+            Ok(())
+        });
+        assert_eq!(result, Err(Forbidden));
+        assert_eq!(root.child("moved")?.entries()?, before);
+        assert!(root.child("home")?.entries()?.is_empty());
+        assert_eq!(g.private_key(), prior.as_deref());
+        fs::remove_dir(&home)?;
+        fs::rename(&moved, &home)?;
         let file = issue(&mut g)?;
         assert_ne!(prior.as_deref(), g.private_key());
         assert!(issue(&mut g).is_err());

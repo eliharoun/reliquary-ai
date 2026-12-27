@@ -222,6 +222,30 @@ print(key,cache)
     };
     // No execution. The reviewed private cache stays intact throughout.
     let reviewed = prepare()?;
+    let issue = |target: &Path| -> Result<(), Box<dyn std::error::Error>> {
+        let mut gateway = crate::gateway::Gateway::new(8642, "sample").map_err(|_| "gateway")?;
+        let file = reviewed.recording.deliver(
+            &mut gateway,
+            target,
+            &path,
+            Vault::open(base.child("vault")?)?,
+        )?;
+        assert!(file.starts_with(target) && file.exists());
+        gateway.revoke();
+        assert!(!file.exists());
+        Ok(())
+    };
+    let foreign = base.mkdir("foreign-profile")?;
+    foreign.remember(&checked.pin)?;
+    let before = foreign.entries()?;
+    assert!(issue(&root.join("foreign-profile")).is_err());
+    assert_eq!(foreign.entries()?, before);
+    let state = root.join("state");
+    issue(&state)?;
+    fs::rename(&pin, &revoked)?;
+    assert!(issue(&state).is_err());
+    fs::rename(&revoked, &pin)?;
+    issue(&state)?;
     let preflight = || {
         reviewed
             .recording
