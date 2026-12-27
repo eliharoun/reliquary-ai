@@ -1,0 +1,222 @@
+//! Owner-only permission on the disposable server. The watcher verifies the
+//! publisher, authenticated inventory and launch authority separately.
+use super::*;
+use sha2::{Digest, Sha256};
+use std::os::unix::fs::FileExt;
+
+fn image(
+    file: &File,
+    stamp: Stamp,
+    digest: &str,
+    cancelled: &mut impl FnMut() -> bool,
+) -> Result<()> {
+    ensure(Stamp::read(file)? == stamp)?;
+    let mut header = [0; 16];
+    file.read_exact_at(&mut header, 0)?;
+    // MH_MAGIC_64, arm64, subtype ALL, MH_EXECUTE. Never arm a dylib.
+    ensure(header == [0xcf, 0xfa, 0xed, 0xfe, 12, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0])?;
+    let mut bytes = [0; 65536];
+    let mut hash = Sha256::new();
+    let mut offset = 0;
+    while offset < stamp.len {
+        if cancelled() {
+            return Err(Failure::io(io::ErrorKind::Interrupted));
+        }
+        let n = (stamp.len - offset).min(bytes.len() as u64) as usize;
+        let part = bytes.get_mut(..n).ok_or(INVALID)?;
+        file.read_exact_at(part, offset)?;
+        hash.update(part);
+        offset += n as u64;
+    }
+    ensure(
+        crate::records::hex_digest(hash.finalize().into()) == digest && Stamp::read(file)? == stamp,
+    )
+}
+
+impl SessionTree {
+    /// No arbitrary mode, external path or permission change on a cache file.
+    pub fn arm_mac_server(
+        &mut self,
+        root: &std::path::Path,
+        relative: &str,
+        expected: Stamp,
+        digest: &str,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<Stamp> {
+        ensure(!self.sealed && self.files.get(relative) == Some(&expected))?;
+        self.verify(root)?;
+        let (parent, leaf) = self.root.parent_of(relative, false)?;
+        ensure(leaf == "llama-server")?;
+        parent.require_private_data(leaf)?;
+        let file = parent.read(leaf)?;
+        image(&file, expected, digest, &mut cancelled)?;
+        parent.same(leaf, &file)?;
+        if cancelled() {
+            return Err(Failure::io(io::ErrorKind::Interrupted));
+        }
+        let held = file.try_clone()?;
+        let name = relative.to_owned();
+        fs::fchmod(&file, Mode::RUSR | Mode::XUSR)?;
+        self.server = Some((name, held));
+        self.sealed = true;
+        let result = (|| {
+            let stamp = Stamp::read(&file)?;
+            ensure(
+                Stamp {
+                    changed: expected.changed,
+                    ..stamp
+                } == expected,
+            )?;
+            *self.files.get_mut(relative).ok_or(INVALID)? = stamp;
+            image(&file, stamp, digest, &mut cancelled)?;
+            self.verify(root)?;
+            Ok(stamp)
+        })();
+        if result.is_err() {
+            self.disarm_mac_server()?;
+        }
+        result
+    }
+
+    // Revoke on the original descriptor even if a name or ancestor moved.
+    // Never adopt a changed file into the set authorised for deletion.
+    pub fn disarm_mac_server(&mut self) -> Result<Option<Stamp>> {
+        let Some((name, file)) = &self.server else {
+            return Ok(None);
+        };
+        let before = Stamp::read(file);
+        let mode = file.metadata().map(|m| m.mode() & 0o7777);
+        fs::fchmod(file, PRIVATE)?;
+        let after = Stamp::read(file)?;
+        let stamp = self.files.get_mut(name).ok_or(INVALID)?;
+        ensure(
+            mode? == 0o500
+                && before? == *stamp
+                && Stamp {
+                    changed: stamp.changed,
+                    ..after
+                } == *stamp
+                && file.metadata()?.mode() & 0o7777 == 0o600,
+        )?;
+        *stamp = after;
+        self.server = None;
+        Ok(Some(after))
+    }
+}
+
+#[test]
+fn session_server_lease() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let tmp = std::env::temp_dir().canonicalize()?;
+    let name = crate::fsx::temporary()?;
+    let home = Directory::absolute(&tmp)?.mkdir(&name)?;
+    let base = tmp.join(&name);
+    // Header-shaped inert data only. The filesystem layer never launches it.
+    let mut bytes = vec![0xcf, 0xfa, 0xed, 0xfe, 12, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0];
+    bytes.resize(64, 0);
+    home.put_new("source", &bytes)?;
+    home.put_new("other", b"GGUF")?;
+    let source = Stamp::read(&home.read("source")?)?;
+    let digest = crate::records::digest(&bytes);
+    let leaf = "bin/llama-server";
+    for case in [
+        "normal", "health", "swap", "extra", "wrong", "cancel", "late", "alter", "link", "model",
+    ] {
+        let mut tree = SessionTree::new(&home)?;
+        let path = base.join(tree.name());
+        let file = path.join(leaf);
+        if case == "model" {
+            let f = home.read("other")?;
+            let m = Stamp::read(&f)?;
+            tree.copy(leaf, f, m, &crate::records::digest(b"GGUF"), || false)?;
+        } else {
+            tree.copy(leaf, home.read("source")?, source, &digest, || false)?;
+        }
+        tree.copy("lib.dylib", home.read("source")?, source, &digest, || false)?;
+        let server = File::open(&file)?;
+        let stamp = Stamp::read(&server)?;
+        let mode = || server.metadata().map(|m| m.mode() & 0o7777);
+        assert!(
+            tree.arm_mac_server(
+                &path,
+                "lib.dylib",
+                Stamp::read(&File::open(path.join("lib.dylib"))?)?,
+                &digest,
+                || false
+            )
+            .is_err()
+        );
+        assert!(
+            tree.arm_mac_server(&path, leaf, source, &digest, || false)
+                .is_err()
+        );
+        if case == "link" {
+            std::fs::hard_link(&file, base.join("alias"))?;
+        }
+        let pin = match case {
+            "wrong" => "bad",
+            "model" => &crate::records::digest(b"GGUF"),
+            _ => &digest,
+        };
+        let result = tree.arm_mac_server(&path, leaf, stamp, pin, || {
+            case == "cancel" || (case == "late" && mode().ok() == Some(0o500))
+        });
+        if matches!(case, "wrong" | "model" | "cancel" | "late" | "link") {
+            assert!(result.is_err());
+            assert_eq!(mode()?, 0o600);
+            continue;
+        }
+        let live = result?;
+        assert_eq!(mode()?, 0o500);
+        assert_eq!(live, Stamp::read(&server)?);
+        assert!(
+            tree.arm_mac_server(&path, leaf, live, &digest, || false)
+                .is_err()
+        );
+        assert!(
+            tree.copy("new", home.read("source")?, source, &digest, || false)
+                .is_err()
+        );
+        tree.verify(&path)?;
+        assert_eq!(path.join("lib.dylib").metadata()?.mode() & 0o7777, 0o600);
+        assert_eq!(Stamp::read(&home.read("source")?)?, source);
+        match case {
+            "swap" => {
+                std::fs::rename(&file, base.join("moved"))?;
+                tree.root.child("bin")?.put_new("llama-server", &bytes)?;
+            }
+            "extra" => tree.root.put_new("extra", b"external")?,
+            "alter" => std::fs::set_permissions(
+                &file,
+                std::os::unix::fs::PermissionsExt::from_mode(0o700),
+            )?,
+            _ => {}
+        }
+        if case == "health" {
+            let post = tree.disarm_mac_server()?.ok_or("missing armed server")?;
+            assert_eq!(post, Stamp::read(&server)?);
+            assert_eq!(mode()?, 0o600);
+            assert_eq!(tree.disarm_mac_server()?, None);
+            assert!(
+                tree.arm_mac_server(&path, leaf, post, &digest, || false)
+                    .is_err()
+            );
+            assert!(
+                tree.copy("after", home.read("source")?, source, &digest, || false)
+                    .is_err()
+            );
+            tree.verify(&path)?;
+        }
+        if matches!(case, "normal" | "health") {
+            tree.remove()?;
+            assert!(!path.exists());
+        } else {
+            assert!(tree.verify(&path).is_err());
+            assert!(tree.remove().is_err());
+            assert!(file.exists());
+        }
+        drop(tree);
+        assert_eq!(mode()?, 0o600);
+    }
+    std::fs::remove_dir_all(base)?;
+    Ok(())
+}

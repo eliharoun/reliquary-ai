@@ -45,6 +45,24 @@ pub(super) struct Assets {
     required: BTreeSet<String>,
     pub(super) generation: rlq_vault::layout::Generation,
 }
+fn initial_program_mode(staged: bool, mode: u32) -> bool {
+    if staged {
+        // Linux still requires a separate independently trusted activation path.
+        cfg!(target_os = "macos") && mode & 0o7777 == 0o600
+    } else {
+        cfg!(test) && mode & 0o111 != 0
+    }
+}
+
+#[test]
+fn executable_cache_is_not_a_stage() {
+    assert!(!initial_program_mode(true, 0o500));
+    assert!(!initial_program_mode(true, 0o700));
+    assert!(!initial_program_mode(true, 0o644));
+    assert_eq!(initial_program_mode(true, 0o600), cfg!(target_os = "macos"));
+    assert!(!initial_program_mode(false, 0o600));
+}
+
 impl Assets {
     pub(super) fn verify(watcher: &Watcher, spec: &Launch, stage: Stage) -> io::Result<Self> {
         spec.inputs.generation.verify().map_err(|_| DENY)?;
@@ -77,7 +95,7 @@ impl Assets {
             let stamp = Stamp::read(&file).map_err(|_| DENY)?;
             if !identities.insert((stamp.device, stamp.inode))
                 || stamp.len != asset.size
-                || (i == 0 && file.metadata()?.mode() & 0o111 == 0)
+                || (i == 0 && !initial_program_mode(stage.is_some(), file.metadata()?.mode()))
             {
                 return Err(DENY.into());
             }
@@ -141,6 +159,61 @@ impl Assets {
         }
         policy.add(key, credential.identity().map_err(|_| DENY)?, false)?;
         Ok(policy)
+    }
+    // Consume the preflight state. Errors drop the tree and revoke via the
+    // original held file, including errors between activation and spawn.
+    #[cfg(target_os = "macos")]
+    pub(super) fn authorize_server(mut self, watcher: &Watcher, spec: &Launch) -> io::Result<Self> {
+        self.check()?;
+        let Some((tree, root)) = &mut self.stage else {
+            #[cfg(test)]
+            return Ok(self);
+            #[cfg(not(test))]
+            return Err(DENY.into());
+        };
+        let held = self.files.first_mut().ok_or(DENY)?;
+        if held.path != spec.code.program().path {
+            return Err(DENY.into());
+        }
+        signature::verify(&spec.code, tree, root, &spec.developer_team, || {
+            watcher.check()
+        })?;
+        spec.code.verify_cache(&spec.payload)?;
+        self.generation.verify().map_err(|_| DENY)?;
+        held.check()?;
+        watcher.check()?;
+        let relative = held
+            .path
+            .strip_prefix(&*root)
+            .map_err(|_| DENY)?
+            .to_str()
+            .ok_or(DENY)?;
+        held.stamp = tree
+            .arm_mac_server(
+                root,
+                relative,
+                held.stamp,
+                &spec.code.program().digest,
+                || watcher.check().is_err(),
+            )
+            .map_err(|e| e.0)?;
+        self.check()?;
+        spec.code.verify_cache(&spec.payload)?;
+        Ok(self)
+    }
+    #[cfg(all(target_os = "macos", feature = "gateway-http"))]
+    pub(super) fn after_server_response(&mut self) -> Result<(), Reason> {
+        if let Some((tree, _)) = &mut self.stage
+            && let Some(stamp) = tree.disarm_mac_server().map_err(|_| Reason::Identity)?
+        {
+            let held = self.files.first_mut().ok_or(Reason::Identity)?;
+            if (held.stamp.device, held.stamp.inode) != (stamp.device, stamp.inode) {
+                return Err(Reason::Identity);
+            }
+            held.stamp = stamp;
+            self.check().map_err(|_| Reason::Identity)?;
+        }
+        Ok(())
     }
     pub(super) fn cleanup(&mut self) -> io::Result<()> {
         if let Some((stage, _)) = &mut self.stage {

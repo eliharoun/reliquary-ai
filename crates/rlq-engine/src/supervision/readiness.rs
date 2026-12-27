@@ -171,6 +171,10 @@ impl Job {
             };
             self.alive()?;
             if let Some(status) = response {
+                // A verified peer answered, even if still loading. The image
+                // no longer needs execute permission for a fresh process.
+                #[cfg(target_os = "macos")]
+                self.assets.after_server_response()?;
                 match monitor.observe(self.pid(), self.endpoint.1, status, 0, Instant::now()) {
                     State::Loading => (),
                     State::Stop(reason) => return Err(reason),

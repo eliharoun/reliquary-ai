@@ -243,7 +243,9 @@ fn mac_server(
     executable: &std::path::Path,
 ) -> io::Result<Command> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let program = spec.code.program().path.symlink_metadata()?;
+    // The isolation probe executes the trusted worker while the session
+    // server is still private data. Check the actual command in both phases.
+    let program = executable.symlink_metadata()?;
     if !program.is_file() || program.permissions().mode() & 0o111 == 0 {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
@@ -416,13 +418,6 @@ impl Watcher {
             .recheck_launch(&spec.inputs.generation, &spec.payload)?;
         self.check()?;
         let stage = spec.code.stage(&spec.payload, || self.check().is_err())?;
-        #[cfg(target_os = "macos")]
-        if let Some((tree, root)) = &stage {
-            signature::verify(&spec.code, tree, root, &spec.developer_team, || {
-                self.check()
-            })?;
-            spec.code.verify_cache(&spec.payload)?;
-        }
         let assets = Assets::verify(&self, &spec, stage)?;
         let directory = spec.cwd.with_file_name("keys");
         let keys = Directory::absolute(&directory).map_err(|_| io::ErrorKind::PermissionDenied)?;
@@ -444,7 +439,12 @@ impl Watcher {
         credential.verify()?;
         self.check()?;
         #[cfg(target_os = "macos")]
-        let mut command = mac_server(&spec, &path, &spec.code.program().path)?;
+        let assets = assets.authorize_server(&self, &spec)?;
+        #[cfg(target_os = "macos")]
+        let mut command = {
+            credential.verify()?;
+            mac_server(&spec, &path, &spec.code.program().path)?
+        };
         #[cfg(target_os = "linux")]
         let policy = assets.read_policy(&path, &credential.file)?;
         #[cfg(target_os = "linux")]

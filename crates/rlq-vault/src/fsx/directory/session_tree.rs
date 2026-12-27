@@ -1,4 +1,6 @@
-//! A disposable, private copy. Never grant execute permission here.
+//! A disposable, private copy. Only a reviewed session server may temporarily gain owner execute permission.
+#[cfg(target_os = "macos")]
+mod lease;
 use super::*;
 use std::collections::BTreeMap;
 
@@ -7,6 +9,10 @@ pub struct SessionTree {
     name: String,
     files: BTreeMap<String, Stamp>,
     dirs: BTreeMap<String, Object>,
+    #[cfg(target_os = "macos")]
+    server: Option<(String, File)>,
+    #[cfg(target_os = "macos")]
+    sealed: bool,
     removed: bool,
     incomplete: bool,
 }
@@ -21,6 +27,10 @@ impl SessionTree {
             name,
             files: BTreeMap::new(),
             dirs: BTreeMap::new(),
+            #[cfg(target_os = "macos")]
+            server: None,
+            #[cfg(target_os = "macos")]
+            sealed: false,
             removed: false,
             incomplete: false,
         })
@@ -37,6 +47,8 @@ impl SessionTree {
         digest: &str,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        ensure(!self.sealed)?;
         ensure(!self.incomplete && !self.removed)?;
         self.incomplete = true;
         ensure(
@@ -146,6 +158,13 @@ impl SessionTree {
         for (name, id) in &self.dirs {
             ensure(self.root.relative(name, false)?.identity() == *id)?;
         }
+        #[cfg(target_os = "macos")]
+        if let Some((name, file)) = &self.server {
+            ensure(
+                file.metadata()?.mode() & 0o7777 == 0o500
+                    && self.files.get(name) == Some(&Stamp::read(file)?),
+            )?;
+        }
         self.root.checked_tree(&self.files)
     }
 
@@ -153,6 +172,8 @@ impl SessionTree {
         if self.removed {
             return Ok(());
         }
+        #[cfg(target_os = "macos")]
+        self.disarm_mac_server()?;
         self.root.controlled()?;
         for (name, id) in &self.dirs {
             ensure(self.root.relative(name, false)?.identity() == *id)?;

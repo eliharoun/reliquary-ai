@@ -196,7 +196,7 @@ fn offline_signature_contract() -> Result<(), Box<dyn std::error::Error>> {
             })
         };
         let code = SelectedCode::fixture(
-            stage(server, "bin/server")?,
+            stage(server, "bin/llama-server")?,
             vec![stage(library, "lib/leaf.dylib")?],
         );
         let result = verify_set(&code, &tree, &root, "always", || Ok(()));
@@ -227,6 +227,9 @@ fn offline_signature_contract() -> Result<(), Box<dyn std::error::Error>> {
                 Ok(())
             });
             assert!(matches!(cancelled,Err(e) if e.kind()==io::ErrorKind::Interrupted));
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(code.program().path.metadata()?.mode() & 0o7777, 0o600);
+            tree.verify(&root)?;
         }
         tree.remove()?;
     }
