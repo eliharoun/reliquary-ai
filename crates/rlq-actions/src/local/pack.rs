@@ -125,6 +125,10 @@ pub(super) struct Export {
     pub bytes: Vec<u8>,
     pub baseline: String,
     pub vault: Uuid,
+    source: Vault,
+    generation: rlq_vault::layout::Generation,
+    models: Vec<Model>,
+    checked: Vec<Check>,
 }
 
 impl Context {
@@ -171,7 +175,7 @@ impl Context {
                 pin.record,
                 check.observation.clone(),
             ));
-            checked.push((group, leaf, check));
+            checked.push(check);
             let doc = &r.manifest().data;
             let field = |p| {
                 doc.pointer(p)
@@ -233,28 +237,63 @@ impl Context {
             local.identity().inode,
             observations,
         ))?;
-        if self.list()? != models {
-            return Err(Fault::Changed);
-        }
-        for (group, leaf, check) in checked {
-            let dir = v.models.child(group)?.child(leaf)?;
-            check
-                .verify_snapshot(&v, local, &dir)
-                .map_err(|_| Fault::Changed)?;
-        }
-        generation
-            .verify_vault(&v, &self.vault)
-            .map_err(|_| Fault::Changed)?;
-        if Directory::absolute(&self.home)?.identity() != local.identity() {
-            return Err(Fault::Changed);
-        }
-        Ok(Export {
+        let export = Export {
             bytes,
             baseline,
             vault: v.id,
-        })
+            source: v,
+            generation,
+            models,
+            checked,
+        };
+        export.verify(self, local)?;
+        Ok(export)
     }
 }
+
+impl Export {
+    pub(super) fn verify(&self, context: &Context, local: &Directory) -> Result<()> {
+        if context.list()? != self.models || self.models.len() != self.checked.len() {
+            return Err(Fault::Changed);
+        }
+        for (model, check) in self.models.iter().zip(&self.checked) {
+            let (group, leaf) = model.location.split_once('/').ok_or(Fault::Changed)?;
+            let dir = self.source.models.child(group)?.child(leaf)?;
+            check
+                .verify_snapshot(&self.source, local, &dir)
+                .map_err(|_| Fault::Changed)?;
+        }
+        self.generation
+            .verify_vault(&self.source, &context.vault)
+            .map_err(|_| Fault::Changed)?;
+        if Directory::absolute(&context.home)?.identity() != local.identity() {
+            return Err(Fault::Changed);
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn publish(
+    dest: &Directory,
+    leaf: &str,
+    bytes: &[u8],
+    mut verify: impl FnMut() -> Result<()>,
+) -> Result<()> {
+    verify()?;
+    let mut rejected = None;
+    let result = dest.put_new_guarded(leaf, bytes, || {
+        verify().map_err(|error| {
+            rejected = Some(error);
+            Failure::io(ErrorKind::InvalidData)
+        })
+    });
+    if let Some(error) = rejected {
+        return Err(error);
+    }
+    result?;
+    verify()
+}
+
 #[test]
 fn f09_pack_validation() -> Result<()> {
     let file = PackFile {
@@ -286,5 +325,37 @@ fn f09_pack_validation() -> Result<()> {
         .files
         .push(file);
     assert!(parsed.validate().is_err());
+    Ok(())
+}
+
+#[test]
+fn pack_authority_loss_during_publication() -> Result<()> {
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|_| Fault::Storage)?;
+    let name = format!("rlq-pack-{}", Uuid::now_v7());
+    let dir = Directory::absolute(&root)?.mkdir(&name)?;
+    for failure in 1..=3 {
+        let mut count = 0;
+        let result = publish(&dir, "pack.toml", b"reviewed", || {
+            count += 1;
+            if count == failure {
+                Err(Fault::Expired)
+            } else {
+                Ok(())
+            }
+        });
+        assert!(matches!(result, Err(Fault::Expired)));
+        assert_eq!(count, failure);
+        if failure < 3 {
+            assert!(dir.entries()?.is_empty());
+        } else {
+            assert_eq!(
+                std::fs::read(root.join(&name).join("pack.toml")).map_err(|_| Fault::Storage)?,
+                b"reviewed"
+            );
+        }
+    }
+    std::fs::remove_dir_all(root.join(name)).map_err(|_| Fault::Storage)?;
     Ok(())
 }

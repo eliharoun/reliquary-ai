@@ -54,7 +54,7 @@ variant = "q4_k_m"
 files = [{ path = "model.gguf", size = 1000, sha256 = "<64-hex>" }]
 ```
 
-Export checks the complete inventory from one vault, rescans each pinned publication and verifies the original snapshots after preparing the TOML. Local approval binds the vault and profile directory identities, descriptor, model locations, signed records and observed file identities. Replacing a payload with identical bytes invalidates that approval. None of this local binding data enters the portable pack. The destination is created exclusively after checking its parent and approval expiry again.
+Export checks the complete inventory from one vault, rescans each pinned publication and verifies the original snapshots after preparing the TOML. Local approval binds the vault and profile directory identities, descriptor, model locations, signed records and observed file identities. Replacing a payload with identical bytes invalidates that approval. None of this local binding data enters the portable pack. Check the locked profile, complete model list, original snapshots, vault generation, named destination parent and approval expiry before staging, after syncing the temporary file and after the exclusive rename. If the final check fails, report failure and leave the file for review.
 
 ### 3.4 Rate and time windows
 

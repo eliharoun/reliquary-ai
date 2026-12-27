@@ -2735,19 +2735,27 @@ impl Context {
             Input::PackExport { to } => {
                 let (dest, leaf) = parent(Path::new(to))?;
                 let export = self.pack_export(&local)?;
-                if bound(export.baseline)? != p.baseline
+                if bound(export.baseline.clone())? != p.baseline
                     || p.vault_id != Some(export.vault.to_string())
                     || dest.identity().inode != p.directory
                     || dest.identity().device != p.device
                 {
                     return Err(Fault::Changed);
                 }
-                dest.verify()?;
-                dest.require_local_write()?;
-                if Timestamp::now().as_second() >= p.expires_at {
-                    return Err(Fault::Expired);
-                }
-                dest.put_new(leaf, &export.bytes)?;
+                pack::publish(&dest, leaf, &export.bytes, || {
+                    verify_profile()?;
+                    export.verify(self, &local)?;
+                    verify_profile()?;
+                    if parent(Path::new(to))?.0.identity() != dest.identity() {
+                        return Err(Fault::Changed);
+                    }
+                    dest.verify()?;
+                    dest.require_local_write()?;
+                    if Timestamp::now().as_second() >= p.expires_at {
+                        return Err(Fault::Expired);
+                    }
+                    Ok(())
+                })?;
                 (export.vault, None)
             }
             Input::Sources { .. } | Input::Register => (self.open()?.id, None),
