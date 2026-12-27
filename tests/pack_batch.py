@@ -6,6 +6,7 @@ import json
 import subprocess
 import tempfile
 import threading
+import tomllib
 from https_gate import BIN, REV, tls
 
 REPOS = ["synthetic/first", "synthetic/second"]
@@ -131,6 +132,38 @@ def trial(root,server):
     run(*save,"--dry-run",fail=True)
     server.label = "custom"
     assert server.payloads==REPOS
+    exported = root/"export.toml"
+    export = ["pack","export",exported,"--offline"]
+    apply = ["--offline","--apply-plan",plan,"--yes"]
+    reviewed = run(*export,"--dry-run")["data"]
+    assert not reviewed["network"] and not exported.exists()
+    plan.write_text(json.dumps(reviewed))
+    payload = next((drive/"models").glob("*/*/files/sample.bin"))
+    replacement = root/"replacement"
+    replacement.write_bytes(payload.read_bytes())
+    replacement.replace(payload)
+    assert run(*apply,fail=True)["error"]["code"]=="PLAN_CHANGED"
+    assert not exported.exists()
+    fresh = run(*export,"--dry-run")["data"]
+    assert reviewed["baseline"] != fresh["baseline"]
+    plan.write_text(json.dumps(fresh))
+    run(*apply)
+    raw = exported.read_text()
+    assert str(root) not in raw and fresh["baseline"] not in raw
+    models = tomllib.loads(raw)["models"]
+    assert [m["repo"] for m in models] == REPOS
+    for model in models:
+        item, = model["files"]
+        assert item["sha256"] == sha256(body(model["repo"])).hexdigest()
+    assert run(*apply,fail=True)["error"]["code"]=="PLAN_USED"
+    assert exported.read_text()==raw
+    rejected = root/"damaged.toml"
+    review = run("pack","export",rejected,"--offline","--dry-run")["data"]
+    plan.write_text(json.dumps(review))
+    payload.write_bytes(bytes(payload.stat().st_size))
+    assert run(*apply,fail=True)["error"]["code"]=="DAMAGED"
+    assert not rejected.exists() and exported.read_text()==raw
+    print("Offline export bound to reviewed file identities and fresh approval passed")
     drive = root/"partial"
     run("vault","create","--yes")
     server.corrupt = REPOS[1]

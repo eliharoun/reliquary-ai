@@ -1384,12 +1384,13 @@ impl Context {
                 if optional(dir.read(leaf))?.is_some() {
                     return Err(Fault::Changed);
                 }
-                let bytes = self.pack_bytes()?;
-                copy_bytes = bytes.len() as u64;
+                let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
+                let export = self.pack_export(&local)?;
+                copy_bytes = export.bytes.len() as u64;
                 (
                     dir,
-                    Some(self.open()?.id.to_string()),
-                    records::digest(&bytes),
+                    Some(export.vault.to_string()),
+                    export.baseline,
                     copy_bytes,
                 )
             }
@@ -2397,16 +2398,22 @@ impl Context {
                 (self.open()?.id, None)
             }
             Input::PackExport { to } => {
-                let bytes = self.pack_bytes()?;
                 let (dest, leaf) = parent(Path::new(to))?;
-                if bound(records::digest(&bytes))? != p.baseline
+                let export = self.pack_export(&local)?;
+                if bound(export.baseline)? != p.baseline
+                    || p.vault_id != Some(export.vault.to_string())
                     || dest.identity().inode != p.directory
                     || dest.identity().device != p.device
                 {
                     return Err(Fault::Changed);
                 }
-                dest.put_new(leaf, &bytes)?;
-                (self.open()?.id, None)
+                dest.verify()?;
+                dest.require_local_write()?;
+                if Timestamp::now().as_second() >= p.expires_at {
+                    return Err(Fault::Expired);
+                }
+                dest.put_new(leaf, &export.bytes)?;
+                (export.vault, None)
             }
             Input::Sources { .. } | Input::Register => (self.open()?.id, None),
             Input::ChatHistory { .. } | Input::GatewayPort { .. } | Input::DefaultVault { .. } => {

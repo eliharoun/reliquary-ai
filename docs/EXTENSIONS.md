@@ -45,6 +45,8 @@ variant = "q4_k_m"
 files = [{ path = "model.gguf", size = 1000, sha256 = "<64-hex>" }]
 ```
 
+Export checks the complete inventory from one vault, rescans each pinned publication and verifies the original snapshots after preparing the TOML. Local approval binds the vault and profile directory identities, descriptor, model locations, signed records and observed file identities. Replacing a payload with identical bytes invalidates that approval. None of this local binding data enters the portable pack. The destination is created exclusively after checking its parent and approval expiry again.
+
 ### 3.4 Rate and time windows
 
 An aggregate token bucket enforces `--limit 5MB/s` across all files and ranges in the job. Test steady-state throughput within 10% when the source can saturate it. `--between 22:00-07:00` uses local civil time, inclusive start and exclusive end. Handle midnight, timezone changes, daylight-saving transitions and sleep. Pause with durable progress outside hours. Resume while the process remains open. Do not run a service or discard approvals for the same continuous job. Revalidate changed sources.

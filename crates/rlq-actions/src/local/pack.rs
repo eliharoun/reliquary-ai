@@ -121,23 +121,57 @@ pub(super) fn transfer_peak(bytes: u64, retry: u64, count: usize) -> Result<u64>
         .and_then(|n| n.checked_add(metadata))
         .ok_or(Fault::Invalid)
 }
+pub(super) struct Export {
+    pub bytes: Vec<u8>,
+    pub baseline: String,
+    pub vault: Uuid,
+}
+
 impl Context {
-    pub(super) fn pack_bytes(&self) -> Result<Vec<u8>> {
+    pub(super) fn pack_export(&self, local: &Directory) -> Result<Export> {
+        let v = self.open()?;
+        let generation = v.generation(&self.vault)?;
+        let models = self.list()?;
+        if models.is_empty() || models.len() > 128 {
+            return Err(Fault::Invalid);
+        }
+        let mut checked = vec![];
+        let mut observations = vec![];
         let mut pack = StarterPack {
             format: 1,
             name: "Reliquary-ai".into(),
             description: crate::locale::fixed_english("pack-description").ok_or(Fault::Invalid)?,
             models: vec![],
         };
-        for model in self.list()? {
-            let (v, dir, m, check) = self.scan(&model.id)?;
-            if !check.intact() || !m.confirmed {
+        for model in &models {
+            if !model.confirmed {
                 return Err(Fault::Damage);
             }
+            let (group, leaf) = model.location.split_once('/').ok_or(Fault::Damage)?;
+            let dir = v.models.child(group)?.child(leaf)?;
+            let id = records::id(&model.id).map_err(|_| Fault::Damage)?;
+            let pin = local.pin(v.id, id)?.ok_or(Fault::Changed)?;
+            if pin.content != model.content_id || pin.model != id || pin.vault != v.id {
+                return Err(Fault::Changed);
+            }
+            let check = disk::inspect_reuse(&v, local, &dir, &pin, &|| false).map_err(|e| {
+                if e.0 == ErrorKind::InvalidData {
+                    Fault::Damage
+                } else {
+                    e.into()
+                }
+            })?;
             let (r, _) = disk::metadata(&v, &dir)?;
             if *r.pin() != check.pin {
                 return Err(Fault::Changed);
             }
+            observations.push((
+                &model.id,
+                &model.location,
+                pin.record,
+                check.observation.clone(),
+            ));
+            checked.push((group, leaf, check));
             let doc = &r.manifest().data;
             let field = |p| {
                 doc.pointer(p)
@@ -188,7 +222,37 @@ impl Context {
         if bytes.len() as u64 > MAX {
             return Err(Fault::Invalid);
         }
-        Ok(bytes)
+        // Evidence stays local. The portable file contains only reproducible inputs.
+        observations.sort_unstable();
+        let baseline = digest(&(
+            records::digest(&bytes),
+            v.descriptor_digest(),
+            v.root.identity().device,
+            v.root.identity().inode,
+            local.identity().device,
+            local.identity().inode,
+            observations,
+        ))?;
+        if self.list()? != models {
+            return Err(Fault::Changed);
+        }
+        for (group, leaf, check) in checked {
+            let dir = v.models.child(group)?.child(leaf)?;
+            check
+                .verify_snapshot(&v, local, &dir)
+                .map_err(|_| Fault::Changed)?;
+        }
+        generation
+            .verify_vault(&v, &self.vault)
+            .map_err(|_| Fault::Changed)?;
+        if Directory::absolute(&self.home)?.identity() != local.identity() {
+            return Err(Fault::Changed);
+        }
+        Ok(Export {
+            bytes,
+            baseline,
+            vault: v.id,
+        })
     }
 }
 #[test]
