@@ -453,6 +453,7 @@ impl Watcher {
         #[cfg(target_os = "macos")]
         probe::bounded_descriptors()?;
         spec.code.verify_cache(&spec.payload)?;
+        assets.recheck_inputs(&spec)?;
         assets.check()?;
         spec.verify_workspace()?;
         self.check()?;

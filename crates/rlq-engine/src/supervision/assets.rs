@@ -159,6 +159,26 @@ impl Assets {
         policy.add(key, credential.identity().map_err(|_| DENY)?, false)?;
         Ok(policy)
     }
+    pub(super) fn recheck_inputs(&self, spec: &Launch) -> io::Result<()> {
+        #[cfg(test)]
+        if self.stage.is_none() {
+            return Ok(());
+        }
+        Self::check_selection(spec)
+    }
+    fn check_selection(spec: &Launch) -> io::Result<()> {
+        let base = spec
+            .payload
+            .parent()
+            .and_then(std::path::Path::parent)
+            .ok_or(DENY)?;
+        let home = Directory::absolute(base).map_err(|_| DENY)?;
+        spec.inputs.recheck(&home).map_err(|_| DENY)?;
+        if Directory::absolute(base).map_err(|_| DENY)?.identity() != home.identity() {
+            return Err(DENY.into());
+        }
+        Ok(())
+    }
     // Consume the preflight state. Errors drop the tree and revoke via the
     // original held file, including errors between activation and spawn.
     pub(super) fn authorize_server(
@@ -211,6 +231,7 @@ impl Assets {
             watcher.check()
         })?;
         spec.code.verify_cache(&spec.payload)?;
+        Self::check_selection(spec)?;
         self.generation.verify().map_err(|_| DENY)?;
         held.check()?;
         watcher.check()?;

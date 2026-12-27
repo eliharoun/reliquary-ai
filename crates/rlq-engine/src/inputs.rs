@@ -9,7 +9,7 @@ pub struct InputSummary {
 }
 
 #[cfg(unix)]
-pub use unix::SelectedInputs;
+pub use unix::{InputReview, SelectedInputs};
 #[cfg(unix)]
 mod unix {
     use super::*;
@@ -22,13 +22,37 @@ mod unix {
     };
     use std::{io::ErrorKind, path::Path};
 
+    /// Short-lived evidence for previews. No asset list or open descriptors.
+    pub struct InputReview {
+        pub(crate) binding: rlq_vault::disk::GenerationBinding,
+        pub(crate) root: std::path::PathBuf,
+    }
+    impl InputReview {
+        pub fn verify(&self, vault: &Vault, local: &Directory) -> Result<(), Failure> {
+            let bad = Failure::io(ErrorKind::InvalidData);
+            let name = |p: &Path| {
+                p.file_name()
+                    .and_then(|s| s.to_str())
+                    .map(str::to_owned)
+                    .ok_or(bad)
+            };
+            let group = name(self.root.parent().ok_or(bad)?)?;
+            let dir = vault.models.child(&group)?.child(&name(&self.root)?)?;
+            let check = || -> Result<(), Failure> {
+                if Directory::absolute(&self.root)?.identity() != dir.identity() {
+                    return Err(bad);
+                }
+                Ok(())
+            };
+            check()?;
+            self.binding.verify_selection(vault, local, &dir)?;
+            check()
+        }
+    }
+
     pub struct SelectedInputs {
         pub(crate) generation: Generation,
-        #[cfg(all(
-            feature = "gateway-http",
-            any(target_os = "linux", target_os = "macos")
-        ))]
-        pub(crate) binding: Option<(rlq_vault::disk::GenerationBinding, std::path::PathBuf)>,
+        binding: Option<InputReview>,
         files: Vec<Asset>,
         alias: String,
         context: std::num::NonZeroU32,
@@ -108,17 +132,27 @@ mod unix {
             Ok((
                 Self {
                     generation,
-                    #[cfg(all(
-                        feature = "gateway-http",
-                        any(target_os = "linux", target_os = "macos")
-                    ))]
-                    binding: Some((selection.binding, root.to_owned())),
+                    binding: Some(InputReview {
+                        binding: selection.binding,
+                        root: root.to_owned(),
+                    }),
                     files: assets,
                     alias: selection.slug,
                     context,
                 },
                 summary,
             ))
+        }
+        pub fn into_review(self) -> Option<InputReview> {
+            self.binding
+        }
+        pub fn recheck(&self, local: &Directory) -> Result<(), Failure> {
+            let review = self
+                .binding
+                .as_ref()
+                .ok_or(Failure::io(ErrorKind::InvalidData))?;
+            review.verify(&self.generation.open_vault()?, local)?;
+            self.generation.verify()
         }
         pub(crate) fn files(&self) -> &[Asset] {
             &self.files
@@ -134,10 +168,6 @@ mod unix {
             Self {
                 generation,
                 files,
-                #[cfg(all(
-                    feature = "gateway-http",
-                    any(target_os = "linux", target_os = "macos")
-                ))]
                 binding: None,
                 alias: "demo".into(),
                 context: std::num::NonZeroU32::new(2048).unwrap_or(std::num::NonZeroU32::MIN),

@@ -156,18 +156,19 @@ pub(super) struct Recording {
 }
 impl Recording {
     pub(super) fn take(
-        mut inputs: SelectedInputs,
+        inputs: SelectedInputs,
         code: SelectedCode,
         payload: PathBuf,
     ) -> Option<Self> {
-        let (binding, model) = inputs.binding.take()?;
+        let context = inputs.context();
+        let review = inputs.into_review()?;
         if !code.recordable() {
             return None;
         }
         Some(Self {
-            binding,
-            model,
-            context: inputs.context(),
+            binding: review.binding,
+            model: review.root,
+            context,
             code,
             payload,
         })

@@ -326,13 +326,14 @@ impl Context {
         if context == Some(0) {
             return Err(Fault::Invalid);
         }
-        Ok(self.inspect_run(selector, context)?.2)
+        self.inspect_run(selector, context, None)
     }
     fn inspect_run(
         &self,
         selector: &str,
         context: Option<u64>,
-    ) -> Result<(Vault, Directory, RunCheck, rlq_vault::layout::Generation)> {
+        review: Option<(&str, Option<&str>)>,
+    ) -> Result<RunCheck> {
         let generation = self.open()?.generation(&self.vault)?;
         let (v, dir, model) = self.resolve(selector)?;
         generation
@@ -344,7 +345,7 @@ impl Context {
             return Err(Fault::Changed);
         }
         let bytes = model.total_bytes;
-        let mut report = self.assess(&v, &dir, model, check, context)?;
+        let (mut report, selection) = self.assess_inputs(&v, &dir, model, check, context)?;
         if let Some(speed) = rate
             && matches!(report.status, RunStatus::MissingRuntime)
         {
@@ -355,25 +356,18 @@ impl Context {
                 local.available()?.1,
             )?);
         }
-        dir.verify()?;
-        v.unchanged()?;
-        generation.verify().map_err(|_| Fault::Changed)?;
-        Ok((v, dir, report, generation))
-    }
-    pub fn review_stored_run(
-        &self,
-        selector: &str,
-        context: Option<u64>,
-        key: &str,
-        pin: Option<&str>,
-    ) -> Result<RunCheck> {
-        self.validate_runtime_review(key, pin)?;
-        let (v, dir, mut report, generation) = self.inspect_run(selector, context)?;
-        if !matches!(report.status, RunStatus::MissingRuntime) {
-            return Ok(report);
+        let verify = || -> Result<()> {
+            dir.verify()?;
+            v.unchanged()?;
+            generation.verify().map_err(|_| Fault::Changed)
+        };
+        if review.is_some() {
+            verify()?;
         }
-        if let Some(candidate) =
-            generation::Reviews::default().choose(self, &v, key, pin, &report)?
+        if let Some((key, pin)) = review
+            && matches!(report.status, RunStatus::MissingRuntime)
+            && let Some(candidate) =
+                generation::Reviews::default().choose(self, &v, key, pin, &report)?
         {
             if let Some(read) = report.drive_read.as_mut() {
                 let free = self
@@ -390,10 +384,38 @@ impl Context {
             report.runtime = Some(candidate);
             report.status = RunStatus::RuntimeChecksPending;
         }
-        dir.verify()?;
-        v.unchanged()?;
-        generation.verify().map_err(|_| Fault::Changed)?;
+        if let Some(selection) = selection {
+            self.verify_input(&v, &selection)?;
+        }
+        verify()?;
         Ok(report)
+    }
+
+    pub fn review_stored_run(
+        &self,
+        selector: &str,
+        context: Option<u64>,
+        key: &str,
+        pin: Option<&str>,
+    ) -> Result<RunCheck> {
+        self.validate_runtime_review(key, pin)?;
+        self.inspect_run(selector, context, Some((key, pin)))
+    }
+
+    pub(super) fn verify_input(
+        &self,
+        vault: &Vault,
+        input: &rlq_engine::inputs::InputReview,
+    ) -> Result<()> {
+        let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
+        input.verify(vault, &local).map_err(|_| Fault::Changed)?;
+        if self
+            .local(false)?
+            .is_none_or(|dir| dir.identity() != local.identity())
+        {
+            return Err(Fault::Changed);
+        }
+        Ok(())
     }
 
     pub(super) fn validate_runtime_review(&self, key: &str, pin: Option<&str>) -> Result<()> {
@@ -430,6 +452,17 @@ impl Context {
         check: Check,
         context: Option<u64>,
     ) -> Result<RunCheck> {
+        self.assess_inputs(vault, dir, model, check, context)
+            .map(|(report, _)| report)
+    }
+    pub(super) fn assess_inputs(
+        &self,
+        vault: &Vault,
+        dir: &Directory,
+        model: Model,
+        check: Check,
+        context: Option<u64>,
+    ) -> Result<(RunCheck, Option<rlq_engine::inputs::InputReview>)> {
         if !model.confirmed {
             return Err(Fault::UnknownIdentity);
         }
@@ -447,6 +480,7 @@ impl Context {
                 .pointer(key)
                 .and_then(|x| x.as_str())
         };
+        let mut selection = None;
         let mut inputs = None;
         let status = if field("/variant/purpose") != Some("ready") {
             RunStatus::ArchiveOnly
@@ -478,7 +512,7 @@ impl Context {
                     _ => {
                         let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
                         let root = self.vault.join("models").join(&model.location);
-                        let (_, summary) = rlq_engine::inputs::SelectedInputs::review(
+                        let (selected, summary) = rlq_engine::inputs::SelectedInputs::review(
                             &check,
                             vault,
                             &local,
@@ -487,21 +521,25 @@ impl Context {
                             row.context,
                             &self.vault,
                         )?;
+                        selection = Some(selected.into_review().ok_or(Fault::Changed)?);
                         inputs = Some(summary);
                         RunStatus::MissingRuntime
                     }
                 }
             }
         };
-        Ok(RunCheck {
-            inputs,
-            drive_read: None,
-            runtime: None,
-            model_id: model.id,
-            status,
-            execution: false,
-            history: false,
-        })
+        Ok((
+            RunCheck {
+                inputs,
+                drive_read: None,
+                runtime: None,
+                model_id: model.id,
+                status,
+                execution: false,
+                history: false,
+            },
+            selection,
+        ))
     }
 }
 
@@ -557,9 +595,9 @@ impl Context {
                         return Err(Fault::Changed);
                     }
                     let bytes = model.total_bytes;
-                    let row = self.assess(&v, &dir, model, check, None)?;
-                    if matches!(row.status, RunStatus::MissingRuntime) {
-                        copies.push((outcomes.len(), bytes));
+                    let (row, selection) = self.assess_inputs(&v, &dir, model, check, None)?;
+                    if let Some(selection) = selection {
+                        copies.push((outcomes.len(), bytes, selection));
                     }
                     Ok(row)
                 };
@@ -596,13 +634,23 @@ impl Context {
                 }
             }
         }
-        if let Some(speed) = reads.rate()
+        let mut stable = true;
+        for (index, _, selection) in &copies {
+            if self.verify_input(&v, selection).is_err() {
+                let row = outcomes.get_mut(*index).ok_or(Fault::Changed)?;
+                *row = failed(row.model_id.clone());
+                stable = false;
+            }
+        }
+        // A stale row may have supplied the shared read sample.
+        if stable
+            && let Some(speed) = reads.rate()
             && !copies.is_empty()
         {
             let home = local.as_ref().ok_or(Fault::UnknownIdentity)?;
             let same = home.identity().device == v.root.identity().device;
             let free = home.available()?.1;
-            for (index, bytes) in copies {
+            for (index, bytes, _) in copies {
                 let row = outcomes.get_mut(index).ok_or(Fault::Changed)?;
                 let mut read = DriveRead::new(speed, bytes, same, free)?;
                 if let Some(runtime) = &row.runtime {

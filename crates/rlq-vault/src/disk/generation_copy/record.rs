@@ -6,6 +6,7 @@ use base64::prelude::*;
 use ed25519_dalek::Signer;
 
 pub struct GenerationBinding {
+    pub(super) profile: crate::fsx::Object,
     pub(super) pin: Pin,
     pub(super) snapshot: String,
     pub(super) inputs: String,
@@ -30,11 +31,13 @@ pub struct MeasuredRun<'a> {
 impl GenerationBinding {
     pub(in crate::disk) fn new(
         check: &Check,
+        local: &Directory,
         files: &[(String, u64, String)],
         template: &str,
         limit: Option<u64>,
     ) -> Result<Self> {
         Ok(Self {
+            profile: local.identity(),
             pin: check.pin.clone(),
             snapshot: check.snapshot.clone(),
             inputs: records::digest(&serde_json::to_vec(files).map_err(|_| BAD)?),
@@ -42,6 +45,30 @@ impl GenerationBinding {
             limit,
         })
     }
+    /// Repeat the seal and snapshot checks without claiming a writer.
+    /// Weight content is independently hashed by the watcher.
+    pub fn verify_selection(&self, v: &Vault, local: &Directory, dir: &Directory) -> Result<()> {
+        let verify = || -> Result<()> {
+            v.unchanged()?;
+            dir.belongs_to(&v.models)?;
+            local.verify()?;
+            ensure(
+                local.identity() == self.profile
+                    && v.id == self.pin.vault
+                    && local.pin(v.id, self.pin.model)?.as_ref() == Some(&self.pin),
+            )
+        };
+        verify()?;
+        let tree = Tree::open(dir)?;
+        let meta = observations(dir)?;
+        ensure(stamp_digest(dir, &meta, &tree)? == self.snapshot)?;
+        let (reference, replicas) = auth(v, dir, Some(&self.pin))?;
+        ensure(replicas == [Replica::Valid; 4] && reference.pin() == &self.pin)?;
+        tree.stable()?;
+        ensure(meta == observations(dir)?)?;
+        verify()
+    }
+
     pub fn record(
         self,
         tx: &Transaction<'_>,
@@ -52,14 +79,7 @@ impl GenerationBinding {
         let v = tx.vault();
         let verify = || -> Result<()> {
             tx.verify()?;
-            dir.belongs_to(&v.models)?;
-            ensure(
-                v.id == self.pin.vault
-                    && local.pin(v.id, self.pin.model)?.as_ref() == Some(&self.pin),
-            )?;
-            let tree = Tree::open(dir)?;
-            ensure(stamp_digest(dir, &observations(dir)?, &tree)? == self.snapshot)?;
-            tree.stable()?;
+            self.verify_selection(v, local, dir)?;
             v.state.verify()
         };
         verify()?;

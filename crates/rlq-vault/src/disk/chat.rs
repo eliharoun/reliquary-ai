@@ -68,6 +68,7 @@ impl Check {
         Ok(ChatInputs {
             binding: GenerationBinding::new(
                 self,
+                local,
                 &files,
                 &template_sha256,
                 selected.context_limit,

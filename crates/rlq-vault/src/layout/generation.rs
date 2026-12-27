@@ -88,6 +88,12 @@ impl Generation {
         }
         self.verify()
     }
+    pub fn open_vault(&self) -> Result<Vault> {
+        self.verify()?;
+        let vault = Vault::open(Directory::absolute(&self.path)?)?;
+        self.verify_vault(&vault, &self.path)?;
+        Ok(vault)
+    }
     /// Open only the runtime tree of the originally observed vault.
     pub fn runtime_versions(&self) -> Result<Directory> {
         self.verify()?;

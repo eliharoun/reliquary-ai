@@ -24,12 +24,17 @@ fn signed_runs_preserve_state_and_refuse_conflicts() -> Result<()> {
     assert!(check.chat_inputs(&v, &local, &model).is_err());
     // Exercise persistence independently with a test-only binding. No model runs.
     let binding = || GenerationBinding {
+        profile: local.identity(),
         pin: check.pin.clone(),
         snapshot: check.snapshot.clone(),
         inputs: records::digest(b"weights"),
         template: records::digest(b"template"),
         limit: Some(4096),
     };
+    binding().verify_selection(&v, &local, &model)?;
+    let other = base.mkdir("other")?;
+    other.remember(&check.pin)?;
+    assert!(binding().verify_selection(&v, &other, &model).is_err());
     let runtime = || MeasuredRun {
         version: "v1.2.3",
         target: "linux-x64-cpu",

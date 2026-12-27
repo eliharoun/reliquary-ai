@@ -175,6 +175,19 @@ print(key,cache)
     let model = group.child(leaf)?;
     let checked = disk::inspect(&vault, &home, &model)?;
     let versions = vault.root.child("engines")?.child("llama.cpp")?;
+    let model_path = path.join("models/sample").join(leaf);
+    let select =
+        || SelectedInputs::review(&checked, &vault, &home, &model, &model_path, 4096, &path);
+    let (selected, _) = select()?;
+    selected.recheck(&home)?;
+    let pin = root
+        .join("state")
+        .join(format!("{}-{}.pin", vault.id, checked.pin.model));
+    let revoked = root.join("revoked");
+    fs::rename(&pin, &revoked)?;
+    assert!(selected.recheck(&home).is_err());
+    fs::rename(&revoked, &pin)?;
+    selected.recheck(&home)?;
     let prepare = || -> Result<PendingChat, Box<dyn std::error::Error>> {
         let (inputs, _) = SelectedInputs::review(
             &checked,
@@ -244,6 +257,7 @@ print(key,cache)
     preflight()?;
     drop(vault.writer(home.local_id(false)?)?);
     assert!(preflight().is_err());
+    assert!(selected.recheck(&home).is_err());
     let stale = prepare()?;
     drop(vault.writer(home.local_id(false)?)?);
     assert!(stale.save(&vault, &path, &home, 16 << 30).is_err());
@@ -290,6 +304,10 @@ print(key,cache)
         let plan = preview(version, release)?;
         assert!(plan.status.success(), "{plan:?}");
     }
+    let (fresh, _) = select()?;
+    fresh.recheck(&home)?;
+    fs::write(model_path.join("repair/model.json.sig.copy"), b"changed")?;
+    assert!(fresh.recheck(&home).is_err());
     fs::remove_dir_all(root)?;
     Ok(())
 }

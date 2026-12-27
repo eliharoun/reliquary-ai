@@ -128,7 +128,7 @@ impl Context {
         blind: bool,
     ) -> Result<Comparison> {
         self.prepare_comparison(file, models, repeat, blind, None)
-            .map(|(run, _, _)| run)
+            .map(|(run, _)| run)
     }
     pub fn comparison_preview(
         &self,
@@ -139,16 +139,13 @@ impl Context {
         runtime: Option<(&str, &str)>,
     ) -> Result<Value> {
         self.prepare_comparison(file, models, repeat, blind, runtime)
-            .and_then(|(run, vault, generation)| {
+            .and_then(|(run, inventory)| {
                 let mut view = run.preview();
-                if let Some((key, version)) = runtime {
-                    let found = self.native_candidate(&vault, key, Some(version))?.is_some();
+                if let Some(found) = inventory {
                     view.as_object_mut()
                         .ok_or(Fault::Invalid)?
                         .insert("inventory_match".into(), json!(found));
                 }
-                vault.unchanged()?;
-                generation.verify().map_err(|_| Fault::Changed)?;
                 Ok(view)
             })
     }
@@ -159,7 +156,7 @@ impl Context {
         repeat: u8,
         blind: bool,
         runtime: Option<(&str, &str)>,
-    ) -> Result<(Comparison, Vault, rlq_vault::layout::Generation)> {
+    ) -> Result<(Comparison, Option<bool>)> {
         if let Some((key, version)) = runtime {
             self.validate_runtime_review(key, Some(version))?;
         }
@@ -185,7 +182,7 @@ impl Context {
         }
         let mut identities = vec![];
         let mut labels = BTreeSet::new();
-        let mut eligible = 0usize;
+        let mut selections = Vec::new();
         let source = self.open()?;
         let generation = source.generation(&self.vault)?;
         for selector in models {
@@ -201,9 +198,9 @@ impl Context {
             }
             labels.extend([m.id.clone(), m.name.clone(), m.content_id.clone()]);
             identities.push(m.content_id.clone());
-            let check = self.assess(&vault, &dir, m, c, None)?;
-            if matches!(check.status, RunStatus::MissingRuntime) {
-                eligible += 1;
+            let (_, selection) = self.assess_inputs(&vault, &dir, m, c, None)?;
+            if let Some(selection) = selection {
+                selections.push(selection);
             }
             dir.verify()?;
             vault.unchanged()?;
@@ -217,15 +214,27 @@ impl Context {
             shuffled.sort();
             identities = shuffled.into_iter().map(|(_, id)| id).collect()
         }
+        let inventory = match runtime {
+            Some((key, version)) => Some(
+                self.native_candidate(&source, key, Some(version))?
+                    .is_some(),
+            ),
+            None => None,
+        };
+        for input in &selections {
+            self.verify_input(&source, input)?;
+        }
+        source.unchanged()?;
+        generation.verify().map_err(|_| Fault::Changed)?;
         let run = Comparison {
-            eligible,
+            eligible: selections.len(),
             tasks,
             identities,
             labels,
             repeat,
             blind,
         };
-        Ok((run, source, generation))
+        Ok((run, inventory))
     }
 }
 pub struct Reports {
