@@ -658,3 +658,34 @@ fn rescue_beyond_donor_cache() -> Result<()> {
     assert_eq!(donor.reads.get(), report.donor_bytes);
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn device_fault_during_index_validation_aborts_scan() -> Result<()> {
+    struct Broken(Cursor<Vec<u8>>, rustix::io::Errno);
+    impl Seek for Broken {
+        fn seek(&mut self, from: io::SeekFrom) -> io::Result<u64> {
+            self.0.seek(from)
+        }
+    }
+    impl Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(self.1.into())
+        }
+    }
+    let sample = fixture(65536)?;
+    for code in [
+        rustix::io::Errno::IO,
+        rustix::io::Errno::NODEV,
+        rustix::io::Errno::NXIO,
+    ] {
+        let scan = sample.reference.check(
+            &sample,
+            Some(sample.reference.manifest.sums.as_bytes()),
+            [Some(Broken(Cursor::new(sample.index.clone()), code)), None],
+            |_| panic!("no completed window"),
+        );
+        assert_eq!(scan, Err(Error::Os(code.raw_os_error())));
+    }
+    Ok(())
+}

@@ -135,10 +135,7 @@ impl Assets {
                 let (path, (size, hash)) = entries.get(i).ok_or(Error::Invalid)?;
                 snapshot
                     .read_exact(path, offset, out)
-                    .map_err(|e| match e {
-                        scan::Error::Io(k) => Error::Io(k),
-                        _ => Error::Invalid,
-                    })?;
+                    .map_err(scan::decoder_error)?;
                 sha.update(&*out);
                 if offset.checked_add(out.len() as u64) == Some(*size)
                     && hex_digest(sha.finalize_reset().into()) != *hash

@@ -1,3 +1,4 @@
+pub use rlq_vault::fsx::StorageIssue;
 use rlq_vault::records;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,7 @@ macro_rules! faults {
             ModelAmbiguous(Vec<String>),
             ContextExceeded(ContextExceeded),
             WriterBusy(rlq_vault::fsx::WriterInfo),
+            StorageIssue(StorageIssue),
         }
         #[derive(Serialize, JsonSchema)]
         #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -30,6 +32,7 @@ macro_rules! faults {
                     Fault::RepairDeficit(_)=>Self::Damage,
                     Fault::ContextExceeded(_)=>Self::Invalid,
                     Fault::WriterBusy(_)=>Self::Busy,
+                    Fault::StorageIssue(_)=>Self::Storage,
                     Fault::ModelAmbiguous(_)=>Self::ModelAmbiguous,
                 }
             }
@@ -74,7 +77,7 @@ impl Fault {
             Self::Changed => (4, "PLAN_CHANGED"),
             Self::Expired => (4, "PLAN_EXPIRED"),
             Self::Busy | Self::WriterBusy(_) => (9, "VAULT_BUSY"),
-            Self::Storage => (6, "CHECK_INCOMPLETE"),
+            Self::Storage | Self::StorageIssue(_) => (6, "CHECK_INCOMPLETE"),
             Self::Missing => (3, "NOT_FOUND"),
             Self::InsufficientSpace | Self::FatLimit => (8, "NOT_ENOUGH_SPACE"),
             Self::Damage | Self::RepairDeficit(_) => (6, "DAMAGED"),
@@ -91,6 +94,9 @@ impl Fault {
 impl From<rlq_vault::fsx::Failure> for Fault {
     fn from(e: rlq_vault::fsx::Failure) -> Self {
         use std::io::ErrorKind::*;
+        if let Some(issue) = e.storage_issue() {
+            return Self::StorageIssue(issue);
+        }
         match e.0 {
             WouldBlock => e.1.map_or(Self::Busy, Self::WriterBusy),
             AlreadyExists => Self::Changed,

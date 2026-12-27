@@ -37,6 +37,7 @@ impl From<scan::Error> for Failure {
     fn from(e: scan::Error) -> Self {
         match e {
             scan::Error::Io(k) => Failure::io(k),
+            scan::Error::Os(n) => io::Error::from_raw_os_error(n).into(),
             scan::Error::Cancelled => Failure::io(io::ErrorKind::Interrupted),
             _ => BAD,
         }
@@ -44,7 +45,7 @@ impl From<scan::Error> for Failure {
 }
 impl From<Failure> for scan::Error {
     fn from(e: Failure) -> Self {
-        Self::Io(e.0)
+        e.2.map_or(Self::Io(e.0), Self::Os)
     }
 }
 fn maybe<T>(r: Result<T>) -> Result<Option<T>> {
@@ -314,7 +315,10 @@ impl Read for Pages {
         }
         let start = self.pos / SIZE * SIZE;
         if self.page != Some(start) {
-            if Stamp::read(&self.file).ok() != Some(self.stamp) {
+            let current = Stamp::read(&self.file).map_err(|e| {
+                e.2.map_or_else(|| io::Error::from(e.0), io::Error::from_raw_os_error)
+            })?;
+            if current != self.stamp {
                 return Err(io::ErrorKind::InvalidData.into());
             }
             self.buf
@@ -2289,4 +2293,28 @@ impl Disposal {
         tx.verify()?;
         moved.unlink_checked(&self.files, || tx.verify())
     }
+}
+
+#[test]
+fn device_errors_survive_inspection_and_repair() {
+    use crate::fsx::StorageIssue;
+    use rustix::io::Errno;
+    for (errno, expected) in [
+        (Errno::IO, Some(StorageIssue::DeviceIo)),
+        (Errno::NODEV, Some(StorageIssue::DeviceUnavailable)),
+        (Errno::NXIO, Some(StorageIssue::DeviceUnavailable)),
+        (Errno::ACCESS, Some(StorageIssue::Permission)),
+        (Errno::ROFS, Some(StorageIssue::ReadOnly)),
+        (Errno::NOENT, None),
+    ] {
+        let original = Failure::from(errno);
+        let snapshot = scan::Error::from(original);
+        let repair = scan::decoder_error(snapshot);
+        for error in [repair, rlq_repair::Error::from(io::Error::from(errno))] {
+            let recovered = Failure::from(scan::Error::from(error));
+            assert_eq!(recovered.0, original.0);
+            assert_eq!(recovered.storage_issue(), expected);
+        }
+    }
+    assert_eq!(Failure::io(io::ErrorKind::Other).storage_issue(), None);
 }

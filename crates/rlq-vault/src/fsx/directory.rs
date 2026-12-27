@@ -282,6 +282,7 @@ impl Directory {
                 return Err(Failure(
                     io::ErrorKind::WouldBlock,
                     self.contended_writer(&file).ok(),
+                    None,
                 ));
             }
             Err(e) => return Err(io::Error::from(e).into()),

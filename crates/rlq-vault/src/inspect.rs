@@ -12,6 +12,7 @@ use uuid::Uuid;
 pub enum Error {
     Record(records::Fault),
     Io(io::ErrorKind),
+    Os(i32),
     Conflict,
     Index,
     Cancelled,
@@ -27,6 +28,7 @@ impl From<rlq_repair::Error> for Error {
     fn from(e: rlq_repair::Error) -> Self {
         match e {
             rlq_repair::Error::Io(k) => Self::Io(k),
+            rlq_repair::Error::Os(n) => Self::Os(n),
             rlq_repair::Error::Cancelled => Self::Cancelled,
             _ => Self::Index,
         }
@@ -649,9 +651,10 @@ enum DonorBlock<'a, S> {
     Reread(&'a S, Hash),
 }
 
-fn decoder_error(error: Error) -> rlq_repair::Error {
+pub(crate) fn decoder_error(error: Error) -> rlq_repair::Error {
     match error {
         Error::Io(k) => rlq_repair::Error::Io(k),
+        Error::Os(n) => rlq_repair::Error::Os(n),
         Error::Cancelled => rlq_repair::Error::Cancelled,
         _ => rlq_repair::Error::Invalid,
     }

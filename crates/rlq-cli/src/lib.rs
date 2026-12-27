@@ -1733,6 +1733,12 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
         }
         Fault::Busy => "busy",
         Fault::Storage => "failed",
+        Fault::StorageIssue(issue) => match issue {
+            rlq_actions::StorageIssue::DeviceIo => "device-io",
+            rlq_actions::StorageIssue::DeviceUnavailable => "device-unavailable",
+            rlq_actions::StorageIssue::Permission => "device-permission",
+            rlq_actions::StorageIssue::ReadOnly => "device-read-only",
+        },
         Fault::Missing => "not-found",
         Fault::InsufficientSpace => "space",
         Fault::FatLimit => "fat-limit",
@@ -2132,4 +2138,25 @@ fn fat_limit_explains_drive_choice_and_data_loss() {
             && message.contains("erases")
     );
     assert_eq!(error("save", Fault::FatWrite).0, 2);
+}
+
+#[test]
+fn storage_errors_keep_the_public_code_and_distinct_advice() {
+    use rlq_actions::StorageIssue::*;
+    for (issue, key) in [
+        (DeviceIo, "device-io"),
+        (DeviceUnavailable, "device-unavailable"),
+        (Permission, "device-permission"),
+        (ReadOnly, "device-read-only"),
+    ] {
+        let (status, report) = error("check", Fault::StorageIssue(issue));
+        assert_eq!(status, 6);
+        assert_eq!(
+            report.pointer("/error/code"),
+            Some(&json!("CHECK_INCOMPLETE"))
+        );
+        assert_eq!(report.pointer("/error/message"), Some(&json!(t(key))));
+        assert_ne!(t(key), key);
+        assert_eq!(json!(Fault::StorageIssue(issue)), json!("STORAGE"));
+    }
 }

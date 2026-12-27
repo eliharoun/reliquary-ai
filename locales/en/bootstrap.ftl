@@ -814,3 +814,7 @@ repair-another-copy = Try another matching copy with --from. Keep all originals.
 rescue-source = Source bytes read during recovery
 rescue-donor = Donor bytes read during recovery
 rescue-rebuilt = Blocks reconstructed using parity
+device-io = The system reported an I/O error. Stop writing to the affected drive. Rescue your files onto a separate healthy disk and replace the drive if it is failing.
+device-unavailable = The storage device became unavailable. Check its connection and confirm the drive identity before retrying.
+device-permission = Access was denied. Check your account’s permissions for the selected files and folders.
+device-read-only = The filesystem is read-only. Use check --no-repair to inspect a model or choose a writable destination.

@@ -818,10 +818,10 @@ fn contention_reports_only_vault_acquisitions() -> Test {
     let _private = profile.lock(host)?;
     assert!(matches!(
         profile.lock(host),
-        Err(Failure(std::io::ErrorKind::WouldBlock, None))
+        Err(Failure(std::io::ErrorKind::WouldBlock, None, None))
     ));
     let observe = || match v.writer(host) {
-        Err(Failure(std::io::ErrorKind::WouldBlock, Some(info))) => Ok(info),
+        Err(Failure(std::io::ErrorKind::WouldBlock, Some(info), None)) => Ok(info),
         _ => Err(Failure::io(std::io::ErrorKind::InvalidData)),
     };
     let guard = v.writer(host)?;

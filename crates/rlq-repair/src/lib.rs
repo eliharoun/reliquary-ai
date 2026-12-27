@@ -17,13 +17,15 @@ pub enum Error {
     Overflow,
     Memory,
     Io(io::ErrorKind),
+    Os(i32),
     Codec(reed_solomon_simd::Error),
     Deficit(usize),
     Cancelled,
 }
 impl From<io::Error> for Error {
     fn from(e: io::Error) -> Self {
-        Self::Io(e.kind())
+        e.raw_os_error()
+            .map_or_else(|| Self::Io(e.kind()), Self::Os)
     }
 }
 impl From<reed_solomon_simd::Error> for Error {

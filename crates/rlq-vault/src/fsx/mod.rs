@@ -3,10 +3,35 @@
 use std::{fmt, fs::File, io};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Failure(pub io::ErrorKind, pub Option<WriterInfo>);
+pub struct Failure(pub io::ErrorKind, pub Option<WriterInfo>, pub Option<i32>);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StorageIssue {
+    DeviceIo,
+    DeviceUnavailable,
+    Permission,
+    ReadOnly,
+}
 impl Failure {
     pub const fn io(kind: io::ErrorKind) -> Self {
-        Self(kind, None)
+        Self(kind, None, None)
+    }
+    pub fn storage_issue(&self) -> Option<StorageIssue> {
+        #[cfg(unix)]
+        if let Some(code) = self.2 {
+            use rustix::io::Errno;
+            if code == Errno::IO.raw_os_error() {
+                return Some(StorageIssue::DeviceIo);
+            }
+            if code == Errno::NODEV.raw_os_error() || code == Errno::NXIO.raw_os_error() {
+                return Some(StorageIssue::DeviceUnavailable);
+            }
+        }
+        match self.0 {
+            io::ErrorKind::PermissionDenied => Some(StorageIssue::Permission),
+            io::ErrorKind::ReadOnlyFilesystem => Some(StorageIssue::ReadOnly),
+            _ => None,
+        }
     }
 }
 impl fmt::Debug for WriterInfo {
@@ -21,7 +46,15 @@ pub struct WriterInfo {
 }
 impl From<io::Error> for Failure {
     fn from(e: io::Error) -> Self {
-        Self::io(e.kind())
+        let mut failure = Self(e.kind(), None, e.raw_os_error());
+        // Preserve only device errors that ErrorKind alone cannot distinguish.
+        if !matches!(
+            failure.storage_issue(),
+            Some(StorageIssue::DeviceIo | StorageIssue::DeviceUnavailable)
+        ) {
+            failure.2 = None;
+        }
+        failure
     }
 }
 impl fmt::Display for Failure {
