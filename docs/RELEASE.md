@@ -77,6 +77,21 @@ The `linux-static` job in `.github/workflows/check.yml` builds both command name
 
 To inspect an existing private Cargo output tree without running the binaries, use `python3 -B tests/linux_static.py --target-dir target --arch x86_64` and repeat with `--arch aarch64`. The script reads the three binaries under each target triple's release directory. Without an architecture it runs synthetic checks only. It checks the [ELF program headers](https://gabi.xinuos.com/elf/07-pheader.html) and [dynamic entries](https://gabi.xinuos.com/elf/08-dynamic.html), allowing static PIE relocation metadata while rejecting an interpreter, shared library requirements, search paths, writable code and executable stacks. It also checks for local paths and fixture markers. Use this on a private trusted build directory. The hashes describe local outputs only. Native qualification, package inspection, independent verification of release signatures and clean installation remain separate requirements.
 
+### Private Cargo packages
+
+With dependencies cached, run `python3 -B tests/cargo_package.py` from the checkout after a workspace build. It uses temporary installation prefixes. It checks archive contents, internal dependency pins, external checksums against the workspace lock, both command names, conflict refusal, separate alias installation and recovery. The trial builds from Cargo archives by package name through an offline directory source. It does not reserve a package name, contact a registry or qualify a public installation.
+
+To retain a private build for inspection use `python3 -B packaging/cargo_release.py target/private-cargo` with a new destination. Cargo vendors the locked dependencies offline, packages each of the seven required libraries in dependency order and verifies the `reliquary-ai` command package. The auxiliary agent crate is outside the CLI dependency graph. The staged manifest keeps release overflow checks and stripping. All packages retain `publish = false`. The eight archives are under `build/package`. Keep the build directory private. Its `sources.toml` contains a machine-local path.
+
+For a separate rehearsal use only the generated local source configuration and a new private installation prefix. Inspect `command -v reliquary` and `command -v rlq` before adding a directory to PATH. Stop if both names are occupied. If only one name is free, use the corresponding single-command form. Never use `--force`.
+
+```sh
+cargo --config "$BUILD/sources.toml" install --frozen reliquary-ai --root "$NEW_PREFIX" --bin rlq
+cargo --config "$BUILD/sources.toml" install --frozen reliquary-ai --root "$NEW_PREFIX" --bin reliquary
+```
+
+When both names are free, omit the `--bin` selection to install both. For standalone recovery choose a separate empty prefix and append `--no-default-features --features recovery-tool --bin rlq-recover` instead. Keep the independently verified recovery kit and evidence on separate storage. The package rehearsal does not provision that kit.
+
 ### Private Homebrew formula
 
 Prepare an unpublished tap draft using `python3 -B packaging/brew_formula.py < verified-archives.json`. Save the output as `reliquary-ai.rb` in a new private staging directory. The input object maps each of the four macOS and Linux target triples in `packaging/brew_formula.py` to a two-element array containing an HTTPS tar.gz URL and its lowercase SHA-256. Obtain these values from independently authenticated release evidence. The generator checks the input structure. It does not authenticate the operator, registry, host or signatures. The native archives must have the layout produced by `native_package` in `tests/rehearsal.py`.
