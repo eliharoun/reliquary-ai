@@ -1272,7 +1272,9 @@ impl Snapshot {
 }
 
 mod release;
-pub use release::{llama_archive, llama_release, llama_tag};
+pub use release::{
+    llama_archive, llama_archive_guarded, llama_release, llama_tag, llama_tag_guarded,
+};
 
 #[cfg(test)]
 mod tests {

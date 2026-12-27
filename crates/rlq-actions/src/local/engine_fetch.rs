@@ -79,7 +79,12 @@ pub(super) struct Fetch {
     pub baseline: String,
 }
 
-fn publisher(version: &str, set: &FetchSet) -> Result<(Vec<String>, Option<String>)> {
+fn publisher(
+    version: &str,
+    set: &FetchSet,
+    current: impl Fn() -> Result<()>,
+) -> Result<(Vec<String>, Option<String>)> {
+    current()?;
     let bytes = hub::llama_release(false).map_err(crate::remote::fault)?;
     let release = Release::read(&bytes).map_err(|_| Fault::Damage)?;
     if release.tag_name != version {
@@ -92,7 +97,9 @@ fn publisher(version: &str, set: &FetchSet) -> Result<(Vec<String>, Option<Strin
     if release.target_commitish != set.commit {
         return Err(Fault::EngineConflict);
     }
-    let annotation = hub::llama_tag(false, version, &set.commit).map_err(crate::remote::fault)?;
+    let annotation = hub::llama_tag_guarded(false, version, &set.commit, || current().is_ok());
+    current()?;
+    let annotation = annotation.map_err(crate::remote::fault)?;
     let mut gaps = vec![];
     for entry in &set.archives {
         if let Some(id) = &entry.target {
@@ -138,6 +145,10 @@ impl Context {
             return Err(Fault::Invalid);
         }
         let path = host_path(from.ok_or(Fault::Invalid)?)?;
+        let profile = Profile::capture(self)?;
+        let binding = profile.binding(self)?;
+        let vault = self.open()?;
+        let generation = vault.generation(&self.vault)?;
         let (parent, _) = self.fetch_dirs(&path, &to)?;
         let signer = records::digest(
             records::public(&key)
@@ -148,7 +159,12 @@ impl Context {
         let set = FetchSet::review(&dir, &version, &key, all, target.as_deref()).map_err(fault)?;
         let reused_archives =
             Prior::review(&parent, resume_from.as_deref(), &set, &version, &key)?.names();
-        let (missing_digests, annotation) = publisher(&version, &set)?;
+        let (missing_digests, annotation) = publisher(&version, &set, || {
+            parent.verify()?;
+            set.verify_records(&dir, &key).map_err(|_| Fault::Changed)?;
+            generation.verify()?;
+            profile.verify(self, &binding)
+        })?;
         self.engine_source = Some(path);
         self.engine_key = Some(key);
         Ok(Input::FetchEngine {
@@ -217,6 +233,8 @@ impl Context {
             return Err(Fault::UnknownIdentity);
         }
         let path = self.engine_source.as_ref().ok_or(Fault::Invalid)?;
+        let profile = Profile::capture(self)?;
+        let binding = profile.binding(self)?;
         let (root, name) = self.fetch_dirs(path, to)?;
         let v = self.open()?;
         let dir = Directory::absolute(path)?;
@@ -224,10 +242,21 @@ impl Context {
         if set.commit != *commit {
             return Err(Fault::Changed);
         }
-        let (gaps, tag) = publisher(version, &set)?;
-        if gaps != *missing_digests || tag != *annotation {
-            return Err(Fault::Changed);
-        }
+        let generation = v.generation(&self.vault)?;
+        let current = || {
+            hub::poll().map_err(crate::remote::fault)?;
+            set.verify_records(&dir, key).map_err(|_| Fault::Changed)?;
+            generation.verify()?;
+            root.verify()?;
+            profile.verify(self, &binding)?;
+            if let Some(approval) = &apply {
+                (approval.verify_profile)()?;
+                if Timestamp::now().as_second() >= approval.plan.expires_at {
+                    return Err(Fault::Expired);
+                }
+            }
+            hub::poll().map_err(crate::remote::fault)
+        };
         let prior = Prior::review(&root, resume_from.as_deref(), &set, version, key)?;
         if prior.names() != *reused_archives {
             return Err(Fault::Changed);
@@ -288,12 +317,8 @@ impl Context {
         dir.verify()?;
         root.verify()?;
         v.unchanged()?;
-        if let Some(EngineApproval {
-            plan: p,
-            verify_profile,
-        }) = apply
-        {
-            if p.baseline != digest(&(&baseline, catalogue))?
+        if let Some(EngineApproval { plan: p, .. }) = &apply
+            && (p.baseline != digest(&(&baseline, catalogue))?
                 || p.device != root.identity().device
                 || p.directory != root.identity().inode
                 || p.vault_id != Some(v.id.to_string())
@@ -305,22 +330,19 @@ impl Context {
                 || p.execution
                 || p.offline
                 || !p.trust_change
-                || p.destination != *to
-            {
-                return Err(Fault::Changed);
-            }
-            let current = || {
-                hub::poll().map_err(crate::remote::fault)?;
-                verify_profile()?;
-                set.verify_records(&dir, key).map_err(|_| Fault::Changed)?;
-                hub::poll().map_err(crate::remote::fault)?;
-                if Timestamp::now().as_second() >= p.expires_at {
-                    return Err(Fault::Expired);
-                }
-                v.unchanged()?;
-                root.verify()?;
-                verify_profile()
-            };
+                || p.destination != *to)
+        {
+            return Err(Fault::Changed);
+        }
+        let (gaps, tag) = publisher(version, &set, current)?;
+        if gaps != *missing_digests || tag != *annotation {
+            return Err(Fault::Changed);
+        }
+        if let Some(EngineApproval {
+            plan: p,
+            verify_profile,
+        }) = &apply
+        {
             current()?;
             let tmp = format!(".fetch-{}.partial", p.plan_id);
             if tmp.eq_ignore_ascii_case(&name) {
@@ -347,16 +369,31 @@ impl Context {
                 let mut sink = dest.private_member(&entry.name, entry.bytes)?;
                 let mut failed = None;
                 let mut next_check = 0;
-                let result = hub::llama_archive(
+                let transfer = || -> Result<()> {
+                    current()?;
+                    stage.verify().map_err(|_| Fault::Changed)?;
+                    dest.verify().map_err(|_| Fault::Changed)?;
+                    stage.require_local_write()?;
+                    dest.require_local_write()?;
+                    Ok(())
+                };
+                let check_failure = std::cell::Cell::new(None);
+                let result = hub::llama_archive_guarded(
                     self.offline,
                     version,
                     commit,
                     &entry.name,
-                    entry.bytes,
-                    &entry.sha256,
+                    (entry.bytes, &entry.sha256),
+                    || match transfer() {
+                        Ok(()) => true,
+                        Err(error) => {
+                            check_failure.set(Some(error));
+                            false
+                        }
+                    },
                     |offset, bytes| {
                         if offset >= next_check {
-                            if let Err(error) = verify_profile() {
+                            if let Err(error) = transfer() {
                                 failed = Some(error);
                                 return Err(rlq_source::Error::Cancelled);
                             }
@@ -372,7 +409,7 @@ impl Context {
                         })
                     },
                 );
-                if let Some(error) = failed {
+                if let Some(error) = failed.or_else(|| check_failure.take()) {
                     return Err(error);
                 }
                 result.map_err(crate::remote::fault)?;
@@ -387,6 +424,7 @@ impl Context {
                 return Err(Fault::Changed);
             }
             set.audit(&published, &root, version, key).map_err(fault)?;
+            current()?;
         }
         Ok(Fetch {
             root,

@@ -67,7 +67,21 @@ fn metadata(offline: bool, path: &str) -> Result<Vec<u8>> {
 /// Return the annotation object ID when present. The commit is mandatory
 /// even for lightweight tags. Never follow URLs supplied by an API response.
 pub fn llama_tag(offline: bool, tag: &str, commit: &str) -> Result<Option<String>> {
-    check_tag(tag, commit, |path| metadata(offline, path))
+    llama_tag_guarded(offline, tag, commit, || true)
+}
+
+pub fn llama_tag_guarded(
+    offline: bool,
+    tag: &str,
+    commit: &str,
+    valid: impl Fn() -> bool,
+) -> Result<Option<String>> {
+    check_tag(tag, commit, |path| {
+        if !valid() {
+            return Err(Error::Cancelled);
+        }
+        metadata(offline, path)
+    })
 }
 
 fn check_tag(
@@ -179,6 +193,18 @@ pub fn llama_archive(
     name: &str,
     size: u64,
     digest: &str,
+    write: impl FnMut(u64, &[u8]) -> Result<()>,
+) -> Result<()> {
+    llama_archive_guarded(offline, tag, commit, name, (size, digest), || true, write)
+}
+
+pub fn llama_archive_guarded(
+    offline: bool,
+    tag: &str,
+    commit: &str,
+    name: &str,
+    (size, digest): (u64, &str),
+    valid: impl Fn() -> bool,
     mut write: impl FnMut(u64, &[u8]) -> Result<()>,
 ) -> Result<()> {
     use sha2::{Digest, Sha256};
@@ -214,6 +240,9 @@ pub fn llama_archive(
                 .header(h::ACCEPT_ENCODING, "identity")
                 .send()
         };
+        if !valid() {
+            return Err(Error::Cancelled);
+        }
         let mut response = get(endpoint(url)?).await.map_err(|_| Error::Unavailable)?;
         if challenged(&response) {
             return Err(Error::Restricted);
@@ -223,6 +252,9 @@ pub fn llama_archive(
             let next = delivery(&location)?;
             drop(response);
             poll()?;
+            if !valid() {
+                return Err(Error::Cancelled);
+            }
             response = get(endpoint(next)?).await.map_err(|_| Error::Unavailable)?;
         }
         if challenged(&response) || response.status().is_redirection() {

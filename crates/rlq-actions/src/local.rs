@@ -681,6 +681,14 @@ impl Context {
     pub fn engines(&self, check: bool, verify_key: Option<&str>) -> Result<serde_json::Value> {
         use rlq_engine::release;
         use serde_json::json;
+        #[cfg(feature = "https")]
+        let observer = if check {
+            let profile = Profile::capture(self)?;
+            let binding = profile.binding(self)?;
+            Some((profile, binding))
+        } else {
+            None
+        };
         let v = self.open()?;
         let generation = v.generation(&self.vault)?;
         if let Some(key) = verify_key {
@@ -763,6 +771,12 @@ impl Context {
             return Err(Fault::Offline);
             #[cfg(feature = "https")]
             {
+                let (profile, binding) = observer.ok_or(Fault::Invalid)?;
+                let current = || -> Result<()> {
+                    generation.verify()?;
+                    profile.verify(self, &binding)
+                };
+                current()?;
                 let bytes =
                     rlq_source::hub::llama_release(self.offline).map_err(crate::remote::fault)?;
                 let r = release::Release::read(&bytes).map_err(|_| Fault::Damage)?;
@@ -770,9 +784,14 @@ impl Context {
                     release::Error::Unstable => Fault::Unsupported,
                     _ => Fault::Damage,
                 })?;
-                let annotation =
-                    rlq_source::hub::llama_tag(self.offline, &r.tag_name, &r.target_commitish)
-                        .map_err(crate::remote::fault)?;
+                let annotation = rlq_source::hub::llama_tag_guarded(
+                    self.offline,
+                    &r.tag_name,
+                    &r.target_commitish,
+                    || current().is_ok(),
+                );
+                current()?;
+                let annotation = annotation.map_err(crate::remote::fault)?;
                 let extended = engine_release::compare(&mut result, &r)?;
                 result.as_object_mut().ok_or(Fault::Invalid)?.insert(
                     "latest".into(),

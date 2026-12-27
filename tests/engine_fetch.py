@@ -26,7 +26,11 @@ class Handler(BaseHTTPRequestHandler):
         s = self.server
         assert not self.headers.get("Authorization") and not self.headers.get("Referer")
         kind = "application/json"
+        if self.path.startswith(API):
+            s.metadata.append(self.path)
         if self.path == API+"releases/latest":
+            if s.mode=="metadata-host":
+                (s.profile/"host.id").write_text("018f7c60-2222-7777-9999-111111111111")
             asset = dict(name=ASSET, size=len(ARCHIVE), browser_download_url="https://github.com"+PATH,
                          digest="sha256:"+sha256(ARCHIVE).hexdigest())
             if s.mode == "mismatch":
@@ -36,8 +40,12 @@ class Handler(BaseHTTPRequestHandler):
             data = json.dumps(dict(tag_name=VERSION, draft=False, prerelease=s.mode=="unstable",
                               target_commitish=COMMIT, assets=[] if s.mode=="missing" else [asset])).encode()
         elif self.path == API+"git/ref/tags/"+VERSION:
-            data = json.dumps({"ref":"refs/tags/"+VERSION,"object":{"type":"commit",
+            if s.mode=="annotation-withdraw":
+                (s.records/"source.json.sig").rename(s.records/"withdrawn")
+            data = json.dumps({"ref":"refs/tags/"+VERSION,"object":{"type":"tag" if s.mode=="annotation-withdraw" else "commit",
                               "sha":"f"*40 if s.mode=="tag" else COMMIT}}).encode()
+        elif self.path == API+"git/tags/"+COMMIT:
+            data = b"{}"
         elif self.path == SRC:
             s.requests.append("source")
             data, kind = SOURCE, "application/x-gzip"
@@ -47,6 +55,12 @@ class Handler(BaseHTTPRequestHandler):
                 (s.records/"source.json.sig").rename(s.records/"withdrawn")
         elif self.path == PATH:
             s.requests.append("github")
+            if s.mode=="redirect-stage":
+                stage,=set(s.output.iterdir())-s.prior
+                stage.rename(stage.with_name("displaced.partial"))
+                stage.mkdir(mode=0o700)
+            if s.mode=="redirect-withdraw":
+                (s.records/"source.json.sig").rename(s.records/"withdrawn")
             self.send_response(302)
             host = "outside.invalid" if s.mode=="redirect" else "release-assets.githubusercontent.com"
             query = "?prompt=login" if s.mode=="login" else "?sig=private-sentinel"
@@ -99,6 +113,7 @@ def exercise(root,s):
     call("vault","create","--yes")
     args=["engines","fetch",VERSION,"--from",src,"--to",dest,"--target",TARGET,"--verify-key",KEY]
     s.mode="ok"
+    s.metadata=[]
     s.requests=[]
     before={p:p.stat().st_mtime_ns for p in root.rglob("*")}
     plan=call(*args,"--dry-run")["data"]
@@ -125,7 +140,30 @@ def exercise(root,s):
     s.records=src
     s.profile=root/"state"
     host=(s.profile/"host.id").read_bytes()
-    for s.mode in ("host-change","lock-change","late-edit","withdraw"):
+    s.metadata=[]
+    s.mode="metadata-host"
+    error=call("engines","list","--check",fail=True)["error"]
+    assert error["code"]=="PLAN_CHANGED" and s.metadata==[API+"releases/latest"],(error,s.metadata)
+    (s.profile/"host.id").write_bytes(host)
+    for s.mode in ("metadata-host","annotation-withdraw"):
+        s.metadata=[]
+        error=call(*args,"--dry-run",fail=True)["error"]
+        assert error["code"]=="PLAN_CHANGED",error
+        expected=[API+"releases/latest"]
+        if s.mode=="metadata-host":
+            (s.profile/"host.id").write_bytes(host)
+        else:
+            expected.append(API+"git/ref/tags/"+VERSION)
+            (src/"withdrawn").rename(src/"source.json.sig")
+        assert s.metadata==expected and not s.requests and not dest.exists(),s.metadata
+    s.mode="redirect-stage"
+    s.requests=[]
+    s.output=dest.parent
+    s.prior=set(dest.parent.iterdir())
+    error=call(*args,"--yes",fail=True)["error"]
+    assert error["code"]=="PLAN_CHANGED" and not dest.exists(),error
+    assert s.requests==["source","github"],s.requests
+    for s.mode in ("host-change","lock-change","late-edit","withdraw","redirect-withdraw"):
         s.requests=[]
         prior=set(dest.parent.iterdir())
         error=call(*args,"--yes",fail=True)["error"]
@@ -139,8 +177,8 @@ def exercise(root,s):
         elif s.mode=="lock-change":
             assert s.requests==["source","github","delivery"]
             (s.profile/"held").replace(s.profile/"lock")
-        elif s.mode=="withdraw":
-            assert s.requests==["source"]
+        elif s.mode in ("withdraw","redirect-withdraw"):
+            assert s.requests==(["source"] if s.mode=="withdraw" else ["source","github"]),s.requests
             (src/"withdrawn").rename(src/"source.json.sig")
         else:
             assert s.requests==["source","github","delivery"]
