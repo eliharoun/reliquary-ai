@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 from runtime_inventory import OTHER
+from profile_change import change_host
 
 KEY = "ed25519:rpiELS7o7vDCYbcic0caIWZD51vd/p6rpl64r3lPjjc="
 FIX = Path("crates/rlq-engine/src/archive/stored")
@@ -37,12 +38,12 @@ def confirm_removal(env, vault, args, response, expected):
         os.close(slave)
 
 
-def change_during_repair(env, vault, repair, change, restore, missing):
+def change_during_write(env, vault, command, change, restore, missing=None):
     """Change a disposable approval input after the vault writer takes its lock."""
     import time
     lock=vault/".reliquary/lock"
     original=lock.read_bytes()
-    with subprocess.Popen(["target/debug/rlq","--vault",vault,"--json",*repair,"--yes"],
+    with subprocess.Popen(["target/debug/rlq","--vault",vault,"--json",*command,"--yes"],
                           env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as child:
         try:
             deadline=time.monotonic()+45
@@ -52,7 +53,8 @@ def change_during_repair(env, vault, repair, change, restore, missing):
             change()
             output,errors=child.communicate(timeout=45)
             assert child.returncode!=0 and not json.loads(output)["ok"],(output[:300],errors[:160])
-            assert not missing.exists()
+            if missing is not None:
+                assert not missing.exists()
         finally:
             if child.poll() is None:
                 child.kill()
@@ -229,7 +231,7 @@ def exercise(root):
     store.write_bytes(backup)
     host=root/"state/host.id"
     host_bytes=host.read_bytes()
-    change_during_repair(env,vault,repair,
+    change_during_write(env,vault,repair,
         lambda:host.write_text("018f7c60-2222-7777-9999-111111111111"),
         lambda:host.write_bytes(host_bytes),data)
     assert archive.read_bytes()==b"alter"
@@ -239,7 +241,7 @@ def exercise(root):
         lock.rename(held)
         lock.write_bytes(held.read_bytes())
         lock.chmod(0o600)
-    change_during_repair(env,vault,repair,replace_lock,lambda:held.replace(lock),data)
+    change_during_write(env,vault,repair,replace_lock,lambda:held.replace(lock),data)
     assert archive.read_bytes()==b"alter"
     saved.write_text(json.dumps(call(*repair, "--dry-run")))
     call(*replay, *repair)
@@ -292,7 +294,7 @@ def exercise(root):
     def replace_evidence():
         evidence.rename(held_evidence)
         evidence.write_bytes(raw_evidence)
-    change_during_repair(alternate,vault,external,replace_evidence,
+    change_during_write(alternate,vault,external,replace_evidence,
                          lambda:held_evidence.replace(evidence),data)
     call(*replay, *external)
     assert data.read_bytes() == raw
@@ -330,6 +332,18 @@ def exercise(root):
     sibling = installed.parent/"v1.2.4"
     sibling.mkdir(mode=0o700)
     (sibling/"marker").write_bytes(b"unrelated")
+    recorded = store.read_bytes()
+    change_host(env, vault, vault, *remove, "--permanently")
+    assert installed.is_dir() and store.read_bytes() == recorded
+    previous = store.with_name("drives-original")
+    def replace_catalogue():
+        store.rename(previous)
+        store.write_bytes(recorded)
+        store.chmod(0o600)
+    change_during_write(env, vault, [*remove, "--permanently"], replace_catalogue,
+                         lambda: previous.replace(store))
+    assert installed.is_dir() and store.read_bytes() == recorded
+    assert {str(p.relative_to(installed)): hashlib.sha256(p.read_bytes()).hexdigest() for p in installed.rglob("*") if p.is_file()} == expected
     saved.write_text(json.dumps(call(*remove, "--dry-run")))
     call(*replay, "--permanently", *remove)
     assert not installed.exists() and state.exists()
@@ -425,6 +439,9 @@ def interrupt_removal(cli, env, vault, version, remove, vault_id, verifier):
         entry.unlink()
     remaining = {str(p.relative_to(staged)) for p in staged.rglob("*") if p.is_file()}
     assert remaining and remaining < original.keys()
+    change_host(env, vault, vault, *remove, "--permanently")
+    assert store.read_bytes() == snapshot
+    assert remaining == {str(p.relative_to(staged)) for p in staged.rglob("*") if p.is_file()}
     review = cli(*remove, "--dry-run")
     assert review["destination"] == "VAULT/.reliquary/staging/"+staged.name
     assert review["permanent"] and review["files"] == [original[p] for p in sorted(remaining)]

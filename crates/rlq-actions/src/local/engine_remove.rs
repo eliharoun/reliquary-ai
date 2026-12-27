@@ -14,19 +14,13 @@ enum Target {
     Staged(disk::RuntimeCleanup),
 }
 
-fn retire(
-    catalogue: &mut Catalogue,
-    vault: &str,
-    version: &str,
-    local: &Directory,
-) -> std::result::Result<(), Failure> {
+fn retire(catalogue: &mut Catalogue, vault: &str, version: &str) {
     if let Some(versions) = catalogue.engine_recovery.get_mut(vault) {
         versions.remove(version);
         if versions.is_empty() {
             catalogue.engine_recovery.remove(vault);
         }
     }
-    persist_catalogue(local, catalogue).map_err(|_| Failure::io(ErrorKind::InvalidData))
 }
 impl Context {
     pub fn select_engine_removal(
@@ -51,7 +45,7 @@ impl Context {
         &self,
         input: &Input,
         catalogue: &mut Catalogue,
-        apply: Option<(&Plan, Uuid, Uuid, &Directory)>,
+        apply: Option<(EngineApproval<'_>, Uuid, Uuid, &Directory)>,
     ) -> Result<Review> {
         let Input::RemoveEngine {
             version,
@@ -78,7 +72,20 @@ impl Context {
         {
             return Err(Fault::Changed);
         }
-        let tx = apply.map(|(_, host, _, _)| v.writer(host)).transpose()?;
+        let receipts = std::cell::Cell::new(self.receipt_state()?);
+        let invalid = |_| Failure::io(ErrorKind::InvalidData);
+        let verify = || {
+            let (approval, _, _, _) = apply.as_ref().ok_or(Failure::io(ErrorKind::InvalidData))?;
+            (approval.verify_profile)().map_err(invalid)?;
+            self.verify_receipts(&v, &receipts.get()).map_err(invalid)
+        };
+        if apply.is_some() && digest(&self.catalogue()?)? != digest(catalogue)? {
+            return Err(Fault::Changed);
+        }
+        let tx = apply
+            .as_ref()
+            .map(|(_, host, _, _)| v.guarded_writer(*host, &verify))
+            .transpose()?;
         let home = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
         let identity = home.identity_key(false)?;
         let key = self.engine_key.as_deref().ok_or(Fault::UnknownIdentity)?;
@@ -141,7 +148,20 @@ impl Context {
             .collect::<Vec<_>>();
         let baseline = digest(&(proof, identity.public_key(), &files))?;
         v.unchanged()?;
-        if let (Some((p, _, id, local)), Some(tx)) = (apply, tx.as_ref()) {
+        if let (Some((approval, _, id, local)), Some(tx)) = (apply.as_ref(), tx.as_ref()) {
+            let p = approval.plan;
+            let id = *id;
+            tx.verify()?;
+            let save = |current: &Catalogue| -> Result<()> {
+                tx.verify()?;
+                persist_catalogue(local, current)?;
+                receipts.set(receipts.get().saved_catalogue(local)?);
+                if digest(&read_catalogue(local)?)? != digest(current)? {
+                    return Err(Fault::Changed);
+                }
+                tx.verify()?;
+                Ok(())
+            };
             if !p.permanent
                 || p.effect != Effect::Permanent
                 || p.confirmation()? != version
@@ -169,17 +189,20 @@ impl Context {
                         .entry(vault.clone())
                         .or_default()
                         .insert(version.clone(), ticket);
-                    persist_catalogue(local, catalogue)?;
+                    save(catalogue)?;
                     target.apply(&v, tx, id, *release_retention, || {
-                        retire(catalogue, &vault, version, local)
+                        retire(catalogue, &vault, version);
+                        save(catalogue).map_err(invalid)
                     })?;
                 }
                 Target::Staged(target) => {
                     target.apply(&v, tx, id, *release_retention, || {
-                        retire(catalogue, &vault, version, local)
+                        retire(catalogue, &vault, version);
+                        save(catalogue).map_err(invalid)
                     })?;
                 }
             }
+            tx.verify()?;
             let pending = catalogue
                 .engine_removals
                 .get_mut(&vault)
@@ -188,7 +211,7 @@ impl Context {
             if pending.is_empty() {
                 catalogue.engine_removals.remove(&vault);
             }
-            persist_catalogue(local, catalogue)?;
+            save(catalogue)?;
         }
         Ok(Review {
             root,

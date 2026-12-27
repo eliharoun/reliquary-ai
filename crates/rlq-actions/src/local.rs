@@ -1945,8 +1945,19 @@ impl Context {
                 (v.id, None)
             }
             Input::RemoveEngine { .. } => {
-                let review =
-                    self.runtime_removal(effective, &mut catalogue, Some((p, host, id, &local)))?;
+                let review = self.runtime_removal(
+                    effective,
+                    &mut catalogue,
+                    Some((
+                        EngineApproval {
+                            plan: p,
+                            verify_profile: &verify_profile,
+                        },
+                        host,
+                        id,
+                        &local,
+                    )),
+                )?;
                 emit("delete-finished", None, 0);
                 (review.vault, None)
             }

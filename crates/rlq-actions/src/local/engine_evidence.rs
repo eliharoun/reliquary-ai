@@ -6,10 +6,20 @@ use std::collections::BTreeMap;
 
 // Short-lived observations. A digest supplied by the operator remains
 // mandatory for external receipts. Never serialize local file metadata.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct ReceiptState {
     local: Option<(Object, Option<Stamp>, Option<Stamp>)>,
     external: Option<(Object, Stamp)>,
+}
+impl ReceiptState {
+    pub(super) fn saved_catalogue(mut self, local: &Directory) -> Result<Self> {
+        let (home, catalogue, _) = self.local.as_mut().ok_or(Fault::Changed)?;
+        if *home != local.identity() {
+            return Err(Fault::Changed);
+        }
+        *catalogue = Some(Stamp::read(&local.read("drives.json")?)?);
+        Ok(self)
+    }
 }
 impl Context {
     pub(super) fn receipt_state(&self) -> Result<ReceiptState> {
