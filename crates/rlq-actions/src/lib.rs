@@ -120,3 +120,12 @@ pub async fn browser_chat(model: &str) -> std::io::Result<rlq_engine::chat::http
 pub mod brain;
 mod terminal_chat;
 pub use terminal_chat::{SaveTranscript, terminal_chat};
+
+#[cfg(windows)]
+pub fn verify_programs(
+    root: std::path::PathBuf,
+    evidence: std::path::PathBuf,
+    signer: &str,
+) -> Result<rlq_vault::kit::programs::Observation> {
+    rlq_vault::kit::programs::verify(&root, &evidence, signer).map_err(|_| Fault::UnknownIdentity)
+}

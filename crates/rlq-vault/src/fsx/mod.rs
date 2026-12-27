@@ -236,6 +236,8 @@ mod tests;
 mod directory;
 #[cfg(unix)]
 pub use directory::*;
+#[cfg(any(test, windows))]
+mod windows_path;
 
 #[derive(Debug, PartialEq)]
 pub enum SpaceError {
@@ -365,3 +367,8 @@ mod backing;
 pub use backing::suggested_usb_mount;
 #[cfg(unix)]
 pub use backing::{DiskObservation, shared_backing};
+
+#[cfg(windows)]
+pub(crate) mod windows_read;
+#[cfg(windows)]
+pub(crate) use windows_read::{Directory, Stamp};

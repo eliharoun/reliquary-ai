@@ -9,5 +9,5 @@ pub mod inspect;
 #[cfg(unix)]
 pub mod layout;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod kit;

@@ -196,10 +196,14 @@ private state directory from the environment. These shell checks cannot
 authenticate a drive or protect against concurrent replacement. Use an
 independently trusted installation on untrusted media.
 
-On macOS or Linux, a separately trusted installation of the same release can
+A separately trusted installation of the same release on macOS, Linux
+or Windows (experimental, native trials pending) can
 verify all three launchers and five portable program files without running
 them. Use absolute paths and an Ed25519 public key confirmed independently
-of the drive. No production key or signed program set ships with this build.
+of the drive. Keep the records outside the drive tree. On Windows use exact
+long names with drive letters and backslashes, such as `E:\` and
+`C:\ReleaseRecords`. This check enables no Windows vault writes.
+No production key or signed program set ships with this build.
 
 ```sh
 rlq verify-programs --vault "$DRIVE" --from "$RELEASE_RECORDS" --verify-key "$PUBLIC_KEY"

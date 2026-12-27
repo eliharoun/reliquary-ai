@@ -7,6 +7,10 @@ pub struct AccessFile {
     removed: bool,
 }
 impl Directory {
+    pub(crate) fn separate(&self, other: &Self) -> Result<()> {
+        self.outside(other)?;
+        other.outside(self)
+    }
     fn outside(&self, other: &Self) -> Result<()> {
         let mut ancestor = self.file.try_clone()?;
         for _ in 0..256 {
@@ -28,8 +32,7 @@ impl Directory {
     pub fn gateway_file(&self, vault: &Self, id: uuid::Uuid, key: &str) -> Result<AccessFile> {
         self.require_local_write()?;
         vault.verify()?;
-        self.outside(vault)?;
-        vault.outside(self)?;
+        self.separate(vault)?;
         self.access_file(format!("gateway-{id}-{}.key", uuid::Uuid::now_v7()), key)
     }
     /// Only for the dedicated, empty credential directory of a reviewed launch.

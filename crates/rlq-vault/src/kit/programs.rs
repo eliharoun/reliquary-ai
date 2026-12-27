@@ -1,5 +1,9 @@
 //! Read-only comparison with detached release evidence. No execution authority.
 use super::{BAD, Directory, Result, Stamp, TARGETS, bounded, records};
+#[cfg(unix)]
+use crate::disk::checked_digest;
+#[cfg(windows)]
+use crate::fsx::windows_read::checked_digest;
 use base64::prelude::*;
 use ed25519_dalek::Signature;
 use std::{collections::BTreeMap, path::Path};
@@ -42,6 +46,9 @@ fn inventory(root: &Directory) -> Result<BTreeMap<String, Stamp>> {
     let programs = root.child("reliquary")?;
     let mut expected = TARGETS.map(|name| (name.to_owned(), true));
     expected.sort_unstable();
+    #[cfg(windows)]
+    programs.check_names(&expected)?;
+    #[cfg(unix)]
     if programs.entries()? != expected {
         return Err(BAD);
     }
@@ -52,6 +59,9 @@ fn inventory(root: &Directory) -> Result<BTreeMap<String, Stamp>> {
         } else {
             "reliquary"
         };
+        #[cfg(windows)]
+        dir.check_names(&[(name.to_owned(), false)])?;
+        #[cfg(unix)]
         if dir.entries()? != [(name.to_owned(), false)] {
             return Err(BAD);
         }
@@ -75,6 +85,7 @@ fn verify_inner(
 ) -> Result<Observation> {
     let root = Directory::absolute(root_path)?;
     let evidence = Directory::absolute(evidence_path)?;
+    root.separate(&evidence)?;
     let (raw, manifest_stamp) = bounded(&evidence, "programs.json", 65536)?;
     let (encoded, proof_stamp) = bounded(&evidence, "programs.sig", 88)?;
     let proof = Signature::from_slice(&BASE64_STANDARD.decode(encoded).map_err(|_| BAD)?)
@@ -107,7 +118,7 @@ fn verify_inner(
             Some((parent, name)) => root.relative(parent, false)?.read(name)?,
             None => root.read(path)?,
         };
-        if crate::disk::checked_digest(file, *stamp)? != entry.sha256 {
+        if checked_digest(file, *stamp)? != entry.sha256 {
             return Err(BAD);
         }
         bytes = bytes.checked_add(entry.size).ok_or(BAD)?;
@@ -130,7 +141,7 @@ fn verify_inner(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[test]
 fn check_held_files_after_hashing() -> Result<()> {
     use ed25519_dalek::{Signer, SigningKey};

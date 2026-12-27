@@ -2059,9 +2059,9 @@ pub fn main() -> ExitCode {
         };
     }
     let json = std::env::args_os().any(|a| a == "--json");
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let mut action = "cli";
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     let action = "cli";
     let mut details = false;
     let options = Options::try_parse();
@@ -2088,6 +2088,15 @@ pub fn main() -> ExitCode {
                     &[],
                 ),
             ));
+        }
+        #[cfg(any(unix, windows))]
+        if let Some(Cmd::VerifyPrograms { from, verify_key }) = o.command {
+            action = "programs.verify";
+            if o.yes || o.permanently || o.apply_plan.is_some() || o.kit.is_some() {
+                return Err(Fault::Invalid);
+            }
+            let report = verify_programs(o.vault.ok_or(Fault::Invalid)?, from, &verify_key)?;
+            return Ok((0, success(action, json!(report), &[t("programs-boundary")])));
         }
         #[cfg(unix)]
         {

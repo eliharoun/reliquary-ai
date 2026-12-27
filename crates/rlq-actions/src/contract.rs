@@ -1369,6 +1369,7 @@ pub struct Registration {
 pub const DEFAULT_PORT: u16 = 8642;
 
 impl Catalogue {
+    #[cfg(unix)]
     pub(crate) fn requires_drive_record(&self, vault: &str) -> bool {
         self.engine_removals.contains_key(vault)
             || self.pending.contains_key(vault)
