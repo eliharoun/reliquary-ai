@@ -506,6 +506,8 @@ pub struct EngineDamage {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_storage: Option<EvidenceStorage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub engine_damage: Vec<EngineDamage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1355,4 +1357,12 @@ impl BackupReport {
                 .iter()
                 .all(|r| r.source == BackupState::Verified && r.backup == BackupState::Verified)
     }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceStorage {
+    SameVolume,
+    SharedBacking,
+    Unconfirmed,
 }

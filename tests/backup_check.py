@@ -15,6 +15,9 @@ def exercise(root):
         if human:
             return result.stdout
         doc = json.loads(result.stdout)
+        if not code:
+            offered=any("recovery export ID" in w for w in doc["warnings"])
+            assert offered == (args[0]=="add" and "--yes" in args)
         return doc.get("data") if not code else doc["error"]
     for v in [a,b,c]:
         run(v, "vault", "create", "--yes")
@@ -25,6 +28,7 @@ def exercise(root):
         src = root/name
         src.mkdir()
         (src/"file").write_bytes(name.encode()*3000)
+        run(a,"add",src,"--dry-run")
         models.append(run(a, "add", src, "--yes")["model_id"])
     run(a,"copy",b,"--model",models[0],"--yes")
     def check(*args, code=0, human=False):
@@ -49,6 +53,66 @@ def exercise(root):
     run(a,"list","--verify-backup",ids[a],code=2)
     run(a,"list","--verify-backup",str(b),code=2)
     run(a,"list","--verify-backup",ids[b],"--yes",code=2)
+    statement=b/".reliquary/state"/f"{models[0]}.acceptance.json"
+    signed=statement.read_bytes()
+    statement.unlink()
+    assert rows(check("first",code=6))[models[0]]==("verified","unconfirmed")
+    statement.write_bytes((statement.parent/f"{models[1]}.acceptance.json").read_bytes())
+    assert rows(check("first",code=6))[models[0]]==("verified","unconfirmed")
+    proof=root/"proof"
+    export=("recovery","export","first","--to",proof,"--with-index")
+    assert run(b,*export,"--dry-run",code=6)["code"]=="DAMAGED"
+    assert not proof.exists()
+    extra=json.loads(signed)
+    extra["untrusted"]="never export"
+    statement.write_text(json.dumps(extra,separators=(",",":")))
+    run(b,*export,"--dry-run",code=6)
+    statement.write_bytes(signed)
+    assert rows(check("first"))[models[0]]==("verified","verified")
+    plan=run(b,*export,"--dry-run")
+    assert plan["evidence_storage"]=="same_volume" and not proof.exists()
+    assert b"same volume" in run(b,*export,"--dry-run",human=True)
+    plan_file=root/"export-plan.json"
+    plan_file.write_text(json.dumps(plan))
+    statement.unlink()
+    run(b,"--apply-plan",plan_file,"--yes",*export,code=4)
+    assert not proof.exists()
+    statement.write_bytes(signed)
+    run(b,*export,"--yes")
+    assert (proof/"acceptance.json").read_bytes()==signed
+    assert b"rlq-recover verify" in (proof/"README.txt").read_bytes()
+    run(b,"recovery","verify",proof)
+    other=(statement.parent/f"{models[1]}.acceptance.json").read_bytes()
+    (proof/"acceptance.json").write_bytes(other)
+    identity_file=proof/"identity.json"
+    saved_identity=identity_file.read_bytes()
+    altered=json.loads(saved_identity)
+    from hashlib import sha256
+    altered["export_files"]["acceptance_sha256"]=sha256(other).hexdigest()
+    identity_file.write_text(json.dumps(altered))
+    run(b,"recovery","verify",proof,code=6)
+    identity_file.write_bytes(saved_identity)
+    (proof/"acceptance.json").write_bytes(signed)
+    for leaf in ("acceptance.json","index.bin","README.txt"):
+        path=proof/leaf
+        saved=path.read_bytes()
+        path.unlink()
+        run(b,"recovery","verify",proof,code=6)
+        path.write_bytes(b"changed")
+        run(b,"recovery","verify",proof,code=6)
+        path.write_bytes(saved)
+    run(b,"recovery","verify",proof)
+    original_proof=root/"original-proof"
+    run(a,"recovery","export","first","--to",original_proof,"--yes")
+    assert not (original_proof/"acceptance.json").exists()
+    assert not (original_proof/"index.bin").exists()
+    run(a,"recovery","verify",original_proof)
+    legacy=original_proof/"identity.json"
+    identity=json.loads(legacy.read_bytes())
+    del identity["export_files"]
+    legacy.write_text(json.dumps(identity))
+    (original_proof/"README.txt").write_text("Previous archive guide")
+    run(a,"recovery","verify",original_proof)
     weight,=(b/"models/second").glob("*/files/file")
     payload=weight.read_bytes()
     weight.write_bytes(bytes(len(payload)))

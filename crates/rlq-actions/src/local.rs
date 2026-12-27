@@ -776,6 +776,7 @@ impl Context {
         #[cfg(not(feature = "https"))]
         let web_retry_bytes = None;
         let mut backup = None;
+        let mut evidence_storage = None;
         #[cfg(feature = "https")]
         let mut pack_items = vec![];
         #[cfg(not(feature = "https"))]
@@ -1000,6 +1001,9 @@ impl Context {
                 if optional(dest.child(leaf))?.is_some() {
                     return Err(Fault::Changed);
                 }
+                evidence_storage = Some(evidence_location(&v, &dest)?);
+                let acceptance = disk::recovery_acceptance(&v, &c.pin).map_err(evidence_error)?;
+                copy_bytes = acceptance.as_ref().map_or(0, |raw| raw.len() as u64);
                 for n in [
                     "model.json",
                     "model.json.sig",
@@ -1016,7 +1020,7 @@ impl Context {
                 (
                     dest,
                     Some(v.id.to_string()),
-                    digest(&(m, c.observation))?,
+                    digest(&(m, c.observation, acceptance, evidence_storage))?,
                     copy_bytes.checked_add(65536).ok_or(Fault::Invalid)?,
                 )
             }
@@ -1370,6 +1374,7 @@ impl Context {
             Input::Web { .. } | Input::PackSave { .. } | Input::Family { .. }
         );
         let mut p = Plan {
+            evidence_storage,
             trust_change: kit.is_some()
                 || matches!(
                     input,
@@ -2212,13 +2217,29 @@ impl Context {
             Input::Export { model, to, index } => {
                 let (v, d, m, c) = self.scan(model)?;
                 let (dest, leaf) = parent(Path::new(to))?;
-                if bound(digest(&(m, &c.observation))?)? != p.baseline
+                let acceptance = disk::recovery_acceptance(&v, &c.pin).map_err(evidence_error)?;
+                if Some(evidence_location(&v, &dest)?) != p.evidence_storage
+                    || bound(digest(&(
+                        m,
+                        &c.observation,
+                        &acceptance,
+                        p.evidence_storage,
+                    ))?)?
+                        != p.baseline
                     || dest.identity().inode != p.directory
                     || dest.identity().device != p.device
                 {
                     return Err(Fault::Changed);
                 }
-                disk::export(&v, &d, &local, &c, (&dest, leaf), *index, id)?;
+                disk::export(
+                    &v,
+                    &d,
+                    &local,
+                    &c,
+                    (&dest, leaf),
+                    (*index, acceptance.as_deref()),
+                    id,
+                )?;
                 (v.id, Some(c.pin.model.to_string()))
             }
             Input::Add {
@@ -2874,8 +2895,24 @@ impl Context {
 fn physical(s: &str) -> Result<Directory> {
     Ok(Directory::absolute(&host_path(s.into())?)?)
 }
+fn evidence_error(e: Failure) -> Fault {
+    if e.0 == ErrorKind::InvalidData {
+        Fault::Damage
+    } else {
+        e.into()
+    }
+}
+fn evidence_location(v: &Vault, dest: &Directory) -> Result<EvidenceStorage> {
+    Ok(if dest.identity().device == v.root.identity().device {
+        EvidenceStorage::SameVolume
+    } else if shared_backing(&v.root, dest)? {
+        EvidenceStorage::SharedBacking
+    } else {
+        EvidenceStorage::Unconfirmed
+    })
+}
 pub fn verify_evidence(folder: &str) -> Result<serde_json::Value> {
-    let proof = disk::Proof::read(&physical(folder)?)?;
+    let proof = disk::Proof::read(&physical(folder)?).map_err(evidence_error)?;
     Ok(serde_json::json!({"pin":proof.pin,"signature_valid":true,"identity_confirmed":false}))
 }
 pub fn independent_check(model: &str, evidence: &str) -> Result<serde_json::Value> {
@@ -3041,6 +3078,7 @@ impl Emergency {
             remote: None,
             removal: None,
             backup: None,
+            evidence_storage: None,
             batch: vec![],
             web_retry_bytes: None,
             copy_bytes,

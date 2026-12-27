@@ -1752,6 +1752,14 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         } => vec![t("remote"), t("token")],
         Input::Family { .. } | Input::PackSave { .. } => vec![t("remote"), t("pack-partial")],
         Input::Hub { .. } => vec![t("remote")],
+        Input::Export { .. } => vec![
+            t("evidence-custody"),
+            t(match p.evidence_storage {
+                Some(EvidenceStorage::SameVolume) => "evidence-same-volume",
+                Some(EvidenceStorage::SharedBacking) => "shared-backing",
+                _ => "independence",
+            }),
+        ],
         Input::Add { .. } => vec![t("unknown")],
         _ => vec![],
     };
@@ -1854,11 +1862,14 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             map.insert("sealed".into(), json!(sealed));
             map.insert(
                 "warnings".into(),
-                json!([t(if incomplete {
-                    "family-incomplete"
-                } else {
-                    "family-record"
-                })]),
+                json!([
+                    t(if incomplete {
+                        "family-incomplete"
+                    } else {
+                        "family-record"
+                    }),
+                    t("evidence-offer")
+                ]),
             );
             return Ok((code, value));
         }
@@ -1884,6 +1895,16 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             next.command = Some(cmd);
             return dispatch(next, action);
         }
+    }
+    if matches!(
+        input,
+        Input::Add { .. }
+            | Input::Web { .. }
+            | Input::Hub { .. }
+            | Input::Family { .. }
+            | Input::PackSave { .. }
+    ) {
+        warnings.push(t("evidence-offer"));
     }
     Ok((0, success(action, json!(result), &warnings)))
 }

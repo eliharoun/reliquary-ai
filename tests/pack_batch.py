@@ -110,7 +110,9 @@ def trial(root,server):
     server.changed = None
     assert not server.payloads
     assert not list((drive/"models").glob("*/*"))
-    result = run(*apply)["data"]
+    applied = run(*apply)
+    assert any("recovery export ID" in w for w in applied["warnings"])
+    result = applied["data"]
     assert len(set(result["model_ids"]))==2
     assert server.payloads==REPOS
     run(*apply,fail=True)

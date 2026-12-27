@@ -765,3 +765,11 @@ backup-state-unconfirmed = Verify identity before relying on this copy
 backup-state-unavailable = Could not finish the check
 backup-state-offline = Registered location offline
 backup-incomplete = At least one requested copy could not be verified.
+evidence-offer = Keep recovery evidence on a different drive under your control.
+    It cannot replace missing model files. Use rlq list for each saved model ID.
+    Replace VAULT, ID and FOLDER. Choose a new folder under a private directory.
+    rlq --vault VAULT recovery export ID --to FOLDER --with-index --dry-run
+evidence-custody = Keep this evidence on another drive under your control.
+    It cannot replace missing model files. Protect the original and the evidence.
+evidence-same-volume = The evidence and vault share the same volume.
+    One drive failure could destroy both. Choose a different drive.

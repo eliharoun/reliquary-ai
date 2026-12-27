@@ -130,6 +130,7 @@ fn snapshot(home: &Directory, data: Option<&[u8]>, id: Uuid, time: i64) -> Resul
         remote: None,
         removal: None,
         backup: None,
+        evidence_storage: None,
         batch: vec![],
         web_retry_bytes: None,
         copy_bytes,

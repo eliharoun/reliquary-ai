@@ -71,13 +71,14 @@ The terminal menu offers Chat readiness (`rlq open --dry-run`) and Ask. Chat sho
 To check a backup now, find the destination ID with `rlq vault list`. Run
 `rlq list MODEL --verify-backup VAULT_ID` from the source vault. Omit MODEL
 to check every listed model. This reads the files on both sides and can take
-time. It leaves both vaults and remembered checks unchanged. Exit 6 means at
+time. The registered destination must have a valid signed acceptance statement
+for each copy. It leaves both vaults and remembered checks unchanged. Exit 6 means at
 least one pair could not be verified. A successful check cannot establish
 that the two copies are on independent physical drives.
 
 Use a model ID from `rlq list` for an exact selection. If a name matches several models, the command exits 4 with `MODEL_AMBIGUOUS`. The JSON error includes sorted `model_ids` and a read-only command for each match. A canonical model ID always means that identity, even if another model uses the same text as a display name.
 
-The two main commands are interchangeable. Use `reliquary` if `rlq` is taken, or invoke the binary by its full path. Avoid replacing an existing command. With no arguments a terminal offers a menu. For a script use `--json`. A change without approval exits 4 and includes its plan. A preview with `--dry-run` exits 0. For exact replay save the JSON preview in private storage and repeat the same command with `--apply-plan /path/to/plan --yes` in place of `--dry-run`. Plans expire after 30 minutes. Treat plans as private because they contain local paths.
+The two main commands are interchangeable. Use `reliquary` if `rlq` is taken, or invoke the binary by its full path. Avoid replacing an existing command. With no arguments a terminal offers a menu. For a script use `--json`. A change without approval exits 4 and includes its plan. A preview with `--dry-run` exits 0. For exact replay save the JSON preview in private storage. Repeat the command without `--dry-run` and place `--apply-plan /path/to/plan --yes` before the subcommand. Plans expire after 30 minutes. Treat plans as private because they contain local paths.
 
 A no-repair check exits 6 on detected damage. Preserve the damaged source. Review `check sample --dry-run` before considering `check sample --yes`. Stop if a drive is unreliable. Keep separate verified copies on independent hardware. Create a second vault with the same local identity and use `copy /path/to/second --model sample` to preview the copy. A remembered path or a second directory does not prove physical independence. Removal moves one entry to trash. It releases no space. Preview `undo --dry-run` before approving. It can restore an eligible removal, move a newly imported entry to trash or restore the previous backup priority. It never removes the original imported files. Reusing an existing archive does not create an undo target.
 
@@ -216,7 +217,20 @@ Anonymous requests ignore `HF_TOKEN`. For an authorised request, add `--use-hf-t
 
 ## Prepare for recovery
 
-Use an independently protected drive for evidence while the original archive still checks successfully. Its parent folder must be private to you. Replace the example paths below. Keep the resulting evidence safe, together with a trusted copy of the recovery executable. Files obtained from an untrusted drive alone cannot establish its identity.
+After a save or import, the CLI offers a separate recovery export. Run it once
+per model while the archive still passes a full check. Preview the example
+below with `--dry-run` in place of `--yes`. A same-volume warning means
+one failure could destroy both the archive and the evidence. Even without
+that warning, confirm the destination is physically separate.
+
+The evidence identifies the signed archive. It cannot restore missing model
+weights by itself. New exports include recovery instructions and the signed
+destination acceptance statement when one is present. A local inventory
+helps detect accidental loss of these files and the requested index.
+Keep the whole export under independent control. Someone able to replace
+it can replace the inventory too.
+
+Choose a new folder under a parent directory private to you. Replace the example paths below. Keep the resulting evidence safe, together with a trusted copy of the recovery executable. Files obtained from an untrusted drive alone cannot establish its identity.
 
 ```sh
 target/release/rlq recovery export sample --to /other/private/evidence --with-index --yes

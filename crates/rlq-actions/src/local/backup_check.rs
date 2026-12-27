@@ -127,7 +127,17 @@ impl Context {
         let mut backup_checks = Vec::new();
         for (m, a, b) in checks {
             let backup = match &peer {
-                Ok(p) => p.state(&local, m, &b),
+                Ok(p) => match &b {
+                    Ok(check)
+                        if !matches!(
+                            disk::recovery_acceptance(&p.vault, &check.pin),
+                            Ok(Some(_))
+                        ) =>
+                    {
+                        Unconfirmed
+                    }
+                    _ => p.state(&local, m, &b),
+                },
                 Err(reason) => *reason,
             };
             backup_checks.push(BackupRow {

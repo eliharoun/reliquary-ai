@@ -1542,6 +1542,36 @@ fn materialize(
     Ok(result)
 }
 
+/// A copied seal has a destination signature stored outside its model directory.
+/// Only forward a statement with the exact recognised fields.
+pub fn recovery_acceptance(v: &Vault, pin: &Pin) -> Result<Option<Vec<u8>>> {
+    ensure(v.id == pin.vault)?;
+    let bytes = limited(&v.state, &format!("{}.acceptance.json", pin.model), 4096)?;
+    if let Some(raw) = &bytes {
+        check_acceptance(raw, pin, &v.public_key)?;
+    }
+    Ok(bytes)
+}
+
+fn check_acceptance(raw: &[u8], pin: &Pin, key: &str) -> Result<()> {
+    records::verify_acceptance(raw, pin, key, key).map_err(|_| BAD)?;
+    let doc = records::parse(raw).map_err(|_| BAD)?;
+    ensure(
+        doc.as_object().is_some_and(|o| o.len() == 3)
+            && serde_json::to_vec(&doc).map_err(|_| BAD)? == raw,
+    )
+}
+
+// Local export inventory for accidental loss. The signed seal and acceptance
+// remain authoritative. Older evidence folders have no inventory.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EvidenceFiles {
+    guide_sha256: String,
+    with_index: bool,
+    acceptance_sha256: Option<String>,
+}
+
 pub struct Proof {
     pub pin: Pin,
     pub key: String,
@@ -1571,7 +1601,21 @@ impl Proof {
         ensure(
             limited(folder, "SHA256SUMS", 16 << 20)?.as_deref() == Some(manifest.sums.as_bytes()),
         )?;
-        if let Some(file) = maybe(folder.read("index.bin"))? {
+        let index = maybe(folder.read("index.bin"))?;
+        let acceptance = limited(folder, "acceptance.json", 4096)?;
+        if let Some(raw) = &acceptance {
+            check_acceptance(raw, &pin, &key)?;
+        }
+        if let Some(files) = value.get("export_files") {
+            let files: EvidenceFiles = serde_json::from_value(files.clone()).map_err(|_| BAD)?;
+            let guide = limited(folder, "README.txt", 65536)?.ok_or(BAD)?;
+            ensure(
+                files.guide_sha256 == records::digest(&guide)
+                    && files.with_index == index.is_some()
+                    && files.acceptance_sha256 == acceptance.as_deref().map(records::digest),
+            )?;
+        }
+        if let Some(file) = index {
             ensure(
                 manifest
                     .data
@@ -1698,10 +1742,12 @@ pub fn export(
     local: &Directory,
     approved: &Check,
     dest: (&Directory, &str),
-    index: bool,
+    options: (bool, Option<&[u8]>),
     job: Uuid,
 ) -> Result<()> {
     let (parent, name) = dest;
+    let (index, acceptance) = options;
+    ensure(recovery_acceptance(v, &approved.pin)?.as_deref() == acceptance)?;
     parent.controlled()?;
     let _lock = parent.creation_lock()?;
     ensure(
@@ -1710,12 +1756,22 @@ pub fn export(
             && inspect(v, local, dir)? == *approved,
     )?;
     let stage = parent.mkdir(&job.to_string())?;
-    let identity = json!({"pin":approved.pin,"public_key":v.public_key});
-    stage.put_new("identity.json", identity.to_string().as_bytes())?;
+    let guide = include_bytes!("../../../locales/en/recovery.txt");
+    let files = EvidenceFiles {
+        guide_sha256: records::digest(guide),
+        with_index: index,
+        acceptance_sha256: acceptance.map(records::digest),
+    };
+    let identity =
+        json!({"pin":approved.pin,"public_key":v.public_key,"export_files":files}).to_string();
+    stage.put_new("identity.json", identity.as_bytes())?;
+    if let Some(raw) = acceptance {
+        stage.put_new("acceptance.json", raw)?;
+    }
     for n in ["model.json", "model.json.sig", "SHA256SUMS"] {
         stage.put_new(n, &limited(dir, n, 16 << 20)?.ok_or(BAD)?)?;
     }
-    stage.put_new("README.txt", archive_text()?.as_bytes())?;
+    stage.put_new("README.txt", guide)?;
     if index {
         stage.copy_verified(
             "index.bin",
@@ -1723,9 +1779,20 @@ pub fn export(
             &hex_digest(sha(dir.read_path(INDEX)?)?),
         )?;
     }
-    ensure(Proof::read(&stage)?.pin == approved.pin && inspect(v, local, dir)? == *approved)?;
+    let verify = |folder: &Directory| {
+        ensure(
+            folder.identity() == stage.identity()
+                && folder.entries()?.len()
+                    == 5 + usize::from(index) + usize::from(acceptance.is_some())
+                && limited(folder, "identity.json", 4096)?.as_deref() == Some(identity.as_bytes())
+                && Proof::read(folder)?.pin == approved.pin
+                && recovery_acceptance(v, &approved.pin)?.as_deref() == acceptance,
+        )
+    };
+    verify(&stage)?;
+    ensure(inspect(v, local, dir)? == *approved)?;
     parent.promote(&job.to_string(), stage.identity(), parent, name)?;
-    ensure(Proof::read(&parent.child(name)?)?.pin == approved.pin)
+    verify(&parent.child(name)?)
 }
 
 fn stamp_digest(dir: &Directory, meta: &[Option<Stamp>], tree: &Tree<'_>) -> Result<String> {

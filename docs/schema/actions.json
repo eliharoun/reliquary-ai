@@ -3505,6 +3505,14 @@
         ],
         "type": "object"
       },
+      "EvidenceStorage": {
+        "enum": [
+          "same_volume",
+          "shared_backing",
+          "unconfirmed"
+        ],
+        "type": "string"
+      },
       "GenerationTransfer": {
         "additionalProperties": false,
         "properties": {
@@ -5263,6 +5271,16 @@
           "$ref": "#/$defs/EngineDamage"
         },
         "type": "array"
+      },
+      "evidence_storage": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/EvidenceStorage"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "execution": {
         "type": "boolean"
