@@ -63,6 +63,11 @@ The [scheduled gateway](RUNTIME.md) supports owner cancellation and bounded shut
 
 ### 3.6 Shrink and conversion
 
+The output comparator tracks parent shard indices independently of filenames.
+Require one complete set with a consistent shard count. When present,
+`split.tensors.count` must be a positive 32-bit integer equal to the total
+number of distinct parent tensors. Reject that field on unsplit files.
+
 Eligible GGUF inputs are F16, BF16 or Q8. Reject four-bit and lower and all unknown or unsupported inputs. Explain quality and space effects, including both versions and work space. Use a tested llama-quantize --target-size invocation to choose the largest verified compatible result estimated to run well, otherwise the largest that fits. Validate actual size, output header and measured eligibility. Never overwrite the parent.
 
 The read-only shrink preview accepts optional --on and --context as in fit. A target requires a single eligible variant, declared context and known cache geometry across shards. Compute the smaller weight ceiling from the same memory allowances as fit, including the cache and working memory floor. Keep the result strictly below the original weight size. Search down to the largest byte count that also fits the free space on the staging volume using the ordinary archive allocation calculation for one model.gguf plus licence and card files. This includes the allocation unit, repair windows, two permanent indexes, a scratch index, metadata and the reserve. A zero ceiling means no budget for a positive weight file. Treat this as a planning limit only. Output and workspace measurements remain unknown until a verified tool runs. Check the scanned file observations, local pin and vault generation again after inspection.

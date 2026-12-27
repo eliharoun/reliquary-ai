@@ -255,6 +255,13 @@ impl<R: Read + Seek> Header<R> {
     fn value(&mut self, key: &str, keep: bool) -> Result<Value> {
         let tag = self.u32()?;
         match key {
+            "split.tensors.count" if self.capture.is_some() => {
+                check(matches!(tag, 4 | 5))?;
+                // Accepted counts fit both signed and unsigned 32-bit fields.
+                let total = u64::from(self.u32()?);
+                check((1..=TENSORS).contains(&total))?;
+                return Ok(Value::Number(total));
+            }
             "general.alignment" | "general.quantization_version" => check(tag == 4)?,
             "tokenizer.chat_template"
             | "tokenizer.ggml.model"
@@ -440,6 +447,9 @@ fn parse_gguf(
         (Some(i), Some(n)) if i < n => Some((i, n)),
         _ => return Err(Error::Invalid),
     };
+    if let Some(result) = layout.as_deref_mut() {
+        result.register_part(facts.split, number(&meta, "split.tensors.count")?)?;
+    }
     let mut names = std::collections::BTreeSet::new();
     let mut spans = Vec::new();
     let mut pending = Vec::new();

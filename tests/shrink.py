@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 from fit import text
 
-def gguf(name, tag=1, shard=None, attention=False, unusual=False, shape=(32,1), token=None,aux=None):
+def gguf(name, tag=1, shard=None, attention=False, unusual=False, shape=(32,1), token=None,aux=None,total=None):
     meta = text("general.architecture")+struct.pack("<I",8)+text("llama")
     meta += text("general.quantization_version")+struct.pack("<II",4,2)
     if shard is not None:
@@ -23,7 +23,10 @@ def gguf(name, tag=1, shard=None, attention=False, unusual=False, shape=(32,1), 
         meta+=text(key)+struct.pack("<II",4,value)
     if token:
         meta+=text("tokenizer.ggml.tokens")+struct.pack("<IIQ",9,8,1)+text(token)
-    data=struct.pack("<4sIQQ",b"GGUF",3,1+int(aux is not None),len(values)+(2 if shard is None else 4)+int(token is not None))+meta
+    if total is not None:
+        meta+=text("split.tensors.count")+struct.pack("<Ii",5,total)
+    pairs=len(values)+(2 if shard is None else 4)+int(token is not None)+int(total is not None)
+    data=struct.pack("<4sIQQ",b"GGUF",3,1+int(aux is not None),pairs)+meta
     data+=text(name)+struct.pack("<IQQIQ",2,*shape,tag,0)
     size={1:64,30:64,8:34,2:18}[tag]*shape[0]*shape[1]//32
     if aux is not None:
@@ -113,6 +116,9 @@ def trial(root):
     run("shrink","parent","--check-output",drive,"--dry-run","--on","4GB",code=2)
     compare(gguf("weights",2,attention=True,shape=(32,2),token="one"),2)
     compare(gguf("weights",2,attention=True,shape=(64,1),token="two"),2)
+    orphan=gguf("weights",2,attention=True,shape=(64,1),token="one",total=1)
+    assert len(orphan)<len(gguf("weights",attention=True,shape=(64,1),token="one"))
+    compare(orphan,2)
     compare(gguf("renamed",2,attention=True,shape=(64,1),token="one"),2)
     compare(gguf("weights",1,attention=True,shape=(64,1),token="one"),2)
     compare(smaller[:-1],2)

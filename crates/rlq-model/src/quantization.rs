@@ -26,12 +26,33 @@ struct Tensor {
 }
 #[derive(Default)]
 pub struct QuantizationLayout {
+    parts: std::collections::BTreeSet<u64>,
+    expected_parts: Option<u64>,
+    expected_tensors: Option<u64>,
     fields: BTreeMap<String, [u8; 32]>,
     tensors: BTreeMap<String, Tensor>,
     key_bytes: usize,
 }
 
 impl QuantizationLayout {
+    pub(super) fn register_part(
+        &mut self,
+        split: Option<(u64, u64)>,
+        total: Option<u64>,
+    ) -> Result<()> {
+        let (index, count) = split.unwrap_or((0, 1));
+        check(self.expected_parts.is_none_or(|n| n == count) && self.parts.insert(index))?;
+        self.expected_parts = Some(count);
+        if let Some(n) = total {
+            check(
+                split.is_some()
+                    && n >= count
+                    && self.expected_tensors.is_none_or(|prior| prior == n),
+            )?;
+            self.expected_tensors = Some(n);
+        }
+        Ok(())
+    }
     pub(super) fn metadata(&mut self, key: &str, hash: [u8; 32]) -> Result<()> {
         if matches!(
             key,
@@ -113,6 +134,12 @@ impl QuantizationLayout {
     }
 
     pub fn check_output(&self, reader: impl Read + Seek) -> Result<Facts> {
+        check(
+            self.expected_parts == Some(self.parts.len() as u64)
+                && self
+                    .expected_tensors
+                    .is_none_or(|n| n == self.count() as u64),
+        )?;
         let mut result = Self::default();
         let (facts, _) = parse_gguf(reader, |_| {}, Some(&mut result))?;
         check(
@@ -151,10 +178,24 @@ mod tests {
         )
     }
     fn mixed(names: &[(&str, u32)], index: Option<u16>, version: u32) -> Cursor<Vec<u8>> {
+        declared(names, index, version, None)
+    }
+    fn declared(
+        names: &[(&str, u32)],
+        index: Option<u16>,
+        version: u32,
+        total: Option<i32>,
+    ) -> Cursor<Vec<u8>> {
         let mut bytes = b"GGUF".to_vec();
         bytes.extend_from_slice(&3u32.to_le_bytes());
         bytes.extend_from_slice(&(names.len() as u64).to_le_bytes());
-        bytes.extend_from_slice(&(if index.is_some() { 3u64 } else { 1u64 }).to_le_bytes());
+        let pairs = if index.is_some() { 3u64 } else { 1u64 };
+        bytes.extend_from_slice(&(pairs + u64::from(total.is_some())).to_le_bytes());
+        if let Some(n) = total {
+            text(&mut bytes, "split.tensors.count");
+            bytes.extend_from_slice(&5u32.to_le_bytes());
+            bytes.extend_from_slice(&n.to_le_bytes());
+        }
         text(&mut bytes, "general.quantization_version");
         bytes.extend_from_slice(&4u32.to_le_bytes());
         bytes.extend_from_slice(&version.to_le_bytes());
@@ -200,6 +241,32 @@ mod tests {
             set(&mut altered, distance)?;
             assert!(parent.check_output(altered).is_err(), "distance {distance}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn comparison_requires_one_complete_parent_and_consistent_totals() -> Result<()> {
+        let first = || QuantizationLayout::default().add_parent(file(&["a"], Some(0), 1, 2));
+        let (part, _) = first()?;
+        assert!(part.check_output(file(&["a"], None, 2, 2)).is_err());
+        for i in [None, Some(0)] {
+            assert!(first()?.0.add_parent(file(&["other"], i, 1, 2)).is_err());
+        }
+        let shard = |i, n| declared(&[(if i == 0 { "a" } else { "b" }, 1)], Some(i), 2, Some(n));
+        let parent = |n| QuantizationLayout::default().add_parent(shard(1, n));
+        for n in [-1, 0, 1] {
+            assert!(parent(n).is_err());
+        }
+        assert!(parent(2)?.0.add_parent(shard(0, 3)).is_err());
+        let (wrong, _) = parent(3)?.0.add_parent(shard(0, 3))?;
+        assert!(wrong.check_output(file(&["a", "b"], None, 2, 2)).is_err());
+        let (complete, _) = parent(2)?.0.add_parent(shard(0, 2))?;
+        complete.check_output(file(&["a", "b"], None, 2, 2))?;
+        assert!(
+            complete
+                .check_output(declared(&[("a", 2), ("b", 2)], None, 2, Some(2)))
+                .is_err()
+        );
         Ok(())
     }
 
