@@ -3,6 +3,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
 import subprocess
+import select
+import signal
+import time
 import tempfile
 import threading
 import delegation
@@ -14,6 +17,10 @@ class Search(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.server.calls.append((self.path,self.headers.get("Authorization")))
+        if self.server.hold:
+            self.server.waiting.set()
+            self.server.release.wait(timeout=10)
+            return
         if self.server.redirect:
             self.send_response(302)
             self.send_header("Location","https://cdn-lfs.huggingface.co/stolen")
@@ -66,6 +73,37 @@ def trial(root, server):
         for _ in range(2):
             call("search_models",term,True)
     assert server.calls==[expected,expected],server.calls
+    server.hold=True
+    try:
+        with delegation.client(env,drive,*flags) as (call,tools):
+            proc=call.process
+            def send(i, method, params):
+                proc.stdin.write((json.dumps(dict(jsonrpc="2.0",id=i,method=method,params=params))+"\n").encode())
+                proc.stdin.flush()
+            def recv(i):
+                assert select.select([proc.stdout],[],[],2)[0],"transport stalled behind search"
+                line=proc.stdout.readline()
+                assert b"sentinel" not in line and str(root).encode() not in line
+                result=json.loads(line)
+                assert result["id"]==i,result
+                return result
+            request=dict(name="search_models",arguments=term)
+            send(100,"tools/call",request)
+            assert server.waiting.wait(timeout=5)
+            send(101,"tools/list",{})
+            assert recv(101)["result"]["tools"]
+            send(102,"tools/call",dict(name="list_drives",arguments={}))
+            assert recv(102)["result"]["structuredContent"]["drives"]
+            send(103,"tools/call",request)
+            assert "Another tool is busy" in recv(103)["error"]["message"]
+            assert server.calls==[expected]*3
+            start=time.monotonic()
+            proc.send_signal(signal.SIGINT)
+            proc.wait(timeout=.4)
+            assert time.monotonic()-start<.4
+            assert not proc.stdout.read()
+    finally:
+        server.release.set()
     assert files()==before
     print("Exact external search, offline, credentials, disclosure, redaction, caching and redirect refusal passed")
 
@@ -75,6 +113,9 @@ if __name__=="__main__":
         server.socket=tls(root).wrap_socket(server.socket,server_side=True)
         server.calls=[]
         server.redirect=False
+        server.hold=False
+        server.waiting=threading.Event()
+        server.release=threading.Event()
         threading.Thread(target=server.serve_forever,daemon=True).start()
         try:
             trial(root,server)

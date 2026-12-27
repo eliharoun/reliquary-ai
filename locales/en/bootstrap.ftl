@@ -384,6 +384,7 @@ agent-models = Discloses confirmed model IDs and byte counts in the selected vau
 agent-drive = Discloses available bytes on the selected vault only.
 agent-fit = Estimate memory on a hypothetical host without probing this computer.
 agent-plan = Estimate aggregate backup space. Never writes or downloads.
+agent-busy = Another tool is busy. Wait for it to finish and retry this request.
 agent-invalid = This tool or request is unavailable within the authorised scope.
 client-review = Preview only. User settings would include the program and vault
     paths. Check the client version first. Nothing has been installed.

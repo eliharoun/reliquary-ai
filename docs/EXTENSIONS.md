@@ -86,6 +86,8 @@ Agents cannot change their own level, quota, trust, client identity, approval so
 
 Store requested agent plans via a separate authorised local orchestration step after pure planning. Detached workers may continue after a client exits. Use authenticated private IPC, caller-scoped receipts, job progress, cancellation and recovery. No client can inspect or cancel another's job without permission. Stdout contains protocol only. Local logs are private and redacted. Stop the MCP transport within 400 ms of interrupt without corrupting active jobs.
 
+Each MCP session admits one blocking tool call and reserves a second slot for list_drives, get_job or cancel_job. Tool discovery stays on the protocol thread. Excess calls return a retry message immediately. A running operation retains its slot if the client abandons its request.
+
 ### 4.2–4.3 Client integration
 
 Test the installed clients and official options before relying on the following candidate argument lists. Keep each in one versioned adapter. Show exact proposed changes with sensitive values omitted. `mcp --install claude-code` and `mcp --install codex` require approval. Do not use real credentials without owner permission.

@@ -1,7 +1,14 @@
 //! Protocol binding only. All tool selection and callbacks belong to actions.
 use super::*;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt, model::*, service::RequestContext};
-struct Session(Look);
+use std::sync::Arc;
+use tokio::sync::Semaphore;
+
+struct Session {
+    actions: Arc<Look>,
+    work: Arc<Semaphore>,
+    control: Arc<Semaphore>,
+}
 impl ServerHandler for Session {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
@@ -15,7 +22,7 @@ impl ServerHandler for Session {
             return Err(ErrorData::invalid_params(t("agent-invalid"), None));
         }
         let mut tools = vec![];
-        for spec in self.0.tools() {
+        for spec in self.actions.tools() {
             let schema = spec
                 .schema
                 .as_object()
@@ -26,7 +33,7 @@ impl ServerHandler for Session {
                         .read_only(spec.read_only())
                         .destructive(spec.destructive())
                         .idempotent(spec.read_only())
-                        .open_world(self.0.external(&spec)),
+                        .open_world(self.actions.external(&spec)),
                 ),
             );
         }
@@ -37,21 +44,26 @@ impl ServerHandler for Session {
         request: CallToolRequestParams,
         _: RequestContext<RoleServer>,
     ) -> std::result::Result<CallToolResponse, ErrorData> {
-        // Hub metadata uses a private blocking runtime. Keep it off the
-        // transport executor and bound each call to one joined thread.
+        // Preserve serial planning and submission. Reserve another worker
+        // for control requests so a slow Hub or vault cannot stall stdio.
+        let capacity = match request.name.as_ref() {
+            "list_drives" | "get_job" | "cancel_job" => &self.control,
+            _ => &self.work,
+        };
+        let permit = capacity
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| ErrorData::internal_error(t("agent-busy"), None))?;
+        let actions = self.actions.clone();
         let args = Value::Object(request.arguments.unwrap_or_default());
-        let call = || self.0.call(&request.name, args);
-        let reply = if matches!(request.name.as_ref(), "plan_save" | "request_approval") {
-            std::thread::scope(|scope| {
-                std::thread::Builder::new()
-                    .spawn_scoped(scope, call)
-                    .map_err(|_| Fault::Busy)?
-                    .join()
-                    .map_err(|_| Fault::Storage)?
-            })
-        } else {
-            call()
-        }
+        let reply = tokio::task::spawn_blocking(move || {
+            // A cancelled transport future must not release the permit while
+            // its blocking operation is still using the session.
+            let _permit = permit;
+            actions.call(&request.name, args)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error(t("agent-invalid"), None))?
         .map_err(|_| ErrorData::invalid_params(t("agent-invalid"), None))?;
         Ok(CallToolResult::structured(reply).into())
     }
@@ -91,11 +103,16 @@ pub(super) fn run(o: &Options) -> Result<()> {
             disclose_to.as_deref(),
             o.offline,
         )?;
-    let server = Session(if level != "look" {
+    let actions = if level != "look" {
         session.delegated(level == "full")?
     } else {
         session
-    });
+    };
+    let server = Session {
+        actions: Arc::new(actions),
+        work: Arc::new(Semaphore::new(1)),
+        control: Arc::new(Semaphore::new(1)),
+    };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
