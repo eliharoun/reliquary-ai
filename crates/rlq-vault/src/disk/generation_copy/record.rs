@@ -54,6 +54,10 @@ pub struct MeasuredRun<'a> {
 }
 
 impl GenerationBinding {
+    pub fn content_id(&self) -> &str {
+        &self.pin.content
+    }
+
     pub(in crate::disk) fn new(
         check: &Check,
         local: &Directory,

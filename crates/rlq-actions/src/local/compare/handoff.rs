@@ -295,6 +295,28 @@ print(*fixture.trial(Path(sys.argv[1]),pair=True))
         Err(Fault::Cancelled)
     );
     assert_eq!(judge.starts, 0);
+    #[cfg(all(feature = "https", any(target_os = "linux", target_os = "macos")))]
+    {
+        let mut launches = 0;
+        assert_eq!(
+            reports.judge_supervised(
+                &cx,
+                "sample",
+                engine,
+                |_| {
+                    launches += 1;
+                    Err(Fault::Restricted)
+                },
+                |review| {
+                    assert_eq!(review.get("purpose"), Some(&json!("ai_judging")));
+                    assert_eq!(review.get("network"), Some(&json!(false)));
+                    Err(Fault::Cancelled)
+                }
+            ),
+            Err(Fault::Cancelled)
+        );
+        assert_eq!(launches, 0);
+    }
     let mut bad = Probe {
         verdict: Some("[1,1]".into()),
         ..matching()

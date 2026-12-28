@@ -4,6 +4,8 @@ pub(super) mod delivery;
 #[cfg(test)]
 mod handoff;
 mod judge;
+#[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+mod supervised;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;

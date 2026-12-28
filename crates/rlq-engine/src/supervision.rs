@@ -19,7 +19,11 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 #[cfg(feature = "gateway-http")]
+mod comparison;
+#[cfg(feature = "gateway-http")]
 mod forward;
+#[cfg(feature = "gateway-http")]
+pub use comparison::Turn as ComparisonTurn;
 #[cfg(feature = "gateway-http")]
 mod generation;
 #[cfg(feature = "gateway-http")]

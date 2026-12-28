@@ -25,9 +25,10 @@ directories = "6"
 
 [target.'cfg(unix)'.dependencies]
 serde-saphyr = {version="3.2",default-features=false,features=["deserialize"]}
+tokio = {version="1",features=["rt","net","time"],optional=true}
 
 [features]
-https = ["rlq-source/https", "rlq-engine/gateway-http"]
+https = ["dep:tokio", "rlq-source/https", "rlq-engine/gateway-http"]
 
 [dev-dependencies]
 tokio = {version="1",features=["net","rt","time"]}

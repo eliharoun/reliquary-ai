@@ -125,6 +125,16 @@ pub(super) async fn exercise(mut job: Job) -> Test {
     let measurement = job.measure_chat().await.map_err(|_| "no generation")?;
     assert_eq!(measurement.visible_tokens(), 10);
     assert!(measurement.passed() && measurement.millitokens_per_second() > 0);
+    // The disposable peer cannot grant execution approval. Exercise the wire
+    // separately and ensure the public path refuses it before any prompt.
+    assert!(
+        job.comparison_turn("demo", "must not arrive", 0.25, 42, 8)
+            .await
+            .is_err()
+    );
+    crate::supervision::comparison::tests::exchange(&mut job)
+        .await
+        .map_err(|_| "comparison exchange")?;
     let job = Arc::new(job);
     let key = &job.credential.as_ref().ok_or("credential")?.key;
     let call = |mode: &str| Dispatch {

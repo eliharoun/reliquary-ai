@@ -154,6 +154,16 @@ pub(super) struct Recording {
     context: u32,
 }
 impl Recording {
+    pub(super) fn comparison_identity(&self, content: &str) -> Result<&str, Denied> {
+        if self.review.binding.content_id() != content {
+            return Err(Denied::Forbidden);
+        }
+        self.code
+            .verify_cache(&self.payload)
+            .map_err(|_| Denied::Unavailable)?;
+        self.code.reviewed_manifest().ok_or(Denied::Unavailable)
+    }
+
     pub(super) fn deliver(
         &self,
         gateway: &mut crate::gateway::Gateway,

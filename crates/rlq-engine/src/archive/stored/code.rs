@@ -171,6 +171,14 @@ impl SelectedCode {
         })
     }
 
+    #[cfg(all(
+        feature = "gateway-http",
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    pub(crate) fn reviewed_manifest(&self) -> Option<&str> {
+        Some(&self.review.as_ref()?.runtime.manifest_sha256)
+    }
+
     pub(crate) fn program(&self) -> &Asset {
         &self.server
     }
