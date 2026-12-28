@@ -26,6 +26,9 @@ jobs:
       # streams and keep the extra-descriptor refusal case in the suite.
       - name: Run locked workspace tests with runner descriptors closed
         run: python3 -c "import subprocess; subprocess.run(['cargo', 'test', '--workspace', '--offline', '--locked'], close_fds=True, check=True)"
+      - run: cargo build --offline --locked -p rlq-cli --no-default-features --bin rlq-recover
+      - name: Verify a signed archive using only the offline recovery binary
+        run: python3 -B tests/portable_verify.py
       - name: Install the private Cargo packages offline and test alias conflicts
         if: runner.os != 'Windows'
         run: python3 -B tests/cargo_package.py
@@ -151,6 +154,7 @@ jobs:
           cargo build --frozen --release --target "$target" -p rlq-cli --bin rlq --bin reliquary
           cargo build --frozen --release --target "$target" -p rlq-cli --no-default-features --bin rlq-recover
           python3 -B tests/linux_static.py --arch "$ARCH"
+          python3 -B tests/portable_verify.py --build "target/$target/release"
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
           for name in rlq reliquary rlq-recover; do
             observed=$(env -i "target/$target/release/$name" --version)
