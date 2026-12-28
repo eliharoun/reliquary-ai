@@ -1,5 +1,5 @@
 #![cfg(any(unix, windows))]
-use rlq_actions::{Fault, portable_list};
+use rlq_actions::{Fault, portable_inspect, portable_list};
 use std::{fs, path::PathBuf};
 
 #[test]
@@ -65,6 +65,57 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     assert!(list(None).is_err());
     fs::write(&copy, sig)?;
     assert!(list(None).is_ok());
+    let journal = control.join("journal");
+    fs::create_dir(&journal)?;
+    fs::write(model.join("repair/model.json.copy"), record)?;
+    fs::write(model.join("SHA256SUMS"), field("SHA256SUMS")?)?;
+    fs::create_dir(model.join("files"))?;
+    let payload = model.join("files/payload");
+    fs::write(&payload, vec![0; 65537])?;
+    fs::write(model.join("repair/recovery.bin"), vec![0; 131072])?;
+    let index = field("index")?
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|pair| Ok(u8::from_str_radix(std::str::from_utf8(pair)?, 16)?))
+        .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
+    for name in ["index.bin", "index.copy.bin"] {
+        fs::write(model.join("repair").join(name), &index)?;
+    }
+    let check = portable_inspect(&root, "sample").map_err(|_| "scan")?;
+    assert!(check.integrity_matches && !check.intact && !check.model.confirmed);
+    assert!(matches!(check.fault(), Some(Fault::UnknownIdentity)));
+    fs::write(&copy, b"changed")?;
+    let changed = portable_inspect(&root, id).map_err(|_| "changed")?;
+    assert!(matches!(changed.fault(), Some(Fault::Altered)));
+    fs::write(&copy, sig)?;
+    let before = rlq_vault::inventory_unconfirmed(&root)?;
+    fs::write(control.join("lock"), "changed")?;
+    assert!(before.inspect(id).is_err());
+    drop(before);
+    let before = rlq_vault::inventory_unconfirmed(&root)?;
+    fs::write(journal.join("test"), "intent")?;
+    assert!(before.inspect(id).is_err());
+    drop(before);
+    let before = rlq_vault::inventory_unconfirmed(&root)?;
+    fs::write(control.join("vault.json"), format!("{} ", field("vault")?))?;
+    assert!(before.inspect(id).is_err());
+    drop(before);
+    fs::write(&payload, vec![0; 65536])?;
+    let check = portable_inspect(&root, id).map_err(|_| "damage")?;
+    assert!(matches!(check.fault(), Some(Fault::Damage)));
+    assert_eq!(check.damaged_blocks, 1);
+    assert_eq!(fs::metadata(payload)?.len(), 65536);
+    let before = rlq_vault::inventory_unconfirmed(&root)?;
+    let held = root.join("held");
+    fs::rename(&model, &held)?;
+    fs::create_dir(&model)?;
+    for child in fs::read_dir(&held)? {
+        let item = child?;
+        fs::rename(item.path(), model.join(item.file_name()))?;
+    }
+    assert!(before.inspect(id).is_err());
+    drop(before);
+    assert!(portable_inspect(&root, id).is_ok());
     let other = models.join("sample/duplicate");
     fs::create_dir(&other)?;
     fs::write(other.join("model.json"), record)?;

@@ -21,9 +21,9 @@ pub use proof::verify_export;
 mod reader;
 #[cfg(any(unix, windows))]
 pub use proof::verify_model;
-#[cfg(windows)]
+#[cfg(any(unix, windows))]
 pub use reader::Check;
 #[cfg(any(unix, windows))]
 pub use reader::inspect_model;
 #[cfg(any(unix, windows))]
-pub use reader::inventory::{ListedRecord, inventory_unconfirmed};
+pub use reader::inventory::{Connected, ListedRecord, inventory_unconfirmed};

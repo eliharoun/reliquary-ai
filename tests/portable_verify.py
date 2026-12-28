@@ -77,6 +77,15 @@ def exercise(root, build):
             assert record["id"] == clean["pin"]["model"]
             assert data["unconfirmed_fingerprint"] == clean["pin"]["fingerprint"]
             assert not data["evidence"] and not data["protection"]
+            check = subprocess.run([*command[:-1], "check", record["id"], "--no-repair"],
+                                   cwd=root, env=env, capture_output=True,
+                                   stdin=subprocess.DEVNULL, timeout=30)
+            assert check.returncode == 4, check.stdout[:400]
+            status = json.loads(check.stdout)["error"]
+            assert status["code"] == "IDENTITY_UNCONFIRMED"
+            inspection = status["inspection"]
+            assert inspection["integrity_matches"] and not inspection["intact"]
+            assert inspection["record_sha256"] == clean["pin"]["record"]
             refused = subprocess.run([*command, "--yes"], cwd=root, env=env, capture_output=True,
                                      stdin=subprocess.DEVNULL, timeout=30)
             assert refused.returncode == 2

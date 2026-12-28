@@ -1,5 +1,23 @@
-//! Connected metadata only. No local profile, trust decisions or payload reads.
+//! Connected inventory and optional full inspection. No profile or trust decisions.
 use super::*;
+
+#[cfg(unix)]
+type Location = (crate::fsx::Object, crate::fsx::Object);
+#[cfg(windows)]
+type Location = Vec<crate::fsx::windows_read::Id>;
+
+fn location(group: &Directory, dir: &Directory) -> Location {
+    #[cfg(unix)]
+    {
+        (group.identity(), dir.identity())
+    }
+    #[cfg(windows)]
+    {
+        // The Windows identity already includes every ancestor.
+        let _ = group;
+        dir.identity().to_vec()
+    }
+}
 
 #[derive(PartialEq, Eq)]
 pub struct ListedRecord {
@@ -7,12 +25,112 @@ pub struct ListedRecord {
     pub slug: String,
     pub bytes: u64,
     pub location: String,
+    pub altered: bool,
+    observed: Location,
 }
 
-pub fn inventory_unconfirmed(path: &std::path::Path) -> Result<(String, Vec<ListedRecord>)> {
+pub struct Connected {
+    path: std::path::PathBuf,
+    root: Directory,
+    control: Directory,
+    models: Directory,
+    descriptor: (Stamp, Vec<u8>),
+    writer: Option<(Stamp, Vec<u8>)>,
+    journal: Option<Directory>,
+    activity: Vec<(String, Stamp)>,
+    signer: String,
+    records: Vec<ListedRecord>,
+}
+
+fn writer(control: &Directory) -> Result<Option<(Stamp, Vec<u8>)>> {
+    let Some(file) = maybe(control.read("lock"))? else {
+        return Ok(None);
+    };
+    let stamp = Stamp::read(&file)?;
+    ensure(stamp.len > 0)?;
+    Ok(Some((
+        stamp,
+        crate::proof::read_bounded(&file, stamp, 4096)?,
+    )))
+}
+
+fn activity(journal: Option<&Directory>) -> Result<Vec<(String, Stamp)>> {
+    let Some(dir) = journal else {
+        return Ok(Vec::new());
+    };
+    let names = dir.entries()?;
+    ensure(names.len() <= 1024)?;
+    names
+        .into_iter()
+        .map(|(name, is_dir)| {
+            ensure(!is_dir)?;
+            let stamp = Stamp::read(&dir.read(&name)?)?;
+            Ok((name, stamp))
+        })
+        .collect()
+}
+
+impl Connected {
+    pub fn records(&self) -> &[ListedRecord] {
+        &self.records
+    }
+    pub fn signer(&self) -> &str {
+        &self.signer
+    }
+    fn verify(&self) -> Result<()> {
+        let root = Directory::absolute(&self.path)?;
+        let control = root.child(".reliquary")?;
+        ensure(
+            root.identity() == self.root.identity()
+                && control.identity() == self.control.identity()
+                && root.child("models")?.identity() == self.models.identity(),
+        )?;
+        let journal = maybe(control.child("journal"))?;
+        ensure(
+            self.journal.as_ref().map(Directory::identity)
+                == journal.as_ref().map(Directory::identity)
+                && activity(journal.as_ref())? == self.activity
+                && writer(&control)? == self.writer,
+        )?;
+        let descriptor = control.read("vault.json")?;
+        let stamp = Stamp::read(&descriptor)?;
+        ensure(
+            stamp == self.descriptor.0
+                && crate::proof::read_bounded(&descriptor, stamp, 65536)? == self.descriptor.1,
+        )
+    }
+    pub fn inspect(&self, id: &str) -> Result<Check> {
+        self.verify()?;
+        let entry = self
+            .records
+            .iter()
+            .find(|r| r.pin.model.to_string() == id)
+            .ok_or(BAD)?;
+        let (slug, leaf) = entry.location.split_once('/').ok_or(BAD)?;
+        let group = self.models.child(slug)?;
+        let dir = group.child(leaf)?;
+        ensure(location(&group, &dir) == entry.observed)?;
+        let path = self.path.join("models").join(slug).join(leaf);
+        ensure(Directory::absolute(&path)?.identity() == dir.identity())?;
+        let check = inspect_model(&path)?;
+        let current = self.models.child(slug)?;
+        ensure(
+            check.pin == entry.pin
+                && Directory::absolute(&path)?.identity() == dir.identity()
+                && location(&current, &current.child(leaf)?) == entry.observed,
+        )?;
+        self.verify()?;
+        Ok(check)
+    }
+}
+
+pub fn inventory_unconfirmed(path: &std::path::Path) -> Result<Connected> {
     let root = Directory::absolute(path)?;
     let control = root.child(".reliquary")?;
     let models = root.child("models")?;
+    let writer = writer(&control)?;
+    let journal = maybe(control.child("journal"))?;
+    let activity = activity(journal.as_ref())?;
     let descriptor = control.read("vault.json")?;
     let stamp = Stamp::read(&descriptor)?;
     let raw = crate::proof::read_bounded(&descriptor, stamp, 65536)?;
@@ -36,7 +154,7 @@ pub fn inventory_unconfirmed(path: &std::path::Path) -> Result<(String, Vec<List
             let dir = group.child(leaf)?;
             let before = observations(&dir)?;
             let (reference, replicas) = read_reference(&dir, id, key, None)?;
-            ensure(!replicas.contains(&Replica::Altered) && ids.insert(reference.pin().model))?;
+            ensure(ids.insert(reference.pin().model))?;
             let manifest = &reference.manifest().data;
             let slug = manifest.get("slug").and_then(|v| v.as_str()).ok_or(BAD)?;
             let bytes = manifest
@@ -46,6 +164,8 @@ pub fn inventory_unconfirmed(path: &std::path::Path) -> Result<(String, Vec<List
             let current = group.child(leaf)?;
             ensure(current.identity() == dir.identity() && observations(&current)? == before)?;
             out.push(ListedRecord {
+                observed: location(&group, &dir),
+                altered: replicas.contains(&Replica::Altered),
                 pin: reference.pin().clone(),
                 slug: slug.into(),
                 bytes,
@@ -55,17 +175,19 @@ pub fn inventory_unconfirmed(path: &std::path::Path) -> Result<(String, Vec<List
         let current = models.child(name)?;
         ensure(current.identity() == group.identity() && current.entries()? == leaves)?;
     }
-    let current = Directory::absolute(path)?;
-    let now = current.child(".reliquary")?;
-    let tree = current.child("models")?;
-    ensure(
-        current.identity() == root.identity()
-            && now.identity() == control.identity()
-            && tree.identity() == models.identity()
-            && tree.entries()? == groups
-            && Stamp::read(&descriptor)? == stamp
-            && Stamp::read(&now.read("vault.json")?)? == stamp
-            && limited(&now, "vault.json", 65536)?.as_ref() == Some(&raw),
-    )?;
-    Ok((signer, out))
+    let observed = Connected {
+        path: path.into(),
+        root,
+        control,
+        models,
+        descriptor: (stamp, raw),
+        writer,
+        journal,
+        activity,
+        signer,
+        records: out,
+    };
+    ensure(observed.models.entries()? == groups && Stamp::read(&descriptor)? == stamp)?;
+    observed.verify()?;
+    Ok(observed)
 }

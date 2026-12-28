@@ -247,19 +247,11 @@ pub fn select_model(models: &[Model], selector: &str) -> Result<String> {
 /// Read only signed metadata on a connected drive, without any local trust.
 #[cfg(any(unix, windows))]
 pub fn portable_list(path: &std::path::Path, selector: Option<&str>) -> Result<serde_json::Value> {
-    export_path(path.to_str().ok_or(Fault::Invalid)?)?;
-    let (signer, entries) = rlq_vault::inventory_unconfirmed(path).map_err(evidence_error)?;
-    let mut models: Vec<Model> = entries
-        .into_iter()
-        .map(|m| Model {
-            id: m.pin.model.to_string(),
-            name: m.slug,
-            location: m.location,
-            content_id: m.pin.content,
-            total_bytes: m.bytes,
-            confirmed: false,
-        })
-        .collect();
+    let (drive, mut models) = connected(path)?;
+    if drive.records().iter().any(|r| r.altered) {
+        return Err(Fault::Altered);
+    }
+    let signer = drive.signer();
     if let Some(query) = selector {
         let id = select_model(&models, query)?;
         models.retain(|m| m.id == id);
@@ -268,4 +260,53 @@ pub fn portable_list(path: &std::path::Path, selector: Option<&str>) -> Result<s
         serde_json::json!({"models":models, "unconfirmed_fingerprint":signer, "offline":false,
         "metadata_only":true, "evidence":{}, "protection":[]}),
     )
+}
+
+#[cfg(any(unix, windows))]
+fn connected(path: &std::path::Path) -> Result<(rlq_vault::Connected, Vec<Model>)> {
+    export_path(path.to_str().ok_or(Fault::Invalid)?)?;
+    let drive = rlq_vault::inventory_unconfirmed(path).map_err(evidence_error)?;
+    let models = drive
+        .records()
+        .iter()
+        .map(|m| Model {
+            id: m.pin.model.to_string(),
+            name: m.slug.clone(),
+            location: m.location.clone(),
+            content_id: m.pin.content.clone(),
+            total_bytes: m.bytes,
+            confirmed: false,
+        })
+        .collect();
+    Ok((drive, models))
+}
+
+#[cfg(any(unix, windows))]
+pub fn portable_inspect(path: &std::path::Path, selector: &str) -> Result<Inspection> {
+    let (drive, models) = connected(path)?;
+    let id = select_model(&models, selector)?;
+    let model = models
+        .into_iter()
+        .find(|m| m.id == id)
+        .ok_or(Fault::Missing)?;
+    let check = drive.inspect(&id).map_err(evidence_error)?;
+    Ok(inspection(model, &check))
+}
+
+#[cfg(any(unix, windows))]
+fn inspection(model: Model, c: &rlq_vault::Check) -> Inspection {
+    Inspection {
+        vault_id: c.pin.vault.to_string(),
+        fingerprint: c.pin.fingerprint.clone(),
+        record_sha256: c.pin.record.clone(),
+        integrity_matches: c.integrity_matches(),
+        model,
+        intact: c.intact(),
+        damaged_blocks: c.report.damaged_blocks,
+        missing_blocks: c.report.deficit,
+        long_files: c.report.long_files,
+        altered: c.replicas.contains(&rlq_vault::inspect::Replica::Altered),
+        lengths_changed: c.report.lengths_changed,
+        repair_blocks_damaged: c.report.damaged_recovery,
+    }
 }

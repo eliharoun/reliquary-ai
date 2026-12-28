@@ -1602,11 +1602,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                         }
                         let scan = cx.inspect(&model)?;
                         if let Some(fault) = scan.fault() {
-                            let (code, mut e) = error("check", fault);
-                            if let Some(obj) = e.get_mut("error").and_then(Value::as_object_mut) {
-                                obj.insert("inspection".into(), json!(scan));
-                            }
-                            return Ok((code, e));
+                            return Ok(inspection_error(scan, fault));
                         }
                         look!("check", json!(scan))
                     }

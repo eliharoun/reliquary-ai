@@ -1968,6 +1968,14 @@ fn safe_json(data: &Value) -> String {
 fn success(action: &str, data: Value, warnings: &[String]) -> Value {
     json!({"schema":1,"action":action,"ok":true,"data":data,"warnings":warnings})
 }
+#[cfg(any(unix, windows))]
+fn inspection_error(scan: Inspection, fault: Fault) -> (u8, Value) {
+    let (code, mut e) = error("check", fault);
+    if let Some(obj) = e.get_mut("error").and_then(Value::as_object_mut) {
+        obj.insert("inspection".into(), json!(scan));
+    }
+    (code, e)
+}
 fn error(action: &str, f: Fault) -> (u8, Value) {
     let (status, code) = f.status();
     let msg = t(match f {
@@ -2268,6 +2276,34 @@ fn run_cli() -> ExitCode {
             let root = o.vault.as_deref().ok_or(Fault::Invalid)?;
             let data = portable_list(root, model.as_deref())?;
             return Ok((0, success(action, data, &[])));
+        }
+        #[cfg(windows)]
+        if let Some(Cmd::Check {
+            model: Some(model),
+            no_repair: true,
+            from,
+            restore_to,
+            quick: false,
+            drill: false,
+            sources: false,
+            verify_key: None,
+            engine_version: None,
+        }) = &o.command
+        {
+            action = "check";
+            if o.yes
+                || o.permanently
+                || o.dry_run
+                || o.apply_plan.is_some()
+                || o.kit.is_some()
+                || !from.is_empty()
+                || restore_to.is_some()
+            {
+                return Err(Fault::Invalid);
+            }
+            let scan = portable_inspect(o.vault.as_deref().ok_or(Fault::Invalid)?, model)?;
+            let fault = scan.fault().ok_or(Fault::UnknownIdentity)?;
+            return Ok(inspection_error(scan, fault));
         }
         #[cfg(windows)]
         if let Some(Cmd::Recovery {

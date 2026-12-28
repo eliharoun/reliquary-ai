@@ -150,6 +150,8 @@ kit-version = This vault requires a different reader. Use an independently verif
 help-windows = Reliquary-ai · Windows (experimental, read-only)
     Use an absolute drive path for each folder.
     rlq --vault DRIVE list [MODEL]
+    rlq --vault DRIVE check MODEL --no-repair
+    Matching files return exit 4 until you verify independent evidence.
     rlq recovery verify EVIDENCE
     rlq --vault DRIVE verify-programs --from FOLDER --verify-key KEY
     rlq-recover verify MODEL_FOLDER --evidence EVIDENCE

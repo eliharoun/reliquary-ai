@@ -970,20 +970,7 @@ impl Context {
         }
         dir.verify()?;
         generation.verify().map_err(|_| Fault::Changed)?;
-        Ok(Inspection {
-            vault_id: v.id.to_string(),
-            fingerprint: c.pin.fingerprint.clone(),
-            record_sha256: c.pin.record.clone(),
-            integrity_matches: c.integrity_matches(),
-            model,
-            intact: c.intact(),
-            damaged_blocks: c.report.damaged_blocks,
-            missing_blocks: c.report.deficit,
-            long_files: c.report.long_files,
-            altered: c.replicas.contains(&rlq_vault::inspect::Replica::Altered),
-            lengths_changed: c.report.lengths_changed,
-            repair_blocks_damaged: c.report.damaged_recovery,
-        })
+        Ok(crate::inspection(model, &c))
     }
     pub fn plan(&self, input: Input) -> Result<Plan> {
         self.build(input, Uuid::now_v7(), Timestamp::now().as_second(), None)
