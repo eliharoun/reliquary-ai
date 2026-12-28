@@ -278,6 +278,17 @@ impl Connected {
         self.drive.verify()?;
         ensure(self.drive.root.child("models")?.identity() == self.models.identity())
     }
+    pub fn journal_health(&self) -> Result<crate::fsx::JournalHealth> {
+        let report = match &self.drive.journal {
+            Some(dir) => dir.journal_health(),
+            None => crate::fsx::JournalHealth {
+                incomplete: true,
+                ..Default::default()
+            },
+        };
+        self.verify()?;
+        Ok(report)
+    }
     pub fn inspect(&self, id: &str) -> Result<Check> {
         self.selected(id, |entry, _, path| Self::read_check(entry, path))
     }

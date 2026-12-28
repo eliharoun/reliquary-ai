@@ -302,8 +302,9 @@ pub fn portable_list(path: &std::path::Path, selector: Option<&str>) -> Result<s
         let id = select_model(&models, query)?;
         models.retain(|m| m.id == id);
     }
+    let journal = JournalReport::from(drive.journal_health().map_err(evidence_error)?);
     Ok(
-        serde_json::json!({"models":models, "unconfirmed_fingerprint":signer, "offline":false,
+        serde_json::json!({"models":models, "journal":journal, "unconfirmed_fingerprint":signer, "offline":false,
         "metadata_only":true, "evidence":{}, "protection":[]}),
     )
 }

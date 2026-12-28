@@ -66,7 +66,31 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     fs::write(&copy, sig)?;
     assert!(list(None).is_ok());
     let journal = control.join("journal");
+    assert_eq!(
+        listed.pointer("/journal/incomplete"),
+        Some(&serde_json::json!(true))
+    );
     fs::create_dir(&journal)?;
+    let month = journal.join("2026-01.jsonl");
+    let other = journal.join("2026-02.jsonl");
+    fs::write(&month, b"private_fragment")?;
+    fs::write(&other, b"private_line\n")?;
+    let diagnosis = list(None).map_err(|_| "journal")?;
+    assert_eq!(
+        diagnosis.get("journal"),
+        Some(&serde_json::json!({"incomplete":false,"torn":1,"invalid":1}))
+    );
+    assert!(!diagnosis.to_string().contains("private_"));
+    assert_eq!(fs::read(&month)?, b"private_fragment");
+    fs::remove_file(other)?;
+    fs::File::create(&month)?.set_len((64 << 20) + 1)?;
+    assert_eq!(
+        list(None)
+            .map_err(|_| "limit")?
+            .pointer("/journal/incomplete"),
+        Some(&serde_json::json!(true))
+    );
+    fs::remove_file(month)?;
     fs::write(model.join("repair/model.json.copy"), record)?;
     fs::write(model.join("SHA256SUMS"), field("SHA256SUMS")?)?;
     fs::create_dir(model.join("files"))?;

@@ -386,3 +386,8 @@ pub use backing::{DiskObservation, shared_backing};
 pub(crate) mod windows_read;
 #[cfg(windows)]
 pub(crate) use windows_read::{Directory, Stamp};
+
+#[cfg(any(unix, windows))]
+mod journal;
+#[cfg(any(unix, windows))]
+pub use journal::JournalHealth;

@@ -142,6 +142,10 @@ def exercise(root, build):
     if os.name == "nt":
         windows_fit(root, build, env, snapshot)
         windows_kits(root, build, env, snapshot)
+        journal = root / "vault/.reliquary/journal"
+        journal.mkdir()
+        (journal / "2026-01.jsonl").write_bytes(b"private_fragment")
+        (journal / "2026-02.jsonl").write_bytes(b"private_line\n")
         blocked = run("restore", *args, "--to", root / "new", "--yes", code=2)
         assert blocked["code"] == "UNSUPPORTED"
         before = snapshot()
@@ -157,6 +161,12 @@ def exercise(root, build):
             result = subprocess.run([*command, "sample"], cwd=root, env=env, capture_output=True,
                                     stdin=subprocess.DEVNULL, timeout=30, check=True)
             data = json.loads(result.stdout)["data"]
+            assert data["journal"] == dict(incomplete=False, torn=1, invalid=1)
+            assert b"private_" not in result.stdout + result.stderr
+            plain = subprocess.run([command[0], "--vault", root / "vault", "--plain", "list"],
+                                   cwd=root, env=env, capture_output=True, check=True, timeout=30)
+            assert b"incomplete final line" in plain.stdout and b"invalid record" in plain.stdout
+            assert b"private_" not in plain.stdout + plain.stderr
             record, = data["models"]
             assert data["metadata_only"] and not record["confirmed"]
             assert record["id"] == clean["pin"]["model"]

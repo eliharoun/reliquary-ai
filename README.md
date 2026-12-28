@@ -418,7 +418,7 @@ Locate the sealed folder under `models` using the location in `list --json`. It 
 
 Restoration requires the exported evidence. Use a fresh path on healthy storage. Add `--from /path/to/other/sealed-folder` to restore from an additional copy of the exact signed record. No original signing key or catalogue is required.
 
-Experimental Windows builds support read-only `rlq-recover verify`. Use exact local paths with drive letters and backslashes. Windows restoration remains unavailable pending secure write support. Keep both trees stationary while checking. No native Windows trial has run.
+Experimental Windows builds support read-only `rlq-recover verify`. Use exact local paths with drive letters and backslashes. Windows restoration remains unavailable pending secure write support. Keep both trees stationary while checking. The [Windows Server 2022 smoke test](https://github.com/eliharoun/reliquary-ai/actions/runs/52291415749/job/161715638566) passed on an earlier build. Windows 10 qualification remains pending.
 
 ```powershell
 rlq-recover verify 'E:\models\example' --evidence 'C:\ReleaseRecords\Model' --identity-sha256 $RetainedDigest
@@ -1242,6 +1242,13 @@ A scan that encounters unsafe or changing files, more than 1,024 monthly
 files or more than 64 MiB of journal data reports `incomplete`. Counts can
 then be partial. These checks cover record structure. The model list still
 comes from vault records and a journal entry never authorises recovery.
+
+On experimental Windows builds, use `rlq --vault E:\Vault list` with your
+absolute vault path. A missing journal or a scan over 64 MiB produces an
+incomplete report. If the reader cannot establish a stable inventory, it
+refuses the listing. This includes journals with more than 1,024 entries.
+The reader leaves damaged lines in place and shows only counts.
+
 An “Unfinished download” warning identifies the latest approved attempt for
 a selection on this machine. Use `rlq list --offline` to review it without
 network access. Preview the original selection again before approving a
