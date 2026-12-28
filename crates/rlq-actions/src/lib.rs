@@ -282,14 +282,42 @@ fn connected(path: &std::path::Path) -> Result<(rlq_vault::Connected, Vec<Model>
 }
 
 #[cfg(any(unix, windows))]
-pub fn portable_inspect(path: &std::path::Path, selector: &str) -> Result<Inspection> {
+fn selected_record(
+    path: &std::path::Path,
+    selector: &str,
+) -> Result<(rlq_vault::Connected, Model)> {
     let (drive, models) = connected(path)?;
     let id = select_model(&models, selector)?;
     let model = models
         .into_iter()
         .find(|m| m.id == id)
         .ok_or(Fault::Missing)?;
-    let check = drive.inspect(&id).map_err(evidence_error)?;
+    Ok((drive, model))
+}
+
+#[cfg(any(unix, windows))]
+pub fn portable_quick(path: &std::path::Path, selector: &str) -> Result<QuickInspection> {
+    let (drive, model) = selected_record(path, selector)?;
+    let complete = drive.quick_complete(&model.id).map_err(evidence_error)?;
+    Ok(QuickInspection {
+        status: if complete {
+            Health::Unconfirmed
+        } else {
+            Health::Changed
+        },
+        model,
+        quick: true,
+        complete,
+        incomplete_scan: false,
+        unchanged: None,
+        last_full: None,
+    })
+}
+
+#[cfg(any(unix, windows))]
+pub fn portable_inspect(path: &std::path::Path, selector: &str) -> Result<Inspection> {
+    let (drive, model) = selected_record(path, selector)?;
+    let check = drive.inspect(&model.id).map_err(evidence_error)?;
     Ok(inspection(model, &check))
 }
 

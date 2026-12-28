@@ -77,6 +77,16 @@ def exercise(root, build):
             assert record["id"] == clean["pin"]["model"]
             assert data["unconfirmed_fingerprint"] == clean["pin"]["fingerprint"]
             assert not data["evidence"] and not data["protection"]
+            quick = [*command[:-1], "check", "sample", "--quick"]
+            result = subprocess.run(quick, cwd=root, env=env, capture_output=True,
+                                    stdin=subprocess.DEVNULL, timeout=30, check=True)
+            q = json.loads(result.stdout)["data"]
+            assert q["quick"] and q["complete"] and q["status"] == "unconfirmed"
+            assert q["unchanged"] is None and q["last_full"] is None and not q["model"]["confirmed"]
+            for flag in ("--yes", "--no-repair"):
+                refused = subprocess.run([*quick, flag], cwd=root, env=env, capture_output=True,
+                                         stdin=subprocess.DEVNULL, timeout=30)
+                assert refused.returncode == 2
             check = subprocess.run([*command[:-1], "check", record["id"], "--no-repair"],
                                    cwd=root, env=env, capture_output=True,
                                    stdin=subprocess.DEVNULL, timeout=30)
@@ -99,6 +109,19 @@ def exercise(root, build):
     payload.write_bytes(bytes(65536) + b"x")
     for name in ["index.bin", "index.copy.bin"]:
         (model / "repair" / name).write_bytes(b"broken")
+    if os.name == "nt":
+        before = snapshot()
+        for alias in ("rlq.exe", "reliquary.exe"):
+            result = subprocess.run([(build / alias).resolve(), "--vault", root / "vault",
+                                     "--json", "check", "sample", "--quick"],
+                                    cwd=root, env=env, capture_output=True,
+                                    stdin=subprocess.DEVNULL, timeout=30)
+            assert result.returncode == 6, result.stdout[:400]
+            failure = json.loads(result.stdout)["error"]
+            assert failure["code"] == "CHECK_INCOMPLETE"
+            assert failure["inspection"]["status"] == "changed"
+            assert not failure["inspection"]["complete"]
+        assert snapshot() == before
     damage = run("verify", *args, code=6)["inspection"]
     assert not damage["intact"] and damage["damaged_blocks"] == 1 and damage["deficit"] == 0
     assert damage["external_index"] and damage["index_valid"] == [False, False]

@@ -1,5 +1,5 @@
 #![cfg(any(unix, windows))]
-use rlq_actions::{Fault, portable_inspect, portable_list};
+use rlq_actions::{Fault, Health, portable_inspect, portable_list, portable_quick};
 use std::{fs, path::PathBuf};
 
 #[test]
@@ -81,11 +81,26 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     for name in ["index.bin", "index.copy.bin"] {
         fs::write(model.join("repair").join(name), &index)?;
     }
+    let quick = || portable_quick(&root, "sample").map_err(|_| "quick");
+    assert_eq!(quick()?.status, Health::Changed);
+    fs::write(model.join("README.txt"), field("guide")?)?;
+    let q = quick()?;
+    assert!(q.quick && q.complete && !q.model.confirmed);
+    assert_eq!(q.status, Health::Unconfirmed);
+    assert_eq!((q.unchanged, q.last_full), (None, None));
+    fs::write(&payload, vec![1; 65537])?;
+    assert_eq!(quick()?.status, Health::Unconfirmed);
+    assert!(matches!(
+        portable_inspect(&root, id).map_err(|_| "scan")?.fault(),
+        Some(Fault::Damage)
+    ));
+    fs::write(&payload, vec![0; 65537])?;
     let check = portable_inspect(&root, "sample").map_err(|_| "scan")?;
     assert!(check.integrity_matches && !check.intact && !check.model.confirmed);
     assert!(matches!(check.fault(), Some(Fault::UnknownIdentity)));
     let before = rlq_vault::inventory_unconfirmed(&root)?;
     fs::write(&copy, b"changed")?;
+    assert_eq!(quick()?.status, Health::Changed);
     assert!(before.inspect(id).is_err());
     drop(before);
     let changed = portable_inspect(&root, id).map_err(|_| "changed")?;
@@ -104,6 +119,7 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     assert!(before.inspect(id).is_err());
     drop(before);
     fs::write(&payload, vec![0; 65536])?;
+    assert_eq!(quick()?.status, Health::Changed);
     let check = portable_inspect(&root, id).map_err(|_| "damage")?;
     assert!(matches!(check.fault(), Some(Fault::Damage)));
     assert_eq!(check.damaged_blocks, 1);
@@ -126,6 +142,7 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     fs::write(other.join("model.json.sig"), sig)?;
     assert!(list(None).is_err());
     assert!(before.inspect(id).is_err());
+    assert!(before.quick_complete(id).is_err());
     drop(before);
     fs::remove_dir_all(root)?;
     Ok(())

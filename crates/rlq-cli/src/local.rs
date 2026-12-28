@@ -1566,26 +1566,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                         return Err(Fault::Invalid);
                     }
                     let q = cx.quick(&model)?;
-                    if q.incomplete_scan
-                        || matches!(q.status, Health::Changed | Health::UnresolvedFault)
-                    {
-                        let (code, mut e) = error("check", Fault::Storage);
-                        if let Some(obj) = e.get_mut("error").and_then(Value::as_object_mut) {
-                            obj.insert("inspection".into(), json!(q));
-                            obj.insert(
-                                "message".into(),
-                                json!(t(if q.status == Health::UnresolvedFault {
-                                    "health-unresolved_fault"
-                                } else if q.incomplete_scan {
-                                    "incomplete-scan"
-                                } else {
-                                    "quick-change"
-                                })),
-                            );
-                        }
-                        return Ok((code, e));
-                    }
-                    look!("check", json!(q))
+                    return Ok(quick_result(q));
                 }
                 if let Some(to) = restore_to {
                     if no_repair {

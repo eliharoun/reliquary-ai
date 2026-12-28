@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through connected inventory revalidation (D455). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through read-only Windows quick checks (D456). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2006,3 +2006,7 @@ The [ARM64](https://github.com/eliharoun/reliquary-ai/actions/runs/52257694153/j
 ### 1.7 Recheck the connected inventory around model inspection
 
 Adding a duplicate record after selection reproduced a stale scan (101). The regression now rejects that change and an altered signature copy. Windows no-default cross-Clippy passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (347 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native Windows verification, hardware and gates remain pending.
+
+### 1.7 Support read-only Windows quick checks
+
+A same-size payload change stayed unconfirmed in the quick test and failed the full scan. Missing guide, altered signature, changed inventory and short payload cases passed. Windows no-default cross-Clippy, check_history, first_encounter and standalone portable_verify exited 0 locally. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (347 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Both Windows aliases await native execution, hardware and gates remain pending.

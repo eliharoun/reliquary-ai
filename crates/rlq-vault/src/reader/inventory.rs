@@ -41,6 +41,7 @@ pub struct Connected {
     journal: Option<Directory>,
     activity: Vec<(String, Stamp)>,
     signer: String,
+    public_key: String,
     records: Vec<ListedRecord>,
 }
 
@@ -128,6 +129,29 @@ impl Connected {
         )
     }
     pub fn inspect(&self, id: &str) -> Result<Check> {
+        self.selected(id, |entry, _, path| {
+            let check = inspect_model(path)?;
+            ensure(check.pin == entry.pin)?;
+            Ok(check)
+        })
+    }
+    /// Check file presence and lengths only. There is no trusted baseline.
+    pub fn quick_complete(&self, id: &str) -> Result<bool> {
+        self.selected(id, |entry, dir, _| {
+            let (reference, replicas) =
+                read_reference(dir, entry.pin.vault, &self.public_key, None)?;
+            ensure(reference.pin() == &entry.pin)?;
+            let tree = Tree::open(dir)?;
+            let complete = quick_complete(dir, &entry.metadata, &reference, replicas, &tree)?;
+            tree.stable()?;
+            Ok(complete)
+        })
+    }
+    fn selected<T>(
+        &self,
+        id: &str,
+        read: impl FnOnce(&ListedRecord, &Directory, &std::path::Path) -> Result<T>,
+    ) -> Result<T> {
         self.verify()?;
         let entry = self
             .records
@@ -140,11 +164,10 @@ impl Connected {
         ensure(location(&group, &dir) == entry.observed)?;
         let path = self.path.join("models").join(slug).join(leaf);
         ensure(Directory::absolute(&path)?.identity() == dir.identity())?;
-        let check = inspect_model(&path)?;
+        let check = read(entry, &dir, &path)?;
         let current = self.models.child(slug)?;
         ensure(
-            check.pin == entry.pin
-                && Directory::absolute(&path)?.identity() == dir.identity()
+            Directory::absolute(&path)?.identity() == dir.identity()
                 && location(&current, &current.child(leaf)?) == entry.observed,
         )?;
         self.verify()?;
@@ -215,6 +238,7 @@ pub fn inventory_unconfirmed(path: &std::path::Path) -> Result<Connected> {
         journal,
         activity,
         signer,
+        public_key: key.into(),
         records: out,
     };
     ensure(Stamp::read(&descriptor)? == stamp)?;

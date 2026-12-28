@@ -214,6 +214,31 @@ impl Check {
                 }
     }
 }
+pub(crate) fn quick_complete(
+    dir: &Directory,
+    meta: &[Option<Stamp>],
+    reference: &Reference,
+    replicas: [Replica; 4],
+    tree: &Tree<'_>,
+) -> Result<bool> {
+    let m = reference.manifest();
+    let entries = m.data.get("files").and_then(|f| f.as_array()).ok_or(BAD)?;
+    let mut complete = replicas == [Replica::Valid; 4]
+        && meta.iter().all(Option::is_some)
+        && tree.files.len() == entries.len() + 1
+        && tree.length(scan::RECOVERY)? == Some(m.layout.recovery_bytes())
+        && meta
+            .iter()
+            .take(2)
+            .all(|s| s.is_some_and(|stamp| stamp.len == m.layout.index_bytes()))
+        && limited(dir, "SHA256SUMS", 16 << 20)?.as_deref() == Some(m.sums.as_bytes());
+    for entry in entries {
+        let path = entry.get("path").and_then(|x| x.as_str()).ok_or(BAD)?;
+        complete &= tree.length(path)? == entry.get("size").and_then(|x| x.as_u64());
+    }
+    Ok(complete)
+}
+
 pub(crate) fn observations(dir: &Directory) -> Result<Vec<Option<Stamp>>> {
     [
         INDEX,

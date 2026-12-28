@@ -1501,6 +1501,11 @@ fn text(data: &Value) -> String {
             Some(status) => t(&format!("health-{status}")),
         };
         lines.push(label);
+        if data.get("status").and_then(Value::as_str) == Some("unconfirmed")
+            && data.get("last_full").is_some_and(Value::is_null)
+        {
+            lines.push(t("quick-unknown"));
+        }
         lines.extend(full_date(data));
         return lines.join("\n");
     }
@@ -1969,6 +1974,27 @@ fn success(action: &str, data: Value, warnings: &[String]) -> Value {
     json!({"schema":1,"action":action,"ok":true,"data":data,"warnings":warnings})
 }
 #[cfg(any(unix, windows))]
+fn quick_result(q: QuickInspection) -> (u8, Value) {
+    if q.incomplete_scan || matches!(q.status, Health::Changed | Health::UnresolvedFault) {
+        let (code, mut e) = error("check", Fault::Storage);
+        if let Some(obj) = e.get_mut("error").and_then(Value::as_object_mut) {
+            obj.insert("inspection".into(), json!(q));
+            obj.insert(
+                "message".into(),
+                json!(t(if q.status == Health::UnresolvedFault {
+                    "health-unresolved_fault"
+                } else if q.incomplete_scan {
+                    "incomplete-scan"
+                } else {
+                    "quick-change"
+                })),
+            );
+        }
+        return (code, e);
+    }
+    (0, success("check", json!(q), &[]))
+}
+#[cfg(any(unix, windows))]
 fn inspection_error(scan: Inspection, fault: Fault) -> (u8, Value) {
     let (code, mut e) = error("check", fault);
     if let Some(obj) = e.get_mut("error").and_then(Value::as_object_mut) {
@@ -2280,10 +2306,10 @@ fn run_cli() -> ExitCode {
         #[cfg(windows)]
         if let Some(Cmd::Check {
             model: Some(model),
-            no_repair: true,
+            no_repair,
             from,
             restore_to,
-            quick: false,
+            quick,
             drill: false,
             sources: false,
             verify_key: None,
@@ -2301,7 +2327,14 @@ fn run_cli() -> ExitCode {
             {
                 return Err(Fault::Invalid);
             }
-            let scan = portable_inspect(o.vault.as_deref().ok_or(Fault::Invalid)?, model)?;
+            if !quick && !no_repair {
+                return Err(Fault::Unsupported);
+            }
+            let root = o.vault.as_deref().ok_or(Fault::Invalid)?;
+            if *quick {
+                return Ok(quick_result(portable_quick(root, model)?));
+            }
+            let scan = portable_inspect(root, model)?;
             let fault = scan.fault().ok_or(Fault::UnknownIdentity)?;
             return Ok(inspection_error(scan, fault));
         }
