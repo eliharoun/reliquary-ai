@@ -1365,6 +1365,22 @@ The ordinary `rlq --offline ask "Review helper candidates" --dry-run` preview wo
 
 An intact archive can contain matching bytes without designating that GGUF as its primary chat entry. Before returning either result, the preview rechecks the vault generation, local profile, model pins and file observations for the supporting archives. If an observed change invalidates the scan, request a new preview. The stricter check also verifies the repository, revision, entry path, publisher digest and chat metadata against the signed record. The preview never selects a running helper or sends the question. A ranking does not prove that a model is available, safe to run or verified on this computer.
 
+### Preview a model comparison
+
+Create a local task file using the [YAML example](docs/EXTENSIONS.md#47-compare).
+Replace the sample model names with two distinct saved models.
+
+```sh
+rlq --offline compare tasks.yaml --model first --model second --repeat 2 --blind --dry-run
+```
+
+The preview counts eligible models and shows the planned responses and
+maximum total output tokens for the requested set. Two tasks, two models
+and two repeats would require eight responses. The preview reads local
+files and sends no prompts. CLI execution remains unavailable pending a
+qualified runtime. The host interface requires separate approval for a
+comparison, optional local AI judging and saving a report.
+
 ### Review an external helper
 
 Use a sample question for a preview. A shell can retain command arguments.

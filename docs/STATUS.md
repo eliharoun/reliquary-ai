@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through conversion-kit write checks (D501). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through comparison workload approval (D502). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2190,3 +2190,7 @@ After edb6fbe the cache unit test rejected a byte-identical replacement and stop
 ### 3.6 Recheck conversion kit approval through data and repair writes
 
 After de17d00 the new manifest-stop regression failed before the fix. Manifest, first payload bytes and repair refusal cases now pass. conversion_kit.py and shrink.py exited 0 against inert fixtures. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (363 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Trusted live conversion, derived sealing, hardware and all gates remain pending.
+
+### 4.7 Require comparison workload approval before runner startup
+
+After c3a1b72 compare.py passed plain and JSON workload previews and prompt privacy. The consent regression refused cancellation, later model revocation, changed runtime and both invalid time bounds before startup. The opt-in comparison_sealed_handoff passed separately using inert GGUF fixtures, private loopback TLS and a synthetic runner. MSVC vault and no-default actions and CLI cross-target Clippy passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (364 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. CLI execution, qualified live comparisons, hardware trials and all gates remain pending.

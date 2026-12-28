@@ -389,19 +389,65 @@ impl Reports {
     }
 }
 impl Comparison {
-    pub fn preview(&self) -> Value {
-        json!({"eligible_count":self.eligible,"model_count":self.identities.len(),"task_count":self.tasks.tasks.len(),"repeat":self.repeat,"blind":self.blind,"execution":false,"runtime_verified":false})
+    const TOTAL_BYTES: usize = 4_194_304;
+    const RESPONSE_BYTES: usize = 65_536;
+    fn generations(&self) -> u64 {
+        self.tasks.tasks.len() as u64 * self.identities.len() as u64 * u64::from(self.repeat)
     }
-    pub fn evaluate(&self, runner: &mut impl Runner) -> Result<Reports> {
-        self.evaluate_checked(runner, |_| Ok(()))
+    fn max_output_tokens(&self) -> u64 {
+        self.generations() * u64::from(self.tasks.settings.max_tokens)
+    }
+    pub fn preview(&self) -> Value {
+        json!({"eligible_count":self.eligible,"model_count":self.identities.len(),"task_count":self.tasks.tasks.len(),"repeat":self.repeat,"blind":self.blind,"execution":false,"runtime_verified":false,
+            "generations":self.generations(),"max_output_tokens":self.max_output_tokens()})
+    }
+    /// The trusted host must obtain fresh consent for this in-memory batch.
+    /// No prompt text, blind slot mapping, or permission to save reports is supplied.
+    pub fn evaluate(
+        &self,
+        runner: &mut impl Runner,
+        approve: impl FnOnce(&Value) -> Result<()>,
+    ) -> Result<Reports> {
+        if self.eligible != self.identities.len() {
+            return Err(Fault::Unsupported);
+        }
+        let digest = (self.runtime)()?;
+        for content in &self.identities {
+            (self.verify)(content)?;
+        }
+        let mut models = self.identities.clone();
+        if self.blind {
+            models.sort();
+        }
+        let batch = serde_json::to_vec(&self.tasks).map_err(|_| Fault::Invalid)?;
+        let created = Timestamp::now().as_second();
+        approve(&json!({
+            "purpose":"comparison","operation_id":Uuid::now_v7().to_string(),
+            "created_at":created,"expires_at":created + 1800,
+            "model_digests":models,"runtime_digest":digest,"blind":self.blind,
+            "batch_bytes":batch.len(),"batch_sha256":records::digest(&batch),
+            "task_count":self.tasks.tasks.len(),"repeat":self.repeat,"settings":self.tasks.settings,
+            "generations":self.generations(),"max_output_tokens":self.max_output_tokens(),
+            "max_response_bytes":Self::RESPONSE_BYTES,"max_total_response_bytes":Self::TOTAL_BYTES,
+            "destination":"memory","execution":true,
+            "network":false,"save_report":false,"ai_judging":false
+        }))?;
+        self.evaluate_checked(runner, &digest, created, |_| Ok(()))
     }
     fn evaluate_checked(
         &self,
         runner: &mut impl Runner,
+        approved_runtime: &str,
+        created: i64,
         mut check: impl FnMut(&Result<Measurement>) -> Result<()>,
     ) -> Result<Reports> {
         if self.eligible != self.identities.len() {
             return Err(Fault::Unsupported);
+        }
+        // Consent can take time. A revoked later selection must prevent
+        // even the first model from seeing a prompt.
+        for content in &self.identities {
+            (self.verify)(content)?;
         }
         let mut rows = vec![];
         let mut labels = self.labels.clone();
@@ -409,7 +455,13 @@ impl Comparison {
         for (i, content) in self.identities.iter().enumerate() {
             (self.verify)(content)?;
             let expected = (self.runtime)()?;
+            if expected != approved_runtime {
+                return Err(Fault::Changed);
+            }
             (self.verify)(content)?;
+            if i == 0 && !(created..created + 1800).contains(&Timestamp::now().as_second()) {
+                return Err(Fault::Expired);
+            }
             let mut execute = || -> Result<Value> {
                 let digest = runner.start(content)?;
                 if digest.len() != 64 || !digest.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -431,8 +483,8 @@ impl Comparison {
                         match response {
                             Ok(m) => {
                                 used = used.checked_add(m.text.len()).ok_or(Fault::Invalid)?;
-                                if m.text.len() > 65536
-                                    || used > 4_194_304
+                                if m.text.len() > Self::RESPONSE_BYTES
+                                    || used > Self::TOTAL_BYTES
                                     || !m.tokens_per_second.is_finite()
                                     || m.tokens_per_second < 0.0
                                 {
@@ -458,7 +510,9 @@ impl Comparison {
             let row = execute();
             runner.stop()?;
             rows.push(row?);
-            (self.runtime)()?;
+            if (self.runtime)()? != approved_runtime {
+                return Err(Fault::Changed);
+            }
             (self.verify)(content)?;
         }
         for content in &self.identities {
@@ -769,7 +823,7 @@ tasks:
             verify: Box::new(|_| Ok(())),
             runtime: Box::new(|| Ok("a".repeat(64))),
         };
-        let reports = run.evaluate(&mut fake)?;
+        let reports = run.evaluate(&mut fake, |_| Ok(()))?;
         assert!(!fake.loaded);
         assert_eq!(
             fake.seen,
@@ -801,13 +855,16 @@ tasks:
         leak.eligible = 1;
         let mut blocked = Synthetic::default();
         assert!(matches!(
-            leak.evaluate(&mut blocked),
+            leak.evaluate(&mut blocked, |_| Ok(())),
             Err(Fault::Unsupported)
         ));
         assert!(!blocked.loaded && blocked.seen.is_empty());
         leak.eligible = 2;
         leak.labels.insert("BUDGET".to_string());
-        assert!(matches!(leak.evaluate(&mut fake), Err(Fault::Restricted)));
+        assert!(matches!(
+            leak.evaluate(&mut fake, |_| Ok(())),
+            Err(Fault::Restricted)
+        ));
         assert!(!fake.loaded);
         assert_eq!(
             locked.pointer("/report/models/0/model_digest"),

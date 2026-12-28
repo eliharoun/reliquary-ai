@@ -72,6 +72,52 @@ impl Runner for Probe {
 }
 
 #[test]
+fn comparison_consent_precedes_any_start() -> Result<()> {
+    let revoked = Arc::new(AtomicBool::new(false));
+    let state = revoked.clone();
+    let run = Comparison {
+        scope: Arc::new(|_| Ok(())),
+        tasks: Tasks::parse(tests::RAW)?,
+        identities: vec!["beta".into(), "alpha".into()],
+        labels: BTreeSet::new(),
+        eligible: 2,
+        blind: true,
+        repeat: 2,
+        verify: Box::new(move |id| {
+            if id == "alpha" && state.load(Ordering::SeqCst) {
+                return Err(Fault::Changed);
+            }
+            Ok(())
+        }),
+        runtime: Box::new(|| Ok("a".repeat(64))),
+    };
+    let mut probe = Probe::default();
+    let denied = run.evaluate(&mut probe, |review| {
+        assert_eq!(review.get("generations"), Some(&json!(8)));
+        assert_eq!(review.get("max_output_tokens"), Some(&json!(6400)));
+        assert_eq!(review.get("model_digests"), Some(&json!(["alpha", "beta"])));
+        assert_eq!(review.get("network"), Some(&json!(false)));
+        assert!(!review.to_string().contains("budget"));
+        Err(Fault::Cancelled)
+    });
+    assert_eq!(denied.err(), Some(Fault::Cancelled));
+    let now = Timestamp::now().as_second();
+    for created in [now - 1800, now + 3600] {
+        let refused = run.evaluate_checked(&mut probe, &"a".repeat(64), created, |_| Ok(()));
+        assert_eq!(refused.err(), Some(Fault::Expired));
+    }
+    let drift = run.evaluate_checked(&mut probe, &"b".repeat(64), now, |_| Ok(()));
+    assert_eq!(drift.err(), Some(Fault::Changed));
+    let changed = run.evaluate(&mut probe, |_| {
+        revoked.store(true, Ordering::SeqCst);
+        Ok(())
+    });
+    assert_eq!(changed.err(), Some(Fault::Changed));
+    assert_eq!((probe.starts, probe.calls, probe.stops), (0, 0, 0));
+    Ok(())
+}
+
+#[test]
 fn comparison_stops_on_permission_failure() -> Result<()> {
     let run = Comparison {
         scope: std::sync::Arc::new(|_| Ok(())),
@@ -88,13 +134,19 @@ fn comparison_stops_on_permission_failure() -> Result<()> {
         manifest: Some("b".repeat(64)),
         ..Probe::default()
     };
-    assert!(matches!(run.evaluate(&mut wrong), Err(Fault::Changed)));
+    assert!(matches!(
+        run.evaluate(&mut wrong, |_| Ok(())),
+        Err(Fault::Changed)
+    ));
     assert_eq!((wrong.starts, wrong.calls, wrong.stops), (1, 0, 1));
     let mut probe = Probe {
         deny: true,
         ..Probe::default()
     };
-    assert!(matches!(run.evaluate(&mut probe), Err(Fault::Restricted)));
+    assert!(matches!(
+        run.evaluate(&mut probe, |_| Ok(())),
+        Err(Fault::Restricted)
+    ));
     assert_eq!((probe.starts, probe.calls, probe.stops), (1, 1, 1));
     for fail_stop in [false, true] {
         let mut probe = Probe {
@@ -107,7 +159,7 @@ fn comparison_stops_on_permission_failure() -> Result<()> {
         } else {
             Fault::Offline
         };
-        assert_eq!(run.evaluate(&mut probe).err(), Some(expected));
+        assert_eq!(run.evaluate(&mut probe, |_| Ok(())).err(), Some(expected));
         assert_eq!((probe.starts, probe.calls, probe.stops), (1, 0, 1));
     }
     Ok(())
@@ -139,10 +191,15 @@ fn revoked_reply_never_reaches_judge() -> Result<()> {
         ..Probe::default()
     };
     let mut processed = 0;
-    let result = run.evaluate_checked(&mut probe, |_| {
-        processed += 1;
-        Ok(())
-    });
+    let result = run.evaluate_checked(
+        &mut probe,
+        &"a".repeat(64),
+        Timestamp::now().as_second(),
+        |_| {
+            processed += 1;
+            Ok(())
+        },
+    );
     assert_eq!(result.err(), Some(Fault::Changed));
     assert_eq!(
         (probe.starts, probe.calls, probe.stops, processed),
@@ -206,7 +263,7 @@ print(*fixture.trial(Path(sys.argv[1]),pair=True))
     };
     let run = prepare()?;
     let mut probe = matching();
-    let mut original = run.evaluate(&mut probe)?;
+    let mut original = run.evaluate(&mut probe, |_| Ok(()))?;
     assert_eq!(
         original.judge_locally(&cx, "sample", (key, "v1.10.0"), &mut probe, |_| Ok(())),
         Err(Fault::Restricted)
@@ -227,7 +284,7 @@ print(*fixture.trial(Path(sys.argv[1]),pair=True))
         verify: Box::new(|_| Ok(())),
         runtime: Box::new(|| Ok("a".repeat(64))),
     }
-    .evaluate(&mut tests::Synthetic::default())?;
+    .evaluate(&mut tests::Synthetic::default(), |_| Ok(()))?;
     let engine = (key, "v1.10.0");
     assert_eq!(
         reports.judge_locally(&cx, "sample", engine, &mut judge, |review| {
@@ -270,10 +327,16 @@ print(*fixture.trial(Path(sys.argv[1]),pair=True))
         revoke: Some(pin.clone()),
         ..matching()
     };
-    assert!(matches!(run.evaluate(&mut revoked), Err(Fault::Changed)));
+    assert!(matches!(
+        run.evaluate(&mut revoked, |_| Ok(())),
+        Err(Fault::Changed)
+    ));
     assert_eq!((revoked.starts, revoked.calls, revoked.stops), (1, 1, 1));
     let mut blocked = Probe::default();
-    assert!(matches!(run.evaluate(&mut blocked), Err(Fault::Changed)));
+    assert!(matches!(
+        run.evaluate(&mut blocked, |_| Ok(())),
+        Err(Fault::Changed)
+    ));
     assert_eq!(blocked.starts, 0);
     fs::rename(pin.with_extension("revoked"), pin).map_err(|_| Fault::Storage)?;
     let mut removed = Probe {
@@ -281,9 +344,9 @@ print(*fixture.trial(Path(sys.argv[1]),pair=True))
         ..matching()
     };
     let reviewed = prepare()?;
-    assert!(reviewed.evaluate(&mut removed).is_err());
+    assert!(reviewed.evaluate(&mut removed, |_| Ok(())).is_err());
     assert_eq!((removed.starts, removed.calls, removed.stops), (1, 1, 1));
-    assert!(reviewed.evaluate(&mut blocked).is_err());
+    assert!(reviewed.evaluate(&mut blocked, |_| Ok(())).is_err());
     assert_eq!(blocked.starts, 0);
     fs::rename(manifest.with_extension("revoked"), manifest).map_err(|_| Fault::Storage)?;
     let stale = prepare()?;
@@ -291,7 +354,10 @@ print(*fixture.trial(Path(sys.argv[1]),pair=True))
         cx.open()?
             .writer(Directory::absolute(&home)?.local_id(false)?)?,
     );
-    assert!(matches!(stale.evaluate(&mut blocked), Err(Fault::Changed)));
+    assert!(matches!(
+        stale.evaluate(&mut blocked, |_| Ok(())),
+        Err(Fault::Changed)
+    ));
     assert_eq!(blocked.starts, 0);
     fs::remove_dir_all(root).map_err(|_| Fault::Storage)?;
     Ok(())

@@ -333,6 +333,8 @@ A fresh challenge binds one exact payload to the selected target and turn. It ex
 
 ### 4.7 Compare
 
+The host must explicitly approve each in-memory comparison before starting a runner. Review the operation ID, 30-minute start window, model and runtime digests, canonical task batch digest and byte count, settings, repetition count, planned generations and response limits. Blind reviews sort model digests independently of the random slot order. Retain prompts in memory and omit them from approval metadata. Recheck the full selection after the callback, require the reviewed runtime digest through shutdown and reject a start outside the approved interval. AI judging has its own approval and start interval. Neither callback authorises saving a report. The CLI currently offers only a read-only preview.
+
 Accept bounded YAML without executable tags or unbounded aliases. Require explicit model selection. Run one model at a time, identical ordered tasks, equivalent settings and repeat counts. Reject unknown checks before running.
 
 ```yaml

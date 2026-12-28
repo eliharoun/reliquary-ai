@@ -1190,7 +1190,14 @@ fn text(data: &Value) -> String {
     }
     if data.get("runtime_verified").is_some() && data.get("task_count").is_some() {
         let mut lines = vec![t("compare-preview")];
-        for key in ["model_count", "eligible_count", "task_count", "repeat"] {
+        for key in [
+            "model_count",
+            "eligible_count",
+            "task_count",
+            "repeat",
+            "generations",
+            "max_output_tokens",
+        ] {
             if let Some(n) = data.get(key).and_then(Value::as_u64) {
                 lines.push(format!("{}  {n}", t(key)))
             }

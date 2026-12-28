@@ -320,7 +320,7 @@ mod tests {
             verify: Box::new(|_| Ok(())),
             runtime: Box::new(|| Ok("a".repeat(64))),
         };
-        let make = || compare.evaluate(&mut super::super::tests::Synthetic::default());
+        let make = || compare.evaluate(&mut super::super::tests::Synthetic::default(), |_| Ok(()));
         let reports = make()?;
         let mut other_profile = Context::new(root.join("other"), vault.clone(), true)?;
         assert!(matches!(
@@ -372,7 +372,7 @@ mod tests {
         assert!(!home.join(format!("comparison-{}", stale.plan_id)).exists());
         assert!(matches!(reports.plan_view(&mut cx), Err(Fault::Changed)));
         compare.scope = report_scope(&cx, cx.open()?.generation(&vault)?)?;
-        let make = || compare.evaluate(&mut super::super::tests::Synthetic::default());
+        let make = || compare.evaluate(&mut super::super::tests::Synthetic::default(), |_| Ok(()));
         let reports = make()?;
         let p = reports.plan_view(&mut cx)?;
         assert_eq!(p.files.len(), 2);

@@ -96,15 +96,17 @@ impl Reports {
         let batch = serde_json::to_vec(&judge.tasks).map_err(|_| Fault::Invalid)?;
         let digest = (judge.runtime)()?;
         (self.scope)(cx)?;
+        let created = Timestamp::now().as_second();
         approve(
             &json!({"purpose":"ai_judging","model_digest":id,"runtime_digest":digest,
+            "operation_id":Uuid::now_v7().to_string(),"created_at":created,"expires_at":created+1800,
             "task_count":judge.tasks.tasks.len(),"settings":judge.tasks.settings,
             "batch_bytes":batch.len(),"batch_sha256":records::digest(&batch),
             "includes_prompts":true,"includes_responses":true,"network":false}),
         )?;
         (self.scope)(cx)?;
         let mut rankings = Vec::new();
-        judge.evaluate_checked(runner, |response| {
+        judge.evaluate_checked(runner, &digest, created, |response| {
             let answer = response.as_ref().map_err(Clone::clone)?;
             rankings.push(ballot(&answer.text, models.len())?);
             Ok(())

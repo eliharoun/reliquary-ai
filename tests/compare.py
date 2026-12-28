@@ -34,6 +34,12 @@ tasks:
     plan=cli(*args,"--dry-run")
     assert plan["model_count"]==2 and plan["blind"] and not plan["execution"]
     assert plan["eligible_count"]==0 and "inventory_match" not in plan
+    assert plan["generations"] == 4 and plan["max_output_tokens"] == 3200
+    plain = subprocess.run(["target/debug/rlq","--plain","--vault",root/"drive",*args,"--dry-run"],
+        env=dict(RELIQUARY_HOME=str(root/"home"),RELIQUARY_OFFLINE="1"),
+        capture_output=True,timeout=30,check=True)
+    assert b"Planned responses  4" in plain.stdout and b"Maximum total output tokens  3200" in plain.stdout
+    assert b"private-sentinel" not in plain.stdout+plain.stderr
     cli(*args,"--engine-version","v1.0.0","--dry-run",status=2)
     cli(*args,"--runtime-key","bad","--dry-run",status=2)
     cli(*args,"--yes",status=6)
