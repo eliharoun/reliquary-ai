@@ -74,6 +74,21 @@ fn identifier(raw: &str) -> Option<String> {
     id.as_bytes().iter().any(|b| b != first).then_some(id)
 }
 
+// A concurrent rename can leave openat2 unable to prove BENEATH while
+// following a relative sysfs link. Repeat the identical constrained lookup
+// only on EAGAIN. Never substitute an unconstrained open.
+#[cfg(any(target_os = "linux", test))]
+fn constrained_lookup<T>(mut open: impl FnMut() -> rustix::io::Result<T>) -> Option<T> {
+    for _ in 0..4 {
+        match open() {
+            Ok(value) => return Some(value),
+            Err(rustix::io::Errno::AGAIN) => continue,
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
 impl Tree {
     fn open(&self, path: &Path, dir: bool) -> Option<File> {
         if path.is_absolute() || path.as_os_str().len() > 2048 {
@@ -88,14 +103,15 @@ impl Tree {
         #[cfg(target_os = "linux")]
         let fd = {
             use fs::ResolveFlags as R;
-            fs::openat2(
-                &self.0,
-                path,
-                flags,
-                Mode::empty(),
-                R::BENEATH | R::NO_XDEV | R::NO_MAGICLINKS,
-            )
-            .ok()?
+            constrained_lookup(|| {
+                fs::openat2(
+                    &self.0,
+                    path,
+                    flags,
+                    Mode::empty(),
+                    R::BENEATH | R::NO_XDEV | R::NO_MAGICLINKS,
+                )
+            })?
         };
         // Only synthetic directory fixtures exercise this branch.
         #[cfg(not(target_os = "linux"))]
@@ -257,6 +273,38 @@ impl Tree {
 mod tests {
     use super::*;
     use std::{fs as disk, io, os::unix::fs::symlink};
+
+    #[test]
+    fn only_transient_lookup_uncertainty_is_retried() {
+        use rustix::io::Errno;
+        let mut calls = 0;
+        assert_eq!(
+            constrained_lookup(|| {
+                calls += 1;
+                if calls < 4 { Err(Errno::AGAIN) } else { Ok(42) }
+            }),
+            Some(42)
+        );
+        assert_eq!(calls, 4);
+        for (error, attempts) in [
+            (Errno::AGAIN, 4),
+            (Errno::XDEV, 1),
+            (Errno::LOOP, 1),
+            (Errno::ACCESS, 1),
+            (Errno::IO, 1),
+            (Errno::NOENT, 1),
+        ] {
+            let mut calls = 0;
+            assert_eq!(
+                constrained_lookup(|| {
+                    calls += 1;
+                    Err::<(), _>(error)
+                }),
+                None
+            );
+            assert_eq!(calls, attempts);
+        }
+    }
 
     #[test]
     fn direct_disks_require_stable_distinct_kernel_evidence() -> io::Result<()> {
