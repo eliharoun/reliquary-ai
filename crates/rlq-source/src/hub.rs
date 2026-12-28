@@ -437,6 +437,16 @@ impl Hub {
         path: &str,
         digest: &str,
     ) -> Result<u64> {
+        self.missing_object_guarded(repo, revision, path, digest, &|| true)
+    }
+    pub fn missing_object_guarded(
+        &self,
+        repo: &str,
+        revision: &str,
+        path: &str,
+        digest: &str,
+        permitted: &dyn Fn() -> bool,
+    ) -> Result<u64> {
         if self.authorization.is_some()
             || !super::hex(revision, 40)
             || !super::hex(digest, 64)
@@ -444,7 +454,7 @@ impl Hub {
         {
             return Err(Error::Invalid);
         }
-        let snapshot = self.resolve(repo, revision)?;
+        let snapshot = self.resolve_guarded(repo, revision, permitted)?;
         let file = snapshot
             .files
             .iter()
@@ -460,6 +470,9 @@ impl Hub {
             .client
             .head(self.destination(&url, 0)?)
             .header(h::ACCEPT_ENCODING, "identity");
+        if !permitted() {
+            return Err(Error::Replan);
+        }
         let r = wait_for(&self.runtime, async { request.send().await })?;
         if challenged(&r)
             || r.headers().contains_key(h::LOCATION)

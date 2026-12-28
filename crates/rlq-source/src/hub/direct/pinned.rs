@@ -7,7 +7,7 @@ use rlq_vault::records;
 use std::ops::Range;
 
 struct Ranges<'a> {
-    source: &'a FileSource,
+    source: &'a FileSource<'a>,
     on_resume: &'a mut dyn FnMut() -> Result<()>,
     transfer: &'a mut Transfer,
     remaining: u64,
@@ -31,6 +31,7 @@ impl RangeSource<()> for Ranges<'_> {
             s.client
                 .head(s.url.clone())
                 .header(h::ACCEPT_ENCODING, "identity"),
+            s.permitted,
         )?;
         validate(&head)?;
         // Even unchanged metadata cannot authorise a failed conditional request.
@@ -57,6 +58,7 @@ impl RangeSource<()> for Ranges<'_> {
                     s.client
                         .head(s.url.clone())
                         .header(h::ACCEPT_ENCODING, "identity"),
+                    s.permitted,
                 )?;
                 if validate(&head)? != (s.size, s.etag.clone())
                     || !header(&head, h::ACCEPT_RANGES)?
@@ -73,6 +75,9 @@ impl RangeSource<()> for Ranges<'_> {
             .header(h::ACCEPT_ENCODING, "identity")
             .header(h::IF_RANGE, tag)
             .header(h::RANGE, format!("bytes={}-{}", range.start, range.end - 1));
+        if !(s.permitted)() {
+            return Err(Error::Replan);
+        }
         let mut r = drive_payload(&s.runtime, self.transfer.traffic.as_ref(), async {
             request.send().await.map_err(|_| Error::Unavailable)
         })
@@ -136,7 +141,7 @@ impl RangeSource<()> for Ranges<'_> {
         })
     }
 }
-impl FileSource {
+impl FileSource<'_> {
     pub fn checkpoint_id(&self, reference: &str) -> Result<String> {
         if !self.ranges || !crate::hex(reference, 64) {
             return Err(Error::Invalid);

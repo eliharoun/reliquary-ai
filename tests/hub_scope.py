@@ -1,4 +1,4 @@
-"""No Hub follow-up after loss of the original profile or named vault."""
+"""No download follow-up after loss of the original profile or named vault."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -16,11 +16,23 @@ def run(root, mode):
     changed = threading.Event()
     later = []
     wave = threading.Barrier(4, timeout=10)
-    path = vault if mode in ("redirect", "parallel") else home
+    path = vault if mode in ("redirect", "parallel", "direct-range") else home
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
+
+        def do_HEAD(self):
+            if changed.is_set() or (mode == "direct-head" and set(home.glob("*.receipt")) - initial):
+                self.do_GET()
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", str(size))
+            self.send_header("Content-Type", "application/octet-stream")
+            if mode == "direct-range":
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("ETag", '"v1"')
+            self.end_headers()
 
         def do_GET(self):
             if changed.is_set():
@@ -40,7 +52,9 @@ def run(root, mode):
                 path.mkdir(mode=0o700)
                 changed.set()
             assert changed.wait(timeout=5)
-            if mode == "redirect":
+            if mode == "direct-range":
+                self.send_response(416)
+            elif mode == "redirect":
                 self.send_response(302)
                 self.send_header("Location", "https://cdn-lfs.huggingface.co/blob")
             else:
@@ -59,7 +73,10 @@ def run(root, mode):
         try:
             subprocess.run([*cli, "vault", "create", "--yes"], env=env, capture_output=True, check=True)
             initial = set(home.glob("*.receipt"))
-            result = subprocess.run([*cli, "save", REPO, "--revision", REV, "--yes"],
+            args = [REPO, "--revision", REV]
+            if mode.startswith("direct-"):
+                args = ["https://fixture.invalid/model.bin", "--name", "review", "--sha256", "a"*64]
+            result = subprocess.run([*cli, "save", *args, "--yes"],
                                     env=env, capture_output=True, timeout=15)
             assert changed.is_set()
             assert not later, (mode, later)
@@ -74,6 +91,6 @@ def run(root, mode):
 
 if __name__ == "__main__":
     assert b"RLQ_FIXTURE_PORT" in BIN.read_bytes()
-    for scenario in ("retry", "redirect", "parallel", "metadata"):
+    for scenario in ("direct-head", "direct-stream", "direct-range", "retry", "redirect", "parallel", "metadata"):
         with tempfile.TemporaryDirectory() as tmp:
             run(Path(tmp).resolve(), scenario)

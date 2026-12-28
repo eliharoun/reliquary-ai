@@ -1359,7 +1359,7 @@ impl Context {
             Input::Web { .. } => {
                 let v = self.open()?;
                 file_limits::before_resolution(&v)?;
-                let web = self.probe(&input)?;
+                let web = self.probe(&input, &|| true)?;
                 effect = Effect::Costly;
                 copy_bytes = web.size();
                 file_limits::archive(v.staging.fat_file_limit()?, &[copy_bytes])?;
@@ -2297,8 +2297,13 @@ impl Context {
                 .map_err(crate::remote::fault)?;
                 let mut streams = 0u32;
                 let mut hint = None;
+                let revoked = std::cell::Cell::new(false);
+                let permitted = || {
+                    revoked.set(revoked.get() || tx.verify().is_err());
+                    !revoked.get()
+                };
                 let (stage, hash) = loop {
-                    let web = self.probe(input)?;
+                    let web = self.probe(input, &permitted)?;
                     if p.baseline
                         != bound(digest(&(
                             web.size(),
@@ -2353,11 +2358,12 @@ impl Context {
                                 v.unchanged().map_err(|_| rlq_source::Error::Replan)?;
                                 if let Some(original) = alternative {
                                     let size = rlq_source::hub::Hub::new(self.offline)?
-                                        .missing_object(
+                                        .missing_object_guarded(
                                             &original.repo,
                                             &original.revision,
                                             &original.path,
                                             reference,
+                                            &permitted,
                                         )?;
                                     if size != web.size() {
                                         return Err(rlq_source::Error::Replan);
@@ -2367,7 +2373,11 @@ impl Context {
                             },
                             || {
                                 tx.verify().map_err(|e| {
-                                    storage = Some(Fault::from(e));
+                                    if e.0 == ErrorKind::InvalidData {
+                                        storage = Some(Fault::Changed);
+                                    } else {
+                                        storage = Some(Fault::from(e));
+                                    }
                                     rlq_source::Error::Storage
                                 })
                             },
@@ -4078,7 +4088,11 @@ impl Context {
         }
     }
     #[cfg(feature = "https")]
-    fn probe(&self, input: &Input) -> Result<rlq_source::hub::direct::FileSource> {
+    fn probe<'a>(
+        &self,
+        input: &Input,
+        permitted: &'a dyn Fn() -> bool,
+    ) -> Result<rlq_source::hub::direct::FileSource<'a>> {
         let Input::Web {
             between,
             limit,
@@ -4109,17 +4123,24 @@ impl Context {
             }
             let hub = rlq_source::hub::Hub::new(self.offline).map_err(crate::remote::fault)?;
             Some(
-                hub.missing_object(&original.repo, &original.revision, &original.path, hash)
-                    .map_err(crate::remote::fault)?,
+                hub.missing_object_guarded(
+                    &original.repo,
+                    &original.revision,
+                    &original.path,
+                    hash,
+                    permitted,
+                )
+                .map_err(crate::remote::fault)?,
             )
         } else {
             None
         };
-        let web = rlq_source::hub::direct::FileSource::scheduled(
+        let web = rlq_source::hub::direct::FileSource::scheduled_guarded(
             url,
             self.offline,
             limit.as_deref(),
             between.as_deref(),
+            permitted,
         )
         .map_err(crate::remote::fault)?;
         if expected.is_some_and(|size| size != web.size()) {

@@ -72,7 +72,8 @@ pub fn filename(raw: &str) -> Result<String> {
         .map(str::to_owned)
         .ok_or(Error::Invalid)
 }
-pub struct FileSource {
+pub struct FileSource<'a> {
+    permitted: &'a dyn Fn() -> bool,
     traffic: Option<super::traffic::Traffic>,
     client: Client,
     runtime: Arc<Runtime>,
@@ -152,12 +153,16 @@ fn single_tag(raw: String) -> Result<Option<String>> {
 fn screened(body: impl Read, size: u64) -> Result<impl Read> {
     super::access::inspect(body, size, true)
 }
-fn send(runtime: &Runtime, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
+fn send(
+    runtime: &Runtime,
+    request: reqwest::RequestBuilder,
+    permitted: &dyn Fn() -> bool,
+) -> Result<reqwest::Response> {
     let mut attempts = web::Attempts::default();
     loop {
         let mut delay = None;
         let next = request.try_clone().ok_or(Error::Invalid)?;
-        match send_once(runtime, next, &mut delay, None) {
+        match send_once(runtime, next, &mut delay, None, permitted) {
             Err(Error::Interrupted) => wait_retry(&mut attempts, delay)?,
             result => return result,
         }
@@ -174,7 +179,11 @@ fn send_once(
     request: reqwest::RequestBuilder,
     delay: &mut Option<u64>,
     traffic: Option<&super::traffic::Traffic>,
+    permitted: &dyn Fn() -> bool,
 ) -> Result<reqwest::Response> {
+    if !permitted() {
+        return Err(Error::Replan);
+    }
     let mut r = super::drive_payload(runtime, traffic, async {
         request.send().await.map_err(|e| {
             if e.is_timeout() || e.is_connect() {
@@ -243,7 +252,7 @@ impl Transfer {
         wait_retry(&mut self.attempts, self.delay.take())
     }
 }
-impl FileSource {
+impl<'a> FileSource<'a> {
     pub fn probe(raw: &str, offline: bool) -> Result<Self> {
         Self::limited(raw, offline, None)
     }
@@ -255,6 +264,15 @@ impl FileSource {
         offline: bool,
         limit: Option<&str>,
         between: Option<&str>,
+    ) -> Result<Self> {
+        Self::scheduled_guarded(raw, offline, limit, between, &|| true)
+    }
+    pub fn scheduled_guarded(
+        raw: &str,
+        offline: bool,
+        limit: Option<&str>,
+        between: Option<&str>,
+        permitted: &'a dyn Fn() -> bool,
     ) -> Result<Self> {
         let traffic = super::traffic::Traffic::new(limit, between)?;
         if offline || std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|s| s == "1") {
@@ -298,6 +316,9 @@ impl FileSource {
             builder
         } else {
             // Pin the checked address so connection setup cannot re-resolve it.
+            if !permitted() {
+                return Err(Error::Replan);
+            }
             let addresses = dns::resolve(host)?;
             builder.resolve_to_addrs(host, &addresses)
         };
@@ -313,6 +334,7 @@ impl FileSource {
             client
                 .head(url.clone())
                 .header(h::ACCEPT_ENCODING, "identity"),
+            permitted,
         )?;
         let (size, etag) = validate(&head)?;
         let ranges = etag.is_some()
@@ -321,6 +343,7 @@ impl FileSource {
             return Err(Error::Invalid);
         }
         Ok(Self {
+            permitted,
             traffic,
             client,
             runtime,
@@ -367,6 +390,7 @@ impl FileSource {
             request,
             &mut transfer.delay,
             transfer.traffic.as_ref(),
+            self.permitted,
         )?;
         if validate(&r)? != (self.size, self.etag) {
             return Err(Error::Replan);
