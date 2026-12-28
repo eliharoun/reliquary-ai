@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through Windows journal diagnostics (D489). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through independent native preservation checks (D490). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2142,3 +2142,7 @@ After f176d5c the regression rejected a byte-identical key replacement during ve
 ### 1.8 Report damaged journals in Windows read-only listings
 
 After dccd9ad the portable listing regression failed on missing journal diagnostics. Both portable Rust tests now pass with missing, torn, invalid, redaction and size cases. MSVC all-targets Clippy passed for vault and for actions and CLI without default features. Unix journal.py and portable_verify.py passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (358 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. [Intel Mac job 161726890323](https://github.com/eliharoun/reliquary-ai/actions/runs/52294800518/job/161726890323) again rejected the absent loader observation. Native Windows execution of these new CLI cases, Intel loader verification, hardware and all gates remain pending.
+
+### 1.1 Collect native preservation results independently of runtime failures
+
+After 2c77a73 the local YAML comparison initially failed on Cargo stopping early. Final comparison against the previous workflow preserved all 78 workspace command lines apart from the added flag and checked prerequisites and Bash syntax. Apple Silicon passed isolation.py with DNS still untested, standalone portable verification, the reordered preservation group including 288-block donor restoration in 0.82 seconds and the separate 18 socket tests. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (358 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native workflow behavior, Intel loader verification, hardware and all gates remain pending.

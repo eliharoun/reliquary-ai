@@ -21,36 +21,42 @@ jobs:
       - run: python3 tests/policy.py
       - run: python3 tests/schema.py
       - run: cargo clippy --offline --workspace --locked --all-targets -- -D warnings
-      - run: cargo build --workspace --offline --locked
+      - id: workspace_build
+        run: cargo build --workspace --offline --locked
       # The watcher refuses inherited handles. Start Cargo with only standard
       # streams and keep the extra-descriptor refusal case in the suite.
       - name: Run locked workspace tests with runner descriptors closed
-        run: python3 -c "import subprocess; subprocess.run(['cargo', 'test', '--workspace', '--offline', '--locked'], close_fds=True, check=True)"
-      - run: cargo build --offline --locked -p rlq-cli --no-default-features --bin rlq-recover
+        run: python3 -c "import subprocess; subprocess.run(['cargo', 'test', '--no-fail-fast', '--workspace', '--offline', '--locked'], close_fds=True, check=True)"
+      # Keep failures fatal. Collect independent results after a successful
+      # build even when a runtime test fails on a preservation-only host.
+      - id: offline_build
+        if: ${{ !cancelled() && steps.workspace_build.outcome == 'success' }}
+        run: cargo build --offline --locked -p rlq-cli --no-default-features --bin rlq-recover
       - name: Verify a signed archive using only the offline recovery binary
         id: portable_verification
+        if: ${{ !cancelled() && steps.offline_build.outcome == 'success' }}
         run: python3 -B tests/portable_verify.py
       - name: Install the private Cargo packages offline and test alias conflicts
-        if: runner.os != 'Windows'
+        if: ${{ runner.os != 'Windows' && !cancelled() && steps.workspace_build.outcome == 'success' }}
         run: python3 -B tests/cargo_package.py
       - name: Check isolated network controls and private sockets
-        if: runner.os == 'macOS'
+        if: ${{ runner.os == 'macOS' && !cancelled() && steps.workspace_build.outcome == 'success' }}
         run: python3 -B tests/isolation.py
       - name: Check private Homebrew formula generation
-        if: runner.os == 'macOS'
+        if: ${{ runner.os == 'macOS' && !cancelled() && steps.workspace_build.outcome == 'success' }}
         run: python3 -B tests/homebrew.py
       - name: Check offline signature and publisher requirements
-        if: runner.os == 'macOS'
+        if: ${{ runner.os == 'macOS' && !cancelled() && steps.workspace_build.outcome == 'success' }}
         run: cargo test --offline --locked -p rlq-engine --lib offline_signature_contract -- --ignored
       - name: Verify the vault checksum instructions under Windows PowerShell
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !cancelled() && steps.portable_verification.outcome == 'success'
         run: python tests/windows_checksums.py
       - name: Exercise the Windows launcher with a disposable argument checker
         # A guide failure still fails this job. Collect launcher evidence independently.
         if: runner.os == 'Windows' && !cancelled() && steps.portable_verification.outcome == 'success'
         run: python -B tests/windows_launcher.py
-      - name: Test offline CLI and isolated HTTPS fixtures
-        if: runner.os != 'Windows'
+      - name: Test offline preservation and recovery
+        if: ${{ runner.os != 'Windows' && !cancelled() && steps.workspace_build.outcome == 'success' && steps.offline_build.outcome == 'success' }}
         shell: bash
         run: |
           python3 -B tests/launchers.py
@@ -69,18 +75,6 @@ jobs:
           python3 -B tests/check_history.py
           python3 -B tests/removal_history.py
           python3 -B tests/shrink.py
-          python3 -B tests/mcp.py
-          python3 -B tests/delegation.py
-          python3 -B tests/client_install.py
-          python3 -B tests/ask.py
-          python3 -B evals/ask/test_score.py
-          python3 -B tests/helper_evidence.py --smoke
-          python3 -B tests/local_ask.py
-          python3 -B tests/runtime_inventory.py
-          python3 -B tests/engine_add.py
-          python3 -B tests/conversion_kit.py
-          # The supervised gateway also starts the strict watcher.
-          python3 -c "import subprocess; subprocess.run(['cargo', 'test', '--offline', '--locked', '-p', 'rlq-engine', '--features', 'gateway-http', 'socket_policy', '--', '--ignored'], close_fds=True, check=True)"
           python3 -B tests/backup.py
           python3 -B tests/default_vault.py
           python3 -B tests/gateway_port.py
@@ -92,6 +86,30 @@ jobs:
           python3 -B tests/model_choice.py
           python3 -B tests/staging.py
           python3 -B tests/journal.py
+      - name: Test offline agents and runtime inventories
+        if: ${{ runner.os != 'Windows' && !cancelled() && steps.workspace_build.outcome == 'success' && steps.offline_build.outcome == 'success' }}
+        shell: bash
+        run: |
+          python3 -B tests/mcp.py
+          python3 -B tests/delegation.py
+          python3 -B tests/client_install.py
+          python3 -B tests/ask.py
+          python3 -B evals/ask/test_score.py
+          python3 -B tests/helper_evidence.py --smoke
+          python3 -B tests/local_ask.py
+          python3 -B tests/runtime_inventory.py
+          python3 -B tests/engine_add.py
+          python3 -B tests/conversion_kit.py
+      - name: Test the supervised gateway and socket policy
+        if: ${{ runner.os != 'Windows' && !cancelled() && steps.workspace_build.outcome == 'success' }}
+        shell: bash
+        run: |
+          # The supervised gateway also starts the strict watcher.
+          python3 -c "import subprocess; subprocess.run(['cargo', 'test', '--offline', '--locked', '-p', 'rlq-engine', '--features', 'gateway-http', 'socket_policy', '--', '--ignored'], close_fds=True, check=True)"
+      - name: Test isolated HTTPS fixtures
+        if: ${{ runner.os != 'Windows' && !cancelled() && steps.workspace_build.outcome == 'success' && steps.offline_build.outcome == 'success' }}
+        shell: bash
+        run: |
           cargo build --locked --offline --profile test -p rlq-cli -p rlq-source --features rlq-source/fixture-hub --bin rlq
           cp target/debug/rlq target/fixture-rlq
           python3 -B tests/delivery.py
