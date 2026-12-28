@@ -92,8 +92,14 @@ try {
             }
             $relative = 'files/' + $item.FullName.Substring($prefix.Length).Replace('\', '/')
             if (-not $expected.ContainsKey($relative)) { throw 'Unexpected file.' }
-            $step = 'calculating a file checksum'
-            $result = Get-FileHash -Algorithm SHA256 -LiteralPath $item.FullName
+            $step = 'opening a payload file'
+            $stream = [IO.File]::OpenRead($item.FullName)
+            try {
+                $step = 'calculating a file checksum'
+                $result = Get-FileHash -Algorithm SHA256 -InputStream $stream
+            } finally {
+                $stream.Dispose()
+            }
             $step = 'comparing a file checksum'
             if ($result.Hash -ne $expected[$relative]) { throw 'Checksum mismatch.' }
             [void]$expected.Remove($relative)

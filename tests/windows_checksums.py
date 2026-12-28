@@ -8,7 +8,12 @@ import tempfile
 guide = (Path(__file__).resolve().parents[1]/"locales/en/verify-windows.txt").read_text()
 _, script = guide.split("BEGIN CHECK\n")
 script, tail = script.split("\nEND CHECK")
-assert not tail.strip() and "Get-FileHash -Algorithm SHA256 -LiteralPath $item.FullName" in script
+assert not tail.strip() and "Get-FileHash -Algorithm SHA256 -InputStream $stream" in script
+assert "[IO.File]::OpenRead($item.FullName)" in script and "$stream.Dispose()" in script
+single = guide.split("    $expected = ",1)[1].split("\n\n",1)[0]
+single = "$expected = " + single
+assert r"Get-FileHash -Algorithm SHA256 -LiteralPath '.\files\model one.gguf'" in single
+assert single.count("REPLACE WITH THE EXPECTED SHA256") == 1
 assert "Invoke-Expression" not in script
 assert "exit 6" in script and "exit 0" in script
 assert script.isascii()
@@ -74,6 +79,16 @@ def main():
             return subprocess.run([shell,"-NoProfile","-NonInteractive","-Command",code],
                                   cwd=root, capture_output=True, timeout=30)
         assert ps("if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {exit 9}").returncode==0
+
+        example = root/"files"/"model one.gguf"
+        example.parent.mkdir()
+        example.write_bytes(b"inert")
+        digest = hashlib.sha256(example.read_bytes()).hexdigest()
+        check_one = single.replace("REPLACE WITH THE EXPECTED SHA256", digest)
+        assert ps(check_one).returncode == 0
+        example.write_bytes(b"changed")
+        assert ps(check_one).returncode != 0
+        example.unlink()
 
         def invoke(label,expected):
             result=ps(script)
