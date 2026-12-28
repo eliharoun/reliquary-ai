@@ -44,6 +44,13 @@ pub(super) struct Work {
 pub(super) struct Resume {
     pub complete: BTreeSet<String>,
     pub prefixes: BTreeMap<String, Stamp>,
+    pub sparse: BTreeMap<String, Sparse>,
+}
+
+pub(super) struct Sparse {
+    pub stamp: Stamp,
+    // For a block containing a hole, record how many initial bytes matched.
+    pub gaps: BTreeMap<u64, usize>,
 }
 
 fn matches_prefix(
@@ -248,20 +255,28 @@ impl Target<'_> {
             self.tx.verify()?;
             let name = format!("files/{path}");
             let (size, hash) = expected.get(&name).ok_or(BAD)?;
-            if stamp.len < *size {
-                let Some(file) = source(path)? else {
-                    return Ok(None);
-                };
-                if !matches_prefix(payload.read_path(path)?, *stamp, file, self.tx)? {
+            if stamp.len > *size {
+                return Ok(None);
+            }
+            if stamp.len == *size && hex_digest(sha(payload.read_path(path)?)?) == *hash {
+                verified.complete.insert(name);
+            } else if let Some(file) = source(path)? {
+                if stamp.len == *size
+                    || !matches_prefix(payload.read_path(path)?, *stamp, file, self.tx)?
+                {
                     return Ok(None);
                 }
                 verified.prefixes.insert(name, *stamp);
-                continue;
+            } else {
+                ensure(self.action == "copy")?;
+                verified.sparse.insert(
+                    name,
+                    Sparse {
+                        stamp: *stamp,
+                        gaps: BTreeMap::new(),
+                    },
+                );
             }
-            if stamp.len != *size || hex_digest(sha(payload.read_path(path)?)?) != *hash {
-                return Ok(None);
-            }
-            verified.complete.insert(name);
         }
         let stable = || {
             self.tx.verify()?;
@@ -318,6 +333,7 @@ impl Target<'_> {
         &self,
         expected: &BTreeMap<String, (u64, String)>,
         source: impl Fn(&str) -> Result<Option<File>>,
+        verify_sparse: impl FnOnce(&Directory, &mut Resume) -> Result<bool>,
     ) -> Result<Work> {
         self.tx.verify()?;
         self.local.controlled()?;
@@ -347,7 +363,10 @@ impl Target<'_> {
                 let stage = self.vault.staging.child(&job.to_string())?;
                 stage.controlled()?;
                 ensure(stage.identity().inode == inode)?;
-                if let Some(verified) = self.resume_payload(&stage, expected, source)? {
+                if let Some(mut verified) = self.resume_payload(&stage, expected, source)?
+                    && (verified.sparse.is_empty() || verify_sparse(&stage, &mut verified)?)
+                {
+                    self.tx.verify()?;
                     return Ok(Work {
                         job,
                         stage,
@@ -595,6 +614,144 @@ mod tests {
         let verified = inspect(&dst, &local, &rep)?;
         ensure(verified.intact())?;
         Ok(verified.pin)
+    }
+
+    #[test]
+    fn resume_sparse_rescue() -> Test {
+        use std::cell::Cell;
+        let tmp = std::env::temp_dir().join(Uuid::now_v7().to_string());
+        fs::DirBuilder::new().mode(0o700).create(&tmp)?;
+        let root = Directory::trusted(File::open(&tmp)?)?;
+        let local = root.mkdir("local")?;
+        let key = local.identity_key(true)?;
+        let host = local.local_id(true)?;
+        let a = Vault::create(&root, "a", "First", &key, b"test")?;
+        let b = Vault::create(&root, "b", "Second", &key, b"test")?;
+        let c = Vault::create(&root, "c", "Third", &key, b"test")?;
+        let input = root.mkdir("input")?;
+        let block = rlq_repair::BLOCK;
+        let bytes = vec![7u8; 32 * block];
+        input.put_new("weights", &bytes)?;
+        let seal = archive(&a, &local, host, &input, &Inventory::scan(&input)?, "demo")?;
+        let dir = a.models.child("demo")?.child(&seal.leaf)?;
+        let check = inspect(&a, &local, &dir)?;
+        replicate(
+            (&a, &dir),
+            &[],
+            &b,
+            &local,
+            host,
+            &check,
+            ("demo", &seal.leaf),
+        )?;
+        let donor = b.models.child("demo")?.child(&seal.leaf)?;
+        for (name, count) in [("a", 3), ("b", 1)] {
+            let path = tmp
+                .join(name)
+                .join("models/demo")
+                .join(&seal.leaf)
+                .join("files/weights");
+            let f = fs::OpenOptions::new().write(true).open(path)?;
+            f.write_all_at(
+                &vec![0; count * block],
+                if name == "a" { 0 } else { block as u64 },
+            )?;
+        }
+        let check = inspect(&a, &local, &dir)?;
+        let peers = [(&b, &donor)];
+        let (binding, shortage) = preflight_replica((&a, &dir), &local, &check, &peers)?;
+        assert!(shortage.is_empty());
+        let copy_to = |target: &Vault, transfer: Transfer<'_>| {
+            replicate_tracked(
+                (&a, &dir),
+                &peers,
+                &target.writer(host)?,
+                &local,
+                (&check, None, Some(&binding)),
+                ("demo", &seal.leaf),
+                transfer,
+            )
+        };
+        let meter = Cell::new(0u64);
+        let limit = Cell::new((29 * block) as u64);
+        let step = |part| {
+            if let TransferStep::Payload(n) = part {
+                ensure(meter.get() + n <= limit.get())?;
+                meter.set(meter.get() + n);
+            }
+            Ok(())
+        };
+        let copy = |transfer: Transfer<'_>| copy_to(&c, transfer);
+        assert!(copy(&step).is_err());
+        let job = c.staging.entries()?.first().ok_or(BAD)?.0.clone();
+        let staged = c.staging.child(&job)?.read_path("files/weights")?;
+        let original = Stamp::read(&staged)?;
+        assert_eq!(original.len, bytes.len() as u64);
+        let mut first = [1u8; 1];
+        staged.read_exact_at(&mut first, 0)?;
+        assert_eq!(first, [0]);
+        meter.set(0);
+        limit.set(u64::MAX);
+        staged.try_lock()?;
+        assert!(copy(&step).is_err());
+        staged.unlock()?;
+        assert_eq!(Stamp::read(&staged)?, original);
+        let path = tmp
+            .join("c/.reliquary/staging")
+            .join(&job)
+            .join("files/weights");
+        let writer = fs::OpenOptions::new().write(true).open(&path)?;
+        let changed = Cell::new(false);
+        assert!(
+            copy(&|part| {
+                if matches!(part, TransferStep::Payload(_)) && !changed.replace(true) {
+                    writer.write_all_at(b"foreign", 0)?;
+                }
+                Ok(())
+            })
+            .is_err()
+        );
+        let mut marker = [0; 7];
+        staged.read_exact_at(&mut marker, 0)?;
+        assert_eq!(&marker, b"foreign");
+        assert!(c.models.entries()?.is_empty());
+        // Simulate a crash partway through filling the donor block.
+        writer.write_all_at(&[7; 19], 0)?;
+        drop(writer);
+        meter.set(0);
+        let result = copy(&step)?;
+        assert_eq!(meter.get(), (3 * block) as u64 - 19);
+        assert_eq!(result.reconstructed, 2);
+        assert!(result.donor_bytes > 0);
+        let saved = c.models.child("demo")?.child(&seal.leaf)?;
+        let file = saved.read_path("files/weights")?;
+        assert_eq!(Stamp::read(&file)?.inode, original.inode);
+        assert_eq!(sha(file)?, <[u8; 32]>::from(Sha256::digest(&bytes)));
+        assert!(inspect(&c, &local, &saved)?.intact());
+        assert_eq!(inspect(&a, &local, &dir)?, check);
+        assert!(c.staging.entries()?.is_empty());
+        let d = Vault::create(&root, "d", "Fourth", &key, b"test")?;
+        meter.set(0);
+        limit.set((29 * block) as u64);
+        assert!(copy_to(&d, &step).is_err());
+        let old = d.staging.entries()?.first().ok_or(BAD)?.0.clone();
+        let conflict = tmp
+            .join("d/.reliquary/staging")
+            .join(&old)
+            .join("files/weights");
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&conflict)?
+            .write_all_at(b"unrelated", 0)?;
+        let retained = sha(File::open(&conflict)?)?;
+        meter.set(0);
+        limit.set(u64::MAX);
+        copy_to(&d, &step)?;
+        assert_eq!(meter.get(), bytes.len() as u64);
+        assert_eq!(sha(File::open(conflict)?)?, retained);
+        assert!(inspect(&d, &local, &d.models.child("demo")?.child(&seal.leaf)?)?.intact());
+        fs::remove_dir_all(tmp)?;
+        Ok(())
     }
 
     #[test]

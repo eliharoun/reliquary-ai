@@ -872,12 +872,16 @@ pub fn archive_locked(
         job,
         stage,
         verified,
-    } = target(leaf)?.work(&expected_files, |path| {
-        let (stamp, _) = plan.files.get(path).ok_or(BAD)?;
-        let f = source.read_path(plan.mapping.get(path).map_or(path, String::as_str))?;
-        ensure(Stamp::read(&f)? == plan.source_stamp(path, *stamp))?;
-        Ok(Some(f))
-    })?;
+    } = target(leaf)?.work(
+        &expected_files,
+        |path| {
+            let (stamp, _) = plan.files.get(path).ok_or(BAD)?;
+            let f = source.read_path(plan.mapping.get(path).map_or(path, String::as_str))?;
+            ensure(Stamp::read(&f)? == plan.source_stamp(path, *stamp))?;
+            Ok(Some(f))
+        },
+        |_, _| Err(BAD),
+    )?;
     let payload = stage.child("files")?;
     let repair = stage.child("repair")?;
     let mut files = Vec::new();
@@ -1524,7 +1528,7 @@ pub fn replicate_tracked(
     let (reference, status) = auth(src, dir, Some(&approved.pin))?;
     ensure(status == approved.replicas)?;
     let seal = seal_bytes(dir, &src.public_key, &approved.pin, status)?;
-    let inputs = replica_inputs(&reference, dir, approved, donors, local)?;
+    let mut inputs = replica_inputs(&reference, dir, approved, donors, local)?;
     ensure(binding.is_none_or(|expected| expected == inputs.binding))?;
     let pin = Pin {
         vault: dst.id,
@@ -1602,14 +1606,23 @@ pub fn replicate_tracked(
         job,
         stage,
         verified,
-    } = publication.work(&expected_files, |path| {
-        // Damaged sources can emit out-of-order replacements, including
-        // holes. Their short outputs are never treated as sequential.
-        if !approved.intact() {
-            return Ok(None);
-        }
-        Ok(Some(dir.read_path(&format!("files/{path}"))?))
-    })?;
+    } = publication.work(
+        &expected_files,
+        |path| {
+            // Damaged sources can emit out-of-order replacements, including
+            // holes. Their short outputs are never treated as sequential.
+            if !approved.intact() {
+                return Ok(None);
+            }
+            Ok(Some(dir.read_path(&format!("files/{path}"))?))
+        },
+        |stage, resume| {
+            let Some(reader) = inputs.reader.as_mut() else {
+                return Ok(false);
+            };
+            resume.review_sparse(stage, &reference, dir, &inputs.sources, reader, tx)
+        },
+    )?;
     let result = materialize(
         &reference,
         dir,
@@ -1643,6 +1656,78 @@ pub fn replicate_tracked(
     Ok(result)
 }
 
+impl publish::Resume {
+    /// Replay the approved reconstruction read-only before touching a sparse
+    /// stage. Full length is not proof that earlier offsets were ever written.
+    fn review_sparse(
+        &mut self,
+        stage: &Directory,
+        reference: &Reference,
+        dir: &Directory,
+        sources: &[Tree<'_>],
+        reader: &mut Pages,
+        tx: &crate::layout::Transaction<'_>,
+    ) -> Result<bool> {
+        let staged = Tree::open(stage)?;
+        for (path, row) in &self.sparse {
+            ensure(staged.files.get(path) == Some(&row.stamp))?;
+        }
+        let source = Tree::open(dir)?;
+        let mut valid = true;
+        let mut gaps = 0;
+        let mut buf = vec![0u8; rlq_repair::BLOCK];
+        let mut checked = 0u64;
+        reference.rescue(
+            &source,
+            &sources.iter().collect::<Vec<_>>(),
+            reader,
+            |part| {
+                if checked.is_multiple_of(128) {
+                    tx.verify()?;
+                }
+                checked += 1;
+                let Some(row) = self.sparse.get_mut(part.path) else {
+                    return Ok(());
+                };
+                let n = row
+                    .stamp
+                    .len
+                    .saturating_sub(part.offset)
+                    .min(part.bytes.len() as u64) as usize;
+                if n == 0 || !valid {
+                    return Ok(());
+                }
+                let chunk = buf.get_mut(..n).ok_or(scan::Error::Conflict)?;
+                staged.read_exact(part.path, part.offset, chunk)?;
+                if let Some(matched) = chunk.iter().zip(part.bytes).position(|(a, b)| a != b) {
+                    // Preserve conflicting nonzero bytes in the original job.
+                    // Bound the exception list independently of the model size.
+                    if gaps >= 65536
+                        || chunk
+                            .get(matched..)
+                            .ok_or(scan::Error::Conflict)?
+                            .iter()
+                            .any(|b| *b != 0)
+                    {
+                        valid = false;
+                    } else {
+                        row.gaps.insert(part.offset, matched);
+                        gaps += 1;
+                    }
+                }
+                Ok(())
+            },
+        )?;
+        staged.stable()?;
+        source.stable()?;
+        for donor in sources {
+            donor.stable()?;
+        }
+        tx.verify()?;
+        Ok(valid)
+    }
+}
+
 fn materialize(
     reference: &Reference,
     dir: &Directory,
@@ -1655,6 +1740,12 @@ fn materialize(
     let repair = stage.child("repair")?;
     let tree = Tree::open(dir)?;
     let mut stamps = verified.prefixes.clone();
+    stamps.extend(
+        verified
+            .sparse
+            .iter()
+            .map(|(path, item)| (path.clone(), item.stamp)),
+    );
     for p in reference.empty_paths() {
         if !verified.complete.contains(p) {
             verify()?;
@@ -1676,6 +1767,8 @@ fn materialize(
                 let prior = *stamps.get(path).ok_or(BAD)?;
                 ensure(prior.len == start)?;
                 stage.append_payload(path, prior, buf, &verify)?
+            } else if verified.sparse.contains_key(path) {
+                stage.fill_gap(path, *stamps.get(path).ok_or(BAD)?, start, buf, &verify)?
             } else {
                 stage.patch(path, stamps.get(path).copied(), start, buf)?
             };
@@ -1690,11 +1783,18 @@ fn materialize(
         if verified.complete.contains(part.path) {
             return Ok(());
         }
-        if let Some(prefix) = verified.prefixes.get(part.path) {
-            let skip = prefix
-                .len
-                .saturating_sub(part.offset)
-                .min(part.bytes.len() as u64);
+        let skip = if let Some(row) = verified.sparse.get(part.path) {
+            row.gaps
+                .get(&part.offset)
+                .map_or(row.stamp.len.saturating_sub(part.offset), |n| *n as u64)
+        } else {
+            verified
+                .prefixes
+                .get(part.path)
+                .map_or(0, |p| p.len.saturating_sub(part.offset))
+        };
+        if skip > 0 {
+            let skip = skip.min(part.bytes.len() as u64);
             part.bytes = part
                 .bytes
                 .get(skip as usize..)

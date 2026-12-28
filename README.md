@@ -82,9 +82,13 @@ file, review the same operation again. With the original profile and
 unchanged source, the writer compares the staged prefix byte for byte
 and appends only the missing suffix under an exclusive file lock.
 A mismatch keeps the old staging folder separate and starts a new one.
-A damaged source can require out-of-order reconstruction, so its short
-outputs are never treated as sequential prefixes. Allow room for a full
-retry even when reusing bytes.
+A copy from a damaged source can receive blocks out of order. With a
+verified recovery index, a retry first reconstructs the expected bytes
+without writing. It can then fill missing ranges and zero-filled gaps in
+private staging, including a file that already has its final length.
+Conflicting nonzero data or more than 65,536 gaps trigger a fresh stage.
+Allow space for a full retry even when reusing bytes. Source and donor
+read totals exclude the extra verification pass.
 
 If a save or copy stops while writing recovery data, review and approve
 the same operation again. With the same private profile and unchanged

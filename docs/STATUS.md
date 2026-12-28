@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through short payload recovery (D507). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through interrupted multi-copy recovery (D508). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2214,3 +2214,7 @@ After cf1611d the crash fixture exercised missing and invalid receipts, foreign 
 ### 1.5 Resume verified short payloads in local saves and intact copies
 
 After e91fb5e the regression measured 8,388,661 bytes transferred instead of 53. Retries now transfer 53 bytes for that save and 72 for an unaligned copy. Lock contention, file replacement and incorrect prefixes were tested after correcting the replacement fixture to swap only once. The offline tests/payload_resume.py trial killed both 64 MiB operations, reopened twice and verified original inodes and final hashes after reusing 2,031,616 save bytes and 8,388,608 copy bytes. Backup, multi-rescue and seal rescue tests exited 0. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (366 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Full retry space is still required. Damaged-source partial recovery, native CI, hardware trials and gates remain open.
+
+### 1.8 Resume interrupted multi-copy reconstruction from verified staged ranges
+
+After 0537196 the two-hole case recopied all 2 MiB. A three-hole donor and parity regression now charges only the missing bytes including after a 19-byte partial write. It also exercises file locks, changes during retry and preservation of conflicts. The Unix CLI process-death trial resumed a three-vault rescue with 54 missing blocks, 52 reconstructed and unchanged source and donor hashes. Save and intact copy retries, multi-rescue, seal rescue and backup scripts exited 0. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (367 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Full retry space is still required, with fresh staging beyond 65,536 gaps or without verified recovery indexes for sparse work. Native CI, physical trials and gates remain pending.

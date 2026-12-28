@@ -981,6 +981,51 @@ impl Directory {
         verify()?;
         Ok(result)
     }
+    /// Recheck a zero-filled gap under the file lock. No matching block
+    /// outside this range is rewritten, even when the file is already full.
+    pub(crate) fn fill_gap(
+        &self,
+        path: &str,
+        old: Stamp,
+        offset: u64,
+        bytes: &[u8],
+        verify: impl Fn() -> Result<()>,
+    ) -> Result<Stamp> {
+        use std::os::unix::fs::FileExt;
+        ensure(!bytes.is_empty() && bytes.len() <= 8 << 20)?;
+        let end = offset.checked_add(bytes.len() as u64).ok_or(INVALID)?;
+        let (parent, name) = self.parent_of(path, false)?;
+        parent.controlled()?;
+        let lock = ExclusiveFile::acquire(parent.open(name, OFlags::RDWR)?)?;
+        let f = &lock.0;
+        ensure(Stamp::read(f)? == old)?;
+        let mut at = offset;
+        let mut buf = [0; 65536];
+        while at < old.len.min(end) {
+            let n = (old.len.min(end) - at).min(buf.len() as u64);
+            let part = buf.get_mut(..n as usize).ok_or(INVALID)?;
+            f.read_exact_at(part, at)?;
+            ensure(part.iter().all(|b| *b == 0))?;
+            at += n;
+        }
+        let (unit, free) = parent.available()?;
+        super::space([bytes.len() as u64], unit, free, false)
+            .map_err(|_| Failure::io(io::ErrorKind::StorageFull))?;
+        verify()?;
+        parent.controlled()?;
+        parent.check_private_file(name, f)?;
+        ensure(Stamp::read(f)? == old)?;
+        f.write_all_at(bytes, offset)?;
+        f.sync_all()?;
+        parent.file.sync_all()?;
+        parent.controlled()?;
+        parent.check_private_file(name, f)?;
+        let result = Stamp::read(f)?;
+        ensure(result.len == old.len.max(end))?;
+        verify()?;
+        Ok(result)
+    }
+
     pub(crate) fn patch(
         &self,
         path: &str,
