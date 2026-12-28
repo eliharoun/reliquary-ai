@@ -1,13 +1,19 @@
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
+
+type Sources = BTreeMap<SourceTarget, Vec<(String, rlq_vault::fsx::Object, records::Pin)>>;
 
 pub(super) use crate::catalogue::validate;
 impl Context {
     pub fn source_targets(&self) -> Result<Vec<SourceTarget>> {
-        let mut all = BTreeSet::new();
+        Ok(self.source_inventory()?.into_keys().collect())
+    }
+
+    fn source_inventory(&self) -> Result<Sources> {
+        let mut all = Sources::new();
         for repo in self.catalogue()?.wishes {
             validate(&repo)?;
-            all.insert(SourceTarget { repo, pin: None });
+            all.entry(SourceTarget { repo, pin: None }).or_default();
         }
         let v = self.open()?;
         for m in self.list()? {
@@ -15,7 +21,11 @@ impl Context {
                 continue;
             }
             let (group, leaf) = m.location.split_once('/').ok_or(Fault::Damage)?;
-            let (r, _) = disk::metadata(&v, &v.models.child(group)?.child(leaf)?)?;
+            let dir = v.models.child(group)?.child(leaf)?;
+            let (r, replicas) = disk::metadata(&v, &dir)?;
+            if replicas.contains(&rlq_vault::inspect::Replica::Altered) {
+                return Err(Fault::Changed);
+            }
             if r.pin().model.to_string() != m.id || r.pin().content != m.content_id {
                 return Err(Fault::Changed);
             }
@@ -29,16 +39,18 @@ impl Context {
                 if pin.len() != 40 || !pin.bytes().all(|b| b.is_ascii_hexdigit()) {
                     return Err(Fault::Damage);
                 }
-                all.insert(SourceTarget {
+                all.entry(SourceTarget {
                     repo: repo.into(),
                     pin: Some(pin.into()),
-                });
+                })
+                .or_default()
+                .push((m.location, dir.identity(), r.pin().clone()));
             }
         }
         if all.is_empty() || all.len() > 128 {
             return Err(Fault::Invalid);
         }
-        Ok(all.into_iter().collect())
+        Ok(all)
     }
 }
 #[cfg(feature = "https")]
@@ -52,6 +64,7 @@ pub(super) struct Watch<'a> {
     host: Uuid,
     generation: rlq_vault::layout::Generation,
     catalogue: Option<Stamp>,
+    sources: Sources,
     window: Option<(i64, i64)>,
 }
 
@@ -79,6 +92,7 @@ impl<'a> Watch<'a> {
             host,
             generation: vault.generation(&context.vault)?,
             catalogue: Self::stamp(local)?,
+            sources: Sources::new(),
             window: plan.map(|p| (p.created_at, p.expires_at)),
         };
         watch.verify()?;
@@ -117,12 +131,56 @@ impl<'a> Watch<'a> {
         Ok(())
     }
 
+    pub(super) fn bind(&mut self, targets: &[SourceTarget]) -> Result<()> {
+        self.sources = self.context.source_inventory()?;
+        if !self.sources.keys().eq(targets) {
+            return Err(Fault::Changed);
+        }
+        self.verify()
+    }
+
+    fn target(&self, target: &SourceTarget) -> Result<()> {
+        self.verify_models(target)?;
+        self.verify()
+    }
+
+    fn verify_models(&self, target: &SourceTarget) -> Result<()> {
+        let models = self.sources.get(target).ok_or(Fault::Changed)?;
+        if !models.is_empty() {
+            let vault = self.generation.open_vault()?;
+            for (location, identity, pin) in models {
+                let (group, leaf) = location.split_once('/').ok_or(Fault::Changed)?;
+                let dir = vault.models.child(group)?.child(leaf)?;
+                let (record, replicas) = disk::metadata(&vault, &dir)?;
+                if dir.identity() != *identity
+                    || record.pin() != pin
+                    || replicas.contains(&rlq_vault::inspect::Replica::Altered)
+                    || self.local.pin(vault.id, pin.model)?.as_ref() != Some(pin)
+                {
+                    return Err(Fault::Changed);
+                }
+                dir.verify()?;
+            }
+            vault.unchanged()?;
+        }
+        Ok(())
+    }
+
+    // The writer checks the old catalogue stamp before publication. Its
+    // profile guard also runs after publication with the new file in place.
+    fn save_scope(&self) -> Result<()> {
+        for target in self.sources.keys().filter(|t| t.pin.is_some()) {
+            self.verify_models(target)?;
+        }
+        self.scope()
+    }
+
     pub(super) fn save(&mut self, c: &Catalogue) -> Result<()> {
         let raw = serde_json::to_vec(c).map_err(|_| Fault::Invalid)?;
         records::parse(&raw).map_err(|_| Fault::Storage)?;
         self.verify()?;
         self.lock.save_catalogue_checked(self.catalogue, &raw, || {
-            self.scope()
+            self.save_scope()
                 .map_err(|_| Failure::io(std::io::ErrorKind::InvalidData))
         })?;
         self.catalogue = Self::stamp(self.local)?;
@@ -158,8 +216,8 @@ pub(super) fn check(
             uncertain: false,
             changed: false,
         };
-        let observed = hub.resolve_guarded(&t.repo, "main", || watch.verify().is_ok());
-        watch.verify()?;
+        let observed = hub.resolve_guarded(&t.repo, "main", || watch.target(t).is_ok());
+        watch.target(t)?;
         match observed {
             Ok(s) => {
                 notice.revision = s.files.first().map(|f| f.revision.clone());
@@ -177,8 +235,8 @@ pub(super) fn check(
             if Some(pin) == notice.revision.as_ref() {
                 notice.pin_available = Some(true)
             } else {
-                let available = hub.pin_available_guarded(&t.repo, pin, || watch.verify().is_ok());
-                watch.verify()?;
+                let available = hub.pin_available_guarded(&t.repo, pin, || watch.target(t).is_ok());
+                watch.target(t)?;
                 match available {
                     Ok(present) => notice.pin_available = Some(present),
                     Err(Error::Cancelled) => return Err(Fault::Cancelled),
@@ -304,6 +362,7 @@ impl Context {
             if vault.to_string() != id || &scope != grant {
                 return Err(Fault::Changed);
             }
+            watch.bind(&targets)?;
             c.alert_attempts.insert(id, now);
             watch.save(&c)?;
             let rows = check(&targets, &mut c, &watch)?;

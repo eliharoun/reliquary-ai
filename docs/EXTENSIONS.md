@@ -27,7 +27,10 @@ An engine estimate above the reserve-adjusted budget reports a shortfall and lea
 Hold the private writer lock through manual and opening checks. Verify the
 named profile, host, vault generation and private catalogue before and after
 each metadata lookup, including the separate pinned revision request. Recheck
-immediately before dispatch after every retry delay. Enforce
+immediately before dispatch after every retry delay. For each pinned target,
+reopen the supplying model folders and confirm directory identities, signed
+records and local trust pins around both requests. Repeat those checks for
+all pinned targets when saving the attempt or history. Enforce
 the manual plan lifetime throughout. Abort on replacement even when catalogue
 bytes match. Guard the attempt and history writes with the original file stamp
 and read back the saved bytes. An interrupted daily check retains its recorded

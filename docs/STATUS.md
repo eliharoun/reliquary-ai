@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through restore evidence separation (D477). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through source alert model checks (D478). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2094,3 +2094,7 @@ After e793940, tests/fit.py reproduced a duplicate-ID inspection. Both CLI names
 ### 1.12 Keep recovery evidence separate from supplying copies
 
 After 246a258, tests/kit_identity.py reproduced a successful preview with a donor underneath the external evidence. Both nested layouts now fail preview and apply with exit 6 and no writes. The separate 288-block donor restore took 0.82 seconds with expected byte counts. Portable verification and MSVC vault Clippy passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (352 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, hardware and gates remain pending.
+
+### 3.2 Recheck the models authorising pinned source alerts
+
+After f4fefee, tests/pin_alerts.py observed the pinned revision request after removal during the default revision lookup. Removal and identical folder substitution now stop after one request and leave catalogue bytes unchanged. The initial save guard compared the old stamp after successful replacement. The writer now handles that comparison before rename while the model guard remains active throughout. Disposable TLS pin_alerts, alerts and wishes passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (352 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, hardware and gates remain pending.

@@ -3,6 +3,7 @@ from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -21,7 +22,9 @@ class Origin(BaseHTTPRequestHandler):
         s = self.server
         s.calls.append((self.path, self.headers.get("Authorization")))
         if len(s.calls)==1 and getattr(s,"detach",None):
-            s.detach.rename(s.detach.with_suffix(".detached"))
+            s.detach.rename(getattr(s,"moved",s.detach.with_suffix(".detached")))
+            if s.mode=="same-copy":
+                shutil.copytree(s.moved,s.detach)
         if len(s.calls)==getattr(s,"replace_at",None):
             s.db.rename(s.db.with_suffix(".original"))
             s.db.write_bytes(s.db.with_suffix(".original").read_bytes())
@@ -137,6 +140,24 @@ def trial(root, s):
             path.with_suffix(".detached").rename(path)
         assert s.db.read_bytes()==original
     assert snapshot == {p:p.stat().st_mtime_ns for p in drive.rglob("*")}
+    # Remove just the supplying model while the current revision request
+    # is in flight. A second lookup would reveal the sealed revision.
+    model, = (drive/"models").glob("*/*")
+    for s.mode in ("available","same-copy"):
+        s.calls.clear()
+        s.detach=model
+        s.moved=root/"offline-model"
+        try:
+            r=subprocess.run([BIN,"--json","--vault",drive,*check],env=env,capture_output=True,timeout=30)
+            assert r.returncode!=0 and len(s.calls)==1 and s.moved.exists(),s.calls
+            assert model.exists()==(s.mode=="same-copy")
+            assert s.db.read_bytes()==original
+        finally:
+            s.detach=None
+            if s.moved.exists():
+                if model.exists():
+                    shutil.rmtree(model)
+                s.moved.rename(model)
     print("Pinned revision loss, ambiguous replies, origin scope, recovery and deduplication passed")
 
 

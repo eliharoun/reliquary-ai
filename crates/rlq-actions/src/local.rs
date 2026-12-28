@@ -2049,16 +2049,12 @@ impl Context {
         let effective = inverse.as_ref().unwrap_or(input);
         #[cfg(feature = "https")]
         let observations = if let Input::Sources { targets } = input {
-            if digest(&(digest(targets)?, &catalogue))? != p.baseline
-                || *targets != self.source_targets()?
-            {
+            if digest(&(digest(targets)?, &catalogue))? != p.baseline {
                 return Err(Fault::Changed);
             }
-            wishes::check(
-                targets,
-                &mut catalogue,
-                source_watch.as_ref().ok_or(Fault::Changed)?,
-            )?
+            let watch = source_watch.as_mut().ok_or(Fault::Changed)?;
+            watch.bind(targets)?;
+            wishes::check(targets, &mut catalogue, watch)?
         } else {
             vec![]
         };
