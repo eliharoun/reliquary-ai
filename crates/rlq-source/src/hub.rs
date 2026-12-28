@@ -29,14 +29,8 @@ pub fn poll() -> Result<()> {
     Ok(())
 }
 
-fn wait_for<T>(runtime: &Runtime, task: impl Future<Output = reqwest::Result<T>>) -> Result<T> {
-    drive(runtime, async {
-        task.await.map_err(|_| Error::Unavailable)
-    })
-}
-
 fn drive<T>(runtime: &Runtime, task: impl Future<Output = Result<T>>) -> Result<T> {
-    drive_payload(runtime, None, task)
+    drive_payload(runtime, None, &|| true, task)
 }
 
 // A server may stop sending before the headers or between body fragments.
@@ -44,6 +38,7 @@ fn drive<T>(runtime: &Runtime, task: impl Future<Output = Result<T>>) -> Result<
 fn drive_payload<T>(
     runtime: &Runtime,
     traffic: Option<&traffic::Traffic>,
+    permitted: &dyn Fn() -> bool,
     task: impl Future<Output = Result<T>>,
 ) -> Result<T> {
     runtime.block_on(async {
@@ -57,6 +52,9 @@ fn drive_payload<T>(
             if let Ok(value) = tokio::time::timeout(Duration::from_millis(100), &mut task).await {
                 poll()?;
                 return value;
+            }
+            if !permitted() {
+                return Err(Error::Replan);
             }
         }
     })
@@ -172,35 +170,67 @@ struct Body {
     response: reqwest::Response,
     pending: bytes::Bytes,
 }
-impl Read for Body {
+// Store only response state between chunks. The permission callback is
+// borrowed afresh from the caller and cannot be retained by the Hub client.
+struct Reading<'a, B> {
+    checked_at: Instant,
+    body: B,
+    permitted: &'a dyn Fn() -> bool,
+}
+impl Body {
+    fn guarded(self, permitted: &dyn Fn() -> bool) -> Reading<'_, Self> {
+        Reading {
+            checked_at: Instant::now(),
+            body: self,
+            permitted,
+        }
+    }
+}
+struct Stream {
+    prefix: io::Cursor<Vec<u8>>,
+    body: Body,
+}
+impl<B: std::borrow::BorrowMut<Body>> Read for Reading<'_, B> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let body = self.body.borrow_mut();
         if out.is_empty() {
             return Ok(0);
         }
-        if let Some(t) = &self.traffic {
+        if let Some(t) = &body.traffic {
             t.charge(0).map_err(|_| io::ErrorKind::ConnectionAborted)?;
         }
-        while self.pending.is_empty() {
-            let Some(chunk) = drive_payload(&self.runtime, self.traffic.as_ref(), async {
-                self.response.chunk().await.map_err(|_| Error::Unavailable)
-            })
+        while body.pending.is_empty() {
+            // A trickle of small chunks can keep every individual future
+            // below the timeout while the overall read remains blocked.
+            if self.checked_at.elapsed() >= Duration::from_millis(100) {
+                if !(self.permitted)() {
+                    return Err(io::ErrorKind::ConnectionAborted.into());
+                }
+                self.checked_at = Instant::now();
+            }
+            let Some(chunk) = drive_payload(
+                &body.runtime,
+                body.traffic.as_ref(),
+                self.permitted,
+                async { body.response.chunk().await.map_err(|_| Error::Unavailable) },
+            )
             .map_err(|_| io::ErrorKind::ConnectionAborted)?
             else {
                 return Ok(0);
             };
-            if let Some(budget) = &self.budget {
+            if let Some(budget) = &body.budget {
                 budget.account(chunk.len() as u64)?
             }
-            self.pending = chunk;
+            body.pending = chunk;
         }
-        let n = out.len().min(self.pending.len()).min(65536);
-        if let Some(t) = &self.traffic {
+        let n = out.len().min(body.pending.len()).min(65536);
+        if let Some(t) = &body.traffic {
             t.charge(n as u64)
                 .map_err(|_| io::ErrorKind::ConnectionAborted)?;
         }
         out.get_mut(..n)
             .ok_or(io::ErrorKind::InvalidData)?
-            .copy_from_slice(&self.pending.split_to(n));
+            .copy_from_slice(&body.pending.split_to(n));
         Ok(n)
     }
 }
@@ -276,7 +306,7 @@ pub struct Hub {
     authorization: Option<h::HeaderValue>,
     runtime: std::sync::Arc<Runtime>,
     client: Client,
-    stream: Option<(String, u64, access::Screened<Body>)>,
+    stream: Option<(String, u64, Stream)>,
 }
 #[derive(Debug, serde::Serialize)]
 pub struct Snapshot {
@@ -480,7 +510,9 @@ impl Hub {
         if !permitted() {
             return Err(Error::Replan);
         }
-        let r = wait_for(&self.runtime, async { request.send().await })?;
+        let r = drive_payload(&self.runtime, None, permitted, async {
+            request.send().await.map_err(|_| Error::Unavailable)
+        })?;
         if challenged(&r)
             || r.headers().contains_key(h::LOCATION)
             || r.headers().contains_key("x-error-message")
@@ -806,8 +838,10 @@ impl Hub {
                             (r, job, None)
                         })
                         .collect::<Vec<_>>();
-                    drive(
+                    drive_payload(
                         &self.runtime,
+                        None,
+                        permitted,
                         std::future::poll_fn(|cx| {
                             use std::task::Poll;
                             let mut waiting = false;
@@ -908,26 +942,29 @@ impl Hub {
             return Err(Error::Invalid);
         }
         let path = format!("/api/models/{repo}/revision/{pin}?blobs=true");
-        let r = drive(
+        let r = drive_payload(
             &self.runtime,
+            None,
+            &permitted,
             self.fetch_inner(&path, None, &RefCell::default(), true, &permitted),
         )?
         .ok_or(Error::Restricted)?;
         if r.status().as_u16() == 404 {
             return Ok(false);
         }
-        let observed = snapshot(repo, pin, &self.read_json(r)?)?;
+        let observed = snapshot(repo, pin, &self.read_json(r, &permitted)?)?;
         if observed.files.is_empty() {
             return Err(Error::Invalid);
         }
         Ok(true)
     }
-    fn read_json(&self, r: reqwest::Response) -> Result<Vec<u8>> {
+    fn read_json(&self, r: reqwest::Response, permitted: &dyn Fn() -> bool) -> Result<Vec<u8>> {
         if r.status().as_u16() != 200 || r.content_length().is_some_and(|n| n > LIMIT) {
             return Err(Error::Invalid);
         }
         let mut bytes = vec![];
         self.body(r)
+            .guarded(permitted)
             .take(LIMIT + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| Error::Interrupted)?;
@@ -950,12 +987,14 @@ impl Hub {
             return Err(Error::Invalid);
         }
         let path = format!("/api/models/{repo}/revision/{revision}?blobs=true");
-        let response = drive(
+        let response = drive_payload(
             &self.runtime,
+            None,
+            &permitted,
             self.fetch_inner(&path, None, &RefCell::default(), false, &permitted),
         )?
         .ok_or(Error::Restricted)?;
-        snapshot(repo, revision, &self.read_json(response)?)
+        snapshot(repo, revision, &self.read_json(response, &permitted)?)
     }
     pub fn search(&self, term: &str) -> Result<Vec<String>> {
         self.search_guarded(term, &|| true)
@@ -983,12 +1022,14 @@ impl Hub {
         }
         let filter = if gguf { "&filter=gguf" } else { "" };
         let path = format!("/api/models?search={term}{filter}&sort=downloads&limit=50");
-        let response = drive(
+        let response = drive_payload(
             &self.runtime,
+            None,
+            permitted,
             self.fetch_inner(&path, None, &RefCell::default(), false, permitted),
         )?
         .ok_or(Error::Restricted)?;
-        let raw = self.read_json(response)?;
+        let raw = self.read_json(response, permitted)?;
         let wrapper = [b"{\"results\":".as_slice(), &raw, b"}"].concat();
         let doc = records::parse(&wrapper).map_err(|_| Error::Invalid)?;
         let rows = doc
@@ -1061,6 +1102,13 @@ struct GuardedHub<'a> {
     permitted: &'a dyn Fn() -> bool,
 }
 
+impl Drop for GuardedHub<'_> {
+    fn drop(&mut self) {
+        self.hub.stream = None;
+        self.hub.batch.clear();
+    }
+}
+
 impl RangeSource for GuardedHub<'_> {
     fn isolated_retry(&mut self, file: &RemoteFile) -> Result<()> {
         self.hub.isolated_retry(file)
@@ -1111,15 +1159,18 @@ impl Hub {
         }
         Ok(())
     }
-    fn open_permitted(
-        &mut self,
+    fn open_permitted<'a>(
+        &'a mut self,
         file: &RemoteFile,
         range: Range<u64>,
-        permitted: &dyn Fn() -> bool,
+        permitted: &'a dyn Fn() -> bool,
         exact: bool,
-    ) -> Result<Response<'_>> {
+    ) -> Result<Response<'a>> {
         if range.end <= range.start || range.end > file.size || !valid_repo(&file.repo) {
             return Err(Error::Invalid);
+        }
+        if !permitted() {
+            return Err(Error::Cancelled);
         }
         let path = file.request()?;
         if let Some(traffic) = &self.traffic
@@ -1170,6 +1221,7 @@ impl Hub {
                 match drive_payload(
                     &self.runtime,
                     self.traffic.as_ref(),
+                    permitted,
                     self.fetch_inner(&path, Some(whole.clone()), &self.attempts, false, permitted),
                 ) {
                     Ok(Some(response)) => break response,
@@ -1191,7 +1243,7 @@ impl Hub {
                 let mut body = self.body(r);
                 body.budget = self.budget.clone();
                 body.traffic = self.traffic.clone();
-                return Err(access::ignored_range(body));
+                return Err(access::ignored_range(body.guarded(permitted)));
             }
             if code == 200 {
                 if r.content_length() != Some(file.size) {
@@ -1219,7 +1271,7 @@ impl Hub {
             }
             body.budget = self.budget.clone();
             body.traffic = self.traffic.clone();
-            let body = access::inspect(body, requested, false)?;
+            let body = access::inspect(body.guarded(permitted), requested, false)?;
             if exact {
                 // A replacement ends at the requested boundary. The missing
                 // suffix, even if adjacent, needs a separate HTTP response.
@@ -1236,10 +1288,23 @@ impl Hub {
                     body: Box::new(body),
                 });
             }
-            self.stream = Some((path, range.start, body));
+            let (prefix, reader) = body.into_inner();
+            self.stream = Some((
+                path,
+                range.start,
+                Stream {
+                    prefix,
+                    body: reader.body,
+                },
+            ));
         }
         let (_, next, body) = self.stream.as_mut().ok_or(Error::Invalid)?;
         *next = range.end;
+        let body = (&mut body.prefix).chain(Reading {
+            checked_at: Instant::now(),
+            body: &mut body.body,
+            permitted,
+        });
         let stream: Box<dyn Read + '_> = if range.end == file.size {
             Box::new(body)
         } else {

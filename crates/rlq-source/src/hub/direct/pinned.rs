@@ -85,9 +85,12 @@ impl RangeSource<()> for Ranges<'_> {
         if !(s.permitted)() {
             return Err(Error::Replan);
         }
-        let mut r = drive_payload(&s.runtime, self.transfer.traffic.as_ref(), async {
-            request.send().await.map_err(|_| Error::Unavailable)
-        })
+        let mut r = drive_payload(
+            &s.runtime,
+            self.transfer.traffic.as_ref(),
+            s.permitted,
+            async { request.send().await.map_err(|_| Error::Unavailable) },
+        )
         .map_err(|e| {
             if e == Error::Unavailable {
                 Error::Interrupted
@@ -100,6 +103,7 @@ impl RangeSource<()> for Ranges<'_> {
             &mut r,
             &mut self.transfer.delay,
             self.transfer.traffic.as_ref(),
+            s.permitted,
         )?;
         let code = r.status().as_u16();
         match code {
@@ -107,13 +111,16 @@ impl RangeSource<()> for Ranges<'_> {
                 if validate(&r)? != (s.size, s.etag.clone()) {
                     return Err(Error::Replan);
                 }
-                return Err(crate::hub::access::ignored_range(Body {
-                    budget: Some(self.transfer.budget.clone()),
-                    traffic: self.transfer.traffic.clone(),
-                    runtime: s.runtime.clone(),
-                    response: r,
-                    pending: Default::default(),
-                }));
+                return Err(crate::hub::access::ignored_range(
+                    Body {
+                        budget: Some(self.transfer.budget.clone()),
+                        traffic: self.transfer.traffic.clone(),
+                        runtime: s.runtime.clone(),
+                        response: r,
+                        pending: Default::default(),
+                    }
+                    .guarded(s.permitted),
+                ));
             }
             206 => (),
             412 | 416 => return Err(Error::Replan),
@@ -138,7 +145,11 @@ impl RangeSource<()> for Ranges<'_> {
             response: r,
             pending: Default::default(),
         };
-        let body = Box::new(crate::hub::access::inspect(body, size, range.start == 0)?);
+        let body = Box::new(crate::hub::access::inspect(
+            body.guarded(s.permitted),
+            size,
+            range.start == 0,
+        )?);
         Ok(Response {
             status: code,
             range: actual,

@@ -188,7 +188,7 @@ fn send_once(
     if !permitted() {
         return Err(Error::Replan);
     }
-    let mut r = super::drive_payload(runtime, traffic, async {
+    let mut r = super::drive_payload(runtime, traffic, permitted, async {
         request.send().await.map_err(|e| {
             if e.is_timeout() || e.is_connect() {
                 Error::Interrupted
@@ -197,7 +197,7 @@ fn send_once(
             }
         })
     })?;
-    screen_response(runtime, &mut r, delay, traffic)?;
+    screen_response(runtime, &mut r, delay, traffic, permitted)?;
     Ok(r)
 }
 
@@ -206,10 +206,16 @@ fn screen_response(
     r: &mut reqwest::Response,
     delay: &mut Option<u64>,
     traffic: Option<&super::traffic::Traffic>,
+    permitted: &dyn Fn() -> bool,
 ) -> Result<()> {
     gate(r)?;
     if r.status().is_client_error() || r.status().is_server_error() {
-        super::drive_payload(runtime, traffic, super::access::error_body(r, false))?;
+        super::drive_payload(
+            runtime,
+            traffic,
+            permitted,
+            super::access::error_body(r, false),
+        )?;
     }
     if matches!(r.status().as_u16(), 408 | 429 | 500..=599) {
         *delay = header(r, h::RETRY_AFTER)?
@@ -412,7 +418,7 @@ impl<'a> FileSource<'a> {
             response: r,
             pending: Default::default(),
         };
-        let body = screened(body, self.size)?;
+        let body = screened(body.guarded(self.permitted), self.size)?;
         spec.receive(
             Response {
                 status: 200,

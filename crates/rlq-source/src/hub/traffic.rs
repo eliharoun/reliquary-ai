@@ -288,7 +288,7 @@ fn stalled_request_detects_clock_jump_without_restarting() -> Result<()> {
     let mut traffic = Traffic::new(Some("5MB/s"), None)?.ok_or(Error::Invalid)?;
     traffic.window = Some(Window((minute + 1440 - 30) % 1440, (minute + 30) % 1440));
     let starts = Cell::new(0);
-    let result: Result<()> = drive_payload(&rt, Some(&traffic), async {
+    let result: Result<()> = drive_payload(&rt, Some(&traffic), &|| true, async {
         starts.set(starts.get() + 1);
         let mut seen = traffic.last_sample.get().ok_or(Error::Invalid)?;
         seen.seconds -= 120;

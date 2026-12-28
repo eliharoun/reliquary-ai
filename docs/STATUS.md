@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through transport waits and authority checks (D513). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through in-flight transport checks (D514). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2238,3 +2238,7 @@ After 9a25acb the regression accepted a byte-identical replacement of an earlier
 ### 1.6 Stop transport waits when download authority is lost
 
 After f2502a5 the first TLS withdrawal trial timed out after five seconds during a 120-second server delay. Updated actions, source, traffic, resolver, TLS scenarios and SOURCES. The initial DNS filter selected zero tests without HTTPS. With HTTPS enabled 19 Hub tests passed, including resolver revocation and scheduled waiting. The disposable hub_scope, transfer_control, https_file, https_resume and parallel_faults suites exited 0. Rebuilt the fixture after preserving the public transfer method and reran all 15 hub_scope scenarios. Confirmed the normal debug CLI lacks the fixture port setting. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (370 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, real DNS and device qualification and all gates remain pending.
+
+### 1.6 Stop in-flight model responses after authority changes
+
+After 6ae234e the stalled metadata header trial timed out at five seconds. A separate 25 ms fragment trial reproduced the problem even after pending futures acquired checks. Updated Hub, direct, pinned range and traffic code, TLS tests and SOURCES. All 27 hub_scope cases exited as expected with no follow-up request, seal or durable checkpoint. Transfer control, HTTPS file and resume, parallel faults and checkpoint gaps passed on disposable loopback. Confirmed the normal CLI lacks the fixture port setting. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (370 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, live transport qualification, hardware tests and gates remain pending.
