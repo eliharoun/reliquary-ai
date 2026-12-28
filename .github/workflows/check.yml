@@ -22,7 +22,10 @@ jobs:
       - run: python3 tests/schema.py
       - run: cargo clippy --offline --workspace --locked --all-targets -- -D warnings
       - run: cargo build --workspace --offline --locked
-      - run: cargo test --workspace --offline --locked
+      # The watcher refuses inherited handles. Start Cargo with only standard
+      # streams and keep the extra-descriptor refusal case in the suite.
+      - name: Run locked workspace tests with runner descriptors closed
+        run: python3 -c "import subprocess; subprocess.run(['cargo', 'test', '--workspace', '--offline', '--locked'], close_fds=True, check=True)"
       - name: Install the private Cargo packages offline and test alias conflicts
         if: runner.os != 'Windows'
         run: python3 -B tests/cargo_package.py

@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through preview request checks (D443). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through CI descriptor isolation (D444). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -1958,3 +1958,7 @@ After 1d7514f the first native [x86_64](https://github.com/eliharoun/reliquary-a
 ### 1.11 Bind metadata retries to the preview profile and vault
 
 After 2126da8 a private TLS fixture observed another metadata request after replacing the vault. All ten hub_scope cases now stop before a follow-up, including three new preview substitutions. Private agent_save, pack_batch, family and https_file checks exited 0. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (344 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Hardware and gates remain pending.
+
+### 2.3 Start CI workspace tests without inherited runner descriptors
+
+After 5a2e188 direct workspace Cargo execution of f25 with an inherited descriptor for /dev/null exited 101 in the descriptor check. The revised CI command passed with the same extra descriptor. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (344 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native confirmation, hardware and gates remain pending.
