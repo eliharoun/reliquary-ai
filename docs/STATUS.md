@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through interrupted worker accounting (D487). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through private agent record verification (D488). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2134,3 +2134,7 @@ After e2fcce6 the Apple Silicon fixture launched /bin/echo with only the library
 ### 4.1 Retain the transfer reservation after worker profile loss
 
 After dc36a15 restoring a moved profile revived a rejected lease in the regression. Moving the profile or widening its permissions in the fixture now invalidates that lease even after restoration. All five stalled HTTPS cases in tests/agent_save.py retained their reservation without measurement or outcome. tests/delegation.py passed including quota races and detached cancellation. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (357 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Live client qualification, hardware and gates remain pending.
+
+### 4.1 Check private agent key and record identity through verification
+
+After f176d5c the regression rejected a byte-identical key replacement during verification, permission changes on the key or request and key loss during a nested missing-record lookup. An absent decision still returns NotFound with a stable key. Local HTTPS agent save and terminal delegation fixtures exited 0. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (358 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI for these changes, live clients, hardware and gates remain pending.

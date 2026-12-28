@@ -503,9 +503,11 @@ impl Directory {
             })
         };
         let before = observed()?;
-        let result = read(&file, before.len)?;
+        // A nested NotFound can mean an optional record is absent. Only
+        // report that absence while the enclosing identity is still valid.
+        let result = read(&file, before.len);
         ensure(observed()? == before)?;
-        Ok(result)
+        result
     }
     pub fn local_id(&self, create: bool) -> Result<uuid::Uuid> {
         self.private()?;
@@ -1560,9 +1562,12 @@ impl AgentRecord {
     }
 }
 impl Directory {
-    fn agent_key(&self, create: bool) -> Result<ed25519_dalek::SigningKey> {
+    fn with_agent_key<T>(
+        &self,
+        create: bool,
+        use_key: impl FnOnce(&ed25519_dalek::SigningKey) -> Result<T>,
+    ) -> Result<T> {
         self.require_local_write()?;
-        self.private()?;
         let mut secret = Zeroizing::new([0; 32]);
         let name = "agent-signing.key";
         let file = match self.read(name) {
@@ -1571,25 +1576,23 @@ impl Directory {
                 self.put_new(name, secret.as_ref())?;
                 self.read(name)?
             }
+            Err(Failure(io::ErrorKind::NotFound, ..)) => return Err(INVALID),
             result => result?,
         };
-        let meta = file.metadata()?;
-        ensure(
-            meta.uid() == rustix::process::geteuid().as_raw()
-                && meta.mode() & 0o077 == 0
-                && meta.len() == 32,
-        )?;
-        (&file).read_exact(secret.as_mut())?;
-        self.same(name, &file)?;
-        Ok(ed25519_dalek::SigningKey::from_bytes(&secret))
+        self.read_identity(name, file, 32, |mut input, len| {
+            ensure(len == 32)?;
+            input.read_exact(secret.as_mut())?;
+            use_key(&ed25519_dalek::SigningKey::from_bytes(&secret))
+        })
     }
     pub fn agent_put(&self, id: uuid::Uuid, kind: AgentRecord, body: &[u8]) -> Result<()> {
         use ed25519_dalek::Signer;
         ensure(!body.is_empty() && body.len() <= 16 << 20)?;
-        let key = self.agent_key(kind == AgentRecord::Request)?;
         let name = kind.name(id);
         let signed = [b"rlq-agent-v1\0".as_slice(), name.as_bytes(), b"\0", body].concat();
-        let signature = key.sign(&signed).to_bytes();
+        let signature = self.with_agent_key(kind == AgentRecord::Request, |key| {
+            Ok(key.sign(&signed).to_bytes())
+        })?;
         let data = [signature.as_slice(), body].concat();
         if kind == AgentRecord::Progress {
             self.verify()?;
@@ -1605,25 +1608,28 @@ impl Directory {
         }
     }
     pub fn agent_read(&self, id: uuid::Uuid, kind: AgentRecord) -> Result<Vec<u8>> {
-        let key = self.agent_key(false)?.verifying_key();
         let name = kind.name(id);
-        let file = self.read(&name)?;
-        let meta = file.metadata()?;
-        ensure(
-            meta.uid() == rustix::process::geteuid().as_raw()
-                && meta.mode() & 0o077 == 0
-                && (65..=(16 << 20) + 64).contains(&meta.len()),
-        )?;
-        let mut signature = [0; 64];
-        (&file).read_exact(&mut signature)?;
-        let mut body = vec![];
-        (&file).take((16 << 20) + 1).read_to_end(&mut body)?;
-        ensure(body.len() as u64 + 64 == meta.len())?;
-        self.same(&name, &file)?;
-        let signed = [b"rlq-agent-v1\0".as_slice(), name.as_bytes(), b"\0", &body].concat();
-        key.verify_strict(&signed, &ed25519_dalek::Signature::from_bytes(&signature))
-            .map_err(|_| INVALID)?;
-        Ok(body)
+        self.with_agent_key(false, |key| {
+            self.read_identity(
+                &name,
+                self.read(&name)?,
+                (16 << 20) + 64,
+                |mut file, len| {
+                    ensure(len >= 65)?;
+                    let mut signature = [0; 64];
+                    file.read_exact(&mut signature)?;
+                    let mut body = vec![];
+                    file.take(len - 64).read_to_end(&mut body)?;
+                    ensure(body.len() as u64 + 64 == len)?;
+                    let signed =
+                        [b"rlq-agent-v1\0".as_slice(), name.as_bytes(), b"\0", &body].concat();
+                    key.verifying_key()
+                        .verify_strict(&signed, &ed25519_dalek::Signature::from_bytes(&signature))
+                        .map_err(|_| INVALID)?;
+                    Ok(body)
+                },
+            )
+        })
     }
 }
 
@@ -1709,21 +1715,23 @@ impl Directory {
     pub fn launch_proof(&self, id: uuid::Uuid) -> Result<[u8; 64]> {
         use ed25519_dalek::Signer;
         let file = self.read(&AgentRecord::Claimed.name(id))?;
-        Ok(self
-            .agent_key(false)?
-            .sign(&self.launch_message(id, &file, Stamp::read(&file)?)?)
-            .to_bytes())
+        self.with_agent_key(false, |key| {
+            Ok(key
+                .sign(&self.launch_message(id, &file, Stamp::read(&file)?)?)
+                .to_bytes())
+        })
     }
     pub fn worker_lease(&self, id: uuid::Uuid, proof: [u8; 64]) -> Result<WorkerLease> {
         let file = self.read(&AgentRecord::Claimed.name(id))?;
         let stamp = Stamp::read(&file)?;
-        self.agent_key(false)?
-            .verifying_key()
-            .verify_strict(
-                &self.launch_message(id, &file, stamp)?,
-                &ed25519_dalek::Signature::from_bytes(&proof),
-            )
-            .map_err(|_| INVALID)?;
+        self.with_agent_key(false, |key| {
+            key.verifying_key()
+                .verify_strict(
+                    &self.launch_message(id, &file, stamp)?,
+                    &ed25519_dalek::Signature::from_bytes(&proof),
+                )
+                .map_err(|_| INVALID)
+        })?;
         let lease = WorkerLease {
             lock: ExclusiveFile::acquire(file)?,
             stamp,
@@ -2172,5 +2180,44 @@ fn profile_reads_recheck_named_record() -> std::result::Result<(), Box<dyn std::
         }
     }
     std::fs::remove_dir(path)?;
+    Ok(())
+}
+
+#[test]
+fn agent_key_must_remain_current_during_record_verification()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::PermissionsExt;
+    let base = std::env::temp_dir().canonicalize()?;
+    let name = super::temporary()?;
+    let root = base.join(&name);
+    let dir = Directory::absolute(&base)?.mkdir(&name)?;
+    let id = uuid::Uuid::now_v7();
+    dir.agent_put(id, AgentRecord::Request, b"request")?;
+    let key = root.join("agent-signing.key");
+    let record = root.join(AgentRecord::Request.name(id));
+    let result = dir.with_agent_key(false, |_| {
+        let body = dir.agent_read(id, AgentRecord::Request)?;
+        dir.put_new("replacement", &std::fs::read(&key)?)?;
+        std::fs::rename(root.join("replacement"), &key)?;
+        Ok(body)
+    });
+    assert_eq!(result, Err(INVALID));
+    for file in [&key, &record] {
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o640))?;
+        assert!(dir.agent_read(id, AgentRecord::Request).is_err());
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600))?;
+    }
+    assert_eq!(dir.agent_read(id, AgentRecord::Request)?, b"request");
+    assert!(matches!(
+        dir.agent_read(id, AgentRecord::Decision),
+        Err(Failure(io::ErrorKind::NotFound, ..))
+    ));
+    let missing = dir.with_agent_key(false, |_| {
+        std::fs::remove_file(&key)?;
+        dir.read("absent")
+    });
+    assert!(matches!(missing, Err(e) if e == INVALID));
+    assert_eq!(dir.agent_read(id, AgentRecord::Decision), Err(INVALID));
+    std::fs::remove_dir_all(root)?;
     Ok(())
 }
