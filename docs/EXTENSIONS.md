@@ -247,7 +247,10 @@ exists. A cancellation alone cannot prove that no bytes arrived.
 
 Recheck the held lease during preflight, at the decision, at transfer
 callbacks, during stalled HTTPS reads and before measurement and outcome
-recording. Status and interrupted accounting check the signed start against
+recording. A failed lease check in either the monitor or the worker invalidates
+that lease for the rest of the job. Restoring a moved profile or correcting
+its permissions cannot make a partial byte count safe to settle.
+Status and interrupted accounting check the signed start against
 the claimed file. If that file changes, retain the reservation for review.
 A copied claim does not establish that a lock has been released. No portable
 record or model signature is affected.

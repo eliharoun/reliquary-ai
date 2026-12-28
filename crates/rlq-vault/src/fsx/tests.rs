@@ -633,3 +633,45 @@ fn checkpoint_keeps_private_data_and_original_sidecar() -> Result<(), Box<dyn st
     }
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn worker_profile_loss_is_permanent_for_the_active_lease() -> Result<(), Box<dyn std::error::Error>>
+{
+    use std::os::unix::fs::PermissionsExt;
+    let base = std::env::temp_dir().canonicalize()?;
+    let name = temporary()?;
+    let root = base.join(&name);
+    let dir = Directory::absolute(&base)?.mkdir(&name)?;
+    for moved in [true, false] {
+        let id = uuid::Uuid::now_v7();
+        dir.agent_put(id, AgentRecord::Request, b"request")?;
+        dir.agent_put(id, AgentRecord::Claimed, b"claim")?;
+        let lease = dir.worker_lease(id, dir.launch_proof(id)?)?;
+        lease.begin_apply(&dir)?;
+        let other = root.with_extension("moved");
+        if moved {
+            fs::rename(&root, &other)?;
+        } else {
+            fs::set_permissions(&root, fs::Permissions::from_mode(0o750))?;
+        }
+        let refused = std::thread::scope(|scope| {
+            scope
+                .spawn(|| lease.verify(&dir).is_err())
+                .join()
+                .is_ok_and(|v| v)
+        });
+        if moved {
+            fs::rename(&other, &root)?;
+        } else {
+            fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
+        }
+        assert!(refused);
+        assert!(lease.verify(&dir).is_err());
+        drop(lease);
+        assert!(dir.worker_started(id)?);
+        assert!(!dir.worker_running(id)?);
+    }
+    fs::remove_dir_all(root)?;
+    Ok(())
+}

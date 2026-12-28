@@ -1635,6 +1635,7 @@ pub struct WorkerLease {
     id: uuid::Uuid,
     stamp: Stamp,
     profile: Object,
+    rejected: std::sync::OnceLock<()>,
     started: std::sync::OnceLock<(File, Stamp)>,
     applying: std::sync::OnceLock<(File, Stamp)>,
 }
@@ -1659,7 +1660,18 @@ impl WorkerLease {
         self.bind(dir, AgentRecord::Decision, b"applying", &self.applying)
     }
     pub fn verify(&self, dir: &Directory) -> Result<()> {
-        dir.verify()?;
+        // A callback may already have received bytes when it loses the
+        // profile. Neither the monitor nor the worker may later settle a
+        // partial measurement just because the original name returned.
+        ensure(self.rejected.get().is_none())?;
+        if let Err(error) = self.inspect(dir) {
+            let _ = self.rejected.set(());
+            return Err(error);
+        }
+        ensure(self.rejected.get().is_none())
+    }
+    fn inspect(&self, dir: &Directory) -> Result<()> {
+        dir.private()?;
         dir.check_private_file(&AgentRecord::Claimed.name(self.id), &self.lock.0)?;
         for (kind, held) in [
             (AgentRecord::Started, &self.started),
@@ -1717,6 +1729,7 @@ impl Directory {
             stamp,
             profile: self.identity(),
             id,
+            rejected: Default::default(),
             started: Default::default(),
             applying: Default::default(),
         };

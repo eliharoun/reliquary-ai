@@ -196,7 +196,9 @@ def changed_authority(root,server,change):
                     pass
                 else:
                     raise AssertionError("No active claim")
-                if change=="claim":
+                if change=="profile":
+                    home.chmod(0o710)
+                elif change=="claim":
                     copy.replace(path)
                     call("get_job",job,True)
                 else:
@@ -217,14 +219,17 @@ def changed_authority(root,server,change):
                         time.sleep(.04)
             assert not list((drive/"models").glob("*/*"))
             assert not (home/f"agent-{pid}.outcome").exists()
+            assert not (home/f"agent-{pid}.measured").exists()
             assert json.loads((home/"usage.json").read_bytes())["outstanding"][pid]==2*len(BODY)
             assert server.payloads==1
         finally:
+            if change=="profile":
+                home.chmod(0o700)
             server.resume.set()
     print("Stalled worker stopped with reservation retained:",change)
 
 if __name__=="__main__":
-    for change in ("remove","replace","start","claim"):
+    for change in ("remove","replace","start","claim","profile"):
         with fixture() as (root,s):
             changed_authority(root,s,change)
     with fixture() as (root,s):

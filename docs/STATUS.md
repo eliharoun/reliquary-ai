@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through macOS engine execution restrictions (D486). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through interrupted worker accounting (D487). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2130,3 +2130,7 @@ After ad327bd the synthetic Linux regression accepted a missing USB type before 
 ### 2.5 Restrict macOS sandbox execution to the selected program
 
 After e2fcce6 the Apple Silicon fixture launched /bin/echo with only the library grant. The same attempt now fails with empty stdout while /usr/bin/true runs under its program grant. F25 and the separately invoked supervised gateway socket test passed. Engine gateway-http all-targets checks passed for Intel Mac and both Linux targets. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (356 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. The native Intel loader observation, independent runtime qualification, hardware and all gates remain pending.
+
+### 4.1 Retain the transfer reservation after worker profile loss
+
+After dc36a15 restoring a moved profile revived a rejected lease in the regression. Moving the profile or widening its permissions in the fixture now invalidates that lease even after restoration. All five stalled HTTPS cases in tests/agent_save.py retained their reservation without measurement or outcome. tests/delegation.py passed including quota races and detached cancellation. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (357 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Live client qualification, hardware and gates remain pending.
