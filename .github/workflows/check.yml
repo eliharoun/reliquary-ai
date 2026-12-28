@@ -42,7 +42,7 @@ jobs:
       - name: Check offline signature and publisher requirements
         if: runner.os == 'macOS'
         run: cargo test --offline --locked -p rlq-engine --lib offline_signature_contract -- --ignored
-      - name: Qualify the draft checksum instructions under Windows PowerShell
+      - name: Verify the vault checksum instructions under Windows PowerShell
         if: runner.os == 'Windows'
         run: python tests/windows_checksums.py
       - name: Exercise the Windows launcher with a disposable argument checker

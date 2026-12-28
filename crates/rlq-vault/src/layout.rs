@@ -56,9 +56,14 @@ impl Vault {
         let data = serde_json::json!({"format":1,"vault_id":Uuid::now_v7(),"name":name,
  "created_at":jiff::Timestamp::now().to_string(),"public_key":identity.public_key(),
  "also_trusted":[],"min_reader":1});
-        root.child("recovery")?.put_new(
+        let recovery = root.child("recovery")?;
+        recovery.put_new(
             "README.txt",
             include_bytes!("../../../locales/en/recovery.txt"),
+        )?;
+        recovery.put_new(
+            "VERIFY-WINDOWS.txt",
+            include_bytes!("../../../locales/en/verify-windows.txt"),
         )?;
         root.put_new("START-HERE.txt", start_here)?;
         control.put_new("vault.json", data.to_string().as_bytes())?;

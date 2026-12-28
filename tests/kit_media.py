@@ -35,6 +35,14 @@ def command(binary,vault,env):
     return invoke
 
 
+def check_guide(vault):
+    guide = vault/"recovery"/"VERIFY-WINDOWS.txt"
+    assert "recovery/VERIFY-WINDOWS.txt" in (vault/"START-HERE.txt").read_text()
+    expected = Path(__file__).resolve().parents[1]/"locales/en/verify-windows.txt"
+    assert guide.read_bytes() == expected.read_bytes()
+    assert not guide.is_symlink() and not guide.stat().st_mode & 0o111
+
+
 def exercise(binary, media, key, root, target):
     vault=root/"vault"
     env=dict(RELIQUARY_OFFLINE="1", HOME=str(root), RELIQUARY_HOME=str(root/"state"))
@@ -59,6 +67,7 @@ def exercise(binary, media, key, root, target):
     (media/"kit.json").write_bytes(old)
     assert not vault.exists()
     invoke(*run,*create)
+    check_guide(vault)
     installed,=(vault/"recovery").glob("kit-*")
     assert {p.name for p in installed.iterdir()}=={"kit.json","kit.sig","kit.tar.gz"}
     assert not (installed/"kit.tar.gz").stat().st_mode & 0o111
@@ -77,6 +86,7 @@ def add_to_existing(binary,media,key,root):
     installed,=(root/"vault"/"recovery").glob("kit-*")
     invoke=command(binary,vault,env)
     invoke("vault","create","--yes")
+    check_guide(vault)
     add=["vault","add-kit",*flags]
     recovery=vault/"recovery"
     invoke(*add,"--dry-run")

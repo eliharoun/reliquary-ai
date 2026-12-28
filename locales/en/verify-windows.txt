@@ -1,6 +1,7 @@
-WINDOWS CHECKSUM GUIDE - QUALIFICATION DRAFT
+WINDOWS CHECKSUM GUIDE
 
-This draft still needs testing on Windows 10 with Windows PowerShell 5.1.
+Tested with Windows PowerShell 5.1 on Windows Server 2022.
+Windows 10 testing is still pending.
 Use a private, stationary, read-only test copy on a local drive. Keep other
 programs from changing it. Do not run commands supplied by a model.
 Use instructions you verified independently of the drive under test.

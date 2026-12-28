@@ -85,7 +85,16 @@ def install(work, env):
     names = {"rlq", "reliquary"}
     assert {f.name for f in (prefix/"bin").iterdir()} == names
     hashes = {name:check(prefix/"bin"/name) for name in names}
-    print("Both default command names passed", flush=True)
+    vault = work/"guide-vault"
+    subprocess.run([prefix/"bin/rlq", "--vault", vault, "vault", "create", "--yes"],
+                   cwd=work, env=dict(HOME=str(work), RELIQUARY_HOME=str(work/"profile"),
+                                      RELIQUARY_OFFLINE="1"), check=True, timeout=30,
+                   capture_output=True)
+    guide = vault/"recovery/VERIFY-WINDOWS.txt"
+    assert guide.read_bytes() == (ROOT/"locales/en/verify-windows.txt").read_bytes()
+    assert "recovery/VERIFY-WINDOWS.txt" in (vault/"START-HERE.txt").read_text()
+    assert not guide.is_symlink() and not guide.stat().st_mode & 0o111
+    print("Both default command names and vault checksum guide passed", flush=True)
     for occupied, chosen in (("reliquary", "rlq"), ("rlq","reliquary")):
         root = work/occupied
         folder = root/"bin"

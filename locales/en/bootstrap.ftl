@@ -116,6 +116,8 @@ start = This drive holds local archives saved with Reliquary-ai.
     Open models, choose a version and open files. Never run scripts found there.
     In a model folder run sha256sum -c SHA256SUMS on Linux or
     shasum -a 256 -c SHA256SUMS on macOS. Keep a second checked copy.
+    On Windows, read recovery/VERIFY-WINDOWS.txt. Compare it with a
+    separately trusted copy before using any commands.
     Read recovery/README.txt for recovery and independent evidence instructions.
     Vault creation does not install a recovery program. Keep a trusted copy
     of rlq-recover and exported evidence separately on healthy storage.

@@ -18,7 +18,8 @@ ASSETS = {
                     "crates/rlq-actions/chat/chat.css", "data/licences.toml", "data/models.toml", "data/helpers.json", "evals/ask/v1.yaml",
                     "locales/en/bootstrap.ftl", "locales/en-XA/bootstrap.ftl"),
     "rlq-engine": ("locales/en/gateway.ftl", "tests/contracts/llama-2026-12-25.json"),
-    "rlq-vault": ("locales/en/archive.ftl", "locales/en/recovery.txt", "docs/repair-vectors.json",
+    "rlq-vault": ("locales/en/archive.ftl", "locales/en/recovery.txt", "locales/en/verify-windows.txt",
+                  "docs/repair-vectors.json",
                   "fuzz/seeds/record"),
 }
 

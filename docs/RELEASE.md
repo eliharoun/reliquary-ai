@@ -75,6 +75,13 @@ A checksum confirms matching bytes. It cannot tell you who to trust.
 Keep independent verification records away from this drive.
 ```
 
+New vaults include the Windows checksum guide as plain text in the recovery
+folder. The private rehearsal includes the same bytes as VERIFY-WINDOWS.txt
+in the signed kit inventory and in its offline source. Verify the guide
+independently before use. Creating a vault does not install PowerShell or
+execute the instructions. Windows Server 2022 passed the Windows PowerShell
+5.1 examples. Windows 10 qualification is pending.
+
 Windows instructions must work with the built-in Get-FileHash -Algorithm SHA256 -LiteralPath command. Show a single-file comparison and a tested all-files method reading UTF-8, preserving paths containing spaces, validating containment and rejecting malformed or missing lines, links, missing files and mismatches with a nonzero result. Never execute values read from a manifest. Test with a non-ASCII filename on the minimum target PowerShell version.
 
 From Stage 2 prepend instructions for double-clicking Start on Windows.cmd or Start on Mac.command and running `sh start-on-linux.sh` on Linux. Describe independent verification, warnings shown by the OS, compatible hosts, supported engine folders and manual use without the main program. Never direct users to disable OS protections.

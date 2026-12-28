@@ -28,12 +28,12 @@ def run(*args, **kw):
     return subprocess.run(args, check=True, **kw)
 
 
-def copy_new(file, dest):
+def copy_new(file, dest, *, executable=False):
     if file.is_symlink() or not file.is_file():
         raise ValueError(file)
     with file.open("rb") as src, dest.open("xb") as dst:
         shutil.copyfileobj(src, dst)
-    dest.chmod(0o700)
+    dest.chmod(0o700 if executable else 0o600)
 
 
 def digest(file):
@@ -118,8 +118,8 @@ def cargo_installer(env):
 
 def prepare():
     for tree in ("crates", "locales", "fuzz/seeds"):
-        # Keep the unqualified Windows instructions out of distributed media.
-        shutil.copytree(ROOT/tree, SOURCE/tree, ignore=shutil.ignore_patterns("verify-windows.txt"))
+        shutil.copytree(ROOT/tree, SOURCE/tree)
+    copy_new(SOURCE/"locales/en/verify-windows.txt", KIT/"VERIFY-WINDOWS.txt")
     for file in ("data/models.toml", "data/licences.toml", "data/helpers.json", "evals/ask/v1.yaml", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "LICENSE",
                  "README.md", "SECURITY.md", "CHANGELOG.md", "docs/REPAIR.md", "docs/VAULT-FORMAT.md",
                  "docs/repair-vectors.json", "tests/contracts/llama-2026-12-25.json", "tests/contracts/hub-2026-12-24.jsonl"):
@@ -146,7 +146,7 @@ def prepare():
     assert all(n not in tree for n in (b"reqwest ", b"rustls ", b"tokio "))
     run(CARGO, "build", "--frozen", "--release", "-p", "rlq-cli", "--no-default-features",
         "--bin", "rlq-recover", cwd=SOURCE, env=env)
-    copy_new(BUILT/"rlq-recover", KIT/"rlq-recover")
+    copy_new(BUILT/"rlq-recover", KIT/"rlq-recover", executable=True)
     run(CARGO, "build", "--frozen", "--release", "-p", "rlq-cli",
         "--bin", "rlq", "--bin", "reliquary", cwd=SOURCE, env=env)
     assert digest(BUILT/"rlq-recover") == digest(KIT/"rlq-recover")
@@ -235,7 +235,10 @@ def sign_test(target):
                 data = file.read()
                 assert data == (OUT/member.name).read_bytes()
                 (root/member.name).write_bytes(data)
-        assert not entries
+        guide = "kit/VERIFY-WINDOWS.txt"
+        assert not entries and guide in seen
+        assert archive.extractfile(guide).read() == (ROOT/"locales/en/verify-windows.txt").read_bytes()
+        assert not archive.getmember(guide).mode & 0o111
         with (root/"artifacts.json").open("rb") as stream:
             run("ssh-keygen", "-Y", "verify", "-f", allowed, "-I", "fixture",
                 "-n", "rlq-rehearsal", "-s", root/"artifacts.json.sig", stdin=stream)
@@ -244,6 +247,7 @@ def sign_test(target):
         media=OUT/"offline-media"
         media.mkdir()
         copy_new(OUT/"local-kit.tar.gz",media/"kit.tar.gz")
+        assert not (media/"kit.tar.gz").stat().st_mode & 0o111
         key=kit_media.sign(media,target)
         (OUT/"independent-kit-key.txt").write_text(key+"\n")
         with tempfile.TemporaryDirectory() as tmp:
@@ -269,6 +273,7 @@ def recovery_test(root):
             stdout=subprocess.PIPE, timeout=90)
 
     main("vault", "create")
+    kit_media.check_guide(vault)
     assert "recovery/README.txt" in (vault/"START-HERE.txt").read_text()
     assert (vault/"recovery/README.txt").read_bytes() == (SOURCE/"locales/en/recovery.txt").read_bytes()
     main("save", source)
@@ -357,7 +362,7 @@ def native_package(key, allowed):
         alias = dest/"alias-only"
         alias.mkdir()
         (alias/"reliquary").write_bytes(b"existing")
-        copy_new(dest/"rlq", alias/"rlq")
+        copy_new(dest/"rlq", alias/"rlq", executable=True)
         run(alias/"rlq", "--version", env={}, cwd=alias)
         assert (alias/"reliquary").read_bytes() == b"existing"
     print("Private native", package.name, digest(package), flush=True)
@@ -368,11 +373,11 @@ def collisions():
         dest = Path(root)
         for name in NAMES:
             path = dest/name
-            copy_new(BUILT/name, path)
+            copy_new(BUILT/name, path, executable=True)
             run(path, "--version", env={})
             before = digest(path)
             try:
-                copy_new(KIT/"rlq-recover", path)
+                copy_new(KIT/"rlq-recover", path, executable=True)
             except FileExistsError:
                 assert before == digest(path)
             else:
@@ -380,7 +385,7 @@ def collisions():
             link = dest/(name+".link")
             link.symlink_to(path)
             try:
-                copy_new(BUILT/name, link)
+                copy_new(BUILT/name, link, executable=True)
             except FileExistsError:
                 assert link.is_symlink() and digest(path) == before
             else:
