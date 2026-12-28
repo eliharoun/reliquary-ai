@@ -711,7 +711,7 @@ fn serve_fixture(key: &str) -> Test {
     Ok(())
 }
 #[cfg(feature = "gateway-http")]
-mod forward;
+pub(super) mod forward;
 #[cfg(feature = "gateway-http")]
 fn check_health(job: Job, mode: &str) -> Test {
     use crate::health::Reason;

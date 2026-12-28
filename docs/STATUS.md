@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through client installer preflight tests (D448). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through deterministic stream cancellation (D449). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -1978,3 +1978,7 @@ After cd40094 a private TLS server received a second search after vault replacem
 ### 4.2 Test client configuration with an independently installed binary
 
 After ff46225 tests/client_install.py passed locally with a deliberate alias and both disposable clients. The [ARM64 runner](https://github.com/eliharoun/reliquary-ai/actions/runs/52254876683/job/161594499407) originally stopped before approval, consistent with the reproduced alias refusal. Format, policy, schema, three Clippy configurations, build, archive, formula, language, diff and cargo deny exited 0. Locked workspace tests exited 101 in the unrelated f25 stream cancellation assertion at forward.rs line 182, also seen on Linux x86_64. Workspace rerun, native installer verification, hardware and gates remain pending.
+
+### 2.3 Distinguish cancellation from a held key prefix
+
+After c86765b the original frame ended in a possible key prefix for keys beginning with e. Both local and Linux x86_64 f25 had failed waiting for that frame. The regression and f25 passed locally, as did the separate supervised socket test. Engine type checks passed on both Linux targets and Intel macOS. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (345 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native reruns, hardware and gates remain pending.

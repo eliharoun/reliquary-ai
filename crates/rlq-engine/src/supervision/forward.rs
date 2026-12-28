@@ -396,3 +396,24 @@ fn split_text_echo_and_benign_overlap() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn cancellation_frame_cannot_end_in_a_key_prefix() -> io::Result<()> {
+    for first in "0123456789abcdef".chars() {
+        let key = format!("{first}{}", "a".repeat(63));
+        let mut prefix = 0;
+        for (frame, held) in [
+            ("data: {\"text\":\"one\"}", usize::from(first == 'e')),
+            (super::tests::forward::CANCEL_FRAME.trim_end(), 0),
+        ] {
+            assert!(!check_stream_event(
+                frame.as_bytes(),
+                &key,
+                "/v1/completions",
+                &mut prefix
+            )?);
+            assert_eq!(prefix, held);
+        }
+    }
+    Ok(())
+}

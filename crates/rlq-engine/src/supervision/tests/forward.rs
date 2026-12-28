@@ -3,6 +3,10 @@ use crate::gateway::{Denied, Dispatch, http::Reply};
 use axum::body::to_bytes;
 use std::{io::Read, os::unix::net::UnixListener, sync::Arc};
 
+// The peer waits for disconnect without sending another frame. End on
+// punctuation so no random hex key can make this event wait for more text.
+pub(in crate::supervision) const CANCEL_FRAME: &str = "data: {\"text\":\"one!\"}\n\n";
+
 fn stream_mode(mode: &str) -> bool {
     matches!(
         mode,
@@ -80,7 +84,8 @@ pub(super) fn serve(socket: UnixListener, key: &str) -> Test {
             }
             "extra" => "data: [DONE]\n\ndata: {}\n\n".into(),
             "truncated" => "data: [DONE]\n\n".into(),
-            "early-eof" | "cancel" => "data: {\"text\":\"one\"}\n\n".into(),
+            "early-eof" => "data: {\"text\":\"one\"}\n\n".into(),
+            "cancel" => CANCEL_FRAME.into(),
             _ => "{}".into(),
         };
         let n = body.len()
@@ -285,14 +290,14 @@ pub(super) async fn session(mut job: Job) -> Test {
             let mut reply = String::new();
             if mode == "cancel" {
                 let mut buf = [0; 1024];
-                while !reply.contains("one") && reply.len() < 4096 {
+                while !reply.contains("one!") && reply.len() < 4096 {
                     let n = conn.read(&mut buf).await?;
                     if n == 0 {
                         break;
                     }
                     reply.push_str(std::str::from_utf8(buf.get(..n).ok_or("buffer")?)?);
                 }
-                assert!(reply.contains("one"));
+                assert!(reply.contains("one!"));
                 let mut busy = TcpStream::connect(address).await?;
                 busy.write_all(request.as_bytes()).await?;
                 let mut refusal = String::new();
