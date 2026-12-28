@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through runtime cache authority (D500). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through conversion-kit write checks (D501). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2186,3 +2186,7 @@ After 299944f the signed bundle test stopped at source, repair, extraction and t
 ### 2.1 Bind runtime cache creation and reuse to reviewed source files
 
 After edb6fbe the cache unit test rejected a byte-identical replacement and stopped a revoked copy before promotion. macho_inventory.py and cross_inventory.py passed signed Mach-O, ELF and PE fixtures with both CLI names, private cache reuse and cleanup. No fixture program ran. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (363 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, trusted launches, physical trials and all gates remain pending.
+
+### 3.6 Recheck conversion kit approval through data and repair writes
+
+After de17d00 the new manifest-stop regression failed before the fix. Manifest, first payload bytes and repair refusal cases now pass. conversion_kit.py and shrink.py exited 0 against inert fixtures. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (363 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Trusted live conversion, derived sealing, hardware and all gates remain pending.

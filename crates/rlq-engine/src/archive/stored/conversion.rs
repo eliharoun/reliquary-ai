@@ -346,6 +346,22 @@ impl<'a> ConversionPlan<'a> {
         out: &Directory,
         guard: impl Fn() -> Result<(), Failure>,
     ) -> Result<ConversionEvidence, Failure> {
+        // Preserve the caller's refusal even when the filesystem callback
+        // crosses an encoder or copy operation.
+        let refused = std::cell::Cell::new(None);
+        self.stage_guarded(out, &|| {
+            guard().map_err(|error| {
+                refused.set(Some(error));
+                rlq_vault::fsx::Failure::io(std::io::ErrorKind::InvalidData)
+            })
+        })
+        .map_err(|error| refused.take().unwrap_or(error))
+    }
+    fn stage_guarded(
+        &self,
+        out: &Directory,
+        guard: StageGuard<'_>,
+    ) -> Result<ConversionEvidence, Failure> {
         guard()?;
         out.require_local_write()?;
         self.current()?;
@@ -356,8 +372,9 @@ impl<'a> ConversionPlan<'a> {
         if self.peak(unit)? > free {
             return Err(Failure::Space);
         }
-        out.put_new("conversion.json", &self.raw)?;
-        out.put_new("conversion.json.sig", &self.sig)?;
+        out.put_new_guarded("conversion.json", &self.raw, guard)?;
+        out.put_new_guarded("conversion.json.sig", &self.sig, guard)?;
+        guard()?;
         let dest = out.mkdir("payload")?;
         for (name, m) in &self.kit.files {
             guard()?;
@@ -365,10 +382,10 @@ impl<'a> ConversionPlan<'a> {
             if self.stamps.get(name) != Some(&Stamp::read(&f)?) {
                 return Err(Payload);
             }
-            dest.copy_private_data(name, f, m.size, &m.sha256)?;
+            dest.copy_private_data_guarded(name, f, m.size, &m.sha256, guard)?;
         }
         guard()?;
-        let proof = self.kit.assets()?.protect(out)?;
+        let proof = self.kit.assets()?.protect_guarded(out, guard)?;
         proof.verify(out)?;
         let verified = verify_conversion(
             out,

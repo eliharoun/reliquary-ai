@@ -212,7 +212,9 @@ impl Context {
             let invalid = Failure::io(ErrorKind::InvalidData);
             let authority = || {
                 (approval.verify_profile)().map_err(|_| invalid)?;
-                if Timestamp::now().as_second() >= p.expires_at
+                let now = Timestamp::now().as_second();
+                if now < p.created_at
+                    || now >= p.expires_at
                     || Directory::absolute(&self.vault)?.identity() != v.root.identity()
                     || Directory::absolute(path)?.identity() != root.identity()
                 {

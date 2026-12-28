@@ -59,6 +59,31 @@ fn private_kit_requires_signed_source_and_all_pins() -> Result<(), Failure> {
     let aborted = root.mkdir("aborted")?;
     assert!(review()?.stage(&aborted, || Err(Payload)).is_err());
     assert!(aborted.entries()?.is_empty());
+    for (name, trigger, absent) in [
+        ("manifest-stop", "conversion.json", "conversion.json.sig"),
+        ("member-stop", "payload/LICENSE", "repair"),
+        ("repair-stop", "repair/index.bin", "SHA256SUMS"),
+    ] {
+        let staged = root.mkdir(name)?;
+        let folder = base.join(name);
+        let result = review()?.stage(&staged, || {
+            if folder.join(trigger).exists() {
+                Err(Authentication)
+            } else {
+                Ok(())
+            }
+        });
+        assert!(matches!(result, Err(Authentication)), "{name}");
+        assert!(!folder.join(absent).exists(), "{name}");
+        if name == "member-stop" {
+            assert_eq!(
+                std::fs::metadata(folder.join(trigger))
+                    .map_err(|_| Payload)?
+                    .len(),
+                0
+            );
+        }
+    }
     for name in [
         "payload/python.tar.gz",
         "payload/test_pkg.LICENSE",
