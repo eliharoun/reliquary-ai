@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through Windows recovery guide distribution (D482). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through isolated standalone recovery test (D483). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2114,3 +2114,7 @@ After 9200214 the host ID regression reproduced acceptance of mode 0644. Two fsx
 ### 1.12 Include the verified PowerShell guide in vaults and recovery media
 
 [Windows Server 2022 job 161715638566](https://github.com/eliharoun/reliquary-ai/actions/runs/52291415749/job/161715638566) passed the PowerShell 5.1 examples and both launcher paths on 8609fad. Compared both command blocks byte for byte. After a2a7535 the creation test first failed on the missing guide. A pre-build language check lacked the cleaned CLI and passed after rebuilding. The first rehearsal rejected an executable guide. Corrected the copy mode and reran the full offline rehearsal. Private Apple Silicon kit 451cae453a824d9b16e9c29cb51e88fdfcd5c49d27d5a502a6318d6cf2c0ac6b passed test signature, extraction, standalone recovery and media installation. Package tests passed for offline registry-format installs, both commands, occupied names and guide content. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (354 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Windows 10, cross-platform builds of this revision, release signatures, hardware and gates remain pending.
+
+### 1.12 Isolate the copied recovery executable from concurrent test launches
+
+[Linux x64 job 161720617655](https://github.com/eliharoun/reliquary-ai/actions/runs/52292923553/job/161720617655) reported ExecutableFileBusy in standalone_recovery. A transient writable copy handle inherited during concurrent launches is a possible cause. All four sibling tests and five consecutive isolated trials passed on Apple Silicon. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (354 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Linux confirmation, hardware and gates remain pending.
