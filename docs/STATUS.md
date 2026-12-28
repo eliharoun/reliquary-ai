@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through Windows checksum guide diagnostics (D465). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through cancellation fixture synchronization (D466). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2046,3 +2046,7 @@ An initial import check failed during extraction. The corrected local TLS family
 ### 1.12 Identify Windows checksum failures without disclosing paths
 
 [Windows on daeb30a](https://github.com/eliharoun/reliquary-ai/actions/runs/52280471866/job/161679246563) passed the drive-error test, program junction checks and offline verifier, then rejected the valid PowerShell checksum case. Extraction and construction of 18 fixtures passed locally, without PowerShell. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (349 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. The native failure is unresolved pending Windows PowerShell 5.1 execution, hardware and gates remain pending.
+
+### 4.1 Wait for the cancelled worker before mutating the test ledger
+
+Linux x64 job 161677434643 rejected the first approval after immediate cancellation. The fixture could edit usage while a detached worker was still active. tests/delegation.py now waits for lease release and checks unchanged accounting. Production locks, cancellation and approval checks are unchanged. Three consecutive local delegation runs exited 0. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (349 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Linux confirmation of the suspected race, hardware trials and gates remain pending.

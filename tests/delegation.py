@@ -1,4 +1,5 @@
 """A real terminal, a private disposable vault and untrusted stdio clients."""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,23 @@ import time
 from contextlib import contextmanager
 
 BIN = Path("target/debug/rlq").resolve()
+
+def wait_for_worker_exit(home, plan):
+    # Cancellation wins the decision immediately. Wait for the detached
+    # worker to release its lease before editing its accounting fixture.
+    started = home / f"agent-{plan}.started"
+    deadline = time.monotonic() + 10
+    with (home / f"agent-{plan}.claimed").open("rb") as claim:
+        while time.monotonic() < deadline:
+            if started.exists():
+                try:
+                    fcntl.flock(claim, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return
+                except BlockingIOError:
+                    pass
+            time.sleep(.02)
+    raise AssertionError("Cancelled worker did not start and release its lease")
+
 @contextmanager
 def client(env,drive,*flags,inventory=True):
     args=[BIN,"--vault",drive,"mcp",*(["--allow-inventory"] if inventory else []),*flags]
@@ -248,8 +266,10 @@ def trial(root):
         job=call("apply_plan",dict(plan_id=pid))
         assert call("cancel_job",job)["state"]=="cancelled"
         assert call("get_job",job)["state"]=="cancelled"
+        wait_for_worker_exit(home, pid)
         assert not (home/(pid+".receipt")).exists()
         ledger=home/"usage.json"
+        assert json.loads(ledger.read_text())==usage
         for change in ("crossed","quote_changed","source_changed"):
             if change=="quote_changed":
                 pid=call("plan_add",{})["plan_id"]
