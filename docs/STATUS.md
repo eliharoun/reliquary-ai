@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through connected Windows drill checks (D472). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through standalone restore file binding (D473). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2074,3 +2074,7 @@ tests/first_encounter.py reproduced failed_verification on intact files when no 
 ### 2.9 Inspect connected Windows vaults in a read-only offline drill
 
 Both experimental Windows aliases support check --drill without an installed profile. A valid inspection remains DRILL_INCOMPLETE with exit 6, no execution, zero capability passes and untested isolation. Added tests for writer intervention during a visit, duplicate IDs, altered evidence, same-length corruption and three recovery kit states. MSVC cross-Clippy for vault, actions and CLI exited 0. Local portable verification, first encounter, fit and kit media fixtures passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (351 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native Windows CLI execution of this change, Intel watcher verification, hardware and gates remain pending.
+
+### 1.12 Bind standalone restore approvals to individual evidence files
+
+The new tests/kit_identity.py case reproduced a successful restore after replacing identity.json with identical bytes. The rebuilt standalone binary refused six individual replacements before intent creation and refused an evidence substitution after staging began. The 288-block donor restore passed with exact byte counts. tests/portable_verify.py and Windows MSVC vault cross-Clippy passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (351 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native verification, hardware and gates remain pending.

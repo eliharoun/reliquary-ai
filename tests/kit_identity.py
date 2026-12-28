@@ -136,6 +136,19 @@ def exercise(root):
     assert (donor/"repair"/"recovery.bin").read_bytes() == b"broken"
     assert not dest.exists()
     run(*restore, "--identity-sha256", "0"*64, "--yes", code=6)
+    # Replacing even an optional component with identical bytes must
+    # invalidate the approval before a staging folder or intent is written.
+    for name in ("identity.json","model.json","model.json.sig","index.bin","SHA256SUMS","README.txt"):
+        stale = run(*restore, *pin, "--dry-run")
+        saved.write_text(json.dumps(stale))
+        path = proof/name
+        replacement = root/"same-bytes"
+        shutil.copyfile(path, replacement)
+        replacement.chmod(0o600)
+        replacement.replace(path)
+        before = snapshot()
+        assert run(*restore,*pin,"--apply-plan",saved,"--yes",code=4)["code"]=="PLAN_CHANGED"
+        assert before == snapshot() and not dest.exists()
     plan = run(*restore, "--dry-run")
     saved.write_text(json.dumps(plan))
     apply = ["--apply-plan", saved, "--yes"]
@@ -219,7 +232,7 @@ def exercise(root):
     assert shortage["deficit"] == 257 and not result.exists()
     assert shortage["deficit_windows"] == [{"window": 0, "blocks": 257}]
     # Intervene only after the worker creates its own unpublished stage.
-    for change in ("move-parent","replace-donor-record","replace-intent"):
+    for change in ("move-parent","replace-donor-record","replace-evidence","replace-intent"):
         parent=root/change
         parent.mkdir(mode=0o700)
         alternate=[*args[:-1],parent/"restored"]
@@ -246,6 +259,10 @@ def exercise(root):
                     replacement.write_bytes(marker.read_bytes())
                     replacement.chmod(0o600)
                     replacement.replace(marker)
+                elif change=="replace-evidence":
+                    replacement=root/"new-evidence"
+                    shutil.copyfile(evidence/"README.txt",replacement)
+                    replacement.replace(evidence/"README.txt")
                 else:
                     # The donor read has finished. Replace its checksum list
                     # with identical bytes while output protection is built.

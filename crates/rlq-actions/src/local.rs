@@ -3951,6 +3951,11 @@ impl Emergency {
             })
             .collect::<Result<Vec<_>>>()?;
         let (unit, free) = destination.available()?;
+        observations.push(
+            proof
+                .observation(&root)
+                .map_err(|e| kit_error(e, Fault::Changed))?,
+        );
         observations.push(digest(&("restore-intent-v1", unit))?);
         let peak = rlq_vault::fsx::space(
             files

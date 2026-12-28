@@ -68,6 +68,7 @@ pub(crate) struct EvidenceFiles {
 }
 
 pub struct Proof {
+    held: Held,
     pub identity_sha256: String,
     #[cfg(unix)]
     pub(crate) descriptor: Option<String>,
@@ -82,9 +83,6 @@ pub struct Proof {
 impl Proof {
     pub fn read(folder: &Directory) -> Result<Self> {
         let before = Held::open(folder)?;
-        Self::read_held(folder, &before)
-    }
-    fn read_held(folder: &Directory, before: &Held) -> Result<Self> {
         let limited = |name: &str, max| {
             before
                 .files
@@ -138,6 +136,7 @@ impl Proof {
         }
         before.recheck(folder)?;
         Ok(Self {
+            held: before,
             identity_sha256: records::digest(&raw),
             #[cfg(unix)]
             descriptor: value
@@ -152,6 +151,28 @@ impl Proof {
             reference,
             signature,
         })
+    }
+
+    /// Local approval binding only. Reopen every expected name, including
+    /// optional members, while the reviewed descriptors are still held.
+    #[cfg(unix)]
+    pub fn observation(&self, folder: &Directory) -> Result<String> {
+        self.recheck_files(folder)?;
+        let stamps = self
+            .held
+            .files
+            .iter()
+            .map(|(name, (_, stamp))| (name, stamp))
+            .collect::<Vec<_>>();
+        Ok(records::digest(
+            &serde_json::to_vec(&stamps).map_err(|_| BAD)?,
+        ))
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn recheck_files(&self, folder: &Directory) -> Result<()> {
+        folder.verify()?;
+        self.held.recheck(folder)
     }
 }
 
@@ -207,11 +228,10 @@ pub fn verify_model(
     let root = Directory::absolute(model)?;
     let folder = Directory::absolute(evidence)?;
     root.separate(&folder)?;
-    let held = Held::open(&folder)?;
-    let proof = Proof::read_held(&folder, &held)?;
+    let proof = Proof::read(&folder)?;
     ensure(expected.is_none_or(|hash| hash == proof.identity_sha256))?;
     let (check, external) = proof.scan_with_evidence(&root, &folder)?;
-    held.recheck(&folder)?;
+    proof.held.recheck(&folder)?;
     ensure(Directory::absolute(evidence)?.identity() == folder.identity())?;
     ensure(Directory::absolute(model)?.identity() == root.identity())?;
     Ok((check, external, proof.identity_sha256))

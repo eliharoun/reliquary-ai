@@ -1808,7 +1808,13 @@ impl Proof {
             .iter()
             .map(|(d, _)| Tree::open(d))
             .collect::<Result<Vec<_>>>()?;
-        coverage(&self.reference, dir, check, &sources, reader)
+        let deficits = coverage(&self.reference, dir, check, &sources, reader)?;
+        check_standalone(dir, check)?;
+        for (other, approved) in donors {
+            check_standalone(other, approved)?;
+        }
+        self.recheck_files(evidence)?;
+        Ok(deficits)
     }
 
     pub fn restore(
@@ -1831,12 +1837,15 @@ impl Proof {
                     .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
         )?;
         let name = paths.to.file_name().and_then(|s| s.to_str()).ok_or(BAD)?;
-        let locations = || paths.verify(parent, dir, evidence, donors);
+        let locations = || {
+            paths.verify(parent, dir, evidence, donors)?;
+            self.recheck_files(evidence)
+        };
         locations()?;
         let folded = crate::paths::comparison_key(name);
         ensure(folded != *marker && folded != job.to_string())?;
         let unchanged = || -> Result<bool> {
-            evidence.verify()?;
+            self.recheck_files(evidence)?;
             let current = Self::read(evidence)?;
             Ok(current.pin == self.pin
                 && current.signature == self.signature

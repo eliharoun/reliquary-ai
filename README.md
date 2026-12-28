@@ -436,7 +436,7 @@ in place even if you move the result. If restoration stops after that file
 appears, preserve any staging folder and review a fresh plan. A preview or
 a failed preflight creates no intent file.
 
-Keep the source, evidence, donor folders and destination parent in place until the restore finishes. If one moves, stop and inspect the original location before retrying. A failed restore can leave an unpublished folder named with the operation ID. A failure detected after the final rename can leave a result that needs separate verification.
+Keep the source, evidence, donor folders and destination parent in place until the restore finishes. Replacing a reviewed evidence file, even with an identical copy, requires a fresh plan. If a folder moves, stop and inspect the original location before retrying. A failed restore can leave an unpublished folder named with the operation ID. A failure detected after the final rename can leave a result that needs separate verification.
 
 The decoder keeps up to 16 MiB of donor blocks in memory per repair window. Larger repairs can reread additional positions from the selected donor. Each read must match the authenticated block hash. The restore result includes those repeated reads in `donor_bytes`. Diagnostic scans and preview reads are separate.
 
