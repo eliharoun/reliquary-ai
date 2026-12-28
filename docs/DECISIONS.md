@@ -2,6 +2,8 @@
 
 Implementation baseline in specification 1.1, 24 December 2026. These are design choices. They carry no claim of release approval or measured results.
 
+**UI design approval · 28 December 2026.** The owner selected [Slate Blue option B](ui/HANDOFF.md) for both modes of the paper cover gallery. Compact controls keep the collection visible. Light mode uses slate actions. Dark mode uses slate surfaces with brighter actions for readability. Preserve the approved exports and assets as design references only. This decision leaves the optional preview, qualification gates and Stage 5 schedule unchanged.
+
 | ID | Decision | Why and consequence |
 | --- | --- | --- |
 | D01 | Display Reliquary-ai. Keep package and repository reliquary-ai, commands reliquary and rlq, identifiers and paths stable. | The owner renamed the product. Scripts keep short commands. Registry availability still needs checking. |

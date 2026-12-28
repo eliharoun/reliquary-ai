@@ -1101,6 +1101,9 @@ The command makes no temporary model copy and runs no external programs.
 11. [External checks, packaging and release ownership](docs/RELEASE.md)
 12. [Decision log](docs/DECISIONS.md) and [progress ledger](docs/STATUS.md)
 
+For future UI work, start with the [approved Slate Blue gallery handoff](docs/ui/HANDOFF.md).
+It includes both themes, workflow mockups, design tokens and local artwork. The desktop preview remains design-only.
+
 ## Quick inspection
 
 Use `rlq check sample --quick` to compare file details with the last full check.

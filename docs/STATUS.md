@@ -1,5 +1,11 @@
 # Implementation status
 
+## UI design handoff · 28 December 2026
+
+The [approved Slate Blue gallery](ui/HANDOFF.md) is a design reference for the optional preservation preview. A disposable checkout of the staged files passed the relative-link check. All 22 non-Markdown files matched the approved package and all 44 contrast ratios matched the theme tokens. The README and decision log point to the handoff.
+
+Format, workspace Clippy, policy, schema comparison, cargo deny, locked workspace tests (370 passed, 39 ignored) and staged diff checks exited 0. Initial tests hit the disk reserve and sandbox process restrictions. The successful rerun followed compiler cache cleanup and ran outside the sandbox. The working tree also contained concurrent runtime edits during testing. No UI implementation, usability qualification or stage acceptance is claimed.
+
 ## What remains before qualification
 
 All four gates are deferred. Continue local engineering without publishing or changing personal client settings. See [the detailed inventory](#outstanding-work-across-stages-14) for the implemented portions and limits.
