@@ -1,6 +1,7 @@
 """Native qualification of the exact Windows guide. No installed model files."""
 import hashlib
 import os
+import textwrap
 from pathlib import Path
 import subprocess
 import tempfile
@@ -10,8 +11,9 @@ _, script = guide.split("BEGIN CHECK\n")
 script, tail = script.split("\nEND CHECK")
 assert not tail.strip() and "Get-FileHash -Algorithm SHA256 -InputStream $stream" in script
 assert "[IO.File]::OpenRead($item.FullName)" in script and "$stream.Dispose()" in script
-single = guide.split("    $expected = ",1)[1].split("\n\n",1)[0]
-single = "$expected = " + single
+single = textwrap.dedent("    " + guide.split("\n\n    ",1)[1].split("\n\n",1)[0])
+module = r"Import-Module -Name ($PSHOME + '\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1')"
+assert module in single and module in script
 assert r"Get-FileHash -Algorithm SHA256 -LiteralPath '.\files\model one.gguf'" in single
 assert single.count("REPLACE WITH THE EXPECTED SHA256") == 1
 assert "Invoke-Expression" not in script
@@ -75,19 +77,40 @@ def main():
     with tempfile.TemporaryDirectory(dir=os.getenv("RUNNER_TEMP")) as tmp:
         root=Path(tmp).resolve()
 
+        # The launching pwsh process can export a different module search
+        # path. Start the built-in shell with its own default discovery.
+        env = {k:v for k,v in os.environ.items() if k.casefold() != "psmodulepath"}
         def ps(code):
             return subprocess.run([shell,"-NoProfile","-NonInteractive","-Command",code],
-                                  cwd=root, capture_output=True, timeout=30)
+                                  cwd=root, env=env, capture_output=True, timeout=30)
         assert ps("if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {exit 9}").returncode==0
+
+        def diagnosis(code):
+            # Output only numeric source positions and ErrorCategory values.
+            marker = "[Console]::Error.WriteLine(([string]$_.InvocationInfo.ScriptLineNumber + ',' + [int]$_.CategoryInfo.Category))"
+            if "} catch {" in code:
+                probe = code.replace("} catch {", "} catch {\n    " + marker)
+            else:
+                probe = "try {\n" + code + "\n} catch {\n" + marker + "\n}"
+            lines = ps(probe).stderr.splitlines()
+            parts = lines[0].split(b",") if lines else []
+            if len(parts) == 2 and all(v.isdigit() and len(v) <= 5 for v in parts):
+                return ("line",int(parts[0]),"category",int(parts[1]))
+            return ("no numeric diagnostic",)
 
         example = root/"files"/"model one.gguf"
         example.parent.mkdir()
         example.write_bytes(b"inert")
         digest = hashlib.sha256(example.read_bytes()).hexdigest()
         check_one = single.replace("REPLACE WITH THE EXPECTED SHA256", digest)
-        assert ps(check_one).returncode == 0
+        matched = ps(check_one)
+        failures = []
+        if matched.returncode != 0:
+            failures.append(("single valid", matched.returncode, diagnosis(check_one)))
         example.write_bytes(b"changed")
-        assert ps(check_one).returncode != 0
+        mismatched = ps(check_one)
+        if mismatched.returncode == 0:
+            failures.append(("single mismatch accepted",))
         example.unlink()
 
         def invoke(label,expected):
@@ -95,10 +118,7 @@ def main():
             if result.returncode != expected:
                 # Locate a failure in the trusted guide, without reporting
                 # exception messages, names, manifest data or absolute paths.
-                diagnostic = script.replace("} catch {", "} catch {\n    [Console]::Error.WriteLine([int]$_.InvocationInfo.ScriptLineNumber)")
-                line = ps(diagnostic).stderr.splitlines()[:1]
-                assert line and line[0].isdigit(), (label, "no guide line")
-                raise AssertionError((label, result.returncode, "guide line", int(line[0])))
+                raise AssertionError([*failures, (label, result.returncode, diagnosis(script))])
             if expected:
                 assert b"Verification failed while " in result.stderr
                 assert b"exit 13" not in result.stderr and b"outside" not in result.stderr
@@ -113,6 +133,7 @@ def main():
         finally:
             (files/"junction").rmdir()
         invoke("restored",0)
+        assert not failures, failures
     print("Windows PowerShell 5.1 checksum guide passed")
 
 

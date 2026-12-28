@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through guarded identity adoption (D474). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through Windows checksum module selection (D475). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2082,3 +2082,7 @@ The new tests/kit_identity.py case reproduced a successful restore after replaci
 ### 1.8 Revalidate independent evidence at local trust publication
 
 tests/adoption.py reproduced stale adoption after a byte-identical evidence swap. It now refuses replacements of four reviewed files without creating a fresh profile. The fsx test withdrew authority before rename, confirmed no residual file, and checked successful creation and duplicate refusal. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (352 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native verification, hardware and gates remain pending.
+
+### 1.12 Load the system checksum module in Windows recovery instructions
+
+Windows job 161696908577 failed the valid single-file control before the all-files trial. Module resolution is a hypothesis. The updated extraction assertion failed before editing the draft. Guide extraction, construction of all 18 cases and workflow YAML parsing subsequently passed locally. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (352 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native PowerShell 5.1, Windows 10, hardware and gates remain pending.

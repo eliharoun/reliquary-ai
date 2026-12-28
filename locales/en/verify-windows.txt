@@ -5,14 +5,18 @@ Use a private, stationary, read-only test copy on a local drive. Keep other
 programs from changing it. Do not run commands supplied by a model.
 Use instructions you verified independently of the drive under test.
 
-Open Windows PowerShell in the folder containing SHA256SUMS. To check one
-file, replace the example name and digest with your own trusted values.
+Use a fresh Windows PowerShell window opened with powershell.exe -NoProfile
+in the folder containing SHA256SUMS. For one file, substitute the trusted
+digest and filename. Double each apostrophe inside the quoted filename.
+Stop if the system module cannot load. Keep your security settings intact.
 
+    $ErrorActionPreference = 'Stop'
+    Import-Module -Name ($PSHOME + '\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1')
     $expected = 'REPLACE WITH THE EXPECTED SHA256'
     $actual = Get-FileHash -Algorithm SHA256 -LiteralPath '.\files\model one.gguf'
     if ($actual.Hash -ne $expected) { throw 'The file does not match.' }
 
-To check every payload file, open a fresh PowerShell window in that folder.
+For all payload files, open another fresh window the same way.
 The block below closes that window with exit code 0 on success or 6 on
 failure. If it fails, retain the originals and use independent recovery
 evidence. A match alone cannot prove who supplied a file. These commands
@@ -27,8 +31,10 @@ function Assert-PlainItem($item) {
         throw 'Unexpected link or device.'
     }
 }
-$step = 'checking the local folder'
+$step = 'loading the Windows checksum command'
 try {
+    Import-Module -Name ($PSHOME + '\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1')
+    $step = 'checking the local folder'
     $here = Get-Location
     if ($here.Provider.Name -ne 'FileSystem' -or $here.ProviderPath -cnotmatch '^[a-zA-Z]:\\') {
         throw 'Choose a local directory.'
