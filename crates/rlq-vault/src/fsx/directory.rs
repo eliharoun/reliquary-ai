@@ -318,10 +318,7 @@ impl Directory {
         ensure(destination.child(final_name)?.identity == expected)
     }
     pub fn identity_key(&self, create: bool) -> Result<Identity> {
-        self.supported_filesystem()?;
-        let meta = self.file.metadata()?;
-        let uid = rustix::process::geteuid().as_raw();
-        ensure(meta.uid() == uid && meta.mode() & 0o077 == 0)?;
+        self.private()?;
         let mut secret = Zeroizing::new([0u8; 32]);
         let file = match self.read("identity.key") {
             Err(Failure(io::ErrorKind::NotFound, ..)) if create => {
@@ -331,10 +328,11 @@ impl Directory {
             }
             result => result?,
         };
-        let meta = file.metadata()?;
-        ensure(meta.uid() == uid && meta.mode() & 0o077 == 0 && meta.len() == 32)?;
-        (&file).read_exact(secret.as_mut())?;
-        self.same("identity.key", &file)?;
+        self.read_identity("identity.key", file, 32, |mut input, len| {
+            ensure(len == 32)?;
+            input.read_exact(secret.as_mut())?;
+            Ok(())
+        })?;
         Ok(Identity(ed25519_dalek::SigningKey::from_bytes(&secret)))
     }
     pub fn lock(&self, host: uuid::Uuid) -> Result<Writer<'_>> {
@@ -474,6 +472,41 @@ impl Directory {
         ensure(text.len() as u64 == before.len && Stamp::read(&file)? == before)?;
         Ok(Some((text, before)))
     }
+    // Once opened, disappearance is a changed record. Callers may treat
+    // only initial absence as permission to initialize a new identity.
+    fn read_identity<T>(
+        &self,
+        name: &str,
+        file: File,
+        limit: u64,
+        read: impl FnOnce(&File, u64) -> Result<T>,
+    ) -> Result<T> {
+        let check = || -> Result<Stamp> {
+            self.private()?;
+            let stamp = Stamp::read(&file)?;
+            let meta = file.metadata()?;
+            ensure(
+                stamp.len <= limit
+                    && meta.uid() == rustix::process::geteuid().as_raw()
+                    && meta.mode() & 0o077 == 0,
+            )?;
+            self.same(name, &file)?;
+            Ok(stamp)
+        };
+        let observed = || {
+            check().map_err(|e| {
+                if e.0 == io::ErrorKind::NotFound {
+                    INVALID
+                } else {
+                    e
+                }
+            })
+        };
+        let before = observed()?;
+        let result = read(&file, before.len)?;
+        ensure(observed()? == before)?;
+        Ok(result)
+    }
     pub fn local_id(&self, create: bool) -> Result<uuid::Uuid> {
         self.private()?;
         let file = match self.read("host.id") {
@@ -484,28 +517,29 @@ impl Directory {
             }
             result => result?,
         };
-        let mut bytes = String::new();
-        file.take(37).read_to_string(&mut bytes)?;
-        crate::records::id(&bytes).map_err(|_| INVALID)
+        self.read_identity("host.id", file, 36, |input, len| {
+            ensure(len == 36)?;
+            let mut bytes = String::new();
+            input.take(37).read_to_string(&mut bytes)?;
+            crate::records::id(&bytes).map_err(|_| INVALID)
+        })
     }
     pub fn pin(&self, vault: uuid::Uuid, model: uuid::Uuid) -> Result<Option<crate::records::Pin>> {
         self.private()?;
-        let file = match self.read(&format!("{vault}-{model}.pin")) {
+        let name = format!("{vault}-{model}.pin");
+        let file = match self.read(&name) {
             Err(Failure(io::ErrorKind::NotFound, ..)) => return Ok(None),
             result => result?,
         };
-        let meta = file.metadata()?;
-        ensure(
-            meta.len() <= 4096
-                && meta.uid() == rustix::process::geteuid().as_raw()
-                && meta.mode() & 0o077 == 0,
-        )?;
-        let mut buf = Vec::new();
-        file.take(4097).read_to_end(&mut buf)?;
-        let json = crate::records::parse(&buf).map_err(|_| INVALID)?;
-        let pin: crate::records::Pin = serde_json::from_value(json).map_err(|_| INVALID)?;
-        ensure(pin.vault == vault && pin.model == model)?;
-        Ok(Some(pin))
+        self.read_identity(&name, file, 4096, |input, len| {
+            let mut buf = Vec::new();
+            input.take(4097).read_to_end(&mut buf)?;
+            ensure(buf.len() as u64 == len)?;
+            let json = crate::records::parse(&buf).map_err(|_| INVALID)?;
+            let pin: crate::records::Pin = serde_json::from_value(json).map_err(|_| INVALID)?;
+            ensure(pin.vault == vault && pin.model == model)?;
+            Ok(Some(pin))
+        })
     }
     /// Persist only after independent confirmation by the caller. Never replace a pin.
     pub fn remember(&self, pin: &crate::records::Pin) -> Result<()> {
@@ -2067,6 +2101,63 @@ fn client_registration_rechecks_before_rename()
     );
     assert_eq!(std::fs::read(&file)?, b"# concurrent edit");
     std::fs::remove_file(file)?;
+    std::fs::remove_dir(path)?;
+    Ok(())
+}
+
+#[test]
+fn profile_reads_require_private_host() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let path = std::env::temp_dir()
+        .canonicalize()?
+        .join(super::temporary()?);
+    std::fs::DirBuilder::new().mode(0o700).create(&path)?;
+    let dir = Directory::absolute(&path)?;
+    let id = dir.local_id(true)?;
+    let host = path.join("host.id");
+    let original = std::fs::read(&host)?;
+    for mode in [0o644, 0o620] {
+        std::fs::set_permissions(&host, std::fs::Permissions::from_mode(mode))?;
+        assert!(dir.local_id(false).is_err());
+        assert!(dir.local_id(true).is_err());
+        assert_eq!(std::fs::read(&host)?, original);
+    }
+    std::fs::set_permissions(&host, std::fs::Permissions::from_mode(0o600))?;
+    assert_eq!(dir.local_id(false)?, id);
+    std::fs::remove_file(host)?;
+    std::fs::remove_dir(path)?;
+    Ok(())
+}
+
+#[test]
+fn profile_reads_recheck_named_record() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::DirBuilderExt;
+    let path = std::env::temp_dir()
+        .canonicalize()?
+        .join(super::temporary()?);
+    std::fs::DirBuilder::new().mode(0o700).create(&path)?;
+    let dir = Directory::absolute(&path)?;
+    for change in ["edit", "replace", "remove"] {
+        dir.put_new("record", b"original")?;
+        let record = path.join("record");
+        let result = dir.read_identity("record", dir.read("record")?, 8, |mut input, _| {
+            let mut buf = [0; 8];
+            input.read_exact(&mut buf)?;
+            match change {
+                "edit" => std::fs::write(&record, b"changed")?,
+                "replace" => {
+                    dir.put_new("other", &buf)?;
+                    std::fs::rename(path.join("other"), &record)?;
+                }
+                _ => std::fs::remove_file(&record)?,
+            }
+            Ok(buf)
+        });
+        assert_eq!(result, Err(INVALID));
+        if record.exists() {
+            std::fs::remove_file(record)?;
+        }
+    }
     std::fs::remove_dir(path)?;
     Ok(())
 }

@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through client executable approval (D480). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through private identity reads (D481). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2106,3 +2106,7 @@ After f4fefee, tests/pin_alerts.py observed the pinned revision request after re
 ### 4.2 Bind client registration approval to the reviewed executable
 
 After 8609fad, tests/client_install.py reproduced stale Codex registration after a byte-identical program swap. Codex and Claude Code registration now refuse identical replacements with PLAN_CHANGED without profile writes. Fresh approvals, lock checks and replay tests passed in disposable profiles. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (352 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Installed client inference, native CI, hardware and gates remain pending.
+
+### 1.4 Verify private host, pin and signing key reads through completion
+
+After 9200214 the host ID regression reproduced acceptance of mode 0644. Two fsx tests now refuse shared access, in-place changes, identical replacement and removal. Disposable client installation and adoption passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (354 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. The independent anonymous runtime_release.py probe rechecked v1.2.0 at 7b923e60af99239b876f33c192b736623ab573cf on 2026-12-28. All 5 standard and 17 extended assets were missing. Live inference, native CI, hardware and gates remain pending.
