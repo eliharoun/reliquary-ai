@@ -1,4 +1,5 @@
 //! Read-only model tree, index and standalone recovery verification.
+pub(crate) mod inventory;
 use crate::{
     fsx::{Directory, Failure, Stamp},
     inspect::{self as scan, Assessment, Reference, Replica, Snapshot},

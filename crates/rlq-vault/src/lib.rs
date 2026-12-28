@@ -25,3 +25,5 @@ pub use proof::verify_model;
 pub use reader::Check;
 #[cfg(any(unix, windows))]
 pub use reader::inspect_model;
+#[cfg(any(unix, windows))]
+pub use reader::inventory::{ListedRecord, inventory_unconfirmed};

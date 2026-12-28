@@ -1845,6 +1845,9 @@ fn text(data: &Value) -> String {
         } else {
             t("independence")
         };
+        if data.get("metadata_only") == Some(&Value::Bool(true)) {
+            out.push_str(&format!("\n{}", t("metadata-only")));
+        }
         if let Some(signer) = data.get("unconfirmed_fingerprint").and_then(Value::as_str) {
             out.push_str(&format!(
                 "\n{}\n{}  {}",
@@ -2180,6 +2183,11 @@ pub fn main() -> ExitCode {
     run_cli()
 }
 fn run_cli() -> ExitCode {
+    let help = if cfg!(windows) {
+        "help-windows"
+    } else {
+        "help"
+    };
     #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
     if std::env::args_os()
         .skip(1)
@@ -2230,7 +2238,7 @@ fn run_cli() -> ExitCode {
                 0,
                 success(
                     "help",
-                    json!(t(if o.version { "version" } else { "help" })),
+                    json!(t(if o.version { "version" } else { help })),
                     &[],
                 ),
             ));
@@ -2243,6 +2251,23 @@ fn run_cli() -> ExitCode {
             }
             let report = verify_programs(o.vault.ok_or(Fault::Invalid)?, from, &verify_key)?;
             return Ok((0, success(action, json!(report), &[t("programs-boundary")])));
+        }
+        #[cfg(windows)]
+        if let Some(Cmd::List {
+            model,
+            verify_backup,
+        }) = &o.command
+        {
+            action = "list";
+            if o.yes || o.permanently || o.dry_run || o.apply_plan.is_some() || o.kit.is_some() {
+                return Err(Fault::Invalid);
+            }
+            if !verify_backup.is_empty() {
+                return Err(Fault::Unsupported);
+            }
+            let root = o.vault.as_deref().ok_or(Fault::Invalid)?;
+            let data = portable_list(root, model.as_deref())?;
+            return Ok((0, success(action, data, &[])));
         }
         #[cfg(windows)]
         if let Some(Cmd::Recovery {
@@ -2265,7 +2290,7 @@ fn run_cli() -> ExitCode {
         #[cfg(not(unix))]
         {
             if o.command.is_none() {
-                Ok((0, success("help", json!(t("help")), &[])))
+                Ok((0, success("help", json!(t(help)), &[])))
             } else {
                 Err(Fault::Unsupported)
             }

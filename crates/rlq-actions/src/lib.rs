@@ -221,3 +221,51 @@ pub fn inspect_unconfirmed_model(model: &str) -> Result<serde_json::Value> {
         "deficit":indexed.then_some(c.report.deficit)
     }))
 }
+
+/// A UUID selector must never fall back to an unrelated display name,
+/// even after removal of the original model. Only suggest canonical IDs.
+pub fn select_model(models: &[Model], selector: &str) -> Result<String> {
+    let by_id = rlq_vault::records::id(selector).is_ok();
+    let mut ids = Vec::new();
+    for m in models {
+        if (by_id && m.id == selector) || (!by_id && m.name == selector) {
+            rlq_vault::records::id(&m.id).map_err(|_| Fault::Damage)?;
+            ids.push(m.id.clone());
+        }
+    }
+    ids.sort();
+    if ids.windows(2).any(|pair| pair.first() == pair.last()) {
+        return Err(Fault::Damage);
+    }
+    match ids.len() {
+        0 => Err(Fault::Missing),
+        1 => ids.pop().ok_or(Fault::Missing),
+        _ => Err(Fault::ModelAmbiguous(ids)),
+    }
+}
+
+/// Read only signed metadata on a connected drive, without any local trust.
+#[cfg(any(unix, windows))]
+pub fn portable_list(path: &std::path::Path, selector: Option<&str>) -> Result<serde_json::Value> {
+    export_path(path.to_str().ok_or(Fault::Invalid)?)?;
+    let (signer, entries) = rlq_vault::inventory_unconfirmed(path).map_err(evidence_error)?;
+    let mut models: Vec<Model> = entries
+        .into_iter()
+        .map(|m| Model {
+            id: m.pin.model.to_string(),
+            name: m.slug,
+            location: m.location,
+            content_id: m.pin.content,
+            total_bytes: m.bytes,
+            confirmed: false,
+        })
+        .collect();
+    if let Some(query) = selector {
+        let id = select_model(&models, query)?;
+        models.retain(|m| m.id == id);
+    }
+    Ok(
+        serde_json::json!({"models":models, "unconfirmed_fingerprint":signer, "offline":false,
+        "metadata_only":true, "evidence":{}, "protection":[]}),
+    )
+}

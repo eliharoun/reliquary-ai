@@ -147,6 +147,15 @@ damaged = The check found damage or unconfirmed evidence. Keep your originals.
 done = The action finished.
 restore-intent = Restore keeps a private .rlq-restore-<operation ID>.intent file beside the new folder to prevent repeat use of the plan.
 kit-version = This vault requires a different reader. Use an independently verified compatible version of rlq-recover.
+help-windows = Reliquary-ai · Windows (experimental, read-only)
+    Use an absolute drive path for each folder.
+    rlq --vault DRIVE list [MODEL]
+    rlq recovery verify EVIDENCE
+    rlq --vault DRIVE verify-programs --from FOLDER --verify-key KEY
+    rlq-recover verify MODEL_FOLDER --evidence EVIDENCE
+    Listing checks signed records only. Verify files with rlq-recover.
+    Saving and restoring on Windows are unavailable.
+metadata-only = Signed records only. File integrity and backups are unchecked.
 kit-windows = Reliquary-ai offline recovery (experimental Windows verification)
     rlq-recover verify MODEL_FOLDER [--evidence EVIDENCE_FOLDER]
     Without evidence, check a folder under models/SLUG/ in its original vault.

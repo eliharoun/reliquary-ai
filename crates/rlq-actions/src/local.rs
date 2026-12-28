@@ -52,7 +52,7 @@ pub use pack::pack_input;
 pub(crate) mod planner;
 mod wishes;
 use crate::contract::*;
-use crate::{evidence_error, validate_identity_digest};
+use crate::{evidence_error, select_model, validate_identity_digest};
 use jiff::Timestamp;
 use rlq_vault::{
     disk::{self, Check},
@@ -261,27 +261,6 @@ pub fn history(home: &Path) -> Result<Catalogue> {
     };
     local.require_local_write()?;
     read_catalogue(&local)
-}
-/// A UUID selector must never fall back to an unrelated display name,
-/// even after removal of the original model. Only suggest canonical IDs.
-pub fn select_model(models: &[Model], selector: &str) -> Result<String> {
-    let by_id = records::id(selector).is_ok();
-    let mut ids = Vec::new();
-    for m in models {
-        if (by_id && m.id == selector) || (!by_id && m.name == selector) {
-            records::id(&m.id).map_err(|_| Fault::Damage)?;
-            ids.push(m.id.clone());
-        }
-    }
-    ids.sort();
-    if ids.windows(2).any(|pair| pair.first() == pair.last()) {
-        return Err(Fault::Damage);
-    }
-    match ids.len() {
-        0 => Err(Fault::Missing),
-        1 => ids.pop().ok_or(Fault::Missing),
-        _ => Err(Fault::ModelAmbiguous(ids)),
-    }
 }
 fn historical_health(h: &disk::History, now: i64) -> Health {
     if h.unresolved_fault {

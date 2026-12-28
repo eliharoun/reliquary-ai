@@ -66,6 +66,21 @@ def exercise(root, build):
     if os.name == "nt":
         blocked = run("restore", *args, "--to", root / "new", "--yes", code=2)
         assert blocked["code"] == "UNSUPPORTED"
+        before = snapshot()
+        for alias in ("rlq.exe", "reliquary.exe"):
+            command = [(build / alias).resolve(), "--vault", root / "vault", "--json", "list"]
+            result = subprocess.run([*command, "sample"], cwd=root, env=env, capture_output=True,
+                                    stdin=subprocess.DEVNULL, timeout=30, check=True)
+            data = json.loads(result.stdout)["data"]
+            record, = data["models"]
+            assert data["metadata_only"] and not record["confirmed"]
+            assert record["id"] == clean["pin"]["model"]
+            assert data["unconfirmed_fingerprint"] == clean["pin"]["fingerprint"]
+            assert not data["evidence"] and not data["protection"]
+            refused = subprocess.run([*command, "--yes"], cwd=root, env=env, capture_output=True,
+                                     stdin=subprocess.DEVNULL, timeout=30)
+            assert refused.returncode == 2
+        assert snapshot() == before
     payload = model / "files/payload"
     link = root / "alias"
     os.link(payload, link)
