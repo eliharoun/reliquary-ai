@@ -40,10 +40,12 @@ def check(root):
                EXPECTED=str(drive), RELIQUARY_OFFLINE="0", ERRORLEVEL="45",
                HF_TOKEN="fake", HTTP_PROXY="fake", HTTPS_PROXY="fake", ALL_PROXY="fake")
 
-    def invoke(machine, code, output=b""):
+    def invoke(machine, code, output=b"", absolute=False):
         command = r'cmd.exe /d /v:off /s /c "".\Start on Windows.cmd""'
+        if absolute:
+            command = r'cmd.exe /d /v:off /s /c ""%EXPECTED%\Start on Windows.cmd""'
         result = subprocess.run(command, executable=str(cmd),
-                                cwd=drive, env=dict(env, PROCESSOR_ARCHITECTURE=machine),
+                                cwd=root if absolute else drive, env=dict(env, PROCESSOR_ARCHITECTURE=machine, launcher_root="stale"),
                                 timeout=15, capture_output=True)
         assert result.returncode == code and result.stdout.strip() == output, result
 
@@ -55,6 +57,7 @@ def check(root):
     subprocess.run(["rustc", "--edition=2024", "-Dwarnings", source, "-o", app], check=True)
     invoke("ARM64", 6)
     invoke("AMD64", 23, b"verified")
+    invoke("AMD64", 23, b"verified", absolute=True)
 
 
 if __name__ == "__main__":

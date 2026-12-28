@@ -78,6 +78,10 @@ for script in ("Start on Mac.command","start-on-linux.sh"):
     assert '''set -- /bin/sh -c 'exec "$@"' sh "$app" open --vault "$root"''' in (launchers/script).read_text()
 windows=(launchers/"Start on Windows.cmd").read_text().splitlines()
 start=next(i for i,line in enumerate(windows) if " open --vault " in line)
+push=windows.index(r'pushd "%SystemRoot%\System32" || exit /b 6')
+assert 'set "launcher_root=%~dp0"' in windows[:push]
+assert not any("%~dp0" in line for line in windows[push:])
+assert windows[start] == r'"%launcher_root%reliquary\x86_64-pc-windows-msvc\reliquary.exe" open --vault "%launcher_root%."'
 assert 'set "RELIQUARY_OFFLINE=1"' in windows[:start]
 for name in ("HF_TOKEN","HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","ERRORLEVEL"):
     assert f'set "{name}="' in windows[:start]
