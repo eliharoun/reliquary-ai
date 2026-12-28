@@ -1,9 +1,7 @@
 //! Bounded provider loop. No execution, filesystem or approval capability.
-#[cfg(unix)]
-use crate::clean_field;
 use crate::{Fault, Result, reply_schema, translate};
-#[cfg(any(test, unix))]
-use crate::{Reply, parse_reply};
+#[cfg(unix)]
+use crate::{Reply, clean_field, parse_reply};
 use serde_json::{Value, json};
 
 #[cfg(unix)]

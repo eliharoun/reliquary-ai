@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through CI descriptor isolation (D444). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through Windows provider test compilation (D445). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -1962,3 +1962,7 @@ After 2126da8 a private TLS fixture observed another metadata request after repl
 ### 2.3 Start CI workspace tests without inherited runner descriptors
 
 After 5a2e188 direct workspace Cargo execution of f25 with an inherited descriptor for /dev/null exited 101 in the descriptor check. The revised CI command passed with the same extra descriptor. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (344 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native confirmation, hardware and gates remain pending.
+
+### 4.1 Scope provider loop imports to Unix tests and builds
+
+After 107d95a Windows MSVC cross-Clippy for actions and CLI without default features reproduced the [Windows import failure](https://github.com/eliharoun/reliquary-ai/actions/runs/52253148124/job/161588916747) with exit 101 and passed after the change. The [Linux ARM64 job](https://github.com/eliharoun/reliquary-ai/actions/runs/52253148124/job/161588916578) confirmed the inherited descriptor refusal on 2126da8. The revised CI command ran locally with a deliberately inherited descriptor. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (344 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Full native CI verification, hardware and gates remain pending.
