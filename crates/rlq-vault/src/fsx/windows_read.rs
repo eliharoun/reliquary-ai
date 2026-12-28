@@ -19,6 +19,28 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 type Result<T> = std::result::Result<T, Failure>;
+pub(super) fn device_issue(code: i32) -> Option<super::StorageIssue> {
+    use super::StorageIssue;
+    use windows_sys::Win32::Foundation::*;
+    match u32::try_from(code).ok()? {
+        ERROR_CRC
+        | ERROR_IO_DEVICE
+        | ERROR_READ_FAULT
+        | ERROR_WRITE_FAULT
+        | ERROR_SECTOR_NOT_FOUND
+        | ERROR_DEVICE_HARDWARE_ERROR
+        | ERROR_DISK_OPERATION_FAILED => Some(StorageIssue::DeviceIo),
+        ERROR_NOT_READY
+        | ERROR_DEVICE_NOT_CONNECTED
+        | ERROR_NO_MEDIA_IN_DRIVE
+        | ERROR_INVALID_DRIVE
+        | ERROR_MEDIA_CHANGED
+        | ERROR_NO_SUCH_DEVICE
+        | ERROR_DEV_NOT_EXIST => Some(StorageIssue::DeviceUnavailable),
+        ERROR_WRITE_PROTECT => Some(StorageIssue::ReadOnly),
+        _ => None,
+    }
+}
 const BAD: Failure = Failure::io(io::ErrorKind::InvalidData);
 const BLOCKED: u32 = FILE_ATTRIBUTE_DEVICE
     | FILE_ATTRIBUTE_REPARSE_POINT
@@ -204,10 +226,11 @@ impl Directory {
             opts.open_at(&self.file, name)
         }
         .map_err(|err| {
-            if err.kind() == io::ErrorKind::NotFound {
+            let failure = Failure::from(err);
+            if failure.0 == io::ErrorKind::NotFound {
                 BAD
             } else {
-                err.into()
+                failure
             }
         })?;
         let (id, _) = info(&handle, directory)?;

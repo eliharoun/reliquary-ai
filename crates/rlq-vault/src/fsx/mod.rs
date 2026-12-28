@@ -25,6 +25,10 @@ impl Failure {
         )
     }
     pub fn storage_issue(&self) -> Option<StorageIssue> {
+        #[cfg(windows)]
+        if let Some(issue) = self.2.and_then(windows_read::device_issue) {
+            return Some(issue);
+        }
         #[cfg(unix)]
         if let Some(code) = self.2 {
             use rustix::io::Errno;
@@ -55,6 +59,16 @@ pub struct WriterInfo {
 impl From<io::Error> for Failure {
     fn from(e: io::Error) -> Self {
         let mut failure = Self(e.kind(), None, e.raw_os_error());
+        // Missing media must never be interpreted as an absent optional file
+        // or invalid model data, even if the OS error mapping changes.
+        #[cfg(windows)]
+        if let Some(issue) = failure.2.and_then(windows_read::device_issue) {
+            failure.0 = if issue == StorageIssue::ReadOnly {
+                io::ErrorKind::ReadOnlyFilesystem
+            } else {
+                io::ErrorKind::Other
+            };
+        }
         // Preserve only device errors that ErrorKind alone cannot distinguish.
         if !matches!(
             failure.storage_issue(),

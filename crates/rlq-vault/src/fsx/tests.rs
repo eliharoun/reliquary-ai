@@ -8,6 +8,46 @@ fn r11_errors_discard_private_details() {
     assert!(!format!("{err:?} {err}").contains("sentinel"));
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_disk_errors_survive_inspection_and_repair() {
+    use crate::inspect;
+    use windows_sys::Win32::Foundation::*;
+    for (code, issue) in [
+        (ERROR_CRC, StorageIssue::DeviceIo),
+        (ERROR_IO_DEVICE, StorageIssue::DeviceIo),
+        (ERROR_READ_FAULT, StorageIssue::DeviceIo),
+        (ERROR_WRITE_FAULT, StorageIssue::DeviceIo),
+        (ERROR_SECTOR_NOT_FOUND, StorageIssue::DeviceIo),
+        (ERROR_NOT_READY, StorageIssue::DeviceUnavailable),
+        (ERROR_DEVICE_NOT_CONNECTED, StorageIssue::DeviceUnavailable),
+        (ERROR_NO_MEDIA_IN_DRIVE, StorageIssue::DeviceUnavailable),
+        (ERROR_INVALID_DRIVE, StorageIssue::DeviceUnavailable),
+        (ERROR_MEDIA_CHANGED, StorageIssue::DeviceUnavailable),
+        (ERROR_WRITE_PROTECT, StorageIssue::ReadOnly),
+        (ERROR_ACCESS_DENIED, StorageIssue::Permission),
+    ] {
+        let native = || io::Error::from_raw_os_error(code as i32);
+        let original = Failure::from(native());
+        assert_eq!(original.storage_issue(), Some(issue));
+        for err in [
+            inspect::decoder_error(inspect::Error::from(original)),
+            rlq_repair::Error::from(native()),
+        ] {
+            let recovered = Failure::from(inspect::Error::from(err));
+            assert_eq!(recovered.storage_issue(), Some(issue));
+            assert!(!matches!(
+                recovered.0,
+                io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+            ));
+        }
+    }
+    let missing = Failure::from(io::Error::from_raw_os_error(ERROR_FILE_NOT_FOUND as i32));
+    assert_eq!(missing.0, io::ErrorKind::NotFound);
+    assert_eq!(missing.storage_issue(), None);
+    assert_eq!(missing.2, None);
+}
+
 #[cfg(unix)]
 #[test]
 fn r02_private_sibling_sync_order_no_overwrite() -> Result<(), Box<dyn std::error::Error>> {

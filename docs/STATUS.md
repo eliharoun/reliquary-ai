@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through macOS mapping diagnostics (D461). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through Windows drive error reporting (D462). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2030,3 +2030,7 @@ Reproduced the [macOS framework failure](https://github.com/eliharoun/reliquary-
 ### 2.3 Distinguish macOS image observation and identity failures in tests
 
 [Intel Mac](https://github.com/eliharoun/reliquary-ai/actions/runs/52266058992/job/161631255467) failed the mapping control with Identity on the unmodified program. Initial print diagnostics failed policy and an intermediate test build failed before the method was present. Final parser, F25, 18 socket tests and Intel cross-Clippy passed locally. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (348 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. The Intel cause remains unresolved pending native evidence, hardware and gates remain pending.
+
+### 1.4 Preserve Windows drive faults through read-only inspection
+
+Added a Windows-only round-trip test across snapshot, decoder and native I/O paths. Windows MSVC vault, actions and CLI cross-Clippy passed. The local Unix device_access test refused inaccessible payloads and indexes without writes. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (348 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native Windows execution, physical device failures and gates remain pending.
