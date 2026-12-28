@@ -2,6 +2,7 @@
 mod derived;
 use crate::paths;
 use base64::prelude::*;
+pub use derived::QuantizationEvidence;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{
     Deserialize, Deserializer,

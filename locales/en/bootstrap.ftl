@@ -442,6 +442,7 @@ pack-export = Export repository names, revisions and file hashes to
 rate-limit = Aggregate download limit
 rate-window = Local download hours
 shrink-rejected = Check the parent and target limits. A candidate folder must contain only a smaller model.gguf with matching tensors and metadata.
+shrink-projected = Projected content ID including licences and cards
 shrink-reviewed = The candidate structure matches and fits the estimate. Origin, quality, speed and tool workspace remain unverified. No model was run or saved.
 shrink-actual = Candidate weight size
 shrink-required = Estimated memory requirement

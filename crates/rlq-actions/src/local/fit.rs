@@ -642,7 +642,6 @@ impl Context {
         generation
             .verify_vault(&v, &self.vault)
             .map_err(|_| Fault::Changed)?;
-        let mut retained = vec![];
         if !m.confirmed {
             return Err(Fault::UnknownIdentity);
         }
@@ -683,14 +682,6 @@ impl Context {
                 .and_then(|s| s.as_u64())
                 .ok_or(Fault::Damage)?;
             if !lower.ends_with(".gguf") && !lower.ends_with(".safetensors") {
-                if matches!(rlq_model::role(rel, None), Role::Licence | Role::Card)
-                    || matches!(
-                        item.get("role").and_then(|x| x.as_str()),
-                        Some("licence" | "card")
-                    )
-                {
-                    retained.push((rel, len));
-                }
                 continue;
             }
             weight_bytes = weight_bytes.checked_add(len).ok_or(Fault::Damage)?;
@@ -745,6 +736,11 @@ impl Context {
             && !matches!(machine, ShrinkHost::Inventory)
             && !v.staging.fat_file_limit()?
         {
+            let evidence = r
+                .manifest()
+                .quantization_evidence()
+                .map_err(|_| Fault::Unsupported)?;
+            let retained = evidence.sizes();
             let primary = variants
                 .as_ref()
                 .ok()
@@ -780,7 +776,7 @@ impl Context {
                     (parent.kv_bytes, parent.shrink_ceiling())
                 {
                     let (weight_ceiling_bytes, repair_at_ceiling_bytes, peak_with_reserve_bytes) =
-                        disk::shrink_budget(memory_ceiling_bytes, &retained, unit, free_bytes)?;
+                        disk::shrink_budget(memory_ceiling_bytes, retained, unit, free_bytes)?;
                     if let (Some(output), Some(layout)) = (output, layout) {
                         let path = host_path(output.into())?;
                         separate(&path, &self.home)?;
@@ -791,7 +787,7 @@ impl Context {
                             &host,
                             parent.context,
                             weight_ceiling_bytes,
-                            &retained,
+                            &evidence,
                             (unit, free_bytes),
                         )?);
                     }

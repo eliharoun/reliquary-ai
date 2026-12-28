@@ -99,7 +99,9 @@ def trial(root):
         env=dict(RELIQUARY_HOME=str(state),RELIQUARY_OFFLINE="1"))
     assert b"Weight limit after disk checks" in human.stdout and b"workspace" in human.stdout
     assert initial=={p:p.stat().st_mtime_ns for p in root.rglob("*")}
-    inspect("parent",{"model.gguf":gguf("weights",attention=True,shape=(64,1),token="one")})
+    parent_bytes=gguf("weights",attention=True,shape=(64,1),token="one")
+    evidence={"LICENSE":b"licence","README.md":b"card","notice.txt":b"notice"}
+    inspect("parent",{"weights.gguf":parent_bytes,**evidence,"ignored.txt":b"unrelated"})
     output=root/"candidate"
     output.mkdir()
     def compare(data,code=0,host="4GB",parent="parent"):
@@ -115,11 +117,21 @@ def trial(root):
     candidate=review["candidate"]
     assert not candidate["estimate"]["qualified"] and not candidate["measured"]
     assert candidate["sha256"]==sha256(smaller).hexdigest()
+    def content(files):
+        sums="".join(f"{sha256(data).hexdigest()}  files/{path}\n" for path,data in sorted(files.items()))
+        return sha256(sums.encode()).hexdigest()
+    projected=content({"model.gguf":smaller,**evidence})
+    assert candidate["projected_content_id"]==projected!=review["parent_content_id"]
+    assert review["target"]["retained_bytes"]==sum(map(len,evidence.values()))
+    inspect("othercard",{"weights.gguf":parent_bytes,**evidence,"README.md":b"edit"})
+    other=compare(smaller,parent="othercard")["candidate"]
+    assert other["sha256"]==candidate["sha256"] and other["projected_content_id"]!=projected
     assert candidate["peak_with_reserve_bytes"]<=review["free_bytes"]
     assert str(output) not in json.dumps(review)
     human=subprocess.run(["target/debug/reliquary","--plain","--vault",drive,"shrink","parent",
         "--on","4GB","--context","512","--check-output",output,"--dry-run"],
         env=dict(RELIQUARY_HOME=str(state),RELIQUARY_OFFLINE="1"),capture_output=True,check=True,timeout=30)
+    assert projected.encode() in human.stdout
     assert b"No model was run or saved" in human.stdout and candidate["sha256"].encode() in human.stdout
     run("shrink","parent","--check-output",output,code=2)
     run("shrink","parent","--check-output",drive,"--dry-run","--on","4GB",code=2)
@@ -137,7 +149,9 @@ def trial(root):
         return gguf("weights",tag,attention=True,shape=(64,1),aux=aux)
     inspect("paired",{"model.gguf":pair(1,1)})
     candidate_bytes=pair(2,1)
-    assert compare(candidate_bytes,parent="paired")["candidate"]["sha256"]==sha256(candidate_bytes).hexdigest()
+    bare=compare(candidate_bytes,parent="paired")["candidate"]
+    assert bare["sha256"]==sha256(candidate_bytes).hexdigest()
+    assert bare["projected_content_id"]==content({"model.gguf":candidate_bytes})
     compare(pair(2,2),2,parent="paired")
     compare(candidate_bytes[:-5]+b"x"+candidate_bytes[-4:],2,parent="paired")
     (output/"extra.py").write_bytes(b"unused")

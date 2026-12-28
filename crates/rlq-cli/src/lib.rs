@@ -1162,6 +1162,12 @@ fn text(data: &Value) -> String {
                     if let Some(hash) = candidate.get("sha256").and_then(Value::as_str) {
                         lines.push(format!("SHA-256  {}", safe(hash)));
                     }
+                    if let Some(id) = candidate
+                        .get("projected_content_id")
+                        .and_then(Value::as_str)
+                    {
+                        lines.push(format!("{}  {}", t("shrink-projected"), safe(id)));
+                    }
                 } else {
                     lines.push(t("shrink-unmeasured"));
                 }

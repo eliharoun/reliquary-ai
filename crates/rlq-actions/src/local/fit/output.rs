@@ -26,7 +26,7 @@ pub(super) fn review(
     host: &Hardware,
     context: u64,
     ceiling: u64,
-    retained: &[(&str, u64)],
+    evidence: &rlq_vault::records::QuantizationEvidence<'_>,
     (unit, free): (u64, u64),
 ) -> Result<Checked> {
     let directory = Directory::absolute(path)?;
@@ -53,7 +53,7 @@ pub(super) fn review(
         return Err(Fault::Unsupported);
     }
     let (bytes, repair_bytes, peak_with_reserve_bytes) =
-        disk::shrink_budget(stamp.len, retained, unit, free)?;
+        disk::shrink_budget(stamp.len, evidence.sizes(), unit, free)?;
     if bytes != stamp.len {
         return Err(Fault::InsufficientSpace);
     }
@@ -62,6 +62,9 @@ pub(super) fn review(
         stamp,
         directory,
         report: ShrinkOutput {
+            projected_content_id: evidence
+                .projected_content_id(&sha256)
+                .map_err(|_| Fault::Unsupported)?,
             sha256,
             estimate,
             repair_bytes,

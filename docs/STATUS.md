@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through independent export digest comparison (D491). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through projected derived content identity (D492). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2150,3 +2150,7 @@ After 2c77a73 the local YAML comparison initially failed on Cargo stopping early
 ### 1.8 Compare recovery exports against a separately retained identity digest
 
 After d9646bc the new option first returned INVALID_INPUT. Both aliases then passed tests/evidence_verify.py including malformed hashes, changed exact bytes, broken signatures, rejected write options, plain output and no local state. Adoption, backup_check and portable_verify passed locally. No-default actions and CLI MSVC Clippy passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (358 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native Windows testing, Intel loader verification, hardware and gates remain pending.
+
+### 3.6 Project derived content identity with verified parent evidence
+
+After abfd03e the new fixture failed on the missing candidate field. An intermediate test variable shadowed the safetensors helper. After renaming it, tests/shrink.py passed with independent digest calculation, a card-only change, unrelated file exclusion, a bare output, plain rendering and no writes. Conflict tests and MSVC vault and no-default actions and CLI Clippy passed. Only the shrink schema changed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (359 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Verified conversion, measurement, derived sealing, hardware and all gates remain pending.

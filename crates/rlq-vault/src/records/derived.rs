@@ -1,6 +1,71 @@
 //! A signed description cannot establish that a particular tool ran.
 use super::{Fault, Result, Value, hex, number, require, string};
 use rlq_model::Role;
+use std::{collections::BTreeMap, fmt::Write};
+
+/// Borrow evidence only from the parent inventory. No output directory
+/// can substitute its own licences or model cards.
+pub struct QuantizationEvidence<'a> {
+    parent: &'a str,
+    sizes: Vec<(&'a str, u64)>,
+    hashes: BTreeMap<&'a str, &'a str>,
+}
+impl super::Manifest {
+    pub fn quantization_evidence(&self) -> Result<QuantizationEvidence<'_>> {
+        let mut sizes = Vec::new();
+        let mut hashes = BTreeMap::new();
+        let licence = self.data.pointer("/licence/file").and_then(Value::as_str);
+        let files = self
+            .data
+            .get("files")
+            .and_then(Value::as_array)
+            .ok_or(Fault::Invalid)?;
+        for item in files {
+            let path = string(item, "path")?;
+            let rel = path.strip_prefix("files/").ok_or(Fault::Invalid)?;
+            let role = rlq_model::role(rel, None);
+            let declared = string(item, "role")?;
+            if licence == Some(path) {
+                require(role == Role::Licence)?;
+            }
+            if matches!(role, Role::Licence | Role::Card) || matches!(declared, "licence" | "card")
+            {
+                require(declared == role.label())?;
+                sizes.push((rel, number(item, "size")?));
+                require(hashes.insert(rel, string(item, "sha256")?).is_none())?;
+            }
+        }
+        require(crate::paths::payload_set(
+            hashes.keys().copied().chain(["model.gguf"]),
+        ))?;
+        Ok(QuantizationEvidence {
+            parent: string(&self.data, "content_id")?,
+            sizes,
+            hashes,
+        })
+    }
+}
+impl<'a> QuantizationEvidence<'a> {
+    pub fn sizes(&self) -> &[(&'a str, u64)] {
+        &self.sizes
+    }
+
+    /// Project only the content identity. The candidate is neither signed
+    /// nor evidence of a successful conversion.
+    pub fn projected_content_id(&self, output: &str) -> Result<String> {
+        require(hex(output, 64))?;
+        let mut hashes = self.hashes.clone();
+        require(hashes.insert("model.gguf", output).is_none())?;
+        let mut sums = String::new();
+        for (path, hash) in hashes {
+            writeln!(sums, "{hash}  files/{path}").map_err(|_| Fault::Invalid)?;
+        }
+        super::validate_sums(sums.as_bytes())?;
+        let id = super::digest(sums.as_bytes());
+        require(id != self.parent)?;
+        Ok(id)
+    }
+}
 
 fn exact(data: &Value, keys: &[&str]) -> Result<()> {
     let object = data.as_object().ok_or(Fault::Invalid)?;
@@ -108,6 +173,34 @@ mod tests {
             "repair":{"format":"rlq-rs-1","index_sha256":hash,"recovery_sha256":hash},
             "content_id":content,"total_bytes":4
         })
+    }
+
+    #[test]
+    fn projected_evidence_rejects_conflicts() -> super::Result<()> {
+        let mut parent = Manifest::read(fixture().to_string().as_bytes())?;
+        let evidence = parent.quantization_evidence()?;
+        assert!(evidence.projected_content_id(&digest(b"test")).is_err());
+        assert!(evidence.projected_content_id("missing").is_err());
+        *parent
+            .data
+            .pointer_mut("/licence/file")
+            .ok_or(Fault::Invalid)? = json!("files/model.gguf");
+        assert!(parent.quantization_evidence().is_err());
+        *parent
+            .data
+            .pointer_mut("/licence/file")
+            .ok_or(Fault::Invalid)? = Value::Null;
+        *parent
+            .data
+            .pointer_mut("/files/0/role")
+            .ok_or(Fault::Invalid)? = json!("card");
+        assert!(parent.quantization_evidence().is_err());
+        *parent
+            .data
+            .pointer_mut("/files/0/path")
+            .ok_or(Fault::Invalid)? = json!("files/MODEL.GGUF/README.md");
+        assert!(parent.quantization_evidence().is_err());
+        Ok(())
     }
 
     #[test]

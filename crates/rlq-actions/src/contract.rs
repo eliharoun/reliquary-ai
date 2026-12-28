@@ -1328,6 +1328,7 @@ pub struct ShrinkBudget {
 }
 #[derive(Serialize, JsonSchema)]
 pub struct ShrinkOutput {
+    pub projected_content_id: String,
     pub sha256: String,
     pub estimate: rlq_fit::Estimate,
     pub repair_bytes: u64,

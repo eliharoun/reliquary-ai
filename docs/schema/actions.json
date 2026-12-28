@@ -7629,6 +7629,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "projected_content_id": {
+            "type": "string"
+          },
           "repair_bytes": {
             "format": "uint64",
             "minimum": 0,
@@ -7639,6 +7642,7 @@
           }
         },
         "required": [
+          "projected_content_id",
           "sha256",
           "estimate",
           "repair_bytes",

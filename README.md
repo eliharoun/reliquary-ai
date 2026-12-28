@@ -199,6 +199,10 @@ separate folder outside the vault and profile. Run
 `rlq shrink MODEL --check-output /absolute/folder --on "16GB Mac" --context 4096 --dry-run`.
 The local check compares the candidate with the sealed parent and reports
 its SHA-256, file size and estimated memory, repair and storage costs.
+The projected content ID covers the proposed model.gguf and the parent’s
+licence files, notices and model cards at their original paths. Changing a
+card can change this ID even when the model bytes stay the same. The
+projection creates no archive or signature.
 It accepts a single output with matching tensor names, dimensions and
 preserved metadata. Tensors that keep their encoding must match byte for
 byte. Padding between tensors must be zero. At least one tensor must use a smaller supported
