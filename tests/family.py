@@ -31,6 +31,19 @@ def run(root, server):
     flags=[BIN,"--json","save","qwen"]
     result=subprocess.run(flags,env=env,capture_output=True,timeout=30,check=True)
     assert json.loads(result.stdout)["data"]["family"]["alias"]=="qwen"
+    assert not server.payloads
+    server.calls.clear()
+    for args,options,code in [
+        (["example"],dict(env,RELIQUARY_OFFLINE="1"),5),
+        (["qwen","--offline"],env,5),
+        (["qwen","--use-hf-token"],env,2),
+        (["example","--yes"],env,2),
+        ([r"C:\private\model.gguf"],env,2),
+    ]:
+        denied=subprocess.run([BIN,"--json","save",*args],env=options,capture_output=True,timeout=30)
+        assert denied.returncode==code and json.loads(denied.stdout)["action"]=="search"
+        assert b"sentinel" not in denied.stdout+denied.stderr
+        assert not server.calls and not server.payloads
     assert set(root.rglob("*"))==before
     server.calls.clear()
     cli("vault","create","--yes")

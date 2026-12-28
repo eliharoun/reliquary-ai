@@ -1,4 +1,4 @@
-use crate::{contract::*, local::planner::ratings::Guide};
+use crate::{catalogue::Guide, contract::*};
 use rlq_model::{Role, role};
 use rlq_source::{
     Error, Evidence,
@@ -28,7 +28,7 @@ pub fn fault(e: Error) -> Fault {
 }
 pub fn search(term: &str, offline: bool) -> Result<Search> {
     let hub = Hub::new(offline).map_err(fault)?;
-    if let Some(result) = crate::local::planner::ratings::curated(term, offline)? {
+    if let Some(result) = crate::catalogue::curated(term, offline)? {
         return Ok(result);
     }
     let mut choices = Vec::new();
@@ -121,6 +121,11 @@ pub(crate) fn resolve_guarded(
         Hub::new(offline)
     }
     .map_err(fault)?;
+    #[cfg(not(unix))]
+    if *cached_token || *use_hf_token {
+        return Err(Fault::Restricted);
+    }
+    #[cfg(unix)]
     let hub = if *cached_token {
         if !*use_hf_token || !crate::select_cached_token(true) {
             return Err(Fault::Changed);
@@ -372,7 +377,7 @@ fn select(
         }
     }
     let sizes = plan.selected.iter().map(|f| f.size).collect::<Vec<_>>();
-    (plan.recovery_bytes, plan.index_bytes) = rlq_vault::disk::protection(&sizes)?;
+    (plan.recovery_bytes, plan.index_bytes) = rlq_vault::protection(&sizes)?;
     plan.protected_bytes = plan
         .bytes
         .checked_add(plan.recovery_bytes)
@@ -382,12 +387,11 @@ fn select(
     Ok(plan)
 }
 
+#[cfg(unix)]
 pub(crate) fn batch(input: &Input) -> Result<Vec<Input>> {
     match input {
         Input::PackSave { pack } => pack.requests(),
-        Input::Family { alias, variant } => {
-            crate::local::planner::ratings::family_requests(alias, variant)
-        }
+        Input::Family { alias, variant } => crate::catalogue::family_requests(alias, variant),
         _ => Err(Fault::Invalid),
     }
 }

@@ -149,6 +149,7 @@ restore-intent = Restore keeps a private .rlq-restore-<operation ID>.intent file
 kit-version = This vault requires a different reader. Use an independently verified compatible version of rlq-recover.
 help-windows = Reliquary-ai · Windows (experimental, read-only)
     Use an absolute drive path for each folder.
+    rlq save NAME              Search public model metadata only.
     rlq --vault DRIVE list [MODEL]
     rlq --vault DRIVE fit [MODEL] [--context TOKENS] [--on DESCRIPTION]
     rlq fit --list-devices-stdin

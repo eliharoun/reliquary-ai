@@ -4154,20 +4154,7 @@ impl Context {
         Ok(web)
     }
     pub fn search(&self, term: &str) -> Result<Search> {
-        search_public(term, self.offline)
-    }
-}
-
-/// A public lookup has no local storage or credential requirements.
-pub fn search_public(term: &str, offline: bool) -> Result<Search> {
-    #[cfg(feature = "https")]
-    {
-        crate::remote::search(term, offline)
-    }
-    #[cfg(not(feature = "https"))]
-    {
-        let _ = (term, offline);
-        Err(Fault::Offline)
+        crate::search_public(term, self.offline)
     }
 }
 

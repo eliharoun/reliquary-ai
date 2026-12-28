@@ -2218,6 +2218,43 @@ pub fn main() -> ExitCode {
     #[cfg(not(windows))]
     run_cli()
 }
+#[cfg(any(unix, windows))]
+fn search_request(
+    o: &Options,
+    stored: bool,
+    action: &mut &'static str,
+) -> Result<Option<(u8, Value)>> {
+    if let Some(Cmd::Save(args)) = &o.command
+        && let Some(term) = args.folder.as_deref()
+        && !term.contains('/')
+        && args.variant.is_none()
+        && args.resume_check.is_none()
+    {
+        *action = "search";
+        if stored
+            || o.kit.is_some()
+            || o.yes
+            || o.dry_run
+            || o.permanently
+            || args.name.is_some()
+            || args.use_hf_token
+            || args.allow_hf_token_file
+            || args.revision != "main"
+            || !args.include.is_empty()
+            || !args.exclude.is_empty()
+            || args.limit.is_some()
+            || args.between.is_some()
+            || args.alternative_for.is_some()
+            || args.sha256.is_some()
+        {
+            return Err(Fault::Invalid);
+        }
+        let search = search_public(term, o.offline)?;
+        return Ok(Some((0, success(action, json!(search), &[]))));
+    }
+    Ok(None)
+}
+
 fn run_cli() -> ExitCode {
     let help = if cfg!(windows) {
         "help-windows"
@@ -2311,6 +2348,10 @@ fn run_cli() -> ExitCode {
                     &[],
                 ),
             ));
+        }
+        #[cfg(windows)]
+        if let Some(result) = search_request(&o, o.apply_plan.is_some(), &mut action)? {
+            return Ok(result);
         }
         #[cfg(windows)]
         if let Some(Cmd::Fit {

@@ -43,10 +43,25 @@ pub fn default_home() -> Result<std::path::PathBuf> {
         .join("reliquary-ai"))
 }
 
-#[cfg(all(unix, feature = "https"))]
+#[cfg(any(unix, feature = "https"))]
+mod catalogue;
+#[cfg(feature = "https")]
 mod licences;
-#[cfg(all(unix, feature = "https"))]
+#[cfg(feature = "https")]
 mod remote;
+
+/// A public lookup has no local storage or credential requirements.
+pub fn search_public(term: &str, offline: bool) -> Result<Search> {
+    #[cfg(feature = "https")]
+    {
+        crate::remote::search(term, offline)
+    }
+    #[cfg(not(feature = "https"))]
+    {
+        let _ = (term, offline);
+        Err(Fault::Offline)
+    }
+}
 
 #[cfg(feature = "https")]
 pub fn transfer_cancellation() -> std::sync::Arc<std::sync::atomic::AtomicBool> {

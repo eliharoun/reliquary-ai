@@ -1,23 +1,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
-pub(super) fn validate(repo: &str) -> Result<()> {
-    let atom = |s: &str| {
-        !s.is_empty()
-            && s.len() <= 128
-            && s != "."
-            && s != ".."
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-    };
-    if !repo
-        .split_once('/')
-        .is_some_and(|(a, b)| atom(a) && atom(b))
-    {
-        return Err(Fault::Invalid);
-    }
-    Ok(())
-}
+pub(super) use crate::catalogue::validate;
 impl Context {
     pub fn source_targets(&self) -> Result<Vec<SourceTarget>> {
         let mut all = BTreeSet::new();

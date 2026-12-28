@@ -106,6 +106,13 @@ def exercise(root, build):
         before = snapshot()
         for alias in ("rlq.exe", "reliquary.exe"):
             command = [(build / alias).resolve(), "--vault", root / "vault", "--json", "list"]
+            for flags, code in [([], 5), (["--offline"], 5), (["--yes"], 2),
+                                (["--use-hf-token"], 2), (["--dry-run"], 2)]:
+                lookup = subprocess.run([command[0], "--json", "save", "qwen", *flags],
+                                        cwd=root, env=dict(env, HF_TOKEN="unused-sentinel"),
+                                        capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+                assert lookup.returncode == code and b"unused-sentinel" not in lookup.stdout + lookup.stderr
+                assert json.loads(lookup.stdout)["action"] == "search"
             result = subprocess.run([*command, "sample"], cwd=root, env=env, capture_output=True,
                                     stdin=subprocess.DEVNULL, timeout=30, check=True)
             data = json.loads(result.stdout)["data"]

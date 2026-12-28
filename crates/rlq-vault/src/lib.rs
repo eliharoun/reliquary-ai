@@ -27,3 +27,9 @@ pub use reader::Check;
 pub use reader::inspect_model;
 #[cfg(any(unix, windows))]
 pub use reader::inventory::{Connected, HeaderView, ListedRecord, inventory_unconfirmed};
+
+pub fn protection(lengths: &[u64]) -> Result<(u64, u64), fsx::Failure> {
+    let layout = rlq_repair::Layout::new(lengths)
+        .map_err(|_| fsx::Failure::io(std::io::ErrorKind::InvalidData))?;
+    Ok((layout.recovery_bytes(), layout.index_bytes() * 2))
+}

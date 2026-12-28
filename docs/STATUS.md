@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through connected Windows fit estimates (D463). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through public Windows model discovery (D464). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2038,3 +2038,7 @@ Added a Windows-only round-trip test across snapshot, decoder and native I/O pat
 ### 2.2 Estimate fit on connected Windows vaults without execution
 
 The public synthetic sample contains two inert 356-byte GGUF shards from tests/fit.py and the public metadata from a disposable CLI import. No private key retained. The new F21 action test passed for size, context, device listing, missing and linked files and a change during the header visit. Windows cross-Clippy, Unix fit.py for both aliases with no writes, and portable_verify passed locally. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (349 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native Windows CLI execution, hardware and gates remain pending.
+
+### 1.7 Share anonymous short-name discovery with Windows
+
+An initial import check failed during extraction. The corrected local TLS family test passed with both search paths, no search payloads or authorisation headers and no server traffic for offline mode, a Windows path, token requests and approval flags. Windows no-default cross-Clippy passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (349 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native Windows HTTPS compilation and execution, hardware and gates remain pending.

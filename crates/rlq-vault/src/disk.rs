@@ -602,10 +602,7 @@ fn select_gguf<'a>(payload: &Directory, files: impl Iterator<Item = &'a str>) ->
     })
 }
 
-pub fn protection(lengths: &[u64]) -> Result<(u64, u64)> {
-    let layout = rlq_repair::Layout::new(lengths).map_err(|_| BAD)?;
-    Ok((layout.recovery_bytes(), layout.index_bytes() * 2))
-}
+pub use crate::protection;
 fn archive_cost<'a>(
     sizes: &[u64],
     mut paths: impl Iterator<Item = &'a str>,

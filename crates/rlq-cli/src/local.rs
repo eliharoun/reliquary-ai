@@ -692,32 +692,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     {
         install_interrupt()?;
     }
-    if let Some(Cmd::Save(args)) = &o.command
-        && let Some(term) = args.folder.as_deref()
-        && !term.contains('/')
-        && args.variant.is_none()
-        && args.resume_check.is_none()
-    {
-        *action = "search";
-        if stored.is_some()
-            || o.yes
-            || o.dry_run
-            || o.permanently
-            || args.name.is_some()
-            || args.use_hf_token
-            || args.allow_hf_token_file
-            || args.revision != "main"
-            || !args.include.is_empty()
-            || !args.exclude.is_empty()
-            || args.limit.is_some()
-            || args.between.is_some()
-            || args.alternative_for.is_some()
-            || args.sha256.is_some()
-        {
-            return Err(Fault::Invalid);
-        }
-        let search = search_public(term, offline_mode(o.offline))?;
-        return Ok((0, success(action, json!(search), &[])));
+    if let Some(result) = search_request(&o, stored.is_some(), action)? {
+        return Ok(result);
     }
     let home = home_path()?;
     let explicit = match &o.command {
