@@ -220,7 +220,7 @@ fn watcher() -> Test {
         assert!(Watcher::arm(parent).is_err());
         return Ok(());
     }
-    let watcher = Watcher::arm(parent)?;
+    let watcher = Watcher::arm(parent).map_err(|e| format!("arming watcher: {e}"))?;
     if Path::new("empty").exists() {
         spec.inputs = SelectedInputs::fixture(vec![], generation);
         assert!(matches!(watcher.spawn(spec),Err(e) if e.kind()==io::ErrorKind::PermissionDenied));
@@ -247,7 +247,12 @@ fn watcher() -> Test {
         assert!(matches!(watcher.spawn(spec),Err(e) if e.kind()==io::ErrorKind::NotFound));
         return Ok(());
     }
-    let mut job = watcher.spawn(spec)?;
+    standard_descriptors().map_err(|e| format!("inherited descriptors: {e}"))?;
+    #[cfg(target_os = "linux")]
+    linux_files::Policy::system().map_err(|e| format!("system file grants: {e}"))?;
+    let mut job = watcher
+        .spawn(spec)
+        .map_err(|e| format!("watcher launch: {e}"))?;
     #[cfg(target_os = "linux")]
     if Path::new("landlock").exists() {
         use crate::isolation::{Coverage, Method, Protection};
@@ -409,7 +414,7 @@ fn start(path: &Path) -> io::Result<Child> {
         assert!(provision(input, "bad").is_err());
         provision(input, call.upstream_key)?;
         if path.ends_with("cancel") {
-            until(|| path.join("private/descendant").exists())?;
+            await_marker(&mut child, &path.join("private/descendant"))?;
             let keys =
                 Directory::absolute(&path.join("keys")).map_err(|_| io::ErrorKind::InvalidData)?;
             let entries = keys.entries().map_err(|_| io::ErrorKind::InvalidData)?;
@@ -421,6 +426,20 @@ fn start(path: &Path) -> io::Result<Child> {
         }
     }
     Ok(child)
+}
+fn await_marker(child: &mut Child, marker: &Path) -> io::Result<()> {
+    let mut stopped = None;
+    until(|| {
+        stopped = child.try_wait().transpose();
+        stopped.is_some() || marker.exists()
+    })?;
+    if let Some(status) = stopped {
+        return Err(io::Error::other(format!(
+            "watcher exited before handshake: {}",
+            status?
+        )));
+    }
+    Ok(())
 }
 #[test]
 #[ignore = "private subprocess for process-tree tests"]
@@ -556,24 +575,24 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
             };
             let mut job = start(&path)?;
             if let Some(tx) = &ongoing {
-                until(|| path.join("private/descendant").exists())?;
+                await_marker(&mut job, &path.join("private/descendant"))?;
                 tx.record(vault.id, rlq_vault::fsx::Phase::Completed, "engines_repair")?;
                 dir.put_new("swapped", b"flag")?;
             }
             if mode == "writer" {
-                until(|| path.join("private/descendant").exists())?;
+                await_marker(&mut job, &path.join("private/descendant"))?;
                 let tx = vault.writer(profile.local_id(true)?)?;
                 tx.record(vault.id, rlq_vault::fsx::Phase::Intent, "engines_repair")?;
                 dir.put_new("swapped", b"flag")?;
             }
             if mode == "swap" {
-                until(|| path.join("private/descendant").exists())?;
+                await_marker(&mut job, &path.join("private/descendant"))?;
                 fs::remove_file(path.join("approved (fixture).dylib"))?;
                 dir.put_new("approved (fixture).dylib", b"inert library")?;
                 dir.put_new("swapped", b"flag")?;
             }
             if mode == "replace" {
-                until(|| path.join("private/descendant").exists())?;
+                await_marker(&mut job, &path.join("private/descendant"))?;
                 let entries = keys.entries()?;
                 let [(name, _)] = entries.as_slice() else {
                     return Err("missing key".into());
@@ -588,7 +607,7 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
                 } else {
                     "private/descendant"
                 };
-                until(|| path.join(ready).exists())?;
+                await_marker(&mut job, &path.join(ready))?;
                 job.stdin
                     .as_mut()
                     .ok_or(io::Error::from(io::ErrorKind::BrokenPipe))?

@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through Windows transfer compilation (D441). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through native watcher test diagnostics (D442). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -1950,3 +1950,7 @@ After 6c9002a the initial direct trial requested a full stream. Disposable TLS t
 ### 1.11 Scope direct checkpoint identity to the Unix writer
 
 After a63c97d the Windows Clippy regression from [the first run](https://github.com/eliharoun/reliquary-ai/actions/runs/52251202921/job/161582655308) is addressed in rlq-source. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (344 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Windows cross-Clippy exited 101 in aws-lc-sys without Windows C headers. Native verification, hardware and gates remain pending.
+
+### 2.3 Report early watcher exits in process tree tests
+
+After 1d7514f the first native [x86_64](https://github.com/eliharoun/reliquary-ai/actions/runs/52251202921/job/161582655101) and [ARM64](https://github.com/eliharoun/reliquary-ai/actions/runs/52251202921/job/161582655161) Linux runs reported PermissionDenied followed by a timeout in f25. The revised rlq-engine test passed on Apple Silicon and type checked with gateway-http on both Linux targets and Intel macOS. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (344 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native Linux diagnosis, hardware and gates remain pending.
