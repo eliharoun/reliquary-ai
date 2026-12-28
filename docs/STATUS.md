@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through connected Windows no-repair scans (D452). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through Windows transfer time zones (D453). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -1994,3 +1994,7 @@ After 185115d the connected metadata test passed for empty and selected inventor
 ### 1.7 Inspect a connected Windows model without repair or trust
 
 After 37ebacb the portable listing and inspection test passed for an intact unconfirmed archive, conflicting signature, short payload, replacement directory and writer, journal and descriptor changes. First encounter, check history, portable verification and Windows no-default-features actions and CLI cross-Clippy passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (347 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native Windows checks, secure writes, hardware and gates remain pending.
+
+### 3.4 Bundle platform time zones for Windows transfer windows
+
+The [native Windows failure](https://github.com/eliharoun/reliquary-ai/actions/runs/52257694153/job/161603692986) reported Unavailable resolving local time. Windows Jiff type checks and licence checks passed. Offline recovery excludes both new packages. The initial workspace test exited 101 on a vault preview with low free space. The same preview passed separately. Reclaimed debug artifacts and reran. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (347 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Local HTTPS window tests crossed real UTC minute boundaries, resumed only missing data and refused changed sources. Native Windows verification, hardware and gates remain pending.

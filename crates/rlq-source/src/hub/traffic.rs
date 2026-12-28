@@ -229,7 +229,7 @@ fn bounded_credit_after_checkpoint() {
     assert_eq!(bucket.delay(50_000, after), 10_000_000);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn civil_transitions_and_suspended_reader() -> Result<()> {
     let ny = jiff::tz::TimeZone::get("America/New_York").map_err(|_| Error::Unavailable)?;

@@ -58,6 +58,8 @@ Export checks the complete inventory from one vault, rescans each pinned publica
 
 ### 3.4 Rate and time windows
 
+The HTTPS build enables Jiff's platform time-zone bundle for Windows. The scheduler resolves the system zone locally and refuses an unavailable zone. It never substitutes UTC for an unknown local schedule. Offline recovery does not need the bundle.
+
 An aggregate token bucket enforces `--limit 5MB/s` across all files and ranges in the job. Test steady-state throughput within 10% when the source can saturate it. `--between 22:00-07:00` uses local civil time, inclusive start and exclusive end. Handle midnight, timezone changes, daylight-saving transitions and sleep. Pause with durable progress outside hours. Resume while the process remains open. Do not run a service or discard approvals for the same continuous job. Revalidate changed sources.
 
 The local TLS rate test measures committed progress after the first 8 MiB of a single file and of a nine-file job. The second measurement includes file transitions so a new burst allowance for each file can fail the test.

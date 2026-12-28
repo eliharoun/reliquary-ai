@@ -23,7 +23,7 @@ percent-encoding = {version="2",optional=true}
 bytes = {version="1",optional=true}
 
 [features]
-https = ["dep:reqwest","dep:tokio","dep:bytes","dep:percent-encoding"]
+https = ["dep:reqwest","dep:tokio","dep:bytes","dep:percent-encoding","jiff/tzdb-bundle-platform"]
 fixture-hub = ["https"]
 
 [dependencies.jiff]
