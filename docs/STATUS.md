@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through Windows recovery kit inspection (D484). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through Linux USB backup verification (D485). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2122,3 +2122,7 @@ After 9200214 the host ID regression reproduced acceptance of mode 0644. Two fsx
 ### 1.12 Verify signed recovery kit contents on connected Windows drives
 
 After 10de38d the fixture first lacked the action, then exposed a dependency on unrelated damaged model records. Both portable Rust tests now pass, including the damaged model, writer change, changed inventory, ambiguity, extra file, alias and tampering cases. Unix kit_media and portable_verify passed. MSVC vault and no-default actions and CLI Clippy passed. Full MSVC cross-compilation stopped in aws-lc-sys because this Mac lacks Windows SDK headers. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (355 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native Windows verification of both command names, hardware and gates remain pending.
+
+### 1.8 Recheck Linux USB disk type and driver for independent backups
+
+After ad327bd the synthetic Linux regression accepted a missing USB type before the fix. It now rejects absent, malformed and non-disk types, distinguishes driver changes and separately checks disk sequence changes. Vault all-targets cargo check exited 0 for Linux x86-64 and ARM64. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (355 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native drive trials and all gates remain pending.

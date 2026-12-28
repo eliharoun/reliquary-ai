@@ -19,9 +19,16 @@ pub(crate) struct Disk {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Transport {
-    Usb,
+    Uas,
+    UsbStorage,
     PcieNvme,
     Ahci,
+}
+
+impl Transport {
+    fn is_usb(self) -> bool {
+        matches!(self, Self::Uas | Self::UsbStorage)
+    }
 }
 
 struct Tree(File);
@@ -51,7 +58,7 @@ pub(crate) fn trial_matches(disks: &[Disk; 2], sata: bool) -> bool {
     } else {
         Transport::PcieNvme
     };
-    internal.transport == expected && usb.transport == Transport::Usb
+    internal.transport == expected && usb.transport.is_usb()
 }
 
 fn positive(s: &str) -> Option<u64> {
@@ -161,6 +168,9 @@ impl Tree {
             .then(|| path.to_owned())
     }
     fn scsi_transport(&self, scsi: &Path) -> Option<Transport> {
+        if self.field(scsi, "type")? != "0" {
+            return None;
+        }
         let target = scsi.parent()?;
         let host = target.parent()?;
         let port = host.parent()?;
@@ -179,7 +189,6 @@ impl Tree {
             if host.file_name()?.to_str()? != format!("host{n}")
                 || target.file_name()?.to_str()? != format!("target{n}:0:0")
                 || scsi.file_name()?.to_str()? != format!("{n}:0:0:0")
-                || self.field(scsi, "type")? != "0"
                 || self.field(pci, "class")? != "0x010601"
                 || !self.same(&pci.join("driver"), Path::new("bus/pci/drivers/ahci"))
             {
@@ -187,11 +196,17 @@ impl Tree {
             }
             return Some(Transport::Ahci);
         }
-        (self.field(port, "bInterfaceClass")? == "08"
-            && ["uas", "usb-storage"]
-                .iter()
-                .any(|d| self.same(&port.join("driver"), &Path::new("bus/usb/drivers").join(d))))
-        .then_some(Transport::Usb)
+        if self.field(port, "bInterfaceClass")? != "08" {
+            return None;
+        }
+        let driver = port.join("driver");
+        if self.same(&driver, Path::new("bus/usb/drivers/uas")) {
+            Some(Transport::Uas)
+        } else if self.same(&driver, Path::new("bus/usb/drivers/usb-storage")) {
+            Some(Transport::UsbStorage)
+        } else {
+            None
+        }
     }
     fn observe(&self, volume: &str) -> Option<Disk> {
         let node = self.block(volume)?;
@@ -260,7 +275,7 @@ impl Tree {
     fn pair(&self, x: &str, y: &str) -> Option<[Disk; 2]> {
         let a = self.observe(x)?;
         let b = self.observe(y)?;
-        ((a.transport == Transport::Usb) != (b.transport == Transport::Usb)
+        (a.transport.is_usb() != b.transport.is_usb()
             && a.disk != b.disk
             && a.seq != b.seq
             && !a.identifier.contains(&b.identifier)
@@ -358,6 +373,8 @@ mod tests {
         disk::write(base.join(&host).join("transport"), "pcie\n")?;
         disk::write(base.join(usb).join("bInterfaceClass"), "08\n")?;
         disk::write(base.join(&ssd).join("wwid"), "eui.1234567890abcdef\n")?;
+        let usb_type = base.join(&scsi).join("type");
+        disk::write(&usb_type, "0\n")?;
         let id = base.join(&scsi).join("wwid");
         disk::write(&id, "naa.5abcdef012345678\n")?;
         disk::write(base.join(ahci).join("class"), "0x010601\n")?;
@@ -438,15 +455,23 @@ mod tests {
             assert!(pair().is_none());
             disk::write(&p, saved)?;
         }
+        disk::remove_file(&usb_type)?;
+        assert!(pair().is_none());
+        for kind in ["5", "14", "00"] {
+            disk::write(&usb_type, format!("{kind}\n"))?;
+            assert!(pair().is_none());
+        }
+        disk::write(&usb_type, "0\n")?;
         let driver = base.join(usb).join("driver");
         disk::remove_file(&driver)?;
         assert!(pair().is_none());
         disk::create_dir_all(base.join("bus/usb/drivers/usb-storage"))?;
         let up = "../".repeat(usb.split('/').count());
         symlink(format!("{up}bus/usb/drivers/usb-storage"), driver)?;
-        assert!(pair().is_some());
+        let legacy = pair().ok_or(io::ErrorKind::InvalidData)?;
+        assert!(legacy != initial);
         disk::write(base.join(&drive).join("diskseq"), "57\n")?;
-        assert!(pair().is_some_and(|other| other != initial));
+        assert!(pair().is_some_and(|other| other != legacy));
         symlink(
             "../../../../outside",
             base.join(&drive).join("slaves/hidden"),
