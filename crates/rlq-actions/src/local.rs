@@ -1444,18 +1444,20 @@ impl Context {
                 if name.is_empty() || rlq_vault::paths::slug(name) != *name {
                     return Err(Fault::Invalid);
                 }
-                let (_, inv, baseline) = self.import(source, kind, item.as_deref())?;
+                let (dir, inv, baseline) = self.import(source, kind, item.as_deref())?;
                 let v = self.open()?;
-                copy_bytes = inv.total()?;
                 effect = Effect::Costly;
-                let (unit, free) = v.staging.available()?;
+                let generation = v.generation(&self.vault)?;
                 if v.staging.fat_file_limit()? {
                     file_limits::archive(true, &inv.sizes())?
                 }
                 file_limits::writer(&v)?;
-                let peak = disk::cost(&inv, unit, free)?
-                    .checked_sub(2 << 30)
-                    .ok_or(Fault::Invalid)?;
+                let budget =
+                    disk::archive_budget(&v, self.local(false)?.as_ref(), &dir, &inv, name)?;
+                generation.verify_vault(&v, &self.vault)?;
+                copy_bytes = budget.copy_bytes;
+                let baseline = digest(&(baseline, &budget))?;
+                let peak = budget.peak_bytes;
                 files = selections(&inv);
                 (v.root, Some(v.id.to_string()), baseline, peak)
             }
@@ -2997,6 +2999,8 @@ impl Context {
             } => {
                 let (dir, inv, baseline) = self.import(source, kind, item.as_deref())?;
                 let v = self.open()?;
+                let budget = disk::archive_budget(&v, Some(&local), &dir, &inv, name)?;
+                let baseline = digest(&(baseline, &budget))?;
                 if p.baseline != bound(baseline)?
                     || p.vault_id != Some(v.id.to_string())
                     || v.root.identity().device != p.device
@@ -3015,7 +3019,14 @@ impl Context {
                     Ok(())
                 };
                 let tx = v.guarded_writer(host, &verify)?;
-                let seal = disk::archive_locked(&tx, &local, &dir, &inv, name, transfer)?;
+                let seal = disk::archive_reviewed(
+                    &tx,
+                    &local,
+                    &dir,
+                    &inv,
+                    (name, Some(&budget)),
+                    transfer,
+                )?;
                 tx.verify()?;
                 if seal.created {
                     catalogue.inverse.insert(

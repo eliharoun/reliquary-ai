@@ -46,6 +46,7 @@ def exercise(root):
                 stream.write(bytes(54 * 65536))
             prior = sha256(damaged.read_bytes()).digest()
         stage = destination/".reliquary/staging"
+        initial = run(command("rlq", first, *args, "--dry-run"))
         with subprocess.Popen(command("rlq", first, *args, "--yes"), env=env,
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE) as proc:
@@ -62,13 +63,40 @@ def exercise(root):
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait()
+        content = sha256(partial.read_bytes()).digest()
         stamp = partial.stat()
         assert 0 < stamp.st_size < size
         assert not list((destination/"models").rglob("model.json"))
         jobs = run(command("rlq", destination, "list"))["unfinished"]
         assert jobs == run(command("reliquary", destination, "list"))["unfinished"]
         assert any(job["operation_id"] == partial.parent.parent.name for job in jobs)
-        assert partial.stat() == stamp
+        retry = run(command("rlq", first, *args, "--dry-run"))
+        if destination == first:
+            assert retry["peak_bytes"] < initial["peak_bytes"], (retry["peak_bytes"], initial["peak_bytes"])
+            assert retry["peak_bytes"] >= initial["peak_bytes"] - stamp.st_size
+            assert retry["copy_bytes"] == size - stamp.st_size
+        # Verification reads may update access time. Require exact file
+        # identity, permissions, nanosecond change times and content.
+        observed = partial.stat()
+        assert observed.st_atime_ns >= stamp.st_atime_ns
+        for attr in ("st_dev", "st_ino", "st_size", "st_mode", "st_nlink", "st_uid",
+                     "st_gid", "st_ctime_ns", "st_mtime_ns"):
+            assert getattr(observed, attr) == getattr(stamp, attr), attr
+        assert sha256(partial.read_bytes()).digest() == content
+        if destination == first:
+            plan = root/"approval"
+            plan.write_text(json.dumps(retry))
+            held = root/"held"
+            partial.rename(held)
+            partial.write_bytes(held.read_bytes())
+            partial.chmod(0o600)
+            stale = subprocess.run(command("rlq", first, "--apply-plan", plan, "--yes", *args),
+                                   capture_output=True, env=env, timeout=180, stdin=subprocess.DEVNULL)
+            assert stale.returncode == 4 and not json.loads(stale.stdout)["ok"]
+            assert partial.read_bytes() == held.read_bytes()
+            assert not list((destination/"models").rglob("model.json"))
+            partial.unlink()
+            held.rename(partial)
         if destination == third:
             with partial.open("rb") as stream:
                 assert stream.read(54 * 65536) == bytes(54 * 65536)

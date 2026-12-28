@@ -26,6 +26,8 @@ pub use generation_copy::{
 mod rate;
 mod repair_streams;
 use repair_streams::write_repair;
+mod archive_space;
+pub use archive_space::{ArchiveBudget, archive_budget};
 mod restore_space;
 pub use restore_space::RestoreSpace;
 mod tails;
@@ -767,25 +769,10 @@ pub fn archive_tracked(
     let tx = vault.writer(host)?;
     archive_locked(&tx, local, source, plan, name, transfer)
 }
-pub fn archive_locked(
-    tx: &crate::layout::Transaction<'_>,
-    local: &Directory,
-    source: &Directory,
-    plan: &Inventory,
+fn archive_locations<'a>(
+    plan: &'a Inventory,
     name: &str,
-    transfer: Transfer<'_>,
-) -> Result<Sealed> {
-    let vault = tx.vault();
-    tx.verify()?;
-    ensure(crate::paths::slug(name) == name && &plan.refresh(source)? == plan)?;
-    vault.root.controlled()?;
-    vault.staging.controlled()?;
-    vault.models.controlled()?;
-    let signer = local.identity_key(false)?;
-    ensure(signer.public_key() == vault.public_key)?;
-    let (unit, free) = vault.staging.available()?;
-    cost(plan, unit, free)?;
-    tx.verify()?;
+) -> Result<(String, String, &'a str, Vec<String>)> {
     let mut sums = String::new();
     for (path, (_, hash)) in &plan.files {
         sums.push_str(&format!("{}  files/{path}\n", hex_digest(*hash)));
@@ -800,6 +787,41 @@ pub fn archive_locked(
         .as_ref()
         .map_or(content.as_str(), |o| o.revision.as_str());
     let candidates = crate::paths::locations(name, None, version, variant, &content).ok_or(BAD)?;
+    Ok((sums, content, variant, candidates))
+}
+
+pub fn archive_locked(
+    tx: &crate::layout::Transaction<'_>,
+    local: &Directory,
+    source: &Directory,
+    plan: &Inventory,
+    name: &str,
+    transfer: Transfer<'_>,
+) -> Result<Sealed> {
+    archive_reviewed(tx, local, source, plan, (name, None), transfer)
+}
+pub fn archive_reviewed(
+    tx: &crate::layout::Transaction<'_>,
+    local: &Directory,
+    source: &Directory,
+    plan: &Inventory,
+    (name, reviewed): (&str, Option<&ArchiveBudget>),
+    transfer: Transfer<'_>,
+) -> Result<Sealed> {
+    let vault = tx.vault();
+    tx.verify()?;
+    ensure(crate::paths::slug(name) == name && &plan.refresh(source)? == plan)?;
+    vault.root.controlled()?;
+    vault.staging.controlled()?;
+    vault.models.controlled()?;
+    let signer = local.identity_key(false)?;
+    ensure(signer.public_key() == vault.public_key)?;
+    let (_, free) = vault.staging.available()?;
+    if free < 2 << 30 {
+        return Err(Failure::io(io::ErrorKind::StorageFull));
+    }
+    tx.verify()?;
+    let (sums, content, variant, candidates) = archive_locations(plan, name)?;
     let mut available = None;
     let parent = maybe(vault.models.child(name))?;
     let inventory = records::digest(&serde_json::to_vec(plan).map_err(|_| BAD)?);
@@ -863,24 +885,19 @@ pub fn archive_locked(
         });
     }
     let leaf = available.ok_or(Failure::io(io::ErrorKind::AlreadyExists))?;
-    let expected_files = plan
-        .files
-        .iter()
-        .map(|(name, (stamp, hash))| (format!("files/{name}"), (stamp.len, hex_digest(*hash))))
-        .collect();
     let publish::Work {
         job,
         stage,
         verified,
     } = target(leaf)?.work(
-        &expected_files,
-        |path| {
-            let (stamp, _) = plan.files.get(path).ok_or(BAD)?;
-            let f = source.read_path(plan.mapping.get(path).map_or(path, String::as_str))?;
-            ensure(Stamp::read(&f)? == plan.source_stamp(path, *stamp))?;
-            Ok(Some(f))
-        },
+        &plan.expected_payload(),
+        |path| plan.original(source, path),
         |_, _| Err(BAD),
+        &|prior| {
+            let (unit, free) = vault.staging.available()?;
+            let current = ArchiveBudget::calculate(plan, unit, free, prior)?;
+            ensure(reviewed.is_none_or(|expected| expected == &current))
+        },
     )?;
     let payload = stage.child("files")?;
     let repair = stage.child("repair")?;
@@ -909,7 +926,7 @@ pub fn archive_locked(
                 prefix = payload.append_payload(path, prefix, &buf, || tx.verify())?;
             }
             ensure(Stamp::read(&f)? == physical && sha(payload.read_path(path)?)? == *hash)?;
-        } else if !verified.complete.contains(&full) {
+        } else if !verified.complete.contains_key(&full) {
             let mut remaining = 0u64;
             payload.copy_payload(path, f, physical, stamp.len, &hex, |n| {
                 transfer(TransferStep::Payload(n))?;
@@ -1622,6 +1639,7 @@ pub fn replicate_tracked(
             };
             resume.review_sparse(stage, &reference, dir, &inputs.sources, reader, tx)
         },
+        &|_| Ok(()),
     )?;
     let result = materialize(
         &reference,
@@ -1747,7 +1765,7 @@ fn materialize(
             .map(|(path, item)| (path.clone(), item.stamp)),
     );
     for p in reference.empty_paths() {
-        if !verified.complete.contains(p) {
+        if !verified.complete.contains_key(p) {
             verify()?;
             stage.patch(p, None, 0, &[])?;
         }
@@ -1780,7 +1798,7 @@ fn materialize(
         Ok(())
     };
     let emit = |mut part: scan::Replacement<'_>| -> std::result::Result<(), scan::Error> {
-        if verified.complete.contains(part.path) {
+        if verified.complete.contains_key(part.path) {
             return Ok(());
         }
         let skip = if let Some(row) = verified.sparse.get(part.path) {

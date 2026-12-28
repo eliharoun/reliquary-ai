@@ -42,7 +42,7 @@ pub(super) struct Work {
 
 #[derive(Default)]
 pub(super) struct Resume {
-    pub complete: BTreeSet<String>,
+    pub complete: BTreeMap<String, Stamp>,
     pub prefixes: BTreeMap<String, Stamp>,
     pub sparse: BTreeMap<String, Sparse>,
 }
@@ -57,7 +57,7 @@ fn matches_prefix(
     mut staged: File,
     stamp: Stamp,
     mut source: File,
-    tx: &Transaction<'_>,
+    verify: &dyn Fn() -> Result<()>,
 ) -> Result<bool> {
     let source_stamp = Stamp::read(&source)?;
     ensure(Stamp::read(&staged)? == stamp && source_stamp.len >= stamp.len)?;
@@ -66,7 +66,7 @@ fn matches_prefix(
     let mut b = [0; 65536];
     while left > 0 {
         if (stamp.len - left).is_multiple_of(8 << 20) {
-            tx.verify()?;
+            verify()?;
         }
         let n = left.min(a.len() as u64) as usize;
         let x = a.get_mut(..n).ok_or(BAD)?;
@@ -227,6 +227,124 @@ pub(super) fn shape(dir: &Directory) -> Result<()> {
     ensure(limited(dir, "README.txt", 65536)?.as_deref() == Some(archive_text()?.as_bytes()))
 }
 
+fn work_record(
+    v: &Vault,
+    local: &Directory,
+    action: &str,
+    slot: &str,
+) -> Result<Option<WorkRecord>> {
+    local.controlled()?;
+    let key = format!("work-{}-{slot}", v.id);
+    let Some(bytes) = limited(local, &key, 4096)? else {
+        return Ok(None);
+    };
+    if bytes == b"done" {
+        return Ok(None);
+    }
+    let hint: WorkRecord =
+        serde_json::from_value(records::parse(&bytes).map_err(|_| BAD)?).map_err(|_| BAD)?;
+    ensure(
+        hint.action == action
+            && hint.slot == slot
+            && hint.root == v.root.identity().inode
+            && hint.device == v.root.identity().device
+            && records::id(&hint.job.to_string()).is_ok(),
+    )?;
+    Ok(Some(hint))
+}
+
+pub(super) fn preview_stage(
+    v: &Vault,
+    local: &Directory,
+    action: &str,
+    slot: &str,
+) -> Result<Option<(Uuid, Directory)>> {
+    let Some(hint) = work_record(v, local, action, slot)? else {
+        return Ok(None);
+    };
+    let Some(inode) = hint.inode else {
+        return Ok(None);
+    };
+    if v.review_phase(local.local_id(false)?, hint.job, action)? != Some(Phase::Intent) {
+        return Ok(None);
+    }
+    let stage = v.staging.child(&hint.job.to_string())?;
+    stage.controlled()?;
+    ensure(stage.identity().inode == inode)?;
+    Ok(Some((hint.job, stage)))
+}
+
+type BudgetCheck<'a> = dyn Fn(Option<(Uuid, &Resume)>) -> Result<()> + 'a;
+
+impl Resume {
+    fn stable(&self, stage: &Directory) -> Result<()> {
+        let payload = stage.child("files")?;
+        payload.controlled()?;
+        let files = self
+            .complete
+            .iter()
+            .chain(&self.prefixes)
+            .chain(self.sparse.iter().map(|(k, v)| (k, &v.stamp)))
+            .map(|(k, v)| Ok((k.strip_prefix("files/").ok_or(BAD)?.to_owned(), *v)))
+            .collect::<Result<BTreeMap<_, _>>>()?;
+        if files.is_empty() {
+            ensure(payload.entries()?.is_empty())
+        } else {
+            payload.checked_data_tree(&files)
+        }
+    }
+}
+
+pub(super) fn review_data(
+    stage: &Directory,
+    expected: &BTreeMap<String, (u64, String)>,
+    source: impl Fn(&str) -> Result<Option<File>>,
+    action: &str,
+    verify: &dyn Fn() -> Result<()>,
+) -> Result<Option<Resume>> {
+    let entries = stage.entries()?;
+    let absent = entries == [("files".into(), true)];
+    if !absent && entries != [("files".into(), true), ("repair".into(), true)] {
+        return Ok(None);
+    }
+    let payload = stage.child("files")?;
+    payload.controlled()?;
+    let mut stamps = BTreeMap::new();
+    crate::reader::walk(&payload, "", &mut stamps, crate::paths::PAYLOAD_DEPTH)?;
+    let mut verified = Resume::default();
+    for (path, stamp) in &stamps {
+        verify()?;
+        let name = format!("files/{path}");
+        let (size, hash) = expected.get(&name).ok_or(BAD)?;
+        if stamp.len > *size {
+            return Ok(None);
+        }
+        if stamp.len == *size && hex_digest(sha(payload.read_path(path)?)?) == *hash {
+            verified.complete.insert(name, *stamp);
+        } else if let Some(file) = source(path)? {
+            if stamp.len == *size
+                || !matches_prefix(payload.read_path(path)?, *stamp, file, verify)?
+            {
+                return Ok(None);
+            }
+            verified.prefixes.insert(name, *stamp);
+        } else {
+            ensure(action == "copy")?;
+            verified.sparse.insert(
+                name,
+                Sparse {
+                    stamp: *stamp,
+                    gaps: BTreeMap::new(),
+                },
+            );
+        }
+    }
+    verify()?;
+    payload.verify()?;
+    verified.stable(stage)?;
+    Ok(Some(verified))
+}
+
 impl Target<'_> {
     fn work_key(&self) -> String {
         format!("work-{}-{}", self.vault.id, self.slot)
@@ -237,56 +355,23 @@ impl Target<'_> {
     /// between retaining an unfinished encoder output and creating its replacement.
     fn resume_payload(
         &self,
+        job: Uuid,
+        budget: &BudgetCheck<'_>,
         stage: &Directory,
         expected: &BTreeMap<String, (u64, String)>,
         source: impl Fn(&str) -> Result<Option<File>>,
     ) -> Result<Option<Resume>> {
-        let entries = stage.entries()?;
-        let absent = entries == [("files".into(), true)];
-        if !absent && entries != [("files".into(), true), ("repair".into(), true)] {
+        let Some(verified) =
+            review_data(stage, expected, source, self.action, &|| self.tx.verify())?
+        else {
             return Ok(None);
-        }
-        let payload = stage.child("files")?;
-        payload.controlled()?;
-        let mut stamps = BTreeMap::new();
-        crate::reader::walk(&payload, "", &mut stamps, crate::paths::PAYLOAD_DEPTH)?;
-        let mut verified = Resume::default();
-        for (path, stamp) in &stamps {
-            self.tx.verify()?;
-            let name = format!("files/{path}");
-            let (size, hash) = expected.get(&name).ok_or(BAD)?;
-            if stamp.len > *size {
-                return Ok(None);
-            }
-            if stamp.len == *size && hex_digest(sha(payload.read_path(path)?)?) == *hash {
-                verified.complete.insert(name);
-            } else if let Some(file) = source(path)? {
-                if stamp.len == *size
-                    || !matches_prefix(payload.read_path(path)?, *stamp, file, self.tx)?
-                {
-                    return Ok(None);
-                }
-                verified.prefixes.insert(name, *stamp);
-            } else {
-                ensure(self.action == "copy")?;
-                verified.sparse.insert(
-                    name,
-                    Sparse {
-                        stamp: *stamp,
-                        gaps: BTreeMap::new(),
-                    },
-                );
-            }
-        }
+        };
+        let absent = maybe(stage.child("repair"))?.is_none();
         let stable = || {
             self.tx.verify()?;
-            payload.verify()?;
-            if stamps.is_empty() {
-                ensure(payload.entries()?.is_empty())
-            } else {
-                payload.checked_data_tree(&stamps)
-            }
+            verified.stable(stage)
         };
+        budget(Some((job, &verified)))?;
         stable()?;
         if !absent {
             let repair = stage.child("repair")?;
@@ -334,36 +419,20 @@ impl Target<'_> {
         expected: &BTreeMap<String, (u64, String)>,
         source: impl Fn(&str) -> Result<Option<File>>,
         verify_sparse: impl FnOnce(&Directory, &mut Resume) -> Result<bool>,
+        budget: &BudgetCheck<'_>,
     ) -> Result<Work> {
         self.tx.verify()?;
-        self.local.controlled()?;
-        let key = self.work_key();
-        if let Some(bytes) = limited(self.local, &key, 4096)?
-            && bytes != b"done"
+        if let Some(WorkRecord { job, inode, .. }) =
+            work_record(self.vault, self.local, self.action, &self.slot)?
         {
-            let WorkRecord {
-                slot,
-                job,
-                inode,
-                action,
-                root,
-                device,
-            } = serde_json::from_value(records::parse(&bytes).map_err(|_| BAD)?)
-                .map_err(|_| BAD)?;
-            ensure(
-                slot == self.slot
-                    && action == self.action
-                    && root == self.vault.root.identity().inode
-                    && device == self.vault.root.identity().device,
-            )?;
-            ensure(records::id(&job.to_string()).is_ok())?;
             let phase = self.tx.publication_phase(job, self.action)?;
             if let Some(inode) = inode {
                 ensure(phase == Some(Phase::Intent))?;
                 let stage = self.vault.staging.child(&job.to_string())?;
                 stage.controlled()?;
                 ensure(stage.identity().inode == inode)?;
-                if let Some(mut verified) = self.resume_payload(&stage, expected, source)?
+                if let Some(mut verified) =
+                    self.resume_payload(job, budget, &stage, expected, source)?
                     && (verified.sparse.is_empty() || verify_sparse(&stage, &mut verified)?)
                 {
                     self.tx.verify()?;
@@ -385,10 +454,12 @@ impl Target<'_> {
                     .iter()
                     .any(|(name, _)| name == &reserved)
                 {
+                    budget(None)?;
                     return self.create_work(job, phase.is_some());
                 }
             }
         }
+        budget(None)?;
         let job = Uuid::now_v7();
         self.register(job, None)?;
         #[cfg(test)]
@@ -794,6 +865,22 @@ mod tests {
         let first = partial(&a)?;
         let original = Stamp::read(&first)?;
         assert_eq!(original.len, 8 << 20);
+        let job = Uuid::parse_str(&a.staging.entries()?.first().ok_or(BAD)?.0)?;
+        let mut resume = Resume::default();
+        resume
+            .prefixes
+            .insert("files/data/weights.part".into(), original);
+        let unit = a.staging.available()?.0;
+        let need = cost(&plan, unit, u64::MAX)? - original.len;
+        let budget = ArchiveBudget::calculate(&plan, unit, need, Some((job, &resume)))?;
+        assert_eq!(budget.copy_bytes, 53);
+        assert_eq!(budget.peak_bytes + (2 << 30), need);
+        assert_eq!(
+            archive_budget(&a, Some(&local), &src, &plan, "demo")?,
+            budget
+        );
+        assert!(ArchiveBudget::calculate(&plan, unit, need, None).is_err());
+        assert!(ArchiveBudget::calculate(&plan, unit, need - 1, Some((job, &resume))).is_err());
         first.try_lock()?;
         assert!(archive_tracked(&a, &local, host, &src, &plan, "demo", &meter).is_err());
         first.unlock()?;

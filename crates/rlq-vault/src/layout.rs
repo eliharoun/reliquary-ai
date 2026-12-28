@@ -237,9 +237,22 @@ impl Transaction<'_> {
     /// must independently verify the private receipt, location and seal.
     /// A clock adjustment can put adjacent events in different months.
     pub(crate) fn publication_phase(&self, job: Uuid, action: &str) -> Result<Option<Phase>> {
-        use crate::fsx::{Stamp, replay};
         self.verify()?;
-        let journal = &self.vault.journal;
+        let phase = self.vault.review_phase(self.host, job, action)?;
+        self.verify()?;
+        Ok(phase)
+    }
+}
+impl Vault {
+    pub(crate) fn review_phase(
+        &self,
+        host: Uuid,
+        job: Uuid,
+        action: &str,
+    ) -> Result<Option<Phase>> {
+        use crate::fsx::{Stamp, replay};
+        self.unchanged()?;
+        let journal = &self.journal;
         journal.controlled()?;
         let files = journal.entries()?;
         let order = [
@@ -272,9 +285,9 @@ impl Transaction<'_> {
                     "pending"
                 };
                 let index = order.iter().position(|p| *p == e.phase).ok_or(INVALID)?;
-                if e.host != self.host
+                if e.host != host
                     || e.action != action
-                    || e.inputs != [self.vault.id]
+                    || e.inputs != [self.id]
                     || e.summary != action
                     || e.result != result
                     || e.undo.is_some()
@@ -296,7 +309,7 @@ impl Transaction<'_> {
                 return Err(INVALID);
             }
         }
-        self.verify()?;
+        self.unchanged()?;
         if files != journal.entries()? {
             return Err(INVALID);
         }
@@ -305,7 +318,8 @@ impl Transaction<'_> {
         }
         Ok(seen.last().and_then(|i| order.get(*i)).copied())
     }
-
+}
+impl Transaction<'_> {
     pub fn begin(&self) -> Result<(Uuid, Directory)> {
         let job = Uuid::now_v7();
         self.event(job, Phase::Intent)?;

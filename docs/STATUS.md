@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through interrupted multi-copy recovery (D508). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through local retry budgeting (D509). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2218,3 +2218,7 @@ After e91fb5e the regression measured 8,388,661 bytes transferred instead of 53.
 ### 1.8 Resume interrupted multi-copy reconstruction from verified staged ranges
 
 After 0537196 the two-hole case recopied all 2 MiB. A three-hole donor and parity regression now charges only the missing bytes including after a 19-byte partial write. It also exercises file locks, changes during retry and preservation of conflicts. The Unix CLI process-death trial resumed a three-vault rescue with 54 missing blocks, 52 reconstructed and unchanged source and donor hashes. Save and intact copy retries, multi-rescue, seal rescue and backup scripts exited 0. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (367 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Full retry space is still required, with fresh staging beyond 65,536 gaps or without verified recovery indexes for sparse work. Native CI, physical trials and gates remain pending.
+
+### 1.5 Budget only remaining local archive writes after verified retries
+
+After 535fbe9 the CLI regression reported 70,926,336 bytes before and after interruption. Exact capacity, one byte short, replacement with identical bytes, renewed approval and CLI save, backup and rescue retry trials passed. One raw stat comparison failed without field details and did not recur. The test now verifies SHA-256, ownership, mode, link count, exact identity and nanosecond change and modification times while allowing access time to advance. The initial v1-056 failure was addressed by including the same budget in the agent host selection. The workspace log reached the last doc tests with 367 passed and 39 ignored. The dependency log reported advisories, bans, licenses and sources OK. Language and diff checks passed. Backup retry capacity, native CI, physical trials and all gates remain pending.

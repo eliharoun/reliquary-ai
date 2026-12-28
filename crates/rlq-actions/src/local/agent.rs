@@ -169,8 +169,18 @@ impl Look {
             self.destination = Some((path.to_owned(), self.backup_scope(path)?));
         }
         if let Some(path) = add_from {
-            let (handle, _, baseline) = self.context.import(path, "folder", None)?;
-            self.source = Some((path.to_owned(), handle, baseline));
+            let (handle, inventory, baseline) = self.context.import(path, "folder", None)?;
+            let vault = self.context.open()?;
+            let generation = vault.generation(&self.context.vault)?;
+            let budget = disk::archive_budget(
+                &vault,
+                self.context.local(false)?.as_ref(),
+                &handle,
+                &inventory,
+                &crate::archive_name(path)?,
+            )?;
+            generation.verify_vault(&vault, &self.context.vault)?;
+            self.source = Some((path.to_owned(), handle, digest(&(baseline, &budget))?));
         }
         Ok(self)
     }
