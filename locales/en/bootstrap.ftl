@@ -406,6 +406,7 @@ open-unavailable = No verified runtime is available for chat. Review memory requ
 drill-kit-missing = No recovery kit found. Keep separate offline recovery media.
 drill-kit-unverified = Recovery kit not verified. Run vault kits with an independent public key.
 drill-kit-unreadable = Cannot inspect recovery kits. Check the recovery folder and keep separate media.
+drill-identity = Files match the signed record. The model identity is unconfirmed.
 drill-incomplete = Offline drill incomplete. The app stayed offline. No runtime was launched. Network access, DNS, inherited handles and local sockets remain untested.
 space-preview = Existing backups to consider on a separate drive. Allow more for
     filesystem overhead. Refresh the estimates before saving.

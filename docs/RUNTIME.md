@@ -217,6 +217,12 @@ The Unix launcher templates reject symbolic links in the supplied launcher path,
 
 ## Recovery drill
 
+On first encounter, read and check the full model even if the local profile
+does not exist. Report `identity_unconfirmed` only when both signed copies,
+the payload, indexes, recovery blocks and checksums match. A missing or
+altered component fails verification. Neither result authorizes a launch,
+contributes to the timed sample, creates a pin or records a capability pass.
+
 Report recovery media separately in text and JSON. Compare bounded, sorted
 kit IDs before and after the model checks. An unchanged empty list means
 `missing`. A stable nonempty list means `unverified`, including empty folders

@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through the Windows stream checksum draft (D470). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through first-encounter drill checks (D471). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2066,3 +2066,7 @@ Ubuntu x64 job 161679246653 timed out on the final donor restore. With the same 
 ### 1.12 Hash verified Windows filenames through read-only streams
 
 Windows job 161689732258 rejected valid input on guide line 75 at Get-FileHash. The exact cause inside the cmdlet is unconfirmed. The updated tests/windows_checksums.py failed before the guide change and passed local guide extraction and 18-case construction afterwards. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (351 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native PowerShell 5.1, Windows 10, hardware and gates remain pending.
+
+### 2.9 Fully inspect offline drill inputs without a local profile
+
+tests/first_encounter.py reproduced failed_verification on intact files when no profile existed. After the change it passed on missing and unpinned profiles, same-length payload damage, altered signatures and substituted vaults. tests/fit.py passed. Regenerated the action schema and reviewed the new RunStatus value. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (351 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Windows drill support, native verification, hardware and gates remain pending.

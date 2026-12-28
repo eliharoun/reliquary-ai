@@ -440,12 +440,23 @@ impl Context {
                     let dir = group.child(&leaf)?;
                     let model = info(&dir, &v, local.as_ref(), format!("{name}/{leaf}"))?;
                     id.clone_from(&model.id);
-                    let check =
-                        reads.inspect(local.as_ref().ok_or(Fault::UnknownIdentity)?, &dir)?;
+                    let check = match &local {
+                        Some(profile) => reads.inspect(profile, &dir)?,
+                        None => disk::inspect_unconfirmed(&v, &dir)?,
+                    };
                     if check.pin.model.to_string() != model.id
                         || check.pin.content != model.content_id
                     {
                         return Err(Fault::Changed);
+                    }
+                    if !model.confirmed {
+                        if !check.integrity_matches() || check.report.identity_confirmed {
+                            return Err(Fault::Damage);
+                        }
+                        return Ok(RunCheck {
+                            status: RunStatus::IdentityUnconfirmed,
+                            ..failed(model.id)
+                        });
                     }
                     let bytes = model.total_bytes;
                     let (row, selection) = self.assess_inputs(&v, &dir, model, check, None)?;

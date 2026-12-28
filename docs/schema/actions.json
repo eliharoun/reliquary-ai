@@ -1505,6 +1505,7 @@
       "RunStatus": {
         "enum": [
           "failed_verification",
+          "identity_unconfirmed",
           "archive_only",
           "incomplete",
           "too_large",
@@ -6791,6 +6792,7 @@
       "RunStatus": {
         "enum": [
           "failed_verification",
+          "identity_unconfirmed",
           "archive_only",
           "incomplete",
           "too_large",
@@ -7198,6 +7200,7 @@
       "RunStatus": {
         "enum": [
           "failed_verification",
+          "identity_unconfirmed",
           "archive_only",
           "incomplete",
           "too_large",

@@ -1165,6 +1165,7 @@ pub struct RunCheck {
 #[serde(rename_all = "snake_case")]
 pub enum RunStatus {
     FailedVerification,
+    IdentityUnconfirmed,
     ArchiveOnly,
     Incomplete,
     TooLarge,

@@ -1419,6 +1419,7 @@ fn text(data: &Value) -> String {
     if data.get("execution") == Some(&Value::Bool(false)) {
         let message = t(match data.get("status").and_then(Value::as_str) {
             Some("failed_verification") => "damaged",
+            Some("identity_unconfirmed") => "drill-identity",
             Some("archive_only") => "run-archive",
             Some("incomplete") => "run-incomplete",
             Some("too_large") => "fit-large",

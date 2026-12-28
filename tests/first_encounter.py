@@ -28,6 +28,12 @@ def exercise(root):
     record=sha256((folder/"model.json").read_bytes()).hexdigest()
     def snapshot():
         return {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+    def drill(expected):
+        result=call("check","--drill",code=6)
+        assert result["code"]=="DRILL_INCOMPLETE"
+        scan=result["inspection"]
+        assert scan["offline"] and not scan["isolation_verified"] and not scan["capability_passes"]
+        assert scan["outcomes"]==[dict(model_id=model,status=expected,execution=False,history=False)],scan
     def unknown():
         before=snapshot()
         result=call(*cli,code=4)
@@ -43,6 +49,8 @@ def exercise(root):
         listed=call("list",model)
         assert listed["unconfirmed_fingerprint"]==fingerprint and not listed["evidence"]
         assert call("check",model,"--yes",code=4)["code"]=="IDENTITY_UNCONFIRMED"
+        drill("identity_unconfirmed")
+        assert "identity is unconfirmed" in call("check","--drill",code=6,plain=True)
         assert snapshot()==before
     unknown()
     assert not home.exists()
@@ -52,6 +60,7 @@ def exercise(root):
     before=snapshot()
     damaged=call(*cli,code=6)["inspection"]
     assert not damaged["integrity_matches"] and damaged["damaged_blocks"]>0
+    drill("failed_verification")
     assert snapshot()==before and not home.exists()
     payload.write_bytes(original)
     sig=folder/"model.json.sig"
@@ -61,6 +70,7 @@ def exercise(root):
     assert result["code"]=="ALTERED"
     altered=result["inspection"]
     assert altered["altered"] and not altered["integrity_matches"]
+    drill("failed_verification")
     sig.write_bytes(signed)
     call("vault","register",vault,"--yes")
     unknown()
@@ -77,6 +87,7 @@ def exercise(root):
     before=snapshot()
     for profile in (home,owner):
         assert call(*cli,profile=profile,code=6)["code"]=="DAMAGED"
+        assert call("check","--drill",profile=profile,code=6)["code"]=="DAMAGED"
         call("check","sample","--yes",profile=profile,code=6)
     assert before==snapshot()
     print("First encounter, fingerprint, full read, refusal, damaged bytes and altered signature OK")
