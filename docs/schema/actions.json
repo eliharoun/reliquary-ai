@@ -7566,6 +7566,15 @@
           "source_sha256": {
             "type": "string"
           },
+          "startup_code_bytes": {
+            "description": "Unpacked executable and statically imported bundled libraries only.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "target": {
             "type": "string"
           }

@@ -96,6 +96,8 @@ pub struct QuantizerInventory {
     pub manifest_sha256: String,
     pub source_sha256: String,
     pub imports_matched: bool,
+    /// Unpacked executable and statically imported bundled libraries only.
+    pub startup_code_bytes: Option<u64>,
     pub companion_sha256: Option<String>,
 }
 
@@ -119,6 +121,7 @@ pub fn quantizer_inventory(
         imports_matched: items
             .iter()
             .all(|e| e.static_dependencies == DependencyStatus::Matched),
+        startup_code_bytes: main.quantizer_startup_bytes,
         companion_sha256,
     })
 }

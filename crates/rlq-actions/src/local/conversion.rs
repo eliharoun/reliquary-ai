@@ -53,6 +53,7 @@ pub(super) fn quantizer_proof(
         executable_sha256: proof.executable_sha256,
         source_sha256: proof.source_sha256,
         imports_matched: proof.imports_matched,
+        startup_code_bytes: proof.startup_code_bytes,
         companion_sha256: proof.companion_sha256,
     })
 }

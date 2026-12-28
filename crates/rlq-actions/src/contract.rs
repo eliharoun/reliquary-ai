@@ -1359,6 +1359,8 @@ pub struct QuantizerProof {
     pub executable_sha256: String,
     pub source_sha256: String,
     pub imports_matched: bool,
+    /// Unpacked executable and statically imported bundled libraries only.
+    pub startup_code_bytes: Option<u64>,
     pub companion_sha256: Option<String>,
 }
 pub enum ShrinkTool<'a> {

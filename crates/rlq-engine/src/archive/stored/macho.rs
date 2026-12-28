@@ -99,17 +99,17 @@ fn system(reference: &str) -> bool {
 pub(super) struct Review<'a> {
     libraries: BTreeSet<&'a str>,
     programs: Vec<&'a str>,
-    server: Option<&'a str>,
+    entry_program: Option<&'a str>,
     minimum: u32,
     remaining: usize,
 }
 
 impl<'a> Review<'a> {
-    pub(super) fn new(manifest: &'a Manifest) -> Option<Self> {
+    pub(super) fn new(manifest: &'a Manifest, entry: Role) -> Option<Self> {
         let mut review = Self {
             libraries: BTreeSet::new(),
             programs: Vec::new(),
-            server: None,
+            entry_program: None,
             minimum: version(&manifest.minimum_os)?,
             remaining: 16 << 20,
         };
@@ -122,11 +122,15 @@ impl<'a> Review<'a> {
                     }
                     review.libraries.insert(&f.path);
                 }
-                Role::Server => {
-                    review.server = Some(&f.path);
+                Role::Server | Role::Cli | Role::Quantizer => {
+                    if matches!(
+                        (&entry, &f.role),
+                        (Role::Server, Role::Server) | (Role::Quantizer, Role::Quantizer)
+                    ) {
+                        review.entry_program = Some(&f.path);
+                    }
                     review.programs.push(&f.path);
                 }
-                Role::Cli | Role::Quantizer => review.programs.push(&f.path),
                 Role::Notice => {}
             }
         }
@@ -282,8 +286,8 @@ impl<'a> Review<'a> {
                     return None;
                 }
                 // Validate every load name, including weak and lazy edges.
-                // Only required loads in the server's path context must appear.
-                if *mandatory && Some(*exe) == self.server {
+                // Only required loads in the chosen executable's context must appear.
+                if *mandatory && Some(*exe) == self.entry_program {
                     required.insert(resolved);
                 }
             }
@@ -333,7 +337,7 @@ mod tests {
         let mut review = Review {
             libraries: BTreeSet::new(),
             programs: vec!["app"],
-            server: Some("app"),
+            entry_program: Some("app"),
             minimum: 0x000d0300,
             remaining: 1024,
         };

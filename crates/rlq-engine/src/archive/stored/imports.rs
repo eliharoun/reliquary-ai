@@ -97,7 +97,7 @@ pub(super) struct Imports<'a> {
 impl<'a> Review<'a> {
     pub(super) fn new(m: &'a Manifest) -> Option<Self> {
         if m.target == "macos-arm64-metal" {
-            return Some(Self::Apple(macho::Review::new(m)?));
+            return Some(Self::Apple(macho::Review::new(m, Role::Server)?));
         }
         let windows = m.target.starts_with("windows-");
         if !windows && !m.target.starts_with("linux-") {

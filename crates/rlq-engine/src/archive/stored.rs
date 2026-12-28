@@ -83,6 +83,8 @@ pub struct Evidence {
     static_dependencies: DependencyStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     quantizer_sha256: Option<String>,
+    #[serde(skip)]
+    quantizer_startup_bytes: Option<u64>,
 }
 #[derive(Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -345,24 +347,24 @@ pub fn verify(
 ) -> Result<Evidence, Failure> {
     Ok(checked(root, version, target, key)?.evidence)
 }
-// Follow only eager imports reachable from the server. The CLI and other
+// Follow only eager imports reachable from one executable. Other
 // signed payloads are verified but cannot add requirements to this process.
-fn server_imports(
-    server: &str,
+fn startup_imports(
+    executable: &str,
     edges: &BTreeMap<&str, BTreeSet<&str>>,
 ) -> Option<BTreeSet<String>> {
-    let mut pending = BTreeSet::from([server]);
+    let mut pending = BTreeSet::from([executable]);
     let mut seen = BTreeSet::new();
     while let Some(image) = pending.pop_first() {
         if seen.insert(image) {
             pending.extend(edges.get(image)?.iter().copied());
         }
     }
-    seen.remove(server);
+    seen.remove(executable);
     Some(seen.into_iter().map(str::to_owned).collect())
 }
 #[test]
-fn server_imports_are_transitive_and_cycle_safe() {
+fn startup_imports_are_transitive_and_cycle_safe() {
     let mut edges = BTreeMap::from([
         ("server", BTreeSet::from(["a", "b"])),
         ("a", BTreeSet::from(["b"])),
@@ -370,10 +372,10 @@ fn server_imports_are_transitive_and_cycle_safe() {
         ("cli", BTreeSet::from(["tool"])),
         ("tool", BTreeSet::new()),
     ]);
-    assert!(server_imports("server", &edges).is_none());
+    assert!(startup_imports("server", &edges).is_none());
     edges.insert("leaf", BTreeSet::new());
     assert_eq!(
-        server_imports("server", &edges),
+        startup_imports("server", &edges),
         Some(BTreeSet::from(["a".into(), "b".into(), "leaf".into()]))
     );
 }
@@ -419,6 +421,16 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
         || target.starts_with("linux-")
         || target.starts_with("windows-");
     let mut review = imports::Review::new(&m);
+    // Mach-O resolves @executable_path separately for each process.
+    let quantizer = m.files.iter().find(|f| matches!(f.role, Role::Quantizer));
+    let mut tool_review = match (&review, quantizer) {
+        (Some(imports::Review::Apple(_)), Some(_)) => {
+            Some(macho::Review::new(&m, Role::Quantizer).ok_or(Payload)?)
+        }
+        _ => None,
+    };
+    let mut tool_edges = BTreeMap::new();
+    let mut tool_budget = 65536usize;
     let mut edges = BTreeMap::new();
     let mut remaining_edges = 65536usize;
 
@@ -430,6 +442,15 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
         }
         inv.verify(path, &file, Some(inv.hashes.get(path).ok_or(Payload)?))
             .map_err(|_| Payload)?;
+        if let Some(parser) = tool_review.as_mut() {
+            match parser.inspect(path, &file) {
+                Some(required) if required.len() <= tool_budget => {
+                    tool_budget -= required.len();
+                    tool_edges.insert(path.as_str(), required);
+                }
+                _ => review = None,
+            }
+        }
         if let Some(parser) = review.as_mut() {
             match parser.inspect(path, &file) {
                 Some(required) if required.len() <= remaining_edges => {
@@ -488,14 +509,31 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
         DependencyStatus::Unsupported
     };
     let required = match m.files.iter().find(|f| matches!(f.role, Role::Server)) {
-        Some(server) if review.is_some() => server_imports(&server.path, &edges).ok_or(Payload)?,
+        Some(server) if review.is_some() => startup_imports(&server.path, &edges).ok_or(Payload)?,
         _ => BTreeSet::new(),
     };
-    let quantizer_sha256 = m
-        .files
-        .iter()
-        .find(|f| matches!(f.role, Role::Quantizer))
-        .map(|f| f.sha256.clone());
+    let quantizer_sha256 = quantizer.map(|f| f.sha256.clone());
+    // Separate executables in one signed archive have different import graphs.
+    // A companion archive needs cross-archive resolution before we can count it.
+    let quantizer_startup_bytes = match quantizer {
+        Some(tool) if review.is_some() && !target.ends_with("-cuda") => {
+            let graph = if tool_review.is_some() {
+                &tool_edges
+            } else {
+                &edges
+            };
+            let imports = startup_imports(&tool.path, graph).ok_or(Payload)?;
+            Some(
+                imports
+                    .iter()
+                    .try_fold(tool.size, |total, path| {
+                        total.checked_add(*inv.files.get(path)?)
+                    })
+                    .ok_or(Payload)?,
+            )
+        }
+        _ => None,
+    };
     Ok(Checked {
         required,
         roles: m.files,
@@ -516,6 +554,7 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
             recovery_verified,
             static_dependencies,
             quantizer_sha256,
+            quantizer_startup_bytes,
         },
         inv,
         raw,

@@ -22,7 +22,7 @@ def exercise(root, vault, run, *, budget=False, generation=False):
     data = {
         "leaf.dylib":build("leaf.dylib",b"int leaf(void){return 1;}"),
         "middle.dylib":build("middle.dylib",b"int leaf(void); int middle(void){return leaf();}", "leaf.dylib"),
-        "tool.dylib":build("tool.dylib",b"int tool(void){return 2;}"),
+        "tool.dylib":build("tool.dylib",b"int leaf(void); int tool(void){return leaf()+1;}", "leaf.dylib"),
         "llama-server":build("llama-server",b"int middle(void); int main(void){return middle();}", "middle.dylib"),
         "llama-cli":build("llama-cli",b"int tool(void); int main(void){return tool();}", "tool.dylib"),
         "llama-quantize":build("llama-quantize",b"int tool(void); int main(void){return tool()+1;}", "tool.dylib"),
@@ -278,6 +278,7 @@ tasks:
     result = run("shrink","parent",*opts)
     proof = result["quantizer"]
     assert proof["release"]=="v1.9.0" and proof["target"]==target
+    assert proof["startup_code_bytes"] == sum(len(data[k]) for k in ("llama-quantize","tool.dylib","leaf.dylib"))
     assert proof["executable_sha256"]==sha(data["llama-quantize"])
     assert proof["manifest_sha256"]==pin["manifest_sha256"] and proof["imports_matched"]
     assert not result["execution"] and not result["quantizer_verified"] and result["eligible_precision"]
