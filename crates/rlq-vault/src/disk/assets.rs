@@ -157,6 +157,14 @@ impl Assets {
         })
     }
     pub fn protect(self, root: &Directory) -> Result<AssetProof> {
+        self.protect_guarded(root, &|| Ok(()))
+    }
+    pub fn protect_guarded(
+        self,
+        root: &Directory,
+        guard: &dyn Fn() -> Result<()>,
+    ) -> Result<AssetProof> {
+        guard()?;
         root.require_local_write()?;
         let (unit, free) = root.available()?;
         crate::fsx::space(self.sizes().into_iter().chain([unit]), unit, free, false)
@@ -167,19 +175,27 @@ impl Assets {
             Some(root.child("payload")?)
         };
         let snapshot = self.snapshot(payload.as_ref().unwrap_or(root))?;
+        guard()?;
         let repair = root.mkdir("repair")?;
-        let mut recovery = repair.fresh("recovery.bin")?;
-        let mut index = repair.fresh("index.bin")?;
-        let proof = self.encode(snapshot, &mut recovery, &mut index, &mut repair.scratch()?)?;
-        repair.finish("recovery.bin", recovery)?;
-        repair.finish("index.bin", index)?;
-        repair.copy_verified(
-            "index.copy.bin",
-            repair.read("index.bin")?,
-            &hex_digest(proof.seal.index_hash),
+        let verify = || {
+            root.require_local_write()?;
+            guard()
+        };
+        let proof = write_repair(
+            &repair,
+            self.layout,
+            &verify,
+            #[cfg(test)]
+            "assets",
+            |recovery, index| {
+                let proof = self.encode(snapshot, recovery, index, &mut repair.scratch()?)?;
+                let hash = proof.seal.index_hash;
+                Ok((proof, hash))
+            },
         )?;
-        root.put_new("SHA256SUMS", proof.sums.as_bytes())?;
+        root.put_new_guarded("SHA256SUMS", proof.sums.as_bytes(), verify)?;
         proof.verify(root)?;
+        verify()?;
         Ok(proof)
     }
 }

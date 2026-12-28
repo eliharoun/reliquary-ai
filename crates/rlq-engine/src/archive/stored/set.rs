@@ -324,6 +324,10 @@ impl<'a> BundlePlan<'a> {
         Ok(proofs)
     }
     pub fn stage(&self) -> Result<PendingVersion, Failure> {
+        self.stage_guarded(&|| Ok(()))
+    }
+    pub fn stage_guarded(&self, guard: StageGuard<'_>) -> Result<PendingVersion, Failure> {
+        guard()?;
         self.staging.require_local_write()?;
         let (unit, free) = self.staging.available()?;
         rlq_vault::fsx::space([self.peak_bytes], unit, free, false).map_err(|_| Failure::Space)?;
@@ -339,6 +343,7 @@ impl<'a> BundlePlan<'a> {
                 return Err(Payload);
             }
             for t in &self.targets {
+                guard()?;
                 let dir = self.input.child(&t.target)?;
                 let p = StagePlan::inspect(
                     &dir,
@@ -353,6 +358,7 @@ impl<'a> BundlePlan<'a> {
                 }
             }
             let proofs = self.proofs(&directory)?;
+            guard()?;
             return Ok(PendingVersion {
                 name: self.ready.clone(),
                 directory,
@@ -365,25 +371,30 @@ impl<'a> BundlePlan<'a> {
         let mut salt = [0; 16];
         getrandom::fill(&mut salt).map_err(|_| Payload)?;
         let name = format!(".version-{}.partial", records::digest(&salt));
+        guard()?;
         let directory = self.staging.mkdir(&name)?;
-        source.stage(&directory)?;
+        source.stage_guarded(&directory, guard)?;
         for t in &self.targets {
+            guard()?;
             let dir = self.input.child(&t.target)?;
             let p = StagePlan::review(&dir, self.staging, self.version, &t.target, self.signer)?;
             if records::digest(&p.raw) != t.manifest_sha256 {
                 return Err(Authentication);
             }
-            let item = p.stage()?;
+            let item = p.stage_guarded(guard)?;
+            guard()?;
             self.staging
                 .promote(&item.name, item.directory.identity(), &directory, &t.target)?;
         }
         let proofs = self.proofs(&directory)?;
+        guard()?;
         self.staging
             .promote(&name, directory.identity(), self.staging, &self.ready)?;
         let ready = self.staging.child(&self.ready)?;
         if ready.identity() != directory.identity() {
             return Err(Payload);
         }
+        guard()?;
         Ok(PendingVersion {
             name: self.ready.clone(),
             directory: ready,

@@ -849,12 +849,24 @@ impl Directory {
         size: u64,
         expected: &str,
     ) -> Result<()> {
+        self.copy_private_data_guarded(path, source, size, expected, &|| Ok(()))
+    }
+    pub fn copy_private_data_guarded(
+        &self,
+        path: &str,
+        source: File,
+        size: u64,
+        expected: &str,
+        guard: &dyn Fn() -> Result<()>,
+    ) -> Result<()> {
+        guard()?;
         self.controlled()?;
         ensure(Stamp::read(&source)?.len == size)?;
         let mut remaining = size;
         let mut until_check = 0u64;
         self.copy_tracked(path, source, expected, |bytes| {
             if until_check < bytes {
+                guard()?;
                 if self.available()?.1 < remaining.saturating_add(2 << 30) {
                     return Err(Failure::io(io::ErrorKind::StorageFull));
                 }
@@ -864,7 +876,8 @@ impl Directory {
             remaining = remaining.checked_sub(bytes).ok_or(INVALID)?;
             Ok(())
         })?;
-        ensure(remaining == 0)
+        ensure(remaining == 0)?;
+        guard()
     }
     pub fn require_private_data(&self, name: &str) -> Result<()> {
         self.controlled()?;
@@ -876,9 +889,6 @@ impl Directory {
             return Err(Failure::io(io::ErrorKind::PermissionDenied));
         }
         self.same(name, file)
-    }
-    pub(crate) fn copy_verified(&self, path: &str, source: File, expected: &str) -> Result<()> {
-        self.copy_tracked(path, source, expected, |_| Ok(()))
     }
     pub(crate) fn copy_tracked(
         &self,

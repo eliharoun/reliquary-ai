@@ -221,6 +221,14 @@ impl<'a> SourcePlan<'a> {
         }
     }
     pub fn stage(self, root: &Directory) -> Result<SourceEvidence, Failure> {
+        self.stage_guarded(root, &|| Ok(()))
+    }
+    pub(super) fn stage_guarded(
+        self,
+        root: &Directory,
+        guard: StageGuard<'_>,
+    ) -> Result<SourceEvidence, Failure> {
+        guard()?;
         root.require_local_write()?;
         self.current()?;
         if root.identity() == self.input.identity() || !root.entries()?.is_empty() {
@@ -230,21 +238,23 @@ impl<'a> SourcePlan<'a> {
         if self.peak(unit)?.saturating_add(2 << 30) > free {
             return Err(Failure::Space);
         }
-        root.put_new("source.json", &self.raw)?;
-        root.put_new("source.json.sig", &self.sig)?;
-        root.copy_private_data(
+        root.put_new_guarded("source.json", &self.raw, guard)?;
+        root.put_new_guarded("source.json.sig", &self.sig, guard)?;
+        root.copy_private_data_guarded(
             NAME,
             self.input.read(NAME)?,
             self.stamp.len,
             &self.manifest.asset_sha256,
+            guard,
         )?;
-        let proof = self.manifest.assets()?.protect(root)?;
+        let proof = self.manifest.assets()?.protect_guarded(root, guard)?;
         let evidence = verify_source(root, &self.manifest.release, self.signer)?;
         if evidence.manifest_sha256 != records::digest(&self.raw) || root.entries()?.len() != 5 {
             return Err(Payload);
         }
         proof.verify(root)?;
         self.current()?;
+        guard()?;
         Ok(evidence)
     }
 }

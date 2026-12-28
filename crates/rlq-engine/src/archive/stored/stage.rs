@@ -136,6 +136,10 @@ impl<'a> StagePlan<'a> {
     /// Consume only after write approval. A failure can leave an uncommitted
     /// partial directory. Never expose that directory as a runtime.
     pub fn stage(self) -> Result<Staged, Failure> {
+        self.stage_guarded(&|| Ok(()))
+    }
+    pub(super) fn stage_guarded(self, guard: StageGuard<'_>) -> Result<Staged, Failure> {
+        guard()?;
         self.current()?;
         if self.space(true)? != self.peak {
             return Err(Failure::Space);
@@ -143,9 +147,11 @@ impl<'a> StagePlan<'a> {
         let mut salt = [0; 16];
         getrandom::fill(&mut salt).map_err(|_| Payload)?;
         let name = format!(".engine-{}.partial", records::digest(&salt));
+        guard()?;
         let root = self.staging.mkdir(&name)?;
-        root.put_new("engine.json", &self.raw)?;
-        root.put_new("engine.json.sig", &self.sig)?;
+        root.put_new_guarded("engine.json", &self.raw, guard)?;
+        root.put_new_guarded("engine.json.sig", &self.sig, guard)?;
+        guard()?;
         let payload = root.mkdir("payload")?;
         let mut sink = Sink {
             dir: &payload,
@@ -153,7 +159,21 @@ impl<'a> StagePlan<'a> {
             current: None,
         };
         let mut failure = None;
+        let mut budget = 0usize;
         let scan = self.scan(|path, data| {
+            if budget < data.len()
+                || sink
+                    .current
+                    .as_ref()
+                    .is_none_or(|(name, _, _)| name != path)
+            {
+                guard().map_err(|e| {
+                    failure = Some(e.into());
+                    Error::Content
+                })?;
+                budget = 8 << 20;
+            }
+            budget = budget.checked_sub(data.len()).ok_or(Error::Content)?;
             sink.append(path, data).map_err(|e| {
                 failure = Some(e);
                 Error::Content
@@ -163,8 +183,9 @@ impl<'a> StagePlan<'a> {
             return Err(e);
         }
         scan?;
+        guard()?;
         sink.finish()?;
-        let protection = self.manifest.assets()?.protect(&root)?;
+        let protection = self.manifest.assets()?.protect_guarded(&root, guard)?;
         let verified = checked(
             &root,
             &self.manifest.release,
@@ -182,6 +203,7 @@ impl<'a> StagePlan<'a> {
         root.require_private_data("engine.json.sig")?;
         self.current()?;
         protection.verify(&root)?;
+        guard()?;
         Ok(Staged {
             protection,
             name,

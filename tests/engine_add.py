@@ -62,6 +62,37 @@ def change_during_write(env, vault, command, change, restore, missing=None):
             restore()
 
 
+def change_source_during_staging(env, vault, source, args):
+    """A byte-identical replacement cannot inherit an in-flight approval."""
+    import shutil
+    import time
+    replacement = source.with_name("replacement")
+    held = source.with_name("held")
+    shutil.copytree(source, replacement)
+    staging = vault/".reliquary/staging"
+    with subprocess.Popen(["target/debug/rlq", "--vault", vault, "--json", *args, "--yes"],
+                          env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+        try:
+            deadline = time.monotonic() + 45
+            while not any(staging.glob(".version-*.partial/source.tar.gz")):
+                assert time.monotonic() < deadline and child.poll() is None
+                time.sleep(.001)
+            source.rename(held)
+            replacement.rename(source)
+            output, errors = child.communicate(timeout=45)
+            assert child.returncode != 0 and not json.loads(output)["ok"], (output[:300], errors[:160])
+            assert not any(staging.glob("*.ready"))
+            assert not (vault/"engines/llama.cpp/v1.2.3").exists()
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+            if held.exists():
+                if source.exists():
+                    source.rename(replacement)
+                held.rename(source)
+
+
 def exercise(root):
     vault = root / "vault"
     source = root / "external"
@@ -95,6 +126,7 @@ def exercise(root):
                    env=env,capture_output=True,timeout=45,check=True)
     base = ["engines", "add", version, "--from", source, "--verify-key", KEY]
     args = [*base, "--target", target]
+    change_source_during_staging(env, vault, source, args)
     before = snapshot()
     call(*args, status=4)
     call(*base[:-1], OTHER, "--target", target, "--dry-run", status=4)

@@ -244,9 +244,32 @@ impl Context {
                 Some(key) => key,
                 None => local.identity_key(true)?,
             };
+            let current = || -> Result<()> {
+                tx.verify()?;
+                verify_profile()?;
+                let now = Timestamp::now().as_second();
+                if now < p.created_at || now >= p.expires_at {
+                    return Err(Fault::Expired);
+                }
+                if Directory::absolute(source)?.identity() != dir.identity()
+                    || Directory::absolute(&self.vault)?.identity() != v.root.identity()
+                    || local.identity_key(false)?.public_key() != local_key.public_key()
+                {
+                    return Err(Fault::Changed);
+                }
+                Ok(())
+            };
+            current()?;
             tx.record(id, Phase::Intent, "engines_add")?;
-            tx.verify()?;
-            let item = plan.stage().map_err(fault)?;
+            let refusal = std::cell::Cell::new(None);
+            let item = plan
+                .stage_guarded(&|| {
+                    current().map_err(|error| {
+                        refusal.set(Some(error));
+                        Failure::io(ErrorKind::InvalidData)
+                    })
+                })
+                .map_err(|error| refusal.take().unwrap_or_else(|| fault(error)))?;
             let sign = |proofs: std::collections::BTreeMap<
                 String,
                 (String, disk::assets::AssetProof),
@@ -261,30 +284,20 @@ impl Context {
             };
             // Persist expectations while the fully authenticated data is still
             // staged. These receipts assert content only, never installation.
-            verify_profile()?;
+            current()?;
             let receipts = sign(item.proofs)?;
-            tx.verify()?;
-            if local.identity_key(false)?.public_key() != local_key.public_key() {
-                return Err(Fault::Changed);
-            }
+            current()?;
             catalogue
                 .engine_recovery
                 .entry(v.id.to_string())
                 .or_default()
                 .insert(version.clone(), receipts.clone());
-            verify_profile()?;
+            current()?;
             persist_catalogue(local, catalogue)?;
             tx.record(id, Phase::Prepared, "engines_add")?;
-            tx.verify()?;
+            current()?;
             let dest = existing.create(&v)?;
-            tx.verify()?;
-            if Timestamp::now().as_second() >= p.expires_at {
-                return Err(Fault::Expired);
-            }
-            if local.identity_key(false)?.public_key() != local_key.public_key() {
-                return Err(Fault::Changed);
-            }
-            verify_profile()?;
+            current()?;
             v.staging
                 .promote(&item.name, item.directory.identity(), &dest, version)?;
             tx.record(id, Phase::Promoted, "engines_add")?;

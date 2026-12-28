@@ -44,6 +44,38 @@ fn version_review_and_atomic_handoff() -> Result<(), Failure> {
     }
     target!(mac, "tar", "llama-v1.2.3-bin-macos-arm64.tar.gz");
     target!(win, "zip", "llama-v1.2.3-bin-win-cpu-x64.zip");
+    // Stop at real filesystem boundaries without depending on callback counts.
+    for (label, prefix, member) in [
+        ("source-stop", ".version-", "source.tar.gz"),
+        ("parity-stop", ".version-", "repair/index.bin"),
+        ("extract-stop", ".engine-", "payload"),
+        ("handoff-stop", ".version-", mac),
+    ] {
+        let isolated = root.mkdir(label)?;
+        let plan = BundlePlan::prepare(&input, &isolated, version, KEY, &[mac, win])?;
+        let refused = std::cell::Cell::new(false);
+        let result = plan.stage_guarded(&|| {
+            for (name, _) in isolated.entries()? {
+                if name.starts_with(prefix)
+                    && tmp.join(&leaf).join(label).join(name).join(member).exists()
+                {
+                    refused.set(true);
+                    return Err(rlq_vault::fsx::Failure::io(
+                        std::io::ErrorKind::PermissionDenied,
+                    ));
+                }
+            }
+            Ok(())
+        });
+        assert!(result.is_err() && refused.get(), "{label}");
+        assert!(
+            isolated
+                .entries()?
+                .iter()
+                .all(|(n, _)| n.ends_with(".partial"))
+        );
+        assert!(dest.entries()?.is_empty());
+    }
     assert!(BundlePlan::review(&input, &stage, version, KEY, false, None).is_err());
     let single = BundlePlan::review(&input, &stage, version, KEY, false, Some(mac))?;
     let plan = BundlePlan::prepare(&input, &stage, version, KEY, &[mac, win])?;

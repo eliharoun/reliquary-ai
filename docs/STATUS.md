@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through guarded initial model seals (D498). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through runtime staging authority (D499). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2178,3 +2178,7 @@ After 87f3d78 the replay test initially accepted a prepared save with an executa
 ### 1.5 Guard initial model sealing through duplicate index verification
 
 After 7c49970 a focused test rejected changed parity permissions, a revoked guard, a short index and an incorrect digest. Backup, kit_identity and portable_verify passed including a 0.95 second 288-block donor restore. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (363 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, supervised faults and all gates remain pending.
+
+### 2.1 Recheck runtime installation authority while staging signed versions
+
+After 299944f the signed bundle test stopped at source, repair, extraction and target handoff boundaries. The CLI refused a byte-identical replacement source during copying. engine_add.py --matrix --interrupt and conversion_kit.py exited 0 with disposable signed fixtures covering five and seventeen targets, interruption, recovery and cleanup. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (363 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Real signed runtime acquisition, disconnected execution, hardware trials and all gates remain pending.

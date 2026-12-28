@@ -108,6 +108,7 @@ impl From<rlq_vault::fsx::Failure> for Failure {
     }
 }
 use Failure::{Authentication, Payload};
+type StageGuard<'a> = &'a dyn Fn() -> Result<(), rlq_vault::fsx::Failure>;
 
 fn bounded(d: &Directory, name: &str, max: u64) -> Result<Vec<u8>, Failure> {
     let file = d.read(name).map_err(|_| Authentication)?;
