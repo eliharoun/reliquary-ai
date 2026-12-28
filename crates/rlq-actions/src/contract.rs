@@ -231,6 +231,9 @@ pub enum Input {
         evidence: String,
         identity_sha256: String,
     },
+    DiscardRepair {
+        job: String,
+    },
     DiscardTails {
         model: String,
     },
@@ -352,6 +355,7 @@ impl Input {
             Self::Wish { .. } => "save.later",
             Self::Sources { .. } => "check.sources",
             Self::Adopt { .. } => "recovery.adopt",
+            Self::DiscardRepair { .. } => "recovery.discard-repair",
             Self::DiscardTails { .. } => "recovery.discard-tails",
             Self::ExportTails { .. } => "recovery.export-tails",
             Self::Export { .. } => "recovery.export",
@@ -616,7 +620,7 @@ impl Plan {
             && self.files.is_empty()
     }
     pub fn confirmation(&self) -> Result<&str> {
-        if let Input::FinishDeletion { model } = &self.input {
+        if let Input::FinishDeletion { model } | Input::DiscardRepair { job: model } = &self.input {
             if self.caller != "cli" || !self.deletions.is_empty() {
                 return Err(Fault::Invalid);
             }
@@ -691,6 +695,7 @@ impl Approval {
                 && !matches!(
                     plan.input,
                     Input::ClearHistory
+                        | Input::DiscardRepair { .. }
                         | Input::DiscardTails { .. }
                         | Input::FinishDeletion { .. }
                         | Input::RemoveEngine { .. }

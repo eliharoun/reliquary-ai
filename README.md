@@ -85,6 +85,16 @@ rebuilds protection before publishing. The retained folder can still
 appear as unfinished work after the model passes verification. Allow
 space for a full retry. No staging data is automatically deleted.
 
+Use `rlq list` to find the retained staging ID. After checking the saved
+model, preview `rlq recovery discard-repair JOB_ID --dry-run` with the
+full ID and the original profile. Review the destination, names, sizes and
+SHA-256 digests. Omit `--dry-run` and type the ID to permanently remove
+only that retained folder. Scripts require both `--yes` and
+`--permanently`. If interrupted, review the remainder again. The original
+signed receipt stays in the private profile. This command cannot remove
+active save or copy jobs, download checkpoints, or older staging folders
+without a signed retention receipt.
+
 On a first terminal visit, review estimated space and enter the full path to a new folder or an existing vault. Leave it blank to cancel. The space list includes the system root and up to twelve recognised volume paths under /Volumes on macOS or /media, /run/media and /mnt on Linux. It can miss mounts and include internal or read-only volumes. The menu suggests at most one writable USB volume above the 2 GiB reserve. It prefers the eligible volume with the most estimated free space. On macOS it looks for single-store APFS with ownership enabled. On Linux it checks for a direct USB device using an ext filesystem or XFS. USB attachment alone cannot prove that a disk is external or independent. Confirm the drive yourself. Creation has its own preview. Choose “Finish for now” to leave the vault empty, or start a separate save. No drive contents are scanned to build the space list.
 
 In the source vault, choose **Check backups without repairs** and enter the model name or ID. Select one backup by label and ID, or choose **Choose several backups by number** and enter up to eight different numbers separated by commas. Leave the number list blank to cancel. Read each result and the storage warning separately. Two intact copies on one disk can both be lost if that disk fails.

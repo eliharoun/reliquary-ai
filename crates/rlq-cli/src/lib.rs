@@ -2538,6 +2538,9 @@ fn run_cli() -> ExitCode {
 
 #[derive(Subcommand)]
 enum Recovery {
+    DiscardRepair {
+        job: String,
+    },
     DiscardTails {
         model: String,
     },

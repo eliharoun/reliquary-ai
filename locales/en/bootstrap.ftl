@@ -91,6 +91,7 @@ help = Reliquary-ai · Local model archives
     undo | log | settings get
     recovery export-tails MODEL --to NEW_FOLDER
     recovery discard-tails MODEL_ID
+    recovery discard-repair JOB_ID
     recovery export MODEL --to FOLDER [--with-index]
     recovery verify FOLDER [--identity-sha256 HASH]
     recovery adopt MODEL_ID --evidence FOLDER --identity-sha256 HASH
@@ -937,6 +938,10 @@ tail-risk = Extra bytes are untrusted and may contain private data. Keep the exp
 tail-source = Original file
 tail-size = Extra bytes to save
 tail-digest = SHA-256 of extra bytes
+plan-recovery-discard-repair = Permanently delete retained recovery files
+repair-discard-risk = This permanently deletes the listed unfinished recovery files and their staging folder. Check your saved model first. An interruption requires a fresh review.
+repair-stream-file = Retained file
+repair-stream-hash = File SHA-256
 plan-recovery-discard-tails = Permanently discard extra bytes
 tail-discard-risk = This permanently deletes the extra bytes listed below. Save them first with recovery export-tails. An interruption can leave some files shortened. Check again before retrying.
 fit-probe-review = Run /usr/bin/nvidia-smi once to read GPU indices and memory. Only approve a trusted system installation with an independently verified digest. Device readings are discarded after this estimate.

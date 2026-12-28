@@ -2796,6 +2796,23 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "discard_repair",
+            "type": "string"
+          },
+          "job": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "job"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "discard_tails",
             "type": "string"
           },
@@ -4919,6 +4936,23 @@
               "model",
               "evidence",
               "identity_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "discard_repair",
+                "type": "string"
+              },
+              "job": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "job"
             ],
             "type": "object"
           },

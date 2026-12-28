@@ -84,6 +84,16 @@ fn summary(p: &Plan) -> String {
     }];
     field(&mut rows, "destination", &p.destination);
     match &p.input {
+        Input::DiscardRepair { job } => {
+            rows.push(t("repair-discard-risk"));
+            field(&mut rows, "confirmation-id", job);
+            field(&mut rows, "selected-files", &p.files.len().to_string());
+            for file in &p.files {
+                field(&mut rows, "repair-stream-file", &file.path);
+                field(&mut rows, "delete-size", &size(file.size));
+                field(&mut rows, "repair-stream-hash", &file.sha256);
+            }
+        }
         Input::FinishDeletion { model } if p.clears_deletion_hint() => {
             rows.push(t("model-cleanup-absent"));
             field(&mut rows, "confirmation-id", model);

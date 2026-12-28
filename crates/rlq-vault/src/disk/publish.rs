@@ -250,7 +250,8 @@ impl Target<'_> {
                 streams.insert(name, stamp);
             }
             repair.checked_data_tree(&streams)?;
-            let retained = Uuid::now_v7().to_string();
+            let retained =
+                RetainedRepair::register(self.tx, self.local, &repair, &streams)?.to_string();
             stable()?;
             stage.promote("repair", repair.identity(), &self.vault.staging, &retained)?;
             #[cfg(test)]
@@ -1023,7 +1024,7 @@ mod tests {
                 assert_eq!(unfinished(&dst, Some(&local))?, hints);
                 fs::set_permissions(&index, fs::Permissions::from_mode(0o600))?;
             }
-            let saved = if interrupted {
+            let saved_inventory = if interrupted {
                 Some(Inventory::scan(&old_repair)?)
             } else {
                 None
@@ -1067,8 +1068,96 @@ mod tests {
                 assert_eq!(kind, "staging");
                 let retained = dst.staging.child(&id.to_string())?;
                 assert_eq!(retained.identity(), old_repair.identity());
-                assert_eq!(Some(Inventory::scan(&retained)?), saved);
+                assert_eq!(Some(Inventory::scan(&retained)?), saved_inventory);
                 assert_ne!(dir.child("repair")?.identity(), retained.identity());
+                let review = || RetainedRepair::review(&dst, &local, *id);
+                assert!(RetainedRepair::review(&dst, &local, Uuid::parse_str(job)?).is_err());
+                let original = review()?;
+                assert_eq!(original.files().len(), 2);
+                if scenario == "save-index" {
+                    let path = tmp
+                        .join(name)
+                        .join(".reliquary/staging")
+                        .join(id.to_string());
+                    let receipt = tmp.join("local").join(format!("retained-{id}.receipt"));
+                    let signed = fs::read(&receipt)?;
+                    fs::write(&receipt, b"wrong")?;
+                    assert!(review().is_err());
+                    fs::write(&receipt, signed)?;
+                    assert_eq!(review()?.binding()?, original.binding()?);
+                    retained.put_new("foreign", b"keep")?;
+                    let host = local.local_id(false)?;
+                    let tx = dst.writer(host)?;
+                    assert!(original.apply(&tx, &local, Uuid::now_v7()).is_err());
+                    assert_eq!(fs::read(path.join("foreign"))?, b"keep");
+                    fs::remove_file(path.join("foreign"))?;
+                    let stale = review()?;
+                    fs::remove_file(path.join("index.bin"))?;
+                    assert!(stale.apply(&tx, &local, Uuid::now_v7()).is_err());
+                    let fresh = review()?;
+                    assert_eq!(fresh.files().len(), 1);
+                    fresh.apply(&tx, &local, Uuid::now_v7())?;
+                    assert!(review().is_err());
+                    assert!(unfinished(&dst, Some(&local))?.is_empty());
+                } else if scenario == "copy-index"
+                    && std::env::var_os("RLQ_RETAINED_CLI_TEST").is_some()
+                {
+                    let root_path = tmp.canonicalize()?;
+                    let saved = root_path.join("review.json");
+                    let binary =
+                        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug");
+                    let cli = |alias: &str,
+                               mode: &str,
+                               args: &[&str],
+                               code: i32|
+                     -> io::Result<Vec<u8>> {
+                        let result = Command::new(binary.join(alias))
+                            .env_clear()
+                            .env("HOME", &root_path)
+                            .env("RELIQUARY_HOME", root_path.join("local"))
+                            .env("RELIQUARY_OFFLINE", "1")
+                            .arg(mode)
+                            .arg("--vault")
+                            .arg(root_path.join(name))
+                            .args(args)
+                            .args(["recovery", "discard-repair", &id.to_string()])
+                            .stdin(std::process::Stdio::null())
+                            .output()?;
+                        assert_eq!(
+                            result.status.code(),
+                            Some(code),
+                            "{:?} {} {}",
+                            args,
+                            String::from_utf8_lossy(&result.stdout),
+                            String::from_utf8_lossy(&result.stderr)
+                        );
+                        Ok(result.stdout)
+                    };
+                    let raw = cli("rlq", "--json", &["--dry-run"], 0)?;
+                    let doc: serde_json::Value = serde_json::from_slice(&raw)?;
+                    let plan = doc.get("data").ok_or(BAD)?;
+                    assert_eq!(plan.get("permanent"), Some(&json!(true)));
+                    assert_eq!(
+                        plan.get("files").and_then(|v| v.as_array()).map(Vec::len),
+                        Some(2)
+                    );
+                    let plain = String::from_utf8(cli("reliquary", "--plain", &["--dry-run"], 0)?)?;
+                    assert!(plain.contains("recovery.bin") && plain.contains(&id.to_string()));
+                    fs::write(&saved, serde_json::to_vec(plan)?)?;
+                    cli("rlq", "--json", &["--yes"], 4)?;
+                    cli("rlq", "--json", &["--permanently"], 4)?;
+                    assert_eq!(Some(Inventory::scan(&retained)?), saved_inventory);
+                    let apply = [
+                        "--apply-plan",
+                        saved.to_str().ok_or(BAD)?,
+                        "--yes",
+                        "--permanently",
+                    ];
+                    cli("reliquary", "--json", &apply, 0)?;
+                    cli("rlq", "--json", &apply, 4)?;
+                    assert!(unfinished(&dst, Some(&local))?.is_empty());
+                }
+                assert!(inspect(&dst, &local, &dir)?.intact());
             } else if reused {
                 assert!(remaining.is_empty());
             } else {

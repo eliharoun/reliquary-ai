@@ -389,3 +389,125 @@ impl ModelCleanup {
         tx.record(operation, Phase::Completed, "delete_cleanup")
     }
 }
+
+// The signed selection is written before moving unfinished streams. An
+// unbound UUID, even one containing the right file names, is never eligible.
+pub struct RetainedRepair {
+    ticket: Ticket,
+    root: Directory,
+    remaining: Remaining,
+}
+
+fn retained_scope(v: &Vault, local: &Directory, job: Uuid) -> Result<String> {
+    hash(&(
+        "retained-repair-v1",
+        v.id,
+        v.descriptor_digest(),
+        id(&v.root),
+        id(&v.staging),
+        id(local),
+        job,
+    ))
+}
+
+impl RetainedRepair {
+    pub(in crate::disk) fn register(
+        tx: &Transaction<'_>,
+        local: &Directory,
+        root: &Directory,
+        files: &BTreeMap<String, Stamp>,
+    ) -> Result<Uuid> {
+        tx.verify()?;
+        let v = tx.vault();
+        let key = local.identity_key(false)?;
+        ensure(key.public_key() == v.public_key)?;
+        let job = Uuid::now_v7();
+        let raw = Ticket::capture(
+            root,
+            files,
+            job,
+            retained_scope(v, local, job)?,
+            &key,
+            |name| {
+                ensure(matches!(
+                    name,
+                    "index.bin" | "index.copy.bin" | "recovery.bin"
+                ))?;
+                tx.verify()?;
+                let file = root.read(name)?;
+                let stamp = files.get(name).ok_or(BAD)?;
+                ensure(Stamp::read(&file)? == *stamp)?;
+                let digest = hex_digest(sha(file.try_clone()?)?);
+                ensure(Stamp::read(&file)? == *stamp)?;
+                Ok(digest)
+            },
+        )?;
+        ensure(raw.len() <= 4096)?;
+        root.checked_data_tree(files)?;
+        local.put_new_guarded(&format!("retained-{job}.receipt"), raw.as_bytes(), || {
+            tx.verify()
+        })?;
+        Ok(job)
+    }
+
+    fn ticket(v: &Vault, local: &Directory, job: Uuid) -> Result<Ticket> {
+        let key = local.identity_key(false)?;
+        ensure(key.public_key() == v.public_key)?;
+        let name = format!("retained-{job}.receipt");
+        local.require_private_data(&name)?;
+        let raw = limited(local, &name, 4096)?.ok_or(BAD)?;
+        let ticket = Ticket::verify(std::str::from_utf8(&raw).map_err(|_| BAD)?, &key)?;
+        ensure(
+            ticket.operation == job
+                && ticket.scope == retained_scope(v, local, job)?
+                && ticket.dirs.is_empty()
+                && !ticket.files.is_empty()
+                && ticket
+                    .files
+                    .keys()
+                    .all(|n| matches!(n.as_str(), "index.bin" | "index.copy.bin" | "recovery.bin")),
+        )?;
+        Ok(ticket)
+    }
+
+    pub fn review(v: &Vault, local: &Directory, job: Uuid) -> Result<Self> {
+        v.unchanged()?;
+        v.staging.controlled()?;
+        let ticket = Self::ticket(v, local, job)?;
+        let root = v.staging.child(&job.to_string())?;
+        ensure(id(&root) == ticket.root)?;
+        let mut remaining = Remaining::default();
+        remaining.scan(&root, "", 0, &ticket)?;
+        if !remaining.stamps.is_empty() {
+            root.checked_data_tree(&remaining.stamps)?;
+        }
+        v.unchanged()?;
+        Ok(Self {
+            ticket,
+            root,
+            remaining,
+        })
+    }
+    pub fn files(&self) -> &BTreeMap<String, (u64, String)> {
+        &self.remaining.files
+    }
+    pub fn binding(&self) -> Result<String> {
+        hash(&(&self.ticket, self.files()))
+    }
+
+    pub fn apply(self, tx: &Transaction<'_>, local: &Directory, operation: Uuid) -> Result<()> {
+        tx.verify()?;
+        let job = self.ticket.operation;
+        let fresh = Self::review(tx.vault(), local, job)?;
+        ensure(fresh.binding()? == self.binding()? && fresh.remaining == self.remaining)?;
+        let signed = hash(&self.ticket)?;
+        tx.retained_event(operation, Phase::Intent, job)?;
+        self.root
+            .unlink_reviewed(&self.remaining.stamps, &self.remaining.dirs, |_| {
+                tx.verify()?;
+                self.root.verify()?;
+                ensure(hash(&Self::ticket(tx.vault(), local, job)?)? == signed)
+            })?;
+        tx.retained_event(operation, Phase::Completed, job)
+    }
+}

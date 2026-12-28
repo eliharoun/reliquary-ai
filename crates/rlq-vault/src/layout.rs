@@ -355,6 +355,19 @@ impl Transaction<'_> {
             ("discard_tails", "discard_tails", "discarded"),
         )
     }
+    pub(crate) fn retained_event(
+        &self,
+        operation: Uuid,
+        phase: Phase,
+        staging: Uuid,
+    ) -> Result<()> {
+        self.model_event(
+            operation,
+            phase,
+            staging,
+            ("discard_repair", "discard_repair", "discarded"),
+        )
+    }
     fn model_event(
         &self,
         operation: Uuid,

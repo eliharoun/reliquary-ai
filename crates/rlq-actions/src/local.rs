@@ -1107,6 +1107,19 @@ impl Context {
             }
         }
         let (root, vault_id, baseline, peak) = match &input {
+            Input::DiscardRepair { job } => {
+                if self.caller != "cli" {
+                    return Err(Fault::Invalid);
+                }
+                let id = records::id(job).map_err(|_| Fault::Invalid)?;
+                let v = self.open()?;
+                file_limits::writer(&v)?;
+                let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
+                let review = disk::RetainedRepair::review(&v, &local, id)?;
+                effect = Effect::Permanent;
+                files = repair_files(&review);
+                (v.root, Some(v.id.to_string()), review.binding()?, 0)
+            }
             Input::FinishDeletion { model } => {
                 if self.caller != "cli" {
                     return Err(Fault::Invalid);
@@ -1748,6 +1761,7 @@ impl Context {
             caller: self.caller.clone(),
             private_context: binding,
             destination: match &input {
+                Input::DiscardRepair { job } => format!("VAULT/.reliquary/staging/{job}"),
                 Input::Adopt { .. } => self.home.to_str().ok_or(Fault::Invalid)?.into(),
                 Input::FinishDeletion { .. } | Input::RemoveEngine { .. }
                     if cleanup_destination.is_some() =>
@@ -2060,6 +2074,35 @@ impl Context {
             Ok(())
         };
         let (vault_id, model_id) = match effective {
+            Input::DiscardRepair { job } => {
+                let v = self.open()?;
+                let verify = || {
+                    deletion_authority(&v)?;
+                    let now = Timestamp::now().as_second();
+                    if now < p.created_at || now >= p.expires_at {
+                        return Err(Failure::io(ErrorKind::TimedOut));
+                    }
+                    Ok(())
+                };
+                let tx = v.guarded_writer(host, &verify)?;
+                let review = disk::RetainedRepair::review(
+                    &v,
+                    &local,
+                    records::id(job).map_err(|_| Fault::Invalid)?,
+                )?;
+                if self.caller != "cli"
+                    || !p.permanent
+                    || p.effect != Effect::Permanent
+                    || p.confirmation()? != job
+                    || p.files != repair_files(&review)
+                    || p.baseline != bound(review.binding()?)?
+                    || p.destination != format!("VAULT/.reliquary/staging/{job}")
+                {
+                    return Err(Fault::Changed);
+                }
+                review.apply(&tx, &local, id)?;
+                (v.id, None)
+            }
             Input::FinishDeletion { model } => {
                 let v = self.open()?;
                 let verify = || deletion_authority(&v);
@@ -3239,6 +3282,7 @@ impl Context {
                     | Input::FetchEngine { .. }
                     | Input::ExportEngineRecovery { .. }
                     | Input::RemoveEngine { .. }
+                    | Input::DiscardRepair { .. }
                     | Input::FinishDeletion { .. }
                     | Input::ExportTails { .. }
                     | Input::SaveComparison { .. }
@@ -3714,6 +3758,18 @@ impl Backup {
         Ok(None)
     }
 }
+fn repair_files(review: &disk::RetainedRepair) -> Vec<Selection> {
+    review
+        .files()
+        .iter()
+        .map(|(path, (size, sha256))| Selection {
+            path: path.clone(),
+            size: *size,
+            sha256: sha256.clone(),
+        })
+        .collect()
+}
+
 fn evidence_files(review: &disk::EvidenceExport<'_>) -> Vec<Selection> {
     review
         .files()

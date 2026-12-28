@@ -4,7 +4,7 @@ use super::*;
 mod cleanup;
 mod retention;
 use crate::layout::Transaction;
-pub use cleanup::{ModelCleanup, RuntimeCleanup};
+pub use cleanup::{ModelCleanup, RetainedRepair, RuntimeCleanup};
 use retention::Retention;
 
 pub struct RuntimeRemoval {
