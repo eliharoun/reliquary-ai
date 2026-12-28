@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through comparison workload approval (D502). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through archive allocation accounting (D503). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2194,3 +2194,7 @@ After de17d00 the new manifest-stop regression failed before the fix. Manifest, 
 ### 4.7 Require comparison workload approval before runner startup
 
 After c3a1b72 compare.py passed plain and JSON workload previews and prompt privacy. The consent regression refused cancellation, later model revocation, changed runtime and both invalid time bounds before startup. The opt-in comparison_sealed_handoff passed separately using inert GGUF fixtures, private loopback TLS and a synthetic runner. MSVC vault and no-default actions and CLI cross-target Clippy passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (364 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. CLI execution, qualified live comparisons, hardware trials and all gates remain pending.
+
+### 1.4 Account for archive directories and separate metadata allocations
+
+After 3086e29 the unsorted three-file case underestimated a 1 MiB allocation unit destination by 11 MiB. The regression now passes at the exact budget and rejects one byte less and overflow. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (365 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, physical trials and gates remain pending.

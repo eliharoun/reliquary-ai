@@ -607,25 +607,64 @@ fn select_gguf<'a>(payload: &Directory, files: impl Iterator<Item = &'a str>) ->
 }
 
 pub use crate::protection;
+#[test]
+fn archive_counts_shared_directories_and_separate_metadata() -> Result<()> {
+    let unit = 1 << 20;
+    let cost = |free| {
+        archive_cost(
+            &[1, 2, 3],
+            ["a/b/x", "z/y", "a/b/w"].into_iter(),
+            unit,
+            free,
+        )
+    };
+    // Three payloads, three fixed and three nested directories, four
+    // protection streams including scratch, six individual metadata files.
+    let exact = (2 << 30) + 19 * unit;
+    assert_eq!(cost(exact)?, exact);
+    assert!(cost(exact - 1).is_err());
+    assert!(archive_cost(&[1], ["a/b"].into_iter(), u64::MAX, u64::MAX).is_err());
+    Ok(())
+}
+
 fn archive_cost<'a>(
     sizes: &[u64],
-    mut paths: impl Iterator<Item = &'a str>,
+    paths: impl Iterator<Item = &'a str>,
     unit: u64,
     available: u64,
 ) -> Result<u64> {
     let layout = rlq_repair::Layout::new(sizes).map_err(|_| BAD)?;
-    let metadata = paths
-        .try_fold(1u64 << 16, |a, path| {
-            a.checked_add(2048 + 4 * path.len() as u64)
-        })
-        .and_then(|n| n.checked_mul(4))
-        .ok_or(BAD)?;
+    // Retained conversion evidence need not be in lexical order. Sorting
+    // borrowed paths keeps all children of each directory contiguous.
+    let mut names: Vec<_> = paths.collect();
+    ensure(names.len() == sizes.len())?;
+    names.sort_unstable();
+    let mut previous = "";
+    let mut directories = 3u64; // stage, files, repair
+    let mut metadata = 1u64 << 16;
+    for path in names {
+        for (pos, _) in path.match_indices('/') {
+            if !previous.starts_with(path.get(..=pos).ok_or(BAD)?) {
+                directories = directories.checked_add(1).ok_or(BAD)?;
+            }
+        }
+        previous = path;
+        metadata = metadata
+            .checked_add(2048 + 4 * path.len() as u64)
+            .ok_or(BAD)?;
+    }
+    let folders = directories
+        .checked_mul(unit)
+        .ok_or(Failure::io(io::ErrorKind::StorageFull))?;
+    // Preserve the four metadata allowances for two manifests, the
+    // checksum list and guide. Each signature also has its own allocation.
     crate::fsx::space(
         sizes
             .iter()
             .copied()
             .chain([layout.index_bytes(); 3])
-            .chain([layout.recovery_bytes(), metadata]),
+            .chain([layout.recovery_bytes(), folders, 128, 128])
+            .chain([metadata; 4]),
         unit,
         available,
         false,
