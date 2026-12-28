@@ -248,6 +248,14 @@ byte. Padding between tensors must be zero. At least one tensor must use a small
 quantized representation. A pass cannot prove origin, quality, speed or
 successful inference. The command leaves both files untouched.
 
+To compare an existing derived seal with its parent in the same vault, run
+`rlq shrink PARENT --check-derived CHILD --on "16GB Mac" --context 4096 --dry-run`.
+Both models must already be trusted locally. This checks their integrity,
+the signed parent reference, retained licence and card evidence, and the
+same tensor and budget constraints as a candidate folder. The space
+estimate assumes a fresh seal. A match cannot establish which tool ran
+or whether the result works well. Nothing is launched or written.
+
 Stored-runtime `run`, `open`, `shrink` and `serve` provide checks or previews only. For interactive chat with an existing local provider, see the Ollama instructions below. Do not run unsigned launcher templates from removable storage.
 The macOS and Linux development templates reject links at the launcher,
 its directory, the application directories and the executable. They set

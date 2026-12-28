@@ -7661,6 +7661,12 @@
       },
       "ShrinkOutput": {
         "properties": {
+          "derived_model_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "estimate": {
             "$ref": "#/$defs/Estimate"
           },

@@ -156,6 +156,8 @@ enum Cmd {
         model: String,
         #[arg(long, value_name = "FOLDER")]
         check_output: Option<String>,
+        #[arg(long, value_name = "MODEL", conflicts_with = "check_output")]
+        check_derived: Option<String>,
         #[arg(long, value_name = "VERSION")]
         convert_kit: Option<String>,
         #[arg(long, value_name = "VERSION")]
@@ -1161,6 +1163,9 @@ fn text(data: &Value) -> String {
                     }
                     if let Some(hash) = candidate.get("sha256").and_then(Value::as_str) {
                         lines.push(format!("SHA-256  {}", safe(hash)));
+                    }
+                    if let Some(id) = candidate.get("derived_model_id").and_then(Value::as_str) {
+                        lines.push(format!("{}  {}", t("shrink-derived"), safe(id)));
                     }
                     if let Some(id) = candidate
                         .get("projected_content_id")

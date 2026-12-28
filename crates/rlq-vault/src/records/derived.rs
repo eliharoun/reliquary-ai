@@ -11,6 +11,68 @@ pub struct QuantizationEvidence<'a> {
     hashes: BTreeMap<&'a str, &'a str>,
 }
 impl super::Manifest {
+    /// Compare authenticated manifests. The caller still verifies both trees,
+    /// tensor layouts and snapshots. This never authenticates a tool invocation.
+    pub fn verify_quantized_child(&self, child: &Self) -> Result<()> {
+        let source = child.data.get("source").ok_or(Fault::Invalid)?;
+        require(
+            string(source, "kind")? == "derived"
+                && string(source, "parent_content_id")? == string(&self.data, "content_id")?
+                && string(&child.data, "id")? != string(&self.data, "id")?,
+        )?;
+        let original = self
+            .data
+            .get("licence")
+            .and_then(Value::as_object)
+            .ok_or(Fault::Invalid)?;
+        let retained = child
+            .data
+            .get("licence")
+            .and_then(Value::as_object)
+            .ok_or(Fault::Invalid)?;
+        require(
+            original
+                .iter()
+                .filter(|(k, _)| *k != "allows_sharing")
+                .eq(retained.iter().filter(|(k, _)| *k != "allows_sharing"))
+                && retained.get("allows_sharing").and_then(Value::as_bool) == Some(false),
+        )?;
+        let evidence = self.quantization_evidence()?;
+        let parent_files = self
+            .data
+            .get("files")
+            .and_then(Value::as_array)
+            .ok_or(Fault::Invalid)?;
+        let child_files = child
+            .data
+            .get("files")
+            .and_then(Value::as_array)
+            .ok_or(Fault::Invalid)?;
+        // Signed records sort paths. Compare complete entries, including Git
+        // blob or publisher evidence which is outside the content digest.
+        require(
+            parent_files
+                .iter()
+                .filter(|f| {
+                    matches!(
+                        f.get("role").and_then(Value::as_str),
+                        Some("card" | "licence")
+                    )
+                })
+                .eq(child_files
+                    .iter()
+                    .filter(|f| f.get("path").and_then(Value::as_str) != Some("files/model.gguf"))),
+        )?;
+        let entry = child_files
+            .iter()
+            .find(|f| f.get("path").and_then(Value::as_str) == Some("files/model.gguf"))
+            .ok_or(Fault::Invalid)?;
+        require(
+            evidence.projected_content_id(string(entry, "sha256")?)?
+                == string(&child.data, "content_id")?,
+        )
+    }
+
     pub fn quantization_evidence(&self) -> Result<QuantizationEvidence<'_>> {
         let mut sizes = Vec::new();
         let mut hashes = BTreeMap::new();
@@ -173,6 +235,43 @@ mod tests {
             "repair":{"format":"rlq-rs-1","index_sha256":hash,"recovery_sha256":hash},
             "content_id":content,"total_bytes":4
         })
+    }
+
+    #[test]
+    fn parent_match_requires_more_than_content_identity() -> super::Result<()> {
+        let parent = Manifest::read(fixture().to_string().as_bytes())?;
+        let mut record = fixture();
+        let hash = digest(b"new");
+        *record
+            .pointer_mut("/source/parent_content_id")
+            .ok_or(Fault::Invalid)? = parent.data.get("content_id").ok_or(Fault::Invalid)?.clone();
+        *record
+            .pointer_mut("/files/0/sha256")
+            .ok_or(Fault::Invalid)? = json!(hash);
+        *record.pointer_mut("/files/0/size").ok_or(Fault::Invalid)? = json!(3);
+        *record.pointer_mut("/total_bytes").ok_or(Fault::Invalid)? = json!(3);
+        *record.pointer_mut("/content_id").ok_or(Fault::Invalid)? = json!(
+            parent
+                .quantization_evidence()?
+                .projected_content_id(&hash)?
+        );
+        let verify = |value: &Value| -> super::Result<()> {
+            let child = Manifest::read(value.to_string().as_bytes())?;
+            parent.verify_quantized_child(&child)
+        };
+        verify(&record)?;
+        for (key, value) in [
+            ("/id", parent.data.get("id").ok_or(Fault::Invalid)?.clone()),
+            ("/source/parent_content_id", json!(digest(b"other"))),
+            ("/licence/gated", json!(false)),
+            ("/source/kind", json!("folder")),
+        ] {
+            let mut changed = record.clone();
+            *changed.pointer_mut(key).ok_or(Fault::Invalid)? = value;
+            let child = Manifest::read(changed.to_string().as_bytes())?;
+            assert!(parent.verify_quantized_child(&child).is_err(), "{key}");
+        }
+        Ok(())
     }
 
     #[test]

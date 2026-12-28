@@ -963,3 +963,4 @@ backup-several = Choose several backups by number
 backup-numbers = Enter backup numbers separated by commas (up to 8). Leave blank to cancel.
 backup-pick = Choose the registered backup to check.
 backup-no-peer = No other vault is registered. Connect and register a backup first.
+shrink-derived = Matched derived model ID (tool and quality unverified)

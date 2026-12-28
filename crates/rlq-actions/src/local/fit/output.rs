@@ -3,6 +3,10 @@ use super::*;
 use rlq_vault::fsx::Stamp;
 const NAME: &str = "model.gguf";
 
+pub(super) enum Input {
+    Folder(Directory),
+    Derived(Directory, Model),
+}
 pub(super) struct Checked {
     pub report: ShrinkOutput,
     directory: Directory,
@@ -11,7 +15,8 @@ pub(super) struct Checked {
 impl Checked {
     pub fn verify(&self) -> Result<()> {
         self.directory.verify()?;
-        if self.directory.entries()? != [(NAME.to_owned(), false)]
+        if (self.report.derived_model_id.is_none()
+            && self.directory.entries()? != [(NAME.to_owned(), false)])
             || Stamp::read(&self.directory.read(NAME)?)? != self.stamp
         {
             return Err(Fault::Changed);
@@ -21,7 +26,7 @@ impl Checked {
 }
 
 pub(super) fn review(
-    path: &Path,
+    input: Input,
     layout: rlq_model::QuantizationLayout,
     host: &Hardware,
     context: u64,
@@ -29,10 +34,15 @@ pub(super) fn review(
     evidence: &rlq_vault::records::QuantizationEvidence<'_>,
     (unit, free): (u64, u64),
 ) -> Result<Checked> {
-    let directory = Directory::absolute(path)?;
-    if directory.entries()? != [(NAME.to_owned(), false)] {
-        return Err(Fault::Unsupported);
-    }
+    let (directory, derived) = match input {
+        Input::Folder(directory) => {
+            if directory.entries()? != [(NAME.to_owned(), false)] {
+                return Err(Fault::Unsupported);
+            }
+            (directory, None)
+        }
+        Input::Derived(directory, model) => (directory, Some(model)),
+    };
     let mut file = directory.read(NAME)?;
     let stamp = Stamp::read(&file)?;
     if stamp.len == 0 || stamp.len > ceiling {
@@ -58,13 +68,21 @@ pub(super) fn review(
         return Err(Fault::InsufficientSpace);
     }
     let sha256 = disk::checked_digest(file, stamp)?;
+    let projected_content_id = evidence
+        .projected_content_id(&sha256)
+        .map_err(|_| Fault::Unsupported)?;
+    if derived
+        .as_ref()
+        .is_some_and(|model| model.content_id != projected_content_id)
+    {
+        return Err(Fault::Changed);
+    }
     let checked = Checked {
         stamp,
         directory,
         report: ShrinkOutput {
-            projected_content_id: evidence
-                .projected_content_id(&sha256)
-                .map_err(|_| Fault::Unsupported)?,
+            projected_content_id,
+            derived_model_id: derived.map(|model| model.id),
             sha256,
             estimate,
             repair_bytes,

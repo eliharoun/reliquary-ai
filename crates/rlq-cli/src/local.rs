@@ -999,6 +999,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             on,
             context,
             check_output,
+            check_derived,
             convert_kit,
             quantizer,
             target,
@@ -1008,7 +1009,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             if stored.is_some() || o.yes && o.dry_run {
                 return Err(Fault::Invalid);
             }
-            if check_output.is_some() && !o.dry_run {
+            if (check_output.is_some() || check_derived.is_some()) && !o.dry_run {
                 return Err(Fault::Invalid);
             }
             let kit = match (
@@ -1034,13 +1035,20 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 ),
                 _ => return Err(Fault::Invalid),
             };
-            let report = json!(cx.shrink_preview_with_tool(
-                &model,
-                on.as_deref(),
-                context,
-                check_output.as_deref(),
-                kit
-            )?);
+            let report = json!(
+                cx.shrink_candidate(
+                    &model,
+                    on.as_deref(),
+                    context,
+                    check_output
+                        .as_deref()
+                        .map(rlq_actions::ShrinkCandidate::Folder)
+                        .or_else(|| check_derived
+                            .as_deref()
+                            .map(rlq_actions::ShrinkCandidate::Derived)),
+                    kit
+                )?
+            );
             if o.dry_run {
                 return Ok((0, success("shrink", report, &[])));
             }

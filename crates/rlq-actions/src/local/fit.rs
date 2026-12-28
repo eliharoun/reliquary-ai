@@ -609,6 +609,22 @@ impl Context {
         output: Option<&str>,
         kit: Option<ShrinkTool<'_>>,
     ) -> Result<ShrinkCheck> {
+        self.shrink_candidate(
+            selector,
+            on,
+            context,
+            output.map(ShrinkCandidate::Folder),
+            kit,
+        )
+    }
+    pub fn shrink_candidate(
+        &self,
+        selector: &str,
+        on: Option<&str>,
+        context: Option<u64>,
+        output: Option<ShrinkCandidate<'_>>,
+        kit: Option<ShrinkTool<'_>>,
+    ) -> Result<ShrinkCheck> {
         let host = match on {
             Some(spec) => ShrinkHost::Hypothetical(
                 Hardware::parse(spec).map_err(|_| Fault::HardwareDescription)?,
@@ -622,7 +638,7 @@ impl Context {
         selector: &str,
         machine: ShrinkHost,
         context: Option<u64>,
-        output: Option<&str>,
+        output: Option<ShrinkCandidate<'_>>,
         kit: Option<ShrinkTool<'_>>,
     ) -> Result<ShrinkCheck> {
         if (output.is_some() || kit.is_some()) && self.caller != "cli"
@@ -633,6 +649,7 @@ impl Context {
         let mut headers = rlq_model::ShrinkHeaders::default();
         let mut layout = output.map(|_| rlq_model::QuantizationLayout::default());
         let mut candidate = None;
+        let mut sealed = None;
         let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
         if context == Some(0) {
             return Err(Fault::Invalid);
@@ -778,11 +795,38 @@ impl Context {
                     let (weight_ceiling_bytes, repair_at_ceiling_bytes, peak_with_reserve_bytes) =
                         disk::shrink_budget(memory_ceiling_bytes, retained, unit, free_bytes)?;
                     if let (Some(output), Some(layout)) = (output, layout) {
-                        let path = host_path(output.into())?;
-                        separate(&path, &self.home)?;
-                        separate(&path, &self.vault)?;
+                        let input = match output {
+                            ShrinkCandidate::Folder(path) => {
+                                let path = host_path(path.into())?;
+                                separate(&path, &self.home)?;
+                                separate(&path, &self.vault)?;
+                                output::Input::Folder(Directory::absolute(&path)?)
+                            }
+                            ShrinkCandidate::Derived(id) => {
+                                let (vault, child, model, check) = self.scan(id)?;
+                                generation
+                                    .verify_vault(&vault, &self.vault)
+                                    .map_err(|_| Fault::Changed)?;
+                                if !model.confirmed {
+                                    return Err(Fault::UnknownIdentity);
+                                }
+                                if !check.intact() {
+                                    return Err(Fault::Damage);
+                                }
+                                let (record, _) = disk::metadata(&vault, &child)?;
+                                if record.pin() != &check.pin {
+                                    return Err(Fault::Changed);
+                                }
+                                r.manifest()
+                                    .verify_quantized_child(record.manifest())
+                                    .map_err(|_| Fault::Unsupported)?;
+                                let files = child.child("files")?;
+                                sealed = Some((child, check));
+                                output::Input::Derived(files, model)
+                            }
+                        };
                         candidate = Some(output::review(
-                            &path,
+                            input,
                             layout,
                             &host,
                             parent.context,
@@ -823,6 +867,11 @@ impl Context {
         };
         if output.is_some() && candidate.is_none() {
             return Err(Fault::Unsupported);
+        }
+        if let Some((child, check)) = sealed {
+            check
+                .verify_snapshot(&v, &local, &child)
+                .map_err(|_| Fault::Changed)?;
         }
         c.verify_snapshot(&v, &local, &dir)
             .map_err(|_| Fault::Changed)?;

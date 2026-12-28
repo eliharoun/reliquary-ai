@@ -1333,6 +1333,8 @@ pub struct ShrinkBudget {
 }
 #[derive(Serialize, JsonSchema)]
 pub struct ShrinkOutput {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub derived_model_id: Option<String>,
     pub projected_content_id: String,
     pub sha256: String,
     pub estimate: rlq_fit::Estimate,
@@ -1362,6 +1364,11 @@ pub struct QuantizerProof {
     /// Unpacked executable and statically imported bundled libraries only.
     pub startup_code_bytes: Option<u64>,
     pub companion_sha256: Option<String>,
+}
+#[derive(Clone, Copy)]
+pub enum ShrinkCandidate<'a> {
+    Folder(&'a str),
+    Derived(&'a str),
 }
 pub enum ShrinkTool<'a> {
     Conversion(KitSelection<'a>),
