@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through managed copy allocation accounting (D504). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through interrupted protection recovery (D505). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2202,3 +2202,7 @@ After 3086e29 the unsorted three-file case underestimated a 1 MiB allocation uni
 ### 1.8 Budget fresh copies from signed destination layouts
 
 After f4c4515 the two-model copy preview disagreed with the named destination planner. The regression now passes, including the batch sum and zero additional work after verification. The signed history trial compares against the named drive while keeping the independent hypothetical drive check. Offline backup, backup check, runtime selection with inert signed fixtures, multi-rescue and replica rescue scripts exited 0, as did MSVC cross-target Clippy for vault and no-default actions and CLI. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (365 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, physical trials and gates remain pending.
+
+### 1.5 Reuse verified payloads after interrupted save and copy protection
+
+After 0ec7c48 the crash regression reproduced replacement of an intact staged payload. C01/C06/C07/C08/C16 now cover save and copy encoder exits, a second crash during retention, changed payloads, unexpected repair entries and permissive modes. The separately executed two-window C07 test passed with matching uninterrupted payload, parity and index hashes and unchanged retained streams. Backup, multi-rescue and seal rescue CLI tests exited 0. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (365 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Full retry space, explicit cleanup, native CI, physical trials and all gates remain outstanding.

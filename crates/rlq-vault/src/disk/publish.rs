@@ -190,8 +190,83 @@ impl Target<'_> {
         format!("work-{}-{}", self.vault.id, self.slot)
     }
 
-    /// Reuse only complete private files verified against this invocation's
-    /// inventory. Partial files and unfinished protection get a fresh stage.
+    /// Only the inode-bound Intent stage can be reused. No staged protection
+    /// bytes are trusted. A missing repair directory is the crash boundary
+    /// between retaining an unfinished encoder output and creating its replacement.
+    fn resume_payload(
+        &self,
+        stage: &Directory,
+        expected: &BTreeMap<String, (u64, String)>,
+    ) -> Result<Option<BTreeSet<String>>> {
+        let entries = stage.entries()?;
+        let absent = entries == [("files".into(), true)];
+        if !absent && entries != [("files".into(), true), ("repair".into(), true)] {
+            return Ok(None);
+        }
+        let payload = stage.child("files")?;
+        payload.controlled()?;
+        let mut stamps = BTreeMap::new();
+        crate::reader::walk(&payload, "", &mut stamps, crate::paths::PAYLOAD_DEPTH)?;
+        let mut verified = BTreeSet::new();
+        for (path, stamp) in &stamps {
+            self.tx.verify()?;
+            let name = format!("files/{path}");
+            let (size, hash) = expected.get(&name).ok_or(BAD)?;
+            if stamp.len != *size || hex_digest(sha(payload.read_path(path)?)?) != *hash {
+                return Ok(None);
+            }
+            verified.insert(name);
+        }
+        let stable = || {
+            self.tx.verify()?;
+            payload.verify()?;
+            if stamps.is_empty() {
+                ensure(payload.entries()?.is_empty())
+            } else {
+                payload.checked_data_tree(&stamps)
+            }
+        };
+        stable()?;
+        if !absent {
+            let repair = stage.child("repair")?;
+            repair.controlled()?;
+            let items = repair.entries()?;
+            if items.is_empty() {
+                return Ok(Some(verified));
+            }
+            ensure(verified.len() == expected.len())?;
+            let sizes: Vec<_> = expected.values().map(|(size, _)| *size).collect();
+            let layout = rlq_repair::Layout::new(&sizes).map_err(|_| BAD)?;
+            let mut streams = BTreeMap::new();
+            for (name, folder) in items {
+                ensure(!folder)?;
+                let limit = match name.as_str() {
+                    "recovery.bin" => layout.recovery_bytes(),
+                    "index.bin" | "index.copy.bin" => layout.index_bytes(),
+                    _ => return Err(BAD),
+                };
+                let stamp = Stamp::read(&repair.read(&name)?)?;
+                ensure(stamp.len <= limit)?;
+                streams.insert(name, stamp);
+            }
+            repair.checked_data_tree(&streams)?;
+            let retained = Uuid::now_v7().to_string();
+            stable()?;
+            stage.promote("repair", repair.identity(), &self.vault.staging, &retained)?;
+            #[cfg(test)]
+            crash(self.action, "retained");
+            self.vault
+                .staging
+                .child(&retained)?
+                .checked_data_tree(&streams)?;
+        }
+        ensure(verified.len() == expected.len())?;
+        stable()?;
+        stage.mkdir("repair")?;
+        stable()?;
+        Ok(Some(verified))
+    }
+
     pub fn work(&self, expected: &BTreeMap<String, (u64, String)>) -> Result<Work> {
         self.tx.verify()?;
         self.local.controlled()?;
@@ -221,25 +296,12 @@ impl Target<'_> {
                 let stage = self.vault.staging.child(&job.to_string())?;
                 stage.controlled()?;
                 ensure(stage.identity().inode == inode)?;
-                if stage.entries()? == [("files".into(), true), ("repair".into(), true)]
-                    && stage.child("repair")?.entries()?.is_empty()
-                {
-                    let tree = Tree::open(&stage)?;
-                    let mut verified = BTreeSet::new();
-                    for (name, stamp) in &tree.files {
-                        let (size, hash) = expected.get(name).ok_or(BAD)?;
-                        if stamp.len == *size && hex_digest(sha(stage.read_path(name)?)?) == *hash {
-                            verified.insert(name.clone());
-                        }
-                    }
-                    tree.stable()?;
-                    if verified.len() == tree.files.len() {
-                        return Ok(Work {
-                            job,
-                            stage,
-                            verified,
-                        });
-                    }
+                if let Some(verified) = self.resume_payload(&stage, expected)? {
+                    return Ok(Work {
+                        job,
+                        stage,
+                        verified,
+                    });
                 }
             } else {
                 ensure(matches!(phase, None | Some(Phase::Intent)))?;
@@ -827,6 +889,9 @@ mod tests {
             ("save-file", true),
             ("save-recovery", false),
             ("save-index", false),
+            ("copy-index", false),
+            ("copy-recovery", false),
+            ("save-recovery", true),
             ("copy-file", false),
             ("copy-file", true),
         ] {
@@ -937,6 +1002,43 @@ mod tests {
                 continue;
             }
             let original = Stamp::read(&stage.read_path("files/first.bin")?)?;
+            let interrupted = scenario.ends_with("index") || scenario.ends_with("recovery");
+            let old_repair = stage.child("repair")?;
+            if scenario == "save-index" {
+                let path = tmp
+                    .join(name)
+                    .join(".reliquary/staging")
+                    .join(job)
+                    .join("repair");
+                old_repair.put_new("unexpected", b"preserve")?;
+                assert!(run(&root, copy).is_err());
+                assert_eq!(fs::read(path.join("unexpected"))?, b"preserve");
+                fs::remove_file(path.join("unexpected"))?;
+                let index = path.join("index.bin");
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&index, fs::Permissions::from_mode(0o644))?;
+                assert!(run(&root, copy).is_err());
+                assert!(dst.models.entries()?.is_empty());
+                assert_eq!(stage.child("repair")?.identity(), old_repair.identity());
+                assert_eq!(unfinished(&dst, Some(&local))?, hints);
+                fs::set_permissions(&index, fs::Permissions::from_mode(0o600))?;
+            }
+            let saved = if interrupted {
+                Some(Inventory::scan(&old_repair)?)
+            } else {
+                None
+            };
+            if scenario == "copy-index" {
+                let status = Command::new(std::env::current_exe()?)
+                    .args(["--exact", "disk::publish::tests::c01_c06_c07_c08_c16"])
+                    .env("RLQ_WORK_FIXTURE", &tmp)
+                    .env("RLQ_TEST_PUBLISH", "copy-retained")
+                    .status()?;
+                assert_eq!(status.code(), Some(77));
+                assert!(dst.models.entries()?.is_empty());
+                assert_eq!(unfinished(&dst, Some(&local))?.len(), 2);
+                assert_eq!(stage.entries()?, [("files".into(), true)]);
+            }
             if alter {
                 fs::write(
                     tmp.join(name)
@@ -952,13 +1054,22 @@ mod tests {
             assert_eq!(entries.len(), 1);
             let dir = group.child(&entries.first().ok_or(BAD)?.0)?;
             let file = dir.read_path("files/first.bin")?;
-            let reused = scenario.ends_with("file") && !alter;
+            let reused = !alter;
             assert_eq!(Stamp::read(&file)? == original, reused);
             assert_eq!(sha(file)?, <[u8; 32]>::from(Sha256::digest(b"payload")));
             assert_eq!(run(&root, copy)?, pin);
             assert!(inspect(&dst, &local, &dir)?.intact());
             let remaining = unfinished(&dst, Some(&local))?;
-            if reused {
+            if interrupted && reused {
+                assert_eq!(dir.identity(), stage.identity());
+                assert_eq!(remaining.len(), 1);
+                let (id, kind) = remaining.first().ok_or(BAD)?;
+                assert_eq!(kind, "staging");
+                let retained = dst.staging.child(&id.to_string())?;
+                assert_eq!(retained.identity(), old_repair.identity());
+                assert_eq!(Some(Inventory::scan(&retained)?), saved);
+                assert_ne!(dir.child("repair")?.identity(), retained.identity());
+            } else if reused {
                 assert!(remaining.is_empty());
             } else {
                 assert_eq!(
@@ -1017,13 +1128,15 @@ mod tests {
         assert_eq!(prefix.metadata()?.len(), bytes);
         assert_eq!(repair.read("index.bin")?.metadata()?.len(), 40 + 4096 * 32);
         assert!(maybe(abandoned.read("model.json"))?.is_none());
-        let old = Inventory::scan(&abandoned)?;
+        let old = Inventory::scan(&repair)?;
         let pin = run(&root, false)?;
         assert_eq!(run(&root, false)?, pin);
-        assert_eq!(
-            unfinished(&vault, Some(&local))?,
-            [(Uuid::parse_str(job)?, "staging".into())]
-        );
+        let leftovers = unfinished(&vault, Some(&local))?;
+        assert_eq!(leftovers.len(), 1);
+        let (id, kind) = leftovers.first().ok_or(BAD)?;
+        assert_eq!(kind, "staging");
+        let retained = vault.staging.child(&id.to_string())?;
+        assert_eq!(retained.identity(), repair.identity());
         let parent = vault.models.child("demo")?;
         let sealed = parent.entries()?;
         assert_eq!(sealed.len(), 1);
@@ -1052,7 +1165,8 @@ mod tests {
             full.read_exact_at(&mut second, offset)?;
             assert!(first == second);
         }
-        assert_eq!(Inventory::scan(&abandoned)?, old);
+        assert_eq!(dir.identity(), abandoned.identity());
+        assert_eq!(Inventory::scan(&retained)?, old);
         assert_eq!(Inventory::scan(&input)?, expected);
         fs::remove_dir_all(tmp)?;
         Ok(())
