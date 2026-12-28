@@ -909,3 +909,40 @@ fn verify_file_access() -> Test {
     );
     Ok(())
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn executable_mapping_does_not_authorize_launch() -> Test {
+    // Use two harmless system tools. Grant both the same read and executable
+    // mapping permissions that a server and one of its libraries receive.
+    let profile = format!(
+        "{}\n(allow file-read-data file-map-executable (literal (param \"RLQ_LIB_0\")))\n",
+        include_str!("macos.sb")
+    );
+    let run = |program: &str| {
+        Command::new("/usr/bin/sandbox-exec")
+            .env_clear()
+            .current_dir("/")
+            .args([
+                "-D",
+                "RLQ_SOCKET=/private/tmp/unused.sock",
+                "-D",
+                "RLQ_WORK=/private/tmp/unused-work",
+                "-D",
+                "RLQ_KEY=/private/tmp/unused-key",
+                "-D",
+                "RLQ_PROGRAM=/usr/bin/true",
+                "-D",
+                "RLQ_LIB_0=/bin/echo",
+                "-p",
+                &profile,
+                program,
+            ])
+            .output()
+    };
+    assert!(run("/usr/bin/true")?.status.success());
+    let denied = run("/bin/echo")?;
+    assert!(!denied.status.success());
+    assert!(denied.stdout.is_empty() && !denied.stderr.is_empty());
+    Ok(())
+}

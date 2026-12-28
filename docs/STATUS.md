@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through Linux USB backup verification (D485). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through macOS engine execution restrictions (D486). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2126,3 +2126,7 @@ After 10de38d the fixture first lacked the action, then exposed a dependency on 
 ### 1.8 Recheck Linux USB disk type and driver for independent backups
 
 After ad327bd the synthetic Linux regression accepted a missing USB type before the fix. It now rejects absent, malformed and non-disk types, distinguishes driver changes and separately checks disk sequence changes. Vault all-targets cargo check exited 0 for Linux x86-64 and ARM64. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (355 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native drive trials and all gates remain pending.
+
+### 2.5 Restrict macOS sandbox execution to the selected program
+
+After e2fcce6 the Apple Silicon fixture launched /bin/echo with only the library grant. The same attempt now fails with empty stdout while /usr/bin/true runs under its program grant. F25 and the separately invoked supervised gateway socket test passed. Engine gateway-http all-targets checks passed for Intel Mac and both Linux targets. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (356 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. The native Intel loader observation, independent runtime qualification, hardware and all gates remain pending.

@@ -1,5 +1,7 @@
 (version 1)
 (allow default)
+(deny process-exec)
+(allow process-exec (literal (param "RLQ_PROGRAM")))
 (deny network*)
 (deny mach-lookup)
 (allow network-bind network-inbound
