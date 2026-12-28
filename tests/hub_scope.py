@@ -5,11 +5,14 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
+import time
 from https_gate import BIN, REPO, REV, tls
 
 
 def run(root, mode):
     vault, home = root/"vault", root/"profile"
+    delayed = mode.endswith("-waiting")
+    mode = mode.removesuffix("-waiting")
     size = (256 << 20) + 1 if mode == "parallel" else 100
     meta = json.dumps(dict(id=REPO, sha=REV, private=False, gated=False, siblings=[
         dict(rfilename="model.bin", size=size, lfs=dict(size=size, sha256="a"*64))])).encode()
@@ -49,11 +52,20 @@ def run(root, mode):
                 self.end_headers()
                 self.wfile.write(meta)
                 return
+            if delayed:
+                self.send_response(503)
+                self.send_header("Retry-After", "120")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                self.wfile.flush()
+                time.sleep(0.3)
             if mode != "parallel" or wave.wait() == 0:
                 path.rename(root/"held")
                 path.mkdir(mode=0o700)
                 changed.set()
             assert changed.wait(timeout=5)
+            if delayed:
+                return
             if mode == "direct-range":
                 self.send_response(416)
             elif mode == "redirect":
@@ -79,13 +91,13 @@ def run(root, mode):
             if mode.startswith("direct-"):
                 args = ["https://fixture.invalid/model.bin", "--name", "review", "--sha256", "a"*64]
             result = subprocess.run([*cli, "save", *args, "--yes"],
-                                    env=env, capture_output=True, timeout=15)
+                                    env=env, capture_output=True, timeout=5 if delayed else 15)
             assert changed.is_set()
             assert not later, (mode, later)
             assert result.returncode == 4, (mode, result.returncode, result.stdout[:350])
             assert not list(root.rglob("data.part.json"))
             assert not list(root.glob("*/models/*/*"))
-            print(mode, "stopped before follow-up")
+            print(mode, "stopped during backoff" if delayed else "stopped before follow-up")
         finally:
             server.shutdown()
             thread.join()
@@ -93,7 +105,8 @@ def run(root, mode):
 
 if __name__ == "__main__":
     assert b"RLQ_FIXTURE_PORT" in BIN.read_bytes()
-    for scenario in ("preview-vault", "preview-home", "direct-preview", "direct-head",
+    for scenario in ("retry-waiting", "metadata-waiting", "direct-head-waiting",
+                     "direct-stream-waiting", "direct-range-waiting", "preview-vault", "preview-home", "direct-preview", "direct-head",
                      "direct-stream", "direct-range", "retry", "redirect", "parallel", "metadata"):
         with tempfile.TemporaryDirectory() as tmp:
             run(Path(tmp).resolve(), scenario)

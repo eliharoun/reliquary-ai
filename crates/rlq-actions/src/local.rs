@@ -2445,7 +2445,9 @@ impl Context {
                                     })
                             });
                         if matches!(result, Err(rlq_source::Error::Interrupted)) {
-                            transfer.interrupted().map_err(crate::remote::fault)?;
+                            transfer
+                                .interrupted_guarded(&permitted)
+                                .map_err(crate::remote::fault)?;
                             emit("warning", Some(1), 0);
                             continue;
                         }

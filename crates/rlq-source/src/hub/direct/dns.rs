@@ -51,9 +51,13 @@ fn checked(items: impl Iterator<Item = SocketAddr>) -> Result<Vec<SocketAddr>> {
 // until it really exits. The worker receives no client or request data.
 fn bounded(
     limit: Duration,
+    permitted: &dyn Fn() -> bool,
     lookup: impl FnOnce() -> Result<Vec<SocketAddr>> + Send + 'static,
 ) -> Result<Vec<SocketAddr>> {
     poll()?;
+    if !permitted() {
+        return Err(Error::Replan);
+    }
     let start = Instant::now();
     let slot = Slot::reserve(&ACTIVE)?;
     let cancelled = crate::hub::cancellation();
@@ -75,20 +79,27 @@ fn bounded(
         match rx.recv_timeout(remaining.min(Duration::from_millis(100))) {
             Ok(result) => {
                 poll()?;
+                if !permitted() {
+                    return Err(Error::Replan);
+                }
                 if start.elapsed() >= limit {
                     return Err(Error::Unavailable);
                 }
                 return result;
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => (),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if !permitted() {
+                    return Err(Error::Replan);
+                }
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => return Err(Error::Unavailable),
         }
     }
 }
 
-pub(super) fn resolve(host: &str) -> Result<Vec<SocketAddr>> {
+pub(super) fn resolve(host: &str, permitted: &dyn Fn() -> bool) -> Result<Vec<SocketAddr>> {
     let host = host.to_owned();
-    bounded(Duration::from_secs(12), move || {
+    bounded(Duration::from_secs(12), permitted, move || {
         checked(
             (host.as_str(), 443)
                 .to_socket_addrs()
@@ -121,7 +132,9 @@ mod tests {
             .parse::<SocketAddr>()
             .map_err(|_| Error::Invalid)?;
         assert_eq!(
-            bounded(Duration::from_secs(2), move || checked([valid].into_iter()))?,
+            bounded(Duration::from_secs(2), &|| true, move || checked(
+                [valid].into_iter()
+            ))?,
             [valid]
         );
         let v6 = "[::1]:443".parse().map_err(|_| Error::Invalid)?;
@@ -135,16 +148,35 @@ mod tests {
     }
 
     #[test]
+    fn revoked_lookup_discards_the_answer() {
+        let limit = Duration::from_secs(4);
+        assert_eq!(
+            bounded(limit, &|| false, || panic!("revoked lookup")),
+            Err(Error::Replan)
+        );
+        let valid = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let worker = valid.clone();
+        let (release, stalled) = mpsc::channel();
+        let result = bounded(limit, &|| valid.load(Ordering::SeqCst), move || {
+            worker.store(false, Ordering::SeqCst);
+            let _ = stalled.recv_timeout(limit);
+            Ok(Vec::new())
+        });
+        let _ = release.send(());
+        assert_eq!(result, Err(Error::Replan));
+    }
+
+    #[test]
     fn failure_timeout_and_cancellation_never_return_late_answers() {
         let limit = Duration::from_secs(2);
         assert_eq!(
-            bounded(limit, || Err(Error::Unavailable)),
+            bounded(limit, &|| true, || Err(Error::Unavailable)),
             Err(Error::Unavailable)
         );
         let (release, stalled) = mpsc::channel();
         let start = Instant::now();
         assert_eq!(
-            bounded(Duration::from_millis(30), move || {
+            bounded(Duration::from_millis(30), &|| true, move || {
                 let _ = stalled.recv_timeout(limit);
                 Ok(Vec::new())
             }),
@@ -155,13 +187,13 @@ mod tests {
         let flag = cancellation();
         let signal = flag.clone();
         let (release, stalled) = mpsc::channel();
-        let result = bounded(limit, move || {
+        let result = bounded(limit, &|| true, move || {
             signal.store(true, Ordering::SeqCst);
             let _ = stalled.recv_timeout(limit);
             Ok(Vec::new())
         });
         let (attempted, received) = mpsc::channel();
-        let early = bounded(limit, move || {
+        let early = bounded(limit, &|| true, move || {
             let _ = attempted.send(());
             Ok(Vec::new())
         });

@@ -123,10 +123,15 @@ impl Traffic {
             paused: Default::default(),
         }))
     }
-    pub(super) fn wait(&self, runtime: &Runtime) -> Result<bool> {
-        self.wait_after(runtime, || {})
+    pub(super) fn wait(&self, runtime: &Runtime, permitted: &dyn Fn() -> bool) -> Result<bool> {
+        self.wait_after(runtime, permitted, || {})
     }
-    pub(super) fn wait_after(&self, runtime: &Runtime, close: impl FnOnce()) -> Result<bool> {
+    pub(super) fn wait_after(
+        &self,
+        runtime: &Runtime,
+        permitted: &dyn Fn() -> bool,
+        close: impl FnOnce(),
+    ) -> Result<bool> {
         let mut close = Some(close);
         let mut waited = self.paused.replace(false);
         if let Some(w) = self.window {
@@ -147,6 +152,9 @@ impl Traffic {
                     break;
                 }
                 poll()?;
+                if !permitted() {
+                    return Err(Error::Replan);
+                }
                 // Let the single-thread HTTP driver close dropped requests
                 // while the transfer waits outside the window.
                 runtime.block_on(async { tokio::time::sleep(Duration::from_millis(100)).await });
@@ -203,7 +211,7 @@ fn shared_rate_and_civil_boundaries() -> Result<()> {
         .enable_time()
         .build()
         .map_err(|_| Error::Invalid)?;
-    assert!(t.paused() && t.wait(&rt)? && !sibling.wait(&rt)?);
+    assert!(t.paused() && t.wait(&rt, &|| true)? && !sibling.wait(&rt, &|| true)?);
     let start = Instant::now();
     for _ in 0..50 {
         t.charge(50000)?;
@@ -290,6 +298,20 @@ fn stalled_request_detects_clock_jump_without_restarting() -> Result<()> {
     });
     assert_eq!(result, Err(Error::Interrupted));
     assert_eq!(starts.get(), 1);
-    assert!(traffic.paused() && traffic.wait(&rt)?);
+    assert!(traffic.paused() && traffic.wait(&rt, &|| true)?);
+    traffic.window = Some(Window((minute + 360) % 1440, (minute + 420) % 1440));
+    let closed = Cell::new(false);
+    let checks = Cell::new(0);
+    let result = traffic.wait_after(
+        &rt,
+        &|| {
+            assert!(closed.get());
+            checks.set(checks.get() + 1);
+            checks.get() == 1
+        },
+        || closed.set(true),
+    );
+    assert_eq!(result, Err(Error::Replan));
+    assert_eq!(checks.get(), 2);
     Ok(())
 }

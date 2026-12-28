@@ -61,15 +61,22 @@ fn drive_payload<T>(
         }
     })
 }
-fn backoff(ms: u64) -> Result<()> {
+fn backoff(ms: u64, permitted: &dyn Fn() -> bool) -> Result<()> {
     let mut left = ms;
     while left > 0 {
         poll()?;
+        if !permitted() {
+            return Err(Error::Replan);
+        }
         let step = left.min(100);
         std::thread::sleep(Duration::from_millis(step));
         left -= step;
     }
-    poll()
+    poll()?;
+    if !permitted() {
+        return Err(Error::Replan);
+    }
+    Ok(())
 }
 fn jitter() -> u16 {
     // Per-call random state avoids synchronising clients after a shared outage.
@@ -492,10 +499,13 @@ impl Hub {
             _ => Err(Error::Replan),
         }
     }
-    async fn wait_for_window(&self) -> Result<()> {
+    async fn wait_for_window(&self, permitted: &dyn Fn() -> bool) -> Result<()> {
         loop {
             poll()?;
             if self.screening.get() != 0 {
+                if !permitted() {
+                    return Err(Error::Cancelled);
+                }
                 tokio::time::sleep(Duration::from_millis(25)).await;
                 continue;
             }
@@ -507,6 +517,9 @@ impl Hub {
                     if left.is_zero() {
                         self.retry_window.set(RetryWindow::Ready);
                         return Ok(());
+                    }
+                    if !permitted() {
+                        return Err(Error::Cancelled);
                     }
                     tokio::time::sleep(left.min(Duration::from_millis(100))).await;
                 }
@@ -529,7 +542,7 @@ impl Hub {
         let mut hops = 0u8;
 
         loop {
-            self.wait_for_window().await?;
+            self.wait_for_window(permitted).await?;
             // Backoff and redirect resolution may cross the window boundary.
             if range.is_some()
                 && let Some(t) = &self.traffic
@@ -1027,19 +1040,7 @@ impl RangeSource for Hub {
         self.recheck(file, &|| true)
     }
     fn interrupted(&mut self) -> Result<()> {
-        self.stream = None;
-        poll()?;
-        if self.traffic.as_ref().is_some_and(traffic::Traffic::paused) {
-            return Ok(());
-        }
-        match self
-            .attempts
-            .borrow_mut()
-            .decide(0, false, false, None, jitter())
-        {
-            web::Decision::WaitMillis(ms) => backoff(ms),
-            _ => Err(Error::Interrupted),
-        }
+        self.interrupted_guarded(&|| true)
     }
     fn committed(&mut self) {
         self.attempts.borrow_mut().progress();
@@ -1068,7 +1069,7 @@ impl RangeSource for GuardedHub<'_> {
         self.hub.recheck(file, self.permitted)
     }
     fn interrupted(&mut self) -> Result<()> {
-        self.hub.interrupted()
+        self.hub.interrupted_guarded(self.permitted)
     }
     fn committed(&mut self) {
         self.hub.committed()
@@ -1086,6 +1087,21 @@ impl Hub {
         GuardedHub {
             hub: self,
             permitted,
+        }
+    }
+    fn interrupted_guarded(&mut self, permitted: &dyn Fn() -> bool) -> Result<()> {
+        self.stream = None;
+        poll()?;
+        if self.traffic.as_ref().is_some_and(traffic::Traffic::paused) {
+            return Ok(());
+        }
+        match self
+            .attempts
+            .borrow_mut()
+            .decide(0, false, false, None, jitter())
+        {
+            web::Decision::WaitMillis(ms) => backoff(ms, permitted),
+            _ => Err(Error::Interrupted),
         }
     }
     fn recheck(&self, file: &RemoteFile, permitted: &dyn Fn() -> bool) -> Result<()> {
@@ -1107,7 +1123,7 @@ impl Hub {
         }
         let path = file.request()?;
         if let Some(traffic) = &self.traffic
-            && traffic.wait_after(&self.runtime, || self.stream = None)?
+            && traffic.wait_after(&self.runtime, permitted, || self.stream = None)?
         {
             self.recheck(file, permitted)?;
         }
@@ -1162,7 +1178,7 @@ impl Hub {
                         if self.traffic.as_ref().is_some_and(traffic::Traffic::paused) =>
                     {
                         if let Some(t) = &self.traffic {
-                            t.wait(&self.runtime)?;
+                            t.wait(&self.runtime, permitted)?;
                         }
                         self.recheck(file, permitted)?;
                     }

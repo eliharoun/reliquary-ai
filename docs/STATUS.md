@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through bounded journal reconciliation (D512). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through transport waits and authority checks (D513). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2234,3 +2234,7 @@ After 9e37fd3 the new crash test missed the empty directory boundary. Updated va
 ### 1.4 Recheck all journal months across recovery replay
 
 After 9a25acb the regression accepted a byte-identical replacement of an earlier month. Updated fsx, layout, publication, cleanup, tests and README. Replay rejected replacement, in-place rewrite, malformed month and aggregate overflow before visiting a record. The cleanup trial preserved the remaining file at the limit. Both CLI names passed journal diagnostics, save, copy and rescue process-death trials, batch backup and multi-rescue tests. MSVC vault and no-default actions and CLI cross-target Clippy exited 0. RLQ_RETAINED_CLI_TEST=1 enabled in the workspace suite. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (369 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, device tests and gates remain pending.
+
+### 1.6 Stop transport waits when download authority is lost
+
+After f2502a5 the first TLS withdrawal trial timed out after five seconds during a 120-second server delay. Updated actions, source, traffic, resolver, TLS scenarios and SOURCES. The initial DNS filter selected zero tests without HTTPS. With HTTPS enabled 19 Hub tests passed, including resolver revocation and scheduled waiting. The disposable hub_scope, transfer_control, https_file, https_resume and parallel_faults suites exited 0. Rebuilt the fixture after preserving the public transfer method and reran all 15 hub_scope scenarios. Confirmed the normal debug CLI lacks the fixture port setting. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (370 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, real DNS and device qualification and all gates remain pending.

@@ -21,7 +21,11 @@ impl RangeSource<()> for Ranges<'_> {
         if self.transfer.traffic.as_ref().is_some_and(|t| t.paused()) {
             return Ok(());
         }
-        wait_retry(&mut self.transfer.attempts, self.transfer.delay.take())?;
+        wait_retry(
+            &mut self.transfer.attempts,
+            self.transfer.delay.take(),
+            self.source.permitted,
+        )?;
         (self.on_resume)()
     }
     fn revalidate(&mut self, _: &()) -> Result<()> {
@@ -54,7 +58,7 @@ impl RangeSource<()> for Ranges<'_> {
             return Err(Error::Throttled);
         }
         if let Some(t) = &self.transfer.traffic {
-            while t.wait(&s.runtime)? {
+            while t.wait(&s.runtime, s.permitted)? {
                 (self.on_resume)()?;
                 let head = send(
                     &s.runtime,

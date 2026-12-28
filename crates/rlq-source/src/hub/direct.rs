@@ -163,14 +163,18 @@ fn send(
         let mut delay = None;
         let next = request.try_clone().ok_or(Error::Invalid)?;
         match send_once(runtime, next, &mut delay, None, permitted) {
-            Err(Error::Interrupted) => wait_retry(&mut attempts, delay)?,
+            Err(Error::Interrupted) => wait_retry(&mut attempts, delay, permitted)?,
             result => return result,
         }
     }
 }
-fn wait_retry(attempts: &mut web::Attempts, delay: Option<u64>) -> Result<()> {
+fn wait_retry(
+    attempts: &mut web::Attempts,
+    delay: Option<u64>,
+    permitted: &dyn Fn() -> bool,
+) -> Result<()> {
     match attempts.decide(0, false, false, delay, super::jitter()) {
-        web::Decision::WaitMillis(ms) => super::backoff(ms),
+        web::Decision::WaitMillis(ms) => super::backoff(ms, permitted),
         _ => Err(Error::Interrupted),
     }
 }
@@ -248,11 +252,14 @@ impl Transfer {
         self.budget.permits(self.size)
     }
     pub fn interrupted(&mut self) -> Result<()> {
+        self.interrupted_guarded(&|| true)
+    }
+    pub fn interrupted_guarded(&mut self, permitted: &dyn Fn() -> bool) -> Result<()> {
         super::poll()?;
         if !self.permits_restart() {
             return Err(Error::Interrupted);
         }
-        wait_retry(&mut self.attempts, self.delay.take())
+        wait_retry(&mut self.attempts, self.delay.take(), permitted)
     }
 }
 impl<'a> FileSource<'a> {
@@ -322,7 +329,7 @@ impl<'a> FileSource<'a> {
             if !permitted() {
                 return Err(Error::Replan);
             }
-            let addresses = dns::resolve(host)?;
+            let addresses = dns::resolve(host, permitted)?;
             builder.resolve_to_addrs(host, &addresses)
         };
         let runtime = Arc::new(
