@@ -1,6 +1,12 @@
-//! Advisory counts only. Journal entries never confer trust or authorize work.
+//! Advisory diagnostics and bounded reconciliation. A journal never grants authority.
 use super::{Directory, Failure, Stamp, replay};
 use std::io::{ErrorKind, Read};
+
+const MAX_REPLAY_BYTES: u64 = 64 << 20;
+
+fn valid_month(month: &str) -> bool {
+    month.len() == 7 && format!("{month}-01").parse::<jiff::civil::Date>().is_ok()
+}
 
 #[derive(Default)]
 pub struct JournalHealth {
@@ -20,7 +26,7 @@ impl Directory {
 
 fn inspect(journal: &Directory, report: &mut JournalHealth) -> Result<(), Failure> {
     let entries = journal.entries()?;
-    let mut remaining = 64u64 << 20;
+    let mut remaining = MAX_REPLAY_BYTES;
     let mut snapshots = Vec::new();
     let mut considered = 0;
     for (name, directory) in &entries {
@@ -31,10 +37,7 @@ fn inspect(journal: &Directory, report: &mut JournalHealth) -> Result<(), Failur
             return Err(Failure::io(ErrorKind::Unsupported));
         }
         considered += 1;
-        if *directory
-            || month.len() != 7
-            || format!("{month}-01").parse::<jiff::civil::Date>().is_err()
-        {
+        if *directory || !valid_month(month) {
             report.invalid += 1;
             continue;
         }
@@ -68,5 +71,155 @@ fn inspect(journal: &Directory, report: &mut JournalHealth) -> Result<(), Failur
     if journal.entries()? != entries {
         return Err(Failure::io(ErrorKind::InvalidData));
     }
+    Ok(())
+}
+
+#[cfg(unix)]
+impl Directory {
+    fn replay_inventory(&self, events: u8) -> Result<Vec<(String, Stamp)>, Failure> {
+        let invalid = Failure::io(ErrorKind::InvalidData);
+        self.controlled()?;
+        let files = self.journal_stamps()?;
+        let mut remaining = MAX_REPLAY_BYTES;
+        for (name, stamp) in &files {
+            if let Some(month) = name.strip_suffix(".jsonl") {
+                if !valid_month(month) {
+                    return Err(invalid);
+                }
+                remaining = remaining
+                    .checked_sub(stamp.len)
+                    .ok_or(Failure::io(ErrorKind::Unsupported))?;
+            }
+        }
+        // Leave room for the bounded lines this operation still needs.
+        if remaining < u64::from(events) * 16384 {
+            return Err(Failure::io(ErrorKind::Unsupported));
+        }
+        if events != 0 && files.len() == 1024 {
+            let now = jiff::Timestamp::now().to_string();
+            let month = format!("{}.jsonl", now.get(..7).ok_or(invalid)?);
+            if !files.iter().any(|(name, _)| name == &month) {
+                return Err(Failure::io(ErrorKind::Unsupported));
+            }
+        }
+        Ok(files)
+    }
+    pub(crate) fn require_replay_space(&self, events: u8) -> Result<(), Failure> {
+        self.replay_inventory(events).map(|_| ())
+    }
+
+    /// Accumulate observations only. Discard them on any error, including
+    /// a changed month after its own file descriptor has been closed.
+    pub(crate) fn replay_months(
+        &self,
+        mut visit: impl FnMut(&str, super::Event) -> Result<(), Failure>,
+    ) -> Result<(), Failure> {
+        let invalid = Failure::io(ErrorKind::InvalidData);
+        let files = self.replay_inventory(0)?;
+        for (name, stamp) in &files {
+            if !name.ends_with(".jsonl") {
+                continue;
+            }
+            let file = self.read(name)?;
+            if Stamp::read(&file)? != *stamp {
+                return Err(invalid);
+            }
+            let torn = replay(std::io::BufReader::new((&file).take(stamp.len)), |e| {
+                if e.month()? != *name {
+                    return Err(invalid);
+                }
+                visit(name, e)
+            })?;
+            if torn && jiff::Timestamp::now().to_string().get(..7) == name.get(..7) {
+                return Err(invalid);
+            }
+            if Stamp::read(&file)? != *stamp || Stamp::read(&self.read(name)?)? != *stamp {
+                return Err(invalid);
+            }
+        }
+        self.controlled()?;
+        if files != self.journal_stamps()? {
+            return Err(invalid);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn replay_rechecks_earlier_months() -> Result<(), Failure> {
+    use super::{Event, Phase};
+    use uuid::Uuid;
+    let base = std::env::temp_dir().canonicalize()?;
+    let name = Uuid::now_v7().to_string();
+    let root = Directory::absolute(&base)?.mkdir(&name)?;
+    let journal = root.mkdir("journal")?;
+    let mut event = Event {
+        time: "2020-01-01T00:00:00Z".into(),
+        operation: Uuid::now_v7(),
+        phase: Phase::Intent,
+        host: Uuid::now_v7(),
+        action: "save".into(),
+        summary: "save".into(),
+        caller: "cli".into(),
+        inputs: vec![Uuid::now_v7()],
+        result: "pending".into(),
+        undo: None,
+    };
+    let first = event.month()?;
+    journal.put_new(&first, event.line()?.as_bytes())?;
+    root.put_new("replacement", event.line()?.as_bytes())?;
+    event.time = "2020-02-01T00:00:00Z".into();
+    let second = event.month()?;
+    journal.put_new(&second, event.line()?.as_bytes())?;
+    let mut visits = 0;
+    let changed = journal.replay_months(|month, _| {
+        visits += 1;
+        if month == second {
+            std::fs::rename(
+                base.join(&name).join("replacement"),
+                base.join(&name).join("journal").join(&first),
+            )?;
+        }
+        Ok(())
+    });
+    assert_eq!(visits, 2);
+    assert!(
+        changed.is_err(),
+        "accepted a replacement of the first month"
+    );
+    journal.replay_months(|_, _| Ok(()))?;
+    let dir = base.join(&name).join("journal");
+    // An in-place rewrite of an already visited month also invalidates replay.
+    assert!(
+        journal
+            .replay_months(|month, _| {
+                if month == second {
+                    std::fs::write(dir.join(&first), b"")?;
+                }
+                Ok(())
+            })
+            .is_err()
+    );
+    // A single byte over the aggregate budget stops before processing any
+    // events, even when neither individual month exceeds the limit.
+    let large = std::fs::OpenOptions::new()
+        .write(true)
+        .open(dir.join(&first))?;
+    let len = journal.read(&second)?.metadata()?.len();
+    large.set_len(MAX_REPLAY_BYTES - len + 1)?;
+    assert_eq!(
+        journal.replay_months(|_, _| panic!("over budget")),
+        Err(Failure::io(ErrorKind::Unsupported))
+    );
+    large.set_len(MAX_REPLAY_BYTES - len - 2 * 16384)?;
+    journal.require_replay_space(2)?;
+    assert!(journal.require_replay_space(3).is_err());
+    large.set_len(0)?;
+    journal.put_new("2020-13.jsonl", b"")?;
+    assert!(journal.replay_months(|_, _| Ok(())).is_err());
+    std::fs::remove_file(dir.join("2020-13.jsonl"))?;
+    journal.replay_months(|_, _| Ok(()))?;
+    std::fs::remove_dir_all(base.join(name))?;
     Ok(())
 }

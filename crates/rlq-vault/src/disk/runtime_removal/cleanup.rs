@@ -565,9 +565,17 @@ impl RetainedRepair {
             tx.verify()?;
             ensure(hash(&Self::ticket(v, local, job)?)? == signed)
         };
-        let op = if let Some((op, _, _)) = self.checkpoint {
+        let op = if let Some((op, phase, _)) = self.checkpoint {
+            if phase == Phase::Intent {
+                v.journal.require_replay_space(1)?;
+            }
             op
         } else {
+            v.journal.require_replay_space(2)?;
+            ensure(
+                v.discard_phase(local.local_id(false)?, operation, job)?
+                    .is_none(),
+            )?;
             tx.retained_event(operation, Phase::Intent, job, false)?;
             operation
         };

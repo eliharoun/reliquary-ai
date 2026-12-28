@@ -1291,6 +1291,12 @@ the files before recording any missing steps. Conflicting journal entries
 or a partial final line in the active month can block the retry. Preserve
 the journal for diagnosis. Do not edit the log to force a retry.
 
+Save, copy and retained repair cleanup check the journal before starting
+work that may need replay. The limit is 1,024 directory entries and 64 MiB
+of monthly data, including room for pending records. Recovery checks all
+months again after reading them. Replacing a month with an identical file
+during replay stops the retry.
+
 On a connected vault, the dashboard and `rlq list` check monthly journal
 files without changing them. The JSON `journal` report counts files with
 an incomplete last line (`torn`) or a malformed record or month (`invalid`).

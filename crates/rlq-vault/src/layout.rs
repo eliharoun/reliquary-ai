@@ -267,11 +267,8 @@ impl Vault {
         action: &str,
         retained: Option<Uuid>,
     ) -> Result<Option<Phase>> {
-        use crate::fsx::{Stamp, replay};
         self.unchanged()?;
         let journal = &self.journal;
-        journal.controlled()?;
-        let files = journal.entries()?;
         let order: &[Phase] = if retained.is_some() {
             &[Phase::Intent, Phase::Completed]
         } else {
@@ -283,59 +280,37 @@ impl Vault {
             ]
         };
         let mut seen = std::collections::BTreeSet::new();
-        for (name, directory) in &files {
-            if !name.ends_with(".jsonl") {
-                continue;
+        let mut previous: Option<(String, usize)> = None;
+        journal.replay_months(|name, e| {
+            if e.operation != job {
+                return Ok(());
             }
-            if *directory {
+            let valid_result = match (e.phase, retained) {
+                (Phase::Completed, Some(_)) => {
+                    matches!(e.result.as_str(), "discarded" | "absent")
+                }
+                (Phase::Completed, None) => e.result == "complete",
+                _ => e.result == "pending",
+            };
+            let index = order.iter().position(|p| *p == e.phase).ok_or(INVALID)?;
+            if e.host != host
+                || e.action != action
+                || e.inputs != [retained.unwrap_or(self.id)]
+                || e.summary != action
+                || !valid_result
+                || e.undo.is_some()
+                || e.caller != "cli"
+                || previous
+                    .as_ref()
+                    .is_some_and(|(month, prev)| month == name && *prev >= index)
+                || !seen.insert(index)
+            {
                 return Err(INVALID);
             }
-            let file = journal.read(name)?;
-            let stamp = Stamp::read(&file)?;
-            let mut previous = None;
-            let torn = replay(io::BufReader::new((&file).take(stamp.len)), |e| {
-                if e.month()? != *name {
-                    return Err(INVALID);
-                }
-                if e.operation != job {
-                    return Ok(());
-                }
-                let valid_result = match (e.phase, retained) {
-                    (Phase::Completed, Some(_)) => {
-                        matches!(e.result.as_str(), "discarded" | "absent")
-                    }
-                    (Phase::Completed, None) => e.result == "complete",
-                    _ => e.result == "pending",
-                };
-                let index = order.iter().position(|p| *p == e.phase).ok_or(INVALID)?;
-                if e.host != host
-                    || e.action != action
-                    || e.inputs != [retained.unwrap_or(self.id)]
-                    || e.summary != action
-                    || !valid_result
-                    || e.undo.is_some()
-                    || e.caller != "cli"
-                    || previous.is_some_and(|prev| prev >= index)
-                    || !seen.insert(index)
-                {
-                    return Err(INVALID);
-                }
-                previous = Some(index);
-                Ok(())
-            })?;
-            // Ignore an incomplete final line as evidence. Never promote
-            // into a journal month that cannot safely accept another line.
-            if torn && jiff::Timestamp::now().to_string().get(..7) == name.get(..7) {
-                return Err(INVALID);
-            }
-            if Stamp::read(&file)? != stamp || Stamp::read(&journal.read(name)?)? != stamp {
-                return Err(INVALID);
-            }
-        }
+            previous = Some((name.to_owned(), index));
+            Ok(())
+        })?;
         self.unchanged()?;
-        if files != journal.entries()? {
-            return Err(INVALID);
-        }
         if !seen.iter().copied().eq(0..seen.len()) {
             return Err(INVALID);
         }

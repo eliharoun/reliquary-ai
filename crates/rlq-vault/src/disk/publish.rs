@@ -445,6 +445,9 @@ impl Target<'_> {
             work_record(self.vault, self.local, self.action, &self.slot)?
         {
             let phase = self.tx.publication_phase(job, self.action)?;
+            self.vault
+                .journal
+                .require_replay_space(if phase.is_some() { 3 } else { 4 })?;
             if let Some(inode) = inode {
                 ensure(phase == Some(Phase::Intent))?;
                 let stage = self.vault.staging.child(&job.to_string())?;
@@ -477,6 +480,7 @@ impl Target<'_> {
                 }
             }
         }
+        self.vault.journal.require_replay_space(4)?;
         budget(None)?;
         let job = Uuid::now_v7();
         self.register(job, None)?;
@@ -582,6 +586,14 @@ impl Target<'_> {
         } else {
             Phase::Prepared
         };
+        if replay {
+            self.vault.journal.require_replay_space(match phase {
+                Phase::Intent => 3,
+                Phase::Prepared => 2,
+                Phase::Promoted => 1,
+                Phase::Completed => 0,
+            })?;
+        }
         let location = self.tx.locate(state.job, dest, self.leaf)?;
         let mut staged = None;
         if location == Location::Staged {
@@ -1562,6 +1574,15 @@ mod tests {
                     assert!(stale.apply(&tx, &local, Uuid::now_v7()).is_err());
                     let fresh = review()?;
                     assert_eq!(fresh.files().len(), 1);
+                    let oversized = tmp.join(name).join(".reliquary/journal/2001-01.jsonl");
+                    let file = fs::OpenOptions::new()
+                        .create_new(true)
+                        .write(true)
+                        .open(&oversized)?;
+                    file.set_len(64 << 20)?;
+                    assert!(review()?.apply(&tx, &local, Uuid::now_v7()).is_err());
+                    assert_eq!(review()?.binding()?, fresh.binding()?);
+                    fs::remove_file(oversized)?;
                     drop(tx);
                     let mut prior = fresh.binding()?;
                     for phase in ["empty", "absent", "logged"] {
