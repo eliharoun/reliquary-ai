@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through Windows checksum module selection (D475). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through offline drill inventory checks (D476). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2086,3 +2086,7 @@ tests/adoption.py reproduced stale adoption after a byte-identical evidence swap
 ### 1.12 Load the system checksum module in Windows recovery instructions
 
 Windows job 161696908577 failed the valid single-file control before the all-files trial. Module resolution is a hypothesis. The updated extraction assertion failed before editing the draft. Guide extraction, construction of all 18 cases and workflow YAML parsing subsequently passed locally. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (352 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native PowerShell 5.1, Windows 10, hardware and gates remain pending.
+
+### 2.9 Reject ambiguous model identities in Unix offline drills
+
+After e793940, tests/fit.py reproduced a duplicate-ID inspection. Both CLI names now refuse intact and damaged duplicate copies with exit 6 and no inspection or writes across established and fresh profiles. Mixed unrelated failures and tests/first_encounter.py passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (352 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, hardware and acceptance gates remain pending.

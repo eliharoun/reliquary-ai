@@ -1,6 +1,7 @@
 """F21. Inert two-shard GGUF headers, private vault, no engine calls."""
 import json
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -227,6 +228,21 @@ def exercise(root):
     assert before==snapshot()
     # An intact secondary replica cannot override an altered primary signature.
     signature, = (vault/"models").glob("*/*/model.json.sig")
+    # A second folder can carry the exact same signed ID, even when its
+    # payload fails verification. Neither outcome can identify the folder.
+    duplicate = signature.parent.with_name("duplicate")
+    shutil.copytree(signature.parent, duplicate)
+    for binary,profile in [("rlq",env),("reliquary",dict(env,RELIQUARY_HOME=str(root/"fresh")))]:
+        for damaged_copy in (False,True):
+            payload = duplicate/"files"/"LICENSE"
+            payload.write_text("wrong" if damaged_copy else "inert")
+            before = snapshot()
+            result = subprocess.run([Path("target/debug")/binary,"--json","--vault",vault,
+                                     "check","--drill"],env=profile,capture_output=True,timeout=45)
+            error = json.loads(result.stdout)["error"]
+            assert result.returncode == 6 and "inspection" not in error, (binary,error["code"])
+            assert error["code"] == "DAMAGED" and snapshot() == before
+    shutil.rmtree(duplicate)
     signed = signature.read_bytes()
     signature.write_bytes(b"invalid")
     before = snapshot()

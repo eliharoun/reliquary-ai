@@ -223,6 +223,12 @@ the payload, indexes, recovery blocks and checksums match. A missing or
 altered component fails verification. Neither result authorizes a launch,
 contributes to the timed sample, creates a pin or records a capability pass.
 
+On Unix, duplicate readable model IDs invalidate the drill before payload
+inspection. Recheck group and model names, directory identities, model
+summaries and the local profile directory before reporting. Unreadable
+records can still produce individual failure rows without an ID. A damaged
+payload with readable metadata retains its ID for duplicate detection.
+
 The experimental Windows command `rlq --vault DRIVE check --drill` uses
 the connected inventory without a local trust profile. It rejects ambiguous
 IDs and unusable signed inventories before scanning. A changed inventory,

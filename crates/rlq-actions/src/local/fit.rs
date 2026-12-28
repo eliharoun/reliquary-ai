@@ -8,6 +8,48 @@ use std::collections::BTreeMap;
 #[cfg(test)]
 use crate::fit::suggest_smaller;
 
+#[derive(PartialEq, Eq)]
+enum DrillEntry {
+    Group(String, rlq_vault::fsx::Object),
+    Invalid(String),
+    Leaf(String, String, Result<(rlq_vault::fsx::Object, Model)>),
+}
+
+// Retain identities rather than open handles for the entire collection.
+// Unreadable records have no usable ID and still get individual failure rows.
+fn drill_inventory(v: &Vault, local: Option<&Directory>) -> Result<Vec<DrillEntry>> {
+    let mut entries = Vec::new();
+    let mut ids = std::collections::BTreeSet::new();
+    for (name, is_dir) in v.models.entries()? {
+        if !is_dir {
+            entries.push(DrillEntry::Invalid(name));
+            continue;
+        }
+        let group = v.models.child(&name)?;
+        entries.push(DrillEntry::Group(name.clone(), group.identity()));
+        for (leaf, is_dir) in group.entries()? {
+            if !is_dir {
+                entries.push(DrillEntry::Invalid(format!("{name}/{leaf}")));
+                continue;
+            }
+            let record = (|| {
+                let dir = group.child(&leaf)?;
+                let model = info(&dir, v, local, format!("{name}/{leaf}"))?;
+                Ok((dir.identity(), model))
+            })();
+            if let Ok((_, model)) = &record
+                && !ids.insert(model.id.clone())
+            {
+                return Err(Fault::Damage);
+            }
+            entries.push(DrillEntry::Leaf(name.clone(), leaf, record));
+        }
+        group.verify()?;
+    }
+    v.models.verify()?;
+    Ok(entries)
+}
+
 impl Context {
     pub fn fit_listing(
         &self,
@@ -417,57 +459,58 @@ impl Context {
         let mut reads = disk::RunReads::new(&v);
         let mut copies = Vec::new();
         let failed = RunCheck::failed;
-        for (name, is_dir) in v.models.entries()? {
-            if !is_dir {
-                outcomes.push(failed(String::new()));
-                continue;
-            }
-            let group = v.models.child(&name)?;
-            for (leaf, is_dir) in group.entries()? {
-                let mut id = String::new();
-                let inspect = || -> Result<RunCheck> {
-                    if !is_dir {
+        let models = drill_inventory(&v, local.as_ref())?;
+        for entry in &models {
+            let (name, leaf, record) = match entry {
+                DrillEntry::Group(..) => continue,
+                DrillEntry::Invalid(_) => {
+                    outcomes.push(failed(String::new()));
+                    continue;
+                }
+                DrillEntry::Leaf(name, leaf, record) => (name, leaf, record),
+            };
+            let mut id = String::new();
+            let inspect = || -> Result<RunCheck> {
+                let (identity, model) = record.clone()?;
+                id.clone_from(&model.id);
+                let dir = v.models.child(name)?.child(leaf)?;
+                if dir.identity() != identity {
+                    return Err(Fault::Changed);
+                }
+                let check = match &local {
+                    Some(profile) => reads.inspect(profile, &dir)?,
+                    None => disk::inspect_unconfirmed(&v, &dir)?,
+                };
+                if check.pin.model.to_string() != model.id || check.pin.content != model.content_id
+                {
+                    return Err(Fault::Changed);
+                }
+                if !model.confirmed {
+                    if !check.integrity_matches() || check.report.identity_confirmed {
                         return Err(Fault::Damage);
                     }
-                    let dir = group.child(&leaf)?;
-                    let model = info(&dir, &v, local.as_ref(), format!("{name}/{leaf}"))?;
-                    id.clone_from(&model.id);
-                    let check = match &local {
-                        Some(profile) => reads.inspect(profile, &dir)?,
-                        None => disk::inspect_unconfirmed(&v, &dir)?,
-                    };
-                    if check.pin.model.to_string() != model.id
-                        || check.pin.content != model.content_id
-                    {
-                        return Err(Fault::Changed);
-                    }
-                    if !model.confirmed {
-                        if !check.integrity_matches() || check.report.identity_confirmed {
-                            return Err(Fault::Damage);
-                        }
-                        return Ok(RunCheck {
-                            status: RunStatus::IdentityUnconfirmed,
-                            ..failed(model.id)
-                        });
-                    }
-                    let bytes = model.total_bytes;
-                    let (row, selection) = self.assess_inputs(&v, &dir, model, check, None)?;
-                    if let Some(selection) = selection {
-                        copies.push((outcomes.len(), bytes, selection));
-                    }
-                    Ok(row)
-                };
-                let mut inspect = inspect;
-                let result = match inspect() {
-                    Ok(ok) => ok,
-                    Err(Fault::Unsupported) => RunCheck {
-                        status: RunStatus::Unsupported,
-                        ..failed(id)
-                    },
-                    Err(_) => failed(id),
-                };
-                outcomes.push(result)
-            }
+                    return Ok(RunCheck {
+                        status: RunStatus::IdentityUnconfirmed,
+                        ..failed(model.id)
+                    });
+                }
+                let bytes = model.total_bytes;
+                let (row, selection) = self.assess_inputs(&v, &dir, model, check, None)?;
+                if let Some(selection) = selection {
+                    copies.push((outcomes.len(), bytes, selection));
+                }
+                Ok(row)
+            };
+            let mut inspect = inspect;
+            let result = match inspect() {
+                Ok(ok) => ok,
+                Err(Fault::Unsupported) => RunCheck {
+                    status: RunStatus::Unsupported,
+                    ..failed(id)
+                },
+                Err(_) => failed(id),
+            };
+            outcomes.push(result)
         }
         // Reuse verified candidates within this drill only. Each model has
         // its own input binding and may prefer a different release.
@@ -514,6 +557,12 @@ impl Context {
                 }
                 row.drive_read = Some(read);
             }
+        }
+        if drill_inventory(&v, local.as_ref())? != models
+            || self.local(false)?.as_ref().map(Directory::identity)
+                != local.as_ref().map(Directory::identity)
+        {
+            return Err(Fault::Changed);
         }
         let final_kits = inventory();
         v.unchanged()?;
