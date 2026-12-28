@@ -262,12 +262,15 @@ def exercise(root):
             assert not list(parent.iterdir())
     saved.write_text(json.dumps(run(*args, "--dry-run")))
     assert not result.exists()
+    started = time.monotonic()
     report = run(*args, *apply)
+    elapsed = time.monotonic() - started
     assert report["intact"] and report["reconstructed_blocks"] == 15
     assert report["donor_bytes"] == (257 + 8) * block
     assert report["source_bytes"] == (303 + 8 * 46) * block
     assert (result/"files"/"weights").read_bytes() == (large/"weights").read_bytes()
     assert not (root/"unused").exists()
+    print(f"Verified 288-block donor restore in {elapsed:.2f} seconds")
 
 
 with tempfile.TemporaryDirectory() as tmp:

@@ -26,3 +26,14 @@ opt-level = 2
 
 [profile.test.package.rlq-vault]
 opt-level = 2
+
+# The standalone recovery CLI is also exercised in the dev profile.
+# Keep its full-block checks and parity arithmetic at test-profile speed.
+[profile.dev.package.blake3]
+opt-level = 2
+
+[profile.dev.package.sha2]
+opt-level = 2
+
+[profile.dev.package.reed-solomon-simd]
+opt-level = 2

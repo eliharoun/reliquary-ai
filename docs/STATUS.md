@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through signed fit input checks (D468). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through standalone recovery development performance (D469). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2058,3 +2058,7 @@ Program verification now differentiates unreadable proof from invalid signatures
 ### 2.2 Reject altered fit inputs and recheck observed shards
 
 The new tests/fit.py case first reproduced exit 0 after corrupting a primary model signature. After the fix, both aliases and the remembered capacity path return ALTERED without writes. The inert two-shard fit and mixed drill fixtures passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (351 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, hardware and gates remain pending.
+
+### 1.12 Speed up standalone recovery checks in development builds
+
+Ubuntu x64 job 161679246653 timed out on the final donor restore. With the same no-default standalone build on Apple Silicon the 288-block restore took 12.498 seconds before and 0.818 and 0.80 seconds after. tests/kit_identity.py now prints elapsed time after checking reconstructed bytes and exact reads. tests/portable_verify.py passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (351 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Separately Intel macOS job 161677434682 reported Loader in the positive control. The watcher did not observe the required dyld path and continues to refuse that runtime. Hosted Linux timing, native verification, hardware and gates remain pending.
