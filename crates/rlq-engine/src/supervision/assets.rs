@@ -328,6 +328,8 @@ impl Job {
     }
     #[cfg(test)]
     pub(in crate::supervision) async fn reject_wrong_program(&mut self) {
+        #[cfg(target_os = "macos")]
+        assert_eq!(self.mapping_review().await, Ok(()));
         assert_eq!(self.check_mappings().await, Ok(()));
         self.assets.files.reverse();
         assert_eq!(self.check_mappings().await, Err(Reason::Identity));
