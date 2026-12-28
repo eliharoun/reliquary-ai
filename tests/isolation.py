@@ -3,6 +3,7 @@ import socket
 import select
 import subprocess
 import sys
+import sysconfig
 import json
 import tempfile
 from pathlib import Path
@@ -14,10 +15,22 @@ def sandbox(profile):
         work = Path(endpoint).parent
         # Python needs its interpreter libraries for the independent fixture.
         # Only the fixture adds this rule. Rust watcher tests use the exact profile.
+        prefix = Path(sys.base_prefix).resolve(strict=True)
         source += '(allow file-read-data file-map-executable (subpath (param "TEST_LIB")))\n'
+        extra = []
+        framework = sysconfig.get_config_var("PYTHONFRAMEWORK")
+        if framework:
+            # Framework builds load the interpreter image beside lib/, not in it.
+            if framework not in ("Python", "Python3"):
+                raise RuntimeError("Unknown Python framework")
+            image = prefix / framework
+            if image.resolve(strict=True) != image or not image.is_file():
+                raise RuntimeError("Expected a regular Python framework image")
+            extra = ["-D", "TEST_IMAGE="+str(image)]
+            source += '(allow file-read-data file-map-executable (literal (param "TEST_IMAGE")))\n'
         return ["/usr/bin/sandbox-exec", "-D", "RLQ_SOCKET="+endpoint,
                 "-D", "RLQ_WORK="+str(work), "-D", "RLQ_PROGRAM="+str(Path(sys.executable).resolve()),
-                "-D", "RLQ_KEY="+str(work.parent/"model"), "-D", "TEST_LIB="+str(Path(sys.base_prefix).resolve()/"lib"),
+                "-D", "RLQ_KEY="+str(work.parent/"model"), "-D", "TEST_LIB="+str(prefix/"lib"), *extra,
                 "-p", source]
     return ["/usr/bin/sandbox-exec", "-p", profile]
 
@@ -51,7 +64,7 @@ with socket.socket(socket.AF_INET6 if ":" in sys.argv[1] else socket.AF_INET,
             conn,_ = listener.accept()
             conn.close()
             return True
-        except TimeoutError:
+        except socket.timeout:
             result.check_returncode()
             if result.stdout==b"denied\n":
                 return False

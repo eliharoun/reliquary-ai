@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through read-only Windows quick checks (D456). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through macOS framework isolation tests (D457). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2010,3 +2010,7 @@ Adding a duplicate record after selection reproduced a stale scan (101). The reg
 ### 1.7 Support read-only Windows quick checks
 
 A same-size payload change stayed unconfirmed in the quick test and failed the full scan. Missing guide, altered signature, changed inventory and short payload cases passed. Windows no-default cross-Clippy, check_history, first_encounter and standalone portable_verify exited 0 locally. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (347 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Both Windows aliases await native execution, hardware and gates remain pending.
+
+### 2.5 Run macOS isolation fixtures with framework Python
+
+Reproduced the [macOS framework failure](https://github.com/eliharoun/reliquary-ai/actions/runs/52257694153/job/161603692968) with Xcode Python 3.9.6. Both it and non-framework Python 3.12.11 passed tests/isolation.py with socket, file, DNS-SD and worker controls (0). Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (347 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Hosted verification, production runtime qualification, hardware and gates remain pending.
