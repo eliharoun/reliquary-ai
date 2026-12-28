@@ -6,8 +6,8 @@ const FULL: Failure = Failure::io(io::ErrorKind::StorageFull);
 pub struct ArchiveBudget {
     pub peak_bytes: u64,
     pub copy_bytes: u64,
-    unit: u64,
-    evidence: Option<String>,
+    pub(super) unit: u64,
+    pub(super) evidence: Option<String>,
 }
 impl ArchiveBudget {
     pub(super) fn calculate(

@@ -26,6 +26,8 @@ pub use generation_copy::{
 mod rate;
 mod repair_streams;
 use repair_streams::write_repair;
+mod replica_space;
+pub use replica_space::replica_budget;
 mod archive_space;
 pub use archive_space::{ArchiveBudget, archive_budget};
 mod restore_space;
@@ -1512,7 +1514,7 @@ pub fn replicate(
         donors,
         &dst.writer(host)?,
         local,
-        (approved, None, None),
+        (approved, None, None, None),
         (group, leaf),
         &|_| Ok(()),
     )
@@ -1522,7 +1524,12 @@ pub fn replicate_tracked(
     donors: &[Origin<'_>],
     tx: &crate::layout::Transaction<'_>,
     local: &Directory,
-    (approved, history, binding): (&Check, Option<&GenerationCopy>, Option<&str>),
+    (approved, history, binding, budget): (
+        &Check,
+        Option<&GenerationCopy>,
+        Option<&str>,
+        Option<&ArchiveBudget>,
+    ),
     (group, leaf): (&str, &str),
     transfer: Transfer<'_>,
 ) -> Result<scan::Rescue> {
@@ -1597,49 +1604,26 @@ pub fn replicate_tracked(
         }
         None => None,
     };
-    let (unit, free) = dst.staging.available()?;
-    let peak = reference.copy_peak(unit, history.map_or(0, |h| h.summary().1))?;
-    crate::fsx::space([peak], unit, free, false)
-        .map_err(|_| Failure::io(io::ErrorKind::StorageFull))?;
     tx.verify()?;
-    let mut expected_files = BTreeMap::new();
-    for f in reference
-        .manifest()
-        .data
-        .get("files")
-        .and_then(|v| v.as_array())
-        .ok_or(BAD)?
-    {
-        let path = f.get("path").and_then(|v| v.as_str()).ok_or(BAD)?;
-        let size = f.get("size").and_then(|v| v.as_u64()).ok_or(BAD)?;
-        let hash = f.get("sha256").and_then(|v| v.as_str()).ok_or(BAD)?;
-        ensure(
-            expected_files
-                .insert(path.to_owned(), (size, hash.to_owned()))
-                .is_none(),
-        )?;
-    }
+    let expected_files = reference.expected_payload();
     let publish::Work {
         job,
         stage,
         verified,
     } = publication.work(
         &expected_files,
-        |path| {
-            // Damaged sources can emit out-of-order replacements, including
-            // holes. Their short outputs are never treated as sequential.
-            if !approved.intact() {
-                return Ok(None);
-            }
-            Ok(Some(dir.read_path(&format!("files/{path}"))?))
+        |path| replica_space::original(approved, dir, path),
+        |stage, resume| inputs.review(stage, resume, &reference, dir, &|| tx.verify()),
+        &|prior| {
+            tx.verify()?;
+            let (unit, free) = dst.staging.available()?;
+            let current =
+                reference.replica_space(unit, history.map_or(0, |h| h.summary().1), prior)?;
+            ensure(budget.is_none_or(|expected| expected == &current))?;
+            crate::fsx::space([current.peak_bytes], unit, free, false)
+                .map_err(|_| Failure::io(io::ErrorKind::StorageFull))?;
+            tx.verify()
         },
-        |stage, resume| {
-            let Some(reader) = inputs.reader.as_mut() else {
-                return Ok(false);
-            };
-            resume.review_sparse(stage, &reference, dir, &inputs.sources, reader, tx)
-        },
-        &|_| Ok(()),
     )?;
     let result = materialize(
         &reference,
@@ -1684,7 +1668,7 @@ impl publish::Resume {
         dir: &Directory,
         sources: &[Tree<'_>],
         reader: &mut Pages,
-        tx: &crate::layout::Transaction<'_>,
+        verify: &dyn Fn() -> Result<()>,
     ) -> Result<bool> {
         let staged = Tree::open(stage)?;
         for (path, row) in &self.sparse {
@@ -1701,7 +1685,7 @@ impl publish::Resume {
             reader,
             |part| {
                 if checked.is_multiple_of(128) {
-                    tx.verify()?;
+                    verify()?;
                 }
                 checked += 1;
                 let Some(row) = self.sparse.get_mut(part.path) else {
@@ -1741,7 +1725,7 @@ impl publish::Resume {
         for donor in sources {
             donor.stable()?;
         }
-        tx.verify()?;
+        verify()?;
         Ok(valid)
     }
 }

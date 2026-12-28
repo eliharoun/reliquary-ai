@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through local retry budgeting (D509). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through managed copy retry budgeting (D510). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2222,3 +2222,7 @@ After 0537196 the two-hole case recopied all 2 MiB. A three-hole donor and parit
 ### 1.5 Budget only remaining local archive writes after verified retries
 
 After 535fbe9 the CLI regression reported 70,926,336 bytes before and after interruption. Exact capacity, one byte short, replacement with identical bytes, renewed approval and CLI save, backup and rescue retry trials passed. One raw stat comparison failed without field details and did not recur. The test now verifies SHA-256, ownership, mode, link count, exact identity and nanosecond change and modification times while allowing access time to advance. The initial v1-056 failure was addressed by including the same budget in the agent host selection. The workspace log reached the last doc tests with 367 passed and 39 ignored. The dependency log reported advisories, bans, licenses and sources OK. Language and diff checks passed. Backup retry capacity, native CI, physical trials and all gates remain pending.
+
+### 1.8 Budget verified managed backup and sparse rescue retries
+
+After a32c297 the interrupted backup preview reported 201,326,592 bytes twice. Updated vault, actions, planner, README and process-death tests. The sparse Rust trial counted three missing blocks in a full-length stage. The save, backup and donor rescue CLI trials passed exact remaining bytes, named versus fresh drive estimates, batch agreement and rejection of identical replacement files. Backup, multi-rescue, planner and signed generation history fixtures exited 0. The runtime selection harness required loopback permission and passed on rerun with inert programs. Windows MSVC vault and no-default actions and CLI cross-target Clippy exited 0. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (368 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, secure Windows writes, physical trials and all gates remain pending.

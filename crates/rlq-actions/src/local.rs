@@ -3643,7 +3643,23 @@ impl Context {
         } else {
             None
         };
+        let budget = if existing.is_none() {
+            let budget = disk::replica_budget(
+                (&src, &dir),
+                &dst,
+                &local,
+                &check,
+                &donors.iter().map(|(v, d)| (v, d)).collect::<Vec<_>>(),
+                location,
+                history.as_ref().map_or(0, |h| h.summary().1),
+            )?;
+            baseline.push(digest(&budget)?);
+            Some(budget)
+        } else {
+            None
+        };
         Ok(Backup {
+            budget,
             donor_binding,
             history,
             existing,
@@ -3658,6 +3674,7 @@ impl Context {
     }
 }
 struct Backup {
+    budget: Option<disk::ArchiveBudget>,
     donor_binding: Option<String>,
     history: Option<disk::GenerationCopy>,
     existing: Option<(Check, bool)>,
@@ -3698,12 +3715,9 @@ impl Backup {
                 if b.dst.staging.fat_file_limit()? {
                     file_limits::manifest(true, record.manifest())?;
                 }
-                let history = generation_copy.as_ref().map_or(0, |h| h.bytes);
-                copy_bytes = b.m.total_bytes.checked_add(history).ok_or(Fault::Invalid)?;
-                let unit = b.dst.staging.available()?.0;
-                let peak = record
-                    .copy_peak(unit, history)?
-                    .max(fresh_copy_peak(copy_bytes)?);
+                let budget = b.budget.as_ref().ok_or(Fault::Changed)?;
+                copy_bytes = budget.copy_bytes;
+                let peak = budget.peak_bytes;
                 (CopyMode::Create, peak, 0, 0)
             }
             Some((c, missing)) => {
@@ -3760,7 +3774,12 @@ impl Backup {
                 &b.donors.iter().map(|(v, d)| (v, d)).collect::<Vec<_>>(),
                 tx,
                 local,
-                (&b.check, b.history.as_ref(), b.donor_binding.as_deref()),
+                (
+                    &b.check,
+                    b.history.as_ref(),
+                    b.donor_binding.as_deref(),
+                    b.budget.as_ref(),
+                ),
                 location,
                 transfer,
             )?));

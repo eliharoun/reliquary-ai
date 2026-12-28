@@ -87,12 +87,13 @@ verified recovery index, a retry first reconstructs the expected bytes
 without writing. It can then fill missing ranges and zero-filled gaps in
 private staging, including a file that already has its final length.
 Conflicting nonzero data or more than 65,536 gaps trigger a fresh stage.
-Local save and import previews recheck staged content and show the
-remaining copy bytes. Their space estimates deduct verified complete files
-and whole allocation units from verified prefixes. Keep the same profile
-and staging files when applying a saved plan. Backup copies still budget
-for a full retry. Source and donor
-read totals exclude the extra verification pass.
+Local saves, imports and managed backups recheck staged content and show
+the remaining copy bytes. Space estimates deduct verified complete files
+and whole allocation units inside matching ranges. Missing blocks, recovery
+data and generation history still need space. Only a plan for the same
+destination can count staged bytes. Keep the same profile and staging files
+when applying a saved plan. Source and donor read totals exclude the extra
+verification pass.
 
 If a save or copy stops while writing recovery data, review and approve
 the same operation again. With the same private profile and unchanged

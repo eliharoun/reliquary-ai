@@ -265,11 +265,9 @@ impl Context {
                     return Err(Fault::Changed);
                 }
                 let item = backup.summary(shared)?;
-                peak = if item.backup.mode == CopyMode::Create {
-                    separate_cost.max(item.peak_bytes)
-                } else {
-                    item.peak_bytes
-                };
+                // Only the named destination can reuse a verified private stage.
+                // Keep separate_cost for hypothetical independent drives.
+                peak = item.peak_bytes;
                 if item.backup.mode == CopyMode::Verified {
                     peer = Some(backup.existing.ok_or(Fault::Changed)?.0);
                 }

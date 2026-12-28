@@ -40,13 +40,14 @@ pub(super) struct Work {
     pub verified: Resume,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize)]
 pub(super) struct Resume {
     pub complete: BTreeMap<String, Stamp>,
     pub prefixes: BTreeMap<String, Stamp>,
     pub sparse: BTreeMap<String, Sparse>,
 }
 
+#[derive(serde::Serialize)]
 pub(super) struct Sparse {
     pub stamp: Stamp,
     // For a block containing a hole, record how many initial bytes matched.
@@ -360,12 +361,16 @@ impl Target<'_> {
         stage: &Directory,
         expected: &BTreeMap<String, (u64, String)>,
         source: impl Fn(&str) -> Result<Option<File>>,
+        verify_sparse: impl FnOnce(&Directory, &mut Resume) -> Result<bool>,
     ) -> Result<Option<Resume>> {
-        let Some(verified) =
+        let Some(mut verified) =
             review_data(stage, expected, source, self.action, &|| self.tx.verify())?
         else {
             return Ok(None);
         };
+        if !verified.sparse.is_empty() && !verify_sparse(stage, &mut verified)? {
+            return Ok(None);
+        }
         let absent = maybe(stage.child("repair"))?.is_none();
         let stable = || {
             self.tx.verify()?;
@@ -431,9 +436,8 @@ impl Target<'_> {
                 let stage = self.vault.staging.child(&job.to_string())?;
                 stage.controlled()?;
                 ensure(stage.identity().inode == inode)?;
-                if let Some(mut verified) =
-                    self.resume_payload(job, budget, &stage, expected, source)?
-                    && (verified.sparse.is_empty() || verify_sparse(&stage, &mut verified)?)
+                if let Some(verified) =
+                    self.resume_payload(job, budget, &stage, expected, source, verify_sparse)?
                 {
                     self.tx.verify()?;
                     return Ok(Work {
@@ -738,7 +742,7 @@ mod tests {
                 &peers,
                 &target.writer(host)?,
                 &local,
-                (&check, None, Some(&binding)),
+                (&check, None, Some(&binding), None),
                 ("demo", &seal.leaf),
                 transfer,
             )
@@ -758,6 +762,17 @@ mod tests {
         let staged = c.staging.child(&job)?.read_path("files/weights")?;
         let original = Stamp::read(&staged)?;
         assert_eq!(original.len, bytes.len() as u64);
+        let budget = replica_budget(
+            (&a, &dir),
+            &c,
+            &local,
+            &check,
+            &peers,
+            ("demo", &seal.leaf),
+            0,
+        )?;
+        assert_eq!(budget.copy_bytes, (3 * block) as u64);
+        assert!(budget.peak_bytes < (64 << 20) + 2 * original.len);
         let mut first = [1u8; 1];
         staged.read_exact_at(&mut first, 0)?;
         assert_eq!(first, [0]);
@@ -900,7 +915,7 @@ mod tests {
                 &[],
                 &b.writer(host)?,
                 &local,
-                (&check, None, None),
+                (&check, None, None, None),
                 ("demo", &sealed.leaf),
                 transfer,
             )
