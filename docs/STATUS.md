@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through Windows transfer time zones (D453). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through supervised gateway CI isolation (D454). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -1998,3 +1998,7 @@ After 37ebacb the portable listing and inspection test passed for an intact unco
 ### 3.4 Bundle platform time zones for Windows transfer windows
 
 The [native Windows failure](https://github.com/eliharoun/reliquary-ai/actions/runs/52257694153/job/161603692986) reported Unavailable resolving local time. Windows Jiff type checks and licence checks passed. Offline recovery excludes both new packages. The initial workspace test exited 101 on a vault preview with low free space. The same preview passed separately. Reclaimed debug artifacts and reran. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (347 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Local HTTPS window tests crossed real UTC minute boundaries, resumed only missing data and refused changed sources. Native Windows verification, hardware and gates remain pending.
+
+### 2.3 Close inherited runner descriptors before gateway socket tests
+
+The [ARM64](https://github.com/eliharoun/reliquary-ai/actions/runs/52257694153/job/161603692972) and [x86-64](https://github.com/eliharoun/reliquary-ai/actions/runs/52257694153/job/161603693025) Linux fixtures failed in rekey. Passing fd 9 from /dev/null directly reproduced the refusal locally (101). With the same fd supplied to the wrapper all 18 socket tests passed (0). Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (347 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Linux CI confirmation, hardware and gates remain pending.

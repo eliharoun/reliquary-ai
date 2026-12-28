@@ -257,10 +257,10 @@ In this mode the response filter checks event structure, order, identifiers, ass
 The current text subset accepts a prompt string for completions, an input string for embeddings and responses, and plain role/content messages for chat, messages and token counting. Reject unrecognised fields and nested media or tool inputs. The socket fixture exercises synthetic JSON and event-stream responses. Run it on an isolated host with loopback enabled.
 
 ```sh
-cargo test --locked -p rlq-engine --features gateway-http socket_policy -- --ignored
+python3 -c "import subprocess; subprocess.run(['cargo', 'test', '--locked', '-p', 'rlq-engine', '--features', 'gateway-http', 'socket_policy', '--', '--ignored'], close_fds=True, check=True)"
 ```
 
-The fixture gives no evidence for a particular upstream model, client or engine. Keep CLI serving disabled until verified runtime supervision, local key ownership and native route compatibility are available.
+The launcher closes extra descriptors inherited from the terminal or CI runner before Cargo starts. The watcher still refuses any extra descriptor at launch. The fixture gives no evidence for a particular upstream model, client or engine. Keep CLI serving disabled until verified runtime supervision, local key ownership and native route compatibility are available.
 
 ### Private browser transport
 
