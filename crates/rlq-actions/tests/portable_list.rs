@@ -178,3 +178,99 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn portable_recovery_kit_checks_only_signed_bytes() -> Result<(), Box<dyn std::error::Error>> {
+    use rlq_actions::portable_kits;
+    let base = std::env::var_os("RUNNER_TEMP")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    #[cfg(unix)]
+    let base = base.canonicalize()?;
+    let root = base.join(uuid::Uuid::now_v7().to_string());
+    let sample: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tests/contracts/recovery-v1.json"))?;
+    let kit: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tests/contracts/kit-v1.json"))?;
+    let field = |name: &str| kit.get(name).and_then(|v| v.as_str()).ok_or("fixture");
+    let recovery = root.join("recovery");
+    fs::create_dir_all(root.join(".reliquary"))?;
+    fs::write(
+        root.join(".reliquary/vault.json"),
+        sample
+            .get("vault")
+            .and_then(|v| v.as_str())
+            .ok_or("vault")?,
+    )?;
+    fs::create_dir(root.join("models"))?;
+    fs::create_dir(&recovery)?;
+    // A broken model entry must not obstruct inspection of separate recovery media.
+    fs::write(root.join("models/damaged"), b"unusable")?;
+    assert!(portable_list(&root, None).is_err());
+    let (id, key) = (field("id")?, field("key")?);
+    assert_eq!(portable_kits(&root, None, None), Err(Fault::Missing));
+    let folder = recovery.join(format!("kit-{id}"));
+    fs::create_dir(&folder)?;
+    assert_eq!(
+        portable_kits(&root, None, None),
+        Ok(serde_json::json!({"recovery_kits":[{"id":id,"verified":false}]}))
+    );
+    assert!(portable_kits(&root, None, Some(key)).is_err());
+    fs::write(folder.join("kit.json"), field("kit.json")?)?;
+    fs::write(folder.join("kit.sig"), field("kit.sig")?)?;
+    let archive = folder.join("kit.tar.gz");
+    fs::write(&archive, b"inert")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))?;
+        for member in fs::read_dir(&folder)? {
+            fs::set_permissions(member?.path(), fs::Permissions::from_mode(0o600))?;
+        }
+    }
+    let valid = portable_kits(&root, None, Some(key)).map_err(|_| "valid")?;
+    assert_eq!(
+        valid.pointer("/recovery_kits/0/verified"),
+        Some(&true.into())
+    );
+    assert_eq!(
+        valid.pointer("/recovery_kits/0/qualified"),
+        Some(&false.into())
+    );
+    assert_eq!(
+        valid.pointer("/recovery_kits/0/execution"),
+        Some(&false.into())
+    );
+    assert_eq!(
+        valid
+            .pointer("/recovery_kits/0/missing")
+            .and_then(|a| a.as_array())
+            .map(Vec::len),
+        Some(4)
+    );
+    assert!(portable_kits(&root, Some(id), None).is_err());
+    assert!(portable_kits(&root, None, Some("invalid")).is_err());
+    let inventory = rlq_vault::RecoveryInventory::open(&root)?;
+    let writer = root.join(".reliquary/lock");
+    fs::write(&writer, b"changed")?;
+    assert!(inventory.verify_kit(id, key).is_err());
+    fs::remove_file(writer)?;
+    let other = "0".repeat(64);
+    fs::create_dir(recovery.join(format!("kit-{other}")))?;
+    assert!(inventory.verify_kit(id, key).is_err());
+    drop(inventory);
+    assert_eq!(portable_kits(&root, None, Some(key)), Err(Fault::Invalid));
+    assert_eq!(portable_kits(&root, Some(id), Some(key)), Ok(valid));
+    let check = || portable_kits(&root, Some(id), Some(key));
+    fs::write(folder.join("extra"), b"extra")?;
+    assert!(check().is_err());
+    fs::remove_file(folder.join("extra"))?;
+    fs::hard_link(&archive, root.join("alias"))?;
+    assert!(check().is_err());
+    fs::remove_file(root.join("alias"))?;
+    assert!(check().is_ok());
+    fs::write(&archive, b"other")?;
+    assert_eq!(check(), Err(Fault::UnknownIdentity));
+    fs::remove_dir_all(root)?;
+    Ok(())
+}

@@ -1,6 +1,7 @@
 //! Detached media inspection and Unix recovery kit installation.
-#[cfg(unix)]
 mod media;
+#[cfg(windows)]
+pub(crate) use media::Media;
 pub mod programs;
 use crate::{
     fsx::{Directory, Failure, Stamp},

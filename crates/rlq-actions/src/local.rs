@@ -211,18 +211,7 @@ pub fn verify_programs(
     Ok(result)
 }
 
-// Installed kits use PermissionDenied for failed privacy checks too.
-// Never describe an untrusted file mode as a request to grant access.
-fn kit_error(error: Failure, fallback: Fault) -> Fault {
-    match error.storage_issue() {
-        Some(StorageIssue::Permission) | None => fallback,
-        Some(issue) => Fault::StorageIssue(issue),
-    }
-}
-
-fn kit_identity_error(error: Failure) -> Fault {
-    kit_error(error, Fault::UnknownIdentity)
-}
+use crate::kits::{kit_error, kit_identity_error};
 
 #[test]
 fn kit_device_faults_do_not_hide_behind_identity_or_plan_errors() {
@@ -618,51 +607,27 @@ impl Context {
     }
     /// Inspect installed archives without consulting the installation source or running tools.
     pub fn recovery_kits(&self, id: Option<&str>, key: Option<&str>) -> Result<serde_json::Value> {
-        use rlq_vault::kit::{Media, TARGETS};
-        use serde_json::json;
-        if self.caller != "cli"
-            || self.kit.is_some()
-            || id.is_some_and(|s| {
-                key.is_none()
-                    || s.len() != 64
-                    || !s
-                        .bytes()
-                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-            })
-        {
+        use rlq_vault::kit::Media;
+        if self.caller != "cli" || self.kit.is_some() {
             return Err(Fault::Invalid);
         }
+        crate::kits::validate(id, key)?;
         let v = self.open()?;
         let generation = v.generation(&self.vault)?;
         let list = || Media::installed_ids(&v.recovery).map_err(kit_identity_error);
         let ids = list()?;
-        if ids.is_empty() || id.is_some_and(|s| !ids.iter().any(|name| name == s)) {
-            return Err(Fault::Missing);
-        }
         let mut verified = None;
-        let rows = if let Some(key) = key {
-            let selected = match (id, ids.as_slice()) {
-                (Some(s), _) => s,
-                (None, [only]) => only,
-                _ => return Err(Fault::Invalid),
-            };
+        let report = crate::kits::report(&ids, id, key, |selected, key| {
             let media =
                 Media::verify_installed(&v.recovery, selected, key).map_err(kit_identity_error)?;
-            let targets = media.targets();
-            let missing = TARGETS
-                .into_iter()
-                .filter(|name| !targets.iter().any(|t| t == name))
-                .collect::<Vec<_>>();
-            let report = json!({"id":selected,"verified":true,"targets":targets,"missing":missing,
-                "archive_sha256":media.archive_sha256(),"archive_bytes":media.archive_bytes(),
-                "qualified":false,"execution":false});
+            let contents = rlq_vault::KitContents {
+                targets: media.targets().to_vec(),
+                archive_sha256: media.archive_sha256().to_owned(),
+                archive_bytes: media.archive_bytes(),
+            };
             verified = Some(media);
-            vec![report]
-        } else {
-            ids.iter()
-                .map(|id| json!({"id":id,"verified":false}))
-                .collect()
-        };
+            Ok(contents)
+        })?;
         if list()? != ids {
             return Err(Fault::Changed);
         }
@@ -673,7 +638,7 @@ impl Context {
                 .recheck_installed(&v.recovery)
                 .map_err(|e| kit_error(e, Fault::Changed))?;
         }
-        Ok(json!({"recovery_kits":rows}))
+        Ok(report)
     }
     fn kit_destination(&self) -> Result<(Vault, String)> {
         if self.caller != "cli" || self.kit.is_none() {

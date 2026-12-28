@@ -38,6 +38,46 @@ def sample(root):
     return model, proof
 
 
+def windows_kits(root, build, env, snapshot):
+    # Detached fixture signature over five inert bytes. No test signing key is stored.
+    fixture = json.loads(Path("tests/contracts/kit-v1.json").read_bytes())
+    vault = root/"vault"
+    folder = vault/"recovery"/("kit-"+fixture["id"])
+    folder.mkdir(parents=True)
+    for name in ("kit.json", "kit.sig"):
+        (folder/name).write_bytes(fixture[name].encode())
+    archive = folder/"kit.tar.gz"
+    for alias in ("rlq.exe", "reliquary.exe"):
+        def check(*flags, code=0):
+            before = snapshot()
+            proc = subprocess.run([(build/alias).resolve(), "--json", "--vault", vault,
+                                   "vault", "kits", *flags], cwd=root, env=env,
+                                  capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+            assert proc.returncode == code, (code,proc.returncode,proc.stdout[:200])
+            assert snapshot() == before and fixture["key"].encode() not in proc.stdout+proc.stderr
+            result = json.loads(proc.stdout)
+            assert result["action"] == "vault.kits"
+            if not code:
+                assert result["warnings"]
+                row, = result["data"]["recovery_kits"]
+                assert row["id"] == fixture["id"]
+                return row
+        archive.write_bytes(b"inert")
+        assert not check()["verified"]
+        flags = ["--verify-key",fixture["key"]]
+        row = check(*flags)
+        assert row == check(*flags,"--id",fixture["id"])
+        assert row["verified"] and not row["execution"] and not row["qualified"]
+        assert row["archive_sha256"] == sha256(b"inert").hexdigest()
+        assert row["archive_bytes"] == 5 and len(row["missing"]) == 4
+        for flag in ("--yes","--dry-run","--permanently"):
+            check(*flags,flag,code=2)
+        check("--verify-key","bad",code=4)
+        archive.write_bytes(b"other")
+        check(*flags,code=4)
+        assert not check()["verified"]
+
+
 def windows_fit(root, build, env, snapshot):
     # The signed metadata and two inert GGUF shards come from tests/fit.py.
     fixture = json.loads(Path("tests/contracts/fit-v1.json").read_bytes())
@@ -101,6 +141,7 @@ def exercise(root, build):
     run("verify", *args[:-1], "0"*64, code=6)
     if os.name == "nt":
         windows_fit(root, build, env, snapshot)
+        windows_kits(root, build, env, snapshot)
         blocked = run("restore", *args, "--to", root / "new", "--yes", code=2)
         assert blocked["code"] == "UNSUPPORTED"
         before = snapshot()

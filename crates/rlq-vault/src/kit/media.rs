@@ -1,11 +1,18 @@
 use super::{BAD, Directory, Result, Stamp, TARGETS, bounded, records};
+#[cfg(unix)]
+use crate::disk::checked_digest;
+#[cfg(windows)]
+use crate::fsx::windows_read::checked_digest;
+#[cfg(unix)]
 use crate::fsx::{self, Failure, Phase};
 use base64::prelude::*;
 use ed25519_dalek::Signature;
+#[cfg(unix)]
 use std::{
     io::{self, Read},
     path::Path,
 };
+#[cfg(unix)]
 use uuid::Uuid;
 
 const FILE: &str = "kit.tar.gz";
@@ -22,12 +29,21 @@ pub struct Media {
     stamps: [Stamp; 3],
     manifest: Manifest,
     raw: Vec<u8>,
+    #[cfg(unix)]
     signature: Vec<u8>,
+    #[cfg(unix)]
     key: String,
 }
 impl Media {
+    #[cfg(unix)]
     pub fn verify(source: Directory, key: &str) -> Result<Self> {
+        Self::authenticate(source, key, None)
+    }
+    fn authenticate(source: Directory, key: &str, expected: Option<&str>) -> Result<Self> {
         let (raw, record) = bounded(&source, "kit.json", 4096)?;
+        if expected.is_some_and(|id| records::digest(&raw) != id) {
+            return Err(BAD);
+        }
         let (signature, proof) = bounded(&source, "kit.sig", 88)?;
         let sig = Signature::from_slice(&BASE64_STANDARD.decode(&signature).map_err(|_| BAD)?)
             .map_err(|_| BAD)?;
@@ -56,9 +72,7 @@ impl Media {
         }
         let archive = source.read(FILE)?;
         let payload = Stamp::read(&archive)?;
-        if payload.len != manifest.size
-            || crate::disk::checked_digest(archive, payload)? != manifest.sha256
-        {
+        if payload.len != manifest.size || checked_digest(archive, payload)? != manifest.sha256 {
             return Err(BAD);
         }
         let media = Self {
@@ -66,13 +80,16 @@ impl Media {
             stamps: [record, proof, payload],
             manifest,
             raw,
+            #[cfg(unix)]
             signature,
+            #[cfg(unix)]
             key: key.into(),
         };
         media.unchanged()?;
         Ok(media)
     }
     fn unchanged(&self) -> Result<()> {
+        #[cfg(unix)]
         self.source.verify()?;
         for (name, stamp) in ["kit.json", "kit.sig", FILE].into_iter().zip(self.stamps) {
             if Stamp::read(&self.source.read(name)?)? != stamp {
@@ -81,15 +98,17 @@ impl Media {
         }
         Ok(())
     }
+    #[cfg(unix)]
     pub fn check_source(&self, path: &Path) -> Result<()> {
         if Directory::absolute(path)?.identity() != self.source.identity() {
             return Err(BAD);
         }
         self.unchanged()
     }
-    fn stored(&self) -> Result<()> {
-        self.source.require_vault_write()?;
-        if self.source.entries()?
+    fn check_members(dir: &Directory) -> Result<()> {
+        #[cfg(unix)]
+        dir.require_vault_write()?;
+        if dir.entries()?
             != [
                 ("kit.json".to_owned(), false),
                 ("kit.sig".to_owned(), false),
@@ -98,11 +117,17 @@ impl Media {
         {
             return Err(BAD);
         }
+        #[cfg(unix)]
         for name in ["kit.json", "kit.sig", FILE] {
-            self.source.require_private_data(name)?;
+            dir.require_private_data(name)?;
         }
+        Ok(())
+    }
+    fn stored(&self) -> Result<()> {
+        Self::check_members(&self.source)?;
         self.unchanged()
     }
+    #[cfg(unix)]
     /// Directory names are hints only. Never use their contents as a trust root.
     pub fn installed_ids(recovery: &Directory) -> Result<Vec<String>> {
         super::installed_ids(recovery)
@@ -112,14 +137,8 @@ impl Media {
             return Err(BAD);
         }
         let dir = recovery.child(&format!("kit-{id}"))?;
-        dir.require_vault_write()?;
-        for name in ["kit.json", "kit.sig", FILE] {
-            dir.require_private_data(name)?;
-        }
-        let media = Self::verify(dir, key)?;
-        if media.id() != id {
-            return Err(BAD);
-        }
+        Self::check_members(&dir)?;
+        let media = Self::authenticate(dir, key, Some(id))?;
         media.recheck_installed(recovery)?;
         Ok(media)
     }
@@ -142,6 +161,13 @@ impl Media {
     pub fn archive_bytes(&self) -> u64 {
         self.manifest.size
     }
+    fn leaf(&self) -> String {
+        format!("kit-{}", self.id())
+    }
+}
+
+#[cfg(unix)]
+impl Media {
     pub fn bytes(&self) -> u64 {
         self.manifest.size + self.signature.len() as u64 + self.raw.len() as u64
     }
@@ -159,9 +185,6 @@ impl Media {
         )
         .map_err(|_| Failure::io(io::ErrorKind::StorageFull))?;
         charged.checked_sub(2 << 30).ok_or(BAD)
-    }
-    fn leaf(&self) -> String {
-        format!("kit-{}", self.id())
     }
     fn compare(&self, dir: Directory) -> Result<Self> {
         if dir.entries()?.len() != 3 {
@@ -276,7 +299,7 @@ impl Media {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(unix, test))]
 #[test]
 fn recovery_media_keeps_the_verified_source() -> Result<()> {
     use ed25519_dalek::{Signer, SigningKey};
@@ -332,6 +355,7 @@ fn recovery_media_keeps_the_verified_source() -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn stop_kit_copy_when_authority_changes_between_chunks() -> Result<()> {
     use crate::layout::Vault;

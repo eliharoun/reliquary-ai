@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through isolated standalone recovery test (D483). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through Windows recovery kit inspection (D484). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2118,3 +2118,7 @@ After 9200214 the host ID regression reproduced acceptance of mode 0644. Two fsx
 ### 1.12 Isolate the copied recovery executable from concurrent test launches
 
 [Linux x64 job 161720617655](https://github.com/eliharoun/reliquary-ai/actions/runs/52292923553/job/161720617655) reported ExecutableFileBusy in standalone_recovery. A transient writable copy handle inherited during concurrent launches is a possible cause. All four sibling tests and five consecutive isolated trials passed on Apple Silicon. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (354 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Linux confirmation, hardware and gates remain pending.
+
+### 1.12 Verify signed recovery kit contents on connected Windows drives
+
+After 10de38d the fixture first lacked the action, then exposed a dependency on unrelated damaged model records. Both portable Rust tests now pass, including the damaged model, writer change, changed inventory, ambiguity, extra file, alias and tampering cases. Unix kit_media and portable_verify passed. MSVC vault and no-default actions and CLI Clippy passed. Full MSVC cross-compilation stopped in aws-lc-sys because this Mac lacks Windows SDK headers. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (355 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native Windows verification of both command names, hardware and gates remain pending.

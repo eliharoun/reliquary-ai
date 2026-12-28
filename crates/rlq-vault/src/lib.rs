@@ -26,7 +26,9 @@ pub use reader::Check;
 #[cfg(any(unix, windows))]
 pub use reader::inspect_model;
 #[cfg(any(unix, windows))]
-pub use reader::inventory::{Connected, HeaderView, ListedRecord, inventory_unconfirmed};
+pub use reader::inventory::{
+    Connected, HeaderView, KitContents, ListedRecord, RecoveryInventory, inventory_unconfirmed,
+};
 
 pub fn protection(lengths: &[u64]) -> Result<(u64, u64), fsx::Failure> {
     let layout = rlq_repair::Layout::new(lengths)

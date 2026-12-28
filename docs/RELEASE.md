@@ -43,6 +43,15 @@ membership and file observations after hashing. Report the archive size,
 SHA-256, declared targets and missing targets only on success. Do not
 extract, execute, establish launch trust or record a readiness claim.
 
+The experimental Windows `vault kits` command requires an explicit drive
+path. It lists IDs without reading archive contents. With a separate public
+key it checks the selected signed manifest, exact folder contents, file
+identities, length and digest on local media. It checks the vault descriptor,
+writer marker, journal and recovery inventory independently of damaged model
+records. This read-only result does not attest to Windows permissions, install
+a kit, establish execution trust or qualify recovery. Unix installation and
+reuse continue to require their private storage checks.
+
 Include supported target binaries, their signed manifest, public verification instructions, format references, both golden vectors, buildable source, Cargo.lock, all permitted vendored dependencies for an offline build with a compatible toolchain, notices and build steps. Provide an independent trust path for binaries. Avoid a circular dependency on the damaged vault. A missing or untrusted kit must be reported as such. Do not claim offline recovery readiness merely because the model is intact.
 
 The independent tool inspects a model path, checks exact content, accepts separately obtained evidence and optional donors, and recovers to a distinct clean folder without altering sources. For example, support `rlq-recover verify <model-folder>` and `rlq-recover restore <model-folder> --from <other-model-folder> --to <new-folder>`. Use the same plans, approvals and codes. It can output a verified standalone original folder with intact signatures without registering a destination vault. Verify on a clean machine after removing all installed application binaries, hiding the local catalogue and disabling external networking. Also test the documented build independently.

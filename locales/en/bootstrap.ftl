@@ -162,6 +162,8 @@ help-windows = Reliquary-ai · Windows (experimental, read-only)
     Matching files return exit 4 until you verify independent evidence.
     rlq --vault DRIVE check --drill
     Reads all models offline. No launch or trust proof. Returns exit 6.
+    rlq --vault DRIVE vault kits [--verify-key KEY [--id ID]]
+    Use an independently trusted public key to check the signed archive.
     rlq recovery verify EVIDENCE
     rlq --vault DRIVE verify-programs --from FOLDER --verify-key KEY
     rlq-recover verify MODEL_FOLDER --evidence EVIDENCE
@@ -328,6 +330,7 @@ revision = Pinned revision
 warning = The download could not be verified. Rechecking access before restarting from the beginning.
 kit-trust = Verify the kit public key independently. The archive stays unopened.
     Check that recovery works on your computer before relying on it.
+kit-read-only = Read-only check. Windows permissions and recovery readiness are unverified.
 kit-identifier = Recovery kit ID
 kit-unverified = Unverified. Check this kit with a public key from a trusted source.
 kit-authenticated = The signature and archive match the supplied key and signed record.

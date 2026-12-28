@@ -311,7 +311,11 @@ pub fn portable_list(path: &std::path::Path, selector: Option<&str>) -> Result<s
 #[cfg(any(unix, windows))]
 mod fit;
 #[cfg(any(unix, windows))]
+mod kits;
+#[cfg(any(unix, windows))]
 pub use fit::{SuppliedDevice, portable_fit};
+#[cfg(any(unix, windows))]
+pub use kits::portable_kits;
 
 #[cfg(any(unix, windows))]
 fn unconfirmed_model(m: &rlq_vault::ListedRecord) -> Model {

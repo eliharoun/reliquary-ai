@@ -2396,6 +2396,19 @@ fn run_cli() -> ExitCode {
             return Ok((0, success(action, json!(report), &[])));
         }
         #[cfg(windows)]
+        if let Some(Cmd::Vault {
+            action: Drive::Kits { verify_key, id },
+        }) = &o.command
+        {
+            action = "vault.kits";
+            if o.yes || o.permanently || o.dry_run || o.apply_plan.is_some() || o.kit.is_some() {
+                return Err(Fault::Invalid);
+            }
+            let root = o.vault.as_deref().ok_or(Fault::Invalid)?;
+            let data = portable_kits(root, id.as_deref(), verify_key.as_deref())?;
+            return Ok((0, success(action, data, &[t("kit-read-only")])));
+        }
+        #[cfg(windows)]
         if let Some(Cmd::List {
             model,
             verify_backup,

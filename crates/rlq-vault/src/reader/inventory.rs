@@ -47,19 +47,38 @@ impl HeaderView<'_> {
     }
 }
 
-pub struct Connected {
+/// Authenticated bytes only. No claim about installation or execution.
+pub struct KitContents {
+    pub targets: Vec<String>,
+    pub archive_sha256: String,
+    pub archive_bytes: u64,
+}
+
+struct Drive {
     path: std::path::PathBuf,
     root: Directory,
     control: Directory,
-    models: Directory,
-    groups: Vec<(String, bool)>,
     descriptor: (Stamp, Vec<u8>),
     writer: Option<(Stamp, Vec<u8>)>,
     journal: Option<Directory>,
     activity: Vec<(String, Stamp)>,
-    signer: String,
     public_key: String,
+    id: uuid::Uuid,
+}
+
+pub struct Connected {
+    drive: Drive,
+    models: Directory,
+    groups: Vec<(String, bool)>,
+    signer: String,
     records: Vec<ListedRecord>,
+}
+
+/// Inspect recovery media even when the models subtree is unusable.
+pub struct RecoveryInventory {
+    drive: Drive,
+    recovery: Directory,
+    ids: Vec<String>,
 }
 
 fn writer(control: &Directory) -> Result<Option<(Stamp, Vec<u8>)>> {
@@ -90,6 +109,99 @@ fn activity(journal: Option<&Directory>) -> Result<Vec<(String, Stamp)>> {
         .collect()
 }
 
+impl Drive {
+    fn open(path: &std::path::Path) -> Result<Self> {
+        let root = Directory::absolute(path)?;
+        let control = root.child(".reliquary")?;
+
+        let writer = writer(&control)?;
+        let journal = maybe(control.child("journal"))?;
+        let activity = activity(journal.as_ref())?;
+        let descriptor = control.read("vault.json")?;
+        let stamp = Stamp::read(&descriptor)?;
+        let raw = crate::proof::read_bounded(&descriptor, stamp, 65536)?;
+        let vault = records::vault(&raw).map_err(|fault| match fault {
+            records::Fault::Incompatible => Failure::io(io::ErrorKind::Unsupported),
+            _ => BAD,
+        })?;
+        let field = |name: &str| vault.get(name).and_then(|v| v.as_str()).ok_or(BAD);
+        let id = records::id(field("vault_id")?).map_err(|_| BAD)?;
+        let key = field("public_key")?;
+        ensure(Stamp::read(&descriptor)? == stamp)?;
+        Ok(Self {
+            path: path.into(),
+            root,
+            control,
+            descriptor: (stamp, raw),
+            writer,
+            journal,
+            activity,
+            id,
+            public_key: key.into(),
+        })
+    }
+
+    fn verify(&self) -> Result<()> {
+        let root = Directory::absolute(&self.path)?;
+        let control = root.child(".reliquary")?;
+        ensure(
+            root.identity() == self.root.identity()
+                && control.identity() == self.control.identity(),
+        )?;
+        let journal = maybe(control.child("journal"))?;
+        ensure(
+            self.journal.as_ref().map(Directory::identity)
+                == journal.as_ref().map(Directory::identity)
+                && activity(journal.as_ref())? == self.activity
+                && writer(&control)? == self.writer,
+        )?;
+        let descriptor = control.read("vault.json")?;
+        let stamp = Stamp::read(&descriptor)?;
+        ensure(
+            stamp == self.descriptor.0
+                && crate::proof::read_bounded(&descriptor, stamp, 65536)? == self.descriptor.1,
+        )
+    }
+}
+
+impl RecoveryInventory {
+    pub fn open(path: &std::path::Path) -> Result<Self> {
+        let drive = Drive::open(path)?;
+        let recovery = drive.root.child("recovery")?;
+        let ids = crate::kit::installed_ids(&recovery)?;
+        let inventory = Self {
+            drive,
+            recovery,
+            ids,
+        };
+        inventory.verify()?;
+        Ok(inventory)
+    }
+    pub fn ids(&self) -> &[String] {
+        &self.ids
+    }
+    fn verify(&self) -> Result<()> {
+        self.drive.verify()?;
+        let current = self.drive.root.child("recovery")?;
+        ensure(
+            current.identity() == self.recovery.identity()
+                && crate::kit::installed_ids(&current)? == self.ids,
+        )
+    }
+    pub fn verify_kit(&self, id: &str, key: &str) -> Result<KitContents> {
+        ensure(self.ids.iter().any(|listed| listed == id))?;
+        self.verify()?;
+        let media = crate::kit::Media::verify_installed(&self.recovery, id, key)?;
+        self.verify()?;
+        media.recheck_installed(&self.recovery)?;
+        Ok(KitContents {
+            targets: media.targets().to_vec(),
+            archive_sha256: media.archive_sha256().to_owned(),
+            archive_bytes: media.archive_bytes(),
+        })
+    }
+}
+
 impl Connected {
     /// Visit one model or the complete inventory with a single pair of
     /// generation checks. Discard all estimates if the visit fails.
@@ -114,7 +226,7 @@ impl Connected {
             let dir = group.child(leaf)?;
             ensure(location(&group, &dir) == entry.observed)?;
             let (reference, replicas) =
-                read_reference(&dir, entry.pin.vault, &self.public_key, None)?;
+                read_reference(&dir, entry.pin.vault, &self.drive.public_key, None)?;
             ensure(
                 !entry.altered
                     && !replicas.contains(&Replica::Altered)
@@ -163,26 +275,8 @@ impl Connected {
     }
     pub fn verify(&self) -> Result<()> {
         self.verify_inventory()?;
-        let root = Directory::absolute(&self.path)?;
-        let control = root.child(".reliquary")?;
-        ensure(
-            root.identity() == self.root.identity()
-                && control.identity() == self.control.identity()
-                && root.child("models")?.identity() == self.models.identity(),
-        )?;
-        let journal = maybe(control.child("journal"))?;
-        ensure(
-            self.journal.as_ref().map(Directory::identity)
-                == journal.as_ref().map(Directory::identity)
-                && activity(journal.as_ref())? == self.activity
-                && writer(&control)? == self.writer,
-        )?;
-        let descriptor = control.read("vault.json")?;
-        let stamp = Stamp::read(&descriptor)?;
-        ensure(
-            stamp == self.descriptor.0
-                && crate::proof::read_bounded(&descriptor, stamp, 65536)? == self.descriptor.1,
-        )
+        self.drive.verify()?;
+        ensure(self.drive.root.child("models")?.identity() == self.models.identity())
     }
     pub fn inspect(&self, id: &str) -> Result<Check> {
         self.selected(id, |entry, _, path| Self::read_check(entry, path))
@@ -204,13 +298,13 @@ impl Connected {
     }
     /// List only the bounded recovery kit identifiers, never archive contents.
     pub fn recovery_ids(&self) -> Result<Vec<String>> {
-        crate::kit::installed_ids(&self.root.child("recovery")?)
+        crate::kit::installed_ids(&self.drive.root.child("recovery")?)
     }
     /// Check file presence and lengths only. There is no trusted baseline.
     pub fn quick_complete(&self, id: &str) -> Result<bool> {
         self.selected(id, |entry, dir, _| {
             let (reference, replicas) =
-                read_reference(dir, entry.pin.vault, &self.public_key, None)?;
+                read_reference(dir, entry.pin.vault, &self.drive.public_key, None)?;
             ensure(reference.pin() == &entry.pin)?;
             let tree = Tree::open(dir)?;
             let complete = quick_complete(dir, &entry.metadata, &reference, replicas, &tree)?;
@@ -242,7 +336,7 @@ impl Connected {
         let group = self.models.child(slug)?;
         let dir = group.child(leaf)?;
         ensure(location(&group, &dir) == entry.observed)?;
-        let path = self.path.join("models").join(slug).join(leaf);
+        let path = self.drive.path.join("models").join(slug).join(leaf);
         ensure(Directory::absolute(&path)?.identity() == dir.identity())?;
         let check = read(entry, &dir, &path)?;
         let current = self.models.child(slug)?;
@@ -255,22 +349,10 @@ impl Connected {
 }
 
 pub fn inventory_unconfirmed(path: &std::path::Path) -> Result<Connected> {
-    let root = Directory::absolute(path)?;
-    let control = root.child(".reliquary")?;
-    let models = root.child("models")?;
-    let writer = writer(&control)?;
-    let journal = maybe(control.child("journal"))?;
-    let activity = activity(journal.as_ref())?;
-    let descriptor = control.read("vault.json")?;
-    let stamp = Stamp::read(&descriptor)?;
-    let raw = crate::proof::read_bounded(&descriptor, stamp, 65536)?;
-    let vault = records::vault(&raw).map_err(|fault| match fault {
-        records::Fault::Incompatible => Failure::io(io::ErrorKind::Unsupported),
-        _ => BAD,
-    })?;
-    let field = |name: &str| vault.get(name).and_then(|v| v.as_str()).ok_or(BAD);
-    let id = records::id(field("vault_id")?).map_err(|_| BAD)?;
-    let key = field("public_key")?;
+    let drive = Drive::open(path)?;
+    let models = drive.root.child("models")?;
+    let id = drive.id;
+    let key = &drive.public_key;
     let signer = records::digest(records::public(key).map_err(|_| BAD)?.as_bytes());
     let mut ids = BTreeSet::new();
     let mut out = Vec::new();
@@ -307,20 +389,12 @@ pub fn inventory_unconfirmed(path: &std::path::Path) -> Result<Connected> {
         ensure(current.identity() == group.identity() && current.entries()? == leaves)?;
     }
     let observed = Connected {
-        path: path.into(),
-        root,
-        control,
+        drive,
         models,
         groups,
-        descriptor: (stamp, raw),
-        writer,
-        journal,
-        activity,
         signer,
-        public_key: key.into(),
         records: out,
     };
-    ensure(Stamp::read(&descriptor)? == stamp)?;
     observed.verify()?;
     Ok(observed)
 }

@@ -1,0 +1,6 @@
+{
+  "kit.json": "{\"sha256\": \"3321675705932e37c55c0ba4b0870788177e3f5670b9d7ea7a3206e287dd5ead\", \"size\": 5, \"targets\": [\"x86_64-pc-windows-msvc\"], \"version\": 1}",
+  "kit.sig": "2pQIXuOuUhfPk0UcWmNS4O9rrfyS5gi7HdFDho05mumJ83aG7z+sNLm3saWT6h78587mxMfUJw9d5zuG8J/1Cg==",
+  "key": "ed25519:Dvfx4wHGbrf6rh4jJjNCbH2HAlEqdrGYSHB4FPLBj/Y=",
+  "id": "48a71973d9236b45d7b22df3380a7dfac2e9a0281f08913f46b26deb12e2d802"
+}
