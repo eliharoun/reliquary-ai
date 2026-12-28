@@ -64,6 +64,18 @@ def exercise(root):
         capture_output=True,timeout=30)
     assert result.returncode and not json.loads(result.stdout)["ok"] and not fresh.exists()
     apply=["--apply-plan",saved,"--yes",*args]
+    # A stale approval must not create a profile or establish local trust.
+    import shutil
+    for name in ("identity.json", "index.bin", "README.txt", "model.json.sig"):
+        saved.write_text(json.dumps(cli(*args,"--dry-run")))
+        replacement=root/"replacement"
+        shutil.copyfile(proof/name,replacement)
+        replacement.chmod(0o600)
+        replacement.replace(proof/name)
+        before=snapshot(root)
+        assert cli(*apply,code=4)["code"]=="PLAN_CHANGED"
+        assert snapshot(root)==before and not fresh.exists()
+    saved.write_text(json.dumps(cli(*args,"--dry-run")))
     cli("--apply-plan",saved,"--yes",code=2)
     cli(*adopt(reference="f"*64),"--dry-run",code=6)
     identity_path=proof/"identity.json"
@@ -75,7 +87,7 @@ def exercise(root):
     cli(*adopt(reference=legacy_hash),"--yes",code=6)
     identity_path.write_bytes(original_identity)
     # Byte-identical evidence at a replaced directory still needs a fresh plan.
-    import shutil
+    saved.write_text(json.dumps(cli(*args,"--dry-run")))
     proof.rename(root/"saved-proof")
     shutil.copytree(root/"saved-proof",proof)
     assert cli(*apply,code=4)["code"]=="PLAN_CHANGED"

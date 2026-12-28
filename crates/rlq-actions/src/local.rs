@@ -2895,7 +2895,7 @@ impl Context {
                 if p.adoption.as_ref() != Some(&review.details)
                     || !p.trust_change
                     || p.vault_id != Some(review.pin.vault.to_string())
-                    || bound(review.baseline)? != p.baseline
+                    || bound(review.baseline.clone())? != p.baseline
                     || (p.device, p.directory)
                         != (
                             review.destination.identity().device,
@@ -2908,7 +2908,14 @@ impl Context {
                 if Timestamp::now().as_second() >= p.expires_at {
                     return Err(Fault::Expired);
                 }
-                local.remember(&review.pin)?;
+                review.publish(&local, || {
+                    verify_profile()?;
+                    let now = Timestamp::now().as_second();
+                    if now < p.created_at || now >= p.expires_at {
+                        return Err(Fault::Expired);
+                    }
+                    Ok(())
+                })?;
                 catalogue
                     .drives
                     .insert(review.pin.vault.to_string(), review.registration);

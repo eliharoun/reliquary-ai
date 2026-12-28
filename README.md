@@ -390,6 +390,8 @@ your evidence. To approve, repeat the command without `--dry-run` at a
 terminal or replace it with `--yes` in a script. To apply an exact saved plan,
 repeat the full command with the independent reference and place
 `--apply-plan PLAN_FILE --yes` before `recovery` instead of using `--dry-run`.
+Keep the reviewed files in place. If you replace an evidence file, even
+with a byte-for-byte copy, inspect the new evidence and make a fresh plan.
 
 The operation reads the complete seal, registers the vault and remembers
 only that model's identity in the local profile. It does not copy a signing

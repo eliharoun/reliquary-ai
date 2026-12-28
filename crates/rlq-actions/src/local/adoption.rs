@@ -7,6 +7,47 @@ pub(super) struct Review {
     pub details: Adoption,
     pub pin: records::Pin,
     pub baseline: String,
+    proof: disk::Proof,
+    evidence: Directory,
+    evidence_path: PathBuf,
+    generation: rlq_vault::layout::Generation,
+    vault: Vault,
+    dir: Directory,
+    checked: Check,
+}
+
+impl Review {
+    pub fn publish(&self, local: &Directory, authorize: impl FnOnce() -> Result<()>) -> Result<()> {
+        let mut denied = None;
+        let result = self.proof.publish_adoption(
+            local,
+            &self.vault,
+            &self.dir,
+            &self.evidence,
+            &self.checked,
+            || {
+                self.generation.verify()?;
+                let invalid = Failure::io(ErrorKind::InvalidData);
+                if Directory::absolute(&self.evidence_path)?.identity() != self.evidence.identity()
+                {
+                    return Err(invalid);
+                }
+                authorize().map_err(|fault| {
+                    denied = Some(fault);
+                    invalid
+                })
+            },
+        );
+        result.map_err(|error| {
+            denied.unwrap_or_else(|| {
+                if error.0 == ErrorKind::InvalidData {
+                    Fault::Changed
+                } else {
+                    error.into()
+                }
+            })
+        })
+    }
 }
 
 impl Context {
@@ -96,10 +137,11 @@ impl Context {
             root.inode,
             evidence_id.device,
             evidence_id.inode,
+            proof.observation(&folder).map_err(evidence_error)?,
             dir.identity().device,
             dir.identity().inode,
             inventory,
-            check.observation,
+            &check.observation,
         ))?;
         folder.verify()?;
         if Directory::absolute(&path)?.identity() != evidence_id
@@ -117,7 +159,7 @@ impl Context {
             descriptor: Some(v.descriptor_digest().into()),
             path: self.vault.to_str().ok_or(Fault::Invalid)?.into(),
             seen: Timestamp::now().as_second(),
-            key: v.public_key,
+            key: v.public_key.clone(),
             device: root.device,
             independent: None,
             models,
@@ -132,7 +174,14 @@ impl Context {
                 content_id: proof.pin.content.clone(),
                 source_vault: self.vault.to_str().ok_or(Fault::Invalid)?.into(),
             },
-            pin: proof.pin,
+            pin: proof.pin.clone(),
+            proof,
+            evidence: folder,
+            evidence_path: path,
+            generation,
+            vault: v,
+            dir,
+            checked: check,
         })
     }
 }

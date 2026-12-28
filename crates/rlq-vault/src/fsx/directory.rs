@@ -513,8 +513,22 @@ impl Directory {
         if let Some(known) = self.pin(pin.vault, pin.model)? {
             return ensure(known == *pin);
         }
+        self.remember_new_guarded(pin, || Ok(()))
+    }
+    /// Authorize publication after syncing the temporary record. This
+    /// operation always requires a new pin, even for an identical record.
+    pub(crate) fn remember_new_guarded(
+        &self,
+        pin: &crate::records::Pin,
+        authorize: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        self.private()?;
+        ensure(self.pin(pin.vault, pin.model)?.is_none())?;
         let bytes = serde_json::to_vec(pin).map_err(|_| INVALID)?;
-        self.put_new(&format!("{}-{}.pin", pin.vault, pin.model), &bytes)?;
+        self.put_new_guarded(&format!("{}-{}.pin", pin.vault, pin.model), &bytes, || {
+            authorize()?;
+            self.private()
+        })?;
         ensure(self.pin(pin.vault, pin.model)?.as_ref() == Some(pin))
     }
 }

@@ -2,6 +2,34 @@ use super::*;
 #[cfg(unix)]
 use std::fs;
 
+#[cfg(unix)]
+#[test]
+fn adoption_requires_authority_at_pin_publication() -> Result<(), Failure> {
+    let base = std::env::temp_dir().canonicalize()?;
+    let name = uuid::Uuid::now_v7().to_string();
+    let local = Directory::absolute(&base)?.mkdir(&name)?;
+    let pin = crate::records::Pin {
+        vault: uuid::Uuid::now_v7(),
+        model: uuid::Uuid::now_v7(),
+        fingerprint: "a".repeat(64),
+        record: "b".repeat(64),
+        content: "c".repeat(64),
+    };
+    let mut invoked = false;
+    let result = local.remember_new_guarded(&pin, || {
+        invoked = true;
+        assert!(local.pin(pin.vault, pin.model)?.is_none());
+        Err(Failure::io(io::ErrorKind::Interrupted))
+    });
+    assert!(invoked && result.is_err());
+    assert!(local.entries()?.is_empty());
+    local.remember_new_guarded(&pin, || Ok(()))?;
+    assert!(local.remember_new_guarded(&pin, || Ok(())).is_err());
+    assert_eq!(local.pin(pin.vault, pin.model)?, Some(pin));
+    fs::remove_dir_all(base.join(name))?;
+    Ok(())
+}
+
 #[test]
 fn r11_errors_discard_private_details() {
     let err = Failure::from(io::Error::other("secret-sentinel"));

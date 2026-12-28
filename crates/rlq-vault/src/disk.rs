@@ -1764,6 +1764,32 @@ impl Proof {
         dir.verify()?;
         Ok(check)
     }
+    /// Revalidate the reviewed model and independent evidence at the
+    /// exclusive rename that would establish the local pin.
+    pub fn publish_adoption(
+        &self,
+        local: &Directory,
+        vault: &Vault,
+        dir: &Directory,
+        evidence: &Directory,
+        checked: &Check,
+        authorize: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        ensure(checked.intact() && checked.pin == self.pin && self.pin.vault == vault.id)?;
+        local.remember_new_guarded(&self.pin, || {
+            publish::shape(dir)?;
+            let metadata = observations(dir)?;
+            let tree = Tree::open(dir)?;
+            ensure(stamp_digest(dir, &metadata, &tree)? == checked.snapshot)?;
+            ensure(self.acceptance == recovery_acceptance(vault, &self.pin)?)?;
+            tree.stable()?;
+            ensure(observations(dir)? == metadata)?;
+            dir.verify()?;
+            vault.unchanged()?;
+            self.recheck_files(evidence)?;
+            authorize()
+        })
+    }
     fn restore_reader(
         &self,
         evidence: &Directory,
