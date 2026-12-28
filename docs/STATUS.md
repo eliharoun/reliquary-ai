@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through bounded Linux disk lookups (D459). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through Windows junction controls (D460). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2022,3 +2022,7 @@ Reproduced the [macOS framework failure](https://github.com/eliharoun/reliquary-
 ### 1.8 Bound retries for Linux disk evidence lookups
 
 [Linux x86-64](https://github.com/eliharoun/reliquary-ai/actions/runs/52266058992/job/161631255387) lost a stable pair on the reversed lookup. ARM64 passed. No errno was captured so transient lookup uncertainty is a hypothesis. The [openat2 manual](https://man7.org/linux/man-pages/man2/openat2.2.html) permits retrying a BENEATH lookup on EAGAIN. Both synthetic tests and vault cross-Clippy on Intel Mac and both Linux targets passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (348 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native Linux confirmation, hardware and gates remain pending.
+
+### 1.12 Verify the redirected program tree before refusing it
+
+[Windows](https://github.com/eliharoun/reliquary-ai/actions/runs/52266058992/job/161631255662) passed detached evidence and strict sums, then mklink failed before testing the junction. The Unix program test and Windows vault cross-Clippy passed. The first advisory fetch timed out (1). After retry Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (348 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Windows junction execution, hardware and gates remain pending.

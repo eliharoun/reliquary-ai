@@ -80,21 +80,32 @@ fn detached_program_tree() -> Result<(), Box<dyn std::error::Error>> {
     fs::write(&extra, b"inert")?;
     assert!(check().is_err());
     fs::remove_file(extra)?;
+    // Use a fresh name, separate from the recently unlinked hard link.
+    let redirect = temp.join("redirect");
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&drive, &alias)?;
+    std::os::unix::fs::symlink(&drive, &redirect)?;
     #[cfg(windows)]
     {
+        use std::os::windows::fs::MetadataExt;
         let shell = PathBuf::from(std::env::var_os("SystemRoot").ok_or("SystemRoot")?)
-            .join("System32/cmd.exe");
+            .join("System32/WindowsPowerShell/v1.0/powershell.exe");
         assert!(
             std::process::Command::new(shell)
-                .args(["/D", "/C", "mklink", "/J", "copy", "drive"])
+                .args(["-NoProfile", "-NonInteractive", "-Command",
+                    "New-Item -ItemType Junction -Path redirect -Target (Resolve-Path -LiteralPath drive).Path -ErrorAction Stop | Out-Null"])
                 .current_dir(&temp)
                 .status()?
                 .success()
         );
+        const REPARSE: u32 = windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        assert_ne!(
+            fs::symlink_metadata(&redirect)?.file_attributes() & REPARSE,
+            0
+        );
     }
-    assert!(verify(&alias, &evidence, &key).is_err());
+    assert_eq!(redirect.canonicalize()?, drive.canonicalize()?);
+    assert_eq!(fs::read(redirect.join(name))?, name.as_bytes());
+    assert!(verify(&redirect, &evidence, &key).is_err());
     check()?;
     fs::remove_dir_all(temp)?;
     Ok(())
