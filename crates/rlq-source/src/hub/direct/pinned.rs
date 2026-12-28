@@ -40,6 +40,9 @@ impl RangeSource<()> for Ranges<'_> {
     fn committed(&mut self) {
         self.transfer.attempts.progress();
     }
+    fn replacement(&mut self, file: &(), range: Range<u64>) -> Result<Response<'_>> {
+        self.open(file, range)
+    }
     fn open(&mut self, _: &(), range: Range<u64>) -> Result<Response<'_>> {
         poll()?;
         let s = self.source;
@@ -164,7 +167,7 @@ impl FileSource<'_> {
         mut on_resume: impl FnMut() -> Result<()>,
         mut verify: impl FnMut() -> Result<()>,
         report: impl FnMut(u64),
-    ) -> Result<String> {
+    ) -> Result<(u64, String)> {
         if transfer.size != self.size {
             return Err(Error::Replan);
         }

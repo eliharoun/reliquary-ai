@@ -1045,7 +1045,10 @@ impl RangeSource for Hub {
     }
 
     fn open(&mut self, file: &RemoteFile, range: Range<u64>) -> Result<Response<'_>> {
-        self.open_permitted(file, range, &|| true)
+        self.open_permitted(file, range, &|| true, false)
+    }
+    fn replacement(&mut self, file: &RemoteFile, range: Range<u64>) -> Result<Response<'_>> {
+        self.open_permitted(file, range, &|| true, true)
     }
 }
 
@@ -1070,7 +1073,10 @@ impl RangeSource for GuardedHub<'_> {
         self.hub.committed()
     }
     fn open(&mut self, file: &RemoteFile, range: Range<u64>) -> Result<Response<'_>> {
-        self.hub.open_permitted(file, range, self.permitted)
+        self.hub.open_permitted(file, range, self.permitted, false)
+    }
+    fn replacement(&mut self, file: &RemoteFile, range: Range<u64>) -> Result<Response<'_>> {
+        self.hub.open_permitted(file, range, self.permitted, true)
     }
 }
 
@@ -1093,6 +1099,7 @@ impl Hub {
         file: &RemoteFile,
         range: Range<u64>,
         permitted: &dyn Fn() -> bool,
+        exact: bool,
     ) -> Result<Response<'_>> {
         if range.end <= range.start || range.end > file.size || !valid_repo(&file.repo) {
             return Err(Error::Invalid);
@@ -1105,7 +1112,11 @@ impl Hub {
         }
         // A delegated allowance covers one contiguous stream at a time.
         // Reassess the entire requested suffix before each new connection.
-        if self.budget.is_none()
+        if exact {
+            self.stream = None;
+        }
+        if !exact
+            && self.budget.is_none()
             && self.traffic.is_none()
             && file.size > 256 << 20
             && file.hash.is_some()
@@ -1125,7 +1136,12 @@ impl Hub {
             .is_some_and(|(p, n, _)| p == &path && *n == range.start)
         {
             self.stream = None;
-            let whole = range.start..file.size;
+            let whole = if exact {
+                range.clone()
+            } else {
+                range.start..file.size
+            };
+            let requested = whole.end - whole.start;
             if self
                 .budget
                 .as_ref()
@@ -1154,7 +1170,7 @@ impl Hub {
             };
             let code = r.status().as_u16();
             let actual = header(&r, h::CONTENT_RANGE)?;
-            if code == 200 && (range.start != 0 || actual.is_some()) {
+            if code == 200 && (exact || range.start != 0 || actual.is_some()) {
                 let mut body = self.body(r);
                 body.budget = self.budget.clone();
                 body.traffic = self.traffic.clone();
@@ -1177,20 +1193,32 @@ impl Hub {
                     file.size,
                 )?;
             }
-            if r.content_length()
-                .is_some_and(|n| n != file.size - range.start)
-            {
+            if r.content_length().is_some_and(|n| n != requested) {
                 return Err(Error::Invalid);
             }
             let mut body = self.body(r);
-            if self.budget.is_some()
-                && body.response.content_length() != Some(file.size - range.start)
-            {
+            if self.budget.is_some() && body.response.content_length() != Some(requested) {
                 return Err(Error::Invalid);
             }
             body.budget = self.budget.clone();
             body.traffic = self.traffic.clone();
-            let body = access::inspect(body, file.size - range.start, false)?;
+            let body = access::inspect(body, requested, false)?;
+            if exact {
+                // A replacement ends at the requested boundary. The missing
+                // suffix, even if adjacent, needs a separate HTTP response.
+                return Ok(Response {
+                    status: code,
+                    restriction: false,
+                    encoding: None,
+                    range: Some(format!(
+                        "bytes {}-{}/{}",
+                        range.start,
+                        range.end - 1,
+                        file.size
+                    )),
+                    body: Box::new(body),
+                });
+            }
             self.stream = Some((path, range.start, body));
         }
         let (_, next, body) = self.stream.as_mut().ok_or(Error::Invalid)?;
@@ -1244,7 +1272,6 @@ impl Snapshot {
         mut poll: impl FnMut() -> Result<()>,
         mut progress: impl FnMut(u64, u64, bool),
     ) -> Result<Staged> {
-        use super::Sink;
         use rlq_vault::fsx::{Directory, Failure};
         fn folder(parent: &Directory, name: &str) -> Result<Directory> {
             let dir = match parent.child(name) {
@@ -1289,7 +1316,6 @@ impl Snapshot {
                 }
                 let sub = folder(&result.directory, name)?;
                 let mut sink = sub.part()?;
-                let previous = sink.present_end()?;
                 let transfer =
                     super::transfer_reporting(job, file, source, &mut sink, &mut poll, |end| {
                         if end > high
@@ -1311,7 +1337,7 @@ impl Snapshot {
                         &format!("failed-{key}-{}", object.inode),
                     )?;
                 }
-                Ok((previous, transfer?))
+                transfer
             };
             let (key, (previous, digest)) = if retry_exists {
                 let verified = attempt(&retry)?;

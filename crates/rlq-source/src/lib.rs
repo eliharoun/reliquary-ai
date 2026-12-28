@@ -164,6 +164,11 @@ pub trait RangeSource<F = RemoteFile> {
     fn revalidate(&mut self, _file: &F) -> Result<()> {
         Ok(())
     }
+    /// Only sources that can constrain the wire request to the damaged range
+    /// may replace bytes inside a committed prefix.
+    fn replacement(&mut self, _file: &F, _range: Range<u64>) -> Result<Response<'_>> {
+        Err(Error::Restart)
+    }
     fn open(&mut self, file: &F, range: Range<u64>) -> Result<Response<'_>>;
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -242,6 +247,7 @@ pub fn transfer(
     poll: impl FnMut() -> Result<()>,
 ) -> Result<String> {
     transfer_reporting(uuid::Uuid::now_v7(), file, source, sink, poll, |_| {})
+        .map(|(_, digest)| digest)
 }
 
 fn transfer_reporting(
@@ -251,7 +257,7 @@ fn transfer_reporting(
     sink: &mut impl Sink,
     poll: impl FnMut() -> Result<()>,
     report: impl FnMut(u64),
-) -> Result<String> {
+) -> Result<(u64, String)> {
     file.request()?;
     let evidence = file.hash.as_ref().ok_or(Error::Restart)?;
     let identity = records::digest(&serde_json::to_vec(file).map_err(|_| Error::Invalid)?);
@@ -286,7 +292,7 @@ fn transfer_pinned<F>(
     sink: &mut impl Sink,
     mut poll: impl FnMut() -> Result<()>,
     mut report: impl FnMut(u64),
-) -> Result<String> {
+) -> Result<(u64, String)> {
     let Pinned {
         file,
         evidence,
@@ -304,10 +310,14 @@ fn transfer_pinned<F>(
     let limit = sink.stored_limit()?;
     let mut claimed = 0;
     let mut generation = 0u64;
-    for part in sink.checkpoints()? {
+    let parts = sink.checkpoints()?;
+    let mut reused = 0;
+    let mut damaged = false;
+    let mut any_intact = false;
+    for part in &parts {
         poll()?;
         generation = generation.checked_add(1).ok_or(Error::Invalid)?;
-        if let Some(previous) = part.transfer {
+        if let Some(previous) = &part.transfer {
             if records::id(&previous.job_id).is_err()
                 || previous.revision != revision
                 || previous.validator != validator
@@ -320,6 +330,7 @@ fn transfer_pinned<F>(
             generation = previous.generation;
         }
         if part.identity != identity
+            || !hex(&part.sha256, 64)
             || part.start != claimed
             || part.end <= claimed
             || part.end != claimed.saturating_add(CHUNK).min(size)
@@ -333,29 +344,58 @@ fn transfer_pinned<F>(
             continue;
         }
         let bytes = buf
-            .get_mut(..(part.end - start) as usize)
+            .get_mut(..(part.end - part.start) as usize)
             .ok_or(Error::Invalid)?;
-        sink.read(start, bytes)?;
+        sink.read(part.start, bytes)?;
         if records::digest(bytes) != part.sha256 {
-            return Err(Error::Restart);
+            damaged = true;
+            continue;
         }
-        digests.update(bytes);
-        start = part.end;
-        report(start);
+        any_intact = true;
+        if !damaged {
+            reused += part.end - part.start;
+            digests.update(bytes);
+            start = part.end;
+            report(start);
+        }
     }
+    if damaged && !any_intact {
+        return Err(Error::Restart);
+    }
+    // Revisit the suffix in file order. Only a matching replacement can
+    // advance the digest past a gap. Rehash later claims before using them.
+    let mut suffix = parts
+        .iter()
+        .skip_while(move |part| part.end <= start)
+        .take_while(|part| part.end <= limit);
     while start < size {
         poll()?;
-        generation = generation
-            .checked_add(1)
-            .filter(|n| *n < u64::MAX)
-            .ok_or(Error::Replan)?;
         let end = start.saturating_add(CHUNK).min(size);
         let bytes = buf
             .get_mut(..(end - start) as usize)
             .ok_or(Error::Invalid)?;
+        let replacement = suffix.next();
+        if let Some(previous) = replacement {
+            sink.read(start, bytes)?;
+            if records::digest(bytes) == previous.sha256 {
+                reused += end - start;
+                digests.update(bytes);
+                report(end);
+                start = end;
+                continue;
+            }
+        }
+        generation = generation
+            .checked_add(1)
+            .filter(|n| *n < u64::MAX)
+            .ok_or(Error::Replan)?;
         loop {
             let outcome = (|| {
-                let mut response = source.open(file, start..end)?;
+                let mut response = if replacement.is_some() {
+                    source.replacement(file, start..end)?
+                } else {
+                    source.open(file, start..end)?
+                };
                 validate(&response, start..end, size)?;
                 for piece in bytes.chunks_mut(65536) {
                     poll()?;
@@ -392,13 +432,17 @@ fn transfer_pinned<F>(
         }
         // The final read can block after the previous writer check.
         poll()?;
+        let sha256 = records::digest(bytes);
+        if replacement.is_some_and(|part| part.sha256 != sha256) {
+            return Err(Error::Restart);
+        }
         digests.update(bytes);
         sink.commit(
             Checkpoint {
                 identity: identity.clone(),
                 start,
                 end,
-                sha256: records::digest(bytes),
+                sha256,
                 transfer: Some(TransferRecord {
                     job_id: job_id.clone(),
                     revision: revision.to_owned(),
@@ -413,7 +457,7 @@ fn transfer_pinned<F>(
         report(end);
         start = end;
     }
-    digests.finish()
+    Ok((reused, digests.finish()?))
 }
 
 struct FileDigests<'a> {
@@ -517,17 +561,28 @@ impl Sink for rlq_vault::fsx::Part<'_> {
             parts.truncate(i);
         }
         let start = part.start;
-        if parts.last().map_or(0, |p| p.end) != start
-            || part.end.checked_sub(start) != Some(data.len() as u64)
+        if part.end.checked_sub(start) != Some(data.len() as u64)
             || part.sha256 != records::digest(data)
         {
             return Err(Error::Invalid);
         }
-        // One current binding per sidecar. Each range retains its digest.
+        let mut part = part;
+        let transfer = part.transfer.take();
+        if parts.last().map_or(0, |p| p.end) == start {
+            parts.push(part);
+        } else if !parts.iter().any(|old| {
+            old.start == start
+                && old.end == part.end
+                && old.identity == part.identity
+                && old.sha256 == part.sha256
+        }) {
+            return Err(Error::Invalid);
+        }
+        // A repaired interior range preserves every later complete claim.
         for old in &mut parts {
             old.transfer = None;
         }
-        parts.push(part);
+        parts.last_mut().ok_or(Error::Invalid)?.transfer = transfer;
         let raw = serde_json::to_vec(&parts).map_err(|_| Error::Invalid)?;
         self.commit(start, data, &raw).map_err(Error::from)
     }

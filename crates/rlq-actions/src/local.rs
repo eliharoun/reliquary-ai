@@ -2334,7 +2334,6 @@ impl Context {
                         .as_deref()
                         .filter(|_| (!retry || between.is_some()) && web.ranges())
                     {
-                        use rlq_source::Sink;
                         let identity =
                             web.checkpoint_id(reference).map_err(crate::remote::fault)?;
                         let leaf = if retry {
@@ -2348,7 +2347,6 @@ impl Context {
                         };
                         stage.require_vault_write()?;
                         let mut part = stage.part()?;
-                        let previous = part.present_end().map_err(crate::remote::fault)?;
                         let result = web.resume(
                             &mut transfer,
                             reference,
@@ -2387,9 +2385,10 @@ impl Context {
                                 }
                             },
                         );
-                        if result.is_ok() {
-                            reused_bytes = Some(previous);
-                        }
+                        let result = result.map(|(verified, digest)| {
+                            reused_bytes = Some(verified);
+                            digest
+                        });
                         (stage, result)
                     } else {
                         let stage = v.staging.mkdir(&format!("web-{id}-{streams}"))?;
