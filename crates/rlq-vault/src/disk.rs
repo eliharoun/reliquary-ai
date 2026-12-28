@@ -1556,6 +1556,11 @@ pub fn replicate_tracked(
         }
         None => None,
     };
+    let (unit, free) = dst.staging.available()?;
+    let peak = reference.copy_peak(unit, history.map_or(0, |h| h.summary().1))?;
+    crate::fsx::space([peak], unit, free, false)
+        .map_err(|_| Failure::io(io::ErrorKind::StorageFull))?;
+    tx.verify()?;
     let mut expected_files = BTreeMap::new();
     for f in reference
         .manifest()

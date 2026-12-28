@@ -3634,20 +3634,22 @@ impl Backup {
                 sha256,
             }
         });
-        if b.existing.is_none() && b.dst.staging.fat_file_limit()? {
-            let (record, _) = disk::metadata(&b.src, &b.dir)?;
-            if record.pin() != &b.check.pin {
-                return Err(Fault::Changed);
-            }
-            file_limits::manifest(true, record.manifest())?;
-        }
         let (mode, peak, damaged_blocks, damaged_recovery) = match &b.existing {
             None => {
-                copy_bytes =
-                    b.m.total_bytes
-                        .checked_add(generation_copy.as_ref().map_or(0, |h| h.bytes))
-                        .ok_or(Fault::Invalid)?;
-                (CopyMode::Create, fresh_copy_peak(copy_bytes)?, 0, 0)
+                let (record, _) = disk::metadata(&b.src, &b.dir)?;
+                if record.pin() != &b.check.pin {
+                    return Err(Fault::Changed);
+                }
+                if b.dst.staging.fat_file_limit()? {
+                    file_limits::manifest(true, record.manifest())?;
+                }
+                let history = generation_copy.as_ref().map_or(0, |h| h.bytes);
+                copy_bytes = b.m.total_bytes.checked_add(history).ok_or(Fault::Invalid)?;
+                let unit = b.dst.staging.available()?.0;
+                let peak = record
+                    .copy_peak(unit, history)?
+                    .max(fresh_copy_peak(copy_bytes)?);
+                (CopyMode::Create, peak, 0, 0)
             }
             Some((c, missing)) => {
                 let mode = if *missing {

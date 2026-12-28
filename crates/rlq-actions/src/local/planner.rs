@@ -250,6 +250,7 @@ impl Context {
                 .and_then(|n| n.checked_add(history_bytes.checked_next_multiple_of(unit)?))
                 .and_then(|n| n.checked_add(64 << 20))
                 .ok_or(Fault::Invalid)?
+                .max(reference.copy_peak(unit, history_bytes)?)
                 .max(fresh_copy_peak(copy_bytes)?);
             let mut peak = separate_cost;
             let mut peer = None;

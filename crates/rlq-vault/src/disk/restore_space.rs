@@ -127,6 +127,29 @@ impl Writes<'_> {
         }
     }
 }
+impl Reference {
+    /// Fresh managed copies rebuild every signed payload entry even when
+    /// donors supply missing bytes. The caller accounts for the reserve once
+    /// across the batch. No capacity is borrowed from a supplying drive.
+    pub fn copy_peak(&self, unit: u64, history: u64) -> Result<u64> {
+        let space = RestoreSpace::calculate(
+            self.payload_hashes().map(|(name, size, _)| (name, size)),
+            self.manifest().layout,
+            unit,
+        )?;
+        // Replace the standalone intent with destination acceptance, a
+        // possible model group, history and rounding slack for six separate
+        // metadata files within the rebuild allowance.
+        space
+            .peak_bytes()
+            .checked_sub(space.intent)
+            .and_then(|n| n.checked_add(4096u64.checked_next_multiple_of(unit)?))
+            .and_then(|n| n.checked_add(unit.checked_mul(7)?))
+            .and_then(|n| n.checked_add(history.checked_next_multiple_of(unit)?))
+            .ok_or(FULL)
+    }
+}
+
 impl Proof {
     pub fn restore_space(&self, (unit, free): (u64, u64)) -> Result<RestoreSpace> {
         let space = RestoreSpace::calculate(

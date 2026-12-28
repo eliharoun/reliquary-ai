@@ -60,6 +60,9 @@ def run(root):
     assert cli(source,*copy,status=4)["code"] == "NEEDS_APPROVAL"
     plan = cli(source,*copy,"--dry-run")
     assert all(e["backup"]["shared_backing_detected"] for e in plan["batch"])
+    assert sorted(e["peak_bytes"] for e in plan["batch"]) == sorted(
+        c["peak_bytes"] for c in proposal["copies"])
+    assert plan["peak_bytes"] == sum(e["peak_bytes"] for e in plan["batch"])
     assert plan["copy_bytes"] == 6 and len(plan["batch"]) == 2
     assert {e["model"]["name"] for e in plan["batch"]} == {"one","two"}
     assert not list((destination/"models").iterdir())

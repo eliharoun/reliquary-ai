@@ -114,7 +114,9 @@ def copied_history(root,vault,auto,older,proof,write,state,check,drill):
     summary=plan["backup"]["generation_copy"]
     assert summary["count"]==1 and summary["bytes"]>0
     with_history=projected()
-    assert with_history>=plan["peak_bytes"]
+    named=cli(vault,"save","--plan","3GB","--for","coding","--to",backup)
+    row,=named["copies"]
+    assert row["peak_bytes"]==plan["peak_bytes"]>=with_history
     assert summary["bytes"]<=with_history-without<=2*summary["bytes"]
     assert cli(vault,"copy",backup,"--dry-run")["batch"][0]["backup"]["generation_copy"]==summary
     path=root/"copy-approval.json"
