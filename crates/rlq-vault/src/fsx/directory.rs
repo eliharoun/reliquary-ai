@@ -949,6 +949,38 @@ impl Directory {
                 && crate::records::hex_digest(sha.finalize().into()) == expected,
         )
     }
+    /// Resume only a matching private file at its exact end. Never seek
+    /// into an existing prefix, even if the file grows during approval.
+    pub(crate) fn append_payload(
+        &self,
+        path: &str,
+        old: Stamp,
+        bytes: &[u8],
+        verify: impl Fn() -> Result<()>,
+    ) -> Result<Stamp> {
+        ensure(!bytes.is_empty() && bytes.len() <= 8 << 20)?;
+        let (parent, name) = self.parent_of(path, false)?;
+        parent.controlled()?;
+        let mut lock = ExclusiveFile::acquire(parent.open(name, OFlags::WRONLY | OFlags::APPEND)?)?;
+        let f = &mut lock.0;
+        let size = old.len.checked_add(bytes.len() as u64).ok_or(INVALID)?;
+        let (unit, free) = parent.available()?;
+        super::space([bytes.len() as u64], unit, free, false)
+            .map_err(|_| Failure::io(io::ErrorKind::StorageFull))?;
+        verify()?;
+        parent.controlled()?;
+        parent.check_private_file(name, f)?;
+        ensure(Stamp::read(f)? == old)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        parent.file.sync_all()?;
+        parent.controlled()?;
+        parent.check_private_file(name, f)?;
+        let result = Stamp::read(f)?;
+        ensure(result.len == size)?;
+        verify()?;
+        Ok(result)
+    }
     pub(crate) fn patch(
         &self,
         path: &str,

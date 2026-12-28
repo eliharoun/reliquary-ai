@@ -37,7 +37,42 @@ pub(super) fn slot(v: &Vault, identity: impl serde::Serialize) -> Result<String>
 pub(super) struct Work {
     pub job: Uuid,
     pub stage: Directory,
-    pub verified: BTreeSet<String>,
+    pub verified: Resume,
+}
+
+#[derive(Default)]
+pub(super) struct Resume {
+    pub complete: BTreeSet<String>,
+    pub prefixes: BTreeMap<String, Stamp>,
+}
+
+fn matches_prefix(
+    mut staged: File,
+    stamp: Stamp,
+    mut source: File,
+    tx: &Transaction<'_>,
+) -> Result<bool> {
+    let source_stamp = Stamp::read(&source)?;
+    ensure(Stamp::read(&staged)? == stamp && source_stamp.len >= stamp.len)?;
+    let mut left = stamp.len;
+    let mut a = [0; 65536];
+    let mut b = [0; 65536];
+    while left > 0 {
+        if (stamp.len - left).is_multiple_of(8 << 20) {
+            tx.verify()?;
+        }
+        let n = left.min(a.len() as u64) as usize;
+        let x = a.get_mut(..n).ok_or(BAD)?;
+        let y = b.get_mut(..n).ok_or(BAD)?;
+        staged.read_exact(x)?;
+        source.read_exact(y)?;
+        if x != y {
+            return Ok(false);
+        }
+        left -= n as u64;
+    }
+    ensure(Stamp::read(&staged)? == stamp && Stamp::read(&source)? == source_stamp)?;
+    Ok(true)
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -197,7 +232,8 @@ impl Target<'_> {
         &self,
         stage: &Directory,
         expected: &BTreeMap<String, (u64, String)>,
-    ) -> Result<Option<BTreeSet<String>>> {
+        source: impl Fn(&str) -> Result<Option<File>>,
+    ) -> Result<Option<Resume>> {
         let entries = stage.entries()?;
         let absent = entries == [("files".into(), true)];
         if !absent && entries != [("files".into(), true), ("repair".into(), true)] {
@@ -207,15 +243,25 @@ impl Target<'_> {
         payload.controlled()?;
         let mut stamps = BTreeMap::new();
         crate::reader::walk(&payload, "", &mut stamps, crate::paths::PAYLOAD_DEPTH)?;
-        let mut verified = BTreeSet::new();
+        let mut verified = Resume::default();
         for (path, stamp) in &stamps {
             self.tx.verify()?;
             let name = format!("files/{path}");
             let (size, hash) = expected.get(&name).ok_or(BAD)?;
+            if stamp.len < *size {
+                let Some(file) = source(path)? else {
+                    return Ok(None);
+                };
+                if !matches_prefix(payload.read_path(path)?, *stamp, file, self.tx)? {
+                    return Ok(None);
+                }
+                verified.prefixes.insert(name, *stamp);
+                continue;
+            }
             if stamp.len != *size || hex_digest(sha(payload.read_path(path)?)?) != *hash {
                 return Ok(None);
             }
-            verified.insert(name);
+            verified.complete.insert(name);
         }
         let stable = || {
             self.tx.verify()?;
@@ -234,7 +280,7 @@ impl Target<'_> {
             if items.is_empty() {
                 return Ok(Some(verified));
             }
-            ensure(verified.len() == expected.len())?;
+            ensure(verified.complete.len() == expected.len())?;
             let sizes: Vec<_> = expected.values().map(|(size, _)| *size).collect();
             let layout = rlq_repair::Layout::new(&sizes).map_err(|_| BAD)?;
             let mut streams = BTreeMap::new();
@@ -261,14 +307,18 @@ impl Target<'_> {
                 .child(&retained)?
                 .checked_data_tree(&streams)?;
         }
-        ensure(verified.len() == expected.len())?;
+        ensure(verified.complete.len() == expected.len())?;
         stable()?;
         stage.mkdir("repair")?;
         stable()?;
         Ok(Some(verified))
     }
 
-    pub fn work(&self, expected: &BTreeMap<String, (u64, String)>) -> Result<Work> {
+    pub fn work(
+        &self,
+        expected: &BTreeMap<String, (u64, String)>,
+        source: impl Fn(&str) -> Result<Option<File>>,
+    ) -> Result<Work> {
         self.tx.verify()?;
         self.local.controlled()?;
         let key = self.work_key();
@@ -297,7 +347,7 @@ impl Target<'_> {
                 let stage = self.vault.staging.child(&job.to_string())?;
                 stage.controlled()?;
                 ensure(stage.identity().inode == inode)?;
-                if let Some(verified) = self.resume_payload(&stage, expected)? {
+                if let Some(verified) = self.resume_payload(&stage, expected, source)? {
                     return Ok(Work {
                         job,
                         stage,
@@ -345,7 +395,7 @@ impl Target<'_> {
         Ok(Work {
             job,
             stage,
-            verified: BTreeSet::new(),
+            verified: Resume::default(),
         })
     }
 
@@ -545,6 +595,129 @@ mod tests {
         let verified = inspect(&dst, &local, &rep)?;
         ensure(verified.intact())?;
         Ok(verified.pin)
+    }
+
+    #[test]
+    fn resume_short_private_payload() -> Test {
+        use std::cell::Cell;
+        let tmp = std::env::temp_dir().join(Uuid::now_v7().to_string());
+        fs::DirBuilder::new().mode(0o700).create(&tmp)?;
+        let root = Directory::trusted(File::open(&tmp)?)?;
+        let local = root.mkdir("local")?;
+        let key = local.identity_key(true)?;
+        let host = local.local_id(true)?;
+        let a = Vault::create(&root, "a", "First", &key, b"test")?;
+        let b = Vault::create(&root, "b", "Second", &key, b"test")?;
+        let src = root.mkdir("input")?;
+        let bytes = vec![37u8; (8 << 20) + 53];
+        src.mkdir("data")?.put_new("weights.part", &bytes)?;
+        let plan = Inventory::scan(&src)?;
+        let count = Cell::new(0u64);
+        let reject = |step| {
+            if let TransferStep::Payload(n) = step {
+                ensure(count.get() + n <= 8 << 20)?;
+                count.set(count.get() + n);
+            }
+            Ok(())
+        };
+        let meter = |step| {
+            if let TransferStep::Payload(n) = step {
+                count.set(count.get() + n);
+            }
+            Ok(())
+        };
+        let partial = |v: &Vault| -> Result<File> {
+            let entries = v.staging.entries()?;
+            ensure(entries.len() == 1)?;
+            v.staging
+                .child(&entries.first().ok_or(BAD)?.0)?
+                .read_path("files/data/weights.part")
+        };
+        assert!(archive_tracked(&a, &local, host, &src, &plan, "demo", &reject).is_err());
+        let first = partial(&a)?;
+        let original = Stamp::read(&first)?;
+        assert_eq!(original.len, 8 << 20);
+        first.try_lock()?;
+        assert!(archive_tracked(&a, &local, host, &src, &plan, "demo", &meter).is_err());
+        first.unlock()?;
+        assert_eq!(Stamp::read(&first)?, original);
+        assert!(a.models.entries()?.is_empty());
+        count.set(0);
+        let sealed = archive_tracked(&a, &local, host, &src, &plan, "demo", &meter)?;
+        assert_eq!(count.get(), 53);
+        let dir = a.models.child("demo")?.child(&sealed.leaf)?;
+        let file = dir.read_path("files/data/weights.part")?;
+        assert_eq!(Stamp::read(&file)?.inode, original.inode);
+        let check = inspect(&a, &local, &dir)?;
+        assert!(check.intact());
+        let copy = |transfer: Transfer<'_>| {
+            replicate_tracked(
+                (&a, &dir),
+                &[],
+                &b.writer(host)?,
+                &local,
+                (&check, None, None),
+                ("demo", &sealed.leaf),
+                transfer,
+            )
+        };
+        count.set(0);
+        assert!(copy(&reject).is_err());
+        let staged = partial(&b)?;
+        let old = Stamp::read(&staged)?;
+        assert_eq!(old.len, 8 << 20);
+        // A short write can stop inside a block.
+        let entry = b.staging.entries()?.first().ok_or(BAD)?.0.clone();
+        let path = tmp
+            .join("b/.reliquary/staging")
+            .join(entry)
+            .join("files/data/weights.part");
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)?
+            .set_len(old.len - 19)?;
+        let held = tmp.join("held");
+        let swap = |step| {
+            if let TransferStep::Payload(_) = step
+                && !held.exists()
+            {
+                fs::rename(&path, &held)?;
+                fs::write(&path, b"replacement")?;
+            }
+            Ok(())
+        };
+        assert!(copy(&swap).is_err());
+        assert_eq!(fs::read(&path)?, b"replacement");
+        assert_eq!(fs::metadata(&held)?.len(), old.len - 19);
+        assert!(b.models.entries()?.is_empty());
+        fs::remove_file(&path)?;
+        fs::rename(held, &path)?;
+        count.set(0);
+        copy(&meter)?;
+        assert_eq!(count.get(), 72);
+        let dest = b.models.child("demo")?.child(&sealed.leaf)?;
+        assert_eq!(
+            Stamp::read(&dest.read_path("files/data/weights.part")?)?.inode,
+            old.inode
+        );
+        assert!(inspect(&b, &local, &dest)?.intact());
+        assert!(a.staging.entries()?.is_empty() && b.staging.entries()?.is_empty());
+        // A short mismatched prefix remains untouched in its original job.
+        count.set(0);
+        assert!(archive_tracked(&a, &local, host, &src, &plan, "other", &reject).is_err());
+        let job = a.staging.entries()?.first().ok_or(BAD)?.0.clone();
+        let bad = tmp
+            .join("a/.reliquary/staging")
+            .join(job)
+            .join("files/data/weights.part");
+        fs::write(&bad, b"unknown")?;
+        count.set(0);
+        let other = archive_tracked(&a, &local, host, &src, &plan, "other", &meter)?;
+        assert_eq!(count.get(), bytes.len() as u64);
+        assert_eq!(fs::read(&bad)?, b"unknown");
+        assert!(inspect(&a, &local, &a.models.child("other")?.child(&other.leaf)?)?.intact());
+        fs::remove_dir_all(tmp)?;
+        Ok(())
     }
 
     #[test]

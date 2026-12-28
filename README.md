@@ -77,6 +77,15 @@ target/release/rlq list
 target/release/rlq check sample --no-repair
 ```
 
+If a local save or a copy from an intact model stops midway through a
+file, review the same operation again. With the original profile and
+unchanged source, the writer compares the staged prefix byte for byte
+and appends only the missing suffix under an exclusive file lock.
+A mismatch keeps the old staging folder separate and starts a new one.
+A damaged source can require out-of-order reconstruction, so its short
+outputs are never treated as sequential prefixes. Allow room for a full
+retry even when reusing bytes.
+
 If a save or copy stops while writing recovery data, review and approve
 the same operation again. With the same private profile and unchanged
 input, the writer can recheck and reuse the staged payload files. It

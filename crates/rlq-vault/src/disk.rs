@@ -872,7 +872,12 @@ pub fn archive_locked(
         job,
         stage,
         verified,
-    } = target(leaf)?.work(&expected_files)?;
+    } = target(leaf)?.work(&expected_files, |path| {
+        let (stamp, _) = plan.files.get(path).ok_or(BAD)?;
+        let f = source.read_path(plan.mapping.get(path).map_or(path, String::as_str))?;
+        ensure(Stamp::read(&f)? == plan.source_stamp(path, *stamp))?;
+        Ok(Some(f))
+    })?;
     let payload = stage.child("files")?;
     let repair = stage.child("repair")?;
     let mut files = Vec::new();
@@ -885,7 +890,22 @@ pub fn archive_locked(
         ensure(Stamp::read(&f)? == physical)?;
         let hex = hex_digest(*hash);
         let full = format!("files/{path}");
-        if !verified.contains(&full) {
+        if let Some(mut prefix) = verified.prefixes.get(&full).copied() {
+            let mut f = f;
+            f.seek(SeekFrom::Start(prefix.len))?;
+            let mut buf = Vec::new();
+            buf.try_reserve_exact(8 << 20)
+                .map_err(|_| Failure::io(io::ErrorKind::OutOfMemory))?;
+            while prefix.len < stamp.len {
+                tx.verify()?;
+                let n = (stamp.len - prefix.len).min(8 << 20);
+                buf.resize(n as usize, 0);
+                f.read_exact(&mut buf)?;
+                transfer(TransferStep::Payload(n))?;
+                prefix = payload.append_payload(path, prefix, &buf, || tx.verify())?;
+            }
+            ensure(Stamp::read(&f)? == physical && sha(payload.read_path(path)?)? == *hash)?;
+        } else if !verified.complete.contains(&full) {
             let mut remaining = 0u64;
             payload.copy_payload(path, f, physical, stamp.len, &hex, |n| {
                 transfer(TransferStep::Payload(n))?;
@@ -1582,7 +1602,14 @@ pub fn replicate_tracked(
         job,
         stage,
         verified,
-    } = publication.work(&expected_files)?;
+    } = publication.work(&expected_files, |path| {
+        // Damaged sources can emit out-of-order replacements, including
+        // holes. Their short outputs are never treated as sequential.
+        if !approved.intact() {
+            return Ok(None);
+        }
+        Ok(Some(dir.read_path(&format!("files/{path}"))?))
+    })?;
     let result = materialize(
         &reference,
         dir,
@@ -1621,15 +1648,15 @@ fn materialize(
     dir: &Directory,
     sources: &[Tree<'_>],
     reader: Option<Pages>,
-    (stage, verified, transfer): (&Directory, &BTreeSet<String>, Transfer<'_>),
+    (stage, verified, transfer): (&Directory, &publish::Resume, Transfer<'_>),
     seal: SealBytes,
     verify: impl Fn() -> Result<()>,
 ) -> Result<scan::Rescue> {
     let repair = stage.child("repair")?;
     let tree = Tree::open(dir)?;
-    let mut stamps = BTreeMap::new();
+    let mut stamps = verified.prefixes.clone();
     for p in reference.empty_paths() {
-        if !verified.contains(p) {
+        if !verified.complete.contains(p) {
             verify()?;
             stage.patch(p, None, 0, &[])?;
         }
@@ -1645,7 +1672,13 @@ fn materialize(
     let mut flush = |path: &str, start: u64, buf: &mut Vec<u8>| -> Result<()> {
         if !buf.is_empty() {
             verify()?;
-            let stamp = stage.patch(path, stamps.get(path).copied(), start, buf)?;
+            let stamp = if verified.prefixes.contains_key(path) {
+                let prior = *stamps.get(path).ok_or(BAD)?;
+                ensure(prior.len == start)?;
+                stage.append_payload(path, prior, buf, &verify)?
+            } else {
+                stage.patch(path, stamps.get(path).copied(), start, buf)?
+            };
             stamps.insert(path.to_owned(), stamp);
             #[cfg(test)]
             publish::crash("copy", "file");
@@ -1653,9 +1686,23 @@ fn materialize(
         }
         Ok(())
     };
-    let emit = |part: scan::Replacement<'_>| -> std::result::Result<(), scan::Error> {
-        if verified.contains(part.path) {
+    let emit = |mut part: scan::Replacement<'_>| -> std::result::Result<(), scan::Error> {
+        if verified.complete.contains(part.path) {
             return Ok(());
+        }
+        if let Some(prefix) = verified.prefixes.get(part.path) {
+            let skip = prefix
+                .len
+                .saturating_sub(part.offset)
+                .min(part.bytes.len() as u64);
+            part.bytes = part
+                .bytes
+                .get(skip as usize..)
+                .ok_or(scan::Error::Conflict)?;
+            if part.bytes.is_empty() {
+                return Ok(());
+            }
+            part.offset = part.offset.checked_add(skip).ok_or(scan::Error::Conflict)?;
         }
         if current != part.path
             || offset + pending.len() as u64 != part.offset
@@ -2058,7 +2105,9 @@ impl Proof {
             dir,
             &snapshots,
             reader,
-            (&stage, &BTreeSet::new(), &|step| writes.step(parent, step)),
+            (&stage, &publish::Resume::default(), &|step| {
+                writes.step(parent, step)
+            }),
             seal,
             active,
         )?;

@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through retained repair cleanup (D506). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through short payload recovery (D507). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2210,3 +2210,7 @@ After 0ec7c48 the crash regression reproduced replacement of an intact staged pa
 ### 1.5 Require signed selection and permanent approval for retained repair cleanup
 
 After cf1611d the crash fixture exercised missing and invalid receipts, foreign files, stale selections, a partial remainder and preservation of the published model. Both CLI names passed the opt-in RLQ_RETAINED_CLI_TEST trial including exact plan replay refusal after correcting the test placement of the global --apply-plan flag. Separate C07 two-window, terminal, export-tails and MSVC cross-target vault and no-default actions/CLI Clippy checks exited 0. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (365 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. The anonymous runtime release probe verified v1.2.0 and still reported 5 of 5 standard and 17 of 17 extended assets missing. Older unsigned staging, unrelated partial jobs, live integrations, native CI, physical trials and all gates remain outstanding.
+
+### 1.5 Resume verified short payloads in local saves and intact copies
+
+After e91fb5e the regression measured 8,388,661 bytes transferred instead of 53. Retries now transfer 53 bytes for that save and 72 for an unaligned copy. Lock contention, file replacement and incorrect prefixes were tested after correcting the replacement fixture to swap only once. The offline tests/payload_resume.py trial killed both 64 MiB operations, reopened twice and verified original inodes and final hashes after reusing 2,031,616 save bytes and 8,388,608 copy bytes. Backup, multi-rescue and seal rescue tests exited 0. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (366 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Full retry space is still required. Damaged-source partial recovery, native CI, hardware trials and gates remain open.
