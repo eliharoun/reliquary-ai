@@ -78,7 +78,7 @@ For an approved check store progress after each complete window in mutable state
 
 ## Recover from several damaged copies
 
-For standalone restoration, bind the source, evidence, donors and destination parent to the selected paths. Reopen the destination parent before staged payload writes. Recheck donor metadata, indexes and payload observations before the exclusive rename. Confirm the saved folder has the staged identity, scan it in full and recheck the named locations before reporting success. Leave interrupted staging untouched.
+For standalone restoration, bind the source, evidence, donors and destination parent to the selected paths. Keep the evidence folder outside the source and all donor folders. Do not put a supplying copy inside the evidence folder either. Check ancestry during preflight and at each location check through publication. Separate folders alone do not establish physical independence or prove the signer’s identity. Reopen the destination parent before staged payload writes. Recheck donor metadata, indexes and payload observations before the exclusive rename. Confirm the saved folder has the staged identity, scan it in full and recheck the named locations before reporting success. Leave interrupted staging untouched.
 
 Expose `reliquary check <model> --from <vault> --restore-to <healthy-vault>` with repeatable --from. This is a Costly change. Keep the source and donors read-only. Use an existing distinct destination vault or guide the user through a separately approved vault create. Reject aliases and warn if independence cannot be verified. A failing source requires a physically independent target. Use a resumable staged output and preserve the original seal.
 

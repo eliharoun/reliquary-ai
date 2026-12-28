@@ -1708,6 +1708,20 @@ pub struct RestorePaths<'a> {
     pub from: &'a [String],
     pub to: &'a std::path::Path,
 }
+// An exported reference cannot also be a subtree of a supplying copy,
+// or contain one. Check open ancestors even when path spellings differ.
+fn separate_evidence(
+    evidence: &Directory,
+    source: &Directory,
+    donors: &[(Directory, Check)],
+) -> Result<()> {
+    evidence.separate(source)?;
+    for (dir, _) in donors {
+        evidence.separate(dir)?;
+    }
+    Ok(())
+}
+
 impl RestorePaths<'_> {
     fn destination(&self, parent: &Directory) -> Result<()> {
         parent.controlled()?;
@@ -1721,6 +1735,7 @@ impl RestorePaths<'_> {
         donors: &[(Directory, Check)],
     ) -> Result<()> {
         ensure(self.from.len() == donors.len())?;
+        separate_evidence(evidence, source, donors)?;
         for (path, dir) in [(self.model, source), (self.evidence, evidence)]
             .into_iter()
             .chain(
@@ -1797,6 +1812,7 @@ impl Proof {
         check: &Check,
         donors: &[(Directory, Check)],
     ) -> Result<Option<Pages>> {
+        separate_evidence(evidence, dir, donors)?;
         ensure(
             check.pin == *self.reference.pin()
                 && !check.replicas.contains(&Replica::Altered)

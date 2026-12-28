@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through offline drill inventory checks (D476). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through restore evidence separation (D477). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2090,3 +2090,7 @@ Windows job 161696908577 failed the valid single-file control before the all-fil
 ### 2.9 Reject ambiguous model identities in Unix offline drills
 
 After e793940, tests/fit.py reproduced a duplicate-ID inspection. Both CLI names now refuse intact and damaged duplicate copies with exit 6 and no inspection or writes across established and fresh profiles. Mixed unrelated failures and tests/first_encounter.py passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (352 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, hardware and acceptance gates remain pending.
+
+### 1.12 Keep recovery evidence separate from supplying copies
+
+After 246a258, tests/kit_identity.py reproduced a successful preview with a donor underneath the external evidence. Both nested layouts now fail preview and apply with exit 6 and no writes. The separate 288-block donor restore took 0.82 seconds with expected byte counts. Portable verification and MSVC vault Clippy passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (352 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, hardware and gates remain pending.

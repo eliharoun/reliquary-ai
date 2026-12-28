@@ -114,6 +114,15 @@ def exercise(root):
     assert set(root.iterdir()) == before
     rescued = root/"donor-result"
     with_donor = [*minimal, "--from", donor, "--to", rescued]
+    # Evidence must remain separate from every copy supplying bytes.
+    for nested, original in [(no_index/"nested", donor), (donor/"nested", no_index)]:
+        shutil.copytree(original, nested)
+        selected = [nested if arg == original else arg for arg in with_donor]
+        before = {p:p.stat().st_mtime_ns for p in root.rglob("*")}
+        for flag in ("--dry-run", "--yes"):
+            run(*selected, flag, code=6)
+            assert before == {p:p.stat().st_mtime_ns for p in root.rglob("*")}
+        shutil.rmtree(nested)
     run(*with_donor, "--dry-run")
     assert not rescued.exists()
     assert run(*with_donor, "--yes")["intact"]
