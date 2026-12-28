@@ -208,6 +208,7 @@ fn screen_response(
 /// One reviewed transfer across all ranges and full streams. Even a short prefix consumed by
 /// access screening counts toward the cumulative payload allowance.
 pub struct Transfer {
+    job: uuid::Uuid,
     attempts: web::Attempts,
     delay: Option<u64>,
     budget: super::PayloadBudget,
@@ -215,11 +216,12 @@ pub struct Transfer {
     size: u64,
 }
 impl Transfer {
-    pub fn new(size: u64, allowance: u64) -> Result<Self> {
+    pub fn new(job: uuid::Uuid, size: u64, allowance: u64) -> Result<Self> {
         if size == 0 || allowance > size {
             return Err(Error::Invalid);
         }
         Ok(Self {
+            job,
             attempts: Default::default(),
             delay: None,
             budget: super::PayloadBudget {

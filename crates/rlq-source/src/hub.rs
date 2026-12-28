@@ -1166,12 +1166,13 @@ impl Snapshot {
         source: &mut impl RangeSource,
         poll: impl FnMut() -> Result<()>,
     ) -> Result<Staged> {
-        self.stage_reporting(parent, source, poll, |_, _, _| {})
+        self.stage_reporting(uuid::Uuid::now_v7(), parent, source, poll, |_, _, _| {})
     }
 
     /// Report one-based file number, aggregate durable high water and file verification.
     pub fn stage_reporting(
         &self,
+        job: uuid::Uuid,
         parent: &rlq_vault::fsx::Directory,
         source: &mut impl RangeSource,
         mut poll: impl FnMut() -> Result<()>,
@@ -1224,7 +1225,7 @@ impl Snapshot {
                 let mut sink = sub.part()?;
                 let previous = sink.present_end()?;
                 let transfer =
-                    super::transfer_reporting(file, source, &mut sink, &mut poll, |end| {
+                    super::transfer_reporting(job, file, source, &mut sink, &mut poll, |end| {
                         if end > high
                             && (high == 0 || end == file.size || end - high >= 64 * 1024 * 1024)
                         {

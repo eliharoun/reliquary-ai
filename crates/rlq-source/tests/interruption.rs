@@ -184,11 +184,11 @@ fn shortened_part_reuses_only_whole_verified_chunks() -> Result<(), Box<dyn std:
     let temp = Temp(path.canonicalize()?);
     let dir = Directory::absolute(&temp.0)?;
     let mut source = Source(vec![]);
-    for (size, expected) in [
-        (0, vec![0..BLOCK, BLOCK..SIZE]),
-        (SIZE - 1, std::iter::once(BLOCK..SIZE).collect()),
-        (SIZE, vec![]),
-        (BLOCK - 1, vec![0..BLOCK, BLOCK..SIZE]),
+    for (size, generation, expected) in [
+        (0, 2, vec![0..BLOCK, BLOCK..SIZE]),
+        (SIZE - 1, 3, std::iter::once(BLOCK..SIZE).collect()),
+        (SIZE, 3, vec![]),
+        (BLOCK - 1, 5, vec![0..BLOCK, BLOCK..SIZE]),
     ] {
         if size > 0 {
             fs::OpenOptions::new()
@@ -217,11 +217,56 @@ fn shortened_part_reuses_only_whole_verified_chunks() -> Result<(), Box<dyn std:
             "at {size}"
         );
         assert_eq!(source.0, expected);
+        let raw: serde_json::Value = serde_json::from_slice(&sink.sidecar()?.ok_or("checkpoint")?)?;
+        assert!(raw.pointer("/0/transfer").is_none());
+        let meta = raw.pointer("/1/transfer").ok_or("missing transfer")?;
+        assert_eq!(meta.get("generation"), Some(&serde_json::json!(generation)));
+        assert_eq!(meta.get("size"), Some(&serde_json::json!(SIZE)));
+        assert_eq!(
+            meta.get("revision").and_then(|v| v.as_str()),
+            Some(file.revision.as_str())
+        );
+        assert!(
+            rlq_vault::records::id(meta.get("job_id").and_then(|v| v.as_str()).ok_or("job")?)
+                .is_ok()
+        );
         assert_eq!(
             rlq_vault::records::digest(&fs::read(temp.0.join("data.part"))?),
             hash
         );
     }
+    let record = temp.0.join("data.part.json");
+    let mut original: serde_json::Value = serde_json::from_slice(&fs::read(&record)?)?;
+    for (key, bad) in [
+        ("generation", serde_json::json!(1)),
+        ("size", serde_json::json!(0)),
+        ("job_id", serde_json::json!("bad")),
+        ("revision", serde_json::json!("a".repeat(40))),
+        ("validator", serde_json::json!("0".repeat(64))),
+    ] {
+        let mut changed = original.clone();
+        *changed
+            .pointer_mut(&format!("/1/transfer/{key}"))
+            .ok_or("field")? = bad;
+        fs::write(&record, serde_json::to_vec(&changed)?)?;
+        source.0.clear();
+        assert_eq!(
+            transfer(&file, &mut source, &mut dir.part()?, || Ok(())),
+            Err(Error::Replan)
+        );
+        assert!(source.0.is_empty());
+    }
+    original
+        .get_mut(1)
+        .and_then(|v| v.as_object_mut())
+        .ok_or("last")?
+        .remove("transfer");
+    fs::write(&record, serde_json::to_vec(&original)?)?;
+    assert_eq!(
+        transfer(&file, &mut source, &mut dir.part()?, || Ok(())),
+        Ok(hash.clone())
+    );
+    assert!(source.0.is_empty());
     // Even when all the claimed bytes are missing, a stale identity must stop the transfer.
     fs::OpenOptions::new()
         .write(true)

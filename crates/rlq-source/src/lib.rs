@@ -173,6 +173,17 @@ pub struct Checkpoint {
     pub start: u64,
     pub end: u64,
     pub sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    transfer: Option<TransferRecord>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TransferRecord {
+    job_id: String,
+    revision: String,
+    validator: String,
+    size: u64,
+    generation: u64,
 }
 pub trait Sink {
     fn checkpoints(&self) -> Result<Vec<Checkpoint>>;
@@ -230,10 +241,11 @@ pub fn transfer(
     sink: &mut impl Sink,
     poll: impl FnMut() -> Result<()>,
 ) -> Result<String> {
-    transfer_reporting(file, source, sink, poll, |_| {})
+    transfer_reporting(uuid::Uuid::now_v7(), file, source, sink, poll, |_| {})
 }
 
 fn transfer_reporting(
+    job: uuid::Uuid,
     file: &RemoteFile,
     source: &mut impl RangeSource,
     sink: &mut impl Sink,
@@ -248,6 +260,9 @@ fn transfer_reporting(
             file,
             evidence,
             identity,
+            revision: &file.revision,
+            validator: records::digest(&serde_json::to_vec(evidence).map_err(|_| Error::Invalid)?),
+            job,
             size: file.size,
         },
         source,
@@ -260,6 +275,9 @@ struct Pinned<'a, F> {
     file: &'a F,
     evidence: &'a Evidence,
     identity: String,
+    revision: &'a str,
+    validator: String,
+    job: uuid::Uuid,
     size: u64,
 }
 fn transfer_pinned<F>(
@@ -273,15 +291,34 @@ fn transfer_pinned<F>(
         file,
         evidence,
         identity,
+        revision,
+        validator,
+        job,
         size,
     } = pinned;
+    let job_id = job.to_string();
+    records::id(&job_id).map_err(|_| Error::Invalid)?;
     let mut digests = FileDigests::new(size, evidence);
     let mut buf = vec![0; CHUNK as usize];
     let mut start = 0u64;
     let limit = sink.stored_limit()?;
     let mut claimed = 0;
+    let mut generation = 0u64;
     for part in sink.checkpoints()? {
         poll()?;
+        generation = generation.checked_add(1).ok_or(Error::Invalid)?;
+        if let Some(previous) = part.transfer {
+            if records::id(&previous.job_id).is_err()
+                || previous.revision != revision
+                || previous.validator != validator
+                || previous.size != size
+                || previous.generation < generation
+                || previous.generation == u64::MAX
+            {
+                return Err(Error::Replan);
+            }
+            generation = previous.generation;
+        }
         if part.identity != identity
             || part.start != claimed
             || part.end <= claimed
@@ -308,6 +345,10 @@ fn transfer_pinned<F>(
     }
     while start < size {
         poll()?;
+        generation = generation
+            .checked_add(1)
+            .filter(|n| *n < u64::MAX)
+            .ok_or(Error::Replan)?;
         let end = start.saturating_add(CHUNK).min(size);
         let bytes = buf
             .get_mut(..(end - start) as usize)
@@ -356,6 +397,13 @@ fn transfer_pinned<F>(
                 start,
                 end,
                 sha256: records::digest(bytes),
+                transfer: Some(TransferRecord {
+                    job_id: job_id.clone(),
+                    revision: revision.to_owned(),
+                    validator: validator.clone(),
+                    size,
+                    generation,
+                }),
             },
             bytes,
         )?;
@@ -472,6 +520,10 @@ impl Sink for rlq_vault::fsx::Part<'_> {
             || part.sha256 != records::digest(data)
         {
             return Err(Error::Invalid);
+        }
+        // One current binding per sidecar. Each range retains its digest.
+        for old in &mut parts {
+            old.transfer = None;
         }
         parts.push(part);
         let raw = serde_json::to_vec(&parts).map_err(|_| Error::Invalid)?;

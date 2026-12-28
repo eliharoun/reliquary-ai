@@ -218,11 +218,19 @@ def exercise(root,port):
     old=set(vault.rglob("web-pinned-*"))
     save("shortened",10)
     stage,=set(vault.rglob("web-pinned-*"))-old
+    checkpoint, = json.loads((stage/"data.part.json").read_bytes())
+    previous = checkpoint["transfer"]
+    assert previous["generation"]==1 and previous["size"]==len(data)
+    assert previous["revision"]==digest and previous["validator"]==sha256(tag.encode()).hexdigest()
+    assert previous["job_id"]==unfinished()[0]["operation_id"]
     with (stage/"data.part").open("r+b") as partial:
         partial.truncate(chunk-1)
     mode="ok"
     requests.clear()
     assert save("shortened")["reused_bytes"]==0
+    first,last = json.loads((stage/"data.part.json").read_bytes())
+    assert "transfer" not in first and last["transfer"]["generation"]==3
+    assert last["transfer"]["job_id"]!=previous["job_id"]
     assert [r for _,r,_ in requests]==[f"bytes=0-{chunk-1}",f"bytes={chunk}-{len(data)-1}"]
     assert not unfinished()
     for name in ("sample","cut","ignore","corrupt","shortened"):

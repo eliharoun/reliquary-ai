@@ -172,6 +172,10 @@ def trial(root,server):
     pending, = run("list","--offline")["data"]["unfinished"]
     assert pending["action"] == "download"
     failed, = drive.rglob("failed-*/data.part")
+    checkpoint, = json.loads(failed.with_name("data.part.json").read_bytes())
+    evidence = json.dumps({"Sha256":sha256(body(REPOS[1])).hexdigest()},separators=(",",":")).encode()
+    assert checkpoint["transfer"] == dict(job_id=pending["operation_id"],revision=REV,
+        size=len(body(REPOS[1])),generation=1,validator=sha256(evidence).hexdigest())
     assert failed.read_bytes()==bytes(len(REPOS[1]))
     assert [p.read_bytes() for p in (drive/"models").glob("*/*/files/sample.bin")]==[body(REPOS[0])]
     c = json.loads((root/"state/drives.json").read_bytes())

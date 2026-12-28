@@ -2290,6 +2290,7 @@ impl Context {
                 let tx = v.guarded_writer(host, &verify)?;
                 let mut retry = false;
                 let mut transfer = rlq_source::hub::direct::Transfer::new(
+                    id,
                     p.download_bytes,
                     p.web_retry_bytes.ok_or(Fault::Changed)?,
                 )
@@ -2547,6 +2548,7 @@ impl Context {
                     };
                     let staged = snapshot
                         .stage_reporting(
+                            download_id,
                             &v.staging,
                             &mut hub,
                             || {

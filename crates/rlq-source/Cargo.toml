@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+uuid = {version = "1", features = ["v7"]}
 rlq-vault = {path="../rlq-vault"}
 rlq-model = {path="../rlq-model"}
 sha1 = "0.11"

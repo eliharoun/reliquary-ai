@@ -171,6 +171,9 @@ impl FileSource {
             evidence: &Evidence::Sha256(reference.to_owned()),
             size: self.size,
             identity: self.checkpoint_id(reference)?,
+            revision: reference,
+            validator: self.validator().ok_or(Error::Invalid)?,
+            job: transfer.job,
         };
         let mut ranges = Ranges {
             source: self,
