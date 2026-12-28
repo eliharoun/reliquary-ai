@@ -5,43 +5,8 @@ use rlq_fit::{Hardware, estimate};
 use rlq_model::{Candidate, Role};
 use std::collections::BTreeMap;
 
-// Only compare estimates from the same inventory and hardware snapshot.
-// Each confirmed model has at most one declared entry. Keep the two
-// smallest per context so an archive row can exclude its own model.
-fn suggest_smaller(rows: &mut [FitRow]) {
-    let mut choices = BTreeMap::<u64, Vec<SmallerModel>>::new();
-    for row in rows.iter() {
-        let Some(e) = &row.estimate else { continue };
-        if !matches!(row.chat_input, ChatInput::Declared)
-            || e.qualified
-            || e.rating == rlq_fit::Rating::TooLarge
-        {
-            continue;
-        }
-        let list = choices.entry(e.context).or_default();
-        list.push(SmallerModel {
-            model_id: row.model_id.clone(),
-            name: row.name.clone(),
-            context: e.context,
-            minimum_bytes: e.minimum_bytes,
-        });
-        list.sort_unstable_by(|a, b| {
-            (a.minimum_bytes, &a.model_id).cmp(&(b.minimum_bytes, &b.model_id))
-        });
-        list.truncate(2);
-    }
-    for row in rows {
-        if let Some(e) = &row.estimate
-            && e.rating == rlq_fit::Rating::TooLarge
-            && let Some(list) = choices.get(&e.context)
-        {
-            row.smaller_model = list
-                .iter()
-                .find(|c| c.model_id != row.model_id && c.minimum_bytes < e.minimum_bytes)
-                .cloned();
-        }
-    }
-}
+#[cfg(test)]
+use crate::fit::suggest_smaller;
 
 impl Context {
     pub fn fit_listing(
@@ -53,15 +18,7 @@ impl Context {
         placement: Option<&str>,
         input: impl std::io::Read,
     ) -> Result<FitReport> {
-        let data = rlq_fit::read_listing(input).map_err(|_| Fault::DeviceListing)?;
-        let host = match (on, placement) {
-            (Some(description), None) => Hardware::from_listing(description, device, &data),
-            (None, Some(kind)) => Hardware::detect()
-                .map_err(|_| Fault::Unsupported)?
-                .with_listing(kind, device, &data),
-            _ => return Err(Fault::DeviceListing),
-        }
-        .map_err(|_| Fault::DeviceListing)?;
+        let host = crate::fit::listing_host(on, device, placement, input)?;
         let mut report = self.fit_on(selector, context, host, true)?;
         if on.is_none() {
             report.supplied_device = Some(device.to_owned());
@@ -74,10 +31,7 @@ impl Context {
         on: Option<&str>,
         context: Option<u64>,
     ) -> Result<FitReport> {
-        let host = match on {
-            Some(s) => Hardware::parse(s).map_err(|_| Fault::HardwareDescription)?,
-            None => Hardware::detect().map_err(|_| Fault::Unsupported)?,
-        };
+        let host = crate::fit::host(on)?;
         self.fit_on(selector, context, host, on.is_some())
     }
     fn fit_on(
@@ -106,174 +60,27 @@ impl Context {
             {
                 return Err(Fault::Changed);
             }
-            let files = reference
-                .manifest()
-                .data
-                .get("files")
-                .and_then(|a| a.as_array())
-                .ok_or(Fault::Damage)?;
-            // Metadata is descriptive only. A chat declaration cannot
-            // stand in for a fresh byte check or a verified runtime.
-            let field = |path: &str| {
-                reference
-                    .manifest()
-                    .data
-                    .pointer(path)
-                    .and_then(|x| x.as_str())
-            };
-            let chat_input = |primary: Option<(&str, &rlq_model::Facts)>| {
-                if !model.confirmed {
-                    return ChatInput::Unconfirmed;
-                }
-                let Some((path, facts)) = primary else {
-                    return ChatInput::ArchiveOnly;
-                };
-                if field("/variant/purpose") != Some("ready")
-                    || field("/variant/entry").and_then(|v| v.strip_prefix("files/")) != Some(path)
-                {
-                    return ChatInput::ArchiveOnly;
-                }
-                if field("/capabilities/chat") == Some("incomplete")
-                    || !facts.tokenizer
-                    || !facts.template
-                {
-                    return ChatInput::Incomplete;
-                }
-                ChatInput::Declared
-            };
-            let mut sizes = BTreeMap::new();
-            let mut shards = rlq_model::ShardNames::default();
-            let mut auxiliary_files = 0;
-            let mut other_files = 0;
-            let mut aux = 0u64;
-            let mut candidates = Vec::new();
-            let mut other = 0u64;
-            for item in files {
-                let path = item
-                    .get("path")
-                    .and_then(|p| p.as_str())
-                    .ok_or(Fault::Damage)?;
-                let len = item
-                    .get("size")
-                    .and_then(|v| v.as_u64())
-                    .ok_or(Fault::Damage)?;
-                let relative = path.strip_prefix("files/").ok_or(Fault::Damage)?;
-                let facts = if relative.to_ascii_lowercase().ends_with(".gguf") {
+            crate::fit::append_rows(
+                &mut estimates,
+                model,
+                &reference.manifest().data,
+                context,
+                &host,
+                |path, len| {
                     let file = dir.read_path(path)?;
                     let stamp = rlq_vault::fsx::Stamp::read(&file)?;
                     let (facts, names) =
                         rlq_model::gguf_named(&file).map_err(|_| Fault::Unsupported)?;
-                    if rlq_model::role(relative, Some(&facts)) == Role::Weights {
-                        shards.observe(relative, names).map_err(|_| Fault::Damage)?;
-                    }
                     if stamp.len != len || rlq_vault::fsx::Stamp::read(&file)? != stamp {
                         return Err(Fault::Changed);
                     }
-                    Some(facts)
-                } else {
-                    None
-                };
-                match rlq_model::role(relative, facts.as_ref()) {
-                    Role::Weights => {
-                        if let Some(facts) = facts {
-                            sizes.insert(
-                                relative,
-                                (len, candidates.len(), facts.nonstandard_attention),
-                            );
-                            candidates.push(Candidate {
-                                path: relative,
-                                facts,
-                            });
-                        } else {
-                            other_files += 1;
-                            other = other.checked_add(len).ok_or(Fault::Invalid)?;
-                        }
-                    }
-                    Role::Projector | Role::Helper | Role::Adapter | Role::Base => {
-                        auxiliary_files += 1;
-                        aux = aux.checked_add(len).ok_or(Fault::Invalid)?
-                    }
-                    Role::Ambiguous => return Err(Fault::Invalid),
-                    _ => (),
-                }
-            }
-            let variants = rlq_model::variants(&candidates).map_err(|_| Fault::Damage)?;
-            for variant in variants {
-                let (bytes, nonstandard) = variant
-                    .paths
-                    .iter()
-                    .try_fold((0u64, false), |(sum, flag), path| {
-                        let (len, _, unusual) = sizes.get(path)?;
-                        Some((sum.checked_add(*len)?, flag || *unusual))
-                    })
-                    .ok_or(Fault::Invalid)?;
-                let primary = variant.paths.first().ok_or(Fault::Invalid)?;
-                let index = sizes.get(primary).ok_or(Fault::Damage)?.1;
-                let facts = &mut candidates.get_mut(index).ok_or(Fault::Damage)?.facts;
-                facts.nonstandard_attention |= nonstandard;
-                let context_exceeded = context
-                    .zip(facts.context)
-                    .filter(|(requested, maximum)| requested > maximum)
-                    .map(|(requested, maximum)| ContextExceeded { requested, maximum });
-                let result = if context_exceeded.is_some() {
-                    None
-                } else {
-                    Some(
-                        estimate(bytes, aux, Some(facts), context, &host)
-                            .map_err(|_| Fault::Invalid)?,
-                    )
-                };
-                estimates.push(FitRow {
-                    smaller_model: None,
-                    context_exceeded,
-                    weight_files: variant.paths.len(),
-                    auxiliary_files,
-                    chat_input: chat_input(Some((primary, facts))),
-                    model_id: model.id.clone(),
-                    name: model.name.clone(),
-                    variant: Some((*primary).into()),
-                    estimate: result,
-                });
-            }
-            if other > 0 || candidates.is_empty() {
-                let result = if other == 0 {
-                    None
-                } else {
-                    Some(estimate(other, aux, None, context, &host).map_err(|_| Fault::Invalid)?)
-                };
-                estimates.push(FitRow {
-                    smaller_model: None,
-                    weight_files: other_files,
-                    auxiliary_files,
-                    context_exceeded: None,
-                    chat_input: chat_input(None),
-                    model_id: model.id,
-                    name: model.name,
-                    variant: None,
-                    estimate: result,
-                });
-            }
+                    Ok((facts, names))
+                },
+            )?;
             dir.verify()?;
         }
         v.unchanged()?;
-        if estimates.iter().all(|r| r.estimate.is_none())
-            && let Some(limit) = estimates
-                .iter()
-                .filter_map(|r| r.context_exceeded.as_ref())
-                .max_by_key(|r| r.maximum)
-        {
-            return Err(Fault::ContextExceeded(limit.clone()));
-        }
-        if selector.is_none() {
-            suggest_smaller(&mut estimates);
-        }
-        Ok(FitReport {
-            supplied_device: None,
-            hardware: host,
-            estimates,
-            hypothetical,
-            measured: false,
-        })
+        crate::fit::report(estimates, selector.is_none(), host, hypothetical)
     }
 }
 

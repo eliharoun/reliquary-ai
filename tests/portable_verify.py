@@ -38,6 +38,42 @@ def sample(root):
     return model, proof
 
 
+def windows_fit(root, build, env, snapshot):
+    # The signed metadata and two inert GGUF shards come from tests/fit.py.
+    fixture = json.loads(Path("tests/contracts/fit-v1.json").read_bytes())
+    vault = root / "fit"
+    model = vault / "models/sample/archive"
+    (vault / ".reliquary").mkdir(parents=True)
+    (model / "files").mkdir(parents=True)
+    (vault / ".reliquary/vault.json").write_bytes(fixture["vault"].encode())
+    (model / "model.json").write_bytes(fixture["model"].encode())
+    (model / "model.json.sig").write_bytes(fixture["sig"].encode())
+    for i in (1, 2):
+        name = f"model-0000{i}-of-00002.gguf"
+        (model / "files" / name).write_bytes(bytes.fromhex(fixture["files"][name]))
+    before = snapshot()
+    listing = b"2, 8192, 4096\n"
+    for alias in ("rlq.exe", "reliquary.exe"):
+        def invoke(*args, data=b"", status=0):
+            result = subprocess.run([(build / alias).resolve(), "--json", "fit", *args],
+                                    cwd=root, env=env, input=data, capture_output=True, timeout=30)
+            assert result.returncode == status, (result.returncode, result.stdout[:400])
+            assert snapshot() == before
+            return json.loads(result.stdout).get("data")
+        assert invoke("--list-devices-stdin", data=listing)["devices"][0]["id"] == "nvidia2"
+        args = ["--vault", vault, "sample", "--context", "512"]
+        for report in (invoke(*args), invoke(*args, "--on", "16GB Mac")):
+            row, = report["estimates"]
+            assert row["chat_input"] == "unconfirmed" and not report["measured"]
+            assert row["weight_files"] == 2 and row["estimate"]["weights_bytes"] == 712
+            assert row["estimate"]["context"] == 512
+        devices = ["--device-stdin", "nvidia2", "--device-memory", "dedicated"]
+        report = invoke(*args, *devices, data=listing)
+        assert report["hypothetical"] and report["supplied_device"] == "nvidia2"
+        invoke(*args, "--yes", status=2)
+        invoke("--remember", "--vault", vault, status=2)
+
+
 def exercise(root, build):
     model, proof = sample(root)
     binary = "rlq-recover.exe" if os.name == "nt" else "rlq-recover"
@@ -64,6 +100,7 @@ def exercise(root, build):
     assert clean["intact"] and clean["identity_sha256"] == IDENTITY and clean["pin"] == unknown["pin"]
     run("verify", *args[:-1], "0"*64, code=6)
     if os.name == "nt":
+        windows_fit(root, build, env, snapshot)
         blocked = run("restore", *args, "--to", root / "new", "--yes", code=2)
         assert blocked["code"] == "UNSUPPORTED"
         before = snapshot()

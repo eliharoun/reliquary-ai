@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through Windows drive error reporting (D462). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through connected Windows fit estimates (D463). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2034,3 +2034,7 @@ Reproduced the [macOS framework failure](https://github.com/eliharoun/reliquary-
 ### 1.4 Preserve Windows drive faults through read-only inspection
 
 Added a Windows-only round-trip test across snapshot, decoder and native I/O paths. Windows MSVC vault, actions and CLI cross-Clippy passed. The local Unix device_access test refused inaccessible payloads and indexes without writes. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (348 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native Windows execution, physical device failures and gates remain pending.
+
+### 2.2 Estimate fit on connected Windows vaults without execution
+
+The public synthetic sample contains two inert 356-byte GGUF shards from tests/fit.py and the public metadata from a disposable CLI import. No private key retained. The new F21 action test passed for size, context, device listing, missing and linked files and a change during the header visit. Windows cross-Clippy, Unix fit.py for both aliases with no writes, and portable_verify passed locally. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (349 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native Windows CLI execution, hardware and gates remain pending.

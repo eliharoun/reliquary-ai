@@ -263,21 +263,27 @@ pub fn portable_list(path: &std::path::Path, selector: Option<&str>) -> Result<s
 }
 
 #[cfg(any(unix, windows))]
+mod fit;
+#[cfg(any(unix, windows))]
+pub use fit::{SuppliedDevice, portable_fit};
+
+#[cfg(any(unix, windows))]
+fn unconfirmed_model(m: &rlq_vault::ListedRecord) -> Model {
+    Model {
+        id: m.pin.model.to_string(),
+        name: m.slug.clone(),
+        location: m.location.clone(),
+        content_id: m.pin.content.clone(),
+        total_bytes: m.bytes,
+        confirmed: false,
+    }
+}
+
+#[cfg(any(unix, windows))]
 fn connected(path: &std::path::Path) -> Result<(rlq_vault::Connected, Vec<Model>)> {
     export_path(path.to_str().ok_or(Fault::Invalid)?)?;
     let drive = rlq_vault::inventory_unconfirmed(path).map_err(evidence_error)?;
-    let models = drive
-        .records()
-        .iter()
-        .map(|m| Model {
-            id: m.pin.model.to_string(),
-            name: m.slug.clone(),
-            location: m.location.clone(),
-            content_id: m.pin.content.clone(),
-            total_bytes: m.bytes,
-            confirmed: false,
-        })
-        .collect();
+    let models = drive.records().iter().map(unconfirmed_model).collect();
     Ok((drive, models))
 }
 

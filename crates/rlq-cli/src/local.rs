@@ -534,29 +534,6 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     {
         return Err(Fault::Invalid);
     }
-    if matches!(
-        &o.command,
-        Some(Cmd::Fit {
-            list_devices_stdin: true,
-            ..
-        })
-    ) {
-        *action = "fit.devices";
-        if o.yes || o.permanently || o.dry_run || o.apply_plan.is_some() {
-            return Err(Fault::Invalid);
-        }
-        if io::stdin().is_terminal() {
-            return Err(Fault::DeviceListing);
-        }
-        return Ok((
-            0,
-            success(
-                "fit.devices",
-                json!(device_inventory(io::stdin().lock())?),
-                &[],
-            ),
-        ));
-    }
     #[cfg(feature = "mcp")]
     if let Some(Cmd::Job { plan_id }) = &o.command {
         *action = "job";

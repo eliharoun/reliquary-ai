@@ -150,6 +150,9 @@ kit-version = This vault requires a different reader. Use an independently verif
 help-windows = Reliquary-ai · Windows (experimental, read-only)
     Use an absolute drive path for each folder.
     rlq --vault DRIVE list [MODEL]
+    rlq --vault DRIVE fit [MODEL] [--context TOKENS] [--on DESCRIPTION]
+    rlq fit --list-devices-stdin
+    Fit estimates use unconfirmed headers and never run a model.
     rlq --vault DRIVE check MODEL --quick
     Quick checks compare file sizes without a previous full check.
     rlq --vault DRIVE check MODEL --no-repair

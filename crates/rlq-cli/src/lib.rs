@@ -5,8 +5,10 @@ mod presentation;
 use clap::{Parser, Subcommand};
 use rlq_actions::*;
 use serde_json::{Value, json};
+#[cfg(any(unix, windows))]
+use std::io::IsTerminal;
 #[cfg(unix)]
-use std::io::{IsTerminal, Read};
+use std::io::Read;
 use std::{
     io::{self, Write},
     path::PathBuf,
@@ -2285,6 +2287,64 @@ fn run_cli() -> ExitCode {
             }
             let report = verify_programs(o.vault.ok_or(Fault::Invalid)?, from, &verify_key)?;
             return Ok((0, success(action, json!(report), &[t("programs-boundary")])));
+        }
+        #[cfg(any(unix, windows))]
+        if matches!(
+            &o.command,
+            Some(Cmd::Fit {
+                list_devices_stdin: true,
+                ..
+            })
+        ) {
+            action = "fit.devices";
+            if o.kit.is_some() || o.yes || o.permanently || o.dry_run || o.apply_plan.is_some() {
+                return Err(Fault::Invalid);
+            }
+            if io::stdin().is_terminal() {
+                return Err(Fault::DeviceListing);
+            }
+            return Ok((
+                0,
+                success(
+                    "fit.devices",
+                    json!(device_inventory(io::stdin().lock())?),
+                    &[],
+                ),
+            ));
+        }
+        #[cfg(windows)]
+        if let Some(Cmd::Fit {
+            model,
+            on,
+            context,
+            device_stdin,
+            device_memory,
+            remember: false,
+            probe_nvidia: None,
+            nvidia_device: None,
+            list_devices_stdin: false,
+        }) = &o.command
+        {
+            action = "fit";
+            if o.yes || o.permanently || o.dry_run || o.apply_plan.is_some() || o.kit.is_some() {
+                return Err(Fault::Invalid);
+            }
+            let root = o.vault.as_deref().ok_or(Fault::Invalid)?;
+            let mut input = io::stdin().lock();
+            let supplied = match device_stdin {
+                Some(_) if input.is_terminal() || on.is_some() == device_memory.is_some() => {
+                    return Err(Fault::DeviceListing);
+                }
+                Some(id) => Some(SuppliedDevice {
+                    id,
+                    placement: device_memory.as_deref(),
+                    input: &mut input,
+                }),
+                None if device_memory.is_some() => return Err(Fault::Invalid),
+                None => None,
+            };
+            let report = portable_fit(root, model.as_deref(), on.as_deref(), *context, supplied)?;
+            return Ok((0, success(action, json!(report), &[])));
         }
         #[cfg(windows)]
         if let Some(Cmd::List {

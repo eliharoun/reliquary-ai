@@ -30,6 +30,23 @@ pub struct ListedRecord {
     metadata: Vec<Option<Stamp>>,
 }
 
+/// Only parsed header facts leave the read-only tree. These are not proof of integrity.
+pub struct HeaderView<'a>(&'a Tree<'a>);
+
+impl HeaderView<'_> {
+    pub fn gguf(&self, path: &str, size: u64) -> Result<(rlq_model::Facts, BTreeSet<String>)> {
+        ensure(path.starts_with("files/") && path.to_ascii_lowercase().ends_with(".gguf"))?;
+        let expected = self.0.files.get(path).ok_or(BAD)?;
+        ensure(expected.len == size)?;
+        let file = self.0.dir.read_path(path)?;
+        ensure(Stamp::read(&file)? == *expected)?;
+        let header =
+            rlq_model::gguf_named(&file).map_err(|_| Failure::io(io::ErrorKind::Unsupported))?;
+        ensure(Stamp::read(&file)? == *expected)?;
+        Ok(header)
+    }
+}
+
 pub struct Connected {
     path: std::path::PathBuf,
     root: Directory,
@@ -74,6 +91,45 @@ fn activity(journal: Option<&Directory>) -> Result<Vec<(String, Stamp)>> {
 }
 
 impl Connected {
+    /// Visit one model or the complete inventory with a single pair of
+    /// generation checks. Discard all estimates if the visit fails.
+    pub fn visit_headers<E: From<Failure>>(
+        &self,
+        selected: Option<&str>,
+        mut visit: impl FnMut(
+            &ListedRecord,
+            &records::Manifest,
+            HeaderView<'_>,
+        ) -> std::result::Result<(), E>,
+    ) -> std::result::Result<(), E> {
+        self.verify()?;
+        let mut found = false;
+        for entry in &self.records {
+            if selected.is_some_and(|id| id != entry.pin.model.to_string()) {
+                continue;
+            }
+            found = true;
+            let (slug, leaf) = entry.location.split_once('/').ok_or(BAD)?;
+            let group = self.models.child(slug)?;
+            let dir = group.child(leaf)?;
+            ensure(location(&group, &dir) == entry.observed)?;
+            let (reference, replicas) =
+                read_reference(&dir, entry.pin.vault, &self.public_key, None)?;
+            ensure(
+                !entry.altered
+                    && !replicas.contains(&Replica::Altered)
+                    && reference.pin() == &entry.pin
+                    && observations(&dir)? == entry.metadata,
+            )?;
+            let tree = Tree::open(&dir)?;
+            visit(entry, reference.manifest(), HeaderView(&tree))?;
+            tree.stable()?;
+            ensure(observations(&dir)? == entry.metadata)?;
+        }
+        ensure(selected.is_none() || found)?;
+        self.verify()?;
+        Ok(())
+    }
     pub fn records(&self) -> &[ListedRecord] {
         &self.records
     }
