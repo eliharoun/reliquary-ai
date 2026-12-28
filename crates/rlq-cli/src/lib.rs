@@ -2146,7 +2146,40 @@ fn output(value: &Value, json: bool, details: bool) -> String {
         lines.join("\n")
     }
 }
+// The Windows main stack can overflow in the debug build of the derived
+// command parser, even with no arguments. Keep Unix signal handling on main.
+#[cfg(any(windows, test))]
+fn with_cli_stack(run: fn() -> ExitCode) -> ExitCode {
+    match std::thread::Builder::new().stack_size(8 << 20).spawn(run) {
+        Ok(worker) => worker.join().unwrap_or(ExitCode::FAILURE),
+        Err(_) => ExitCode::FAILURE,
+    }
+}
+
+#[test]
+fn parse_from_small_entry_stack() -> std::io::Result<()> {
+    let entry = std::thread::Builder::new().stack_size(1 << 20).spawn(|| {
+        with_cli_stack(|| {
+            if Options::try_parse_from(["rlq"]).is_ok()
+                && Kit::try_parse_from(["rlq-recover", "verify", "sample"]).is_ok()
+            {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        })
+    })?;
+    assert_eq!(entry.join().ok(), Some(ExitCode::SUCCESS));
+    Ok(())
+}
+
 pub fn main() -> ExitCode {
+    #[cfg(windows)]
+    return with_cli_stack(run_cli);
+    #[cfg(not(windows))]
+    run_cli()
+}
+fn run_cli() -> ExitCode {
     #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
     if std::env::args_os()
         .skip(1)
@@ -2367,6 +2400,12 @@ fn restore(k: Kit) -> Result<(u8, Value)> {
     Ok((0, success("recovery.restore", data, &warnings)))
 }
 pub fn recover() -> ExitCode {
+    #[cfg(windows)]
+    return with_cli_stack(run_recovery);
+    #[cfg(not(windows))]
+    run_recovery()
+}
+fn run_recovery() -> ExitCode {
     let json = std::env::args_os().any(|a| a == "--json");
     let result = if std::env::args_os().any(|a| a == "--help" || a == "--version") {
         let key = if std::env::args_os().any(|a| a == "--version") {
