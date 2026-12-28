@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through damaged checkpoint recovery (D440). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through Windows transfer compilation (D441). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -1946,3 +1946,7 @@ After 72a7b6e the direct HEAD test reproduced another request to the local origi
 ### 1.6 Recover damaged ranges without discarding verified checkpoints
 
 After 6c9002a the initial direct trial requested a full stream. Disposable TLS trials passed for first, middle and last checkpoint damage across direct HTTPS and Hub, refusal, conflicting replacement bytes, exact request bounds, 16 MiB reuse, generation and sealed SHA-256. Direct resume, parallel faults and agent saves passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (344 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. The previous revision also passed native Linux static build and startup checks on two architectures. Hardware and gates remain pending.
+
+### 1.11 Scope direct checkpoint identity to the Unix writer
+
+After a63c97d the Windows Clippy regression from [the first run](https://github.com/eliharoun/reliquary-ai/actions/runs/52251202921/job/161582655308) is addressed in rlq-source. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (344 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Windows cross-Clippy exited 101 in aws-lc-sys without Windows C headers. Native verification, hardware and gates remain pending.

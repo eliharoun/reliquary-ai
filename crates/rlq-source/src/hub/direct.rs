@@ -217,6 +217,8 @@ fn screen_response(
 /// One reviewed transfer across all ranges and full streams. Even a short prefix consumed by
 /// access screening counts toward the cumulative payload allowance.
 pub struct Transfer {
+    // Only the Unix pinned writer persists a job ID in checkpoint metadata.
+    #[cfg(unix)]
     job: uuid::Uuid,
     attempts: web::Attempts,
     delay: Option<u64>,
@@ -225,12 +227,13 @@ pub struct Transfer {
     size: u64,
 }
 impl Transfer {
-    pub fn new(job: uuid::Uuid, size: u64, allowance: u64) -> Result<Self> {
+    pub fn new(_job: uuid::Uuid, size: u64, allowance: u64) -> Result<Self> {
         if size == 0 || allowance > size {
             return Err(Error::Invalid);
         }
         Ok(Self {
-            job,
+            #[cfg(unix)]
+            job: _job,
             attempts: Default::default(),
             delay: None,
             budget: super::PayloadBudget {
