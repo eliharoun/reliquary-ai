@@ -36,6 +36,13 @@ fn detached_evidence() -> Result<(), Box<dyn std::error::Error>> {
         fs::write(temp.join(name), data)?;
     }
     assert_eq!(verify_export(&temp)?, (pin, records::digest(&identity)));
+    // Checkout conversion must never change what the signed record binds.
+    let converted = std::str::from_utf8(sums)?.replace('\n', "\r\n");
+    assert_ne!(converted.as_bytes(), sums);
+    fs::write(temp.join("SHA256SUMS"), converted)?;
+    assert!(verify_export(&temp).is_err());
+    fs::write(temp.join("SHA256SUMS"), sums)?;
+    verify_export(&temp)?;
     for (name, data) in files {
         let file = temp.join(name);
         fs::write(&file, b"invalid")?;

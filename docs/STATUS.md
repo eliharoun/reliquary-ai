@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through macOS framework isolation tests (D457). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through byte-exact Windows evidence fixtures (D458). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2014,3 +2014,7 @@ A same-size payload change stayed unconfirmed in the quick test and failed the f
 ### 2.5 Run macOS isolation fixtures with framework Python
 
 Reproduced the [macOS framework failure](https://github.com/eliharoun/reliquary-ai/actions/runs/52257694153/job/161603692968) with Xcode Python 3.9.6. Both it and non-framework Python 3.12.11 passed tests/isolation.py with socket, file, DNS-SD and worker controls (0). Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (347 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Hosted verification, production runtime qualification, hardware and gates remain pending.
+
+### 1.4 Preserve signed checksum fixture bytes on Windows checkout
+
+[Windows at 740c393](https://github.com/eliharoun/reliquary-ai/actions/runs/52260815354/job/161613926228) passed the four timing tests and connected inventory but failed detached evidence. Git core.autocrlf=true expanded the sums fixture from 170 to 172 bytes. A disposable checkout now preserves all five seed files exactly. Evidence and six path tests passed locally. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (347 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native Windows confirmation, hardware and gates remain pending.

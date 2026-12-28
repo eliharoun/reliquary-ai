@@ -1,0 +1,2 @@
+# Parser inputs and signed-manifest fixtures must retain their exact bytes.
+/fuzz/seeds/** -text
