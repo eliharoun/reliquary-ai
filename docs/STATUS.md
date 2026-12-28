@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through supervised gateway CI isolation (D454). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through connected inventory revalidation (D455). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2002,3 +2002,7 @@ The [native Windows failure](https://github.com/eliharoun/reliquary-ai/actions/r
 ### 2.3 Close inherited runner descriptors before gateway socket tests
 
 The [ARM64](https://github.com/eliharoun/reliquary-ai/actions/runs/52257694153/job/161603692972) and [x86-64](https://github.com/eliharoun/reliquary-ai/actions/runs/52257694153/job/161603693025) Linux fixtures failed in rekey. Passing fd 9 from /dev/null directly reproduced the refusal locally (101). With the same fd supplied to the wrapper all 18 socket tests passed (0). Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (347 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Linux CI confirmation, hardware and gates remain pending.
+
+### 1.7 Recheck the connected inventory around model inspection
+
+Adding a duplicate record after selection reproduced a stale scan (101). The regression now rejects that change and an altered signature copy. Windows no-default cross-Clippy passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (347 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native Windows verification, hardware and gates remain pending.

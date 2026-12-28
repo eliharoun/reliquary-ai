@@ -27,6 +27,7 @@ pub struct ListedRecord {
     pub location: String,
     pub altered: bool,
     observed: Location,
+    metadata: Vec<Option<Stamp>>,
 }
 
 pub struct Connected {
@@ -34,6 +35,7 @@ pub struct Connected {
     root: Directory,
     control: Directory,
     models: Directory,
+    groups: Vec<(String, bool)>,
     descriptor: (Stamp, Vec<u8>),
     writer: Option<(Stamp, Vec<u8>)>,
     journal: Option<Directory>,
@@ -77,7 +79,33 @@ impl Connected {
     pub fn signer(&self) -> &str {
         &self.signer
     }
+    // Selection by name and duplicate-ID refusal depend on all records,
+    // including siblings whose payloads are never opened by this check.
+    fn verify_inventory(&self) -> Result<()> {
+        ensure(self.models.entries()? == self.groups)?;
+        let mut records = self.records.iter();
+        for (name, _) in &self.groups {
+            let group = self.models.child(name)?;
+            let leaves = group.entries()?;
+            for (leaf, folder) in &leaves {
+                let entry = records.next().ok_or(BAD)?;
+                ensure(*folder && entry.location == format!("{name}/{leaf}"))?;
+                let dir = group.child(leaf)?;
+                ensure(
+                    location(&group, &dir) == entry.observed
+                        && observations(&dir)? == entry.metadata
+                        && group.child(leaf)?.identity() == dir.identity(),
+                )?;
+            }
+            ensure(
+                self.models.child(name)?.identity() == group.identity()
+                    && group.entries()? == leaves,
+            )?;
+        }
+        ensure(records.next().is_none() && self.models.entries()? == self.groups)
+    }
     fn verify(&self) -> Result<()> {
+        self.verify_inventory()?;
         let root = Directory::absolute(&self.path)?;
         let control = root.child(".reliquary")?;
         ensure(
@@ -165,6 +193,7 @@ pub fn inventory_unconfirmed(path: &std::path::Path) -> Result<Connected> {
             ensure(current.identity() == dir.identity() && observations(&current)? == before)?;
             out.push(ListedRecord {
                 observed: location(&group, &dir),
+                metadata: before,
                 altered: replicas.contains(&Replica::Altered),
                 pin: reference.pin().clone(),
                 slug: slug.into(),
@@ -180,6 +209,7 @@ pub fn inventory_unconfirmed(path: &std::path::Path) -> Result<Connected> {
         root,
         control,
         models,
+        groups,
         descriptor: (stamp, raw),
         writer,
         journal,
@@ -187,7 +217,7 @@ pub fn inventory_unconfirmed(path: &std::path::Path) -> Result<Connected> {
         signer,
         records: out,
     };
-    ensure(observed.models.entries()? == groups && Stamp::read(&descriptor)? == stamp)?;
+    ensure(Stamp::read(&descriptor)? == stamp)?;
     observed.verify()?;
     Ok(observed)
 }

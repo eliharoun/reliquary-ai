@@ -84,7 +84,10 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     let check = portable_inspect(&root, "sample").map_err(|_| "scan")?;
     assert!(check.integrity_matches && !check.intact && !check.model.confirmed);
     assert!(matches!(check.fault(), Some(Fault::UnknownIdentity)));
+    let before = rlq_vault::inventory_unconfirmed(&root)?;
     fs::write(&copy, b"changed")?;
+    assert!(before.inspect(id).is_err());
+    drop(before);
     let changed = portable_inspect(&root, id).map_err(|_| "changed")?;
     assert!(matches!(changed.fault(), Some(Fault::Altered)));
     fs::write(&copy, sig)?;
@@ -116,11 +119,14 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     assert!(before.inspect(id).is_err());
     drop(before);
     assert!(portable_inspect(&root, id).is_ok());
+    let before = rlq_vault::inventory_unconfirmed(&root)?;
     let other = models.join("sample/duplicate");
     fs::create_dir(&other)?;
     fs::write(other.join("model.json"), record)?;
     fs::write(other.join("model.json.sig"), sig)?;
     assert!(list(None).is_err());
+    assert!(before.inspect(id).is_err());
+    drop(before);
     fs::remove_dir_all(root)?;
     Ok(())
 }
