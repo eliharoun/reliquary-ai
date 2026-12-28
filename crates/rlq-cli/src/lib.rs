@@ -2110,6 +2110,8 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
     let msg =
         if action == "ask" && !matches!(f, Fault::Unsupported | Fault::Damage | Fault::Cancelled) {
             t("ask-stop")
+        } else if action == "recovery.verify" && f == Fault::Altered {
+            t("proof-mismatch")
         } else if action == "recovery.verify" && f == Fault::Unsupported {
             t("kit-version")
         } else if action == "vault.kits"
@@ -2478,10 +2480,14 @@ fn run_cli() -> ExitCode {
             let fault = scan.fault().ok_or(Fault::UnknownIdentity)?;
             return Ok(inspection_error(scan, fault));
         }
-        #[cfg(windows)]
+        #[cfg(any(unix, windows))]
         if let Some(Cmd::Recovery {
-            action: Recovery::Verify { ref folder },
-        }) = o.command
+            action:
+                Recovery::Verify {
+                    folder,
+                    identity_sha256,
+                },
+        }) = &o.command
         {
             action = "recovery.verify";
             if o.yes || o.dry_run || o.permanently || o.apply_plan.is_some() || o.kit.is_some() {
@@ -2489,7 +2495,11 @@ fn run_cli() -> ExitCode {
             }
             return Ok((
                 0,
-                success(action, verify_evidence(folder)?, &[t("independent")]),
+                success(
+                    action,
+                    verify_evidence_against(folder, identity_sha256.as_deref())?,
+                    &[t("independent")],
+                ),
             ));
         }
         #[cfg(unix)]
@@ -2539,6 +2549,8 @@ enum Recovery {
     },
     Verify {
         folder: String,
+        #[arg(long)]
+        identity_sha256: Option<String>,
     },
 }
 

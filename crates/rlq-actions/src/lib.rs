@@ -199,11 +199,28 @@ fn export_path(folder: &str) -> Result<&std::path::Path> {
 }
 #[cfg(any(unix, windows))]
 pub fn verify_evidence(folder: &str) -> Result<serde_json::Value> {
+    verify_evidence_against(folder, None)
+}
+
+/// Compare the exact exported identity bytes without establishing local trust.
+#[cfg(any(unix, windows))]
+pub fn verify_evidence_against(folder: &str, expected: Option<&str>) -> Result<serde_json::Value> {
+    if let Some(hash) = expected {
+        validate_identity_digest(hash)?;
+    }
     let (pin, identity_sha256) =
         rlq_vault::verify_export(export_path(folder)?).map_err(evidence_error)?;
-    Ok(
-        serde_json::json!({"pin":pin,"identity_sha256":identity_sha256,"signature_valid":true,"identity_confirmed":false}),
-    )
+    if expected.is_some_and(|hash| hash != identity_sha256) {
+        return Err(Fault::Altered);
+    }
+    let mut report = serde_json::json!({"pin":pin,"identity_sha256":identity_sha256,"signature_valid":true,"identity_confirmed":false});
+    if expected.is_some() {
+        report
+            .as_object_mut()
+            .ok_or(Fault::Invalid)?
+            .insert("reference_matches".into(), true.into());
+    }
+    Ok(report)
 }
 
 #[cfg(any(unix, windows))]

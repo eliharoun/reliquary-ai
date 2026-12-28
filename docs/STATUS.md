@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through independent native preservation checks (D490). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through independent export digest comparison (D491). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2146,3 +2146,7 @@ After dccd9ad the portable listing regression failed on missing journal diagnost
 ### 1.1 Collect native preservation results independently of runtime failures
 
 After 2c77a73 the local YAML comparison initially failed on Cargo stopping early. Final comparison against the previous workflow preserved all 78 workspace command lines apart from the added flag and checked prerequisites and Bash syntax. Apple Silicon passed isolation.py with DNS still untested, standalone portable verification, the reordered preservation group including 288-block donor restoration in 0.82 seconds and the separate 18 socket tests. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (358 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native workflow behavior, Intel loader verification, hardware and all gates remain pending.
+
+### 1.8 Compare recovery exports against a separately retained identity digest
+
+After d9646bc the new option first returned INVALID_INPUT. Both aliases then passed tests/evidence_verify.py including malformed hashes, changed exact bytes, broken signatures, rejected write options, plain output and no local state. Adoption, backup_check and portable_verify passed locally. No-default actions and CLI MSVC Clippy passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (358 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native Windows testing, Intel loader verification, hardware and gates remain pending.

@@ -850,7 +850,13 @@ pub(super) fn render(data: &Value, details: bool) -> String {
     } else if data.get("signature_valid") == Some(&Value::Bool(true))
         && data.get("identity_sha256").is_some()
     {
-        let mut rows = vec![t("proof-status")];
+        let mut rows = vec![t(
+            if data.get("reference_matches") == Some(&Value::Bool(true)) {
+                "proof-match"
+            } else {
+                "proof-status"
+            },
+        )];
         for (pointer, label) in [
             ("/identity_sha256", "identity-sha256"),
             ("/pin/vault", "vault-id"),

@@ -91,7 +91,8 @@ help = Reliquary-ai · Local model archives
     undo | log | settings get
     recovery export-tails MODEL --to NEW_FOLDER
     recovery discard-tails MODEL_ID
-    recovery export MODEL --to FOLDER [--with-index] | recovery verify FOLDER
+    recovery export MODEL --to FOLDER [--with-index]
+    recovery verify FOLDER [--identity-sha256 HASH]
     recovery adopt MODEL_ID --evidence FOLDER --identity-sha256 HASH
 
     For an offline kit on creation or copy, add --kit PATH --kit-key KEY.
@@ -164,7 +165,7 @@ help-windows = Reliquary-ai · Windows (experimental, read-only)
     Reads all models offline. No launch or trust proof. Returns exit 6.
     rlq --vault DRIVE vault kits [--verify-key KEY [--id ID]]
     Use an independently trusted public key to check the signed archive.
-    rlq recovery verify EVIDENCE
+    rlq recovery verify EVIDENCE [--identity-sha256 HASH]
     rlq --vault DRIVE verify-programs --from FOLDER --verify-key KEY
     rlq-recover verify MODEL_FOLDER --evidence EVIDENCE
     Listing checks signed records only. Verify files with rlq-recover.
@@ -903,6 +904,8 @@ history-content = Content ID
 plan-recovery-adopt = Confirm one saved model on this computer
 identity-sha256 = SHA-256 of identity.json
 record-sha256 = SHA-256 of model.json
+proof-match = Signature valid. The identity file matches the supplied SHA-256. Local trust is unchanged.
+proof-mismatch = The identity file differs from the supplied SHA-256. Check your independently saved reference.
 proof-status = Signature valid. Confirm the identity against independent evidence.
 retain-identity = Keep this hash separately from the vault and recovery folder.
     A new computer can use it with recovery adopt to confirm this model.

@@ -370,7 +370,11 @@ originals for recovery. Registering the drive alone does not authorize repair.
 
 Keep the SHA-256 of `identity.json` printed at export time in a trusted
 location separate from both drives. The JSON field is `identity_sha256`.
-On a new computer you can compare it with `rlq recovery verify FOLDER`.
+On a new computer, replace HASH with your separately saved digest and run
+`rlq recovery verify FOLDER --identity-sha256 HASH`. A match returns exit 0
+and `reference_matches: true` in JSON. A mismatch returns exit 6. Without
+the option, the command prints the observed digest for manual comparison.
+Neither command changes local trust.
 Windows support for this read-only command is experimental. Use an absolute
 local path such as `C:\ReleaseRecords\Model`. Native Windows trials are
 pending. This checks the exported records only. It cannot confirm the

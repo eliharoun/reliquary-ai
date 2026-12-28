@@ -36,6 +36,9 @@ jobs:
         id: portable_verification
         if: ${{ !cancelled() && steps.offline_build.outcome == 'success' }}
         run: python3 -B tests/portable_verify.py
+      - name: Check independent recovery evidence with both CLI names
+        if: ${{ !cancelled() && steps.workspace_build.outcome == 'success' }}
+        run: python3 -B tests/evidence_verify.py
       - name: Install the private Cargo packages offline and test alias conflicts
         if: ${{ runner.os != 'Windows' && !cancelled() && steps.workspace_build.outcome == 'success' }}
         run: python3 -B tests/cargo_package.py

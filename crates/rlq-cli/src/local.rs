@@ -743,9 +743,6 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             | Some(Cmd::Log)
             | Some(Cmd::Settings {
                 action: None | Some(Setting::Get),
-            })
-            | Some(Cmd::Recovery {
-                action: Recovery::Verify { .. },
             }) => {
                 if o.yes || o.dry_run || stored.is_some() || o.permanently {
                     return Err(Fault::Invalid);
@@ -753,9 +750,6 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 let (id, data) = match &o.command {
                     Some(Cmd::Log) => ("log", json!({"history":history(&home)?.history})),
                     Some(Cmd::Settings { .. }) => ("settings.get", settings(&home)?),
-                    Some(Cmd::Recovery {
-                        action: Recovery::Verify { folder },
-                    }) => ("recovery.verify", verify_evidence(folder)?),
                     _ => ("vault.list", drive_history(&home, history(&home)?)?),
                 };
                 return Ok((0, success(id, data, &[])));
@@ -1357,8 +1351,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             action: Recovery::ExportTails { model, to },
         }) => Input::ExportTails { model, to },
         Some(Cmd::Recovery {
-            action: Recovery::Verify { folder },
-        }) => look!("recovery.verify", verify_evidence(&folder)?),
+            action: Recovery::Verify { .. },
+        }) => return Err(Fault::Invalid),
         None => {
             let p = stored.as_ref().ok_or(Fault::Invalid)?;
             let install = cfg!(feature = "mcp") && matches!(p.input, Input::InstallClient { .. });
