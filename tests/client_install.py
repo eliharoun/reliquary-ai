@@ -1,13 +1,14 @@
 """Install only in an explicitly isolated, owner-private client profile."""
 import fcntl
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import tomllib
 
-def trial(root):
-    cli=Path("target/debug/rlq").resolve()
+def trial(root, cli):
     vault=root/"vault & spaces"
     profile=root/"codex"
     profile.mkdir(mode=0o700)
@@ -26,6 +27,13 @@ def trial(root):
     def files():
         return {p:p.stat().st_mtime_ns for p in root.rglob("*")}
     before=files()
+    # Cargo may hard-link debug binaries to deps. Register only an independent
+    # installation and prove an alias prevents registration even at preview.
+    alias=cli.with_name("alias")
+    os.link(cli,alias)
+    assert run(*install,"--dry-run",code=6)["code"]=="CHECK_INCOMPLETE"
+    assert files()==before
+    alias.unlink()
     assert run(*install,code=4)["code"]=="NEEDS_APPROVAL"
     plan=run(*install,"--dry-run")
     assert before==files()
@@ -134,5 +142,8 @@ def trial(root):
     print("Private registration, changed plan and config, replay, existing server and linked-file refusal passed")
 
 if __name__=="__main__":
-    with tempfile.TemporaryDirectory() as tmp:
-        trial(Path(tmp).resolve())
+    build=Path("target/debug").resolve()
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir=build) as install:
+        program=Path(install)/"rlq"
+        shutil.copy(build/"rlq",program)
+        trial(Path(tmp).resolve(),program)

@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through MCP search scope checks (D447). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through client installer preflight tests (D448). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -1974,3 +1974,7 @@ After 4d72678 tests/portable_verify.py passed on Apple Silicon using the no-defa
 ### 4.1 Bind MCP search retries and cached replies to the session
 
 After cd40094 a private TLS server received a second search after vault replacement. A successful response could also become available when the original vault returned. tests/agent_search.py now checks both outcomes for vault and profile swaps. It passed alongside agent_save and all ten hub_scope cases. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (344 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. The cd40094 ARM64 Linux static job also passed the new offline archive test. Other native verification, hardware and gates remain pending.
+
+### 4.2 Test client configuration with an independently installed binary
+
+After ff46225 tests/client_install.py passed locally with a deliberate alias and both disposable clients. The [ARM64 runner](https://github.com/eliharoun/reliquary-ai/actions/runs/52254876683/job/161594499407) originally stopped before approval, consistent with the reproduced alias refusal. Format, policy, schema, three Clippy configurations, build, archive, formula, language, diff and cargo deny exited 0. Locked workspace tests exited 101 in the unrelated f25 stream cancellation assertion at forward.rs line 182, also seen on Linux x86_64. Workspace rerun, native installer verification, hardware and gates remain pending.
