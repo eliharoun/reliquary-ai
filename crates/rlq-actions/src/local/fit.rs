@@ -416,15 +416,7 @@ impl Context {
         let mut outcomes = vec![];
         let mut reads = disk::RunReads::new(&v);
         let mut copies = Vec::new();
-        let failed = |id: String| RunCheck {
-            inputs: None,
-            drive_read: None,
-            runtime: None,
-            model_id: id,
-            status: RunStatus::FailedVerification,
-            execution: false,
-            history: false,
-        };
+        let failed = RunCheck::failed;
         for (name, is_dir) in v.models.entries()? {
             if !is_dir {
                 outcomes.push(failed(String::new()));
@@ -523,27 +515,10 @@ impl Context {
                 row.drive_read = Some(read);
             }
         }
-        let recovery_kit = match (initial_kits, inventory()) {
-            (Ok(before), Ok(after)) if before == after && before.is_empty() => {
-                RecoveryKitStatus::Missing
-            }
-            (Ok(before), Ok(after)) if before == after => RecoveryKitStatus::Unverified,
-            _ => RecoveryKitStatus::Unreadable,
-        };
+        let final_kits = inventory();
         v.unchanged()?;
         generation.verify().map_err(|_| Fault::Changed)?;
-        outcomes.sort_by(|a, b| a.model_id.cmp(&b.model_id));
-        let isolation = rlq_engine::isolation::Evidence::untested(self.offline);
-        let protection = isolation.protection();
-        Ok(Drill {
-            recovery_kit,
-            offline: isolation.application_offline,
-            isolation_verified: protection == rlq_engine::isolation::Protection::Enforced,
-            isolation,
-            protection,
-            capability_passes: 0,
-            outcomes,
-        })
+        Ok(Drill::offline_report(outcomes, initial_kits, final_kits))
     }
 }
 enum ShrinkHost {

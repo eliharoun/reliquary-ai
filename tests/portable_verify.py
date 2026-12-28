@@ -121,6 +121,21 @@ def exercise(root, build):
             assert record["id"] == clean["pin"]["model"]
             assert data["unconfirmed_fingerprint"] == clean["pin"]["fingerprint"]
             assert not data["evidence"] and not data["protection"]
+            drill = [*command[:-1], "check", "--drill"]
+            for flags, code in [([], 6), (["--yes"], 2), (["--dry-run"], 2),
+                                (["--verify-key", "invalid"], 2)]:
+                proc = subprocess.run([*drill, *flags], cwd=root, env={k:v for k,v in env.items()
+                                      if k != "RELIQUARY_OFFLINE"}, capture_output=True,
+                                      stdin=subprocess.DEVNULL, timeout=30)
+                assert proc.returncode == code, (flags, proc.returncode)
+                if not flags:
+                    report = json.loads(proc.stdout)
+                    assert report["action"] == "check.drill" and not report["ok"]
+                    assert report["error"]["code"] == "DRILL_INCOMPLETE"
+                    scan = report["error"]["inspection"]
+                    assert scan["offline"] and not scan["isolation_verified"] and not scan["capability_passes"]
+                    assert scan["outcomes"] == [dict(model_id=record["id"], status="identity_unconfirmed",
+                                                      execution=False, history=False)]
             quick = [*command[:-1], "check", "sample", "--quick"]
             result = subprocess.run(quick, cwd=root, env=env, capture_output=True,
                                     stdin=subprocess.DEVNULL, timeout=30, check=True)
@@ -165,6 +180,12 @@ def exercise(root, build):
             assert failure["code"] == "CHECK_INCOMPLETE"
             assert failure["inspection"]["status"] == "changed"
             assert not failure["inspection"]["complete"]
+            result = subprocess.run([(build / alias).resolve(), "--vault", root / "vault",
+                                     "--json", "check", "--drill"], cwd=root, env=env,
+                                    capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+            assert result.returncode == 6
+            row, = json.loads(result.stdout)["error"]["inspection"]["outcomes"]
+            assert row["status"] == "failed_verification"
         assert snapshot() == before
     damage = run("verify", *args, code=6)["inspection"]
     assert not damage["intact"] and damage["damaged_blocks"] == 1 and damage["deficit"] == 0

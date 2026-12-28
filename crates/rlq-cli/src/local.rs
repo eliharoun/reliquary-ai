@@ -1507,10 +1507,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                         Some(key) => cx.drill_with_runtime(&key, engine_version.as_deref())?,
                         None => cx.drill()?,
                     };
-                    return Ok((
-                        6,
-                        json!({"schema":1,"action":"check.drill","ok":false,"error":{"code":"DRILL_INCOMPLETE","message":t("drill-incomplete"),"safe":t("safe"),"next":["rlq engines list"],"inspection":report},"warnings":[]}),
-                    ));
+                    return Ok(drill_result(report, "rlq engines list"));
                 }
                 let model = model.ok_or(Fault::Invalid)?;
                 *action = "check";

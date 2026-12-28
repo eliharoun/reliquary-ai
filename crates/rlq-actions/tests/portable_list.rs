@@ -88,7 +88,29 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     assert!(q.quick && q.complete && !q.model.confirmed);
     assert_eq!(q.status, Health::Unconfirmed);
     assert_eq!((q.unchanged, q.last_full), (None, None));
+    let drill = |status: &str, kits: &str| -> Result<(), Box<dyn std::error::Error>> {
+        let report = rlq_actions::portable_drill(&root).map_err(|_| "drill")?;
+        assert!(report.offline && !report.isolation_verified && report.capability_passes == 0);
+        assert_eq!(serde_json::json!(report.recovery_kit), kits);
+        assert_eq!(
+            serde_json::json!(report.outcomes),
+            serde_json::json!([
+                {"model_id":id, "status":status, "execution":false, "history":false}
+            ])
+        );
+        Ok(())
+    };
+    drill("identity_unconfirmed", "unreadable")?;
+    let recovery = root.join("recovery");
+    fs::create_dir(&recovery)?;
+    drill("identity_unconfirmed", "missing")?;
+    let kit = recovery.join(format!("kit-{}", "a".repeat(64)));
+    fs::create_dir(&kit)?;
+    drill("identity_unconfirmed", "unverified")?;
+    fs::rename(&kit, recovery.join("kit-private"))?;
+    drill("identity_unconfirmed", "unreadable")?;
     fs::write(&payload, vec![1; 65537])?;
+    drill("failed_verification", "unreadable")?;
     assert_eq!(quick()?.status, Health::Unconfirmed);
     assert!(matches!(
         portable_inspect(&root, id).map_err(|_| "scan")?.fault(),
@@ -100,6 +122,7 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     assert!(matches!(check.fault(), Some(Fault::UnknownIdentity)));
     let before = rlq_vault::inventory_unconfirmed(&root)?;
     fs::write(&copy, b"changed")?;
+    drill("failed_verification", "unreadable")?;
     assert_eq!(quick()?.status, Health::Changed);
     assert!(before.inspect(id).is_err());
     drop(before);
@@ -107,7 +130,14 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     assert!(matches!(changed.fault(), Some(Fault::Altered)));
     fs::write(&copy, sig)?;
     let before = rlq_vault::inventory_unconfirmed(&root)?;
-    fs::write(control.join("lock"), "changed")?;
+    let mut intervened = None;
+    let observed = before.visit_checks(|entry, check| {
+        assert_eq!(entry.pin.model.to_string(), id);
+        assert!(check.is_ok_and(|c| c.integrity_matches()));
+        intervened = Some(fs::write(control.join("lock"), "changed"));
+    });
+    intervened.ok_or("no full read")??;
+    assert!(observed.is_err());
     assert!(before.inspect(id).is_err());
     drop(before);
     let before = rlq_vault::inventory_unconfirmed(&root)?;
@@ -143,6 +173,7 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     assert!(list(None).is_err());
     assert!(before.inspect(id).is_err());
     assert!(before.quick_complete(id).is_err());
+    assert!(rlq_actions::portable_drill(&root).is_err());
     drop(before);
     fs::remove_dir_all(root)?;
     Ok(())

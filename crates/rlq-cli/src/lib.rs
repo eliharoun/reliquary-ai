@@ -1977,6 +1977,13 @@ fn success(action: &str, data: Value, warnings: &[String]) -> Value {
     json!({"schema":1,"action":action,"ok":true,"data":data,"warnings":warnings})
 }
 #[cfg(any(unix, windows))]
+fn drill_result(report: Drill, next: &str) -> (u8, Value) {
+    (
+        6,
+        json!({"schema":1,"action":"check.drill","ok":false,"error":{"code":"DRILL_INCOMPLETE","message":t("drill-incomplete"),"safe":t("safe"),"next":[next],"inspection":report},"warnings":[]}),
+    )
+}
+#[cfg(any(unix, windows))]
 fn quick_result(q: QuickInspection) -> (u8, Value) {
     if q.incomplete_scan || matches!(q.status, Health::Changed | Health::UnresolvedFault) {
         let (code, mut e) = error("check", Fault::Storage);
@@ -2404,6 +2411,24 @@ fn run_cli() -> ExitCode {
             let root = o.vault.as_deref().ok_or(Fault::Invalid)?;
             let data = portable_list(root, model.as_deref())?;
             return Ok((0, success(action, data, &[])));
+        }
+        #[cfg(windows)]
+        if let Some(Cmd::Check {
+            drill: true,
+            verify_key,
+            engine_version,
+            ..
+        }) = &o.command
+        {
+            action = "check.drill";
+            if o.yes || o.permanently || o.dry_run || o.apply_plan.is_some() || o.kit.is_some() {
+                return Err(Fault::Invalid);
+            }
+            if verify_key.is_some() || engine_version.is_some() {
+                return Err(Fault::Unsupported);
+            }
+            let report = portable_drill(o.vault.as_deref().ok_or(Fault::Invalid)?)?;
+            return Ok(drill_result(report, "rlq --help"));
         }
         #[cfg(windows)]
         if let Some(Cmd::Check {

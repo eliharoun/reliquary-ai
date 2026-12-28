@@ -30,3 +30,17 @@ fn bounded(d: &Directory, name: &str, limit: u64) -> Result<(Vec<u8>, Stamp)> {
     }
     Ok((bytes, stamp))
 }
+
+const MAX_INSTALLED: usize = 256;
+pub(crate) fn installed_ids(recovery: &Directory) -> Result<Vec<String>> {
+    let mut ids = Vec::new();
+    for (name, dir) in recovery.entries()? {
+        if let Some(id) = name.strip_prefix("kit-") {
+            if !dir || !records::hex(id, 64) || ids.len() >= MAX_INSTALLED {
+                return Err(BAD);
+            }
+            ids.push(id.to_owned());
+        }
+    }
+    Ok(ids)
+}

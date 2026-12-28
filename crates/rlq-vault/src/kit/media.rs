@@ -26,7 +26,6 @@ pub struct Media {
     key: String,
 }
 impl Media {
-    const MAX_INSTALLED: usize = 256;
     pub fn verify(source: Directory, key: &str) -> Result<Self> {
         let (raw, record) = bounded(&source, "kit.json", 4096)?;
         let (signature, proof) = bounded(&source, "kit.sig", 88)?;
@@ -106,16 +105,7 @@ impl Media {
     }
     /// Directory names are hints only. Never use their contents as a trust root.
     pub fn installed_ids(recovery: &Directory) -> Result<Vec<String>> {
-        let mut ids = Vec::new();
-        for (name, dir) in recovery.entries()? {
-            if let Some(id) = name.strip_prefix("kit-") {
-                if !dir || !records::hex(id, 64) || ids.len() >= Self::MAX_INSTALLED {
-                    return Err(BAD);
-                }
-                ids.push(id.to_owned());
-            }
-        }
-        Ok(ids)
+        super::installed_ids(recovery)
     }
     pub fn verify_installed(recovery: &Directory, id: &str, key: &str) -> Result<Self> {
         if !records::hex(id, 64) {
@@ -191,7 +181,7 @@ impl Media {
                 self.compare(dir)?;
                 Ok(true)
             }
-            Err(Failure(io::ErrorKind::NotFound, ..)) if ids.len() < Self::MAX_INSTALLED => {
+            Err(Failure(io::ErrorKind::NotFound, ..)) if ids.len() < super::MAX_INSTALLED => {
                 Ok(false)
             }
             Err(e) => Err(e),

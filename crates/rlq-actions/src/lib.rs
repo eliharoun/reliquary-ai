@@ -348,6 +348,71 @@ fn selected_record(
 }
 
 #[cfg(any(unix, windows))]
+impl RunCheck {
+    fn failed(model_id: String) -> Self {
+        Self {
+            inputs: None,
+            drive_read: None,
+            runtime: None,
+            model_id,
+            status: RunStatus::FailedVerification,
+            execution: false,
+            history: false,
+        }
+    }
+}
+
+#[cfg(any(unix, windows))]
+impl Drill {
+    fn offline_report(
+        mut outcomes: Vec<RunCheck>,
+        before: std::result::Result<Vec<String>, rlq_vault::fsx::Failure>,
+        after: std::result::Result<Vec<String>, rlq_vault::fsx::Failure>,
+    ) -> Self {
+        let recovery_kit = match (before, after) {
+            (Ok(a), Ok(b)) if a == b && a.is_empty() => RecoveryKitStatus::Missing,
+            (Ok(a), Ok(b)) if a == b => RecoveryKitStatus::Unverified,
+            _ => RecoveryKitStatus::Unreadable,
+        };
+        outcomes.sort_by(|a, b| a.model_id.cmp(&b.model_id));
+        let isolation = rlq_engine::isolation::Evidence::untested(true);
+        let protection = isolation.protection();
+        Self {
+            recovery_kit,
+            offline: isolation.application_offline,
+            isolation_verified: protection == rlq_engine::isolation::Protection::Enforced,
+            isolation,
+            protection,
+            capability_passes: 0,
+            outcomes,
+        }
+    }
+}
+
+/// Read all signed model contents without consulting a profile or starting a runtime.
+#[cfg(any(unix, windows))]
+pub fn portable_drill(path: &std::path::Path) -> Result<Drill> {
+    export_path(path.to_str().ok_or(Fault::Invalid)?)?;
+    let drive = rlq_vault::inventory_unconfirmed(path).map_err(evidence_error)?;
+    let before = drive.recovery_ids();
+    let mut outcomes = Vec::new();
+    drive
+        .visit_checks(|entry, result| {
+            let mut row = RunCheck::failed(entry.pin.model.to_string());
+            if !entry.altered
+                && result.is_ok_and(|c| !c.report.identity_confirmed && c.integrity_matches())
+            {
+                row.status = RunStatus::IdentityUnconfirmed;
+            }
+            outcomes.push(row);
+        })
+        .map_err(evidence_error)?;
+    let after = drive.recovery_ids();
+    drive.verify().map_err(evidence_error)?;
+    Ok(Drill::offline_report(outcomes, before, after))
+}
+
+#[cfg(any(unix, windows))]
 pub fn portable_quick(path: &std::path::Path, selector: &str) -> Result<QuickInspection> {
     let (drive, model) = selected_record(path, selector)?;
     let complete = drive.quick_complete(&model.id).map_err(evidence_error)?;

@@ -161,7 +161,7 @@ impl Connected {
         }
         ensure(records.next().is_none() && self.models.entries()? == self.groups)
     }
-    fn verify(&self) -> Result<()> {
+    pub fn verify(&self) -> Result<()> {
         self.verify_inventory()?;
         let root = Directory::absolute(&self.path)?;
         let control = root.child(".reliquary")?;
@@ -185,11 +185,26 @@ impl Connected {
         )
     }
     pub fn inspect(&self, id: &str) -> Result<Check> {
-        self.selected(id, |entry, _, path| {
-            let check = inspect_model(path)?;
-            ensure(check.pin == entry.pin)?;
-            Ok(check)
-        })
+        self.selected(id, |entry, _, path| Self::read_check(entry, path))
+    }
+    fn read_check(entry: &ListedRecord, path: &std::path::Path) -> Result<Check> {
+        let check = inspect_model(path)?;
+        ensure(check.pin == entry.pin)?;
+        Ok(check)
+    }
+    /// The callback receives provisional results. Discard them all if the
+    /// inventory, control records or named vault change during the visit.
+    pub fn visit_checks(&self, mut visit: impl FnMut(&ListedRecord, Result<Check>)) -> Result<()> {
+        self.verify()?;
+        for entry in &self.records {
+            let result = self.read_entry(entry, |entry, _, path| Self::read_check(entry, path));
+            visit(entry, result);
+        }
+        self.verify()
+    }
+    /// List only the bounded recovery kit identifiers, never archive contents.
+    pub fn recovery_ids(&self) -> Result<Vec<String>> {
+        crate::kit::installed_ids(&self.root.child("recovery")?)
     }
     /// Check file presence and lengths only. There is no trusted baseline.
     pub fn quick_complete(&self, id: &str) -> Result<bool> {
@@ -214,6 +229,15 @@ impl Connected {
             .iter()
             .find(|r| r.pin.model.to_string() == id)
             .ok_or(BAD)?;
+        let result = self.read_entry(entry, read)?;
+        self.verify()?;
+        Ok(result)
+    }
+    fn read_entry<T>(
+        &self,
+        entry: &ListedRecord,
+        read: impl FnOnce(&ListedRecord, &Directory, &std::path::Path) -> Result<T>,
+    ) -> Result<T> {
         let (slug, leaf) = entry.location.split_once('/').ok_or(BAD)?;
         let group = self.models.child(slug)?;
         let dir = group.child(leaf)?;
@@ -226,7 +250,6 @@ impl Connected {
             Directory::absolute(&path)?.identity() == dir.identity()
                 && location(&current, &current.child(leaf)?) == entry.observed,
         )?;
-        self.verify()?;
         Ok(check)
     }
 }

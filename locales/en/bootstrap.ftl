@@ -158,6 +158,8 @@ help-windows = Reliquary-ai · Windows (experimental, read-only)
     Quick checks compare file sizes without a previous full check.
     rlq --vault DRIVE check MODEL --no-repair
     Matching files return exit 4 until you verify independent evidence.
+    rlq --vault DRIVE check --drill
+    Reads all models offline. No launch or trust proof. Returns exit 6.
     rlq recovery verify EVIDENCE
     rlq --vault DRIVE verify-programs --from FOLDER --verify-key KEY
     rlq-recover verify MODEL_FOLDER --evidence EVIDENCE

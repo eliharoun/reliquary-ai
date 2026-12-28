@@ -223,6 +223,14 @@ the payload, indexes, recovery blocks and checksums match. A missing or
 altered component fails verification. Neither result authorizes a launch,
 contributes to the timed sample, creates a pin or records a capability pass.
 
+The experimental Windows command `rlq --vault DRIVE check --drill` uses
+the connected inventory without a local trust profile. It rejects ambiguous
+IDs and unusable signed inventories before scanning. A changed inventory,
+descriptor, writer marker or journal invalidates the report. Read errors on
+individual payloads fail those rows. Windows accepts no runtime key or
+engine version for this check. An incomplete drill returns exit 6 even when
+all bytes match and the drive has no models eligible for execution.
+
 Report recovery media separately in text and JSON. Compare bounded, sorted
 kit IDs before and after the model checks. An unchanged empty list means
 `missing`. A stable nonempty list means `unverified`, including empty folders
