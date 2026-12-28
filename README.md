@@ -443,7 +443,12 @@ The restore preview includes space for folders, rounded file sizes and
 repair work. Keep another 2 GiB free on the destination. Restoration
 checks available space again before recording intent and during staging.
 
-A restore plan can be used once. The tool locks the private destination
+A restore plan can be used once. Its 30-minute approval window must still
+be open when the tool records intent after checking the source and donors.
+If it expires during those checks, review a fresh plan. Once intent is
+recorded, the restore can continue beyond that window.
+
+The tool locks the private destination
 parent and leaves a small `.rlq-restore-<operation ID>.intent` file beside
 the restored folder. It contains only the approved plan digest. Keep it
 in place even if you move the result. If restoration stops after that file

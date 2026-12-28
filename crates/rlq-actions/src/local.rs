@@ -3996,23 +3996,42 @@ impl Emergency {
         if held.identity().device != p.device || held.identity().inode != p.directory {
             return Err(Fault::Changed);
         }
-        let guard = disk::RestoreLock::acquire(&held, id)?.ok_or(Fault::Replay)?;
+        let expired = std::cell::Cell::new(false);
+        let fresh = || {
+            let now = Timestamp::now().as_second();
+            if now < p.created_at || now >= p.expires_at {
+                expired.set(true);
+            }
+            !expired.get()
+        };
+        let guard = disk::RestoreLock::acquire(&held, id, &fresh)?.ok_or(Fault::Replay)?;
+        if !fresh() {
+            return Err(Fault::Expired);
+        }
         let job = Self::build(input, id, p.created_at)?;
         if job.plan.plan_hash != p.plan_hash {
             return Err(Fault::Changed);
         }
-        let now = Timestamp::now().as_second();
-        if p.expires_at <= now || p.created_at > now {
+        if !fresh() {
             return Err(Fault::Expired);
         }
-        let result = job.proof.restore(
-            &job.root,
-            &job.source,
-            &job.donors,
-            (guard, job.paths()?),
-            &job.check,
-            &p.plan_hash,
-        )?;
+        let result = job
+            .proof
+            .restore(
+                &job.root,
+                &job.source,
+                &job.donors,
+                (guard, job.paths()?),
+                &job.check,
+                &p.plan_hash,
+            )
+            .map_err(|error| {
+                if expired.get() {
+                    Fault::Expired
+                } else {
+                    error.into()
+                }
+            })?;
         Ok(
             serde_json::json!({"operation_id":p.plan_id,"source_bytes":result.source_bytes,"donor_bytes":result.donor_bytes,"reconstructed_blocks":result.reconstructed,"intact":true}),
         )

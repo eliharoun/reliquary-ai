@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through standalone restore capacity (D493). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through standalone restore approval expiry (D494). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2158,3 +2158,7 @@ After abfd03e the new fixture failed on the missing candidate field. An intermed
 ### 1.12 Recheck standalone restore capacity before intent and through staging
 
 After 2bd45ad the independent preview assertion exposed a 12,288 byte shortfall on a 4 KiB volume. Nested paths, overflow, changed units and shrinking free space passed locally. Standalone kit_identity.py and portable_verify.py passed including a 288-block donor restore in 1.41 seconds. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (360 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native and supervised disk-full hardware trials and all gates remain pending.
+
+### 1.12 Recheck standalone approval before committing restore intent
+
+After 5b282b7 a deterministic refusal before temporary creation and after sync left the destination parent empty. Independently rehashed expired and future plans returned PLAN_EXPIRED with unchanged trees. Standalone kit_identity.py and portable_verify.py passed including the 288-block donor restore. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (361 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, hardware trials and all gates remain pending.

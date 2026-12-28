@@ -1679,13 +1679,18 @@ pub fn recovery_acceptance(v: &Vault, pin: &Pin) -> Result<Option<Vec<u8>>> {
 /// Hold the private destination parent while rebuilding a standalone plan.
 /// A consumed intent survives relocation of the published model.
 pub struct RestoreLock<'a> {
+    fresh: &'a dyn Fn() -> bool,
     parent: &'a Directory,
     _lock: crate::fsx::ExclusiveFile,
     job: Uuid,
     marker: String,
 }
 impl<'a> RestoreLock<'a> {
-    pub fn acquire(parent: &'a Directory, job: Uuid) -> Result<Option<Self>> {
+    pub fn acquire(
+        parent: &'a Directory,
+        job: Uuid,
+        fresh: &'a dyn Fn() -> bool,
+    ) -> Result<Option<Self>> {
         parent.require_local_write()?;
         let lock = parent.creation_lock()?;
         let marker = format!(".rlq-restore-{job}.intent");
@@ -1695,12 +1700,55 @@ impl<'a> RestoreLock<'a> {
             return Ok(None);
         }
         Ok(Some(Self {
+            fresh,
             parent,
             _lock: lock,
             job,
             marker,
         }))
     }
+    fn consume(&self, hash: &str, recheck: impl FnOnce() -> Result<()>) -> Result<()> {
+        let authorize = || {
+            if (self.fresh)() {
+                Ok(())
+            } else {
+                Err(Failure::io(io::ErrorKind::TimedOut))
+            }
+        };
+        authorize()?;
+        self.parent
+            .put_new_guarded(&self.marker, hash.as_bytes(), || {
+                recheck()?;
+                authorize()
+            })
+    }
+}
+
+#[test]
+fn restore_expiry_leaves_no_receipt_or_temporary_file() -> Result<()> {
+    let temp = std::env::temp_dir().canonicalize()?;
+    let job = Uuid::now_v7();
+    let leaf = format!("rlq-expiry-{job}");
+    let parent = Directory::absolute(&temp)?.mkdir(&leaf)?;
+    let hash = records::digest(b"plan");
+    for reject in [1, 2] {
+        let calls = std::cell::Cell::new(0);
+        let fresh = || {
+            calls.set(calls.get() + 1);
+            calls.get() != reject
+        };
+        let guard = RestoreLock::acquire(&parent, job, &fresh)?.ok_or(BAD)?;
+        let result = guard.consume(&hash, || {
+            assert_eq!(reject, 2);
+            assert_eq!(calls.get(), 1);
+            Ok(())
+        });
+        assert_eq!(result, Err(Failure::io(io::ErrorKind::TimedOut)));
+        assert_eq!(calls.get(), reject);
+        assert!(parent.entries()?.is_empty());
+    }
+    std::fs::remove_dir(temp.join(leaf))?;
+    Ok(())
 }
 
 /// Original locations from the approved standalone restore request.
@@ -1921,7 +1969,7 @@ impl Proof {
         locations()?;
         let space = self.restore_space(parent.available()?)?;
         ensure(space.unit() == paths.allocation_unit)?;
-        parent.put_new_guarded(marker, plan_hash.as_bytes(), || {
+        guard.consume(plan_hash, || {
             locations()?;
             space.before_intent(parent)
         })?;

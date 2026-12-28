@@ -184,6 +184,17 @@ def exercise(root):
     assert not dest.exists()
     intent = root/(".rlq-restore-"+plan["plan_id"]+".intent")
     assert not intent.exists()
+    for offset in (-3600, 3600):
+        shifted = dict(plan, created_at=plan["created_at"]+offset,
+                       expires_at=plan["expires_at"]+offset)
+        bound = {k:v for k,v in shifted.items() if k not in ("plan_hash","free_bytes")}
+        shifted["plan_hash"] = sha256(json.dumps(bound, ensure_ascii=False,
+            separators=(",",":"), sort_keys=True).encode()).hexdigest()
+        saved.write_text(json.dumps(shifted))
+        before = snapshot()
+        assert run(*restore,*pin,*apply,code=4)["code"] == "PLAN_EXPIRED"
+        assert snapshot() == before
+    saved.write_text(json.dumps(plan))
     fd = os.open(root,os.O_RDONLY|os.O_DIRECTORY)
     try:
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
