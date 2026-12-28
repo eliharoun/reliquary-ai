@@ -7,6 +7,7 @@ pub use cache_removal::CacheRemoval;
 #[cfg(any(target_os = "linux", test))]
 mod exfat;
 mod ollama;
+mod repair_output;
 mod session_tree;
 use super::{Failure, install_named};
 use crate::{paths, records::Identity};

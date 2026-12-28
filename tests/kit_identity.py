@@ -261,7 +261,7 @@ def exercise(root):
     assert shortage["deficit"] == 257 and not result.exists()
     assert shortage["deficit_windows"] == [{"window": 0, "blocks": 257}]
     # Intervene only after the worker creates its own unpublished stage.
-    for change in ("move-parent","replace-donor-record","replace-evidence","replace-intent"):
+    for change in ("move-parent","replace-donor-record","replace-evidence","replace-intent","expose-recovery"):
         parent=root/change
         parent.mkdir(mode=0o700)
         alternate=[*args[:-1],parent/"restored"]
@@ -282,6 +282,8 @@ def exercise(root):
                     parent.rename(moved)
                     parent.mkdir(mode=0o700)
                     stage=moved/approved["plan_id"]
+                elif change=="expose-recovery":
+                    observed.chmod(0o644)
                 elif change=="replace-intent":
                     marker=parent/(".rlq-restore-"+approved["plan_id"]+".intent")
                     replacement=root/"new-marker"

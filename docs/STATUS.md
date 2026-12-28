@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through standalone restore approval expiry (D494). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through guarded repair output (D495). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2162,3 +2162,7 @@ After 2bd45ad the independent preview assertion exposed a 12,288 byte shortfall 
 ### 1.12 Recheck standalone approval before committing restore intent
 
 After 5b282b7 a deterministic refusal before temporary creation and after sync left the destination parent empty. Independently rehashed expired and future plans returned PLAN_EXPIRED with unchanged trees. Standalone kit_identity.py and portable_verify.py passed including the 288-block donor restore. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (361 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, hardware trials and all gates remain pending.
+
+### 1.12 Guard parity and both index streams during staged recovery
+
+After 3476bb7 the stream test refused a lost guard, replacement, excess length and impossible budget. Standalone kit_identity.py refused newly exposed recovery permissions, restored the 288-block donor case in 0.88 seconds and portable_verify.py passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (362 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. A separate disposable test exposed acceptance of an extra top-level file during standalone staging. Exact output membership, native trials and all gates remain pending.

@@ -1633,8 +1633,11 @@ fn materialize(
         snap.stable()?;
     }
     verify()?;
-    let mut recovery = repair.fresh("recovery.bin")?;
-    let mut index = repair.fresh("index.bin")?;
+    let layout = reference.manifest().layout;
+    let remaining = std::cell::Cell::new(layout.payload_bytes());
+    let mut recovery =
+        repair.repair_output("recovery.bin", layout.recovery_bytes(), &remaining, &verify)?;
+    let mut index = repair.repair_output("index.bin", layout.index_bytes(), &remaining, &verify)?;
     reference.rebuild(
         &Tree::open(stage)?,
         &mut recovery,
@@ -1642,13 +1645,18 @@ fn materialize(
         &mut stage.scratch()?,
     )?;
     verify()?;
-    repair.finish("recovery.bin", recovery)?;
-    repair.finish("index.bin", index)?;
-    repair.copy_verified(
-        "index.copy.bin",
-        repair.read("index.bin")?,
-        &hex_digest(sha(repair.read("index.bin")?)?),
-    )?;
+    recovery.finish()?;
+    index.finish()?;
+    let mut duplicate =
+        repair.repair_output("index.copy.bin", layout.index_bytes(), &remaining, &verify)?;
+    let mut original = repair.read("index.bin")?;
+    let stamp = Stamp::read(&original)?;
+    ensure(stamp.len == layout.index_bytes())?;
+    ensure(io::copy(&mut original, &mut duplicate)? == stamp.len)?;
+    repair.same("index.bin", &original)?;
+    ensure(Stamp::read(&original)? == stamp && remaining.get() == 0)?;
+    duplicate.finish()?;
+    ensure(sha(repair.read("index.copy.bin")?)? == reference.index_digest())?;
     for (name, data) in [
         ("model.json", seal.record),
         ("model.json.sig", seal.signature),
