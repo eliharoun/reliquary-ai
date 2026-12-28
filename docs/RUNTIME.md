@@ -11,6 +11,10 @@ Begin only after Gate 1. Keep engine acquisition, verification, execution and ev
 5. Verify the bundled program, launchers, runtime and transitively loaded libraries against signed manifests whose trust comes from outside the writable drive. Use release verification material in a separately trusted application or an independently confirmed signer. A checksum beside an executable is insufficient. Do not automatically run unverified components. A brand-new host must have an OS-trusted signed entry point or an explicit independent verification step. No script can authenticate itself after launch. Document the trust boundary in START-HERE.txt.
 6. Copy a verified runtime into an isolated user-only local cache to support no-exec or slow media. Reverify manifest, binaries and dependencies before every launch, including cached versions. Restrict search paths and working directory to trusted locations. Never load libraries from a model folder. Cache keys include content digests, target and backend. A cache change invalidates proof.
 
+### Private cache creation and reuse
+
+Bind the copy to the reviewed source file stamps, including the signed inventory and signature. Revalidate the named vault, local profile, lock and approval time bounds during copying. Check the original stamps and the pending tree again before the exclusive rename. Recheck the source stamps and final cache before reporting either creation or reuse. Leave failed partial copies separate.
+
 ### Interrupted private cache removal
 
 Bind cache plans to the original signed files and their physical stamps. For removal, also bind the cache root, directories, remaining files and their stamps. Under the private lock, verify the complete copy and original again. Rename the cache without overwriting to `.removing-engine-cache-<key>` in the same profile before unlinking. A pending removal prevents retiring another copy under that name.

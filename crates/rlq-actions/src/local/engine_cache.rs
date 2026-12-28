@@ -207,32 +207,40 @@ impl Context {
             {
                 return Err(Fault::Changed);
             }
-            if Timestamp::now().as_second() >= p.expires_at {
-                return Err(Fault::Expired);
-            }
-            verify_profile()?;
+            let current = || -> Result<()> {
+                verify_profile()?;
+                source.verify()?;
+                v.unchanged()?;
+                if Directory::absolute(&self.vault)?.identity() != v.root.identity()
+                    || Directory::absolute(&self.home)?.identity() != locked.identity()
+                {
+                    return Err(Fault::Changed);
+                }
+                let now = Timestamp::now().as_second();
+                if now < p.created_at || now >= p.expires_at {
+                    return Err(Fault::Expired);
+                }
+                Ok(())
+            };
+            current()?;
+            let stopped = std::cell::Cell::new(None);
+            let guard = || {
+                current().map_err(|reason| {
+                    stopped.set(Some(reason));
+                    Failure::io(ErrorKind::Interrupted)
+                })
+            };
             if let Some(selection) = removal {
                 if !p.permanent || p.effect != Effect::Permanent {
                     return Err(Fault::Invalid);
                 }
-                let stopped = std::cell::Cell::new(None);
                 let removal =
-                    selection.apply(writer, &source, cache.originals(), cache.files(), || {
-                        let current = verify_profile().and_then(|()| {
-                            if Timestamp::now().as_second() >= p.expires_at {
-                                return Err(Fault::Expired);
-                            }
-                            Ok(())
-                        });
-                        current.map_err(|reason| {
-                            stopped.set(Some(reason));
-                            Failure::io(ErrorKind::Interrupted)
-                        })?;
-                        v.unchanged()
-                    });
+                    selection.apply(writer, &source, cache.originals(), cache.files(), guard);
                 removal.map_err(|e| stopped.take().unwrap_or_else(|| e.into()))?;
             } else {
-                cache.materialize().map_err(fault)?;
+                cache
+                    .materialize_guarded(&guard)
+                    .map_err(|error| stopped.take().unwrap_or_else(|| fault(error)))?;
             }
             source.verify()?;
             v.unchanged()?;

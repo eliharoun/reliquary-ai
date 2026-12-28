@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through runtime staging authority (D499). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through runtime cache authority (D500). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2182,3 +2182,7 @@ After 7c49970 a focused test rejected changed parity permissions, a revoked guar
 ### 2.1 Recheck runtime installation authority while staging signed versions
 
 After 299944f the signed bundle test stopped at source, repair, extraction and target handoff boundaries. The CLI refused a byte-identical replacement source during copying. engine_add.py --matrix --interrupt and conversion_kit.py exited 0 with disposable signed fixtures covering five and seventeen targets, interruption, recovery and cleanup. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (363 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Real signed runtime acquisition, disconnected execution, hardware trials and all gates remain pending.
+
+### 2.1 Bind runtime cache creation and reuse to reviewed source files
+
+After edb6fbe the cache unit test rejected a byte-identical replacement and stopped a revoked copy before promotion. macho_inventory.py and cross_inventory.py passed signed Mach-O, ELF and PE fixtures with both CLI names, private cache reuse and cleanup. No fixture program ran. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (363 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, trusted launches, physical trials and all gates remain pending.

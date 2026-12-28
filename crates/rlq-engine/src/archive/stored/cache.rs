@@ -291,7 +291,11 @@ impl<'a> CachePlan<'a> {
     }
     /// Consume the reviewed plan after the caller's local write approval.
     /// Publish only a complete, revalidated directory and never overwrite.
-    pub fn materialize(mut self) -> Result<Evidence, Failure> {
+    pub fn materialize(self) -> Result<Evidence, Failure> {
+        self.materialize_guarded(&|| Ok(()))
+    }
+    pub fn materialize_guarded(mut self, guard: StageGuard<'_>) -> Result<Evidence, Failure> {
+        guard()?;
         let Binding {
             source,
             home,
@@ -300,8 +304,19 @@ impl<'a> CachePlan<'a> {
         } = self.binding;
         let home = home.ok_or(Payload)?;
         home.require_local_write()?;
+        let originals = || -> Result<(), Failure> {
+            for (path, expected) in &self.originals {
+                if Stamp::read(&source.read_path(path)?)? != *expected {
+                    return Err(Payload);
+                }
+            }
+            source.verify()?;
+            guard()?;
+            Ok(())
+        };
         let data = checked(source, version, &self.evidence.target, signer)?;
-        if data.evidence.manifest_sha256 != self.evidence.manifest_sha256
+        if data.stamps != self.originals
+            || data.evidence.manifest_sha256 != self.evidence.manifest_sha256
             || data.evidence.static_dependencies != self.evidence.static_dependencies
         {
             return Err(Payload);
@@ -325,34 +340,42 @@ impl<'a> CachePlan<'a> {
             let mut nonce = [0u8; 16];
             getrandom::fill(&mut nonce).map_err(|_| Payload)?;
             let stage = format!(".engine-{}.partial", records::digest(&nonce));
+            guard()?;
             let pending = home.mkdir(&stage)?;
             pending.require_local_write()?;
-            pending.put_new("engine.json", &data.raw)?;
-            pending.put_new("engine.json.sig", &data.sig)?;
+            pending.put_new_guarded("engine.json", &data.raw, guard)?;
+            pending.put_new_guarded("engine.json.sig", &data.sig, guard)?;
+            guard()?;
             let payload = pending.mkdir("payload")?;
             let original = source.child("payload")?;
             for (path, size) in &data.inv.files {
-                payload.copy_private_data(
+                payload.copy_private_data_guarded(
                     path,
                     original.read_path(path)?,
                     *size,
                     data.inv.hashes.get(path).ok_or(Payload)?,
+                    guard,
                 )?;
             }
             let pending_snapshot = self.validate(&pending)?;
             let final_source = checked(source, version, &self.evidence.target, signer)?;
-            if final_source.raw != data.raw
+            if final_source.stamps != self.originals
+                || final_source.raw != data.raw
                 || final_source.sig != data.sig
                 || final_source.evidence.static_dependencies != self.evidence.static_dependencies
             {
                 return Err(Payload);
             }
             home.require_local_write()?;
+            guard()?;
+            pending_snapshot.check_tree(&pending)?;
+            originals()?;
             home.promote(&stage, pending.identity(), home, &name)?;
             Box::new(pending_snapshot)
         };
         self.validate(&home.child(&name)?)?;
         snapshot.check_home(home)?;
+        originals()?;
         Ok(data.evidence)
     }
 }
@@ -380,6 +403,37 @@ fn private_copy_and_revalidation() -> Result<(), Failure> {
         .put_new("libggml.dylib", b"inert library")?;
     payload.put_new("LICENSE", b"fixture notice")?;
     let review = || CachePlan::review(&source, &home, "v1.2.3", "macos-arm64-metal", KEY);
+    let stale = review()?;
+    let license = tmp.join(&name).join("signed/payload/LICENSE");
+    std::fs::rename(&license, tmp.join(&name).join("held")).map_err(|_| Payload)?;
+    payload.put_new("LICENSE", b"fixture notice")?;
+    assert!(stale.materialize().is_err());
+    assert!(home.entries()?.is_empty());
+    let isolated = root.mkdir("aborted")?;
+    let aborted = CachePlan::review(&source, &isolated, "v1.2.3", "macos-arm64-metal", KEY)?;
+    let destination = aborted.name();
+    let stopped = std::cell::Cell::new(false);
+    let result = aborted.materialize_guarded(&|| {
+        if isolated.entries()?.iter().any(|(leaf, _)| {
+            tmp.join(&name)
+                .join("aborted")
+                .join(leaf)
+                .join("payload/LICENSE")
+                .exists()
+        }) {
+            stopped.set(true);
+            return Err(rlq_vault::fsx::Failure::io(ErrorKind::PermissionDenied));
+        }
+        Ok(())
+    });
+    assert!(result.is_err() && stopped.get());
+    assert!(isolated.child(&destination).is_err());
+    assert!(
+        isolated
+            .entries()?
+            .iter()
+            .all(|(n, _)| n.ends_with(".partial"))
+    );
     let plan = review()?;
     let concurrent = review()?;
     let name_in_cache = plan.name();
