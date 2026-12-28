@@ -121,7 +121,10 @@ impl Ticket {
                 .map(|(path, stamp)| Ok((path.clone(), (hash(stamp)?, digest(path)?))))
                 .collect::<Result<_>>()?,
         };
-        let data = serde_json::to_string(&ticket).map_err(|_| BAD)?;
+        ticket.sign(key)
+    }
+    fn sign(&self, key: &records::Identity) -> Result<String> {
+        let data = serde_json::to_string(self).map_err(|_| BAD)?;
         let sig = key.0.sign(&statement(&data));
         Ok(format!("{}.{data}", BASE64_STANDARD.encode(sig.to_bytes())))
     }
@@ -394,7 +397,8 @@ impl ModelCleanup {
 // unbound UUID, even one containing the right file names, is never eligible.
 pub struct RetainedRepair {
     ticket: Ticket,
-    root: Directory,
+    root: Option<Directory>,
+    checkpoint: Option<(Uuid, Phase, Stamp)>,
     remaining: Remaining,
 }
 
@@ -470,21 +474,70 @@ impl RetainedRepair {
         Ok(ticket)
     }
 
+    // This private checkpoint is only issued after all reviewed files are
+    // gone. It cannot supply paths, select files or confer approval.
+    fn empty_checkpoint(local: &Directory, ticket: &Ticket, operation: Uuid) -> Result<Ticket> {
+        Ok(Ticket {
+            operation,
+            scope: hash(&("discard-empty-v1", local.local_id(false)?, ticket))?,
+            root: ticket.root,
+            dirs: BTreeMap::new(),
+            files: BTreeMap::new(),
+        })
+    }
+
+    fn checkpoint(
+        v: &Vault,
+        local: &Directory,
+        ticket: &Ticket,
+    ) -> Result<Option<(Uuid, Phase, Stamp)>> {
+        let name = format!("discard-{}-{}.pending", v.id, ticket.operation);
+        let Some(file) = maybe(local.read(&name))? else {
+            return Ok(None);
+        };
+        local.require_private_data(&name)?;
+        let stamp = Stamp::read(&file)?;
+        let raw = crate::proof::read_bounded(&file, stamp, 4096)?;
+        let key = local.identity_key(false)?;
+        ensure(key.public_key() == v.public_key)?;
+        let saved = Ticket::verify(std::str::from_utf8(&raw).map_err(|_| BAD)?, &key)?;
+        let op = saved.operation;
+        ensure(
+            records::id(&op.to_string()).is_ok()
+                && hash(&saved)? == hash(&Self::empty_checkpoint(local, ticket, op)?)?,
+        )?;
+        let phase = v
+            .discard_phase(local.local_id(false)?, op, ticket.operation)?
+            .ok_or(BAD)?;
+        ensure(Stamp::read(&local.read(&name)?)? == stamp)?;
+        Ok(Some((op, phase, stamp)))
+    }
+
     pub fn review(v: &Vault, local: &Directory, job: Uuid) -> Result<Self> {
         v.unchanged()?;
         v.staging.controlled()?;
         let ticket = Self::ticket(v, local, job)?;
-        let root = v.staging.child(&job.to_string())?;
-        ensure(id(&root) == ticket.root)?;
+        let checkpoint = Self::checkpoint(v, local, &ticket)?;
+        let root = maybe(v.staging.child(&job.to_string()))?;
         let mut remaining = Remaining::default();
-        remaining.scan(&root, "", 0, &ticket)?;
-        if !remaining.stamps.is_empty() {
-            root.checked_data_tree(&remaining.stamps)?;
+        if let Some(dir) = &root {
+            ensure(id(dir) == ticket.root)?;
+            if let Some((_, phase, _)) = checkpoint {
+                ensure(phase == Phase::Intent && dir.entries()?.is_empty())?;
+            }
+            remaining.scan(dir, "", 0, &ticket)?;
+            if !remaining.stamps.is_empty() {
+                ensure(checkpoint.is_none())?;
+                dir.checked_data_tree(&remaining.stamps)?;
+            }
+        } else {
+            ensure(checkpoint.is_some())?;
         }
         v.unchanged()?;
         Ok(Self {
             ticket,
             root,
+            checkpoint,
             remaining,
         })
     }
@@ -492,22 +545,79 @@ impl RetainedRepair {
         &self.remaining.files
     }
     pub fn binding(&self) -> Result<String> {
-        hash(&(&self.ticket, self.files()))
+        hash(&(
+            &self.ticket,
+            self.files(),
+            self.root.is_some(),
+            self.checkpoint,
+        ))
     }
 
     pub fn apply(self, tx: &Transaction<'_>, local: &Directory, operation: Uuid) -> Result<()> {
         tx.verify()?;
+        let v = tx.vault();
         let job = self.ticket.operation;
-        let fresh = Self::review(tx.vault(), local, job)?;
+        let name = format!("discard-{}-{job}.pending", v.id);
+        let fresh = Self::review(v, local, job)?;
         ensure(fresh.binding()? == self.binding()? && fresh.remaining == self.remaining)?;
         let signed = hash(&self.ticket)?;
-        tx.retained_event(operation, Phase::Intent, job)?;
-        self.root
-            .unlink_reviewed(&self.remaining.stamps, &self.remaining.dirs, |_| {
-                tx.verify()?;
-                self.root.verify()?;
-                ensure(hash(&Self::ticket(tx.vault(), local, job)?)? == signed)
+        let verify = || {
+            tx.verify()?;
+            ensure(hash(&Self::ticket(v, local, job)?)? == signed)
+        };
+        let op = if let Some((op, _, _)) = self.checkpoint {
+            op
+        } else {
+            tx.retained_event(operation, Phase::Intent, job, false)?;
+            operation
+        };
+        if let Some(root) = &self.root {
+            root.unlink_reviewed(&self.remaining.stamps, &self.remaining.dirs, |path| {
+                verify()?;
+                root.verify()?;
+                if path.is_none() {
+                    ensure(root.entries()?.is_empty())?;
+                    if self.checkpoint.is_none() {
+                        let key = local.identity_key(false)?;
+                        ensure(key.public_key() == v.public_key)?;
+                        let raw = Self::empty_checkpoint(local, &self.ticket, op)?.sign(&key)?;
+                        local.put_new_guarded(&name, raw.as_bytes(), verify)?;
+                    }
+                    let checkpoint = Self::checkpoint(v, local, &self.ticket)?.ok_or(BAD)?;
+                    ensure(
+                        checkpoint.0 == op
+                            && checkpoint.1 == Phase::Intent
+                            && self.checkpoint.is_none_or(|old| old == checkpoint),
+                    )?;
+                    #[cfg(test)]
+                    publish::crash("discard", "empty");
+                }
+                verify()
             })?;
-        tx.retained_event(operation, Phase::Completed, job)
+            #[cfg(test)]
+            publish::crash("discard", "absent");
+        }
+        let absent = || {
+            verify()?;
+            ensure(maybe(v.staging.child(&job.to_string()))?.is_none())
+        };
+        absent()?;
+        let (saved, phase, stamp) = Self::checkpoint(v, local, &self.ticket)?.ok_or(BAD)?;
+        ensure(
+            saved == op
+                && self
+                    .checkpoint
+                    .is_none_or(|old| old == (saved, phase, stamp)),
+        )?;
+        if phase == Phase::Intent {
+            absent()?;
+            tx.retained_event(op, Phase::Completed, job, self.root.is_none())?;
+            #[cfg(test)]
+            publish::crash("discard", "logged");
+        }
+        local.finish_discard(&name, stamp, || {
+            absent()?;
+            ensure(v.discard_phase(local.local_id(false)?, op, job)? == Some(Phase::Completed))
+        })
     }
 }

@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through managed copy retry budgeting (D510). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through interrupted repair cleanup (D511). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2226,3 +2226,7 @@ After 535fbe9 the CLI regression reported 70,926,336 bytes before and after inte
 ### 1.8 Budget verified managed backup and sparse rescue retries
 
 After a32c297 the interrupted backup preview reported 201,326,592 bytes twice. Updated vault, actions, planner, README and process-death tests. The sparse Rust trial counted three missing blocks in a full-length stage. The save, backup and donor rescue CLI trials passed exact remaining bytes, named versus fresh drive estimates, batch agreement and rejection of identical replacement files. Backup, multi-rescue, planner and signed generation history fixtures exited 0. The runtime selection harness required loopback permission and passed on rerun with inert programs. Windows MSVC vault and no-default actions and CLI cross-target Clippy exited 0. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (368 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, secure Windows writes, physical trials and all gates remain pending.
+
+### 1.5 Recover retained repair cleanup across final directory removal
+
+After 9e37fd3 the new crash test missed the empty directory boundary. Updated vault cleanup, journal replay, listing, fsx, locale, README and interfaces. The rebuilt opt-in RLQ_RETAINED_CLI_TEST=1 trial exited 0 through forced exits at empty, absent and logged. The trial rejected substituted directories, changed checkpoints, stale reviews and incomplete approval. Reopening with the original profile produced one intent and one completion for the final cleanup, including the absent result. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (368 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, physical trials and gates remain pending.

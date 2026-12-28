@@ -250,17 +250,38 @@ impl Vault {
         job: Uuid,
         action: &str,
     ) -> Result<Option<Phase>> {
+        self.operation_phase(host, job, action, None)
+    }
+    pub(crate) fn discard_phase(
+        &self,
+        host: Uuid,
+        operation: Uuid,
+        staging: Uuid,
+    ) -> Result<Option<Phase>> {
+        self.operation_phase(host, operation, "discard_repair", Some(staging))
+    }
+    fn operation_phase(
+        &self,
+        host: Uuid,
+        job: Uuid,
+        action: &str,
+        retained: Option<Uuid>,
+    ) -> Result<Option<Phase>> {
         use crate::fsx::{Stamp, replay};
         self.unchanged()?;
         let journal = &self.journal;
         journal.controlled()?;
         let files = journal.entries()?;
-        let order = [
-            Phase::Intent,
-            Phase::Prepared,
-            Phase::Promoted,
-            Phase::Completed,
-        ];
+        let order: &[Phase] = if retained.is_some() {
+            &[Phase::Intent, Phase::Completed]
+        } else {
+            &[
+                Phase::Intent,
+                Phase::Prepared,
+                Phase::Promoted,
+                Phase::Completed,
+            ]
+        };
         let mut seen = std::collections::BTreeSet::new();
         for (name, directory) in &files {
             if !name.ends_with(".jsonl") {
@@ -279,17 +300,19 @@ impl Vault {
                 if e.operation != job {
                     return Ok(());
                 }
-                let result = if e.phase == Phase::Completed {
-                    "complete"
-                } else {
-                    "pending"
+                let valid_result = match (e.phase, retained) {
+                    (Phase::Completed, Some(_)) => {
+                        matches!(e.result.as_str(), "discarded" | "absent")
+                    }
+                    (Phase::Completed, None) => e.result == "complete",
+                    _ => e.result == "pending",
                 };
                 let index = order.iter().position(|p| *p == e.phase).ok_or(INVALID)?;
                 if e.host != host
                     || e.action != action
-                    || e.inputs != [self.id]
+                    || e.inputs != [retained.unwrap_or(self.id)]
                     || e.summary != action
-                    || e.result != result
+                    || !valid_result
                     || e.undo.is_some()
                     || e.caller != "cli"
                     || previous.is_some_and(|prev| prev >= index)
@@ -374,12 +397,17 @@ impl Transaction<'_> {
         operation: Uuid,
         phase: Phase,
         staging: Uuid,
+        absent: bool,
     ) -> Result<()> {
         self.model_event(
             operation,
             phase,
             staging,
-            ("discard_repair", "discard_repair", "discarded"),
+            (
+                "discard_repair",
+                "discard_repair",
+                if absent { "absent" } else { "discarded" },
+            ),
         )
     }
     fn model_event(

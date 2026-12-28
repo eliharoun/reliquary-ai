@@ -1367,6 +1367,26 @@ impl Directory {
         ensure(name.ends_with(".scan"))?;
         self.write_local_record(name, bytes)
     }
+    pub(crate) fn finish_discard(
+        &self,
+        name: &str,
+        expected: Stamp,
+        authorize: impl Fn() -> Result<()>,
+    ) -> Result<()> {
+        ensure(
+            paths::component(name) && name.starts_with("discard-") && name.ends_with(".pending"),
+        )?;
+        let check = || {
+            authorize()?;
+            self.controlled()?;
+            let file = self.read(name)?;
+            self.check_private_file(name, &file)?;
+            ensure(Stamp::read(&file)? == expected)
+        };
+        check()?;
+        super::install_guarded(&self.file, name, b"done", true, |_| {}, check)?;
+        self.verify()
+    }
     pub(crate) fn publication(&self, name: &str, bytes: &[u8]) -> Result<()> {
         ensure(name.ends_with(".pending"))?;
         self.write_local_record(name, bytes)

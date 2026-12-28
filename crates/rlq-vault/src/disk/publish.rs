@@ -136,7 +136,21 @@ pub fn unfinished(vault: &Vault, local: Option<&Directory>) -> Result<Vec<(Uuid,
     if let Some(local) = local {
         local.controlled()?;
         let prefix = format!("work-{}-", vault.id);
+        let discard = format!("discard-{}-", vault.id);
         for (file, is_dir) in local.entries()? {
+            if let Some(job) = file
+                .strip_prefix(&discard)
+                .and_then(|s| s.strip_suffix(".pending"))
+            {
+                ensure(!is_dir)?;
+                if limited(local, &file, 4096)?.ok_or(BAD)? != b"done" {
+                    ensure(
+                        jobs.insert(records::id(job).map_err(|_| BAD)?, "staging".into())
+                            .is_none(),
+                    )?;
+                }
+                continue;
+            }
             if !file.starts_with(&prefix) || !file.ends_with(".pending") {
                 continue;
             }
@@ -983,6 +997,16 @@ mod tests {
     fn c09_c10_c17_c18() -> Test {
         if let Some(tmp) = std::env::var_os("RLQ_PUBLISH_FIXTURE") {
             let root = Directory::trusted(File::open(tmp)?)?;
+            if let Ok(job) = std::env::var("RLQ_DISCARD_FIXTURE") {
+                let dst = Vault::open(root.child("a")?)?;
+                let local = root.child("local")?;
+                RetainedRepair::review(&dst, &local, Uuid::parse_str(&job)?)?.apply(
+                    &dst.writer(local.local_id(false)?)?,
+                    &local,
+                    Uuid::now_v7(),
+                )?;
+                panic!("missed cleanup boundary")
+            }
             run(
                 &root,
                 std::env::var("RLQ_TEST_PUBLISH")?.starts_with("copy-"),
@@ -1304,6 +1328,16 @@ mod tests {
     fn c01_c06_c07_c08_c16() -> Test {
         if let Some(tmp) = std::env::var_os("RLQ_WORK_FIXTURE") {
             let root = Directory::trusted(File::open(tmp)?)?;
+            if let Ok(job) = std::env::var("RLQ_DISCARD_FIXTURE") {
+                let dst = Vault::open(root.child("a")?)?;
+                let local = root.child("local")?;
+                RetainedRepair::review(&dst, &local, Uuid::parse_str(&job)?)?.apply(
+                    &dst.writer(local.local_id(false)?)?,
+                    &local,
+                    Uuid::now_v7(),
+                )?;
+                panic!("missed cleanup boundary")
+            }
             run(
                 &root,
                 std::env::var("RLQ_TEST_PUBLISH")?.starts_with("copy-"),
@@ -1528,7 +1562,98 @@ mod tests {
                     assert!(stale.apply(&tx, &local, Uuid::now_v7()).is_err());
                     let fresh = review()?;
                     assert_eq!(fresh.files().len(), 1);
-                    fresh.apply(&tx, &local, Uuid::now_v7())?;
+                    drop(tx);
+                    let mut prior = fresh.binding()?;
+                    for phase in ["empty", "absent", "logged"] {
+                        let status = Command::new(std::env::current_exe()?)
+                            .args(["--exact", "disk::publish::tests::c01_c06_c07_c08_c16"])
+                            .env("RLQ_WORK_FIXTURE", &tmp)
+                            .env("RLQ_TEST_PUBLISH", format!("discard-{phase}"))
+                            .env("RLQ_DISCARD_FIXTURE", id.to_string())
+                            .status()?;
+                        assert_eq!(status.code(), Some(77), "{phase}");
+                        assert_eq!(path.exists(), phase == "empty");
+                        assert_eq!(unfinished(&dst, Some(&local))?, remaining);
+                        let next = review()?;
+                        assert!(next.files().is_empty());
+                        assert_ne!(next.binding()?, prior);
+                        prior = next.binding()?;
+                        if phase == "absent" {
+                            assert!(unfinished(&dst, None)?.is_empty());
+                            fs::create_dir(&path)?;
+                            assert!(review().is_err());
+                            fs::remove_dir(&path)?;
+                            let marker = tmp
+                                .join("local")
+                                .join(format!("discard-{}-{id}.pending", dst.id));
+                            let raw = fs::read(&marker)?;
+                            fs::write(&marker, b"wrong")?;
+                            assert!(review().is_err());
+                            fs::write(&marker, raw)?;
+                            assert!(
+                                next.apply(&dst.writer(host)?, &local, Uuid::now_v7())
+                                    .is_err()
+                            );
+                            prior = review()?.binding()?;
+                        }
+                    }
+                    if std::env::var_os("RLQ_RETAINED_CLI_TEST").is_some() {
+                        let root_path = tmp.canonicalize()?;
+                        let cli = |args: &[&str]| {
+                            Command::new(
+                                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                                    .join("../../target/debug/rlq"),
+                            )
+                            .env_clear()
+                            .env("HOME", &root_path)
+                            .env("RELIQUARY_HOME", root_path.join("local"))
+                            .env("RELIQUARY_OFFLINE", "1")
+                            .args(["--json", "--vault"])
+                            .arg(root_path.join(name))
+                            .args(args)
+                            .args(["recovery", "discard-repair", &id.to_string()])
+                            .stdin(std::process::Stdio::null())
+                            .output()
+                        };
+                        let preview = cli(&["--dry-run"])?;
+                        assert!(
+                            preview.status.success(),
+                            "{}",
+                            String::from_utf8_lossy(&preview.stdout)
+                        );
+                        let plan: serde_json::Value = serde_json::from_slice(&preview.stdout)?;
+                        assert_eq!(
+                            plan.pointer("/data/files")
+                                .and_then(|v| v.as_array())
+                                .map(Vec::len),
+                            Some(0)
+                        );
+                        assert_eq!(cli(&["--yes"])?.status.code(), Some(4));
+                        assert!(cli(&["--yes", "--permanently"])?.status.success());
+                    } else {
+                        review()?.apply(&dst.writer(host)?, &local, Uuid::now_v7())?;
+                    }
+                    let mut phases = vec![];
+                    for (month, _) in dst.journal.entries()? {
+                        crate::fsx::replay(
+                            io::BufReader::new(dst.journal.read(&month)?),
+                            |event| {
+                                if event.action == "discard_repair" && event.inputs == [*id] {
+                                    if event.phase == Phase::Completed {
+                                        assert_eq!(event.result, "absent");
+                                    }
+                                    phases.push((event.operation, event.phase));
+                                }
+                                Ok(())
+                            },
+                        )?;
+                    }
+                    let operation = phases.first().ok_or(BAD)?.0;
+                    phases.sort_by_key(|(_, phase)| *phase == Phase::Completed);
+                    assert_eq!(
+                        phases,
+                        [(operation, Phase::Intent), (operation, Phase::Completed)]
+                    );
                     assert!(review().is_err());
                     assert!(unfinished(&dst, Some(&local))?.is_empty());
                 } else if scenario == "copy-index"

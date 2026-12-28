@@ -101,15 +101,18 @@ input, the writer can recheck and reuse the staged payload files. It
 keeps unfinished recovery streams in a separate staging folder and
 rebuilds protection before publishing. The retained folder can still
 appear as unfinished work after the model passes verification. Allow
-space for a full retry. No staging data is automatically deleted.
+space to rebuild protection. No staging data is automatically deleted.
 
 Use `rlq list` to find the retained staging ID. After checking the saved
 model, preview `rlq recovery discard-repair JOB_ID --dry-run` with the
 full ID and the original profile. Review the destination, names, sizes and
 SHA-256 digests. Omit `--dry-run` and type the ID to permanently remove
 only that retained folder. Scripts require both `--yes` and
-`--permanently`. If interrupted, review the remainder again. The original
-signed receipt stays in the private profile. This command cannot remove
+`--permanently`. If interrupted, review the remainder again. An empty
+selection can mean only the folder or the cleanup record remains. The
+original profile keeps a signed checkpoint before removing the empty
+folder, so `rlq list` can still show the job until you finish cleanup.
+The original signed receipt stays in the private profile. This command cannot remove
 active save or copy jobs, download checkpoints, or older staging folders
 without a signed retention receipt.
 
