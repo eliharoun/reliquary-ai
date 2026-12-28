@@ -225,6 +225,18 @@ def exercise(root):
         run(binary,"fit","--context","4097",status=2)
         run(binary,"fit","--on","unspecified",status=2)
     assert before==snapshot()
+    # An intact secondary replica cannot override an altered primary signature.
+    signature, = (vault/"models").glob("*/*/model.json.sig")
+    signed = signature.read_bytes()
+    signature.write_bytes(b"invalid")
+    before = snapshot()
+    for binary, args in [("rlq", []), ("reliquary", ["sample"]), ("rlq", ["--remember","--yes"])]:
+        result = subprocess.run([Path("target/debug")/binary,"--json","--vault",vault,
+                                 "fit",*args],env=env,capture_output=True,timeout=45)
+        report = json.loads(result.stdout)
+        assert result.returncode == 6 and report["error"]["code"] == "ALTERED", (args,result.returncode)
+        assert "data" not in report and snapshot() == before
+    signature.write_bytes(signed)
     assert run("rlq","fit","--remember","--yes")["newly_fitting"]==[]
     plain=subprocess.run(["target/debug/reliquary","--vault",vault,"fit","--remember","--yes"],
                          env=env,capture_output=True,timeout=45)

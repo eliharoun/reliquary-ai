@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through portable media error reporting (D467). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through signed fit input checks (D468). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2054,3 +2054,7 @@ Linux x64 job 161677434643 rejected the first approval after immediate cancellat
 ### 1.12 Preserve device failures during portable program and recovery kit checks
 
 Program verification now differentiates unreadable proof from invalid signatures on Unix and Windows. A first kit fixture run caught changed handling of unsafe permissions. Corrected that mapping and reran tests/programs.py and tests/kit_media.py successfully with disposable evidence. Injected OS errors cover device I/O and removal. Windows MSVC no-default Clippy exited 0. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (351 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native Windows job 161682810254 passed the portable fit fixture before the known PowerShell failure on 0ab7454. Native verification of these changes, hardware and gates remain pending.
+
+### 2.2 Reject altered fit inputs and recheck observed shards
+
+The new tests/fit.py case first reproduced exit 0 after corrupting a primary model signature. After the fix, both aliases and the remembered capacity path return ALTERED without writes. The inert two-shard fit and mixed drill fixtures passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (351 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, hardware and gates remain pending.

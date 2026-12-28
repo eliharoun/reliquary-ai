@@ -44,25 +44,31 @@ impl Context {
         if context == Some(0) {
             return Err(Fault::Invalid);
         }
-        let models = if let Some(s) = selector {
-            vec![self.resolve(s)?.2]
-        } else {
-            self.list()?
-        };
         let v = self.open()?;
+        let generation = v.generation(&self.vault)?;
+        let models = self.list()?;
+        let selected = selector.map(|s| select_model(&models, s)).transpose()?;
         let mut estimates = vec![];
-        for model in models {
+        let mut observations = Vec::new();
+        for model in &models {
+            if selected.as_ref().is_some_and(|id| id != &model.id) {
+                continue;
+            }
             let (group, leaf) = model.location.split_once('/').ok_or(Fault::Damage)?;
             let dir = v.models.child(group)?.child(leaf)?;
-            let (reference, _) = disk::metadata(&v, &dir)?;
+            let (reference, replicas) = disk::metadata(&v, &dir)?;
+            if replicas.contains(&rlq_vault::inspect::Replica::Altered) {
+                return Err(Fault::Altered);
+            }
             if reference.pin().model.to_string() != model.id
                 || reference.pin().content != model.content_id
             {
                 return Err(Fault::Changed);
             }
+            let mut headers = Vec::new();
             crate::fit::append_rows(
                 &mut estimates,
-                model,
+                model.clone(),
                 &reference.manifest().data,
                 context,
                 &host,
@@ -74,12 +80,43 @@ impl Context {
                     if stamp.len != len || rlq_vault::fsx::Stamp::read(&file)? != stamp {
                         return Err(Fault::Changed);
                     }
+                    headers.push((path.to_owned(), stamp));
                     Ok((facts, names))
                 },
             )?;
             dir.verify()?;
+            observations.push((
+                group,
+                leaf,
+                dir.identity(),
+                reference.pin().clone(),
+                replicas,
+                headers,
+            ));
+        }
+        // A later shard or model can take time to parse. Reopen the names
+        // before using any earlier estimate in a recommendation or baseline.
+        for (group, leaf, identity, pin, replicas, headers) in observations {
+            let dir = v.models.child(group)?.child(leaf)?;
+            let (reference, current) = disk::metadata(&v, &dir)?;
+            if current.contains(&rlq_vault::inspect::Replica::Altered) {
+                return Err(Fault::Altered);
+            }
+            if identity != dir.identity() || &pin != reference.pin() || replicas != current {
+                return Err(Fault::Changed);
+            }
+            for (path, stamp) in headers {
+                if rlq_vault::fsx::Stamp::read(&dir.read_path(&path)?)? != stamp {
+                    return Err(Fault::Changed);
+                }
+            }
+            dir.verify()?;
+        }
+        if self.list()? != models {
+            return Err(Fault::Changed);
         }
         v.unchanged()?;
+        generation.verify_vault(&v, &self.vault)?;
         crate::fit::report(estimates, selector.is_none(), host, hypothetical)
     }
 }
