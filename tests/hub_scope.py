@@ -16,14 +16,15 @@ def run(root, mode):
     changed = threading.Event()
     later = []
     wave = threading.Barrier(4, timeout=10)
-    path = vault if mode in ("redirect", "parallel", "direct-range") else home
+    path = vault if mode in ("redirect", "parallel", "direct-range", "preview-vault") else home
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
         def do_HEAD(self):
-            if changed.is_set() or (mode == "direct-head" and set(home.glob("*.receipt")) - initial):
+            if changed.is_set() or mode == "direct-preview" or (
+                    mode == "direct-head" and set(home.glob("*.receipt")) - initial):
                 self.do_GET()
                 return
             self.send_response(200)
@@ -41,7 +42,8 @@ def run(root, mode):
                 return
             metadata = self.path == f"/api/models/{REPO}/revision/{REV}?blobs=true"
             # Wait for the approved operation to own the profile lock and receipt.
-            if metadata and (mode != "metadata" or not (set(home.glob("*.receipt")) - initial)):
+            if metadata and not mode.startswith("preview-") and (
+                    mode != "metadata" or not (set(home.glob("*.receipt")) - initial)):
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(meta)))
                 self.end_headers()
@@ -91,6 +93,7 @@ def run(root, mode):
 
 if __name__ == "__main__":
     assert b"RLQ_FIXTURE_PORT" in BIN.read_bytes()
-    for scenario in ("direct-head", "direct-stream", "direct-range", "retry", "redirect", "parallel", "metadata"):
+    for scenario in ("preview-vault", "preview-home", "direct-preview", "direct-head",
+                     "direct-stream", "direct-range", "retry", "redirect", "parallel", "metadata"):
         with tempfile.TemporaryDirectory() as tmp:
             run(Path(tmp).resolve(), scenario)

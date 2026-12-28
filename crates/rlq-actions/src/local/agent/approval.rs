@@ -104,7 +104,12 @@ impl Review {
         {
             return Err(Fault::Restricted);
         }
-        let current = self.context.build(p.input.clone(), self.id, p.created_at)?;
+        let current = self.context.build(
+            p.input.clone(),
+            self.id,
+            p.created_at,
+            Some((p, &p.private_context)),
+        )?;
         if current.plan_hash != p.plan_hash {
             return Err(Fault::Changed);
         }

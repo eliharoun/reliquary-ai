@@ -1007,9 +1007,15 @@ impl Context {
         })
     }
     pub fn plan(&self, input: Input) -> Result<Plan> {
-        self.build(input, Uuid::now_v7(), Timestamp::now().as_second())
+        self.build(input, Uuid::now_v7(), Timestamp::now().as_second(), None)
     }
-    fn build(&self, input: Input, id: Uuid, now: i64) -> Result<Plan> {
+    fn build(
+        &self,
+        input: Input,
+        id: Uuid,
+        now: i64,
+        approval: Option<(&Plan, &str)>,
+    ) -> Result<Plan> {
         if self.kit.is_some()
             && !matches!(
                 input,
@@ -1019,6 +1025,32 @@ impl Context {
             return Err(Fault::Invalid);
         }
         let profile = Profile::capture(self)?;
+        let binding = profile.binding(self)?;
+        if approval.is_some_and(|(_, expected)| expected != binding) {
+            return Err(Fault::Changed);
+        }
+        #[cfg(feature = "https")]
+        let allowed = |v: &Vault| {
+            let identity = v.root.identity();
+            approval.is_none_or(|(plan, _)| {
+                plan.vault_id.as_ref() == Some(&v.id.to_string())
+                    && (plan.device, plan.directory) == (identity.device, identity.inode)
+                    && Timestamp::now().as_second() < plan.expires_at
+            }) && profile.verify(self, &binding).is_ok()
+                && self.open().is_ok_and(|named| {
+                    named.root.identity() == identity
+                        && named.descriptor_digest() == v.descriptor_digest()
+                })
+        };
+        #[cfg(feature = "https")]
+        let resolve = |v: &Vault, request: &Input, scoped| {
+            let result =
+                crate::remote::resolve_guarded(request, self.offline, scoped, &|| allowed(v));
+            if !allowed(v) {
+                return Err(Fault::Changed);
+            }
+            result
+        };
         let mut engine_damage = vec![];
         let mut cache_destination = None;
         let mut client_destination = None;
@@ -1107,7 +1139,7 @@ impl Context {
                         }
                     }
                 }
-                let mut plan = self.build(action, id, now)?;
+                let mut plan = self.build(action, id, now, approval)?;
                 plan.input = input;
                 plan.inverse = Some(inverse.clone());
                 plan.plan_hash = plan.digest()?;
@@ -1359,7 +1391,12 @@ impl Context {
             Input::Web { .. } => {
                 let v = self.open()?;
                 file_limits::before_resolution(&v)?;
-                let web = self.probe(&input, &|| true)?;
+                let permitted = || allowed(&v);
+                let result = self.probe(&input, &permitted);
+                if !permitted() {
+                    return Err(Fault::Changed);
+                }
+                let web = result?;
                 effect = Effect::Costly;
                 copy_bytes = web.size();
                 file_limits::archive(v.staging.fat_file_limit()?, &[copy_bytes])?;
@@ -1384,8 +1421,7 @@ impl Context {
                 let mut peak = 0u64;
                 let mut remaining = 16usize << 20;
                 for request in crate::remote::batch(&input)? {
-                    let (_, snapshot, mut details) =
-                        crate::remote::resolve(&request, self.offline)?;
+                    let (_, snapshot, mut details) = resolve(&v, &request, false)?;
                     self.review_reuse(&v, &catalogue, &request, &snapshot, &mut details)?;
                     file_limits::remote(&v.staging, &details)?;
                     if let Input::Family { alias, variant } = &input
@@ -1416,8 +1452,7 @@ impl Context {
             Input::Hub { .. } => {
                 let v = self.open()?;
                 file_limits::before_resolution(&v)?;
-                let (_, snapshot, mut details) =
-                    crate::remote::resolve_for(&input, self.offline, self.caller != "cli")?;
+                let (_, snapshot, mut details) = resolve(&v, &input, self.caller != "cli")?;
                 self.review_reuse(&v, &catalogue, &input, &snapshot, &mut details)?;
                 file_limits::remote(&v.staging, &details)?;
                 let peak = pack::peak(&details)?;
@@ -1751,7 +1786,7 @@ impl Context {
             created_at: now,
             expires_at: now.checked_add(1800).ok_or(Fault::Invalid)?,
             caller: self.caller.clone(),
-            private_context: profile.binding(self)?,
+            private_context: binding,
             destination: match &input {
                 Input::Adopt { .. } => self.home.to_str().ok_or(Fault::Invalid)?.into(),
                 Input::FinishDeletion { .. } | Input::RemoveEngine { .. }
@@ -1892,7 +1927,12 @@ impl Context {
         }
         let profile = Profile::capture(self)?;
         profile.verify(self, &p.private_context)?;
-        let current = self.build(input.clone(), id, p.created_at)?;
+        let current = self.build(
+            input.clone(),
+            id,
+            p.created_at,
+            Some((p, &p.private_context)),
+        )?;
         if current.plan_hash != p.plan_hash {
             return Err(Fault::Changed);
         }
@@ -1964,7 +2004,7 @@ impl Context {
             verify().map_err(|_| Fault::Changed)?;
             result
         };
-        let mut locked = self.build(input.clone(), id, p.created_at)?;
+        let mut locked = self.build(input.clone(), id, p.created_at, Some((p, &active_context)))?;
         if locked.private_context != active_context {
             return Err(Fault::Changed);
         }
