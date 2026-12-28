@@ -239,25 +239,26 @@ pub(crate) fn quick_complete(
     Ok(complete)
 }
 
+pub(crate) const OBSERVED: [&str; 8] = [
+    INDEX,
+    COPY,
+    "model.json",
+    "model.json.sig",
+    "repair/model.json.copy",
+    "repair/model.json.sig.copy",
+    "SHA256SUMS",
+    "README.txt",
+];
 pub(crate) fn observations(dir: &Directory) -> Result<Vec<Option<Stamp>>> {
-    [
-        INDEX,
-        COPY,
-        "model.json",
-        "model.json.sig",
-        "repair/model.json.copy",
-        "repair/model.json.sig.copy",
-        "SHA256SUMS",
-        "README.txt",
-    ]
-    .iter()
-    .map(|n| {
-        maybe(dir.read_path(n))?
-            .as_ref()
-            .map(Stamp::read)
-            .transpose()
-    })
-    .collect()
+    OBSERVED
+        .iter()
+        .map(|n| {
+            maybe(dir.read_path(n))?
+                .as_ref()
+                .map(Stamp::read)
+                .transpose()
+        })
+        .collect()
 }
 #[cfg(unix)]
 pub(crate) fn standalone_observation(

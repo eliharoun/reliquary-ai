@@ -78,6 +78,8 @@ For an approved check store progress after each complete window in mutable state
 
 ## Recover from several damaged copies
 
+Before promoting a standalone restore, bind the full scan to the exact staged file observations. Require the standard archive instructions, all metadata and repair files, only directories leading to approved files, and private non-executable data with mode 0600. Repeat the scan and membership checks at the final location. Supplying copies do not inherit these destination permission requirements.
+
 During a staged copy or standalone restore, each new parity or index stream checks its file identity, permissions, length and transaction guard before the first write, at intervals of at most 8 MiB per stream and before finishing. The three streams share the remaining logical byte count for parity and both indexes. Each check requires room for that balance and the 2 GiB reserve. The initial estimate also includes scratch and metadata. Read back the duplicate index and compare it with the signed reference.
 
 Standalone restore budgets one destination allocation unit per distinct directory, rounds each payload file and the intent separately, and includes three index allocations, recovery data and a 64 MiB allowance. Keep a further 2 GiB reserve outside the displayed peak. Recheck the allocation unit and capacity after source scans and before publishing intent, accounting for the synced receipt. Before each payload patch check the remaining logical payload bytes plus the rebuild budget and reserve. Check the rebuild budget again before reconstruction of repair files and the reserve at publication. These observations cannot reserve space against concurrent writers.

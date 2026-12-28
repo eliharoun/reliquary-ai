@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through guarded repair output (D495). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through standalone output membership (D496). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2166,3 +2166,7 @@ After 5b282b7 a deterministic refusal before temporary creation and after sync l
 ### 1.12 Guard parity and both index streams during staged recovery
 
 After 3476bb7 the stream test refused a lost guard, replacement, excess length and impossible budget. Standalone kit_identity.py refused newly exposed recovery permissions, restored the 288-block donor case in 0.88 seconds and portable_verify.py passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (362 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. A separate disposable test exposed acceptance of an extra top-level file during standalone staging. Exact output membership, native trials and all gates remain pending.
+
+### 1.12 Verify exact private standalone output before and after promotion
+
+After 1ac73bc the unexpected top-level file case failed before the fix. Standalone kit_identity.py and portable_verify.py passed with extra file, empty directory, executable payload and changed README refusals plus a 0.90 second 288-block donor restore. MSVC cross-target vault and no-default actions and CLI Clippy passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (362 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native results, physical media trials and all gates remain pending.

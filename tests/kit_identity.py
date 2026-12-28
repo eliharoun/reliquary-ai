@@ -261,7 +261,8 @@ def exercise(root):
     assert shortage["deficit"] == 257 and not result.exists()
     assert shortage["deficit_windows"] == [{"window": 0, "blocks": 257}]
     # Intervene only after the worker creates its own unpublished stage.
-    for change in ("move-parent","replace-donor-record","replace-evidence","replace-intent","expose-recovery"):
+    for change in ("move-parent","replace-donor-record","replace-evidence","replace-intent",
+                   "expose-recovery","extra-file","empty-folder","executable-payload","change-readme"):
         parent=root/change
         parent.mkdir(mode=0o700)
         alternate=[*args[:-1],parent/"restored"]
@@ -269,6 +270,8 @@ def exercise(root):
         saved.write_text(json.dumps(approved))
         stage=parent/approved["plan_id"]
         observed=stage if change=="move-parent" else stage/"repair"/"recovery.bin"
+        if change=="change-readme":
+            observed=stage/"README.txt"
         with subprocess.Popen(["target/debug/rlq-recover","--json",*alternate,*apply],
                 env=dict(HOME=str(root),RELIQUARY_HOME=str(root/"unused"),RELIQUARY_OFFLINE="1"),
                 stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
@@ -282,6 +285,16 @@ def exercise(root):
                     parent.rename(moved)
                     parent.mkdir(mode=0o700)
                     stage=moved/approved["plan_id"]
+                elif change=="extra-file":
+                    unexpected=stage/"unexpected.txt"
+                    unexpected.write_bytes(b"unreviewed")
+                    unexpected.chmod(0o600)
+                elif change=="empty-folder":
+                    (stage/"files"/"unexpected").mkdir(mode=0o700)
+                elif change=="executable-payload":
+                    (stage/"files"/"weights").chmod(0o700)
+                elif change=="change-readme":
+                    observed.write_bytes(b"unreviewed")
                 elif change=="expose-recovery":
                     observed.chmod(0o644)
                 elif change=="replace-intent":

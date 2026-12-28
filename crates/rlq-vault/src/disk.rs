@@ -1816,6 +1816,21 @@ fn check_standalone(dir: &Directory, approved: &Check) -> Result<()> {
     ensure(standalone_observation(dir, &observations(dir)?, &tree)? == approved.observation)
 }
 
+// Only apply this to our new output. Supplying copies may be damaged,
+// read-only, or on media with different ownership and permission semantics.
+fn check_restored_tree(dir: &Directory, checked: &Check) -> Result<()> {
+    ensure(checked.intact())?;
+    publish::shape(dir)?;
+    let metadata = observations(dir)?;
+    let tree = Tree::open(dir)?;
+    ensure(standalone_observation(dir, &metadata, &tree)? == checked.observation)?;
+    let mut files = tree.files;
+    for (name, stamp) in crate::reader::OBSERVED.into_iter().zip(metadata) {
+        ensure(files.insert(name.to_owned(), stamp.ok_or(BAD)?).is_none())?;
+    }
+    dir.checked_data_tree(&files)
+}
+
 impl Proof {
     /// Match all authority to one externally retained identity digest. The
     /// descriptor is meaningful only through this independently supplied value.
@@ -2007,15 +2022,19 @@ impl Proof {
             seal,
             active,
         )?;
-        ensure(self.scan(&stage)?.intact() && self.scan(dir)? == *check && unchanged()?)?;
+        let staged = self.scan(&stage)?;
+        ensure(staged.intact() && self.scan(dir)? == *check && unchanged()?)?;
         for (other, approved) in donors {
             check_standalone(other, approved)?;
         }
         locations()?;
+        check_restored_tree(&stage, &staged)?;
+        locations()?;
         active()?;
         parent.promote(&job.to_string(), stage.identity(), parent, name)?;
         let saved = parent.child(name)?;
-        ensure(saved.identity() == stage.identity() && self.scan(&saved)?.intact())?;
+        ensure(saved.identity() == stage.identity() && self.scan(&saved)? == staged)?;
+        check_restored_tree(&saved, &staged)?;
         saved.verify()?;
         locations()?;
         active()?;

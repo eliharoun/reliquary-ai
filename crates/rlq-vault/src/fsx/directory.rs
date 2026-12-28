@@ -1354,6 +1354,21 @@ impl Directory {
         &self,
         files: &std::collections::BTreeMap<String, Stamp>,
     ) -> Result<()> {
+        self.check_tree(files, false)
+    }
+    /// New data files must have the exact private mode used at creation.
+    /// Other trees can include reviewed executable programs.
+    pub(crate) fn checked_data_tree(
+        &self,
+        files: &std::collections::BTreeMap<String, Stamp>,
+    ) -> Result<()> {
+        self.check_tree(files, true)
+    }
+    fn check_tree(
+        &self,
+        files: &std::collections::BTreeMap<String, Stamp>,
+        data_only: bool,
+    ) -> Result<()> {
         let mut dirs = std::collections::BTreeSet::new();
         for path in files.keys() {
             let mut part = path.as_str();
@@ -1367,6 +1382,7 @@ impl Directory {
             prefix: &str,
             files: &std::collections::BTreeMap<String, Stamp>,
             dirs: &std::collections::BTreeSet<&str>,
+            data_only: bool,
         ) -> Result<usize> {
             dir.controlled()?;
             let mut seen = 0;
@@ -1374,13 +1390,20 @@ impl Directory {
                 let path = format!("{prefix}{name}");
                 if folder {
                     ensure(dirs.contains(path.as_str()))?;
-                    seen += check(&dir.child(&name)?, &format!("{path}/"), files, dirs)?;
+                    seen += check(
+                        &dir.child(&name)?,
+                        &format!("{path}/"),
+                        files,
+                        dirs,
+                        data_only,
+                    )?;
                 } else {
                     let file = dir.read(&name)?;
                     let meta = file.metadata()?;
                     ensure(
                         meta.uid() == rustix::process::geteuid().as_raw()
-                            && meta.mode() & 0o077 == 0,
+                            && meta.mode() & 0o077 == 0
+                            && (!data_only || meta.mode() & 0o7777 == 0o600),
                     )?;
                     ensure(files.get(&path) == Some(&Stamp::read(&file)?))?;
                     seen += 1;
@@ -1388,7 +1411,7 @@ impl Directory {
             }
             Ok(seen)
         }
-        ensure(!files.is_empty() && check(self, "", files, &dirs)? == files.len())
+        ensure(!files.is_empty() && check(self, "", files, &dirs, data_only)? == files.len())
     }
 
     pub(crate) fn unlink_checked(
