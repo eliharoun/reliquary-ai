@@ -514,16 +514,6 @@ impl Hub {
         }
     }
 
-    async fn fetch(
-        &self,
-        path: &str,
-        range: Option<Range<u64>>,
-        attempts: &RefCell<web::Attempts>,
-    ) -> Result<Option<reqwest::Response>> {
-        self.fetch_inner(path, range, attempts, false, &|| true)
-            .await
-    }
-
     async fn fetch_inner(
         &self,
         path: &str,
@@ -886,11 +876,6 @@ impl Hub {
             pending: bytes::Bytes::new(),
         }
     }
-    fn json(&self, path: &str) -> Result<Vec<u8>> {
-        let r = drive(&self.runtime, self.fetch(path, None, &RefCell::default()))?
-            .ok_or(Error::Restricted)?;
-        self.read_json(r)
-    }
     /// Anonymous availability observation. Only a scoped Hub may probe a
     /// full commit, and ordinary missing pages remain inconclusive.
     pub fn pin_available(&self, repo: &str, pin: &str) -> Result<bool> {
@@ -960,7 +945,10 @@ impl Hub {
         snapshot(repo, revision, &self.read_json(response)?)
     }
     pub fn search(&self, term: &str) -> Result<Vec<String>> {
-        self.ranked_search(term, false, |_| false)
+        self.search_guarded(term, &|| true)
+    }
+    pub fn search_guarded(&self, term: &str, permitted: &dyn Fn() -> bool) -> Result<Vec<String>> {
+        self.ranked_guarded(term, false, |_| false, permitted)
     }
     pub fn ranked_search(
         &self,
@@ -968,13 +956,26 @@ impl Hub {
         gguf: bool,
         preferred: impl Fn(&str) -> bool,
     ) -> Result<Vec<String>> {
+        self.ranked_guarded(term, gguf, preferred, &|| true)
+    }
+    fn ranked_guarded(
+        &self,
+        term: &str,
+        gguf: bool,
+        preferred: impl Fn(&str) -> bool,
+        permitted: &dyn Fn() -> bool,
+    ) -> Result<Vec<String>> {
         if !identifier(term) {
             return Err(Error::Invalid);
         }
         let filter = if gguf { "&filter=gguf" } else { "" };
-        let raw = self.json(&format!(
-            "/api/models?search={term}{filter}&sort=downloads&limit=50"
-        ))?;
+        let path = format!("/api/models?search={term}{filter}&sort=downloads&limit=50");
+        let response = drive(
+            &self.runtime,
+            self.fetch_inner(&path, None, &RefCell::default(), false, permitted),
+        )?
+        .ok_or(Error::Restricted)?;
+        let raw = self.read_json(response)?;
         let wrapper = [b"{\"results\":".as_slice(), &raw, b"}"].concat();
         let doc = records::parse(&wrapper).map_err(|_| Error::Invalid)?;
         let rows = doc

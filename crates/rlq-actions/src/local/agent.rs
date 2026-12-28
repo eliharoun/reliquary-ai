@@ -55,22 +55,35 @@ struct SearchGrant {
     result: std::sync::OnceLock<Result<Value>>,
 }
 impl SearchGrant {
-    fn fetch(&self) -> Result<Value> {
+    fn fetch(&self, context: &Context, identity: &str) -> Result<Value> {
         #[cfg(feature = "https")]
         {
-            let term = self.term.clone();
-            // The Hub owns a blocking Tokio runtime. Never nest that runtime
-            // in the transport executor or inherit a credential capability.
-            let names = std::thread::Builder::new()
-                .spawn(move || rlq_source::hub::Hub::scoped(false)?.search(&term))
-                .map_err(|_| Fault::Busy)?
-                .join()
-                .map_err(|_| Fault::Offline)?
-                .map_err(crate::remote::fault)?;
+            // Keep the blocking runtime outside the transport executor. Bind
+            // each dispatch, including backoff retries, to the original session.
+            let names = std::thread::scope(|scope| {
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, || {
+                        rlq_source::hub::Hub::scoped(false)?.search_guarded(&self.term, &|| {
+                            context.scope().is_ok_and(|current| current == identity)
+                        })
+                    })
+                    .map_err(|_| Fault::Busy)?
+                    .join()
+                    .map_err(|_| Fault::Offline)?
+                    .map_err(crate::remote::fault)
+            })?;
+            // A response received after substitution must never populate
+            // the session cache, even if the original path later returns.
+            if context.scope()? != identity {
+                return Err(Fault::Changed);
+            }
             Ok(json!({"repositories":names,"recipient":"huggingface.co","untrusted":true}))
         }
         #[cfg(not(feature = "https"))]
-        Err(Fault::Offline)
+        {
+            let _ = (context, identity);
+            Err(Fault::Offline)
+        }
     }
 }
 pub struct ToolSpec {
@@ -712,7 +725,10 @@ impl Look {
                 if grant.term != term {
                     return Err(Fault::Restricted);
                 }
-                grant.result.get_or_init(|| grant.fetch()).clone()?
+                grant
+                    .result
+                    .get_or_init(|| grant.fetch(&self.context, &self.identity))
+                    .clone()?
             }
             "apply_plan" => {
                 self.submit(serde_json::from_value(args).map_err(|_| Fault::Invalid)?)?

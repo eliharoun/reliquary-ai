@@ -17,6 +17,17 @@ class Search(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.server.calls.append((self.path,self.headers.get("Authorization")))
+        if self.server.swap:
+            path=self.server.swap
+            self.server.swap=None
+            path.rename(path.with_name("held"))
+            path.mkdir(mode=0o700)
+            if self.server.retry:
+                self.send_response(503)
+                self.send_header("Retry-After","1")
+                self.send_header("Content-Length","0")
+                self.end_headers()
+                return
         if self.server.hold:
             self.server.waiting.set()
             self.server.release.wait(timeout=10)
@@ -105,6 +116,18 @@ def trial(root, server):
     finally:
         server.release.set()
     assert files()==before
+    server.hold=server.redirect=False
+    for path,retry in [(drive,True),(root/"home",True),(drive,False),(root/"home",False)]:
+        server.calls.clear()
+        server.swap=path
+        server.retry=retry
+        with delegation.client(env,drive,*flags,inventory=False) as (call,tools):
+            call("search_models",term,True)
+            assert server.calls==[expected],server.calls
+            path.rmdir()
+            (root/"held").rename(path)
+            call("search_models",term,True)
+            assert server.calls==[expected],server.calls
     print("Exact external search, offline, credentials, disclosure, redaction, caching and redirect refusal passed")
 
 if __name__=="__main__":
@@ -112,6 +135,7 @@ if __name__=="__main__":
         root=Path(tmp).resolve()
         server.socket=tls(root).wrap_socket(server.socket,server_side=True)
         server.calls=[]
+        server.swap=None
         server.redirect=False
         server.hold=False
         server.waiting=threading.Event()
