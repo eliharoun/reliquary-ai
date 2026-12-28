@@ -439,6 +439,10 @@ and locate independently held evidence for the same model.
 
 If both local indexes fail, verification uses the exported index to count damaged blocks. Without an authenticated index, only whole-file checks are possible. Restore can also use the surviving index of an explicitly supplied matching donor. If every index is missing or damaged, restore can still rebuild the seal in a new folder when every signed file length and SHA-256 matches. Otherwise it refuses before approval. Recovery previews may read the payload again to check whether the available blocks suffice.
 
+The restore preview includes space for folders, rounded file sizes and
+repair work. Keep another 2 GiB free on the destination. Restoration
+checks available space again before recording intent and during staging.
+
 A restore plan can be used once. The tool locks the private destination
 parent and leaves a small `.rlq-restore-<operation ID>.intent` file beside
 the restored folder. It contains only the approved plan digest. Keep it

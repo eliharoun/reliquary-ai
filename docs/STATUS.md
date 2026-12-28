@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through projected derived content identity (D492). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through standalone restore capacity (D493). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2154,3 +2154,7 @@ After d9646bc the new option first returned INVALID_INPUT. Both aliases then pas
 ### 3.6 Project derived content identity with verified parent evidence
 
 After abfd03e the new fixture failed on the missing candidate field. An intermediate test variable shadowed the safetensors helper. After renaming it, tests/shrink.py passed with independent digest calculation, a card-only change, unrelated file exclusion, a bare output, plain rendering and no writes. Conflict tests and MSVC vault and no-default actions and CLI Clippy passed. Only the shrink schema changed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (359 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Verified conversion, measurement, derived sealing, hardware and all gates remain pending.
+
+### 1.12 Recheck standalone restore capacity before intent and through staging
+
+After 2bd45ad the independent preview assertion exposed a 12,288 byte shortfall on a 4 KiB volume. Nested paths, overflow, changed units and shrinking free space passed locally. Standalone kit_identity.py and portable_verify.py passed including a 288-block donor restore in 1.41 seconds. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (360 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native and supervised disk-full hardware trials and all gates remain pending.

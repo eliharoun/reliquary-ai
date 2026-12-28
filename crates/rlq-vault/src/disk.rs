@@ -24,6 +24,8 @@ pub use generation_copy::{
     GenerationBinding, GenerationCopy, GenerationEvidence, MeasuredRun, ModelTrust, generations,
 };
 mod rate;
+mod restore_space;
+pub use restore_space::RestoreSpace;
 mod tails;
 pub use rate::{RunReads, SAMPLE_BYTES, inspect_run};
 pub use tails::Tails;
@@ -1703,6 +1705,7 @@ impl<'a> RestoreLock<'a> {
 
 /// Original locations from the approved standalone restore request.
 pub struct RestorePaths<'a> {
+    pub allocation_unit: u64,
     pub model: &'a str,
     pub evidence: &'a str,
     pub from: &'a [String],
@@ -1916,11 +1919,18 @@ impl Proof {
             ],
         )?;
         locations()?;
-        parent.put_new_guarded(marker, plan_hash.as_bytes(), locations)?;
+        let space = self.restore_space(parent.available()?)?;
+        ensure(space.unit() == paths.allocation_unit)?;
+        parent.put_new_guarded(marker, plan_hash.as_bytes(), || {
+            locations()?;
+            space.before_intent(parent)
+        })?;
         let intent = parent.read(marker)?;
         let stamp = Stamp::read(&intent)?;
+        let writes = space.writes();
         let active = || -> Result<()> {
             paths.destination(parent)?;
+            writes.verify(parent)?;
             parent.require_private_data(marker)?;
             ensure(
                 Stamp::read(&intent)? == stamp
@@ -1937,7 +1947,7 @@ impl Proof {
             dir,
             &snapshots,
             reader,
-            (&stage, &BTreeSet::new(), &|_| Ok(())),
+            (&stage, &BTreeSet::new(), &|step| writes.step(parent, step)),
             seal,
             active,
         )?;

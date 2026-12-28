@@ -169,6 +169,15 @@ def exercise(root):
     assert run(*restore, *apply, code=4)["code"] == "PLAN_CHANGED"
     plan = run(*restore, *pin, "--dry-run")
     assert plan["vault_id"] == json.loads(raw)["pin"]["vault"]
+    unit = os.statvfs(root).f_frsize
+    def rounded(n):
+        return ((n + unit - 1) // unit) * unit
+    index_bytes = (proof/"index.bin").stat().st_size
+    # One payload, two permanent indexes and scratch, parity, metadata,
+    # intent and three directories (stage, files, repair).
+    peak = (rounded(len(payload)) + 3*rounded(index_bytes) + rounded(2*65536)
+            + rounded(64 << 20) + rounded(64) + 3*unit)
+    assert plan["peak_bytes"] == peak, (plan["peak_bytes"], peak)
     assert digest in run(*restore, *pin, "--dry-run", plain=True)
     saved.write_text(json.dumps(plan))
     run(*restore, *apply, code=4)

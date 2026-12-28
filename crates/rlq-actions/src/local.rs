@@ -3778,6 +3778,7 @@ fn recovery_proof(root: &Directory, expected: Option<&str>) -> Result<disk::Proo
 }
 
 pub struct Emergency {
+    allocation_unit: u64,
     proof: disk::Proof,
     root: Directory,
     source: Directory,
@@ -3799,6 +3800,7 @@ impl Emergency {
             return Err(Fault::Invalid);
         };
         Ok(disk::RestorePaths {
+            allocation_unit: self.allocation_unit,
             model,
             evidence,
             from,
@@ -3925,18 +3927,7 @@ impl Emergency {
                 .map_err(|e| kit_error(e, Fault::Changed))?,
         );
         observations.push(digest(&("restore-intent-v1", unit))?);
-        let peak = rlq_vault::fsx::space(
-            files
-                .iter()
-                .map(|f| f.size)
-                .chain([manifest.layout.index_bytes(); 3])
-                .chain([manifest.layout.recovery_bytes(), 64 << 20, 64]),
-            unit,
-            free,
-            false,
-        )
-        .map_err(|_| Fault::InsufficientSpace)?
-            - (2 << 30);
+        let peak = proof.restore_space((unit, free))?.peak_bytes();
         let mut plan = Plan {
             kit: None,
             inverse: None,
@@ -3979,6 +3970,7 @@ impl Emergency {
         };
         plan.plan_hash = plan.digest()?;
         let job = Self {
+            allocation_unit: unit,
             proof,
             root,
             source,
