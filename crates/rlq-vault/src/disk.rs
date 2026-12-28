@@ -24,6 +24,8 @@ pub use generation_copy::{
     GenerationBinding, GenerationCopy, GenerationEvidence, MeasuredRun, ModelTrust, generations,
 };
 mod rate;
+mod repair_streams;
+use repair_streams::write_repair;
 mod restore_space;
 pub use restore_space::RestoreSpace;
 mod tails;
@@ -885,25 +887,26 @@ pub fn archive_locked(
         })
         .collect::<Vec<_>>();
     tx.verify()?;
-    let mut parity = repair.fresh("recovery.bin")?;
-    let mut index = repair.fresh("index.bin")?;
-    let tree = Tree::open(&stage)?;
-    let seal = scan::protect(
-        &tree,
-        &expected,
-        &mut parity,
-        &mut index,
-        &mut vault.staging.scratch()?,
+    let layout = rlq_repair::Layout::new(&plan.sizes()).map_err(|_| BAD)?;
+    let seal = write_repair(
+        &repair,
+        layout,
+        &|| tx.verify(),
+        #[cfg(test)]
+        "save",
+        |parity, index| {
+            let seal = scan::protect(
+                &Tree::open(&stage)?,
+                &expected,
+                parity,
+                index,
+                &mut vault.staging.scratch()?,
+            )?;
+            let hash = seal.index_hash;
+            Ok((seal, hash))
+        },
     )?;
-    tx.verify()?;
-    repair.finish("recovery.bin", parity)?;
-    #[cfg(test)]
-    publish::crash("save", "recovery");
-    repair.finish("index.bin", index)?;
-    #[cfg(test)]
-    publish::crash("save", "index");
     let index_hash = hex_digest(seal.index_hash);
-    repair.copy_verified("index.copy.bin", repair.read("index.bin")?, &index_hash)?;
 
     let id = Uuid::now_v7();
     let origin = plan.origin.as_ref();
@@ -1635,30 +1638,17 @@ fn materialize(
         snap.stable()?;
     }
     verify()?;
-    let layout = reference.manifest().layout;
-    let remaining = std::cell::Cell::new(layout.payload_bytes());
-    let mut recovery =
-        repair.repair_output("recovery.bin", layout.recovery_bytes(), &remaining, &verify)?;
-    let mut index = repair.repair_output("index.bin", layout.index_bytes(), &remaining, &verify)?;
-    reference.rebuild(
-        &Tree::open(stage)?,
-        &mut recovery,
-        &mut index,
-        &mut stage.scratch()?,
+    write_repair(
+        &repair,
+        reference.manifest().layout,
+        &verify,
+        #[cfg(test)]
+        "copy",
+        |recovery, index| {
+            reference.rebuild(&Tree::open(stage)?, recovery, index, &mut stage.scratch()?)?;
+            Ok(((), reference.index_digest()))
+        },
     )?;
-    verify()?;
-    recovery.finish()?;
-    index.finish()?;
-    let mut duplicate =
-        repair.repair_output("index.copy.bin", layout.index_bytes(), &remaining, &verify)?;
-    let mut original = repair.read("index.bin")?;
-    let stamp = Stamp::read(&original)?;
-    ensure(stamp.len == layout.index_bytes())?;
-    ensure(io::copy(&mut original, &mut duplicate)? == stamp.len)?;
-    repair.same("index.bin", &original)?;
-    ensure(Stamp::read(&original)? == stamp && remaining.get() == 0)?;
-    duplicate.finish()?;
-    ensure(sha(repair.read("index.copy.bin")?)? == reference.index_digest())?;
     for (name, data) in [
         ("model.json", seal.record),
         ("model.json.sig", seal.signature),

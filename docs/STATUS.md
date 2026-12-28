@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through private vault publication and replay (D497). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through guarded initial model seals (D498). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2174,3 +2174,7 @@ After 1ac73bc the unexpected top-level file case failed before the fix. Standalo
 ### 1.4 Revalidate private save and copy trees through promotion and pinning
 
 After 87f3d78 the replay test initially accepted a prepared save with an executable payload. Ten save and copy crash scenarios now reject the executable bit and unexpected empty directories while preserving the previous pin state. The backup, backup_check, adoption, kit_identity and portable_verify scripts passed including a 1.75 second 288-block donor restore. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (362 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, physical fault trials and all gates remain pending.
+
+### 1.5 Guard initial model sealing through duplicate index verification
+
+After 7c49970 a focused test rejected changed parity permissions, a revoked guard, a short index and an incorrect digest. Backup, kit_identity and portable_verify passed including a 0.95 second 288-block donor restore. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (363 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, supervised faults and all gates remain pending.

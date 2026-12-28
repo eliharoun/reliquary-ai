@@ -8,6 +8,7 @@ pub use cache_removal::CacheRemoval;
 mod exfat;
 mod ollama;
 mod repair_output;
+pub(crate) use repair_output::RepairOutput;
 mod session_tree;
 use super::{Failure, install_named};
 use crate::{paths, records::Identity};
