@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through cancellation fixture synchronization (D466). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through portable media error reporting (D467). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2050,3 +2050,7 @@ An initial import check failed during extraction. The corrected local TLS family
 ### 4.1 Wait for the cancelled worker before mutating the test ledger
 
 Linux x64 job 161677434643 rejected the first approval after immediate cancellation. The fixture could edit usage while a detached worker was still active. tests/delegation.py now waits for lease release and checks unchanged accounting. Production locks, cancellation and approval checks are unchanged. Three consecutive local delegation runs exited 0. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (349 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Linux confirmation of the suspected race, hardware trials and gates remain pending.
+
+### 1.12 Preserve device failures during portable program and recovery kit checks
+
+Program verification now differentiates unreadable proof from invalid signatures on Unix and Windows. A first kit fixture run caught changed handling of unsafe permissions. Corrected that mapping and reran tests/programs.py and tests/kit_media.py successfully with disposable evidence. Injected OS errors cover device I/O and removal. Windows MSVC no-default Clippy exited 0. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (351 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native Windows job 161682810254 passed the portable fit fixture before the known PowerShell failure on 0ab7454. Native verification of these changes, hardware and gates remain pending.

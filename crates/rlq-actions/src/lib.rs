@@ -142,7 +142,38 @@ pub fn verify_programs(
     evidence: std::path::PathBuf,
     signer: &str,
 ) -> Result<rlq_vault::kit::programs::Observation> {
-    rlq_vault::kit::programs::verify(&root, &evidence, signer).map_err(|_| Fault::UnknownIdentity)
+    rlq_vault::kit::programs::verify(&root, &evidence, signer).map_err(media_error)
+}
+
+#[cfg(any(unix, windows))]
+fn media_error(error: rlq_vault::fsx::Failure) -> Fault {
+    error
+        .storage_issue()
+        .map_or(Fault::UnknownIdentity, Fault::StorageIssue)
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn unreadable_media_is_distinct_from_unconfirmed_evidence() {
+    use rlq_vault::fsx::Failure;
+    use std::io::ErrorKind;
+    for kind in [
+        ErrorKind::InvalidData,
+        ErrorKind::InvalidInput,
+        ErrorKind::NotFound,
+    ] {
+        assert_eq!(media_error(Failure::io(kind)), Fault::UnknownIdentity);
+    }
+    // EIO on supported Unix targets and ERROR_IO_DEVICE on Windows.
+    let code = if cfg!(windows) { 1117 } else { 5 };
+    let failure = std::io::Error::from_raw_os_error(code);
+    let error = media_error(failure.into());
+    assert_eq!(error, Fault::StorageIssue(StorageIssue::DeviceIo));
+    assert_eq!(error.status(), (6, "CHECK_INCOMPLETE"));
+    assert_eq!(
+        media_error(Failure::io(ErrorKind::PermissionDenied)),
+        Fault::StorageIssue(StorageIssue::Permission)
+    );
 }
 
 #[cfg(any(unix, windows))]

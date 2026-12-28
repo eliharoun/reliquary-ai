@@ -205,10 +205,39 @@ pub fn verify_programs(
     let root = host_path(root)?;
     let evidence = host_path(evidence)?;
     separate(&root, &evidence)?;
-    let result = rlq_vault::kit::programs::verify(&root, &evidence, signer)
-        .map_err(|_| Fault::UnknownIdentity)?;
+    let result =
+        rlq_vault::kit::programs::verify(&root, &evidence, signer).map_err(crate::media_error)?;
     separate(&root, &evidence)?;
     Ok(result)
+}
+
+// Installed kits use PermissionDenied for failed privacy checks too.
+// Never describe an untrusted file mode as a request to grant access.
+fn kit_error(error: Failure, fallback: Fault) -> Fault {
+    match error.storage_issue() {
+        Some(StorageIssue::Permission) | None => fallback,
+        Some(issue) => Fault::StorageIssue(issue),
+    }
+}
+
+fn kit_identity_error(error: Failure) -> Fault {
+    kit_error(error, Fault::UnknownIdentity)
+}
+
+#[test]
+fn kit_device_faults_do_not_hide_behind_identity_or_plan_errors() {
+    for fallback in [Fault::UnknownIdentity, Fault::Changed] {
+        assert_eq!(
+            kit_error(Failure::io(ErrorKind::PermissionDenied), fallback.clone()),
+            fallback
+        );
+        // ENXIO on Linux and macOS
+        let detached = std::io::Error::from_raw_os_error(6);
+        assert_eq!(
+            kit_error(detached.into(), fallback),
+            Fault::StorageIssue(StorageIssue::DeviceUnavailable)
+        );
+    }
 }
 
 pub(super) fn separate(a: &Path, b: &Path) -> Result<()> {
@@ -562,10 +591,12 @@ impl Context {
     }
     fn media(&self) -> Result<(rlq_vault::kit::Media, KitPlan)> {
         let (source, key) = self.kit.as_ref().ok_or(Fault::Invalid)?;
-        let dir = Directory::absolute(source).map_err(|_| Fault::UnknownIdentity)?;
+        let dir = Directory::absolute(source).map_err(kit_identity_error)?;
         let obj = dir.identity();
-        let media = rlq_vault::kit::Media::verify(dir, key).map_err(|_| Fault::UnknownIdentity)?;
-        media.check_source(source).map_err(|_| Fault::Changed)?;
+        let media = rlq_vault::kit::Media::verify(dir, key).map_err(kit_identity_error)?;
+        media
+            .check_source(source)
+            .map_err(|e| kit_error(e, Fault::Changed))?;
         let targets = media.targets().to_vec();
         let missing = rlq_vault::kit::TARGETS
             .into_iter()
@@ -603,7 +634,7 @@ impl Context {
         }
         let v = self.open()?;
         let generation = v.generation(&self.vault)?;
-        let list = || Media::installed_ids(&v.recovery).map_err(|_| Fault::UnknownIdentity);
+        let list = || Media::installed_ids(&v.recovery).map_err(kit_identity_error);
         let ids = list()?;
         if ids.is_empty() || id.is_some_and(|s| !ids.iter().any(|name| name == s)) {
             return Err(Fault::Missing);
@@ -615,8 +646,8 @@ impl Context {
                 (None, [only]) => only,
                 _ => return Err(Fault::Invalid),
             };
-            let media = Media::verify_installed(&v.recovery, selected, key)
-                .map_err(|_| Fault::UnknownIdentity)?;
+            let media =
+                Media::verify_installed(&v.recovery, selected, key).map_err(kit_identity_error)?;
             let targets = media.targets();
             let missing = TARGETS
                 .into_iter()
@@ -640,7 +671,7 @@ impl Context {
         if let Some(media) = verified {
             media
                 .recheck_installed(&v.recovery)
-                .map_err(|_| Fault::Changed)?;
+                .map_err(|e| kit_error(e, Fault::Changed))?;
         }
         Ok(json!({"recovery_kits":rows}))
     }
@@ -663,9 +694,7 @@ impl Context {
     ) -> Result<()> {
         if let Some(expected) = &p.kit {
             let (media, mut observed) = self.media()?;
-            observed.present = media
-                .present(&v.recovery)
-                .map_err(|_| Fault::UnknownIdentity)?;
+            observed.present = media.present(&v.recovery).map_err(kit_identity_error)?;
             if observed != *expected {
                 return Err(Fault::Changed);
             }
@@ -1697,7 +1726,7 @@ impl Context {
             if !matches!(input, Input::Create { .. }) {
                 detail.present = media
                     .present(&root.child("recovery")?)
-                    .map_err(|_| Fault::UnknownIdentity)?;
+                    .map_err(kit_identity_error)?;
             }
             if !detail.present {
                 file_limits::files(root.fat_file_limit()?, [media.archive_bytes()])?;

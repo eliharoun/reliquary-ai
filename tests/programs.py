@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -60,15 +61,24 @@ def exercise(root):
                 assert report["data"]["programs_sha256"] == hashlib.sha256(raw).hexdigest()
                 assert report["data"]["files_checked"] == 8
                 assert report["warnings"]
+            return report
 
     sign(raw)
     check(True)
     check(True, plain=True)
+    if os.name == "posix" and os.geteuid() != 0:
+        mode = proof.stat().st_mode
+        try:
+            proof.chmod(0)
+            assert check()["error"]["code"] == "CHECK_INCOMPLETE"
+        finally:
+            proof.chmod(mode)
+        check(True)
     check(signer="ed25519:" + base64.b64encode(Ed25519PrivateKey.generate().public_key().public_bytes_raw()).decode())
     check(source=drive)
     check(extra=("--yes",))
     sign(raw, b"Reliquary-ai recovery kit v1\n")
-    check()
+    assert check()["error"]["code"] == "IDENTITY_UNCONFIRMED"
     for invalid in (raw.replace(b'{"files":', b'{"files": {}, "files":'),
                     raw.replace(json.dumps(release).encode(), b'"different"'),
                     raw.replace(b'start-on-linux.sh', b'../start-on-linux.sh'),
