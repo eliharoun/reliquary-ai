@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through standalone output membership (D496). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through private vault publication and replay (D497). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2170,3 +2170,7 @@ After 3476bb7 the stream test refused a lost guard, replacement, excess length a
 ### 1.12 Verify exact private standalone output before and after promotion
 
 After 1ac73bc the unexpected top-level file case failed before the fix. Standalone kit_identity.py and portable_verify.py passed with extra file, empty directory, executable payload and changed README refusals plus a 0.90 second 288-block donor restore. MSVC cross-target vault and no-default actions and CLI Clippy passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (362 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native results, physical media trials and all gates remain pending.
+
+### 1.4 Revalidate private save and copy trees through promotion and pinning
+
+After 87f3d78 the replay test initially accepted a prepared save with an executable payload. Ten save and copy crash scenarios now reject the executable bit and unexpected empty directories while preserving the previous pin state. The backup, backup_check, adoption, kit_identity and portable_verify scripts passed including a 1.75 second 288-block donor restore. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (362 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native CI, physical fault trials and all gates remain pending.

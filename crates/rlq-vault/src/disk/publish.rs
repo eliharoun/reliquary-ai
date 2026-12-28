@@ -314,15 +314,22 @@ impl Target<'_> {
         Ok(Some(prepared))
     }
 
-    pub fn publish(&self, dest: &Directory, stage: &Directory, job: Uuid, pin: &Pin) -> Result<()> {
+    pub fn publish(
+        &self,
+        dest: &Directory,
+        stage: &Directory,
+        job: Uuid,
+        checked: &Check,
+    ) -> Result<()> {
         self.tx.verify()?;
+        ensure(checked.intact())?;
         ensure(self.pending()?.is_none())?;
         let state = Prepared {
             slot: self.slot.clone(),
             job,
             inode: stage.identity().inode,
             parent: dest.identity().inode,
-            pin: pin.clone(),
+            pin: checked.pin.clone(),
         };
         let bytes = serde_json::to_vec(&state).map_err(|_| BAD)?;
         self.local.publication(&self.slot, &bytes)?;
@@ -331,10 +338,16 @@ impl Target<'_> {
         self.tx.record(job, Phase::Prepared, self.action)?;
         #[cfg(test)]
         crash(self.action, "prepared");
-        self.finish(dest, &state, false)
+        self.finish(dest, &state, Some(checked))
     }
 
-    pub fn finish(&self, dest: &Directory, state: &Prepared, replay: bool) -> Result<()> {
+    pub fn finish(
+        &self,
+        dest: &Directory,
+        state: &Prepared,
+        current: Option<&Check>,
+    ) -> Result<()> {
+        let replay = current.is_none();
         dest.controlled()?;
         self.tx.verify()?;
         ensure(dest.identity().inode == state.parent)?;
@@ -349,17 +362,24 @@ impl Target<'_> {
             Phase::Prepared
         };
         let location = self.tx.locate(state.job, dest, self.leaf)?;
+        let mut staged = None;
         if location == Location::Staged {
             ensure(matches!(phase, Phase::Intent | Phase::Prepared))?;
             let name = state.job.to_string();
             let stage = self.vault.staging.child(&name)?;
             stage.controlled()?;
             ensure(stage.identity().inode == state.inode)?;
-            if replay {
-                let check = examine(self.vault, &stage, Some(pin))?;
-                ensure(check.intact() && check.pin == *pin)?;
-            }
-            shape(&stage)?;
+            // A saved receipt cannot supply fresh observations after a restart.
+            let rescanned;
+            let check = if let Some(current) = current {
+                current
+            } else {
+                rescanned = examine(self.vault, &stage, Some(pin))?;
+                &rescanned
+            };
+            ensure(check.pin == *pin)?;
+            check_output_tree(&stage, check, stamp_digest)?;
+            staged = Some(check.snapshot.clone());
             if phase == Phase::Intent {
                 self.tx.record(state.job, Phase::Prepared, self.action)?;
             }
@@ -377,7 +397,8 @@ impl Target<'_> {
         ensure(visible.identity().inode == state.inode)?;
         let check = examine(self.vault, &visible, Some(pin))?;
         ensure(check.pin == *pin && check.intact())?;
-        shape(&visible)?;
+        ensure(staged.is_none_or(|snapshot| snapshot == check.snapshot))?;
+        check_output_tree(&visible, &check, stamp_digest)?;
         visible.verify()?;
         self.tx.verify()?;
         if matches!(phase, Phase::Intent | Phase::Prepared) {
@@ -387,7 +408,10 @@ impl Target<'_> {
         crash(self.action, "promoted");
         if known.is_none() {
             self.tx.verify()?;
-            self.local.remember(pin)?;
+            self.local.remember_new_guarded(pin, || {
+                check_output_tree(&visible, &check, stamp_digest)?;
+                self.tx.verify()
+            })?;
         }
         self.tx.verify()?;
         check.record_pass(self.local)?;
@@ -554,6 +578,19 @@ mod tests {
                 .join(&entries.first().ok_or(BAD)?.0)
                 .join("files/model.bin");
             file.verify()?;
+            let mode = fs::metadata(&payload)?.permissions();
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&payload, fs::Permissions::from_mode(0o700))?;
+            assert!(run(&root, copy).is_err(), "{scenario} executable payload");
+            assert_eq!(local.pin(dst.id, pin.model)?.is_some(), committed);
+            assert_eq!(parent.entries()?.is_empty(), staged);
+            fs::set_permissions(&payload, mode)?;
+            let unexpected = payload.with_file_name("unexpected");
+            fs::DirBuilder::new().mode(0o700).create(&unexpected)?;
+            assert!(run(&root, copy).is_err(), "{scenario} empty directory");
+            assert_eq!(local.pin(dst.id, pin.model)?.is_some(), committed);
+            assert_eq!(parent.entries()?.is_empty(), staged);
+            fs::remove_dir(unexpected)?;
             fs::write(&payload, b"altered")?;
             assert!(run(&root, copy).is_err());
             assert_eq!(local.pin(dst.id, pin.model)?.is_some(), committed);

@@ -78,6 +78,8 @@ For an approved check store progress after each complete window in mutable state
 
 ## Recover from several damaged copies
 
+Managed saves and copies carry the current scan through publication. After an interruption, scan again before using a staged folder. Require exact private output membership before promotion, after the visible scan and in the guard that commits a new local pin. A previous receipt alone cannot authorise the contents of a folder.
+
 Before promoting a standalone restore, bind the full scan to the exact staged file observations. Require the standard archive instructions, all metadata and repair files, only directories leading to approved files, and private non-executable data with mode 0600. Repeat the scan and membership checks at the final location. Supplying copies do not inherit these destination permission requirements.
 
 During a staged copy or standalone restore, each new parity or index stream checks its file identity, permissions, length and transaction guard before the first write, at intervals of at most 8 MiB per stream and before finishing. The three streams share the remaining logical byte count for parity and both indexes. Each check requires room for that balance and the 2 GiB reserve. The initial estimate also includes scratch and metadata. Read back the duplicate index and compare it with the signed reference.

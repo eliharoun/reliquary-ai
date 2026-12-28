@@ -779,7 +779,7 @@ pub fn archive_locked(
             ensure(state.pin.content == content)?;
             transfer(TransferStep::Publish)?;
             plan.verify_source(source)?;
-            publication.finish(parent.as_ref().ok_or(BAD)?, &state, true)?;
+            publication.finish(parent.as_ref().ok_or(BAD)?, &state, None)?;
             return Ok(Sealed {
                 created: false,
                 leaf: leaf.into(),
@@ -982,7 +982,8 @@ pub fn archive_locked(
         &signature,
     )
     .map_err(|_| BAD)?;
-    ensure(examine(vault, &stage, Some(&pin))?.intact())?;
+    let checked = examine(vault, &stage, Some(&pin))?;
+    ensure(checked.intact() && checked.pin == pin)?;
     ensure(plan.refresh(source)? == *plan)?;
     tx.verify()?;
     let destination = match maybe(vault.models.child(name))? {
@@ -990,7 +991,7 @@ pub fn archive_locked(
         None => vault.models.mkdir(name)?,
     };
     destination.controlled()?;
-    target(leaf)?.publish(&destination, &stage, job, &pin)?;
+    target(leaf)?.publish(&destination, &stage, job, &checked)?;
     Ok(Sealed {
         created: true,
         leaf: leaf.into(),
@@ -1494,7 +1495,7 @@ pub fn replicate_tracked(
         transfer(TransferStep::Publish)?;
         tx.verify()?;
         copy_history()?;
-        publication.finish(&dst.models.child(group)?, &state, true)?;
+        publication.finish(&dst.models.child(group)?, &state, None)?;
         return Ok(scan::Rescue::default());
     }
     let dest = match maybe(dst.models.child(group))? {
@@ -1549,7 +1550,8 @@ pub fn replicate_tracked(
             replica_inputs(&reference, dir, approved, donors, local)?.binding == inputs.binding,
         )?;
     }
-    ensure(examine(dst, &stage, Some(&pin))?.intact() && &inspect(src, local, dir)? == approved)?;
+    let checked = examine(dst, &stage, Some(&pin))?;
+    ensure(checked.intact() && checked.pin == pin && &inspect(src, local, dir)? == approved)?;
     tx.verify()?;
     let dest = match dest {
         Some(g) => g,
@@ -1563,7 +1565,7 @@ pub fn replicate_tracked(
     ensure(limited(&dst.state, &name, 4096)?.as_ref() == Some(&acceptance))?;
     tx.verify()?;
     copy_history()?;
-    publication.publish(&dest, &stage, job, &pin)?;
+    publication.publish(&dest, &stage, job, &checked)?;
     Ok(result)
 }
 
@@ -1818,12 +1820,16 @@ fn check_standalone(dir: &Directory, approved: &Check) -> Result<()> {
 
 // Only apply this to our new output. Supplying copies may be damaged,
 // read-only, or on media with different ownership and permission semantics.
-fn check_restored_tree(dir: &Directory, checked: &Check) -> Result<()> {
+fn check_output_tree(
+    dir: &Directory,
+    checked: &Check,
+    snapshot: impl FnOnce(&Directory, &[Option<Stamp>], &Tree<'_>) -> Result<String>,
+) -> Result<()> {
     ensure(checked.intact())?;
     publish::shape(dir)?;
     let metadata = observations(dir)?;
     let tree = Tree::open(dir)?;
-    ensure(standalone_observation(dir, &metadata, &tree)? == checked.observation)?;
+    ensure(snapshot(dir, &metadata, &tree)? == checked.snapshot)?;
     let mut files = tree.files;
     for (name, stamp) in crate::reader::OBSERVED.into_iter().zip(metadata) {
         ensure(files.insert(name.to_owned(), stamp.ok_or(BAD)?).is_none())?;
@@ -2028,13 +2034,13 @@ impl Proof {
             check_standalone(other, approved)?;
         }
         locations()?;
-        check_restored_tree(&stage, &staged)?;
+        check_output_tree(&stage, &staged, standalone_observation)?;
         locations()?;
         active()?;
         parent.promote(&job.to_string(), stage.identity(), parent, name)?;
         let saved = parent.child(name)?;
         ensure(saved.identity() == stage.identity() && self.scan(&saved)? == staged)?;
-        check_restored_tree(&saved, &staged)?;
+        check_output_tree(&saved, &staged, standalone_observation)?;
         saved.verify()?;
         locations()?;
         active()?;
@@ -2252,12 +2258,15 @@ pub fn refresh_replica(
     };
     if let Some(state) = target.pending()? {
         ensure(current.0.intact() && state.pin == current.0.pin)?;
-        return target.finish(&dst.models.child(location.0)?, &state, true);
+        return target.finish(&dst.models.child(location.0)?, &state, None);
     }
     if current.1 {
         ensure(current.0.intact())?;
         tx.verify()?;
-        local.remember(&current.0.pin)?;
+        local.remember_new_guarded(&current.0.pin, || {
+            check_output_tree(&dir, &current.0, stamp_digest)?;
+            tx.verify()
+        })?;
     }
     repair_locked(tx, local, &dir, &current.0, Uuid::now_v7())?;
     Ok(())
