@@ -673,9 +673,15 @@ impl Hub {
             }
         }
     }
-    async fn section(&self, path: &str, range: Range<u64>, size: u64) -> Result<Option<Vec<u8>>> {
+    async fn section(
+        &self,
+        path: &str,
+        range: Range<u64>,
+        size: u64,
+        permitted: &dyn Fn() -> bool,
+    ) -> Result<Option<Vec<u8>>> {
         let Some(mut r) = self
-            .fetch(path, Some(range.clone()), &self.attempts)
+            .fetch_inner(path, Some(range.clone()), &self.attempts, false, permitted)
             .await?
         else {
             return Ok(None);
@@ -759,6 +765,7 @@ impl Hub {
         file: &RemoteFile,
         path: String,
         range: Range<u64>,
+        permitted: &dyn Fn() -> bool,
     ) -> Result<Response<'_>> {
         if self.batched_file.as_ref() != Some(file)
             || self.batch.front().is_none_or(|(r, _)| r != &range)
@@ -778,7 +785,8 @@ impl Hub {
                         .filter(|r| !ready.contains_key(&r.start))
                         .cloned()
                         .map(|r| {
-                            let job = Box::pin(self.section(&path, r.clone(), file.size));
+                            let job =
+                                Box::pin(self.section(&path, r.clone(), file.size, permitted));
                             (r, job, None)
                         })
                         .collect::<Vec<_>>();
@@ -1002,11 +1010,7 @@ impl RangeSource for Hub {
         Ok(())
     }
     fn revalidate(&mut self, file: &RemoteFile) -> Result<()> {
-        let version = self.resolve(&file.repo, &file.revision)?;
-        if !version.files.contains(file) {
-            return Err(Error::Replan);
-        }
-        Ok(())
+        self.recheck(file, &|| true)
     }
     fn interrupted(&mut self) -> Result<()> {
         self.stream = None;
@@ -1028,6 +1032,55 @@ impl RangeSource for Hub {
     }
 
     fn open(&mut self, file: &RemoteFile, range: Range<u64>) -> Result<Response<'_>> {
+        self.open_permitted(file, range, &|| true)
+    }
+}
+
+// Borrow the live writer check for this transfer only. The reusable client
+// must never carry a previous transaction's permission into the next job.
+struct GuardedHub<'a> {
+    hub: &'a mut Hub,
+    permitted: &'a dyn Fn() -> bool,
+}
+
+impl RangeSource for GuardedHub<'_> {
+    fn isolated_retry(&mut self, file: &RemoteFile) -> Result<()> {
+        self.hub.isolated_retry(file)
+    }
+    fn revalidate(&mut self, file: &RemoteFile) -> Result<()> {
+        self.hub.recheck(file, self.permitted)
+    }
+    fn interrupted(&mut self) -> Result<()> {
+        self.hub.interrupted()
+    }
+    fn committed(&mut self) {
+        self.hub.committed()
+    }
+    fn open(&mut self, file: &RemoteFile, range: Range<u64>) -> Result<Response<'_>> {
+        self.hub.open_permitted(file, range, self.permitted)
+    }
+}
+
+impl Hub {
+    pub fn guarded<'a>(&'a mut self, permitted: &'a dyn Fn() -> bool) -> impl RangeSource + 'a {
+        GuardedHub {
+            hub: self,
+            permitted,
+        }
+    }
+    fn recheck(&self, file: &RemoteFile, permitted: &dyn Fn() -> bool) -> Result<()> {
+        let version = self.resolve_guarded(&file.repo, &file.revision, permitted)?;
+        if !version.files.contains(file) {
+            return Err(Error::Replan);
+        }
+        Ok(())
+    }
+    fn open_permitted(
+        &mut self,
+        file: &RemoteFile,
+        range: Range<u64>,
+        permitted: &dyn Fn() -> bool,
+    ) -> Result<Response<'_>> {
         if range.end <= range.start || range.end > file.size || !valid_repo(&file.repo) {
             return Err(Error::Invalid);
         }
@@ -1035,7 +1088,7 @@ impl RangeSource for Hub {
         if let Some(traffic) = &self.traffic
             && traffic.wait_after(&self.runtime, || self.stream = None)?
         {
-            self.revalidate(file)?;
+            self.recheck(file, permitted)?;
         }
         // A delegated allowance covers one contiguous stream at a time.
         // Reassess the entire requested suffix before each new connection.
@@ -1048,7 +1101,7 @@ impl RangeSource for Hub {
             && range.end == range.start.saturating_add(super::CHUNK).min(file.size)
         {
             self.stream = None;
-            return self.parallel(file, path, range);
+            return self.parallel(file, path, range, permitted);
         }
         self.batch.clear();
         // One bounded HTTP stream per contiguous suffix. The transfer engine
@@ -1071,7 +1124,7 @@ impl RangeSource for Hub {
                 match drive_payload(
                     &self.runtime,
                     self.traffic.as_ref(),
-                    self.fetch(&path, Some(whole.clone()), &self.attempts),
+                    self.fetch_inner(&path, Some(whole.clone()), &self.attempts, false, permitted),
                 ) {
                     Ok(Some(response)) => break response,
                     Ok(None) => self.refresh(&path)?,
@@ -1081,7 +1134,7 @@ impl RangeSource for Hub {
                         if let Some(t) = &self.traffic {
                             t.wait(&self.runtime)?;
                         }
-                        self.revalidate(file)?;
+                        self.recheck(file, permitted)?;
                     }
                     Err(error) => return Err(error),
                 }

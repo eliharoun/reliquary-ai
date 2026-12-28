@@ -85,6 +85,14 @@ pub(crate) fn resolve_for(
     offline: bool,
     scoped: bool,
 ) -> Result<(Hub, Snapshot, RemotePlan)> {
+    resolve_guarded(input, offline, scoped, &|| true)
+}
+pub(crate) fn resolve_guarded(
+    input: &Input,
+    offline: bool,
+    scoped: bool,
+    permitted: &dyn Fn() -> bool,
+) -> Result<(Hub, Snapshot, RemotePlan)> {
     let Input::Hub {
         limit,
         between,
@@ -126,7 +134,9 @@ pub(crate) fn resolve_for(
     let mut hub = hub;
     hub.set_schedule(limit.as_deref(), between.as_deref())
         .map_err(fault)?;
-    let mut s = hub.resolve(repo, revision).map_err(fault)?;
+    let mut s = hub
+        .resolve_guarded(repo, revision, permitted)
+        .map_err(fault)?;
     let plan = select(
         &mut s,
         include,

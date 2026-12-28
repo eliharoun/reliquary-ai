@@ -397,3 +397,44 @@ fn existing_payload_requires_exact_length_and_publisher_digest() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn final_read_must_not_outlive_transfer_authority() {
+    use std::{cell::Cell, io::Read};
+    struct End<'a>(&'a Cell<bool>);
+    impl Read for End<'_> {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            self.0.set(true);
+            Ok(0)
+        }
+    }
+    impl RangeSource for End<'_> {
+        fn open(&mut self, _: &RemoteFile, _: Range<u64>) -> Result<Response<'_>> {
+            Ok(Response {
+                status: 206,
+                restriction: false,
+                encoding: None,
+                range: Some("bytes 0-3/4".into()),
+                body: Box::new(Cursor::new(b"good").chain(End(self.0))),
+            })
+        }
+    }
+    let file = RemoteFile {
+        repo: "a/b".into(),
+        revision: "a".repeat(40),
+        path: "weights".into(),
+        size: 4,
+        hash: Some(Evidence::Sha256(digest(b"good"))),
+    };
+    let revoked = Cell::new(false);
+    let mut sink = Memory::default();
+    let outcome = transfer(&file, &mut End(&revoked), &mut sink, || {
+        if revoked.get() {
+            Err(Error::Cancelled)
+        } else {
+            Ok(())
+        }
+    });
+    assert_eq!(outcome, Err(Error::Cancelled));
+    assert!(revoked.get() && sink.0.is_empty() && sink.1.is_empty());
+}

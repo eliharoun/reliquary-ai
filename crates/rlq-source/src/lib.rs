@@ -390,6 +390,8 @@ fn transfer_pinned<F>(
                 }
             }
         }
+        // The final read can block after the previous writer check.
+        poll()?;
         digests.update(bytes);
         sink.commit(
             Checkpoint {

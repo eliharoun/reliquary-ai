@@ -2490,8 +2490,22 @@ impl Context {
                     v.unchanged()?;
                     let verify = || named(&self.vault, &v);
                     let tx = v.guarded_writer(host, &verify)?;
-                    let (mut hub, snapshot, mut details) =
-                        crate::remote::resolve_for(request, self.offline, self.caller != "cli")?;
+                    let revoked = std::cell::Cell::new(false);
+                    let permitted = || {
+                        if revoked.get() || tx.verify().is_err() {
+                            revoked.set(true);
+                            return false;
+                        }
+                        true
+                    };
+                    let failure = |error| if revoked.get() { Fault::Changed } else { error };
+                    let (mut hub, snapshot, mut details) = crate::remote::resolve_guarded(
+                        request,
+                        self.offline,
+                        self.caller != "cli",
+                        &permitted,
+                    )
+                    .map_err(failure)?;
                     self.review_reuse(&v, &catalogue, request, &snapshot, &mut details)?;
                     if &details != reviewed {
                         return Err(Fault::Changed);
@@ -2550,7 +2564,7 @@ impl Context {
                         .stage_reporting(
                             download_id,
                             &v.staging,
-                            &mut hub,
+                            &mut hub.guarded(&permitted),
                             || {
                                 account().map_err(|_| rlq_source::Error::Storage)?;
                                 rlq_source::hub::poll()?;
@@ -2566,7 +2580,7 @@ impl Context {
                         )
                         .map_err(crate::remote::fault);
                     account()?;
-                    let staged = staged?;
+                    let staged = staged.map_err(failure)?;
                     if budget.is_some() {
                         transfer(disk::TransferStep::Publish)?;
                     }

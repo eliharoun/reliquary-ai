@@ -1,0 +1,79 @@
+"""No Hub follow-up after loss of the original profile or named vault."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+from https_gate import BIN, REPO, REV, tls
+
+
+def run(root, mode):
+    vault, home = root/"vault", root/"profile"
+    size = (256 << 20) + 1 if mode == "parallel" else 100
+    meta = json.dumps(dict(id=REPO, sha=REV, private=False, gated=False, siblings=[
+        dict(rfilename="model.bin", size=size, lfs=dict(size=size, sha256="a"*64))])).encode()
+    changed = threading.Event()
+    later = []
+    wave = threading.Barrier(4, timeout=10)
+    path = vault if mode in ("redirect", "parallel") else home
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if changed.is_set():
+                later.append(self.path)
+                self.send_error(403)
+                return
+            metadata = self.path == f"/api/models/{REPO}/revision/{REV}?blobs=true"
+            # Wait for the approved operation to own the profile lock and receipt.
+            if metadata and (mode != "metadata" or not (set(home.glob("*.receipt")) - initial)):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(meta)))
+                self.end_headers()
+                self.wfile.write(meta)
+                return
+            if mode != "parallel" or wave.wait() == 0:
+                path.rename(root/"held")
+                path.mkdir(mode=0o700)
+                changed.set()
+            assert changed.wait(timeout=5)
+            if mode == "redirect":
+                self.send_response(302)
+                self.send_header("Location", "https://cdn-lfs.huggingface.co/blob")
+            else:
+                self.send_response(503)
+                self.send_header("Retry-After", "1")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        server.socket = tls(root).wrap_socket(server.socket, server_side=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        env = dict(HOME=str(root), RELIQUARY_HOME=str(home),
+                   RLQ_FIXTURE_PORT=str(server.server_port), RLQ_FIXTURE_CA=(root/"ca.pem").read_text())
+        cli = [BIN, "--json", "--vault", vault]
+        try:
+            subprocess.run([*cli, "vault", "create", "--yes"], env=env, capture_output=True, check=True)
+            initial = set(home.glob("*.receipt"))
+            result = subprocess.run([*cli, "save", REPO, "--revision", REV, "--yes"],
+                                    env=env, capture_output=True, timeout=15)
+            assert changed.is_set()
+            assert not later, (mode, later)
+            assert result.returncode == 4, (mode, result.returncode, result.stdout[:350])
+            assert not list(root.rglob("data.part.json"))
+            assert not list(root.glob("*/models/*/*"))
+            print(mode, "stopped before follow-up")
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+if __name__ == "__main__":
+    assert b"RLQ_FIXTURE_PORT" in BIN.read_bytes()
+    for scenario in ("retry", "redirect", "parallel", "metadata"):
+        with tempfile.TemporaryDirectory() as tmp:
+            run(Path(tmp).resolve(), scenario)
