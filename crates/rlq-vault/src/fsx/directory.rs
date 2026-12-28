@@ -1749,14 +1749,19 @@ pub fn trusted_worker_path() -> Result<std::path::PathBuf> {
     Ok(path)
 }
 
-pub fn trusted_program() -> Result<(std::path::PathBuf, String)> {
+pub fn trusted_program() -> Result<(std::path::PathBuf, String, Object, Stamp)> {
     let path = trusted_worker_path()?;
     let folder = Directory::absolute(path.parent().ok_or(INVALID)?)?;
     let name = path.file_name().and_then(|s| s.to_str()).ok_or(INVALID)?;
     let file = folder.read(name)?;
+    let stamp = Stamp::read(&file)?;
     let hash = crate::records::hex_digest(crate::disk::sha(file.try_clone()?)?);
-    folder.same(name, &file)?;
-    Ok((path, hash))
+    ensure(trusted_worker_path()? == path)?;
+    let current = Directory::absolute(path.parent().ok_or(INVALID)?)?;
+    ensure(current.identity() == folder.identity())?;
+    current.same(name, &file)?;
+    ensure(Stamp::read(&file)? == stamp)?;
+    Ok((path, hash, folder.identity(), stamp))
 }
 #[derive(Clone, Copy)]
 pub enum ClientConfig {

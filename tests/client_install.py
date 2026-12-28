@@ -44,6 +44,16 @@ def trial(root, cli):
     stored.write_text(json.dumps(plan))
     replay=["--apply-plan",stored,"--yes"]
     run(*replay,"mcp","--install","codex",code=4)
+    def replace_program():
+        replacement=cli.with_name("new-rlq")
+        shutil.copy2(cli,replacement)
+        assert replacement.stat().st_ino!=cli.stat().st_ino
+        replacement.replace(cli)
+        before=files()
+        assert run(*replay,code=4)["code"]=="PLAN_CHANGED"
+        assert before==files()
+    replace_program()
+    stored.write_text(json.dumps(run(*install,"--dry-run")))
     def substitute(path):
         other = root/"replacement"
         data = path.read_bytes()
@@ -92,6 +102,8 @@ def trial(root, cli):
     stored.write_text(json.dumps(plan))
     run(*replay,"mcp","--install","codex",code=4)
     run(*replay,*command,"--allow-inventory",code=4)
+    replace_program()
+    stored.write_text(json.dumps(run(*command,"--dry-run")))
     env["CLAUDE_CONFIG_DIR"]=str(profile)
     run(*replay,code=4)
     assert not (profile/".claude.json").exists()

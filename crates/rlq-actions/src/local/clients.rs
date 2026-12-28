@@ -364,7 +364,7 @@ impl Context {
         };
         let original = dir.client_config(config)?;
         let v = self.open()?;
-        let (program, hash) = rlq_vault::fsx::trusted_program()?;
+        let (program, hash, folder, stamp) = rlq_vault::fsx::trusted_program()?;
         let parent = program.parent().ok_or(Fault::Invalid)?;
         separate(&self.vault, parent)?;
         let program = program.to_str().ok_or(Fault::Invalid)?;
@@ -394,6 +394,8 @@ impl Context {
             &path,
             program,
             hash,
+            folder,
+            stamp,
             &original,
             &proposed,
             v.id,

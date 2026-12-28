@@ -774,7 +774,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through Windows launcher path capture (D479). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through client executable approval (D480). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2102,3 +2102,7 @@ After f4fefee, tests/pin_alerts.py observed the pinned revision request after re
 ### 2.8 Capture the Windows launcher directory before changing folders
 
 [Windows job 161706824766](https://github.com/eliharoun/reliquary-ai/actions/runs/52288772167/job/161706824766) passed standalone verification and the PowerShell 5.1 checksum guide on e793940. Relative launcher startup returned 3 instead of the probe code 23. The new path capture assertion failed before editing the launcher. Local launcher checks, signed program trials, guide extraction and Python syntax passed. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (352 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native Windows launcher testing, Windows 10, hardware and gates remain pending.
+
+### 4.2 Bind client registration approval to the reviewed executable
+
+After 8609fad, tests/client_install.py reproduced stale Codex registration after a byte-identical program swap. Codex and Claude Code registration now refuse identical replacements with PLAN_CHANGED without profile writes. Fresh approvals, lock checks and replay tests passed in disposable profiles. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (352 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Installed client inference, native CI, hardware and gates remain pending.
