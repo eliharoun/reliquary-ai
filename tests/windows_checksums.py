@@ -67,7 +67,7 @@ def main():
         return
     shell = Path(os.environ["SystemRoot"])/"System32/WindowsPowerShell/v1.0/powershell.exe"
     assert shell.is_file()
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(dir=os.getenv("RUNNER_TEMP")) as tmp:
         root=Path(tmp).resolve()
 
         def ps(code):
@@ -77,9 +77,16 @@ def main():
 
         def invoke(label,expected):
             result=ps(script)
-            assert result.returncode==expected,(label,result.returncode,result.stderr[:400])
+            if result.returncode != expected:
+                # Locate a failure in the trusted guide, without reporting
+                # exception messages, names, manifest data or absolute paths.
+                diagnostic = script.replace("} catch {", "} catch {\n    [Console]::Error.WriteLine([int]$_.InvocationInfo.ScriptLineNumber)")
+                line = ps(diagnostic).stderr.splitlines()[:1]
+                assert line and line[0].isdigit(), (label, "no guide line")
+                raise AssertionError((label, result.returncode, "guide line", int(line[0])))
             if expected:
-                assert b"Verification failed" in result.stderr
+                assert b"Verification failed while " in result.stderr
+                assert b"exit 13" not in result.stderr and b"outside" not in result.stderr
             else:
                 assert b"All listed files match" in result.stdout
 

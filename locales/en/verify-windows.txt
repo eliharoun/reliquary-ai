@@ -27,6 +27,7 @@ function Assert-PlainItem($item) {
         throw 'Unexpected link or device.'
     }
 }
+$step = 'checking the local folder'
 try {
     $here = Get-Location
     if ($here.Provider.Name -ne 'FileSystem' -or $here.ProviderPath -cnotmatch '^[a-zA-Z]:\\') {
@@ -36,16 +37,19 @@ try {
     for ($node = $root; $null -ne $node; $node = $node.Parent) {
         Assert-PlainItem (Get-Item -Force -LiteralPath $node.FullName)
     }
+    $step = 'opening the checksum list'
     $manifest = Get-Item -Force -LiteralPath (Join-Path $root.FullName 'SHA256SUMS')
     Assert-PlainItem $manifest
     if ($manifest.PSIsContainer -or $manifest.Length -lt 1 -or $manifest.Length -gt 16MB) {
         throw 'Invalid checksum list size.'
     }
+    $step = 'reading UTF-8 and checking line endings'
     $utf8 = [Text.UTF8Encoding]::new($false, $true)
     $text = $utf8.GetString([IO.File]::ReadAllBytes($manifest.FullName))
-    if (-not $text.EndsWith("`n") -or $text.Contains("`r")) {
+    if ($text.Length -eq 0 -or $text[$text.Length - 1] -ne [char]10 -or $text.IndexOf([char]13) -ge 0) {
         throw 'Invalid line endings.'
     }
+    $step = 'checking checksum entries'
     $expected = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
     $previous = ''
     foreach ($line in $text.Substring(0, $text.Length - 1).Split([char]10)) {
@@ -66,6 +70,7 @@ try {
         $previous = $order
         $expected.Add($name, $hash)
     }
+    $step = 'checking the files folder'
     $data = Get-Item -LiteralPath (Join-Path $root.FullName 'files') -Force
     Assert-PlainItem $data
     if (-not $data.PSIsContainer -or $data.Name -cne 'files') { throw 'Missing files folder.' }
@@ -73,8 +78,10 @@ try {
     $pending = [Collections.Generic.Stack[object]]::new()
     $pending.Push($data)
     while ($pending.Count -gt 0) {
+        $step = 'listing the folder contents'
         $dir = $pending.Pop()
         foreach ($item in (Get-ChildItem -LiteralPath $dir.FullName -Force)) {
+            $step = 'checking for links and unexpected paths'
             Assert-PlainItem $item
             if (-not $item.FullName.StartsWith($prefix, [StringComparison]::Ordinal)) {
                 throw 'Outside the files folder.'
@@ -85,16 +92,19 @@ try {
             }
             $relative = 'files/' + $item.FullName.Substring($prefix.Length).Replace('\', '/')
             if (-not $expected.ContainsKey($relative)) { throw 'Unexpected file.' }
+            $step = 'calculating a file checksum'
             $result = Get-FileHash -Algorithm SHA256 -LiteralPath $item.FullName
+            $step = 'comparing a file checksum'
             if ($result.Hash -ne $expected[$relative]) { throw 'Checksum mismatch.' }
             [void]$expected.Remove($relative)
         }
     }
+    $step = 'checking for missing files'
     if ($expected.Count -ne 0) { throw 'A listed file is missing.' }
     Write-Output 'All listed files match.'
     exit 0
 } catch {
-    [Console]::Error.WriteLine('Verification failed. Keep the originals and check your evidence.')
+    [Console]::Error.WriteLine('Verification failed while ' + $step + '. Keep the originals and check your evidence.')
     exit 6
 }
 END CHECK
