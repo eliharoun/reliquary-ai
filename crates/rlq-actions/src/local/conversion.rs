@@ -101,8 +101,20 @@ impl Context {
         folder: PathBuf,
         key: String,
     ) -> Result<Input> {
+        if self.caller != "cli" {
+            return Err(Fault::Invalid);
+        }
+        self.select_conversion_records(version, target, folder, key)
+    }
+    pub(super) fn select_conversion_records(
+        &mut self,
+        version: String,
+        target: String,
+        folder: PathBuf,
+        key: String,
+    ) -> Result<Input> {
         let folder = host_path(folder)?;
-        if self.caller != "cli"
+        if (self.caller != "cli" && !self.offline_desktop())
             || self.kit.is_some()
             || !rlq_engine::release::stable_tag(&version)
             || !rlq_vault::kit::TARGETS.contains(&target.as_str())
@@ -134,7 +146,11 @@ impl Context {
             return Err(Fault::Invalid);
         };
         if self.caller != "cli"
-            || self.kit.is_some()
+            && (!self.offline_desktop() || self.desktop_engine_action.as_deref() != Some(input))
+        {
+            return Err(Fault::Restricted);
+        }
+        if self.kit.is_some()
             || !rlq_engine::release::stable_tag(version)
             || !rlq_vault::kit::TARGETS.contains(&target.as_str())
         {
@@ -175,14 +191,15 @@ impl Context {
             .collect();
         let bytes = files.iter().map(|f| f.size).sum::<u64>();
         let (unit, free) = v.staging.available()?;
-        let peak = plan
+        // ConversionPlan::peak includes the staging reserve. The action
+        // reports only allocations and checks the reserve separately.
+        let charged = plan
             .peak(unit)
             .map_err(fault)?
             .checked_add(unit.checked_mul(2).ok_or(Fault::Invalid)?)
             .ok_or(Fault::Invalid)?;
-        if peak > free {
-            return Err(Fault::InsufficientSpace);
-        }
+        let peak = charged.checked_sub(2 << 30).ok_or(Fault::Invalid)?;
+        check_plan_space(peak, free)?;
         let destination = format!("VAULT/engines/convert-kit/{version}/{target}");
         let baseline = digest(&(
             v.descriptor_digest(),

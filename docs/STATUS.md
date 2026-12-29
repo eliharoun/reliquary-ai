@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.6 • Store and verify signed conversion kits from the Mac gallery · 29 December 2026
+
+D611 updates actions, engine, desktop, English copy, runtime guides and CI. After reclaiming generated Cargo files the old CLI accepted identical source replacement. The original kit estimate also included the reserve twice. New CLI and gallery tests passed substitution refusals, approval, inventory, protected storage and space accounting. Native Mac smoke passed picker checks for five targets and actual cancel, approval and verification with inert signed fixtures. Runtime installation, interruption matrix, 51 Node tests and workspace tests (458 passed, 41 ignored) passed. Builds, formatting, Clippy, schema regeneration and comparison, policy, language, cargo-deny and diff checks exited 0. Model conversion, live qualification, hosted CI, hardware and gates remain pending.
+
 ## 2.1 • Repair a runtime from independently verified records in the Mac gallery · 29 December 2026
 
 D610 updates runtime repair actions, native picker, Mac review, English copy, runtime guides and tests. The original CLI accepted a byte-identical replacement after review. The CLI and gallery now reject that stale plan. The Mac window exercised cancellation and approval with local records and again in a fresh profile after moving a disposable vault. Restored file hashes matched and no installer key or receipts were adopted. Both native runs, CLI matrix with interruption, gallery protocol, 10 focused Rust and 50 Node tests passed. Workspace passed 457 with 41 ignored. Builds, formatting, Clippy, schema generation and comparison, policy, language, cargo-deny and diff checks exited 0. Two profiles on one Mac do not qualify separate hardware. Hosted CI and gates remain pending.

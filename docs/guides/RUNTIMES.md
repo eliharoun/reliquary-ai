@@ -301,7 +301,20 @@ On macOS or Linux, use a separately confirmed public key and an installed
 llama.cpp source archive signed with that key. Select the same release and
 one target triple from the recovery matrix. Keep the external
 [kit directory](../EXTENSIONS.md#conversion-kit-storage) separate from
-the vault and profile. Save the preview outside all three.
+the vault and profile.
+
+### On a Mac
+
+1. Open **Drives → Manage → Local runtimes**. Find the release with the matching source archive and choose **Add conversion kit**. This option appears when the source is present, removal is not pending and at least one platform is missing.
+2. Select the platform the kit was built for. Check the publisher’s public key against an independent source, then select **Choose kit folder**. Pick the directory containing `conversion.json`, `conversion.json.sig` and `payload`.
+3. Review the drive, release, platform, signer fingerprint, space and file hashes. Select **Store conversion kit** to save the signed files with recovery data.
+4. Choose **Verify stored kit**. The app checks the stored inventory and compares the kit manifest with the one you approved. Keep the matching llama.cpp source on the drive for future verification.
+
+The kit stays offline. Storing it does not install Python, run the converter or change any model.
+
+### With the CLI
+
+Save the preview outside the vault, profile and kit folder.
 
 ```sh
 rlq --offline --json engines add convert-kit --release VERSION --target TRIPLE --from DIRECTORY --verify-key KEY --dry-run > kit-plan.json

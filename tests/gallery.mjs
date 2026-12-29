@@ -576,7 +576,39 @@ test('runtime comparison requires the same signed commit and never treats a conv
   assert.ok(!matches(row,{...evidence,target:'other'}))
 })
 
-import { installMatches, installTargets } from '../desktop/runtimes.mjs'
+import { conversionMatches, installMatches, installTargets } from '../desktop/runtimes.mjs'
+
+test('conversion storage binds a complete signed kit to one runtime release, signer and platform', () => {
+  const drive = '0193a000-1111-7000-8000-1111ccdd1234'
+  const target = 'aarch64-apple-darwin', version = 'v1.2.3', signer = 'b'.repeat(64)
+  const fields = {drive,version,signer,target}
+  const input = {action:'add_conversion', version, signer, target}
+  const names = ['conversion.json','conversion.json.sig','payload/LICENSE','payload/convert_hf_to_gguf.py',
+    'payload/python.LICENSE','payload/python.tar.gz','payload/test_pkg-1.0.0-py3-none-any.whl','payload/test_pkg.LICENSE']
+  const files = names.map(path => ({path,size:88,sha256:'c'.repeat(64)}))
+  const plan = {input,version:1,vault_id:drive,caller:'desktop',effect:'costly',offline:true,
+    network:false,execution:false,permanent:false,disclosure:false,trust_change:true,
+    destination:'VAULT/engines/convert-kit/'+version+'/'+target, download_bytes:0,
+    copy_bytes:files.length*88,peak_bytes:4096,free_bytes:5000,files,
+    plan_id:'0193a000-2222-7000-8000-1111ccdd1234',plan_hash:'d'.repeat(64),
+    created_at:1800000000,expires_at:1800001800}
+  const valid = changes => conversionMatches({...plan,...changes},fields)
+  assert.ok(valid({}))
+  for (const change of [{offline:false},{network:true},{execution:true},{disclosure:true},{permanent:true},
+    {trust_change:false},{download_bytes:1},{copy_bytes:1},{free_bytes:1},{peak_bytes:0},{files:[]},
+    {caller:'cli'},{effect:'change'},{destination:'elsewhere'},{vault_id:plan.plan_id},{remote:{}},
+    {plan_hash:'bad'},{plan_id:'bad'},{expires_at:0},{engine_damage:[]},{deletions:[{}]}])
+    assert.equal(valid(change), false)
+  for (const change of [{action:'add_engine'},{target:'macos-arm64-metal'},{version:'v1.2.4'},
+    {signer:'f'.repeat(64)},{folder:'/private'}]) assert.equal(valid({input:{...input,...change}}),false)
+  for (const change of [{drive:plan.plan_id},{signer:'other'},{target:'x86_64-apple-darwin'},{version:'v2.0.0'}])
+    assert.equal(conversionMatches(plan,{...fields,...change}),false)
+  for (const change of [{path:'payload/other.LICENSE'},{path:'payload/../test_pkg.LICENSE'},
+    {path:'payload/LICENSE'},{path:'payload/unknown'},{sha256:'bad'},{size:-1}])
+    assert.equal(valid({files:[...files.slice(0,-1),{...files.at(-1),...change}]}),false)
+  for (const index of [0,1,2,3,4,5,6,7])
+    assert.equal(valid({files:files.filter((_,i) => i !== index),copy_bytes:7*88}),false)
+})
 
 test('runtime selection includes required companions and excludes standalone CUDA libraries', () => {
   assert.equal(installTargets('standard').length,5)

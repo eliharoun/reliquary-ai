@@ -284,7 +284,13 @@ impl<'a> ConversionPlan<'a> {
             (id.device, id.inode)
         });
         Ok(records::digest(
-            &serde_json::to_vec(&(ids, &self.inventory, &self.stamps)).map_err(|_| Payload)?,
+            &serde_json::to_vec(&(
+                ids,
+                self.trusted.observations(),
+                &self.inventory,
+                &self.stamps,
+            ))
+            .map_err(|_| Payload)?,
         ))
     }
     pub fn members(&self) -> Vec<(String, u64, String)> {

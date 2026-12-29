@@ -636,7 +636,10 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       }
     }
     let runtimeSigner: String?
-    let enginePicker = ["enginefolder", "engineexportfolder", "enginerecordpicker", "fetchfolders"].contains(op)
+    let folderAction = [
+      "enginefolder": "addengine", "engineexportfolder": "engineexport", "conversionfolder": "addconversion"
+    ][op]
+    let enginePicker = folderAction != nil || op == "enginerecordpicker" || op == "fetchfolders"
     if enginePicker || ["repairengine", "removeengine", "cacheengine"].contains(op) || (op == "runcheck" && request["key"] != nil) {
       var fields: Set<String> = ["op", "drive", "key", "version"]
       if op == "runcheck" {
@@ -645,6 +648,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         if request["context"] != nil { fields.insert("context") }
       }
       if op == "enginefolder" { fields.insert("selection") }
+      if op == "conversionfolder" { fields.insert("target") }
       if op == "enginerecordpicker" { fields.insert("digest") }
       if op == "fetchfolders" { fields.formUnion(["selection", "resume"]) }
       if op == "removeengine" { fields.insert("retention") }
@@ -679,7 +683,17 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
           replyHandler(["error": "INVALID_INPUT"], nil)
           return
         }
-        if op == "enginerecordpicker" {
+        if op == "conversionfolder" {
+          // Conversion kits use the portable kit targets, not runtime assets.
+          let targets = [
+            "aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc",
+            "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl"
+          ]
+          guard let target = request["target"], targets.contains(target) else {
+            replyHandler(["error": "INVALID_INPUT"], nil)
+            return
+          }
+        } else if op == "enginerecordpicker" {
           guard valid("digest", "[a-f0-9]{64}") else {
             replyHandler(["error": "INVALID_INPUT"], nil)
             return
@@ -711,12 +725,12 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
           busy = false
         }
       }
-      if op == "enginefolder" || op == "engineexportfolder" {
+      if let folderAction {
         busy = true
         let path = pick()
         busy = false
         if let path, path.hasPrefix("/") {
-          request["op"] = op == "enginefolder" ? "addengine" : "engineexport"
+          request["op"] = folderAction
           selectedGrant = (request, path)
           selectedEngine = ["folder": path, "signer": fingerprint]
         } else {
@@ -747,7 +761,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         return
       }
       request["folder"] = store.folder
-    case "addengine", "engineexport", "enginerecordrepair":
+    case "addengine", "addconversion", "engineexport", "enginerecordrepair":
       guard let grant, request == grant.fields else {
         replyHandler(["error": "INVALID_INPUT"], nil)
         return

@@ -3,6 +3,7 @@ mod drive_history;
 pub use drive_history::desktop_history;
 mod emergency;
 pub use emergency::DesktopEmergency;
+mod conversion_add;
 mod engine_add;
 mod engine_repair_local;
 mod engines;
@@ -429,6 +430,7 @@ impl DesktopReview {
                 if matches!(
                     p.input,
                     Input::AddEngine { .. }
+                        | Input::AddConversion { .. }
                         | Input::FetchEngine { .. }
                         | Input::ExportEngineRecovery { .. }
                         | Input::RepairEngine { .. }

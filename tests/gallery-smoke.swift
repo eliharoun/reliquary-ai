@@ -1270,7 +1270,10 @@ func smoke(_ host: Host) {
       // any network operation, even independently of the offline profile.
       const drive='019246fc-8dd0-7a40-8c0e-b878580cd080'
       const fields={key,version,drive,selection:target,resume:''}
+      const kitTargets=['aarch64-apple-darwin','x86_64-apple-darwin','x86_64-pc-windows-msvc',
+        'aarch64-unknown-linux-musl','x86_64-unknown-linux-musl']
       const requestFields=op=>op.startsWith('enginerecord')?{key,version,drive,digest:manifests[0]}:
+        op==='conversionfolder'||op==='addconversion'?{key,version,drive,target:kitTargets[0]}:
         op.startsWith('engineexport')?{key,version,drive}:fields
       const post=(op,extra={})=>window.webkit.messageHandlers.library.postMessage({
         op,...requestFields(op),...extra})
@@ -1388,18 +1391,97 @@ func smoke(_ host: Host) {
       await refused('engineexport')
       click('.cancelEngineExport')
       await wait(()=>one('.chooseEngineExport'))
+      click('dialog .actions button')
+      await wait(()=>!one('dialog[open]'))
+      click('.manageDrive')
+      await wait(()=>one('.runtimeInventory'))
+      click('.runtimeInventory')
+      await wait(()=>one('.verifyRuntime'))
+      click('.verifyRuntime')
+      await wait(()=>one('.runtimeKey'))
+      one('.runtimeKey').value=key
+      one('.runtimeKey').dispatchEvent(new Event('input'))
+      click('.checkRuntime')
+      await wait(()=>one('.runtimeChecked')&&one('.addConversion'))
+      click('.addConversion')
+      await wait(()=>one('.chooseConversion'))
+      const selection=one('.conversionTarget')
+      if(one('.conversionKey').value!==key||!kitTargets.every(id=>Array.from(selection.options).some(o=>o.value===id)))
+        throw Error('missing conversion kit targets or verification key')
+      selection.value=kitTargets[0]
+      selection.dispatchEvent(new Event('change'))
+      await one('.chooseConversion').onclick()
+      if(!one('.chooseConversion')||one('.approveConversion')||one('.conversionKey').value!==key)
+        throw Error('conversion picker cancellation lost the form')
+      await refused('addconversion')
+      for(const invalid of ['',target,'../outside','aarch64-pc-windows-msvc'])
+        await refused('conversionfolder',{target:invalid})
+      await refused('conversionfolder',{folder:sourcePath})
+      const chooseKit=async target=>{
+        const {result}=await post('conversionfolder',{target})
+        if(result?.folder!==sourcePath||result.signer!==signer)throw Error('wrong conversion grant')
+      }
+      const changes=[{target:kitTargets[1]},{folder:sourcePath},{version:'v9.9.9'},
+        {drive:drive.slice(0,-1)+'1'},{key:'wrong'}]
+      for(const [index,id] of kitTargets.entries()){
+        await chooseKit(id)
+        await refused('addconversion',{target:id,...changes[index]})
+        await refused('addconversion',{target:id})
+      }
+      await chooseKit(kitTargets[0])
+      await window.webkit.messageHandlers.library.postMessage({op:'cancel'})
+      await refused('addconversion')
+      await chooseKit(kitTargets[0])
+      if((await post('addconversion')).error!=='NOT_FOUND')throw Error('conversion grant did not reach drive check')
+      await refused('addconversion')
       """, arguments: ["installation": CommandLine.arguments[4], "sourcePath": CommandLine.arguments[3],
         "outputPath": CommandLine.arguments[1], "recoveryPath": recovery.path]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        guard host.process.terminationStatus == 0, picks == 9, fetchMessages.count == 13, recordPicks == 8,
+        guard host.process.terminationStatus == 0, picks == 17, fetchMessages.count == 13, recordPicks == 8,
           observedOperations.filter({ $0 == "fetchengine" }).count == 1,
           observedOperations.filter({ $0 == "enginerecordrepair" }).count == 1,
           observedOperations.filter({ $0 == "engineexport" }).count == 1,
+          observedOperations.filter({ $0 == "addconversion" }).count == 1,
           (try? FileManager.default.contentsOfDirectory(atPath: recovery.path)) == [],
           !observedOperations.contains("checkengines")
         else { exit(10) }
         print("Offline runtime installation, cancellation and verification passed")
+        exit(0)
+    }
+    return
+  }
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--conversion" {
+    check(openRuntimes + """
+
+      const {key,target,digest,signer,version}=JSON.parse(details)
+      click('.addConversion')
+      await wait(()=>one('.chooseConversion'))
+      one('.conversionKey').value=key
+      one('.conversionTarget').value=target
+      click('.chooseConversion')
+      await wait(()=>one('.approveConversion'))
+      if(document.querySelectorAll('.conversionFile').length!==8 ||
+         ![version,target,digest,signer].every(x=>one('dialog').innerText.includes(x)))
+        throw Error('missing kit review details')
+      if(choice==='cancel'){
+        click('.cancelConversion')
+        await wait(()=>one('.chooseConversion'))
+      }else{
+        if(choice!=='approve')throw Error('unexpected choice')
+        click('.approveConversion')
+        await wait(()=>one('.conversionStored'))
+        click('.verifyConversion')
+        await wait(()=>one('.conversionKit'))
+        if(!one('.conversionKit').innerText.includes(digest))throw Error('missing verified kit')
+      }
+      """, arguments: ["details": CommandLine.arguments[4], "choice": CommandLine.arguments[3]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 1,
+          observedOperations.filter({ $0 == "approve" }).count == (CommandLine.arguments[3] == "approve" ? 1 : 0),
+          !observedOperations.contains("checkengines") else { exit(10) }
+        print("Offline conversion kit passed", CommandLine.arguments[3])
         exit(0)
     }
     return
@@ -2354,6 +2436,10 @@ host.pickPack = {
 }
 host.pick = {
   picks += 1
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--conversion",
+    let home = ProcessInfo.processInfo.environment["RELIQUARY_HOME"] {
+    return URL(fileURLWithPath: home).deletingLastPathComponent().appendingPathComponent("kit").path
+  }
   if CommandLine.arguments.count == 5, ["--ollama-chat", "--ollama-memory"].contains(CommandLine.arguments[2]) {
     guard picks <= (CommandLine.arguments[2] == "--ollama-chat" ? 4 : 2) else { return nil }
     return CommandLine.arguments[3]
@@ -2379,6 +2465,7 @@ host.pick = {
   }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--install-runtime" {
     let source = URL(fileURLWithPath: CommandLine.arguments[3])
+    if picks > 9 { return picks == 10 ? nil : source.path }
     if picks > 2 {
       return picks == 3 ? nil : source.deletingLastPathComponent().appendingPathComponent("recovery-output").path
     }

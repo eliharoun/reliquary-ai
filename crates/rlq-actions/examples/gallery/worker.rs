@@ -125,6 +125,13 @@ enum Request {
         key: String,
         selection: String,
     },
+    Addconversion {
+        drive: String,
+        version: String,
+        key: String,
+        target: String,
+        folder: String,
+    },
     Engineexport {
         drive: String,
         version: String,
@@ -867,6 +874,22 @@ impl Session {
                 )?;
                 return self.present_for_drive(&drive, review);
             }
+            Request::Addconversion {
+                drive,
+                version,
+                key,
+                target,
+                folder,
+            } => {
+                let review = DesktopReview::add_conversion(
+                    self.connected_context(&drive)?,
+                    version,
+                    target,
+                    folder.into(),
+                    key,
+                )?;
+                return self.present_for_drive(&drive, review);
+            }
             Request::Engineexport {
                 drive,
                 version,
@@ -1311,6 +1334,7 @@ impl Session {
                     review.plan().input,
                     Input::AddKit
                         | Input::AddEngine { .. }
+                        | Input::AddConversion { .. }
                         | Input::FetchEngine { .. }
                         | Input::ExportEngineRecovery { .. }
                         | Input::RepairEngine { .. }

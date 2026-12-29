@@ -748,6 +748,29 @@ tasks:
         assert "engine_recovery" not in catalogue and "engine_removals" not in catalogue
         assert catalogue["history"][:-1] == log and catalogue["history"][-1][1] == "engines.remove"
 
+        from conversion_kit import fixture as conversion_fixture, KEY as conversion_key, TARGET as triple
+        fixture = root / "conversion-install"
+        fixture.mkdir()
+        cli(fixture, "vault", "create", "--yes")
+        kit = fixture / "kit"
+        origin = fixture / "origin"
+        binary, members = conversion_fixture(origin, kit)
+        cli(fixture, "engines", "add", version, "--target", binary.name, "--from", origin,
+            "--verify-key", conversion_key, "--yes")
+        original_kit = originals_snapshot(kit)
+        details = dict(key=conversion_key, target=triple, version=version,
+                       digest=sha256((kit / "conversion.json").read_bytes()).hexdigest(),
+                       signer=sha256(base64.b64decode(conversion_key.split(":")[1])).hexdigest())
+        cancel_then_approve("--conversion", fixture, details)
+        assert originals_snapshot(kit) == original_kit
+        installed_kit = fixture / "vault/engines/convert-kit" / version / triple
+        for name, payload in members.items():
+            stored = installed_kit / "payload" / name
+            assert stored.read_bytes() == payload and stored.stat().st_mode & 0o777 == 0o600
+        row, = cli(fixture, "engines", "list", "--verify-key", conversion_key)["conversion_kits"]
+        assert row["evidence"]["recovery_verified"] and not row["execution"]
+        assert not row["evidence"]["qualified"]
+
         from gallery_cache import TARGET, VERSION, signed_runtime as cache_fixture
 
         fixture = root / "runtime-cache"

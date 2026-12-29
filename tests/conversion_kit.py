@@ -10,25 +10,13 @@ from profile_change import change_host
 FIX = Path("crates/rlq-engine/src/archive/stored")
 TARGET = "aarch64-apple-darwin"
 VERSION = "v1.2.3"
+KEY = "ed25519:SUwrRkS5fzgk4tXnT3GtX6nyIPvAM9WKRHzSvDzsMTM="
 
 
-def exercise(root):
-    vault, source, kit = (root / name for name in ("vault", "source", "kit"))
-    env = dict(HOME=str(root), RELIQUARY_HOME=str(root/"state"), RELIQUARY_OFFLINE="1")
-    signer = "ed25519:SUwrRkS5fzgk4tXnT3GtX6nyIPvAM9WKRHzSvDzsMTM="
-
+def fixture(source, kit):
     def signed(folder, name, raw, signature):
         (folder/name).write_bytes(raw)
         (folder/(name+".sig")).write_bytes((FIX/"conversion"/signature).read_bytes())
-
-    def run(*args, ok=True, binary="rlq"):
-        r = subprocess.run(["target/debug/"+binary, "--vault", vault, "--json", *args],
-                           env=env, capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
-        assert (r.returncode == 0) == ok, (r.returncode, r.stdout[:350], r.stderr[:150])
-        assert signer.encode() not in r.stdout+r.stderr and os.fsencode(root) not in r.stdout
-        result = json.loads(r.stdout)
-        assert result["ok"] == ok
-        return result["data" if ok else "error"]
 
     target = source/"macos-arm64-metal"
     target.mkdir(parents=True)
@@ -45,6 +33,25 @@ def exercise(root):
                "convert_hf_to_gguf.py": b"# inert signed fixture\n", "LICENSE": b"fixture notice"}
     for name, data in members.items():
         (payload/name).write_bytes(data)
+    return target, members
+
+
+def exercise(root):
+    vault, source, kit = (root / name for name in ("vault", "source", "kit"))
+    env = dict(HOME=str(root), RELIQUARY_HOME=str(root/"state"), RELIQUARY_OFFLINE="1")
+    signer = KEY
+    target, members = fixture(source, kit)
+    payload = kit/"payload"
+
+    def run(*args, ok=True, binary="rlq"):
+        r = subprocess.run(["target/debug/"+binary, "--vault", vault, "--json", *args],
+                           env=env, capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+        assert (r.returncode == 0) == ok, (r.returncode, r.stdout[:350], r.stderr[:150])
+        assert signer.encode() not in r.stdout+r.stderr and os.fsencode(root) not in r.stdout
+        result = json.loads(r.stdout)
+        assert result["ok"] == ok
+        return result["data" if ok else "error"]
+
     vault_id = run("vault", "create", "--yes")["vault_id"]
     args = ["engines", "add", "convert-kit", "--release", VERSION, "--from", kit,
             "--verify-key", signer, "--target", TARGET]
@@ -73,6 +80,15 @@ def exercise(root):
     stale = run(*apply, *args, ok=False)
     assert stale["code"] == "PLAN_CHANGED", stale
     assert not dest.exists()
+    for name in ("source.json", "source.json.sig", "source.tar.gz"):
+        saved.write_text(json.dumps(run(*args, "--dry-run")))
+        installed_source = vault/"engines/llama.cpp"/VERSION/name
+        replacement = root/"identical"
+        replacement.write_bytes(installed_source.read_bytes())
+        replacement.chmod(0o600)
+        replacement.replace(installed_source)
+        assert run(*apply, *args, ok=False)["code"] == "PLAN_CHANGED"
+        assert not dest.exists()
     change_host(env,vault,vault,*args)
     assert not dest.exists()
     changed.write_bytes(b"changed")
@@ -179,6 +195,7 @@ def exercise(root):
     installed()
 
 
-with tempfile.TemporaryDirectory() as tmp:
-    exercise(Path(tmp).resolve())
-print("Conversion kit approval, stale inputs, protected storage and refusal checks passed")
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        exercise(Path(tmp).resolve())
+    print("Conversion kit approval, stale inputs, protected storage and refusal checks passed")

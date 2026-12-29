@@ -191,3 +191,100 @@ function runtimeInstallReview(d, p, folder, key, edit) {
     }, 'cancelRuntime'), approve))
   expireReview(approve, p.expires_at)
 }
+
+function conversionForm(d, version, initialKey, available) {
+  const field = el('input', 'rename conversionKey')
+  field.value = initialKey || ''
+  field.autocomplete = 'off'
+  field.spellcheck = false
+  const select = el('select', 'rename conversionTarget')
+  for (const target of available) {
+    const option = el('option', '', w.kitPlatforms[target] + ' · ' + target)
+    option.value = target
+    select.append(option)
+  }
+  const error = el('p', 'error')
+  error.role = 'alert'
+  field.oninput = select.onchange = () => {
+    field.removeAttribute('aria-invalid')
+    error.textContent = ''
+  }
+  const show = () => sheet(w.addConversion, fact(w.drive, driveInfo(d)), fact(w.runtimeTag, version),
+    el('p', '', w.conversionScope), el('label', '', w.conversionTarget, select),
+    el('label', '', w.runtimeKey, field), el('p', 'muted', w.installKeyHint),
+    error, actions(close(), choose))
+  const choose = primary(w.chooseConversion, async () => {
+    if (busy || !choose.isConnected || !available.includes(select.value)) return
+    const key = kitPublicKey(field.value)
+    if (!key) {
+      field.setAttribute('aria-invalid', 'true')
+      error.textContent = w.kitKeyInvalid
+      field.focus()
+      return
+    }
+    const fields = {drive:d.id, version, key, target:select.value}
+    const pick = await request('conversionfolder', fields, null)
+    if (!pick) return
+    const plan = await request('addconversion', fields, w.conversionChecking, reply => {
+      error.textContent = w.conversionFailed + ' ' + safe(reply.error)
+      show()
+    })
+    if (plan === undefined) return
+    if (typeof pick.folder !== 'string' || !pick.folder.startsWith('/') ||
+      !conversionMatches(plan, {...fields, signer:pick.signer})) {
+      await request('cancel', {}, null)
+      return problem('PLAN_CHANGED')
+    }
+    conversionReview(d, plan, pick.folder, key, show)
+  })
+  choose.classList.add('chooseConversion')
+  show()
+}
+
+function conversionReview(d, p, folder, key, edit) {
+  const i = p.input
+  const hash = p.files.find(f => f.path === 'conversion.json').sha256
+  reviewing = true
+  const cancel = button(w.cancel, async () => {
+    if (busy || !reviewing) return
+    reviewing = false
+    if (await request('cancel', {}, null) !== undefined) edit()
+  }, 'cancelConversion')
+  const approve = primary(w.approveConversion, async () => {
+    if (busy || !reviewing || !approve.isConnected || Date.now() >= p.expires_at * 1000) return
+    reviewing = false
+    approve.disabled = true
+    sequence = -1
+    operation = {id:p.plan_id, online:false, summary:fact(w.drive, driveInfo(d))}
+    const out = await request('approve', {hash:p.plan_hash, confirmation:i.signer}, w.conversionStoring)
+    operation = null
+    if (out === undefined) return
+    if (out?.operation_id !== p.plan_id || out.vault_id !== d.id || out.model_id !== null ||
+      Object.keys(out).length !== 3) return problem('CHECK_INCOMPLETE')
+    const verify = primary(w.verifyConversion, () =>
+      runtimeInventory(d, key, false, {version:i.version, target:i.target, hash}))
+    verify.classList.add('verifyConversion')
+    sheet(w.runtimeConversion, el('div', 'conversionStored', success(w.conversionStored)),
+      fact(w.drive, driveInfo(d)), fact(w.destination, p.destination), fact(w.runtimeManifest, hash),
+      fact(w.receipt, out.operation_id), el('p', '', w.conversionLimits), actions(close(), verify))
+  })
+  approve.classList.add('approveConversion')
+  function show(start) {
+    const files = p.files.slice(start, start + 24)
+    const end = start + files.length
+    sheet(w.conversionReview, fact(w.drive, driveInfo(d)), fact(w.runtimeTag, i.version),
+      fact(w.conversionTarget, i.target), fact(w.source, folder), fact(w.destination, p.destination),
+      fact(w.installSigner, i.signer), fact(w.installCopy, bytes(p.copy_bytes)),
+      fact(w.peak, bytes(p.peak_bytes)), fact(w.available, bytes(p.free_bytes)),
+      warning(w.conversionConsent), el('p', 'muted', w.conversionLimits),
+      fact(w.fileCount, format('savedRange', {start:start+1, end, total:p.files.length})),
+      ...files.map(f => el('section', 'workItem conversionFile',
+        fact(w.name, f.path), fact(w.size, bytes(f.size)), fact(w.checksum, f.sha256))),
+      p.files.length > 24 ? actions(
+        start ? button(w.savedPrevious, () => show(start-24)) : null,
+        end < p.files.length ? button(w.savedNext, () => show(end)) : null) : null,
+      fact(w.expiry, new Date(p.expires_at * 1000).toLocaleString('en-GB')), actions(cancel, approve))
+  }
+  show(0)
+  expireReview(approve, p.expires_at)
+}

@@ -39,6 +39,7 @@ pub struct SourcePlan<'a> {
     raw: Vec<u8>,
     sig: Vec<u8>,
     stamp: Stamp,
+    inventory: [Stamp; 2],
     manifest: Source,
     pub(super) requirements: BTreeMap<String, Vec<u8>>,
 }
@@ -154,6 +155,10 @@ impl<'a> SourcePlan<'a> {
         signer: &'a str,
         collect: bool,
     ) -> Result<Self, Failure> {
+        let inventory = [
+            Stamp::read(&input.read("source.json")?)?,
+            Stamp::read(&input.read("source.json.sig")?)?,
+        ];
         let raw = bounded(input, "source.json", 4 << 20)?;
         let sig = bounded(input, "source.json.sig", 88)?;
         records::authenticate_runtime(signer, &raw, &sig).map_err(|_| Authentication)?;
@@ -167,6 +172,7 @@ impl<'a> SourcePlan<'a> {
             raw,
             sig,
             stamp,
+            inventory,
             manifest,
             requirements,
         };
@@ -183,6 +189,9 @@ impl<'a> SourcePlan<'a> {
             .ok_or(Payload)?;
         Ok((member.size, member.sha256.clone()))
     }
+    pub(super) fn observations(&self) -> ([Stamp; 2], Stamp) {
+        (self.inventory, self.stamp)
+    }
     pub(super) fn current(&self) -> Result<(), Failure> {
         self.input.verify()?;
         if bounded(self.input, "source.json", 4 << 20)? != self.raw
@@ -190,7 +199,13 @@ impl<'a> SourcePlan<'a> {
         {
             return Err(Authentication);
         }
-        if Stamp::read(&self.input.read(NAME)?)? != self.stamp {
+        if Stamp::read(&self.input.read(NAME)?)? != self.stamp
+            || self.inventory
+                != [
+                    Stamp::read(&self.input.read("source.json")?)?,
+                    Stamp::read(&self.input.read("source.json.sig")?)?,
+                ]
+        {
             return Err(Payload);
         }
         Ok(())

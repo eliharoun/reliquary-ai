@@ -79,8 +79,9 @@ function runtimeEvidence(item) {
     raw(w.technical, item))
 }
 
-function runtimeVersionView(row, d, key, hasKit, unfinished) {
+function runtimeVersionView(row, d, key, installed, unfinished) {
   const commit = row.source?.commit || row.inventories[0]?.commit
+  const available = conversionTargets.filter(id => !installed.some(kit => kit.target === id))
   return el('section', 'workItem', el('h3', '', row.version),
     commit ? fact(w.runtimeCommit, commit) : null,
     row.source_commit_matched ? el('p', '', w.runtimeSourceMatch) : null,
@@ -88,14 +89,16 @@ function runtimeVersionView(row, d, key, hasKit, unfinished) {
     ...row.inventories.map(runtimeEvidence),
     ...(row.inventories.length ? [] : row.directories.map((id) => fact(w.runtimeUnverified, id))),
     unfinished ? warning(w.engineRestart) : null,
+    row.source_present && !unfinished && available.length ? actions(
+      button(w.addConversion, () => conversionForm(d, row.version, key, available), 'addConversion')) : null,
     !row.directories.length ? el('p', 'muted', w.runtimeNoTargets) :
       actions(button(w.repairEngine, () => engineRepairForm(d, row, key), 'repairEngine'),
         button(w.exportEngine, () => engineExportForm(d, row.version, key), 'exportEngine'),
         button(w.manageEngineCache, () => engineCacheForm(d, row, key), 'manageEngineCache'),
-        button(w.removeEngine, () => engineRemovalForm(d, row.version, key, false, hasKit), 'danger removeEngine')))
+        button(w.removeEngine, () => engineRemovalForm(d, row.version, key, false, installed.length > 0), 'danger removeEngine')))
 }
 
-async function runtimeInventory(d, key, online = false) {
+async function runtimeInventory(d, key, online = false, expectedKit = null) {
   if (online && offline) return
   const retry = (reply) => {
     const message = reply.error === 'ALTERED' ? w.runtimeConflict
@@ -111,6 +114,9 @@ async function runtimeInventory(d, key, online = false) {
     {drive:d.id, ...(key ? {key} : {})}, online ? w.runtimeContact : w.ready, retry)
   if (!data) return
   if (!runtimeMatches(data, d.id, Boolean(key), online)) return problem('CHECK_INCOMPLETE')
+  if (expectedKit && data.conversion_kits.filter(k => k.release === expectedKit.version &&
+    k.target === expectedKit.target && k.evidence?.manifest_sha256 === expectedKit.hash).length !== 1)
+    return problem('PLAN_CHANGED')
   const count = data.engine_versions.reduce((n, r) => n + r.directories.length + Number(r.source_present), 0)
     + data.conversion_kits.length
   const hasKit = version => data.conversion_kits.some(k => k.release === version)
@@ -134,8 +140,10 @@ async function runtimeInventory(d, key, online = false) {
     el('p', 'muted', w.runtimeLimits),
     ...staged.map(v => el('section', 'workItem', fact(w.runtimePendingRemoval, v),
       actions(button(w.finishEngine, () => engineRemovalForm(d, v, key, true, hasKit(v)), 'danger finishEngine')))),
-    ...data.engine_versions.map(row => runtimeVersionView(row, d, key, hasKit(row.version), pending.has(row.version))),
-    ...data.conversion_kits.map((k) => el('section', 'workItem', el('h3', '', w.runtimeConversion),
+    ...data.engine_versions.map(row => runtimeVersionView(row, d, key,
+      data.conversion_kits.filter(k => k.release === row.version), pending.has(row.version))),
+    ...data.conversion_kits.map((k) => el('section', 'workItem conversionKit', el('h3', '', w.runtimeConversion),
+      el('p', 'muted', w.conversionLimits),
       fact(w.runtimeChecked, k.release), k.evidence ? runtimeEvidence(k.evidence) : fact(w.runtimeUnverified, k.target))),
     offline ? el('p', 'muted', w.offline) : null,
     actions(close(), button(w.installRuntime, () => runtimeInstall(d), 'installRuntime'), download, check,
@@ -266,4 +274,55 @@ export function installMatches(p, {drive, version, selection, signer}) {
   }
   return !remaining.size && names.size === p.files.length &&
     i.missing_digests.every((name) => names.delete(name))
+}
+
+// Portable conversion platforms are distinct from the llama.cpp binary IDs.
+const conversionTargets = [
+  'aarch64-apple-darwin','x86_64-apple-darwin','x86_64-pc-windows-msvc',
+  'aarch64-unknown-linux-musl','x86_64-unknown-linux-musl',
+]
+
+export function conversionMatches(p, {drive,version,signer,target}) {
+  const i = p?.input
+  const id = s => typeof s === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(s)
+  if (i?.action !== 'add_conversion' || Object.keys(i).length !== 4 ||
+    !stableRuntime(version) || version.slice(1).split('.').some(n => Number(n) > 4294967295) ||
+    !conversionTargets.includes(target) || !runtimeDigest(signer) || !id(drive) ||
+    i.version !== version || i.signer !== signer || i.target !== target ||
+    p.destination !== 'VAULT/engines/convert-kit/' + version + '/' + target ||
+    p.version !== 1 || p.caller !== 'desktop' || p.vault_id !== drive || p.effect !== 'costly' ||
+    p.offline !== true || p.network !== false || p.trust_change !== true ||
+    p.permanent !== false || p.execution !== false || p.disclosure !== false || p.download_bytes !== 0 ||
+    !id(p.plan_id) || !runtimeDigest(p.plan_hash) || !Number.isSafeInteger(p.created_at) ||
+    !Number.isSafeInteger(p.expires_at) || p.expires_at !== p.created_at + 1800 ||
+    !Number.isSafeInteger(p.peak_bytes) || !Number.isSafeInteger(p.free_bytes) || p.free_bytes < p.peak_bytes ||
+    !Array.isArray(p.files) || p.files.length < 8 || p.files.length > 6 + 2 * 512 ||
+    ['remote','deletions','pack_items','batch','kit','inverse','backup','removal','engine_damage',
+      'adoption','vault_contents','removal_history','evidence_storage','web_retry_bytes'].some(k => k in p)) return false
+  const required = new Set(['conversion.json','conversion.json.sig','payload/LICENSE',
+    'payload/convert_hf_to_gguf.py','payload/python.tar.gz','payload/python.LICENSE'])
+  const packages = new Set(), licences = new Set()
+  let total = 0, payload = 0
+  for (const file of p.files) {
+    if (!runtimeDigest(file?.sha256) || !Number.isSafeInteger(file.size) || file.size <= 0 ||
+      typeof file.path !== 'string' || file.path.length > 520) return false
+    total += file.size
+    if (file.path.startsWith('payload/')) {
+      if (file.size > 8 * 2 ** 30) return false
+      payload += file.size
+    }
+    if (required.delete(file.path)) {
+      if (file.path === 'conversion.json' && file.size > 4 * 2 ** 20) return false
+      if (file.path === 'conversion.json.sig' && file.size !== 88) return false
+      continue
+    }
+    const wheel = /^payload\/([a-z0-9]+(?:_[a-z0-9]+)*)-[0-9][a-zA-Z0-9._]*(?:-[a-zA-Z0-9._]+){3}\.whl$/.exec(file.path)
+    const licence = /^payload\/([a-z0-9]+(?:_[a-z0-9]+)*)\.LICENSE$/.exec(file.path)
+    if (wheel && !packages.has(wheel[1]) && !file.path.includes('..')) packages.add(wheel[1])
+    else if (licence && !licences.has(licence[1]) && licence[1] !== 'python') licences.add(licence[1])
+    else return false
+  }
+  return !required.size && packages.size > 0 && packages.size === licences.size &&
+    [...packages].every(name => licences.has(name)) && payload <= 32 * 2 ** 30 &&
+    total === p.copy_bytes && total < p.peak_bytes
 }
