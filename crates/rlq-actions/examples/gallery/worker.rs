@@ -214,6 +214,11 @@ enum Request {
         id: String,
         key: String,
     },
+    Removekit {
+        drive: String,
+        id: String,
+        key: String,
+    },
     Addkit {
         drive: String,
         folder: String,
@@ -642,6 +647,11 @@ impl Session {
         let context = self.connected_context(drive)?;
         let mut report = context.recovery_kits(verify.map(|v| v.0), verify.map(|v| v.1))?;
         self.path(drive)?;
+        let pending: Vec<String> = report
+            .get("pending_kit_removals")
+            .map(|value| serde_json::from_value(value.clone()).map_err(|_| Fault::Changed))
+            .transpose()?
+            .unwrap_or_default();
         let rows = report
             .get_mut("recovery_kits")
             .and_then(Value::as_array_mut)
@@ -656,7 +666,19 @@ impl Session {
                 }
                 _ => Err(Fault::Changed),
             },
-            None => Ok(Value::Array(std::mem::take(rows))),
+            None => {
+                rows.retain(|r| {
+                    !pending
+                        .iter()
+                        .any(|id| r.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                });
+                rows.extend(
+                    pending
+                        .into_iter()
+                        .map(|id| json!({"id":id,"verified":false,"pending":true})),
+                );
+                Ok(Value::Array(std::mem::take(rows)))
+            }
         }
     }
     fn list(&mut self, drive: Option<String>) -> Result<Value> {
@@ -1266,6 +1288,10 @@ impl Session {
             }
             Request::Kits { drive } => return self.kits(&drive, None),
             Request::Verifykit { drive, id, key } => return self.kits(&drive, Some((&id, &key))),
+            Request::Removekit { drive, id, key } => {
+                let review = DesktopReview::remove_kit(self.connected_context(&drive)?, id, key)?;
+                return self.present_for_drive(&drive, review);
+            }
             Request::Addkit { drive, folder, key } => {
                 let review =
                     DesktopReview::add_kit(self.connected_context(&drive)?, folder.into(), key)?;
@@ -1920,6 +1946,7 @@ impl Session {
                 if matches!(
                     review.plan().input,
                     Input::Hub { .. }
+                        | Input::RemoveKit { .. }
                         | Input::AddKit
                         | Input::AddEngine { .. }
                         | Input::AddConversion { .. }

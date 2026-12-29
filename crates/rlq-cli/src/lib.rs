@@ -472,6 +472,11 @@ enum Drive {
         id: String,
     },
     AddKit,
+    RemoveKit {
+        id: String,
+        #[arg(long)]
+        verify_key: String,
+    },
     Kits {
         #[arg(long)]
         verify_key: Option<String>,
@@ -1244,6 +1249,12 @@ fn text(data: &Value) -> String {
     }
     if let Some(kits) = data.get("recovery_kits").and_then(Value::as_array) {
         let mut rows = Vec::new();
+        if let Some(pending) = data.get("pending_kit_removals").and_then(Value::as_array)
+            && !pending.is_empty()
+        {
+            rows.push(t("kit-removal-pending"));
+            rows.extend(pending.iter().filter_map(Value::as_str).map(safe));
+        }
         for kit in kits {
             if let Some(id) = kit.get("id").and_then(Value::as_str) {
                 rows.push(format!("{}  {}", t("kit-identifier"), safe(id)));
@@ -2599,11 +2610,12 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
             t("proof-mismatch")
         } else if action == "recovery.verify" && f == Fault::Unsupported {
             t("kit-version")
-        } else if action == "vault.kits"
+        } else if matches!(action, "vault.kits" | "vault.remove-kit")
             && matches!(f, Fault::Missing | Fault::UnknownIdentity | Fault::Invalid)
         {
             t(match f {
                 Fault::Missing => "kit-absent",
+                Fault::Invalid if action == "vault.remove-kit" => "kit-remove-select",
                 Fault::Invalid => "kit-select",
                 _ => "kit-refused",
             })
@@ -2617,6 +2629,7 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
             msg
         };
     let next = match (action, f) {
+        ("vault.remove-kit", _) => "rlq vault kits",
         ("vault.kits", _) => "rlq --help",
         ("programs.verify", _) => "rlq verify-programs --help",
         ("recovery" | "recovery.verify" | "recovery.restore", _) => "rlq-recover --help",

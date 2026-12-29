@@ -608,6 +608,16 @@ tasks:
         media.rename(fixture / "disconnected-media")
         verified = cli(fixture, "vault", "kits", "--verify-key", kit["key"], "--id", kit["id"])
         assert verified["recovery_kits"] == [expected]
+        offline_media = fixture / "disconnected-media"
+        before_removal = originals_snapshot(offline_media)
+        subprocess.run(
+            [str(root / "preview"), str(output), "--remove-kit", "", kit["key"], json.dumps(expected)],
+            env={**env, **environment(fixture)}, timeout=60, check=True,
+        )
+        assert originals_snapshot(offline_media) == before_removal
+        assert not stored.exists()
+        log = json.loads((fixture / "local/drives.json").read_bytes())["history"]
+        assert [(row[1], row[2]) for row in log if row[1] == "vault.remove-kit"] == [("vault.remove-kit", drive)]
 
         fixture = root / "runtime"
         fixture.mkdir()

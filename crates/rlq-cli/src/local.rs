@@ -1768,6 +1768,10 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 name: name.unwrap_or(archive_name(vault.to_str().ok_or(Fault::Invalid)?)?),
             },
             Drive::AddKit => Input::AddKit,
+            Drive::RemoveKit { id, verify_key } => {
+                *action = "vault.remove-kit";
+                cx.select_kit_removal(id, verify_key)?
+            }
             Drive::Kits { verify_key, id } => look!(
                 "vault.kits",
                 cx.recovery_kits(id.as_deref(), verify_key.as_deref())?
@@ -2203,6 +2207,11 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             result => result?,
         },
     };
+    if (matches!(input, Input::RemoveKit { .. }) || matches!(p.input, Input::RemoveKit { .. }))
+        && (p.input != input || !p.permanent)
+    {
+        return Err(Fault::Changed);
+    }
     if o.permanently && !p.permanent {
         return Err(Fault::Invalid);
     }
@@ -2212,6 +2221,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         return Err(Fault::Cancelled);
     }
     let mut warnings = match &input {
+        Input::RemoveKit { .. } => presentation::kit_removal_warnings(&p),
         Input::RemoveEngine {
             release_retention, ..
         } => {
@@ -2363,7 +2373,11 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     }
     let approved = if p.permanent && interactive {
         emit(true, &presentation::render(&json!(p), o.details))?;
-        let typed = line("type-target")?;
+        let typed = if matches!(input, Input::RemoveKit { .. }) {
+            exact_line("type-target")?
+        } else {
+            line("type-target")?
+        };
         if typed.is_empty() || typed != p.confirmation()? {
             return Err(Fault::Cancelled);
         }
@@ -2371,7 +2385,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     } else if p.permanent {
         o.yes
             && o.permanently
-            && (!matches!(p.input, Input::PurgeVault { .. })
+            && (!matches!(p.input, Input::PurgeVault { .. } | Input::RemoveKit { .. })
                 || o.confirm_id.as_deref() == Some(p.confirmation()?))
     } else if o.yes {
         true
@@ -2405,9 +2419,16 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         false
     };
     if !approved {
+        let message = if matches!(p.input, Input::RemoveKit { .. }) {
+            "kit-remove-approval"
+        } else if p.permanent {
+            "permanent-approval"
+        } else {
+            "approval"
+        };
         return Ok((
             4,
-            json!({"schema":1,"action":action,"ok":false,"error":{"code":"NEEDS_APPROVAL","message":t(if p.permanent{"permanent-approval"}else{"approval"}),"safe":t(if p.clears_deletion_hint(){"model-cleanup-absent"}else if p.permanent{"permanent-risk"}else{"approval"}),"plan":p,"next":["reliquary --help"]},"warnings":warnings}),
+            json!({"schema":1,"action":action,"ok":false,"error":{"code":"NEEDS_APPROVAL","message":t(message),"safe":t(if p.clears_deletion_hint(){"model-cleanup-absent"}else if p.permanent{"permanent-risk"}else{"approval"}),"plan":p,"next":["reliquary --help"]},"warnings":warnings}),
         ));
     }
     let grant = if p.permanent {
@@ -2602,6 +2623,27 @@ mod confirmation {
             }),
             Ok(hash.clone())
         );
+    }
+
+    #[test]
+    fn recovery_kit_removal_needs_an_explicit_key_and_lists_unfinished_ids() {
+        use super::{Options, Parser, json, text};
+        let id = "ab".repeat(32);
+        assert!(Options::try_parse_from(["rlq", "vault", "remove-kit", &id]).is_err());
+        assert!(
+            Options::try_parse_from([
+                "rlq",
+                "vault",
+                "remove-kit",
+                &id,
+                "--verify-key",
+                "key",
+                "--dry-run",
+            ])
+            .is_ok()
+        );
+        let report = text(&json!({"recovery_kits": [], "pending_kit_removals": [&id]}));
+        assert!(report.contains("remove-kit") && report.contains(&id));
     }
 
     #[test]

@@ -65,6 +65,18 @@ fn show_default(rows: &mut Vec<String>, value: &Option<String>) {
         rows.push(t("clear-default"))
     }
 }
+pub(super) fn kit_removal_warnings(p: &Plan) -> Vec<String> {
+    let mut warnings = vec![t("kit-remove-risk")];
+    if let Some(removal) = &p.kit_removal {
+        if removal.staged {
+            warnings.push(t("kit-remove-cleanup"));
+        }
+        if removal.last {
+            warnings.push(t("kit-remove-last"));
+        }
+    }
+    warnings
+}
 fn summary(p: &Plan) -> String {
     let mut rows = vec![match &p.inverse {
         Some(Inverse::DefaultVault { .. }) => t("undo-default"),
@@ -87,6 +99,20 @@ fn summary(p: &Plan) -> String {
     }];
     field(&mut rows, "destination", &p.destination);
     match &p.input {
+        Input::RemoveKit { id, signer } => {
+            if let Some(vault) = &p.vault_id {
+                field(&mut rows, "vault-id", vault);
+            }
+            field(&mut rows, "kit-remove-signer", signer);
+            field(&mut rows, "selected-files", &p.files.len().to_string());
+            for file in &p.files {
+                field(&mut rows, "kit-remove-file", &file.path);
+                field(&mut rows, "kit-remove-bytes", &file.size.to_string());
+                field(&mut rows, "repair-stream-hash", &file.sha256);
+            }
+            rows.extend(kit_removal_warnings(p));
+            field(&mut rows, "confirmation-id", id);
+        }
         Input::DiscardRepair { job } => {
             rows.push(t("repair-discard-risk"));
             field(&mut rows, "confirmation-id", job);

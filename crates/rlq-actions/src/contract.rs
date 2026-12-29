@@ -350,6 +350,10 @@ pub enum Input {
         from: Vec<String>,
     },
     AddKit,
+    RemoveKit {
+        id: String,
+        signer: String,
+    },
     Create {
         name: String,
     },
@@ -409,6 +413,7 @@ impl Input {
             Self::Remove { .. } => "remove",
             Self::Undo => "undo",
             Self::CopyAll { .. } | Self::Copy { .. } => "copy",
+            Self::RemoveKit { .. } => "vault.remove-kit",
             Self::AddKit => "vault.add-kit",
             Self::Create { .. } => "vault.create",
             Self::Check { .. } => "check",
@@ -587,7 +592,15 @@ pub struct EngineDamage {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct KitRemovalPlan {
+    pub last: bool,
+    pub staged: bool,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Plan {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kit_removal: Option<KitRemovalPlan>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub vault_contents: BTreeMap<String, u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -934,6 +947,73 @@ impl Plan {
             records::id(model).map_err(|_| Fault::Invalid)?;
             return Ok(model);
         }
+        if let Input::RemoveKit { id, signer } = &self.input {
+            let detail = self.kit_removal.as_ref().ok_or(Fault::Invalid)?;
+            crate::validate_identity_digest(id)?;
+            crate::validate_identity_digest(signer)?;
+            let names = ["kit.json", "kit.sig", "kit.tar.gz"];
+            let mut remaining = names.as_slice();
+            for file in &self.files {
+                let index = remaining
+                    .iter()
+                    .position(|name| *name == file.path)
+                    .ok_or(Fault::Invalid)?;
+                remaining = remaining.get(index + 1..).ok_or(Fault::Invalid)?;
+                crate::validate_identity_digest(&file.sha256)?;
+                if file.size == 0
+                    || match file.path.as_str() {
+                        "kit.json" => file.sha256 != *id || file.size > 4096,
+                        "kit.sig" => file.size != 88,
+                        "kit.tar.gz" => file.size > 16 << 30,
+                        _ => true,
+                    }
+                {
+                    return Err(Fault::Invalid);
+                }
+            }
+            let destination_ok = if detail.staged {
+                self.destination
+                    .strip_prefix("VAULT/.reliquary/staging/remove-kit-")
+                    .is_some_and(|op| records::id(op).is_ok())
+            } else {
+                self.destination == format!("VAULT/recovery/kit-{id}")
+                    && self.files.len() == names.len()
+            };
+            if !destination_ok
+                || !matches!(self.caller.as_str(), "cli" | "desktop")
+                || (self.caller == "desktop" && !self.offline)
+                || self
+                    .vault_id
+                    .as_deref()
+                    .is_none_or(|v| records::id(v).is_err())
+                || !self.permanent
+                || self.effect != Effect::Permanent
+                || self.network
+                || self.execution
+                || self.disclosure
+                || self.trust_change
+                || self.inverse.is_some()
+                || self.kit.is_some()
+                || self.remote.is_some()
+                || self.copy_bytes != 0
+                || self.download_bytes != 0
+                || self.peak_bytes != 0
+                || !self.engine_damage.is_empty()
+                || !self.pack_items.is_empty()
+                || !self.batch.is_empty()
+                || !self.deletions.is_empty()
+                || self.adoption.is_some()
+                || self.backup.is_some()
+                || self.removal.is_some()
+                || self.web_retry_bytes.is_some()
+                || !self.vault_contents.is_empty()
+                || self.evidence_storage.is_some()
+                || !self.removal_history.is_empty()
+            {
+                return Err(Fault::Invalid);
+            }
+            return Ok(id);
+        }
         if let Input::RemoveEngine {
             version, signer, ..
         } = &self.input
@@ -1028,6 +1108,7 @@ impl Approval {
                         | Input::DiscardRepair { .. }
                         | Input::DiscardTails { .. }
                         | Input::FinishDeletion { .. }
+                        | Input::RemoveKit { .. }
                         | Input::RemoveEngine { .. }
                         | Input::CacheEngine { clear: true, .. }
                 ))
@@ -1257,6 +1338,7 @@ impl Approval {
                     | Input::AddConversion { .. }
                     | Input::ExportEngineRecovery { .. }
                     | Input::RepairEngine { .. }
+                    | Input::RemoveKit { .. }
                     | Input::RemoveEngine { .. }
                     | Input::CacheEngine { .. }
                     | Input::PackExport { .. }
@@ -1668,6 +1750,8 @@ pub struct Catalogue {
     pub vault_trash: BTreeMap<String, VaultTrash>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) model_removals: BTreeMap<String, (String, String)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) kit_removals: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) engine_removals: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -2262,7 +2346,8 @@ pub const DEFAULT_PORT: u16 = 8642;
 impl Catalogue {
     #[cfg(unix)]
     pub(crate) fn requires_drive_record(&self, vault: &str) -> bool {
-        self.engine_removals.contains_key(vault)
+        self.kit_removals.contains_key(vault)
+            || self.engine_removals.contains_key(vault)
             || self.pending.contains_key(vault)
             || self.retiring.contains_key(vault)
             || self

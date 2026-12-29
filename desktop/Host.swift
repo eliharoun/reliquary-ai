@@ -1367,7 +1367,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       "enginefolder": "addengine", "engineexportfolder": "engineexport", "conversionfolder": "addconversion"
     ][op]
     let enginePicker = folderAction != nil || op == "enginerecordpicker" || op == "fetchfolders"
-    if enginePicker || ["repairengine", "removeengine", "cacheengine", "shrinktool"].contains(op) || (op == "runcheck" && request["key"] != nil) {
+    if enginePicker || ["repairengine", "removekit", "removeengine", "cacheengine", "shrinktool"].contains(op) || (op == "runcheck" && request["key"] != nil) {
       var fields: Set<String> = ["op", "drive", "key", "version"]
       if op == "runcheck" {
         fields = ["op", "drive", "model", "key"]
@@ -1383,6 +1383,13 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       if op == "conversionfolder" { fields.insert("target") }
       if op == "enginerecordpicker" { fields.insert("digest") }
       if op == "fetchfolders" { fields.formUnion(["selection", "resume"]) }
+      if op == "removekit" {
+        fields = ["op", "drive", "id", "key"]
+        guard valid("drive", id), valid("id", "[a-f0-9]{64}") else {
+          replyHandler(["error": "INVALID_INPUT"], nil)
+          return
+        }
+      }
       if op == "removeengine" { fields.insert("retention") }
       if op == "cacheengine" { fields.formUnion(["target", "mode"]) }
       guard Set(request.keys) == fields,

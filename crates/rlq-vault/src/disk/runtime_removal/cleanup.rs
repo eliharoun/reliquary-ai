@@ -4,6 +4,8 @@ use super::*;
 use crate::fsx::Object;
 use base64::prelude::*;
 use ed25519_dalek::{Signature, Signer};
+mod kit;
+pub use kit::KitRemoval;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]

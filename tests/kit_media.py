@@ -190,6 +190,89 @@ def inspect_installed(root,binary,key,target):
     disconnected.rename(media)
 
 
+def remove_installed(root, binary, key):
+    vault = root/"vault"
+    env = dict(RELIQUARY_OFFLINE="1", HOME=str(root), RELIQUARY_HOME=str(root/"state"))
+    invoke = command(binary, vault, env)
+    recovery = vault/"recovery"
+    stored, = recovery.glob("kit-*")
+    kit = stored.name.removeprefix("kit-")
+    remove = ["vault", "remove-kit", kit, "--verify-key", key]
+    saved = root/"remove-plan"
+    apply = ["--apply-plan", saved, "--yes", "--permanently", "--confirm-id", kit]
+    signer = hashlib.sha256(base64.b64decode(key.removeprefix("ed25519:"))).hexdigest()
+
+    def snapshot(folder):
+        return {p: (p.stat().st_ino, p.stat().st_mtime_ns, p.stat().st_size)
+                for p in folder.rglob("*")}
+
+    # A second independent kit must stay installed and verifiable.
+    other = root/"other"
+    other.mkdir()
+    (other/"kit.tar.gz").write_bytes(b"inert")
+    other_key = sign(other, "x86_64-apple-darwin")
+    other_id = hashlib.sha256((other/"kit.json").read_bytes()).hexdigest()
+    invoke("vault", "add-kit", "--kit", other, "--kit-key", other_key, "--yes")
+    before = snapshot(vault)
+    source = snapshot(root/"media")
+    preview = invoke(*remove, "--dry-run")
+    assert preview["input"] == dict(action="remove_kit", id=kit, signer=signer)
+    assert preview["kit_removal"] == dict(last=False, staged=False)
+    assert preview["destination"] == "VAULT/recovery/" + stored.name
+    assert preview["permanent"] and preview["offline"]
+    assert not any(preview[x] for x in ("network", "execution", "trust_change", "disclosure"))
+    assert key not in json.dumps(preview)
+    assert {f["path"] for f in preview["files"]} == {p.name for p in stored.iterdir()}
+    for f in preview["files"]:
+        data = (stored/f["path"]).read_bytes()
+        assert f["size"] == len(data) and f["sha256"] == hashlib.sha256(data).hexdigest()
+    saved.write_text(json.dumps(preview))
+    invoke(*remove, "--yes", status=4)
+    invoke(*remove, "--yes", "--permanently", status=4)
+    invoke(*remove, "--yes", "--permanently", "--confirm-id", other_id, status=4)
+    invoke(*apply, status=2)
+    invoke(*apply, *remove[:-1], other_key, status=4)
+    invoke(*remove[:-1], other_key, "--dry-run", status=4)
+    invoke("vault", "remove-kit", "../outside", "--verify-key", key, "--dry-run", status=2)
+    invoke("vault", "remove-kit", "0"*64, "--verify-key", key, "--dry-run", status=3)
+    assert snapshot(vault) == before
+
+    extra = stored/"unexpected"
+    extra.write_bytes(b"retain")
+    invoke(*remove, "--dry-run", status=4)
+    assert extra.read_bytes() == b"retain"
+    extra.unlink()
+    saved.write_text(json.dumps(invoke(*remove, "--dry-run")))
+    archive = stored/"kit.tar.gz"
+    hold = root/"same-archive"
+    archive.rename(hold)
+    archive.write_bytes(hold.read_bytes())
+    archive.chmod(0o600)
+    before = snapshot(vault)
+    invoke(*apply, *remove, status=4)
+    assert snapshot(vault) == before
+
+    plan = invoke(*remove, "--dry-run")
+    saved.write_text(json.dumps(plan))
+    receipt = invoke(*apply, *remove)
+    assert receipt["operation_id"] == plan["plan_id"] and receipt["vault_id"] == plan["vault_id"]
+    assert not stored.exists()
+    invoke(*apply, *remove, status=4)
+    assert snapshot(root/"media") == source
+    check_guide(vault)
+    remaining, = invoke("vault", "kits", "--verify-key", other_key)["recovery_kits"]
+    assert remaining["id"] == other_id and remaining["verified"]
+    last = ["vault", "remove-kit", other_id, "--verify-key", other_key]
+    assert invoke(*last, "--dry-run")["kit_removal"] == dict(last=True, staged=False)
+    plain = subprocess.run([binary.with_name("reliquary"), "--vault", vault, "--plain", *last,
+                            "--dry-run"], env=env, capture_output=True, timeout=30, check=True)
+    assert other_id.encode() in plain.stdout and b"No other installed kit" in plain.stdout
+    assert b"kit.tar.gz" in plain.stdout and other_key.encode() not in plain.stdout
+    invoke(*last, "--yes", "--permanently", "--confirm-id", other_id)
+    assert not list(recovery.glob("kit-*"))
+    check_guide(vault)
+
+
 def test(root,binary):
     media=root/"media"
     media.mkdir()
@@ -227,6 +310,7 @@ def test(root,binary):
         finally:
             path.chmod(previous)
     assert invoke(*args,"--dry-run")["kit"]["present"]
+    remove_installed(root, binary, key)
     (stored/"kit.tar.gz").write_bytes(b"altered")
     invoke(*args,"--yes",status=4)
     assert (stored/"kit.tar.gz").read_bytes()==b"altered"

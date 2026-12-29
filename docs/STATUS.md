@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.12 • Remove a verified recovery kit with explicit approval and resumable cleanup · 29 December 2026
+
+D662 adds vault, actions, contracts, Unix CLI and Mac gallery controls, signed cleanup, English warnings and recovery guidance. Workspace exited 0 with 580 passed and 65 ignored. Native gallery including cancellation and removal passed, as did 76 JS tests, independent recovery, CLI and gallery fixtures, offline builds, bundle tamper, dependency policy, schema, language, policy and diff checks. After Clippy flagged an unchecked JSON write and a redundant condition, fixed both and tightened member validation. Final Clippy, builds, all nine focused Rust kit tests, CLI and worker kit fixtures passed. Hardware, remote CI and acceptance remain pending.
+
 ## 1.8 • Confirm one model from independent recovery records in the Mac gallery · 29 December 2026
 
 D661 adds model identity confirmation in the actions layer, worker, Mac app, guides and tests. Disposable cancellation preserved the profile. Approval confirmed one of two models without a signing key or changes to the vault or records. Both native trials passed twice. The first full walkthrough timed out later in its final section. Added operation-name diagnostics and the full rerun passed under the same timeout. Workspace passed 576 with 65 ignored. Gallery worker, 74 JavaScript tests, CLI adoption, first encounter, vault picker, bundle tamper checks, builds, fmt, Clippy, cargo deny, schema, language, policy and diff checks passed. Actual clean-host trials, remote CI and gates remain pending.

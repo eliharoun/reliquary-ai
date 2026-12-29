@@ -61,6 +61,7 @@ fn action(name: &str) -> Result<&str> {
         | "trash.finish"
         | "trash.restore"
         | "undo"
+        | "vault.remove-kit"
         | "vault.add-kit"
         | "vault.create"
         | "vault.forget"
@@ -102,6 +103,7 @@ fn history_page(
     let mut entry = catalogue.drives.remove(drive).ok_or(Fault::Missing)?;
     if catalogue.pending.contains_key(drive)
         || catalogue.retiring.contains_key(drive)
+        || catalogue.kit_removals.contains_key(drive)
         || catalogue.engine_removals.contains_key(drive)
         || catalogue
             .model_removals

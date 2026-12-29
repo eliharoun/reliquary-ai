@@ -1,4 +1,5 @@
 """Gallery recovery kits use signed inert bytes and disposable local drives."""
+import base64
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -44,7 +45,7 @@ def exercise(root):
                 line = worker.stdout.readline()
                 if op != "addkit" or error:
                     assert key not in line and wrong not in line
-                if op in ("kits", "verifykit", "approve") or error:
+                if op in ("kits", "verifykit", "removekit", "approve") or error:
                     assert str(root) not in line
                 reply = json.loads(line)
                 if "event" in reply:
@@ -166,6 +167,56 @@ def exercise(root):
         send("verifykit", **verify, error="IDENTITY_UNCONFIRMED")
         assert send("kits", drive=drive) == [dict(id=kit, verified=False)]
         assert before == snapshot()
+        send("removekit", **verify, error="IDENTITY_UNCONFIRMED")
+        assert before == snapshot()
+        archive = installed / "kit.tar.gz"
+        archive.write_bytes(b"inert")
+        signer = sha256(base64.b64decode(key[8:])).hexdigest()
+
+        def removal():
+            initial = snapshot()
+            plan = send("removekit", **verify)
+            assert initial == snapshot()
+            assert plan["caller"] == "desktop" and plan["vault_id"] == drive
+            assert plan["input"] == dict(action="remove_kit", id=kit, signer=signer)
+            assert plan["kit_removal"] == dict(last=True, staged=False)
+            assert plan["destination"] == "VAULT/recovery/kit-" + kit
+            assert plan["offline"] and plan["permanent"] and plan["effect"] == "permanent"
+            assert not any(plan[k] for k in ("network", "execution", "disclosure", "trust_change",
+                                             "peak_bytes", "copy_bytes", "download_bytes"))
+            assert plan["files"] == [
+                dict(path=f.name, size=f.stat().st_size, sha256=sha256(f.read_bytes()).hexdigest())
+                for f in sorted(installed.iterdir())
+            ]
+            return plan
+
+        before = snapshot()
+        send("removekit", **dict(verify, key=wrong), error="IDENTITY_UNCONFIRMED")
+        send("removekit", **dict(verify, id="../private"), error="INVALID_INPUT")
+        send("removekit", **verify, folder=str(installed), error="INVALID_INPUT")
+        send("removekit", **dict(verify, drive=selected), error="NOT_FOUND")
+        plan = removal()
+        send("cancel")
+        approve(plan, error="PLAN_USED", confirmation=kit)
+        approve(removal(), error="SOURCE_RESTRICTED")
+        approve(removal(), error="INVALID_INPUT", confirmation="0" * 64)
+        plan = removal()
+        send("approve", hash="0" * 64, confirmation=kit, error="PLAN_CHANGED")
+        approve(plan, error="PLAN_USED", confirmation=kit)
+        assert before == snapshot()
+
+        plan = removal()
+        archive.rename(root / "replaced")
+        archive.write_bytes(b"inert")
+        archive.chmod(0o600)
+        before = snapshot()
+        approve(plan, error="PLAN_CHANGED", confirmation=kit)
+        assert before == snapshot()
+        independent = snapshot(root / "away")
+        approve(removal(), confirmation=kit)
+        assert not installed.exists() and send("kits", drive=drive) == []
+        assert snapshot(active) == original and snapshot(root / "away") == independent
+        send("removekit", **verify, error="NOT_FOUND")
         worker.stdin.close()
         assert worker.wait(timeout=10) == 0
 
@@ -173,4 +224,4 @@ def exercise(root):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         exercise(Path(tmp).resolve())
-    print("Gallery kit preview, approval, verification, reuse and drive binding passed")
+    print("Gallery kit preview, approval, verification, reuse, drive binding and permanent removal passed")

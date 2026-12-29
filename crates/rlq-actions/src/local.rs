@@ -29,6 +29,7 @@ mod engine_release;
 mod engine_remove;
 mod engine_repair;
 mod journal;
+mod kit_remove;
 #[cfg(feature = "https")]
 mod lmstudio;
 #[cfg(feature = "https")]
@@ -104,6 +105,7 @@ pub struct Context {
     desktop_adoption: Option<Box<Input>>,
     engine_evidence: Option<PathBuf>,
     engine_source: Option<PathBuf>,
+    removal_key: Option<(String, String)>,
     engine_key: Option<String>,
     desktop_engine_selection: Option<String>,
     desktop_engine_action: Option<Box<Input>>,
@@ -595,6 +597,7 @@ impl Context {
             desktop_adoption: None,
             engine_evidence: None,
             engine_source: None,
+            removal_key: None,
             engine_key: None,
             desktop_engine_selection: None,
             desktop_engine_action: None,
@@ -667,7 +670,16 @@ impl Context {
         let list = || Media::installed_ids(&v.recovery).map_err(kit_identity_error);
         let ids = list()?;
         let mut verified = None;
-        let report = if desktop && ids.is_empty() && id.is_none() {
+        let pending = if id.is_none() && key.is_none() {
+            self.pending_kits(&v)?
+        } else {
+            Vec::new()
+        };
+        let mut report = if (desktop || !pending.is_empty())
+            && ids.is_empty()
+            && id.is_none()
+            && key.is_none()
+        {
             serde_json::json!({"recovery_kits":[]})
         } else {
             crate::kits::report(&ids, id, key, |selected, key| {
@@ -682,6 +694,15 @@ impl Context {
                 Ok(contents)
             })?
         };
+        if !pending.is_empty() {
+            if self.pending_kits(&v)? != pending {
+                return Err(Fault::Changed);
+            }
+            report
+                .as_object_mut()
+                .ok_or(Fault::Changed)?
+                .insert("pending_kit_removals".into(), serde_json::json!(pending));
+        }
         if list()? != ids {
             return Err(Fault::Changed);
         }
@@ -713,6 +734,9 @@ impl Context {
     ) -> Result<()> {
         if let Some(expected) = &p.kit {
             let (media, mut observed) = self.media()?;
+            if self.pending_kits(v)?.contains(&observed.id) {
+                return Err(Fault::Changed);
+            }
             observed.present = media.present(&v.recovery).map_err(kit_identity_error)?;
             if observed != *expected {
                 return Err(Fault::Changed);
@@ -1118,6 +1142,7 @@ impl Context {
         let web_retry_bytes = None;
         let mut backup = None;
         let mut evidence_storage = None;
+        let mut kit_removal = None;
         let mut adoption = None;
         #[cfg(feature = "https")]
         let mut pack_items = vec![];
@@ -1291,6 +1316,19 @@ impl Context {
                 effect = Effect::Permanent;
                 files = review.files;
                 (v.root, Some(v.id.to_string()), review.baseline, 0)
+            }
+            Input::RemoveKit { .. } => {
+                let review = self.kit_removal(&input, &mut catalogue, None)?;
+                cleanup_destination = Some(review.destination);
+                kit_removal = Some(review.detail);
+                effect = Effect::Permanent;
+                files = review.files;
+                (
+                    review.root,
+                    Some(review.vault.to_string()),
+                    review.baseline,
+                    0,
+                )
             }
             Input::RemoveEngine { .. } => {
                 let review = self.runtime_removal(&input, &mut catalogue, None)?;
@@ -1881,6 +1919,16 @@ impl Context {
                 separate(Path::new(to), Path::new(&detail.source))?;
             }
             if !matches!(input, Input::Create { .. }) {
+                let destination = match &input {
+                    Input::Copy { to, .. } | Input::CopyAll { to } => self.other(to)?.open()?,
+                    _ => self.open()?,
+                };
+                if destination.root.identity() != root.identity() {
+                    return Err(Fault::Changed);
+                }
+                if self.pending_kits(&destination)?.contains(&detail.id) {
+                    return Err(Fault::Changed);
+                }
                 detail.present = media
                     .present(&root.child("recovery")?)
                     .map_err(kit_identity_error)?;
@@ -1908,6 +1956,7 @@ impl Context {
             Input::Web { .. } | Input::PackSave { .. } | Input::Family { .. }
         );
         let mut p = Plan {
+            kit_removal,
             adoption,
             vault_contents,
             removal_history: vec![],
@@ -1952,6 +2001,7 @@ impl Context {
                 | Input::RestoreVault { .. }
                 | Input::PurgeVault { .. }
                 | Input::FinishDeletion { .. }
+                | Input::RemoveKit { .. }
                 | Input::RemoveEngine { .. }
                     if cleanup_destination.is_some() =>
                 {
@@ -2350,6 +2400,23 @@ impl Context {
                     .ok_or(Fault::Changed)?;
                 emit("delete-finished", None, 0);
                 (v.id, None)
+            }
+            Input::RemoveKit { .. } => {
+                let review = self.kit_removal(
+                    effective,
+                    &mut catalogue,
+                    Some((
+                        EngineApproval {
+                            plan: p,
+                            verify_profile: &verify_profile,
+                        },
+                        host,
+                        id,
+                        &local,
+                    )),
+                )?;
+                emit("delete-finished", None, 0);
+                (review.vault, None)
             }
             Input::RemoveEngine { .. } => {
                 let review = self.runtime_removal(
@@ -3581,6 +3648,7 @@ impl Context {
                     | Input::CacheEngine { .. }
                     | Input::FetchEngine { .. }
                     | Input::ExportEngineRecovery { .. }
+                    | Input::RemoveKit { .. }
                     | Input::RemoveEngine { .. }
                     | Input::DiscardRepair { .. }
                     | Input::FinishDeletion { .. }
@@ -4399,6 +4467,7 @@ impl Emergency {
             remote: None,
             removal: None,
             backup: None,
+            kit_removal: None,
             adoption: None,
             vault_contents: Default::default(),
             removal_history: vec![],

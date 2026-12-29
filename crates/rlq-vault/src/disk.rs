@@ -44,7 +44,9 @@ mod tails;
 pub use rate::{RunReads, SAMPLE_BYTES, inspect_run};
 pub use tails::Tails;
 mod runtime_removal;
-pub use runtime_removal::{ModelCleanup, RetainedRepair, RuntimeCleanup, RuntimeRemoval};
+pub use runtime_removal::{
+    KitRemoval, ModelCleanup, RetainedRepair, RuntimeCleanup, RuntimeRemoval,
+};
 mod publish;
 #[cfg(test)]
 pub(crate) fn crash_reader(action: &str, phase: &str) {

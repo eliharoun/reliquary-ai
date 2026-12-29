@@ -40,6 +40,15 @@ impl Context {
 }
 
 impl DesktopReview {
+    pub fn remove_kit(mut context: Context, id: String, key: String) -> Result<Self> {
+        if !context.offline_desktop() {
+            return Err(Fault::Restricted);
+        }
+        let input = context.kit_removal_input(id, key)?;
+        let plan = context.plan(input)?;
+        plan.confirmation()?;
+        Ok(Self { context, plan })
+    }
     pub fn add_kit(mut context: Context, folder: PathBuf, key: String) -> Result<Self> {
         if !context.offline_desktop() {
             return Err(Fault::Restricted);
@@ -169,5 +178,69 @@ fn desktop_recovery_kit_requires_the_reviewed_source_and_exact_id() -> Result<()
     assert_eq!(again.plan().copy_bytes, 0);
     let hash = again.plan().plan_hash.clone();
     again.approve_typed(&hash, Some(id), |_| {})?;
+    // Simulate interruption between retirement and the final unlink. The
+    // persisted signed selection is evidence only, never a reusable grant.
+    let cx = desktop()?;
+    let v = cx.open()?;
+    let local = cx.local(false)?.ok_or(Fault::Missing)?;
+    let owner = local.identity_key(false)?;
+    let target = disk::KitRemoval::review(&v, id, key, None, &owner)?;
+    let operation = Uuid::now_v7();
+    let ticket = target.ticket(&v, operation, &owner)?;
+    let mut catalogue = cx.catalogue()?;
+    let persist = |c: &mut Catalogue, raw: String| {
+        c.kit_removals
+            .entry(v.id.to_string())
+            .or_default()
+            .insert(id.to_owned(), raw);
+        persist_catalogue(&local, c)
+    };
+    let remove = || DesktopReview::remove_kit(desktop()?, id.into(), key.into());
+    persist(&mut catalogue, ticket.clone())?;
+    let installed = format!("kit-{id}");
+    let stage = format!("remove-kit-{operation}");
+    assert!(
+        !remove()?
+            .plan()
+            .kit_removal
+            .as_ref()
+            .ok_or(Fault::Invalid)?
+            .staged
+    );
+    assert!(matches!(add(desktop()?), Err(Fault::Changed)));
+    v.recovery.promote(
+        &installed,
+        v.recovery.child(&installed)?.identity(),
+        &v.staging,
+        &stage,
+    )?;
+    let staged = root.join("vault/.reliquary/staging").join(&stage);
+    fs::remove_file(staged.join("kit.json")).map_err(|_| Fault::Storage)?;
+    assert_eq!(
+        cli()?.recovery_kits(None, None)?,
+        json!({"pending_kit_removals":[id],"recovery_kits":[]})
+    );
+    assert!(matches!(add(desktop()?), Err(Fault::Changed)));
+    persist(&mut catalogue, format!("{ticket}!"))?;
+    assert!(remove().is_err());
+    persist(&mut catalogue, ticket)?;
+    let pending = remove()?;
+    let p = pending.plan().clone();
+    assert!(p.kit_removal.as_ref().is_some_and(|r| r.staged && r.last));
+    assert_eq!(p.files.len(), 2);
+    assert!(matches!(Approval::desktop(&p), Err(Fault::Restricted)));
+    assert!(matches!(
+        pending.approve(&p.plan_hash, |_| {}),
+        Err(Fault::Restricted)
+    ));
+    let ready = remove()?;
+    let hash = ready.plan().plan_hash.clone();
+    ready.approve_typed(&hash, Some(id), |_| {})?;
+    assert!(!staged.exists() && cx.catalogue()?.kit_removals.is_empty());
+    assert_eq!(
+        desktop()?.recovery_kits(None, None)?,
+        json!({"recovery_kits":[]})
+    );
+    assert!(add(desktop()?).is_ok());
     fs::remove_dir_all(root).map_err(|_| Fault::Storage)
 }

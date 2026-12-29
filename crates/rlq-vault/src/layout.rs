@@ -216,6 +216,18 @@ impl Transaction<'_> {
         self.record(operation, phase, "save")
     }
     pub fn record(&self, operation: Uuid, phase: Phase, action: &str) -> Result<()> {
+        self.record_as(operation, phase, action, "cli")
+    }
+    pub(crate) fn record_as(
+        &self,
+        operation: Uuid,
+        phase: Phase,
+        action: &str,
+        caller: &str,
+    ) -> Result<()> {
+        if !matches!(caller, "cli" | "desktop") {
+            return Err(INVALID);
+        }
         self.vault.check_writer_layout()?;
         (self.authority)()?;
         self.guard.append(
@@ -227,7 +239,7 @@ impl Transaction<'_> {
                 phase,
                 action: action.into(),
                 summary: action.into(),
-                caller: "cli".into(),
+                caller: caller.into(),
                 inputs: vec![self.vault.id],
                 result: if phase == Phase::Completed {
                     "complete"

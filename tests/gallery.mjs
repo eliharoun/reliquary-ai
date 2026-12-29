@@ -619,7 +619,7 @@ test('detached restore binds the inspection, signed identity, ordered picks and 
   assert.ok(emergencyMatches({...p,input:{...p.input,from:[]}},{...s,donors:[]}))
 })
 
-import { kitPublicKey, kitPlanMatches, kitReportMatches } from '../desktop/kits.mjs'
+import { kitPublicKey, kitPlanMatches, kitReportMatches, kitInventoryMatches, kitRemovalMatches } from '../desktop/kits.mjs'
 const kitFixture = JSON.parse(readFileSync(new URL('./contracts/kit-v1.json', import.meta.url)))
 const kitDetail = {
   key: kitFixture.key, id: kitFixture.id, source: '/media', bytes: 246, present: false,
@@ -651,6 +651,51 @@ test('kit approval requires a dedicated offline plan for the picked media and va
     {vault_id:'other'},{copy_bytes:0}]) assert.ok(!check({...plan,...change}))
   for (const change of [{source:'/elsewhere'},{key:'other'},{id:'abc'},{present:true},{missing:[]}])
     assert.ok(!check({...plan,kit:{...kitDetail,...change}}))
+})
+
+test('kit inventory separates pending removals from stored kits and rejects ambiguous IDs', () => {
+  const rows = Array.from({length:512}, (_,i) => ({
+    id:i.toString(16).padStart(64,'0'), verified:false, ...i >= 256 ? {pending:true} : {}
+  }))
+  assert.ok(kitInventoryMatches(rows))
+  for (const extra of [{pending:false},{pending:1},{verified:true},{id:'bad'},{key:'private'}])
+    assert.ok(!kitInventoryMatches([{...rows[0], ...extra}]))
+  assert.ok(!kitInventoryMatches([rows[0],{...rows[0],pending:true}]))
+  assert.ok(!kitInventoryMatches([...rows.slice(0,256), {id:rows[256].id,verified:false}]))
+  assert.ok(!kitInventoryMatches([...rows.slice(256), {...rows[0],pending:true}]))
+})
+
+test('kit removal binds the exact scope, signer and stage, including exhausted cleanup', () => {
+  const uuid = n => '0193a000-1111-7000-8000-1111ccdd123'+n
+  const drive=uuid(1), id=kitFixture.id, signer='f'.repeat(64)
+  const input={action:'remove_kit',id,signer}
+  const files=[{path:'kit.json',size:134,sha256:id},{path:'kit.sig',size:88,sha256:'a'.repeat(64)},
+    {path:'kit.tar.gz',size:5,sha256:'b'.repeat(64)}]
+  const plan={version:1,plan_id:uuid(2),created_at:1700000000,expires_at:1700001800,caller:'desktop',
+    private_context:'a'.repeat(64),input,destination:'VAULT/recovery/kit-'+id,vault_id:drive,device:1,directory:2,
+    baseline:'b'.repeat(64),effect:'permanent',offline:true,network:false,execution:false,disclosure:false,
+    trust_change:false,permanent:true,download_bytes:0,copy_bytes:0,peak_bytes:0,free_bytes:2**32,
+    files,plan_hash:'0'.repeat(64),kit_removal:{last:true,staged:false}}
+  const check=(p,pending=false)=>kitRemovalMatches(p,{drive,id,signer,pending})
+  assert.ok(check(plan))
+  for (const key of Object.keys(plan)) {
+    const partial = {...plan}
+    delete partial[key]
+    assert.ok(!check(partial),key)
+  }
+  for (const change of [{caller:'cli'},{offline:false},{network:true},{trust_change:true},{execution:true},
+    {permanent:false},{effect:'change'},{destination:'/other'},{vault_id:uuid(3)},{remote:{}},{kit_removal:{staged:false}},
+    {input:{...input,signer:id}},{input:{...input,id:signer}},{files:[]},{files:[files[0],files[1],files[0]]}])
+    assert.ok(!check({...plan,...change}))
+  const pending={...plan,kit_removal:{last:false,staged:true},destination:'VAULT/.reliquary/staging/remove-kit-'+uuid(3)}
+  for (const subset of [files,files.slice(1),[]]) assert.ok(check({...pending,files:subset},true))
+  assert.ok(!check(pending))
+  assert.ok(check(plan,true)) // Interruption before renaming still requires all files.
+  assert.ok(!check({...plan,files:[]},true))
+  assert.ok(!check({...pending,files:[...files].reverse()},true))
+  assert.ok(!check({...pending,destination:pending.destination+'/kit.json'},true))
+  for (const change of [{path:'../kit.json'},{sha256:signer},{size:0}])
+    assert.ok(!check({...pending,files:[{...files[0],...change}]},true))
 })
 
 import { runtimeMatches, runtimeReleaseMatches } from '../desktop/runtimes.mjs'

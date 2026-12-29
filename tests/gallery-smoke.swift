@@ -1397,7 +1397,8 @@ func smoke(_ host: Host) {
     }
     return
   }
-  if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--kits" {
+  if CommandLine.arguments.count == 6, ["--kits", "--remove-kit"].contains(CommandLine.arguments[2]) {
+    let removing = CommandLine.arguments[2] == "--remove-kit"
     check("""
       const kit=JSON.parse(expectedKit)
       const press=async selector=>{
@@ -1420,6 +1421,33 @@ func smoke(_ host: Host) {
       await press('.manageDrive')
       await press('.recoveryKits')
       await wait(()=>one('.addKit'))
+      if(removing){
+        for(const cancel of [true,false]){
+          await press('.removeKit')
+          await wait(()=>one('.kitKey'))
+          if(one('.kitKey').value)throw Error('reused removal key')
+          await enterKey()
+          await press('.reviewKitRemoval')
+          await wait(()=>one('.kitRemovalConfirm'))
+          const review=one('dialog').innerText
+          for(const value of [kit.id,kit.archive_sha256,'kit.json','kit.sig','kit.tar.gz'])
+            if(!review.includes(value))throw Error('incomplete deletion scope')
+          if(!one('.kitLast')||!one('.approveKitRemoval').disabled)throw Error('unsafe removal default')
+          const typed=one('.kitRemovalConfirm')
+          for(const value of [kit.id.slice(1),kit.id+' ',kit.id]){
+            typed.value=value
+            typed.dispatchEvent(new Event('input'))
+            if(one('.approveKitRemoval').disabled===(value===kit.id))throw Error('confirmation mismatch')
+          }
+          await press(cancel?'.cancelKitRemoval':'.approveKitRemoval')
+        }
+        await wait(()=>one('.kitRemoved'))
+        await press('.listKits')
+        await wait(()=>one('.addKit'))
+        if(one('.removeKit')||one('.verifyKit')||one('dialog').textContent.includes(kit.id))
+          throw Error('removed kit still listed')
+        return true
+      }
       if(one('.verifyKit') || one('dialog').textContent.includes(kit.id))throw Error('expected empty kit list')
       click('.addKit')
       for(const cancel of [true,false]){
@@ -1441,11 +1469,17 @@ func smoke(_ host: Host) {
       await wait(()=>one('.kitVerified'))
       checkTargets()
       if(!one('dialog').innerText.includes(kit.archive_sha256))throw Error('missing archive digest')
-      """, arguments: ["publicKey": CommandLine.arguments[4], "expectedKit": CommandLine.arguments[5]]) {
+      """, arguments: ["publicKey": CommandLine.arguments[4], "expectedKit": CommandLine.arguments[5], "removing": removing]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        guard host.process.terminationStatus == 0, picks == 2 else { exit(4) }
-        print("Offline recovery kit storage and verification passed")
+        guard host.process.terminationStatus == 0, picks == (removing ? 0 : 2) else { exit(4) }
+        if removing {
+          guard observedOperations == ["list","kits","removekit","cancel","kits","removekit","approve","kits"]
+          else { print(observedOperations); exit(10) }
+          print("Offline recovery kit removal and cancellation passed")
+        } else {
+          print("Offline recovery kit storage and verification passed")
+        }
         exit(0)
     }
     return

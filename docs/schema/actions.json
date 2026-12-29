@@ -871,6 +871,15 @@
         },
         "type": "object"
       },
+      "kit_removals": {
+        "additionalProperties": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "type": "object"
+      },
       "model_removals": {
         "additionalProperties": {
           "maxItems": 2,
@@ -4010,6 +4019,27 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "remove_kit",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "signer": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "id",
+          "signer"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "create",
             "type": "string"
           },
@@ -6611,6 +6641,27 @@
             "additionalProperties": false,
             "properties": {
               "action": {
+                "const": "remove_kit",
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "signer": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "id",
+              "signer"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
                 "const": "create",
                 "type": "string"
               },
@@ -6870,6 +6921,22 @@
           "present",
           "device",
           "directory"
+        ],
+        "type": "object"
+      },
+      "KitRemovalPlan": {
+        "additionalProperties": false,
+        "properties": {
+          "last": {
+            "type": "boolean"
+          },
+          "staged": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "last",
+          "staged"
         ],
         "type": "object"
       },
@@ -7647,6 +7714,16 @@
         "anyOf": [
           {
             "$ref": "#/$defs/KitPlan"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "kit_removal": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/KitRemovalPlan"
           },
           {
             "type": "null"

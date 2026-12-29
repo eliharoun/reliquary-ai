@@ -19,6 +19,7 @@
 - [Build the recovery utility](#build-the-recovery-utility)
 - [Recover to a separate folder](#recover-to-a-separate-folder)
 - [Store a signed offline recovery kit](#store-a-signed-offline-recovery-kit)
+- [Remove a recovery kit](#remove-a-recovery-kit)
 
 ## Prepare for recovery
 
@@ -344,3 +345,21 @@ returns exit 4. Keep your original recovery media if a check fails.
 The kit stays compressed. Platform names describe the signer's inventory.
 Independently verify and test the utility on each recovery computer. Keep a
 trusted utility, public verification key and model evidence off the vault.
+
+## Remove a recovery kit
+
+**Removal skips Trash and is permanent.** Keep an independently verified copy of the recovery utility and its public key before removing a kit. Check that any replacement works on the computers you may need for recovery. A second folder in the list does not prove that another kit works.
+
+Use the original local profile with its signing key and the registered vault. You also need the publisher’s public verification key, obtained separately. Removal checks the selected kit and leaves the models, other kits, recovery guides and original distribution folder in place.
+
+In the Mac app, open **Drives → Manage → Recovery kits**. Choose **Remove kit…** beside the full kit ID, enter the public key and select **Review kit removal**. Compare the vault, kit ID and file hashes. If they match, type the full kit ID and choose **Permanently delete kit**.
+
+In the macOS or Linux terminal, set `KIT_ID` to the entire ID from `vault kits` and `PUBLIC_KEY` to the matching public key. Start with a preview.
+
+```sh
+rlq --offline --vault /path/to/vault vault remove-kit "$KIT_ID" --verify-key "$PUBLIC_KEY" --dry-run
+```
+
+After checking the preview, repeat without `--dry-run` and type the full ID at the prompt. Scripts must include all three flags `--yes --permanently --confirm-id "$KIT_ID"`. When applying a saved preview, repeat the command with the same ID and verification key.
+
+If interrupted, reconnect the original vault using the same profile. Choose **Finish removal** or look for pending IDs in `vault kits` and run a new preview with the same ID and key. Review the remaining files and approve again. If all files are already gone, the final step clears the record and any empty staging folder. If verification fails, leave the staging folder alone and keep your original media.

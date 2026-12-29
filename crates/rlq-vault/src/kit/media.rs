@@ -35,6 +35,20 @@ pub struct Media {
     key: String,
 }
 impl Media {
+    /// Keep the exact handles and observations authenticated by verify_installed.
+    #[cfg(unix)]
+    pub(crate) fn into_removal(self) -> (Directory, [(&'static str, Stamp, String); 3]) {
+        let [record, proof, payload] = self.stamps;
+        (
+            self.source,
+            [
+                ("kit.json", record, records::digest(&self.raw)),
+                ("kit.sig", proof, records::digest(&self.signature)),
+                (FILE, payload, self.manifest.sha256),
+            ],
+        )
+    }
+
     #[cfg(unix)]
     pub fn verify(source: Directory, key: &str) -> Result<Self> {
         Self::authenticate(source, key, None)

@@ -563,6 +563,7 @@ impl DesktopReview {
                 if matches!(
                     p.input,
                     Input::PurgeVault { .. }
+                        | Input::RemoveKit { .. }
                         | Input::RemoveEngine { .. }
                         | Input::CacheEngine { clear: true, .. }
                         | Input::EmptyTrash { model: Some(_) }

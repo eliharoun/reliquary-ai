@@ -130,6 +130,7 @@ fn snapshot(home: &Directory, data: Option<&[u8]>, id: Uuid, time: i64) -> Resul
         remote: None,
         removal: None,
         backup: None,
+        kit_removal: None,
         adoption: None,
         vault_contents: Default::default(),
         removal_history: vec![],

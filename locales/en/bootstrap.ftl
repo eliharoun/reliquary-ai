@@ -131,6 +131,10 @@ help = Reliquary AI · Local model archives
     vault add-kit --kit DIR --kit-key KEY
     vault kits [--verify-key KEY [--id ID]]
         List recovery kits or check one with an independent public key.
+    vault remove-kit ID --verify-key KEY
+        Permanently delete one recovery kit or finish an interrupted removal.
+        Scripts also require --yes --permanently --confirm-id ID.
+        Repeat the command and key when applying a saved plan.
     check MODEL --from DRIVE --restore-to DRIVE
                                Read a backup and recover onto another drive.
     settings set priority MODEL high|normal
@@ -286,6 +290,7 @@ plan-recovery-export-tails = Export extra bytes to a separate folder
 plan-recovery-export = Export independent recovery evidence
 plan-recovery-restore = Restore to a separate location
 plan-vault-add-kit = Store a signed recovery kit
+plan-vault-remove-kit = Permanently remove a recovery kit
 plan-vault-create = Create a vault
 plan-vault-register = Remember a vault
 plan-library-edit = Change local display names, favorites or collections
@@ -410,6 +415,15 @@ kit-digest = Archive SHA-256
 kit-archive-bytes = Archive size in bytes
 kit-absent = No matching recovery kit was found on this vault.
 kit-select = Run vault kits to list IDs. Use --verify-key KEY and --id ID to check one.
+kit-remove-select = Use vault remove-kit ID --verify-key KEY with the full kit ID and an independent public key.
+kit-remove-approval = Review the kit and vault IDs. Scripts require --yes --permanently --confirm-id ID with the full kit ID.
+kit-remove-signer = Signing key fingerprint (SHA-256)
+kit-remove-file = File to delete
+kit-remove-bytes = File size in bytes
+kit-remove-risk = Removal cannot be undone. Keep a separate, tested copy of the recovery media. Saved models and recovery guides stay in place.
+kit-remove-last = No other installed kit was found on this vault. You may lose access to offline recovery tools.
+kit-remove-cleanup = This finishes an interrupted removal. Only remaining files are listed. The cleanup record may remain even when no files are left.
+kit-removal-pending = Unfinished recovery kit removals. To review one, run vault remove-kit ID --verify-key KEY --dry-run with its original public key.
 kit-refused = This kit could not be verified. Check the key and use trusted recovery media.
 kit-offer = No recovery kit selected. Add --kit PATH and --kit-key KEY to include one.
 kit-source = Recovery media
