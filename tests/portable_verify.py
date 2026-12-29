@@ -171,7 +171,12 @@ def exercise(root, build):
             assert data["metadata_only"] and not record["confirmed"]
             assert record["id"] == clean["pin"]["model"]
             assert data["unconfirmed_fingerprint"] == clean["pin"]["fingerprint"]
-            assert not data["evidence"] and not data["protection"]
+            assert not data["protection"]
+            assert data["evidence"] == {record["id"]: dict(
+                files=1, matched=0, missing=2, purpose="archive", incomplete_chat=False)}
+            assert b"Signed records only" in plain.stdout
+            assert b"Publisher checks at save time  0/1" in plain.stdout
+            assert b"Missing items recorded at save time  2" in plain.stdout
             drill = [*command[:-1], "check", "--drill"]
             for flags, code in [([], 6), (["--yes"], 2), (["--dry-run"], 2),
                                 (["--verify-key", "invalid"], 2)]:

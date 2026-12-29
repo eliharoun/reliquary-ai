@@ -162,36 +162,8 @@ fn describe(
         .get("total_bytes")
         .and_then(|v| v.as_u64())
         .ok_or(Fault::Damage)?;
-    let files = manifest
-        .data
-        .get("files")
-        .and_then(|v| v.as_array())
-        .ok_or(Fault::Damage)?;
     let confirmed = confirmed && !replicas.contains(&rlq_vault::inspect::Replica::Altered);
-    let evidence = FileEvidence {
-        files: files.len(),
-        matched: files
-            .iter()
-            .filter(|v| v.get("matched_publisher").and_then(|v| v.as_bool()) == Some(true))
-            .count(),
-        purpose: manifest
-            .data
-            .pointer("/variant/purpose")
-            .and_then(|v| v.as_str())
-            .ok_or(Fault::Damage)?
-            .into(),
-        missing: manifest
-            .data
-            .get("missing")
-            .and_then(|v| v.as_array())
-            .ok_or(Fault::Damage)?
-            .len(),
-        incomplete_chat: manifest
-            .data
-            .pointer("/capabilities/chat")
-            .and_then(|v| v.as_str())
-            == Some("incomplete"),
-    };
+    let evidence = FileEvidence::from(&manifest.file_summary().map_err(|_| Fault::Damage)?);
     Ok((
         Model {
             id: pin.model.to_string(),

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Include signed save-time evidence in portable vault lists · 29 December 2026
+
+D542 reproduced empty portable evidence. Both portable list tests passed including missing payload and changed records. MSVC cross-target Clippy passed for actions and vault. The native Windows alias checks remain pending.
+
 ## 1.10 • Distinguish vault payloads from macOS private paths in terminal tests · 29 December 2026
 
 D541 reproduced the [Apple Silicon job failure](https://github.com/eliharoun/reliquary-ai/actions/runs/52468568078/job/162314456203) at the assertion matching /private in the temporary root. All 27 preservation scripts passed locally across the original run and rerun starting at vault_picker. Three workspace transactions initially reported StorageFull at the reserve. After clearing generated debug objects the full suite exited 0 (383 passed, 39 ignored) with unchanged storage checks. Format, Clippy, build, schema, policy, cargo deny, packaging, language and diff checks passed. Native Intel results and all acceptance gates remain pending.

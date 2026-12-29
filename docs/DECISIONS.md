@@ -554,3 +554,4 @@ Append one row per material implementation choice with date, task, decision, alt
 | D539 2026-12-29 | 1.11 | Compare weak validator digests during review, transfer and retry. Only strong tags can authorize conditional requests or resumable ranges. Never persist raw tags in public output. |
 | D540 2026-12-29 | 2.1 | Apply the same approval, stage and destination checks during local archive reuse as during network transfer. Retain the underlying reason for halting a private copy. |
 | D541 2026-12-29 | 1.10 | Use a unique payload marker in the terminal picker test. Verify that paths stay hidden before selection, and that the full session contains neither the marker nor escape sequences. The selected list may show registered drive locations. |
+| D542 2026-12-29 | 1.4 | Share the signed manifest summary with Unix inventory. Filter it by selected model. Keep the Windows list metadata-only, with identity unconfirmed and no new trust or write authority. |

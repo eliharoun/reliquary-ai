@@ -164,7 +164,40 @@ pub struct Manifest {
     pub sums: String,
     pub layout: rlq_repair::Layout,
 }
+/// Save-time claims from a record. No current file inspection or trust decision.
+#[derive(PartialEq, Eq)]
+pub struct FileSummary {
+    pub files: usize,
+    pub matched: usize,
+    pub purpose: String,
+    pub missing: usize,
+    pub incomplete_chat: bool,
+}
 impl Manifest {
+    pub fn file_summary(&self) -> Result<FileSummary> {
+        let array = |key: &str| {
+            self.data
+                .get(key)
+                .and_then(Value::as_array)
+                .ok_or(Fault::Invalid)
+        };
+        let files = array("files")?;
+        Ok(FileSummary {
+            files: files.len(),
+            matched: files
+                .iter()
+                .filter(|v| v.get("matched_publisher").and_then(Value::as_bool) == Some(true))
+                .count(),
+            purpose: string(self.data.get("variant").ok_or(Fault::Invalid)?, "purpose")?.into(),
+            missing: array("missing")?.len(),
+            incomplete_chat: self
+                .data
+                .pointer("/capabilities/chat")
+                .and_then(Value::as_str)
+                == Some("incomplete"),
+        })
+    }
+
     pub fn read(bytes: &[u8]) -> Result<Self> {
         let data = parse(bytes)?;
         version(&data)?;

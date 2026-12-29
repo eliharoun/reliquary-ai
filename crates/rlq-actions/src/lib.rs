@@ -315,6 +315,18 @@ pub fn select_model(models: &[Model], selector: &str) -> Result<String> {
     }
 }
 
+impl From<&rlq_vault::records::FileSummary> for FileEvidence {
+    fn from(summary: &rlq_vault::records::FileSummary) -> Self {
+        Self {
+            files: summary.files,
+            matched: summary.matched,
+            purpose: summary.purpose.clone(),
+            missing: summary.missing,
+            incomplete_chat: summary.incomplete_chat,
+        }
+    }
+}
+
 /// Read only signed metadata on a connected drive, without any local trust.
 #[cfg(any(unix, windows))]
 pub fn portable_list(path: &std::path::Path, selector: Option<&str>) -> Result<serde_json::Value> {
@@ -323,14 +335,23 @@ pub fn portable_list(path: &std::path::Path, selector: Option<&str>) -> Result<s
         return Err(Fault::Altered);
     }
     let signer = drive.signer();
-    if let Some(query) = selector {
-        let id = select_model(&models, query)?;
+    let selected = selector
+        .map(|query| select_model(&models, query))
+        .transpose()?;
+    let evidence = drive
+        .records()
+        .iter()
+        .map(|record| (record.pin.model.to_string(), &record.summary))
+        .filter(|(id, _)| selected.as_ref().is_none_or(|wanted| wanted == id))
+        .map(|(id, summary)| (id, FileEvidence::from(summary)))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    if let Some(id) = selected {
         models.retain(|m| m.id == id);
     }
     let journal = JournalReport::from(drive.journal_health().map_err(evidence_error)?);
     Ok(
         serde_json::json!({"models":models, "journal":journal, "unconfirmed_fingerprint":signer, "offline":false,
-        "metadata_only":true, "evidence":{}, "protection":[]}),
+        "metadata_only":true, "evidence":evidence, "protection":[]}),
     )
 }
 

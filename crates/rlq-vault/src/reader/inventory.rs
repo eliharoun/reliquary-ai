@@ -22,6 +22,7 @@ fn location(group: &Directory, dir: &Directory) -> Location {
 #[derive(PartialEq, Eq)]
 pub struct ListedRecord {
     pub pin: Pin,
+    pub summary: records::FileSummary,
     pub slug: String,
     pub bytes: u64,
     pub location: String,
@@ -387,6 +388,7 @@ pub fn inventory_unconfirmed(path: &std::path::Path) -> Result<Connected> {
             let current = group.child(leaf)?;
             ensure(current.identity() == dir.identity() && observations(&current)? == before)?;
             out.push(ListedRecord {
+                summary: reference.manifest().file_summary().map_err(|_| BAD)?,
                 observed: location(&group, &dir),
                 metadata: before,
                 altered: replicas.contains(&Replica::Altered),

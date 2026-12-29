@@ -53,6 +53,14 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
         listed.pointer("/models/0/id").and_then(|v| v.as_str()),
         Some(id)
     );
+    assert_eq!(listed.get("metadata_only"), Some(&serde_json::json!(true)));
+    assert_eq!(
+        listed.get("evidence"),
+        Some(&serde_json::json!({(id): {
+            "files":1, "matched":0, "purpose":"archive", "missing":2, "incomplete_chat":false
+        }}))
+    );
+    assert_eq!(list(None).map_err(|_| "all")?, listed);
     assert_eq!(list(Some(id)).map_err(|_| "id")?, listed);
     assert!(matches!(list(Some("unknown")), Err(Fault::Missing)));
     assert!(!model.join("files").exists());
@@ -134,6 +142,11 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     fs::rename(&kit, recovery.join("kit-private"))?;
     drill("identity_unconfirmed", "unreadable")?;
     fs::write(&payload, vec![1; 65537])?;
+    // Save-time facts do not depend on payload health.
+    assert_eq!(
+        list(None).map_err(|_| "damaged")?.get("evidence"),
+        listed.get("evidence")
+    );
     drill("failed_verification", "unreadable")?;
     assert_eq!(quick()?.status, Health::Unconfirmed);
     assert!(matches!(
