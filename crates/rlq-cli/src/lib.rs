@@ -102,6 +102,10 @@ enum Cmd {
         plan_id: String,
     },
     #[cfg(all(unix, feature = "mcp"))]
+    Decline {
+        plan_id: String,
+    },
+    #[cfg(all(unix, feature = "mcp"))]
     Client {
         #[arg(value_parser = ["codex", "claude-code"])]
         client: String,
@@ -1255,6 +1259,30 @@ fn selected_storage_explains_why_a_copy_was_skipped() {
     assert!(!separate.contains(&t("space-hypothetical")));
 }
 
+fn approval_summary(request: &Value) -> Option<String> {
+    let id = request.get("plan_id")?.as_str()?;
+    let action = request.get("action")?.as_str()?;
+    let expiry = request.get("expires_at")?.as_i64()?;
+    let effect = t(match request.get("effect")?.as_str()? {
+        "change" => "agent-request-change",
+        "costly" => "agent-request-costly",
+        "permanent" => "agent-request-permanent",
+        _ => return None,
+    });
+    let network = t(if request.get("network")?.as_bool()? {
+        "agent-request-network"
+    } else {
+        "agent-request-local"
+    });
+    Some(format!(
+        "{}  {}  {}  {effect}  {network}\n{}  {expiry}",
+        t("agent-plan-id"),
+        safe(id),
+        safe(action),
+        t("agent-expiry")
+    ))
+}
+
 fn text(data: &Value) -> String {
     if let Some(day) = data.get("utc_day").and_then(Value::as_str) {
         let mut lines = vec![format!("{}  {}", t("agent-usage-day"), safe(day))];
@@ -1275,28 +1303,10 @@ fn text(data: &Value) -> String {
     if let Some(approvals) = data.get("approvals").and_then(Value::as_array) {
         let mut rows = Vec::new();
         for request in approvals {
-            let field = |key: &str| request.get(key).and_then(Value::as_str).unwrap_or_default();
-            let effect = match field("effect") {
-                "change" => t("agent-request-change"),
-                "costly" => t("agent-request-costly"),
-                "permanent" => t("agent-request-permanent"),
-                _ => return t("agent-approvals-unavailable"),
-            };
-            let network = match request.get("network").and_then(Value::as_bool) {
-                Some(true) => t("agent-request-network"),
-                Some(false) => t("agent-request-local"),
-                None => return t("agent-approvals-unavailable"),
-            };
-            let Some(expiry) = request.get("expires_at").and_then(Value::as_i64) else {
+            let Some(summary) = approval_summary(request) else {
                 return t("agent-approvals-unavailable");
             };
-            rows.push(format!(
-                "{}  {}  {}  {effect}  {network}",
-                t("agent-plan-id"),
-                safe(field("plan_id")),
-                safe(field("action"))
-            ));
-            rows.push(format!("{}  {expiry}", t("agent-expiry")));
+            rows.push(summary);
         }
         if let Some(n) = data
             .get("unavailable")
@@ -2744,6 +2754,7 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
         );
     }
     let next = match (action, f) {
+        ("decline", _) => "rlq approvals",
         ("vault.remove-kit", _) => "rlq vault kits",
         ("vault.kits", _) => "rlq --help",
         ("programs.verify", _) => "rlq verify-programs --help",

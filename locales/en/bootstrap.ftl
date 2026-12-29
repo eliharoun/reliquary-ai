@@ -75,6 +75,7 @@ help = Reliquary AI · Local model archives
     job PLAN_ID --cancel       Stop an agent job in a separate terminal.
     approvals [--offset N]     List pending agent requests offline.
     approve PLAN_ID            Review one agent request in a separate terminal.
+    decline PLAN_ID            Decline one pending request offline.
     mcp --vault PATH           Offline inspection over standard input and output.
                                Add --allow-inventory only for a trusted client.
     pack export FILE           Export checked Hub selections to a new TOML file.
@@ -835,6 +836,9 @@ agent-human = Review this agent session, source vault and exact request.
 agent-type = Type this plan ID to approve once. Press Enter to cancel.
 agent-expiry = Approval expires at Unix time
 agent-approved = Approval recorded. No vault changes have been made.
+agent-decline-review = Decline this pending request? This closes the request without running it or contacting any source.
+agent-decline-type = Type this plan ID to decline once. Press Enter to cancel.
+agent-declined = Request declined. No vault changes have been made.
 agent-apply = Start the approved action once. It can change the vault.
 agent-job = Read progress for this session’s job.
 agent-cancel = Stop during preflight or payload copying. Sealing cannot be stopped.
@@ -842,7 +846,7 @@ agent-plan-id = Plan ID
 agent-job-id = Job ID
 agent-approvals-empty = No pending agent requests found.
 agent-approvals-unavailable = Requests hidden because they could not be verified
-agent-approvals-review = This list grants no approval. Review the current details in a separate trusted terminal with rlq approve PLAN_ID.
+agent-approvals-review = This list grants no approval. Review the current details in a separate trusted terminal with rlq approve PLAN_ID. To decline offline, run rlq decline PLAN_ID.
 agent-request-change = Change
 agent-request-costly = Resource-intensive change
 agent-request-permanent = Permanent deletion

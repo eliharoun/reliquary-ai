@@ -14,9 +14,17 @@ func smoke(_ host: Host) {
       window.onunhandledrejection=e=>window.smokeIssue=String(e.reason)
       window.onerror=m=>window.smokeIssue=m
       const wait=async (f,attempts=500)=>{
-          for(let i=0;i<attempts;i++){
+          // Background WebKit windows can throttle each 50 ms timer to a
+          // second. Wake on DOM changes too, retaining the same time budget.
+          const until=performance.now()+attempts*50
+          while(performance.now()<until){
               if(f())return
-              await new Promise(r=>setTimeout(r,50))
+              await new Promise(resolve=>{
+                const finish=()=>{observer.disconnect();clearTimeout(timer);resolve()}
+                const observer=new MutationObserver(finish)
+                const timer=setTimeout(finish,50)
+                observer.observe(document,{subtree:true,childList:true,attributes:true,characterData:true})
+              })
           }
           throw Error(String(f)+' '+(document.querySelector('dialog')?.innerText??'')+' '+window.smokeIssue)
       }
@@ -2920,6 +2928,30 @@ func smoke(_ host: Host) {
     click('.approvalsRefresh')
     await wait(()=>one('.approvalsPage') && one('.approvalsPage')!==pageBeforeRefresh)
     verifyApprovals()
+    if(pendingID){
+      click('.declineRequest')
+      await wait(()=>one('.declineReview'))
+      if(!one('.confirmDecline').disabled)throw Error('unexpected prefilled refusal')
+      click('.cancelDecline')
+      await wait(()=>one('.approvalsPage'))
+      verifyApprovals()
+      click('.declineRequest')
+      await wait(()=>one('.declineID'))
+      const typeID=value=>{
+        const input=one('.declineID')
+        input.value=value
+        input.dispatchEvent(new Event('input',{bubbles:true}))
+      }
+      typeID(' '+pendingID)
+      if(!one('.confirmDecline').disabled)throw Error('inexact refusal enabled')
+      typeID(pendingID)
+      if(one('.confirmDecline').disabled)throw Error('refusal unavailable')
+      click('.confirmDecline')
+      await wait(()=>one('.declinedRequest'))
+      click('.declineList')
+      await wait(()=>one('.approvalsEmpty'))
+      if(one('.approvalItem'))throw Error('declined request still pending')
+    }
     click('.approvalsBack')
     await wait(()=>one('.jobsPage'))
     click('dialog .actions button')
@@ -3665,6 +3697,11 @@ func smoke(_ host: Host) {
               check(profile, arguments: [
                 "pendingID": ProcessInfo.processInfo.environment["RLQ_PENDING_ID"] ?? ""
               ]) {
+                if requireJob {
+                  let decisions = observedOperations.filter { ["declinereview", "decline"].contains($0) }
+                  guard decisions == ["declinereview", "declinereview", "decline"] else { exit(10) }
+                  FileHandle.standardError.write(Data("Native pending request cancellation and refusal passed\n".utf8))
+                }
                 // Changing future history preferences must leave saved conversations intact.
                 guard (try? Data(contentsOf: saved)) == before, savedDate() == modified else { exit(8) }
                 let start = observedOperations.count

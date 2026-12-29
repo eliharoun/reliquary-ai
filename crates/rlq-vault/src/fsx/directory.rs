@@ -1758,6 +1758,7 @@ impl Writer<'_> {
 pub enum AgentRecord {
     Request,
     Approved,
+    Declined,
     Claimed,
     Started,
     Decision,
@@ -1780,6 +1781,7 @@ impl AgentRecord {
         let kind = match self {
             Self::Request => "request",
             Self::Approved => "approved",
+            Self::Declined => "declined",
             Self::Claimed => "claimed",
             Self::Started => "started",
             Self::Decision => "decision",

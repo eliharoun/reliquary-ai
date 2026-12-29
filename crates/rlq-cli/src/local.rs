@@ -569,6 +569,53 @@ fn conversion_consent(hash: &str, ask: impl FnOnce(&str) -> Result<String>) -> R
     Ok(answer)
 }
 
+#[cfg(feature = "mcp")]
+fn confirm_decline(
+    id: &str,
+    request: &Value,
+    prompt: impl FnOnce(&str) -> Result<String>,
+) -> Result<String> {
+    if request.get("plan_id").and_then(Value::as_str) != Some(id) {
+        return Err(Fault::Changed);
+    }
+    let summary = approval_summary(request).ok_or(Fault::Changed)?;
+    let answer = prompt(&summary)?;
+    if answer != id {
+        return Err(Fault::Cancelled);
+    }
+    Ok(answer)
+}
+
+#[cfg(all(test, feature = "mcp"))]
+#[test]
+fn decline_requires_matching_summary_and_exact_owner_input() -> Result<()> {
+    let id = "018eb903-d045-7602-a7d3-71b55244f779";
+    let mut row = json!({"plan_id":id,"action":"add","effect":"costly","network":false,
+                         "expires_at":12345,"private":"hidden"});
+    let approved = confirm_decline(id, &row, |text| {
+        assert!(text.contains(id) && text.contains("add") && text.contains("12345"));
+        assert!(
+            text.contains(&t("agent-request-costly")) && text.contains(&t("agent-request-local"))
+        );
+        assert!(!text.contains("hidden"));
+        Ok(id.to_owned())
+    })?;
+    assert_eq!(approved, id);
+    for wrong in ["", "yes", &format!(" {id}"), &format!("{id} ")] {
+        assert_eq!(
+            confirm_decline(id, &row, |_| Ok(wrong.into())),
+            Err(Fault::Cancelled)
+        );
+    }
+    assert_eq!(
+        confirm_decline("other", &row, |_| panic!()),
+        Err(Fault::Changed)
+    );
+    *row.get_mut("network").ok_or(Fault::Invalid)? = json!("false");
+    assert_eq!(confirm_decline(id, &row, |_| panic!()), Err(Fault::Changed));
+    Ok(())
+}
+
 fn comparison_unavailable() -> (u8, Value) {
     (
         6,
@@ -757,6 +804,28 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             Review::inspect_job(home_path()?, plan_id)?
         };
         return Ok((0, success("job", result, &[])));
+    }
+    #[cfg(feature = "mcp")]
+    if let Some(Cmd::Decline { plan_id }) = &o.command {
+        *action = "decline";
+        if !interactive
+            || !io::stdout().is_terminal()
+            || o.yes
+            || o.permanently
+            || o.dry_run
+            || o.apply_plan.is_some()
+            || o.vault.is_some()
+        {
+            return Err(Fault::Invalid);
+        }
+        let review = Review::review_decline(home_path()?, plan_id)?;
+        let answer = confirm_decline(plan_id, &review.summary(), |summary| {
+            emit(true, &t("agent-decline-review"))?;
+            emit(true, summary)?;
+            exact_line("agent-decline-type")
+        })?;
+        review.decline(&answer)?;
+        return Ok((0, success("decline", json!(t("agent-declined")), &[])));
     }
     #[cfg(feature = "mcp")]
     if let Some(Cmd::Approve { plan_id }) = &o.command {
@@ -1126,7 +1195,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             | Cmd::Jobs { .. }
             | Cmd::Approvals { .. }
             | Cmd::Job { .. }
-            | Cmd::Approve { .. },
+            | Cmd::Approve { .. }
+            | Cmd::Decline { .. },
         ) => {
             return Err(Fault::Restricted);
         }

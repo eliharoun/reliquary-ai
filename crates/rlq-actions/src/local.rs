@@ -75,7 +75,7 @@ pub use disclosure::{Disclosure, ExternalTarget};
 #[cfg(feature = "https")]
 pub use helper::{AskConsent, AskScope};
 mod agent;
-pub use agent::{Look, Reservation, Review, ToolSpec};
+pub use agent::{DeclineReview, Look, Reservation, Review, ToolSpec};
 mod disposal;
 mod file_limits;
 mod fit;

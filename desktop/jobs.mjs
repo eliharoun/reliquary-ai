@@ -512,6 +512,71 @@ export function approvalPageMatches(page, offset) {
   return true
 }
 
+export function declineReviewMatches(review, item, now = Date.now()) {
+  const valid = row => approvalPageMatches({approvals:[row],next_offset:null,unavailable:0},0)
+  return valid(item) && valid(review?.summary) && Object.keys(review).length === 2 &&
+    typeof review.binding === 'string' && /^[a-f0-9]{64}$/.test(review.binding) &&
+    Object.keys(item).every(key => item[key] === review.summary[key]) && now < item.expires_at * 1000
+}
+
+export function declineFields(review, item, typed, now = Date.now()) {
+  if (!declineReviewMatches(review,item,now) || typed !== item.plan_id) return null
+  return {id:item.plan_id,binding:review.binding,typed}
+}
+
+function approvalSummary(item) {
+  return el('div','approvalSummary',
+    el('strong', '', w.jobActions[item.action]), fact(w.planID,item.plan_id),
+    item.effect === 'permanent' ? warning(w.approvalEffects.permanent) :
+      el('p', '', w.approvalEffects[item.effect]),
+    item.network ? warning(w.approvalOnline) : el('p', 'muted', w.approvalOffline),
+    fact(w.expiry, new Date(item.expires_at * 1000).toLocaleString('en-GB')))
+}
+
+async function reviewDecline(item, back) {
+  if (busy) return
+  if (Date.now() >= item.expires_at * 1000) return back()
+  const p = await request('declinereview',{id:item.plan_id},w.pending)
+  if (p === undefined) return
+  async function discard(stale) {
+    reviewing = false
+    await request('cancel',{},null)
+    if (stale) return sheet(w.pendingApprovals, warning(w.declineStale),
+      actions(close(),button(w.refresh,back,'declineList')))
+    return back()
+  }
+  if (!declineReviewMatches(p,item)) return discard(true)
+  reviewing = true
+  const typed = el('input','rename confirmation declineID')
+  typed.autocomplete = 'off'
+  typed.spellcheck = false
+  const cancel = button(w.cancel, () => {
+    if (!busy && reviewing && cancel.isConnected) return discard(false)
+  },'cancelDecline')
+  const confirm = button(w.declineRequest, async () => {
+    if (busy || !reviewing || !confirm.isConnected || confirm.disabled) return
+    const fields = declineFields(p,item,typed.value)
+    if (!fields) return discard(true)
+    confirm.disabled = true
+    reviewing = false
+    const result = await request('decline',fields)
+    if (result === undefined) return
+    if (result !== true) return sheet(w.pendingApprovals,warning(w.declineUncertain),
+      actions(close(),button(w.refresh,back,'declineList')))
+    const receipt = success(w.declinedRequest)
+    receipt.classList.add('declinedRequest')
+    sheet(w.pendingApprovals,receipt,fact(w.planID,item.plan_id),
+      actions(button(w.done,dismiss),button(w.pendingApprovals,back,'declineList')))
+  },'danger confirmAction confirmDecline')
+  confirm.disabled = true
+  typed.oninput = () => { confirm.disabled = !declineFields(p,item,typed.value) }
+  sheet(w.declineReview,el('section','declineReview',
+    el('p','',w.declineScope),approvalSummary(item),
+    el('label','',w.declineType,typed)),actions(cancel,confirm))
+  expireReview(confirm,item.expires_at)
+  cancel.focus({preventScroll:true})
+}
+
 async function pendingApprovals(jobsOffset, offset = 0) {
   reviewing = false
   const page = await request('approvals', { offset: String(offset) })
@@ -524,14 +589,12 @@ async function pendingApprovals(jobsOffset, offset = 0) {
   for (const item of page.approvals) {
     const until = item.expires_at * 1000
     const instruction = el('pre', 'approvalCommand', 'rlq approve ' + item.plan_id)
-    deadlines.set(instruction, until)
-    list.append(el('section', 'workItem approvalItem',
-      el('strong', '', w.jobActions[item.action]),
-      item.effect === 'permanent' ? warning(w.approvalEffects.permanent) :
-        el('p', '', w.approvalEffects[item.effect]),
-      item.network ? warning(w.approvalOnline) : el('p', 'muted', w.approvalOffline),
-      fact(w.expiry, new Date(until).toLocaleString('en-GB')),
-      instruction))
+    const decline = button(w.declineRequest, () => {
+      if (decline.isConnected) return reviewDecline(item, () => pendingApprovals(jobsOffset,offset))
+    },'danger declineRequest')
+    const controls = el('div','',instruction,el('div','driveChoices',decline))
+    deadlines.set(controls, until)
+    list.append(el('section', 'workItem approvalItem',approvalSummary(item),controls))
   }
   const expire = () => {
     for (const [node, until] of deadlines) if (Date.now() >= until) {

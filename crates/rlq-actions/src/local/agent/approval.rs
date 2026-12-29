@@ -30,6 +30,90 @@ pub struct Review {
     id: Uuid,
 }
 
+/// An owner can refuse a pending request without rebuilding the plan,
+/// disclosing its inputs, or contacting the requested source.
+pub struct DeclineReview {
+    home: PathBuf,
+    id: Uuid,
+    local: Directory,
+    host: Uuid,
+    stamps: [Stamp; 3],
+    binding: String,
+    summary: Value,
+}
+
+impl DeclineReview {
+    pub fn binding(&self) -> &str {
+        &self.binding
+    }
+    pub fn summary(&self) -> Value {
+        self.summary.clone()
+    }
+    fn stamps(local: &Directory, id: Uuid) -> Result<[Stamp; 3]> {
+        let stamp = |name: &str| -> Result<Stamp> {
+            local.require_private_data(name)?;
+            Ok(Stamp::read(&local.read(name)?)?)
+        };
+        Ok([
+            stamp("host.id")?,
+            stamp("agent-signing.key")?,
+            stamp(&format!("agent-{id}.request"))?,
+        ])
+    }
+    fn current(&self) -> Result<()> {
+        self.local.require_local_write()?;
+        if Directory::absolute(&self.home)?.identity() != self.local.identity()
+            || self.local.local_id(false)? != self.host
+            || Self::stamps(&self.local, self.id)? != self.stamps
+        {
+            return Err(Fault::Changed);
+        }
+        if !awaiting(&self.local.entries()?, self.id) {
+            return Err(Fault::Replay);
+        }
+        Ok(())
+    }
+    pub fn decline(self, typed: &str) -> Result<()> {
+        if typed != self.id.to_string() {
+            return Err(Fault::Cancelled);
+        }
+        self.current()?;
+        let lock = self.local.lock(self.host)?;
+        let (binding, summary) =
+            Review::pending_request(&self.home, &self.local, self.id)?.ok_or(Fault::Expired)?;
+        if binding != self.binding || summary != self.summary {
+            return Err(Fault::Changed);
+        }
+        self.current()?;
+        lock.verify()?;
+        if Timestamp::now().as_second()
+            >= summary
+                .get("expires_at")
+                .and_then(Value::as_i64)
+                .ok_or(Fault::Invalid)?
+        {
+            return Err(Fault::Expired);
+        }
+        self.local
+            .agent_put(self.id, AgentRecord::Declined, binding.as_bytes())?;
+        lock.verify()?;
+        if self.local.agent_read(self.id, AgentRecord::Declined)? != binding.as_bytes() {
+            return Err(Fault::Changed);
+        }
+        Ok(())
+    }
+}
+
+// Do not require a signing key before publication of the very first request.
+// An unreadable or invalid refusal must never enable a grant.
+fn not_declined(local: &Directory, id: Uuid) -> Result<()> {
+    if optional(local.read(&format!("agent-{id}.declined")))?.is_some() {
+        local.agent_read(id, AgentRecord::Declined)?;
+        return Err(Fault::Replay);
+    }
+    Ok(())
+}
+
 // Directory::entries is sorted. Any companion record (including a claim
 // without its grant) or receipt can suppress a row, never create one.
 fn awaiting(entries: &[(String, bool)], id: Uuid) -> bool {
@@ -70,6 +154,28 @@ fn supported(plan: &Plan) -> bool {
         )
 }
 impl Review {
+    pub fn review_decline(home: PathBuf, id: &str) -> Result<DeclineReview> {
+        let id = records::id(id).map_err(|_| Fault::Invalid)?;
+        let home = host_path(home)?;
+        let local = Directory::absolute(&home)?;
+        let host = local.local_id(false)?;
+        let stamps = DeclineReview::stamps(&local, id)?;
+        if !awaiting(&local.entries()?, id) {
+            return Err(Fault::Replay);
+        }
+        let (binding, summary) = Self::pending_request(&home, &local, id)?.ok_or(Fault::Expired)?;
+        let review = DeclineReview {
+            home,
+            id,
+            local,
+            host,
+            stamps,
+            binding,
+            summary,
+        };
+        review.current()?;
+        Ok(review)
+    }
     pub fn plan(&self) -> &Plan {
         &self.request.plan
     }
@@ -128,12 +234,15 @@ impl Review {
         {
             return Err(Fault::Restricted);
         }
+        let local = self.context.local(false)?.ok_or(Fault::Missing)?;
+        not_declined(&local, self.id)?;
         let current = self.context.build(
             p.input.clone(),
             self.id,
             p.created_at,
             Some((p, &p.private_context)),
         )?;
+        not_declined(&local, self.id)?;
         if current.plan_hash != p.plan_hash {
             return Err(Fault::Changed);
         }
@@ -148,6 +257,7 @@ impl Review {
     pub fn budget(&self) -> Result<Option<Excess>> {
         let local = self.context.local(false)?.ok_or(Fault::Missing)?;
         let _lock = local.lock(local.local_id(false)?)?;
+        not_declined(&local, self.id)?;
         self.budget_at(&local)
     }
     pub fn approve(
@@ -174,7 +284,8 @@ impl Review {
             return Err(Fault::Cancelled);
         }
         let local = self.context.local(false)?.ok_or(Fault::Missing)?;
-        let _lock = local.lock(local.local_id(false)?)?;
+        let lock = local.lock(local.local_id(false)?)?;
+        not_declined(&local, self.id)?;
         self.validate()?;
         if optional(local.agent_read(self.id, AgentRecord::Approved))?.is_some()
             || optional(local.read(&format!("{}.receipt", self.id)))?.is_some()
@@ -199,6 +310,8 @@ impl Review {
             excess,
             target,
         };
+        lock.verify()?;
+        not_declined(&local, self.id)?;
         local.agent_put(
             self.id,
             AgentRecord::Approved,
@@ -266,6 +379,7 @@ impl Look {
 
 impl Review {
     fn authorised(&self, local: &Directory) -> Result<Grant> {
+        not_declined(local, self.id)?;
         let plan = self.plan();
         let now = Timestamp::now().as_second();
         if now < plan.created_at || now >= plan.expires_at {
@@ -1059,6 +1173,110 @@ impl Look {
             "missing_count":remote.missing.len(),"warnings":["cached_estimate","untrusted_source"]}),
         )
     }
+}
+
+#[test]
+fn owner_declines_are_redacted_one_use_and_exclusive_with_approval() -> Result<()> {
+    let tmp = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|_| Fault::Storage)?;
+    let name = format!("rlq-decline-{}", Uuid::now_v7());
+    let root = Directory::absolute(&tmp)?.mkdir(&name)?;
+    root.mkdir("source")?.put_new("private.bin", b"inert")?;
+    let path = tmp.join(name);
+    let home = path.join("home");
+    let vault = path.join("vault");
+    let cx = Context::new(home.clone(), vault.clone(), true)?;
+    let create = cx.plan(Input::Create {
+        name: "demo".into(),
+    })?;
+    cx.apply(&create.input, &create, Approval::script(&create), |_| {})?;
+    let local = Directory::absolute(&home)?;
+    let look = Look::new(home.clone(), vault.clone(), true)?
+        .with_previews(
+            false,
+            None,
+            Some(path.join("source").to_str().ok_or(Fault::Invalid)?),
+        )?
+        .delegated(false)?;
+    let request = || -> Result<String> {
+        let preview = look.call("plan_add", json!({}))?;
+        let id = preview
+            .get("plan_id")
+            .and_then(Value::as_str)
+            .ok_or(Fault::Invalid)?;
+        look.call("request_approval", json!({"plan_id":id}))?;
+        Ok(id.to_owned())
+    };
+    let id = request()?;
+    let uuid = records::id(&id).map_err(|_| Fault::Invalid)?;
+    let inspect = || Review::review_decline(home.clone(), &id);
+    let grant = Review::load(home.clone(), &id, true)?;
+    let ready = inspect()?;
+    let duplicate = inspect()?;
+    let binding = ready.binding().to_owned();
+    assert_eq!(
+        binding,
+        records::digest(&local.agent_read(uuid, AgentRecord::Request)?)
+    );
+    assert_eq!(
+        ready.summary(),
+        json!({"plan_id":id,"action":"add","effect":"costly",
+        "network":false,"expires_at":grant.plan().expires_at})
+    );
+    assert_eq!(inspect()?.decline(&binding), Err(Fault::Cancelled));
+    // No competing decision can cross the writer lock.
+    let held = local.lock(local.local_id(false)?)?;
+    assert!(inspect()?.decline(&id).is_err());
+    drop(held);
+    // The pending plan cannot be rebuilt without its source. Refusal must
+    // still work without using a source or establishing a job.
+    std::fs::rename(path.join("source"), path.join("held")).map_err(|_| Fault::Storage)?;
+    let generation = cx.open()?.generation(&vault)?;
+    ready.decline(&id)?;
+    assert_eq!(
+        local.agent_read(uuid, AgentRecord::Declined)?,
+        binding.as_bytes()
+    );
+    assert_eq!(duplicate.decline(&id), Err(Fault::Replay));
+    assert!(matches!(inspect(), Err(Fault::Replay)));
+    assert!(matches!(
+        Review::load(home.clone(), &id, true),
+        Err(Fault::Replay)
+    ));
+    assert!(matches!(grant.authorised(&local), Err(Fault::Replay)));
+    assert_eq!(grant.approve(&id, None, None, None), Err(Fault::Replay));
+    assert!(
+        look.call("request_approval", json!({"plan_id":id}))
+            .is_err()
+    );
+    assert!(look.call("apply_plan", json!({"plan_id":id})).is_err());
+    assert!(optional(local.agent_read(uuid, AgentRecord::Approved))?.is_none());
+    assert!(optional(local.agent_read(uuid, AgentRecord::Claimed))?.is_none());
+    assert_eq!(
+        Review::list_approvals(home.clone(), 0)?,
+        json!({"approvals":[],"unavailable":0,"next_offset":null})
+    );
+    generation.verify()?;
+    std::fs::rename(path.join("held"), path.join("source")).map_err(|_| Fault::Storage)?;
+
+    // Reverse the interleaving: approval takes precedence over a prior preview.
+    let second = request()?;
+    let stale = Review::review_decline(home.clone(), &second)?;
+    Review::load(home.clone(), &second, true)?.approve(&second, None, None, None)?;
+    assert_eq!(stale.decline(&second), Err(Fault::Replay));
+    Review::read_request(home.clone(), &second)?.authorised(&local)?;
+
+    // Even a byte-identical replacement requires a new review.
+    let third = request()?;
+    let stale = Review::review_decline(home.clone(), &third)?;
+    let name = format!("agent-{third}.request");
+    let bytes = std::fs::read(home.join(&name)).map_err(|_| Fault::Storage)?;
+    std::fs::rename(home.join(&name), home.join("old")).map_err(|_| Fault::Storage)?;
+    local.put_new(&name, &bytes)?;
+    assert_eq!(stale.decline(&third), Err(Fault::Changed));
+    Review::review_decline(home, &third)?.decline(&third)?;
+    std::fs::remove_dir_all(path).map_err(|_| Fault::Storage)
 }
 
 #[test]

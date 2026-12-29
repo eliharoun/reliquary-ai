@@ -369,6 +369,14 @@ enum Request {
     Approvals {
         offset: Option<String>,
     },
+    Declinereview {
+        id: String,
+    },
+    Decline {
+        id: String,
+        binding: String,
+        typed: String,
+    },
     Reports {
         offset: String,
     },
@@ -651,6 +659,7 @@ struct Session {
     review: Option<DesktopReview>,
     #[cfg(target_os = "macos")]
     client_change: Option<(String, ClientChange)>,
+    decline: Option<(String, DeclineReview)>,
     report_change: Option<ReportChange>,
     drill: Option<DrillSnapshot>,
     export: Option<DrillExport>,
@@ -860,6 +869,7 @@ impl Session {
         self.present(DesktopReview::preference(context, input, &expected)?)
     }
     fn handle(&mut self, req: Request) -> Result<Value> {
+        let decline = self.decline.take();
         let report_change = self.report_change.take();
         let drill = self.drill.take();
         let export = self.export.take();
@@ -1738,6 +1748,20 @@ impl Session {
                     .ok_or(Fault::Invalid)?;
                 return Review::list_approvals(self.home.clone(), offset);
             }
+            Request::Declinereview { id } => {
+                let review = Review::review_decline(self.home.clone(), &id)?;
+                let response = json!({"summary":review.summary(),"binding":review.binding()});
+                self.decline = Some((id, review));
+                return Ok(response);
+            }
+            Request::Decline { id, binding, typed } => {
+                let (expected, review) = decline.ok_or(Fault::Replay)?;
+                if expected != id || review.binding() != binding {
+                    return Err(Fault::Changed);
+                }
+                review.decline(&typed)?;
+                return Ok(Value::Bool(true));
+            }
             Request::Reports { offset } => {
                 let page = offset
                     .parse::<usize>()
@@ -2599,6 +2623,7 @@ pub fn run() -> io::Result<()> {
         review: None,
         #[cfg(target_os = "macos")]
         client_change: None,
+        decline: None,
         report_change: None,
         drill: None,
         export: None,
@@ -2642,6 +2667,7 @@ pub fn run() -> io::Result<()> {
                 {
                     session.client_change = None;
                 }
+                session.decline = None;
                 session.report_change = None;
                 session.drill = None;
                 session.export = None;

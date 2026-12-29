@@ -56,6 +56,29 @@ def exercise(root):
             return plan, job["job_id"]
 
         with client(env, drive, "--level", "save", "--add-from", source) as (call, _):
+            args = dict(plan_id=call("plan_add", {})["plan_id"])
+            call("request_approval", args)
+            ticket = dict(id=args["plan_id"])
+            row, = send("approvals")["approvals"]
+            review = send("declinereview", **ticket)
+            assert review["summary"] == row and set(review) == {"binding", "summary"}
+            assert len(bytes.fromhex(review["binding"])) == 32
+            fields = dict(**ticket, typed=args["plan_id"], binding=review["binding"])
+            send("cancel")
+            send("decline", "PLAN_USED", **fields)
+            for key, value in [("binding", "0" * 64), ("id", "other"), ("typed", "yes"), ("extra", "1")]:
+                assert send("declinereview", **ticket) == review
+                error = {"typed": "CANCELLED", "extra": "INVALID_INPUT"}.get(key, "PLAN_CHANGED")
+                send("decline", error, **dict(fields, **{key: value}))
+                send("decline", "PLAN_USED", **fields)
+                assert send("approvals")["approvals"] == [row]
+            assert send("declinereview", **ticket) == review
+            assert send("decline", **fields) is True
+            send("decline", "PLAN_USED", **fields)
+            send("declinereview", "PLAN_USED", **ticket)
+            assert send("approvals") == empty
+            call("apply_plan", args, True)
+            assert not (home / f"agent-{args['plan_id']}.claimed").exists()
             pid, job = launch(call)
             send("stopjob", confirmation=job, error="PLAN_CHANGED")
             row = send("job", plan=pid)

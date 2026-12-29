@@ -4,7 +4,7 @@ mod approval;
 mod online;
 mod usage;
 use super::*;
-pub use approval::Review;
+pub use approval::{DeclineReview, Review};
 pub(super) use online::allowance;
 use rlq_vault::fsx::Stamp;
 use schemars::JsonSchema;

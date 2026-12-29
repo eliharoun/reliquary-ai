@@ -39,6 +39,7 @@ import { validAlternative, webPlanMatches } from '../desktop/library.mjs'
 import { disclosureMatches } from '../desktop/jobs.mjs'
 import { reportPageMatches, reportPhrase, reportReviewMatches, reportReceiptMatches } from '../desktop/jobs.mjs'
 import { reportLocationFields, reportLocationStatus } from '../desktop/jobs.mjs'
+import { declineReviewMatches, declineFields } from '../desktop/jobs.mjs'
 
 test('Finder receives only a verified reference and the renderer requires a bare boolean outcome', () => {
   const row = {id:'a'.repeat(64),state:'saved',bytes:1}
@@ -342,6 +343,31 @@ test('pending approvals expose only bounded read-only summaries with exact scope
     {action:'save',network:false},{caller:'private'},{command:'rlq approve'},{expires_at:'1800000000'},
     {expires_at:0},{expires_at:8640000000001}])
     assert.ok(!approvalPageMatches({...page,approvals:[{...item(0),...change}]},0))
+})
+
+test('declining requires the exact live pending row, worker binding and typed plan ID', () => {
+  const id = '0193a000-1111-7000-8000-1111ccdd1234', binding = 'b'.repeat(64)
+  const expiry = 1800000000, now = expiry * 1000 - 1
+  for (const [action,effect] of [['save','costly'],['remove','change'],['remove.now','permanent']]) {
+    const item = {plan_id:id,action,effect,network:action==='save',expires_at:expiry}
+    const review = {summary:{...item},binding}
+    assert.ok(declineReviewMatches(review,item,now))
+    assert.deepEqual(declineFields(review,item,id,now),{id,binding,typed:id})
+    for (const typed of ['',id.toUpperCase(),id+' ',id+'\n',binding,'REJECT '+id])
+      assert.equal(declineFields(review,item,typed,now),null)
+    for (const change of [{binding:'B'.repeat(64)},{binding:'a'.repeat(63)},{binding:null},
+      {summary:null},{command:'rlq approve'},{hash:binding}])
+      assert.equal(declineFields({...review,...change},item,id,now),null)
+    for (const change of [{plan_id:id.replace('1234','abcd')},{action:'add',effect:'costly',network:false},
+      {network:!item.network},{expires_at:expiry+1},{private:true}])
+      assert.ok(!declineReviewMatches({...review,summary:{...item,...change}},item,now))
+    for (const invalid of [{action:'unknown'},{plan_id:'fake'},{network:!item.network}]) {
+      const summary = {...item,...invalid}
+      assert.ok(!declineReviewMatches({binding,summary},summary,now))
+    }
+    assert.equal(declineFields(review,item,id,now+1),null)
+    assert.equal(declineFields(review,item,id,now+1000),null)
+  }
 })
 
 test('confirming identity binds one unconfirmed copy, independent evidence and only a local trust change', () => {

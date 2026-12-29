@@ -61,9 +61,12 @@ def client(env,drive,*flags,inventory=True):
             p.terminate()
             p.wait(timeout=3)
 
-def approve(env,plan,answer,expected,budget=None,target=None,*,cancel_job=None):
+def approve(env,plan,answer,expected,budget=None,target=None,*,cancel_job=None,decline=False):
     command = ["approve",plan] if cancel_job is None else ["job",plan,"--cancel"]
     prompt = b"Type this plan ID" if cancel_job is None else b"Type this job ID"
+    if decline:
+        command = ["--offline","decline",plan]
+        prompt = b"Type this plan ID to decline"
     m,s=pty.openpty()
     try:
         with subprocess.Popen([BIN,*command],env=env,stdin=s,stdout=s,stderr=s) as p:
@@ -77,7 +80,11 @@ def approve(env,plan,answer,expected,budget=None,target=None,*,cancel_job=None):
                     if select.select([m],[],[],.1)[0]:
                         data.extend(os.read(m,4096))
                         if not sent and prompt in data:
-                            assert plan.encode() in data and (b"mcp.full." if target is not None else b"mcp.save.") in data
+                            assert plan.encode() in data
+                            if decline:
+                                assert not any(v in data for v in (b"sentinel",b"mcp.",env["HOME"].encode()))
+                            else:
+                                assert (b"mcp.full." if target is not None else b"mcp.save.") in data
                             if cancel_job is not None:
                                 assert cancel_job.encode() in data
                             os.write(m,answer.encode()+b"\n")
@@ -93,7 +100,7 @@ def approve(env,plan,answer,expected,budget=None,target=None,*,cancel_job=None):
                     elif p.poll() is not None:
                         break
                 assert p.poll()==expected,bytes(data)
-                if cancel_job is not None and expected in (0,130):
+                if (cancel_job is not None or decline) and expected in (0,130):
                     assert sent
                 assert targeted==(target is not None),data
                 assert confirmed==(budget is not None),data
@@ -154,6 +161,24 @@ def trial(root):
         assert not call("plan_remove",dict(model_id=doomed))["permanent"]
         call("plan_remove",dict(select,yes=True),True)
         call("plan_check",select,True)
+        assert not {"decline","decline_request","declinereview"}.intersection(tools)
+        refused=call("plan_remove",select)["plan_id"]
+        refusal=dict(plan_id=refused)
+        call("request_approval",refusal)
+        for flags in ([],["--yes"],["--json"],["--dry-run"]):
+            p=subprocess.run([BIN,*flags,"decline",refused],env=env,input=(refused+"\n").encode(),
+                             capture_output=True,timeout=8)
+            assert p.returncode==2
+        for wrong in ("","yes",refused+" "):
+            approve(env,refused,wrong,130,decline=True)
+            assert approvals()["approvals"][0]["plan_id"]==refused
+        approve(env,refused,refused,0,decline=True)
+        assert approvals()==empty
+        approve(env,refused,refused,4,decline=True)
+        approve(env,refused,refused,4)
+        call("apply_plan",refusal,True)
+        call("request_approval",refusal,True)
+        assert len(cli("list")["models"])==2 and approvals()==empty
         preview=call("plan_remove",select)
         assert preview["permanent"] and preview["effect"]=="permanent"
         assert "irreversible" in preview["warnings"] and preview["delete_bytes"]>=10

@@ -77,6 +77,14 @@ def trial(root,s):
         assert plan["reservation_bytes"]==2*len(BODY)
         assert files()==before and not s.payloads
     with delegation.client(env,drive,"--level","save",*flags) as (call,tools):
+        refused=call("plan_save",request)["plan_id"]
+        call("request_approval",dict(plan_id=refused))
+        count=len(s.requests)
+        output=delegation.approve(env,refused,refused,0,decline=True)
+        assert all(v not in output for v in (REPO.encode(),REV.encode(),str(root).encode()))
+        delegation.approve(env,refused,refused,4)
+        call("apply_plan",dict(plan_id=refused),True)
+        assert len(s.requests)==count and not s.payloads
         s.stall=True
         pid=call("plan_save",request)["plan_id"]
         call("request_approval",dict(plan_id=pid))

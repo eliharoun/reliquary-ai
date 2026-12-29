@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.1 • Decline pending agent requests offline from the Mac gallery and CLI · 29 December 2026
+
+D678 The original gallery worker rejected the new review. Passed worker, terminal, delegation, MCP and local HTTPS checks including zero further requests after declining a proposed download. Two native walkthroughs timed out after the refusal sequence. Added DOM wakeups under the original wait budget and corrected a reused fixture variable. Final native Mac run passed including cancellation, exact confirmation and refusal record without a grant. Workspace exited 0 with 616 passed and 66 ignored. Passed 90 gallery tests and no-default-feature CLI and gallery checks. Clippy flagged indexing in a new test. Corrected and reran that test, Clippy, formatting and diff checks successfully. Policy, dependency, schema and language checks passed. No real client settings, remote publication or gate changes.
+
 ## 2.3 • Require actual socket EOF within the worker handoff deadline · 29 December 2026
 
 D677 The new trailing-output assertion failed before the fixture fix. Under load a timeout also masqueraded as an expected refusal. Temporary tracing identified the proof EOF wait. Removed tracing after a policy failure. Darwin rejected timeout changes after peer closure, so the final implementation leaves timeout options intact. Passed 30 consecutive runs of five private channel tests, default parallel workspace (614 passed, 66 ignored), signed generation, diagnostic consent, sealed comparison and inert conversion. Diagnostic consent first reported insufficient disk space and passed after three regenerable build binaries were removed. Formatting, Clippy, dependency, schema, policy, language and diff checks passed. Apple silicon only. Remote CI and acceptance remain pending.

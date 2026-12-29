@@ -969,6 +969,10 @@ tasks:
     )
 
     if picker and "RLQ_FIXTURE_PORT" not in env:
+        if "RLQ_JOB_SMOKE" in env:
+            request_id = env["RLQ_PENDING_ID"]
+            assert (root / "home" / f"agent-{request_id}.declined").is_file()
+            assert not (root / "home" / f"agent-{request_id}.approved").exists()
         assert tasks.read_bytes() == content
         assert marker.read_bytes() == b"unverified"
         assert config.read_bytes() == original
