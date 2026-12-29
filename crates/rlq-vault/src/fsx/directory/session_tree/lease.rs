@@ -1,4 +1,4 @@
-//! Owner-only permission on the disposable server. The watcher verifies the
+//! Owner-only permission on one disposable program. The watcher verifies the
 //! publisher, authenticated inventory and launch authority separately.
 use super::*;
 use sha2::{Digest, Sha256};
@@ -75,10 +75,48 @@ fn image(
     )
 }
 
+enum Program {
+    Server,
+    #[cfg(target_os = "macos")]
+    Quantizer,
+}
+
 impl SessionTree {
     /// No arbitrary mode, external path or permission change on a cache file.
     pub fn arm_session_server(
         &mut self,
+        root: &std::path::Path,
+        relative: &str,
+        expected: Stamp,
+        digest: &str,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Stamp> {
+        self.arm_program(Program::Server, root, relative, expected, digest, cancelled)
+    }
+
+    /// The sizing tool has a separate permission request from a server.
+    #[cfg(target_os = "macos")]
+    pub fn arm_session_quantizer(
+        &mut self,
+        root: &std::path::Path,
+        relative: &str,
+        expected: Stamp,
+        digest: &str,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Stamp> {
+        self.arm_program(
+            Program::Quantizer,
+            root,
+            relative,
+            expected,
+            digest,
+            cancelled,
+        )
+    }
+
+    fn arm_program(
+        &mut self,
+        program: Program,
         root: &std::path::Path,
         relative: &str,
         expected: Stamp,
@@ -88,7 +126,11 @@ impl SessionTree {
         ensure(!self.sealed && self.files.get(relative) == Some(&expected))?;
         self.verify(root)?;
         let (parent, leaf) = self.root.parent_of(relative, false)?;
-        ensure(leaf == "llama-server")?;
+        ensure(match program {
+            Program::Server => leaf == "llama-server",
+            #[cfg(target_os = "macos")]
+            Program::Quantizer => leaf == "llama-quantize",
+        })?;
         parent.require_private_data(leaf)?;
         let file = parent.read(leaf)?;
         image(&file, expected, digest, &mut cancelled)?;
@@ -99,7 +141,7 @@ impl SessionTree {
         let held = file.try_clone()?;
         let name = relative.to_owned();
         fs::fchmod(&file, Mode::RUSR | Mode::XUSR)?;
-        self.server = Some((name, held));
+        self.program = Some((name, held));
         self.sealed = true;
         let result = (|| {
             let stamp = Stamp::read(&file)?;
@@ -120,10 +162,15 @@ impl SessionTree {
         result
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn disarm_session_quantizer(&mut self) -> Result<Option<Stamp>> {
+        self.disarm_session_server()
+    }
+
     // Revoke on the original descriptor even if a name or ancestor moved.
     // Never adopt a changed file into the set authorised for deletion.
     pub fn disarm_session_server(&mut self) -> Result<Option<Stamp>> {
-        let Some((name, file)) = &self.server else {
+        let Some((name, file)) = &self.program else {
             return Ok(None);
         };
         let before = Stamp::read(file);
@@ -141,9 +188,98 @@ impl SessionTree {
                 && file.metadata()?.mode() & 0o7777 == 0o600,
         )?;
         *stamp = after;
-        self.server = None;
+        self.program = None;
         Ok(Some(after))
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn session_quantizer_lease() -> Result<()> {
+    let tmp = std::env::temp_dir().canonicalize()?;
+    let name = crate::fsx::temporary()?;
+    let home = Directory::absolute(&tmp)?.mkdir(&name)?;
+    let base = tmp.join(&name);
+    // Inert arm64 Mach-O headers only, no commands or instructions.
+    let mut header = vec![0xcf, 0xfa, 0xed, 0xfe, 12, 0, 0, 1, 0, 0, 0, 0];
+    let tool = "bin/llama-quantize";
+    let server = "bin/llama-server";
+    for case in [
+        "normal", "drop", "remove", "cancel", "late", "dylib", "digest",
+    ] {
+        header.truncate(12);
+        header.push(if case == "dylib" { 6 } else { 2 });
+        header.resize(32, 0);
+        home.put_new(case, &header)?;
+        let digest = crate::records::digest(&header);
+        let source = Stamp::read(&home.read(case)?)?;
+        let mut tree = SessionTree::new(&home)?;
+        let path = base.join(tree.name());
+        for leaf in [tool, server, "llama-quantize.dylib"] {
+            tree.copy(leaf, home.read(case)?, source, &digest, || false)?;
+        }
+        let stamp = tree.data_stamp(tool)?;
+        let other = tree.data_stamp(server)?;
+        let library = tree.data_stamp("llama-quantize.dylib")?;
+        let file = tree.root.read_path(tool)?;
+        let mode = || file.metadata().map(|m| m.mode() & 0o7777);
+        assert!(
+            tree.arm_session_server(&path, tool, stamp, &digest, || false)
+                .is_err()
+        );
+        for (leaf, expected) in [
+            (server, other),
+            ("llama-quantize.dylib", library),
+            (tool, source),
+        ] {
+            assert!(
+                tree.arm_session_quantizer(&path, leaf, expected, &digest, || false)
+                    .is_err()
+            );
+        }
+        let pin = if case == "digest" { "bad" } else { &digest };
+        let result = tree.arm_session_quantizer(&path, tool, stamp, pin, || {
+            case == "cancel" || (case == "late" && mode().ok() == Some(0o500))
+        });
+        if matches!(case, "cancel" | "late") {
+            assert_eq!(result, Err(Failure::io(io::ErrorKind::Interrupted)));
+        } else if matches!(case, "dylib" | "digest") {
+            assert!(result.is_err());
+        } else {
+            assert_eq!(result?, Stamp::read(&file)?);
+            assert_eq!(mode()?, 0o500);
+            assert!(
+                tree.arm_session_server(&path, server, other, &digest, || false)
+                    .is_err()
+            );
+            tree.root
+                .child("bin")?
+                .require_private_data("llama-server")?;
+            tree.root.require_private_data("llama-quantize.dylib")?;
+            if case == "normal" {
+                let post = tree.disarm_session_quantizer()?.ok_or(INVALID)?;
+                assert_eq!(post, Stamp::read(&file)?);
+                assert_eq!(tree.disarm_session_server()?, None);
+                assert!(
+                    tree.arm_session_quantizer(&path, tool, post, &digest, || false)
+                        .is_err()
+                );
+            }
+        }
+        if !matches!(case, "drop" | "remove") {
+            assert_eq!(mode()?, 0o600);
+        }
+        tree.verify(&path)?;
+        if case != "drop" {
+            tree.remove()?;
+        }
+        drop(tree);
+        assert_eq!(mode()?, 0o600);
+        assert!(!path.exists());
+        assert_eq!(Stamp::read(&home.read(case)?)?, source);
+    }
+    std::fs::remove_dir_all(base)?;
+    Ok(())
 }
 
 #[test]

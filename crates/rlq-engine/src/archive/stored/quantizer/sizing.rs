@@ -195,16 +195,7 @@ impl QuantizerSession<'_> {
         pair: Option<&SizingPair<'_, '_>>,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<(), Failure> {
-        if self.plan.home.identity() != parent.local.identity()
-            || parent
-                .generation
-                .runtime_versions()?
-                .child(self.plan.version)?
-                .identity()
-                != self.plan.root.identity()
-        {
-            return Err(Payload);
-        }
+        self.require_profile(parent)?;
         parent.verify()?;
         let private = if let Some(pair) = pair {
             if !std::ptr::eq(parent, pair.parent) {
@@ -214,6 +205,18 @@ impl QuantizerSession<'_> {
         } else {
             None
         };
+        let libraries = self.libraries()?;
+        let probe = self.check_inputs(parent, private.as_ref(), &libraries, &mut cancelled);
+        if let Some(copy) = private {
+            let verified = copy.verify();
+            copy.remove()?;
+            verified?;
+        }
+        probe?;
+        parent.verify()
+    }
+
+    fn libraries(&self) -> Result<Vec<(PathBuf, Stamp)>, Failure> {
         let libraries: Vec<_> = self
             .plan
             .selection
@@ -227,12 +230,23 @@ impl QuantizerSession<'_> {
         if libraries.len() + 1 != self.plan.selection.files.len() {
             return Err(Payload);
         }
-        let asset = private.as_ref().map(PrivateMatrix::asset).transpose()?;
-        let probe = crate::supervision::check_quantizer_parent(
+        Ok(libraries)
+    }
+
+    fn check_inputs(
+        &self,
+        parent: &SizingParent<'_>,
+        private: Option<&PrivateMatrix<'_, '_, '_>>,
+        libraries: &[(PathBuf, Stamp)],
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<(), Failure> {
+        self.require_profile(parent)?;
+        let asset = private.map(PrivateMatrix::asset).transpose()?;
+        crate::supervision::check_quantizer_parent(
             &parent.path,
             parent.input.stamp,
             asset.as_ref().map(|(path, stamp)| (path.as_path(), *stamp)),
-            &libraries,
+            libraries,
             || {
                 if cancelled() {
                     return Err(std::io::ErrorKind::Interrupted.into());
@@ -240,7 +254,7 @@ impl QuantizerSession<'_> {
                 parent
                     .held()
                     .map_err(|_| std::io::ErrorKind::PermissionDenied)?;
-                if let Some(copy) = &private {
+                if let Some(copy) = private {
                     copy.pair.matrix.verify_held().map_err(|e| e.0)?;
                     copy.tree.verify(&copy.path).map_err(|e| e.0)?;
                 }
@@ -249,13 +263,140 @@ impl QuantizerSession<'_> {
                     .map_err(|e| std::io::Error::from(e.0))
             },
         )
-        .map_err(|_| Payload);
-        if let Some(copy) = private {
-            let verified = copy.verify();
-            copy.remove()?;
-            verified?;
+        .map_err(|_| Payload)
+    }
+
+    fn require_profile(&self, parent: &SizingParent<'_>) -> Result<(), Failure> {
+        if self.plan.home.identity() != parent.local.identity()
+            || parent
+                .generation
+                .runtime_versions()?
+                .child(self.plan.version)?
+                .identity()
+                != self.plan.root.identity()
+        {
+            return Err(Payload);
         }
-        probe?;
-        parent.verify()
+        Ok(())
+    }
+}
+
+/// Only a tensor payload estimate. Neither bound includes the GGUF header
+/// or padding. Never use this to accept a file or grant conversion.
+pub struct SizingEstimate {
+    pub target_bytes: u64,
+    pub minimum_tensor_bytes: u64,
+    pub maximum_tensor_bytes: u64,
+}
+
+impl QuantizerSession<'_> {
+    /// A separate, single-use sizing request. The caller must bind the
+    /// target and manifest to approval and keep that approval live.
+    pub fn estimate_target(
+        mut self,
+        pair: &SizingPair<'_, '_>,
+        manifest_sha256: &str,
+        target: u64,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<SizingEstimate, Failure> {
+        let identity = &self.plan.selection.identity;
+        if manifest_sha256 != identity.manifest
+            || identity.commit != "7b923e60af99239b876f33c192b736623ab573cf"
+            || !matches!(
+                approval::compare(identity, approval::approved()),
+                approval::Decision::Exact(_)
+            )
+        {
+            return Err(Authentication);
+        }
+        let parent = pair.parent;
+        if target > (1 << 53)
+            || target >= parent.input.size
+            || parent
+                .input
+                .minimum_layout_bytes
+                .is_none_or(|minimum| target < minimum)
+            || cancelled()
+        {
+            return Err(Payload);
+        }
+        self.require_profile(parent)?;
+        pair.verify()?;
+        self.verify_while(&mut cancelled)?;
+        let private = pair.stage_private(self.path.parent().ok_or(Payload)?, &mut cancelled)?;
+        let result = self.size_private(&private, target, &mut cancelled);
+        let verified = private.verify();
+        private.remove()?;
+        verified?;
+        let estimate = result?;
+        self.verify_while(&mut cancelled)?;
+        self.remove()?;
+        pair.verify()?;
+        if cancelled() {
+            return Err(Payload);
+        }
+        Ok(estimate)
+    }
+
+    fn size_private(
+        &mut self,
+        private: &PrivateMatrix<'_, '_, '_>,
+        target: u64,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<SizingEstimate, Failure> {
+        use std::time::{Duration, Instant};
+        let pair = private.pair;
+        let parent = pair.parent;
+        let libraries = self.libraries()?;
+        self.check_inputs(parent, Some(private), &libraries, &mut cancelled)?;
+        self.verify_while(&mut cancelled)?;
+        let (matrix, stamp) = private.asset()?;
+        let name = self
+            .plan
+            .selection
+            .files
+            .keys()
+            .find(|p| Path::new(p).file_name() == Some(std::ffi::OsStr::new("llama-quantize")))
+            .ok_or(Payload)?;
+        let program = self.path.join(name);
+        let executable = self.tree.arm_session_quantizer(
+            &self.path,
+            name,
+            self.tree.data_stamp(name)?,
+            &self.plan.selection.identity.program,
+            &mut cancelled,
+        )?;
+        let request = crate::supervision::QuantizerSizing {
+            program: &program,
+            executable,
+            model: (&parent.path, parent.input.stamp),
+            matrix: (&matrix, stamp),
+            libraries: &libraries,
+            target,
+            requantize: parent.input.requantize,
+        };
+        let mut last = None::<Instant>;
+        let result = request.estimate(|| {
+            if cancelled() {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            if last.is_none_or(|t| t.elapsed() >= Duration::from_millis(250)) {
+                parent
+                    .held()
+                    .map_err(|_| std::io::ErrorKind::PermissionDenied)?;
+                pair.matrix.verify_held().map_err(|e| e.0)?;
+                private.tree.verify(&private.path).map_err(|e| e.0)?;
+                self.tree.verify(&self.path).map_err(|e| e.0)?;
+                last = Some(Instant::now());
+            }
+            Ok(())
+        });
+        self.tree.disarm_session_quantizer()?.ok_or(Payload)?;
+        let (minimum_tensor_bytes, maximum_tensor_bytes) = result.map_err(|_| Payload)?;
+        Ok(SizingEstimate {
+            target_bytes: target,
+            minimum_tensor_bytes,
+            maximum_tensor_bytes,
+        })
     }
 }

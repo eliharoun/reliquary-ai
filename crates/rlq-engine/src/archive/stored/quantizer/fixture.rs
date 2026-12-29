@@ -193,6 +193,13 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
         assert_eq!(home.entries()?, before);
         return Ok(());
     }
+    // A synthetic inventory and test pin never authorize a real sizing run.
+    let unapproved = review()?.copy_data(base, || false)?;
+    assert!(matches!(
+        unapproved.estimate_target(&pair, manifest, 128, || false),
+        Err(super::Authentication)
+    ));
+    assert_eq!(home.entries()?, before);
     assert!(plan.stage(vault_path, || false).is_err());
     assert!(review()?.stage(base, || true).is_err());
     assert!(pair.stage_private(vault_path, || false).is_err());

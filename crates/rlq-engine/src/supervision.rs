@@ -86,6 +86,12 @@ fn no_new_privs(bytes: &[u8]) -> bool {
 
 mod probe;
 #[cfg(target_os = "macos")]
+mod quantizer_child;
+#[cfg(target_os = "macos")]
+mod quantizer_summary;
+#[cfg(target_os = "macos")]
+pub(crate) use probe::QuantizerSizing;
+#[cfg(target_os = "macos")]
 mod signature;
 pub use probe::network_probe_exit;
 #[cfg(target_os = "macos")]

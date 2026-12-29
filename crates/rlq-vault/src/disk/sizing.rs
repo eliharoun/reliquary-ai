@@ -8,6 +8,8 @@ pub struct SizingInput {
     pub size: u64,
     pub digest: String,
     pub stamp: Stamp,
+    pub minimum_layout_bytes: Option<u64>,
+    pub requantize: bool,
 }
 
 impl Check {
@@ -71,18 +73,17 @@ impl Check {
                 size,
                 digest: digest.to_owned(),
                 stamp,
+                minimum_layout_bytes: None,
+                requantize: false,
             });
         }
-        let input = selected.ok_or(BAD)?;
+        let mut input = selected.ok_or(BAD)?;
         let file = dir.read_path(&input.path)?;
         ensure(Stamp::read(&file)? == input.stamp)?;
-        let (facts, _) =
-            rlq_model::ShrinkHeaders::default()
-                .inspect(&file)
-                .map_err(|err| match err {
-                    rlq_model::Error::Io(kind) => Failure::io(kind),
-                    _ => BAD,
-                })?;
+        let mut headers = rlq_model::ShrinkHeaders::default();
+        let (facts, _) = headers.inspect(&file).map_err(model_error)?;
+        input.minimum_layout_bytes = headers.minimum_layout_bytes().map_err(model_error)?;
+        input.requantize = facts.matrix_types & (1 << 8) != 0;
         ensure(Stamp::read(&file)? == input.stamp && facts.shrinkable() && facts.split.is_none())?;
         let path = input.path.strip_prefix("files/").ok_or(BAD)?;
         ensure(role(path, Some(&facts)) == Role::Weights)?;
@@ -138,7 +139,7 @@ impl io::Write for PrivateDigest {
         Ok(())
     }
 }
-fn matrix_error(error: rlq_model::Error) -> Failure {
+fn model_error(error: rlq_model::Error) -> Failure {
     match error {
         rlq_model::Error::Io(kind) => Failure::io(kind),
         _ => BAD,
@@ -168,7 +169,7 @@ impl SizingMatrix {
         ensure(Stamp::read(&parent)? == input.stamp)?;
         let mut private = PrivateDigest::default();
         let summary =
-            rlq_model::write_private_imatrix(&parent, &file, &mut private).map_err(matrix_error)?;
+            rlq_model::write_private_imatrix(&parent, &file, &mut private).map_err(model_error)?;
         let digest = checked_digest(file.try_clone()?, stamp)?;
         ensure(Stamp::read(&parent)? == input.stamp)?;
         let observed = Self {
@@ -211,8 +212,8 @@ impl SizingMatrix {
             &self.private_sha256,
             &mut cancelled,
             |out| {
-                let summary = rlq_model::write_private_imatrix(&parent, &source, out)
-                    .map_err(matrix_error)?;
+                let summary =
+                    rlq_model::write_private_imatrix(&parent, &source, out).map_err(model_error)?;
                 ensure(summary == self.summary)
             },
         )?;

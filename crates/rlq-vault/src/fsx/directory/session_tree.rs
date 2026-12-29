@@ -1,4 +1,4 @@
-//! A disposable, private copy. Only a reviewed session server may temporarily gain owner execute permission.
+//! A disposable, private copy. Only one reviewed session program may temporarily gain owner execute permission.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod lease;
 #[cfg(target_os = "macos")]
@@ -12,7 +12,7 @@ pub struct SessionTree {
     files: BTreeMap<String, Stamp>,
     dirs: BTreeMap<String, Object>,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    server: Option<(String, File)>,
+    program: Option<(String, File)>,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     sealed: bool,
     removed: bool,
@@ -30,7 +30,7 @@ impl SessionTree {
             files: BTreeMap::new(),
             dirs: BTreeMap::new(),
             #[cfg(any(target_os = "macos", target_os = "linux"))]
-            server: None,
+            program: None,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             sealed: false,
             removed: false,
@@ -170,7 +170,7 @@ impl SessionTree {
             ensure(self.root.relative(name, false)?.identity() == *id)?;
         }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if let Some((name, file)) = &self.server {
+        if let Some((name, file)) = &self.program {
             ensure(
                 file.metadata()?.mode() & 0o7777 == 0o500
                     && self.files.get(name) == Some(&Stamp::read(file)?),

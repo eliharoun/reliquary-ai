@@ -65,6 +65,19 @@ pub(crate) fn check_quantizer(check: impl FnMut() -> io::Result<()>) -> io::Resu
     run(include_str!("quantizer.sb"), None, check)
 }
 
+fn add_permissions(cmd: &mut Command, profile: &mut String, files: &[ReadGrant]) {
+    for (index, file) in files.iter().enumerate() {
+        let name = format!("RLQ_ASSET_{index}");
+        let mut assignment = OsString::from(format!("{name}="));
+        assignment.push(&file.path);
+        cmd.arg("-D").arg(assignment);
+        let permissions = file.kind.permissions();
+        profile.push_str(&format!(
+            "(allow {permissions} (literal (param \"{name}\")))\n"
+        ));
+    }
+}
+
 fn run(
     policy: &str,
     assets: Option<&[ReadGrant]>,
@@ -92,16 +105,7 @@ fn run(
         if request.len() > MAX_REQUEST {
             return refuse();
         }
-        for (index, file) in files.iter().enumerate() {
-            let name = format!("RLQ_ASSET_{index}");
-            let mut assignment = OsString::from(format!("{name}="));
-            assignment.push(&file.path);
-            cmd.arg("-D").arg(assignment);
-            let permissions = file.kind.permissions();
-            profile.push_str(&format!(
-                "(allow {permissions} (literal (param \"{name}\")))\n"
-            ));
-        }
+        add_permissions(&mut cmd, &mut profile, files);
     }
     cmd.arg("-p").arg(profile).arg(worker);
     #[cfg(test)]
@@ -248,13 +252,12 @@ fn verify_reads(data: &str) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn check_quantizer_parent(
+fn grants(
     model: &Path,
     stamp: Stamp,
     matrix: Option<(&Path, Stamp)>,
     libraries: &[(PathBuf, Stamp)],
-    check: impl FnMut() -> io::Result<()>,
-) -> io::Result<()> {
+) -> io::Result<Vec<ReadGrant>> {
     let worker = rlq_vault::fsx::trusted_worker_path()
         .map_err(|e| e.0)?
         .symlink_metadata()?;
@@ -275,6 +278,17 @@ pub(crate) fn check_quantizer_parent(
     for (path, stamp) in libraries {
         add(path, *stamp, Asset::Library)?;
     }
+    Ok(assets)
+}
+
+pub(crate) fn check_quantizer_parent(
+    model: &Path,
+    stamp: Stamp,
+    matrix: Option<(&Path, Stamp)>,
+    libraries: &[(PathBuf, Stamp)],
+    check: impl FnMut() -> io::Result<()>,
+) -> io::Result<()> {
+    let assets = grants(model, stamp, matrix, libraries)?;
     run(include_str!("quantizer.sb"), Some(&assets), check)
 }
 
@@ -346,4 +360,186 @@ fn quantizer_maps_only_libraries() {
         Asset::Library.permissions(),
         "file-read-data file-map-executable"
     );
+}
+
+// The caller owns the verified session and holds the only executable
+// lease. No renderer arguments, output path or inherited environment.
+pub(crate) struct QuantizerSizing<'a> {
+    pub(crate) program: &'a Path,
+    pub(crate) executable: Stamp,
+    pub(crate) model: (&'a Path, Stamp),
+    pub(crate) matrix: (&'a Path, Stamp),
+    pub(crate) libraries: &'a [(PathBuf, Stamp)],
+    pub(crate) target: u64,
+    pub(crate) requantize: bool,
+}
+
+impl QuantizerSizing<'_> {
+    fn command(&self) -> io::Result<Command> {
+        let assets = grants(
+            self.model.0,
+            self.model.1,
+            Some(self.matrix),
+            self.libraries,
+        )?;
+        let meta = self.program.symlink_metadata()?;
+        if self.program.file_name() != Some(std::ffi::OsStr::new("llama-quantize"))
+            || !self.program.is_absolute()
+            || self.program.canonicalize()?.as_os_str() != self.program.as_os_str()
+            || !meta.is_file()
+            || meta.mode() & 0o7777 != 0o500
+            || Stamp::read(&std::fs::File::open(self.program)?).map_err(|e| e.0)? != self.executable
+            || self.matrix.0.file_name() != Some(std::ffi::OsStr::new("imatrix.gguf"))
+            || self.target == 0
+            || self.target > (1 << 53)
+            || self.target >= self.model.1.len
+            || self
+                .model
+                .0
+                .to_str()
+                .is_none_or(|s| s.chars().any(char::is_control))
+        {
+            return refuse();
+        }
+        let mut cmd = Command::new("/usr/bin/sandbox-exec");
+        cmd.env_clear()
+            .env("LC_ALL", "C")
+            .current_dir(self.matrix.0.parent().ok_or(io::ErrorKind::InvalidInput)?);
+        for (key, path) in [("RLQ_PROGRAM=", self.program), ("RLQ_INPUT=", self.model.0)] {
+            let mut assignment = OsString::from(key);
+            assignment.push(path);
+            cmd.arg("-D").arg(assignment);
+        }
+        let mut profile = include_str!("quantizer.sb").to_owned();
+        add_permissions(&mut cmd, &mut profile, &assets);
+        cmd.arg("-p")
+            .arg(profile)
+            .arg(self.program)
+            .args(["--dry-run", "--target-size"])
+            .arg(self.target.to_string())
+            .args([
+                "--target-exclude",
+                "IQ1_S,IQ1_M,IQ2_XXS,IQ2_XS,IQ2_S,IQ3_XXS,IQ3_S,IQ4_XS,IQ4_NL",
+            ])
+            .arg("--imatrix")
+            .arg(self.matrix.0);
+        if self.requantize {
+            cmd.arg("--allow-requantize");
+        }
+        // Required positional type and a single bounded scoring thread.
+        cmd.arg(self.model.0).args(["F16", "1"]);
+        Ok(cmd)
+    }
+
+    pub(crate) fn estimate(
+        &self,
+        mut check: impl FnMut() -> io::Result<()>,
+    ) -> io::Result<(u64, u64)> {
+        check()?;
+        let mut cmd = self.command()?;
+        let stderr = Zeroizing::new(crate::supervision::quantizer_child::capture(
+            &mut cmd,
+            Duration::from_secs(1800),
+            &mut check,
+        )?);
+        check()?;
+        let model = self.model.0.to_str().ok_or(io::ErrorKind::InvalidData)?;
+        let banner =
+            format!("main: calculating quantization size for '{model}' as F16 using 1 threads");
+        if !stderr
+            .split(|&b| b == b'\n')
+            .any(|line| line == banner.as_bytes())
+        {
+            return refuse();
+        }
+        crate::supervision::quantizer_summary::parse(&stderr, self.target)
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[test]
+#[ignore = "local compiler and isolated synthetic sizing transcript"]
+fn socket_policy_quantizer_command() -> Result<(), Box<dyn std::error::Error>> {
+    use rlq_vault::fsx::SessionTree;
+    // A test-owned argument checker, never an installed runtime or quantizer.
+    let source = br#"
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <errno.h>
+int main(int argc, char **argv) {
+    if ((argc != 11 && argc != 12) || strcmp(argv[1],"--dry-run")
+        || strcmp(argv[2],"--target-size") || strcmp(argv[3],"1048576")
+        || strcmp(argv[4],"--target-exclude")
+        || strcmp(argv[5],"IQ1_S,IQ1_M,IQ2_XXS,IQ2_XS,IQ2_S,IQ3_XXS,IQ3_S,IQ4_XS,IQ4_NL")
+        || strcmp(argv[6],"--imatrix")
+        || (argc == 12 && strcmp(argv[8],"--allow-requantize"))
+        || strcmp(argv[argc-2],"F16") || strcmp(argv[argc-1],"1") || getenv("HOME")) return 1;
+    const char *model=argv[argc-3];
+    if (open(model,O_RDONLY)<0 || open(argv[7],O_RDONLY)<0) return 2;
+    if (open("private",O_RDONLY)>=0 || errno!=EPERM) return 3;
+    if (open("unexpected",O_CREAT|O_WRONLY,0600)>=0 || errno!=EPERM) return 4;
+    fprintf(stderr,"main: calculating quantization size for '%s' as F16 using 1 threads\n",model);
+    fputs("llama_model_quantize_impl: computing tensor quantization mix to achieve file size 1.00 MiB\n"
+          "llama_model_quantize_impl: --target-exclude ignores quant types: iq1_s, iq1_m, iq2_xxs, iq2_xs, iq2_s, iq3_xxs, iq3_s, iq4_xs, iq4_nl\n"
+          "llama_model_quantize_impl: model size  =     2.00 MiB (16.0000 BPW)\n"
+          "llama_model_quantize_impl: quant size  =     0.50 MiB ( 4.0000 BPW)\n",stderr);
+    return 0;
+}
+"#;
+    let mut nonce = [0u8; 16];
+    getrandom::fill(&mut nonce).map_err(|_| io::Error::from(io::ErrorKind::Other))?;
+    let name = format!("sizing-{}", rlq_vault::records::digest(&nonce));
+    let tmp = std::env::temp_dir().canonicalize()?;
+    let home = Directory::absolute(&tmp)?.mkdir(&name)?;
+    let root = tmp.join(name);
+    home.put_new("arguments.c", source)?;
+    home.put_new("private", b"private")?;
+    home.put_new("imatrix.gguf", b"x")?;
+    home.put_new("input with spaces.gguf", &vec![1; 2 << 20])?;
+    assert!(
+        Command::new("/usr/bin/clang")
+            .current_dir(&root)
+            .args(["arguments.c", "-o", "arguments"])
+            .status()?
+            .success()
+    );
+    let mut tree = SessionTree::new(&home)?;
+    let path = root.join(tree.name());
+    let file = home.read("arguments")?;
+    let expected = Stamp::read(&file)?;
+    let digest = rlq_vault::records::digest(&std::fs::read(root.join("arguments"))?);
+    let leaf = "llama-quantize";
+    tree.copy(leaf, file, expected, &digest, || false)?;
+    let exec =
+        tree.arm_session_quantizer(&path, leaf, tree.data_stamp(leaf)?, &digest, || false)?;
+    let program = path.join(leaf);
+    let model = root.join("input with spaces.gguf");
+    let matrix = root.join("imatrix.gguf");
+    let mut request = QuantizerSizing {
+        program: &program,
+        executable: exec,
+        model: (&model, Stamp::read(&home.read("input with spaces.gguf")?)?),
+        matrix: (&matrix, Stamp::read(&home.read("imatrix.gguf")?)?),
+        libraries: &[],
+        target: 1 << 20,
+        requantize: false,
+    };
+    for q8 in [false, true] {
+        request.requantize = q8;
+        assert_eq!(request.estimate(|| Ok(()))?, (519046, 529530));
+        assert!(!root.join("unexpected").exists());
+    }
+    for size in [0, 2 << 20, u64::MAX] {
+        request.target = size;
+        assert!(request.command().is_err());
+    }
+    request.target = 1 << 20;
+    tree.disarm_session_quantizer()?;
+    assert!(request.command().is_err());
+    tree.remove()?;
+    std::fs::remove_dir_all(root)?;
+    Ok(())
 }
