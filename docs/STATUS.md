@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.6 • Check GGUF importance matrices offline in the CLI and Mac gallery · 29 December 2026
+
+D620 updates rlq-model, actions and schema, CLI, gallery and native picker, English, guide and tests. Rechecked upstream public source at 7b923e60af99239b876f33c192b736623ab573cf. SHA-256 for src/llama-quant.cpp 7ca59b21fa26fd301d4e18ed1fc14c83fe235fbb1315dfb12a5c111445b6bd9f and common/imatrix-loader.cpp 17e3cff61c12fe9cd44c60c45dd24c7fc4382e42987ead3c1e13eb2c7a3aa832. Apple silicon synthetic fixtures passed CLI, worker, 56 Node tests, native picker cancellation and verification, signed runtime selection, conversion kit and shrink comparisons. Workspace 470 passed with 45 ignored. Build, formatting, Clippy, cargo-deny, policy, schema, language and diff checks exited zero. Matrix trust, real calibration, approved quantizer sizing and conversion, hosted CI, hardware and gates remain pending.
+
 ## 3.6 • Bind Mac sizing probes to the verified GGUF and staged libraries · 29 December 2026
 
 D619 updates vault selection, session stamps, engine supervision and signed fixtures. The initial test exposed the null archive entry case. Signed Apple silicon fixtures now pass for that case and reject unconfirmed, split, low precision and identical-byte replacements. CLI, gallery, shrink tests and 21 socket checks passed. The first workspace run had 32 failures when build artifacts reduced free space below the reserve. After clearing generated compiler objects with no reserve change the full rerun passed 466 with 45 ignored. Build, formatting, Clippy, dependencies, schema, language, policy, diff and Linux x86_64 engine cross-check exited zero. Actual library loading, approved publisher images, real sizing, native Linux, hosted CI, hardware and gates remain pending.

@@ -1146,6 +1146,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             on,
             context,
             check_output,
+            check_imatrix,
             check_derived,
             convert_kit,
             quantizer,
@@ -1155,6 +1156,13 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             *action = "shrink";
             if stored.is_some() || o.yes && o.dry_run {
                 return Err(Fault::Invalid);
+            }
+            if let Some(folder) = check_imatrix {
+                if !o.dry_run {
+                    return Err(Fault::Invalid);
+                }
+                let report = cx.shrink_matrix(&model, on.as_deref(), context, &folder)?;
+                return Ok((0, success("shrink", json!(report), &[])));
             }
             if (check_output.is_some() || check_derived.is_some()) && !o.dry_run {
                 return Err(Fault::Invalid);

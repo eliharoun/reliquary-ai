@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
+mod imatrix;
 mod quantization;
 mod roles;
+pub use imatrix::{MatrixSummary, check_imatrix};
 pub use quantization::{QuantizationLayout, ShrinkHeaders};
 pub use roles::*;
 use serde::{
@@ -397,8 +399,18 @@ pub fn gguf_observe_template(
 fn parse_gguf(
     reader: impl Read + Seek,
     observe: impl FnOnce(&[u8]),
+    layout: Option<&mut QuantizationLayout>,
+    headers: Option<&mut ShrinkHeaders>,
+) -> Result<(Facts, std::collections::BTreeSet<String>)> {
+    parse_gguf_shapes(reader, observe, layout, headers, |_, _| Ok(()))
+}
+
+fn parse_gguf_shapes(
+    reader: impl Read + Seek,
+    observe: impl FnOnce(&[u8]),
     mut layout: Option<&mut QuantizationLayout>,
     headers: Option<&mut ShrinkHeaders>,
+    mut tensor: impl FnMut(&str, [u64; 4]) -> Result<()>,
 ) -> Result<(Facts, std::collections::BTreeSet<String>)> {
     let mut h = Header::new(reader)?;
     check(h.number::<4>()? == *b"GGUF" && matches!(h.u32()?, 2 | 3))?;
@@ -508,6 +520,7 @@ fn parse_gguf(
         let tag = h.u32()?;
         let size = tensor_bytes(tag, width, rows)?;
         let offset = h.u64()?;
+        tensor(&name, shape)?;
         if layout.is_some() {
             pending.push(quantization::Pending {
                 offset,

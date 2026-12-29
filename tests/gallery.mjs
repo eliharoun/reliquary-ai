@@ -578,7 +578,7 @@ test('runtime comparison requires the same signed commit and never treats a conv
 
 import { conversionMatches, installMatches, installTargets } from '../desktop/runtimes.mjs'
 import { shrinkToolMatches, shrinkChoices } from '../desktop/runtimes.mjs'
-import { shrinkOutputMatches, shrinkChildren } from '../desktop/readiness.mjs'
+import { shrinkOutputMatches, shrinkChildren, shrinkMatrixMatches } from '../desktop/readiness.mjs'
 
 test('saved shrink options require matching local identities, evidence and room for retained files', () => {
   const parent = {id:'0193a000-1111-7000-8000-1111ccdd1234',content_id:'a'.repeat(64),confirmed:true}
@@ -598,6 +598,30 @@ test('saved shrink options require matching local identities, evidence and room 
   assert.equal(choices(evidence,[parent,child,child]),null)
 })
 
+test('importance matrices require one eligible model, bounded evidence and exact structural matches', () => {
+  const model = '0193a000-1111-7000-8000-1111ccdd1234', content = 'a'.repeat(64)
+  const fields = {model,content,on:'4GB',context:'512'}
+  const target = {context:512,hypothetical:true,kv_bytes:512,memory_ceiling_bytes:99,weight_ceiling_bytes:99,
+    retained_bytes:5,repair_at_ceiling_bytes:256,peak_with_reserve_bytes:2**31+4096}
+  const matrix = {sha256:'b'.repeat(64),bytes:512,entries:1,matched_tensors:1,chunk_count:1,chunk_size:8}
+  const report = {model_id:model,parent_content_id:content,input_kind:'gguf',eligible_precision:true,
+    matrix_check_available:true,tensor_count:2,original_bytes:105,weight_bytes:100,execution:false,
+    quantizer_verified:false,conversion_kit_verified:false,workspace_bytes:null,output_bytes:null,
+    free_bytes:2**31+5000,budget_bytes:5000,importance_matrix:matrix}
+  const check = (patch = {}) => shrinkMatrixMatches({...report,target,...patch},fields)
+  assert.ok(check())
+  assert.ok(shrinkMatrixMatches(report,fields))
+  for (const patch of [{execution:true},{model_id:content},{parent_content_id:matrix.sha256},{eligible_precision:false},
+      {matrix_check_available:false},{input_kind:'safetensors'},{importance_matrix:null},{candidate:{}},
+      {output_bytes:1},{quantizer_verified:true},{workspace_bytes:1},{conversion_kit_verified:true},
+      {target:{...target,context:128}},{target:{...target,hypothetical:false}},{target:{...target,path:'x'}}])
+    assert.equal(check(patch),false)
+  for (const patch of [{sha256:'bad'},{bytes:0},{bytes:2**30+1},{entries:0},{entries:2},
+      {matched_tensors:0},{entries:3,matched_tensors:3},{chunk_count:0},{chunk_size:2**32},
+      {chunk_count:1.1},{chunk_size:'8'},{dataset:'private'}])
+    assert.equal(check({importance_matrix:{...matrix,...patch}}),false)
+})
+
 test('candidate estimates bind GGUF bytes, retained notices and exact child without launch or provenance claims', () => {
   const model = '0193a000-1111-7000-8000-1111ccdd1234', child = '0193a000-1111-7000-8000-1111ccdd1235'
   const content = 'a'.repeat(64), childContent = 'b'.repeat(64)
@@ -610,7 +634,7 @@ test('candidate estimates bind GGUF bytes, retained notices and exact child with
     retained_bytes:5,repair_at_ceiling_bytes:256,peak_with_reserve_bytes:2**31+4096}
   const candidate = {projected_content_id:childContent,sha256:'c'.repeat(64),estimate,
     repair_bytes:256,peak_with_reserve_bytes:2**31+4096,measured:false}
-  const result = {parent_content_id:content,model_id:model,input_kind:'gguf',execution:false,eligible_precision:true,
+  const result = {matrix_check_available:true,parent_content_id:content,model_id:model,input_kind:'gguf',execution:false,eligible_precision:true,
     quantizer_verified:false,conversion_kit_verified:false,weight_bytes:100,original_bytes:105,tensor_count:1,
     free_bytes:2**31+8192,budget_bytes:8192,workspace_bytes:null,output_bytes:80,target,candidate}
   const sealed = {...result,candidate:{...candidate,derived_model_id:child}}
@@ -659,11 +683,11 @@ test('shrink proof is static, bound to the exact parent and scoped to just one t
   const kit = {...proof,python:'3.12.1',qualified:false}
   const base = {model_id:model,parent_content_id:content,execution:false,original_bytes:100,weight_bytes:80,
     tensor_count:1,free_bytes:5000,budget_bytes:0,workspace_bytes:null,output_bytes:null,quantizer_verified:false}
-  const safe = {...base,input_kind:'safetensors',eligible_precision:false,conversion_kit_verified:true,conversion_kit:kit}
+  const safe = {...base,matrix_check_available:false,input_kind:'safetensors',eligible_precision:false,conversion_kit_verified:true,conversion_kit:kit}
   const quant = {...proof,target:'macos-arm64-metal',imports_matched:true,executable_sha256:'e'.repeat(64),
     companion_sha256:null,startup_code_bytes:50,session_peak_bytes:8192,startup_library_count:2,
     cache_verified:false,cache_peak_bytes:4096,qualification:'unqualified',build:null}
-  const gguf = {...base,input_kind:'gguf',eligible_precision:true,conversion_kit_verified:false,quantizer:quant,
+  const gguf = {...base,matrix_check_available:true,input_kind:'gguf',eligible_precision:true,conversion_kit_verified:false,quantizer:quant,
     target:{context:512,hypothetical:true,kv_bytes:12,memory_ceiling_bytes:0,weight_ceiling_bytes:0,
       retained_bytes:0,repair_at_ceiling_bytes:0,peak_with_reserve_bytes:0}}
   const selected = {...fields,tool:'quantizer',target:quant.target}

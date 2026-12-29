@@ -191,7 +191,8 @@ export function shrinkOutputMatches(r, {model,content,on,context,child,childCont
     r.eligible_precision !== true || r.execution !== false || r.quantizer_verified !== false ||
     r.conversion_kit_verified !== false || r.workspace_bytes !== null || c.measured !== false ||
     !shrinkHash(c.sha256) || !shrinkHash(c.projected_content_id) || c.projected_content_id === content ||
-    Object.keys(r).length !== 16 || Object.keys(c).length !== (child === undefined ? 6 : 7) ||
+    typeof r.matrix_check_available !== 'boolean' ||
+    Object.keys(r).length !== 17 || Object.keys(c).length !== (child === undefined ? 6 : 7) ||
     Object.keys(t).length !== 8 || Object.keys(e).length !== 11 ||
     ![r.original_bytes,r.weight_bytes,r.tensor_count,r.free_bytes,r.output_bytes,t.context,t.kv_bytes,
       t.memory_ceiling_bytes,t.weight_ceiling_bytes,t.retained_bytes,t.repair_at_ceiling_bytes,
@@ -215,11 +216,36 @@ export function shrinkOutputMatches(r, {model,content,on,context,child,childCont
     c.projected_content_id === childContent && childBytes === r.output_bytes + t.retained_bytes
 }
 
+export function shrinkMatrixMatches(r, {model,content,on,context}) {
+  const m = r?.importance_matrix
+  const count = n => Number.isSafeInteger(n) && n >= 0
+  const positive = n => count(n) && n > 0
+  if (!m || !shrinkID(model) || r.model_id !== model || !shrinkHash(content) || r.parent_content_id !== content ||
+    r.input_kind !== 'gguf' || r.eligible_precision !== true || r.matrix_check_available !== true ||
+    r.execution !== false || r.quantizer_verified !== false || r.conversion_kit_verified !== false ||
+    r.workspace_bytes !== null || r.output_bytes !== null || !count(r.free_bytes) ||
+    r.budget_bytes !== Math.max(0,r.free_bytes - 2 ** 31) || !positive(r.tensor_count) ||
+    !positive(r.weight_bytes) || !positive(r.original_bytes) || r.original_bytes < r.weight_bytes ||
+    Object.keys(r).length !== ('target' in r ? 17 : 16) || Object.keys(m).length !== 6 ||
+    !shrinkHash(m.sha256) || !positive(m.bytes) || m.bytes > 2 ** 30 ||
+    !positive(m.entries) || m.entries !== m.matched_tensors || m.entries > r.tensor_count ||
+    !positive(m.chunk_count) || m.chunk_count >= 2 ** 32 || !positive(m.chunk_size) || m.chunk_size >= 2 ** 32)
+    return false
+  if (!('target' in r)) return true
+  const t = r.target
+  return Boolean(t && Object.keys(t).length === 8 && t.hypothetical === Boolean(on) && positive(t.context) &&
+    (context === undefined || String(context) === String(t.context)) &&
+    [t.kv_bytes,t.memory_ceiling_bytes,t.weight_ceiling_bytes,t.retained_bytes,
+      t.repair_at_ceiling_bytes,t.peak_with_reserve_bytes].every(count))
+}
+
 function shrinkResult(model, report, fields, adjust) {
   if (model.id !== fields.model || report.model_id !== model.id || report.parent_content_id !== model.content_id ||
     report.original_bytes !== model.total_bytes || report.execution !== false || report.output_bytes !== null ||
     report.workspace_bytes !== null || report.conversion_kit_verified !== false || report.quantizer_verified !== false ||
-    ['conversion_kit','quantizer','candidate'].some(k => k in report)) return problem('CHECK_INCOMPLETE')
+    typeof report.matrix_check_available !== 'boolean' ||
+    (report.matrix_check_available && (report.input_kind !== 'gguf' || report.eligible_precision !== true)) ||
+    ['conversion_kit','quantizer','candidate','importance_matrix'].some(k => k in report)) return problem('CHECK_INCOMPLETE')
   const t = report.target
   const gguf = report.input_kind === 'gguf'
   const tool = report.input_kind === 'safetensors' ? 'conversion' :
@@ -248,12 +274,40 @@ function shrinkResult(model, report, fields, adjust) {
     ) : warning(unavailable),
     tool === 'quantizer' && t?.weight_ceiling_bytes > 0
       ? shrinkOutputOptions(active, model, report, fields, adjust) : null,
+    report.matrix_check_available ? el('section', 'workItem', el('h3', '', w.matrixTitle),
+      el('p', '', w.matrixHint), button(w.matrixChoose, () => inspectMatrix(active, model, report, fields, adjust),
+        'link shrinkMatrix', 'arrow')) : null,
     el('p', 'muted', w.shrinkQuality),
     raw(w.technical, report),
     actions(close(), tool ? button(tool === 'conversion' ? w.shrinkConversion : w.shrinkQuantizer,
       () => shrinkToolForm(active, model, report, fields, tool, adjust), 'shrinkTool') : null,
       button(w.adjust, adjust)),
   )
+}
+
+async function inspectMatrix(d, model, report, fields, adjust) {
+  const back = () => shrinkResult(model, report, fields, adjust)
+  const returnButton = () => button(w.back, back, 'backShrink')
+  const current = () => active === d && collection?.id === d.id
+  const failed = reply => sheet(w.matrixTitle, modelInfo(model),
+    el('div', 'matrixError', warning(w.matrixError)), el('p', 'muted', safe(reply.error)),
+    actions(close(), returnButton(), button(w.adjust, adjust)))
+  if (!current()) return failed({error:'PLAN_CHANGED'})
+  const result = await request('shrinkmatrix', {...fields,drive:d.id}, w.matrixInspecting, failed)
+  if (result === undefined) return
+  if (result === false) return back()
+  if (!current() || !shrinkMatrixMatches(result, {...fields,content:model.content_id}) ||
+    ['weight_bytes','original_bytes','tensor_count'].some(k => result[k] !== report[k]) ||
+    ['context','kv_bytes','retained_bytes'].some(k => result.target?.[k] !== report.target?.[k]))
+    return failed({error:'PLAN_CHANGED'})
+  const m = result.importance_matrix
+  sheet(w.matrixTitle, modelInfo(model), fact(w.content, model.content_id),
+    el('section', 'workItem matrixResult', success(w.matrixChecked),
+      fact(w.digest, m.sha256), fact(w.matrixSize, bytes(m.bytes)),
+      fact(w.matrixEntries, m.entries), fact(w.matrixMatched, m.matched_tensors),
+      fact(w.tensors, result.tensor_count), fact(w.matrixChunks, m.chunk_count),
+      fact(w.matrixChunkSize, m.chunk_size), warning(w.matrixLimits)),
+    actions(close(), returnButton()))
 }
 
 function shrinkOutputOptions(d, model, report, fields, adjust) {

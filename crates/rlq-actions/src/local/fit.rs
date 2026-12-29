@@ -1,4 +1,5 @@
 mod generation;
+mod matrix;
 mod output;
 use super::*;
 use rlq_fit::{Hardware, estimate};
@@ -628,7 +629,7 @@ enum ShrinkHost {
 
 impl Context {
     pub(super) fn inventory_shrink(&self, selector: &str) -> Result<ShrinkCheck> {
-        self.inspect_shrink(selector, ShrinkHost::Inventory, None, None, None)
+        self.inspect_shrink(selector, ShrinkHost::Inventory, None, None, None, None)
     }
     pub fn shrink_check(&self, selector: &str) -> Result<ShrinkCheck> {
         self.shrink_on(selector, None, None)
@@ -678,7 +679,7 @@ impl Context {
         if (output.is_some() || kit.is_some()) && self.caller != "cli" {
             return Err(Fault::Invalid);
         }
-        self.inspect_shrink(selector, Self::shrink_host(on)?, context, output, kit)
+        self.inspect_shrink(selector, Self::shrink_host(on)?, context, output, kit, None)
     }
     fn shrink_host(on: Option<&str>) -> Result<ShrinkHost> {
         let host = match on {
@@ -721,8 +722,14 @@ impl Context {
         Self::validate_runtime_key(selection.key, Some(selection.release))?;
         let profile = Profile::capture(self)?;
         let binding = profile.binding(self)?;
-        let report =
-            self.inspect_shrink(model, Self::shrink_host(on)?, context, None, Some(tool))?;
+        let report = self.inspect_shrink(
+            model,
+            Self::shrink_host(on)?,
+            context,
+            None,
+            Some(tool),
+            None,
+        )?;
         profile.verify(self, &binding)?;
         if report.model_id != model {
             return Err(Fault::Changed);
@@ -750,12 +757,13 @@ impl Context {
         context: Option<u64>,
         output: Option<ShrinkCandidate<'_>>,
         kit: Option<ShrinkTool<'_>>,
+        matrix_folder: Option<&Path>,
     ) -> Result<ShrinkCheck> {
-        if output.is_some() && kit.is_some()
-            || (output.is_some() || kit.is_some())
-                && self.caller != "cli"
-                && !self.offline_desktop()
-        {
+        let requests = [output.is_some(), kit.is_some(), matrix_folder.is_some()]
+            .into_iter()
+            .filter(|v| *v)
+            .count();
+        if requests > 1 || requests == 1 && self.caller != "cli" && !self.offline_desktop() {
             return Err(Fault::Invalid);
         }
         let mut headers = rlq_model::ShrinkHeaders::default();
@@ -963,6 +971,24 @@ impl Context {
                 }
             }
         }
+        let matrix_check_available = eligible_precision
+            && matches!(input_kind, ShrinkInput::Gguf)
+            && matches!(candidates.as_slice(),[single] if single.facts.split.is_none());
+        let matrix = if let Some(folder) = matrix_folder {
+            if !matrix_check_available {
+                return Err(Fault::Unsupported);
+            }
+            let input = c
+                .sizing_input(&v, &local, &dir)
+                .map_err(|_| Fault::Unsupported)?;
+            let path = host_path(folder.to_owned())?;
+            separate(&path, &self.home)?;
+            separate(&path, &self.vault)?;
+            outside_remembered(&self.raw_catalogue()?, &path)?;
+            Some(matrix::review(path, &dir, &input)?)
+        } else {
+            None
+        };
         let (conversion_kit, quantizer) = match kit {
             Some(ShrinkTool::Conversion(selection))
                 if matches!(input_kind, ShrinkInput::Safetensors) =>
@@ -1001,7 +1027,12 @@ impl Context {
                 return Err(Fault::Changed);
             }
         }
+        if let Some(checked) = &matrix {
+            checked.verify()?;
+        }
         Ok(ShrinkCheck {
+            matrix_check_available,
+            importance_matrix: matrix.map(|m| m.report),
             output_bytes: candidate.as_ref().map(|r| r.report.estimate.weights_bytes),
             candidate: candidate.map(|r| r.report),
             target,

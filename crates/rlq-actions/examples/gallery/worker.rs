@@ -273,6 +273,15 @@ enum Request {
         drive: String,
         model: String,
     },
+    Shrinkmatrix {
+        drive: String,
+        model: String,
+        folder: String,
+        #[serde(default, deserialize_with = "selected_value")]
+        on: Option<String>,
+        #[serde(default, deserialize_with = "selected_value")]
+        context: Option<u64>,
+    },
     Shrinkfolder {
         drive: String,
         model: String,
@@ -1219,6 +1228,19 @@ impl Session {
                     .desktop_shrink_children(&model)?;
                 self.active_model_context(&drive, &model)?;
                 return Ok(children);
+            }
+            Request::Shrinkmatrix {
+                drive,
+                model,
+                folder,
+                on,
+                context,
+            } => {
+                let check = self
+                    .active_model_context(&drive, &model)?
+                    .desktop_shrink_matrix(&model, on.as_deref(), context, folder.as_ref())?;
+                self.active_model_context(&drive, &model)?;
+                return Ok(json!(check));
             }
             Request::Shrinkfolder {
                 drive,

@@ -799,6 +799,7 @@ tasks:
         # Two inert GGUF files with matching tensor geometry and tokenizer.
         # The native picker first cancels, then loses a folder, then succeeds.
         from shrink import gguf
+        from imatrix import matrix
 
         fixture = root / "shrink-output"
         fixture.mkdir()
@@ -812,6 +813,10 @@ tasks:
         (parent / "LICENSE").write_bytes(b"licence")
         (parent / "README.md").write_bytes(b"card")
         (smaller / "model.gguf").write_bytes(gguf("weights", 2, **layout))
+        private_matrix = fixture / "candidate-matrix"
+        private_matrix.mkdir()
+        calibration = matrix()
+        (private_matrix / "imatrix.gguf").write_bytes(calibration)
         model = cli(fixture, "add", parent, "--yes")["model_id"]
         before_output = originals_snapshot(fixture)
         checked = cli(fixture, "shrink", model, "--dry-run", "--check-output", smaller,
@@ -820,7 +825,7 @@ tasks:
         assert not checked["execution"] and not candidate["measured"] and not candidate["estimate"]["qualified"]
         assert candidate["sha256"] == sha256((smaller / "model.gguf").read_bytes()).hexdigest()
         expected = dict(model=model, drive=drive, digest=candidate["sha256"],
-                        projected=candidate["projected_content_id"])
+                        projected=candidate["projected_content_id"], matrixDigest=sha256(calibration).hexdigest())
         subprocess.run(
             [str(root / "preview"), str(output), "--shrink-output", str(smaller), json.dumps(expected)],
             env={**env, **environment(fixture)}, timeout=90, check=True,

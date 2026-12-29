@@ -218,6 +218,22 @@ If the original is an eligible GGUF and the size report leaves room for a smalle
 
 Compare the new weight size, estimated memory and required disk space. The report shows the SHA-256 of the weight file and the content ID for the model including retained files such as its licence and model card. A successful check does not establish how the file was produced or how well it will answer. Both checks work offline and leave your files unchanged.
 
+### Check an importance matrix
+
+An importance matrix records which parts of a model were most active during calibration. A quantizer can use it to decide where to preserve more precision. You only need this check if you have a matrix for a specific saved model. You can still check size limits without one.
+
+1. Start with a confirmed, single-file GGUF in F16, BF16 or supported Q8 precision. Use a matrix from a source you trust for that exact model revision.
+2. Put only the matrix in a separate folder outside your vaults and private profile. Name the file `imatrix.gguf`. The checker accepts GGUF v3 matrices up to 1 GiB. Renaming an older binary format does not convert it.
+3. In the Mac size report, select **Choose matrix folder**. Pick the folder containing the file. On the command line, replace `MODEL` and the example absolute path below.
+
+```sh
+rlq shrink MODEL --dry-run --check-imatrix "/absolute/path/to/calibration"
+```
+
+Compare the reported SHA-256 with your trusted copy. Each matrix entry must match a tensor name and its dimensions. A matrix can cover a subset of the model. The check cannot tell whether the matrix was created from these exact weights or whether it will preserve answer quality. The report leaves out calibration dataset names and local paths.
+
+If the check fails, confirm that the folder contains no extra files and that the model is intact. Split models, missing counts, invalid values and incompatible shapes are rejected. This check stays offline and does not save the matrix, run a model or produce a smaller file.
+
 ### Check an installed tool on a Mac
 
 1. From the size report, choose **Check conversion kit** for Safetensors or **Check quantizer** for an eligible GGUF. If no matching tools are listed, open **Local runtimes** to [review the stored source and platform files](RUNTIMES.md#inspect-an-engine-inventory).

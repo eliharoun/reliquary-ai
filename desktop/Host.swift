@@ -624,7 +624,8 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       guard let text = request[field], text.utf8.count <= 64 else { return false }
       return text.range(of: "\\A(?:" + pattern + ")\\z", options: .regularExpression) != nil
     }
-    let shrinkOutput = op == "shrinkfolder" || op == "shrinkderived"
+    let shrinkPicker = op == "shrinkfolder" || op == "shrinkmatrix"
+    let shrinkOutput = shrinkPicker || op == "shrinkderived"
     if shrinkOutput || op == "shrinkchildren" {
       var fields: Set<String> = ["op", "drive", "model"]
       if shrinkOutput {
@@ -917,7 +918,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     // Use the chosen folder only for this check. Never retain it as a
     // generic selection or send its path back to the renderer.
-    if op == "shrinkfolder" {
+    if shrinkPicker {
       folder = nil
       busy = true
       let path = pick()

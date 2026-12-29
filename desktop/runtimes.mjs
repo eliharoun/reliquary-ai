@@ -371,12 +371,13 @@ export function shrinkToolMatches(check, {model,content,tool,version,target,sign
     !runtimeDigest(content) || check.parent_content_id !== content ||
     check.execution !== false || check.output_bytes !== null || check.workspace_bytes !== null ||
     check.quantizer_verified !== false || check.conversion_kit_verified !== kit ||
+    typeof check.matrix_check_available !== 'boolean' || (kit && check.matrix_check_available) ||
     check.input_kind !== (kit ? 'safetensors' : 'gguf') || check.eligible_precision !== !kit ||
     !count(check.original_bytes) || !count(check.weight_bytes) || check.weight_bytes === 0 ||
     check.original_bytes < check.weight_bytes || !count(check.tensor_count) || !count(check.free_bytes) ||
     check.budget_bytes !== Math.max(0,check.free_bytes - 2 ** 31) ||
     Object.keys(check).some(k => !['model_id','parent_content_id','input_kind','original_bytes','weight_bytes',
-      'tensor_count','free_bytes','budget_bytes','eligible_precision','conversion_kit_verified','quantizer_verified',
+      'tensor_count','free_bytes','budget_bytes','matrix_check_available','eligible_precision','conversion_kit_verified','quantizer_verified',
       'execution','output_bytes','workspace_bytes',kit ? 'conversion_kit' : 'quantizer','target'].includes(k))) return false
   if (kit) return conversionTargets.includes(target) && !('target' in check) &&
     Object.keys(proof).length === 7 && proof.qualified === false &&

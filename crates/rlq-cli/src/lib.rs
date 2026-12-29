@@ -165,6 +165,10 @@ enum Cmd {
         model: String,
         #[arg(long, value_name = "FOLDER")]
         check_output: Option<String>,
+        #[arg(long, value_name = "DIR", conflicts_with_all = [
+            "check_output", "check_derived", "convert_kit", "quantizer", "target", "verify_key"
+        ])]
+        check_imatrix: Option<String>,
         #[arg(long, value_name = "MODEL", conflicts_with = "check_output")]
         check_derived: Option<String>,
         #[arg(long, value_name = "VERSION")]
@@ -1374,7 +1378,10 @@ fn text(data: &Value) -> String {
             .join("\n");
     }
     if let Some(eligible) = data.get("eligible_precision").and_then(Value::as_bool) {
-        let mut lines = vec![t(if data.get("quantizer").is_some() {
+        let matrix = data.get("importance_matrix").filter(|v| v.is_object());
+        let mut lines = vec![t(if matrix.is_some() {
+            "shrink-matrix-reviewed"
+        } else if data.get("quantizer").is_some() {
             "shrink-quantizer-inventory"
         } else if eligible {
             "shrink-tool"
@@ -1385,6 +1392,28 @@ fn text(data: &Value) -> String {
         } else {
             "shrink-format"
         })];
+        if let Some(proof) = matrix {
+            if let Some(digest) = proof.get("sha256").and_then(Value::as_str) {
+                lines.push(format!("{}  {}", t("shrink-matrix-digest"), safe(digest)));
+            }
+            if let Some(size) = proof.get("bytes").and_then(Value::as_u64) {
+                lines.push(format!(
+                    "{}  {}",
+                    t("shrink-matrix-size"),
+                    memory_size(size)
+                ));
+            }
+            for (key, label) in [
+                ("entries", "shrink-matrix-entries"),
+                ("matched_tensors", "shrink-matrix-matched"),
+                ("chunk_count", "shrink-matrix-chunks"),
+                ("chunk_size", "shrink-matrix-chunk-size"),
+            ] {
+                if let Some(n) = proof.get(key).and_then(Value::as_u64) {
+                    lines.push(format!("{}  {n}", t(label)));
+                }
+            }
+        }
         if let (Some(version), Some(target)) = (
             data.pointer("/conversion_kit/release")
                 .and_then(Value::as_str),

@@ -2052,7 +2052,20 @@ pub struct KitSelection<'a> {
     pub key: &'a str,
 }
 #[derive(Serialize, JsonSchema)]
+pub struct ImportanceMatrixCheck {
+    pub sha256: String,
+    pub bytes: u64,
+    pub entries: usize,
+    pub matched_tensors: usize,
+    pub chunk_count: u32,
+    pub chunk_size: u32,
+}
+
+#[derive(Serialize, JsonSchema)]
 pub struct ShrinkCheck {
+    pub matrix_check_available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub importance_matrix: Option<ImportanceMatrixCheck>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conversion_kit: Option<KitProof>,
     #[serde(skip_serializing_if = "Option::is_none")]

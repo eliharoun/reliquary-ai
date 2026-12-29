@@ -55,6 +55,8 @@ help = Reliquary AI · Local model archives
     check --drill              Verify every model offline and report gaps.
     open                       Show local requirements if chat cannot start.
     shrink MODEL --dry-run     Inspect the precision of the stored weights.
+    shrink MODEL --check-imatrix DIR --dry-run
+                               Check imatrix.gguf against the stored weights.
     import-ollama MODEL --provider-folder PATH --dry-run
                                Review an import to local Ollama.
     run MODEL --dry-run        Verify the model and inspect launch eligibility.
@@ -480,7 +482,14 @@ pack-description = Verified public repository selections and exact file hashes.
 pack-export = Export repository names, revisions and file hashes to
 rate-limit = Aggregate download limit
 rate-window = Local download hours
-shrink-rejected = Check the parent and target limits. A candidate folder must contain only a smaller model.gguf with matching tensors and metadata.
+shrink-rejected = Check the parent and target limits. A candidate folder must contain only a smaller model.gguf with matching tensors and metadata. For an importance matrix, use a separate folder containing only a matching imatrix.gguf.
+shrink-matrix-reviewed = The importance matrix matches the model's tensor names and widths. Its origin and effect on quality remain unverified. No model was run or saved.
+shrink-matrix-digest = Importance matrix SHA-256
+shrink-matrix-size = Matrix file size
+shrink-matrix-entries = Matrix entries
+shrink-matrix-matched = Matched tensors
+shrink-matrix-chunks = Calibration chunks
+shrink-matrix-chunk-size = Tokens per chunk
 shrink-projected = Projected content ID including licences and cards
 shrink-reviewed = The candidate structure matches and fits the estimate. Origin, quality, speed and tool workspace remain unverified. No model was run or saved.
 shrink-actual = Candidate weight size

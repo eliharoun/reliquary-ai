@@ -998,6 +998,38 @@ fn desktop_output_requires_offline_exact_selections() -> Result<()> {
 
 #[cfg(test)]
 #[test]
+fn matrix_requires_offline_desktop_and_native_selection() -> Result<()> {
+    let root = desktop_fixture()?;
+    let mut desktop = Context::desktop(root.join("private"), root.join("vault"))?;
+    let cli = Context::new(root.join("private"), root.join("vault"), true)?;
+    let id = Uuid::now_v7().to_string();
+    assert!(matches!(
+        cli.desktop_shrink_matrix(&id, None, None, &root),
+        Err(Fault::Restricted)
+    ));
+    assert!(matches!(
+        desktop.shrink_matrix(&id, None, None, "/tmp"),
+        Err(Fault::Restricted)
+    ));
+    for (model, context, path) in [
+        ("alias", None, "/tmp"),
+        (&id, Some(0), "/tmp"),
+        (&id, None, "relative"),
+    ] {
+        assert!(matches!(
+            desktop.desktop_shrink_matrix(model, None, context, std::path::Path::new(path)),
+            Err(Fault::Invalid)
+        ));
+    }
+    desktop.offline = false;
+    assert!(matches!(
+        desktop.desktop_shrink_matrix(&id, None, None, &root),
+        Err(Fault::Restricted)
+    ));
+    std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
+}
+
+#[test]
 fn desktop_shrink_tool_requires_an_offline_exact_selection() -> Result<()> {
     let root = desktop_fixture()?;
     let desktop = || Context::desktop(root.join("private"), root.join("vault"));

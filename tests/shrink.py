@@ -7,6 +7,7 @@ import struct
 import subprocess
 import tempfile
 from fit import text
+from imatrix import matrix
 
 def gguf(name, tag=1, shard=None, attention=False, unusual=False, shape=(32,1), token=None,aux=None,total=None,version=2):
     meta = text("general.architecture")+struct.pack("<I",8)+text("llama")
@@ -103,6 +104,60 @@ def trial(root):
     parent_bytes=gguf("weights",attention=True,shape=(64,1),token="one")
     evidence={"LICENSE":b"licence","README.md":b"card","notice.txt":b"notice"}
     inspect("parent",{"weights.gguf":parent_bytes,**evidence,"ignored.txt":b"unrelated"})
+    calibration = root/"private-matrix"
+    calibration.mkdir()
+    imatrix = calibration/"imatrix.gguf"
+    opts = ["shrink","parent","--check-imatrix",calibration,"--on","4GB","--context","512"]
+    def check_matrix(data,code=2):
+        imatrix.write_bytes(data)
+        snapshot={p:p.stat().st_mtime_ns for p in root.rglob("*")}
+        result=run(*opts,"--dry-run",code=code)
+        assert snapshot=={p:p.stat().st_mtime_ns for p in root.rglob("*")}
+        return result
+    good = matrix()
+    checked = check_matrix(good,0)
+    digest = sha256(good).hexdigest()
+    assert checked["importance_matrix"] == dict(sha256=digest, bytes=len(good), entries=1,
+        matched_tensors=1, chunk_count=1, chunk_size=8)
+    assert checked["matrix_check_available"] and not checked["execution"] and not checked["quantizer_verified"]
+    assert checked["output_bytes"] is None and checked["target"]["context"] == 512
+    assert "secret-corpus" not in json.dumps(checked) and str(calibration) not in json.dumps(checked)
+    human=subprocess.run(["target/debug/reliquary","--plain","--vault",drive,*opts,"--dry-run"],
+        env=dict(RELIQUARY_HOME=str(state),RELIQUARY_OFFLINE="1"),capture_output=True,check=True,timeout=30)
+    assert digest.encode() in human.stdout and b"Matched tensors" in human.stdout
+    assert b"No model was run or saved" in human.stdout and b"secret-corpus" not in human.stdout
+    if os.environ.get("RLQ_GALLERY_OUTPUT") == "1":
+        from gallery_output import gallery
+        request = dict(op="shrinkmatrix", model=checked["model_id"], drive=drive_id,
+                       folder=str(calibration), on="4GB", context=512)
+        with gallery(root, request) as (send, _):
+            result = send()
+            assert result["importance_matrix"] == checked["importance_matrix"]
+            assert result["parent_content_id"] == checked["parent_content_id"]
+            assert not result["execution"] and "secret-corpus" not in json.dumps(result)
+            imatrix.write_bytes(matrix("wrong"))
+            send("UNSUPPORTED")
+            imatrix.write_bytes(good)
+    run(*opts,code=2)
+    for denied in (drive,state):
+        run("shrink","parent","--dry-run","--check-imatrix",denied,code=2)
+    for conflict in (["--check-output",calibration],["--check-derived","parent"],
+                     ["--convert-kit","v1.0.0"],["--quantizer","v1.0.0"],
+                     ["--target","aarch64-apple-darwin"],["--verify-key","invalid"],["--yes"]):
+        run(*opts,"--dry-run",*conflict,code=2)
+    for invalid in (matrix("other"),matrix(width=32),matrix(value=-1),matrix(value=float("nan")),
+                    matrix(count=0),matrix(count=0.5),matrix(count=float("inf")),matrix(chunks=0),
+                    matrix(size=0),good[:-32],good[:-1]+b"x",good.replace(b".counts",b".absent")):
+        check_matrix(invalid)
+    managed=root/"unregistered"
+    (managed/".reliquary").mkdir(parents=True)
+    (managed/"nested").mkdir()
+    (managed/"nested"/"imatrix.gguf").write_bytes(good)
+    run("shrink","parent","--dry-run","--check-imatrix",managed/"nested",code=2)
+    (calibration/"extra").write_bytes(b"unrelated")
+    check_matrix(good)
+    (calibration/"extra").unlink()
+    print("Read-only importance matrix checks, metadata privacy and malformed input refusals passed")
     output=root/"candidate"
     output.mkdir()
     def compare(data,code=0,host="4GB",parent="parent"):
@@ -113,6 +168,7 @@ def trial(root):
         return result
     smaller=gguf("weights",2,attention=True,shape=(64,1),token="one")
     review=compare(smaller)
+    assert review["parent_content_id"] == checked["parent_content_id"]
     assert not review["execution"] and not review["quantizer_verified"]
     assert review["output_bytes"]==len(smaller)
     candidate=review["candidate"]
@@ -194,7 +250,10 @@ def trial(root):
     assert "target" not in inspect("odd",odd)
     print("Target memory, context, retained evidence, repair and nonstandard attention checks passed")
     shards={f"w-0000{i+1}-of-00002.gguf":gguf(str(i),1,i) for i in range(2)}
-    assert inspect("complete",shards)["eligible_precision"]
+    complete=inspect("complete",shards)
+    assert complete["eligible_precision"] and not complete["matrix_check_available"]
+    imatrix.write_bytes(matrix("0",width=32))
+    run("shrink","complete","--dry-run","--check-imatrix",calibration,code=2)
     def declared(a,b):
         return {f"w-{i+1:05}-of-00002.gguf":gguf(str(i),1,i,True,total=n)
                 for i,n in enumerate((a,b))}
