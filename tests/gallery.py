@@ -1,5 +1,6 @@
 """Exercise only disposable vaults through the desktop protocol."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -58,6 +59,47 @@ with tempfile.TemporaryDirectory() as tmp:
         assert data["groups"][0]["at_risk"]
         model = data["models"][0]["id"]
         assert not send("inspect", model=model)["issue"]
+        # Recovery records are a separately approved offline export. Only
+        # the native picker supplies the parent. A preview cannot create it.
+        records = dict(folder=str(root), model=model)
+        send("evidence", **records, to=str(root / "injected"), error="INVALID_INPUT")
+        send("evidence", folder=str(root), model="../outside", error="INVALID_INPUT")
+        plan = send("evidence", **records)
+        dest = Path(plan["destination"])
+        assert dest.parent == root and not dest.exists()
+        assert plan["evidence_storage"] == "same_volume" and plan["input"]["index"]
+        assert plan["disclosure"] and not plan["permanent"] and not plan["trust_change"]
+        send("cancel")
+        send("approve", hash=plan["plan_hash"], error="PLAN_USED")
+        assert not dest.exists()
+        plan = send("evidence", **records)
+        dest = Path(plan["destination"])
+        send("approve", hash=plan["plan_hash"], error="SOURCE_RESTRICTED")
+        assert not dest.exists()
+        plan = send("evidence", **records)
+        send("approve", hash=plan["plan_hash"], confirmation=str(root), error="SOURCE_RESTRICTED")
+        plan = send("evidence", **records)
+        dest = Path(plan["destination"])
+        dest.mkdir(mode=0o700)
+        send("approve", hash=plan["plan_hash"], confirmation=str(dest), error="PLAN_CHANGED")
+        assert not list(dest.iterdir())
+        plan = send("evidence", **records)
+        dest = Path(plan["destination"])
+        receipt = send("approve", hash=plan["plan_hash"], confirmation=str(dest))
+        send("approve", hash=plan["plan_hash"], error="PLAN_USED")
+        digest = hashlib.sha256((dest / "identity.json").read_bytes()).hexdigest()
+        assert receipt["identity_sha256"] == digest
+        assert not list(dest.rglob("weights.bin"))
+        for item in plan["files"]:
+            raw = (dest / item["path"]).read_bytes()
+            assert len(raw) == item["size"] and hashlib.sha256(raw).hexdigest() == item["sha256"]
+        before = (root / "home" / "drives.json").read_bytes()
+        report = send("verifyrecords", folder=str(dest))
+        assert report["pin"]["model"] == model and not report["identity_confirmed"]
+        assert report["signature_valid"] and report["identity_sha256"] == digest
+        assert send("verifyrecords", folder=str(dest), expected=digest)["reference_matches"]
+        send("verifyrecords", folder=str(dest), expected="0" * 64, error="ALTERED")
+        assert before == (root / "home" / "drives.json").read_bytes()
         content = data["models"][0]["content_id"]
         spec = send("specs", model=model)
         assert spec["files"][0]["path"] == "files/weights.bin"

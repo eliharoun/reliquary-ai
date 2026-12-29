@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.8 • Export and verify recovery records in the macOS gallery · 29 December 2026
+
+D535 passed nine Node tests, gallery and management integration tests, a desktop build and a native smoke test including the same-drive warning and SHA-256 check. Added macOS CI coverage. Physical drive trials remain pending.
+
 ## 1.6 • Retry only unfinished model download ranges · 29 December 2026
 
 D534 reproduced a single truncated range causing four downloads to repeat. All 15 parallel fault cases, transfer controls and 27 hub scope cases passed locally with TLS fixtures.

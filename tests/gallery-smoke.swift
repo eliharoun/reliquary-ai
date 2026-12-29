@@ -380,6 +380,27 @@ func smoke(_ host: Host) {
     click('[data-page=models]')
     const cedar=()=>Array.from(document.querySelectorAll('.model')).find(b=>b.innerText.includes('cedar'))
     cedar().click()
+    click('.exportRecords')
+    click('dialog .primary')
+    await wait(()=>one('dialog details') && one('dialog .primary'))
+    if(!one('dialog').innerText.includes('Shared storage') || !one('dialog').innerText.includes('recovery-'))throw Error('export review')
+    click('dialog .primary')
+    await wait(()=>one('.recordReminder'))
+    const digest=Array.from(document.querySelectorAll('dialog bdi')).map(n=>n.textContent).find(s=>/^[a-f0-9]{64}$/.test(s))
+    if(!digest)throw Error('missing digest')
+    await done()
+    click('[data-page=drives]')
+    click('.verifyRecords')
+    one('.recordReference').value='bad'
+    click('dialog .primary')
+    if(!one('dialog .error').textContent)throw Error('digest validation')
+    one('.recordReference').value=digest
+    click('dialog .primary')
+    await wait(()=>one('dialog .success'))
+    if(!one('dialog .success').innerText.includes('matches your reference'))throw Error('export mismatch')
+    click('dialog .actions button')
+    click('[data-page=models]')
+    cedar().click()
     click('.renameModel')
     one('.rename').value='New display name'
     click('dialog .primary')
@@ -486,7 +507,12 @@ host.pick = {
   picks += 1
   guard CommandLine.arguments.count == 3 else { return nil }
   let source = URL(fileURLWithPath: CommandLine.arguments[2])
-  return picks <= 2 ? source.path : source.deletingLastPathComponent().path
+  let parent = source.deletingLastPathComponent()
+  if picks == 5 {
+    return (try? FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil))?
+      .first(where: { $0.lastPathComponent.hasPrefix("recovery-") })?.path
+  }
+  return picks <= 2 ? source.path : parent.path
 }
 host.window.setContentSize(NSSize(width: 1440, height: 820))
 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { smoke(host) }

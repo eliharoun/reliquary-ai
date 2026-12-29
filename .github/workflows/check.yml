@@ -89,6 +89,14 @@ jobs:
           python3 -B tests/model_choice.py
           python3 -B tests/staging.py
           python3 -B tests/journal.py
+      - name: Check offline gallery approvals and vault management
+        if: ${{ runner.os == 'macOS' && !cancelled() && steps.workspace_build.outcome == 'success' }}
+        shell: bash
+        run: |
+          cargo build --offline --locked -p rlq-actions --example gallery --features https
+          node --test tests/gallery.mjs
+          python3 -B tests/gallery.py
+          python3 -B tests/manage.py
       - name: Test offline agents and runtime inventories
         if: ${{ runner.os != 'Windows' && !cancelled() && steps.workspace_build.outcome == 'success' && steps.offline_build.outcome == 'success' }}
         shell: bash

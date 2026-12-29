@@ -176,12 +176,13 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       replyHandler(["result": folder ?? ""], nil)
       return
     }
-    if ["register", "save", "create", "discoverfolder"].contains(op) {
+    if ["register", "save", "create", "discoverfolder", "evidence", "verifyrecords"].contains(op) {
       guard let chosen = folder else {
         replyHandler(nil, "INVALID_INPUT")
         return
       }
       request["folder"] = chosen
+      if op == "evidence" || op == "verifyrecords" { folder = nil }
       if op == "discoverfolder" {
         request["op"] = "discover"
         folder = nil

@@ -771,6 +771,29 @@ impl Approval {
         })
     }
     #[cfg(unix)]
+    pub(crate) fn desktop_export(plan: &Plan, destination: &str) -> Result<Self> {
+        if !matches!(&plan.input, Input::Export { to, index: true, .. } if to == destination)
+            || plan.destination != destination
+            || plan.caller != "desktop"
+            || !plan.disclosure
+            || !plan.offline
+            || plan.network
+            || plan.permanent
+            || plan.execution
+            || plan.trust_change
+            || !plan.deletions.is_empty()
+            || plan.evidence_storage.is_none()
+            || plan.files.is_empty()
+        {
+            return Err(Fault::Restricted);
+        }
+        Ok(Self {
+            permanent: false,
+            hash: plan.plan_hash.clone(),
+        })
+    }
+
+    #[cfg(unix)]
     pub(crate) fn desktop(plan: &Plan) -> Result<Self> {
         let download = matches!(
             &plan.input,

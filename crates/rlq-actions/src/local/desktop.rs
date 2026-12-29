@@ -61,6 +61,26 @@ impl DesktopReview {
         }
         Ok(Self { context, plan })
     }
+    // Local disclosure requires its own destination-bound approval. Never
+    // accept an export through the ordinary save/copy review path.
+    pub fn evidence(context: Context, parent: PathBuf, model: String) -> Result<Self> {
+        if context.caller != "desktop" || !context.offline || context.kit.is_some() {
+            return Err(Fault::Restricted);
+        }
+        let id = records::id(&model).map_err(|_| Fault::Invalid)?;
+        let to = parent
+            .join(format!("recovery-{id}-{}", Uuid::now_v7()))
+            .into_os_string()
+            .into_string()
+            .map_err(|_| Fault::Invalid)?;
+        let plan = context.plan(Input::Export {
+            model,
+            to,
+            index: true,
+        })?;
+        Ok(Self { context, plan })
+    }
+
     pub fn purge(context: Context, input: Input) -> Result<Self> {
         if context.caller != "desktop"
             || !context.offline
@@ -191,6 +211,9 @@ impl DesktopReview {
             return Err(Fault::Changed);
         }
         let approval = match typed {
+            Some(destination) if matches!(p.input, Input::Export { .. }) => {
+                Approval::desktop_export(p, destination)?
+            }
             Some(text)
                 if matches!(
                     p.input,
@@ -220,6 +243,11 @@ fn preview_rejects_other_principals_and_effects_before_planning() -> Result<()> 
         Err(Fault::Restricted)
     ));
     for input in [
+        Input::Export {
+            model: "x".into(),
+            to: "x".into(),
+            index: true,
+        },
         Input::ClearHistory,
         Input::Destroy { model: "x".into() },
         Input::Add {

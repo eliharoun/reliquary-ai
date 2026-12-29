@@ -373,6 +373,7 @@ function render() {
       el('p', 'muted', w.folder),
       actions(
         button(w.register, () => choose('register')),
+        button(w.verifyRecords, verifyRecords, 'verifyRecords'),
         primary(w.create, () => choose('create'), 'plus'),
       ),
     )
@@ -695,6 +696,7 @@ function details(m) {
     warning(format('consequence', { drive: label(active) })),
     button(w.backup, () => destinations(m), 'link'),
     button(w.verify, () => destinations(m, 'verify'), 'link'),
+    m.confirmed ? button(w.evidence, () => exportRecords(m), 'link exportRecords') : null,
     el('p', 'muted', w.checkRead),
     actions(
       close(),
@@ -724,6 +726,7 @@ async function inspect(m) {
     issue ? el('p', '', w.readOnlyCheck) : null,
     issue ? el('p', '', scan.repair_candidate ? w.repairRisk : w.noRepair) : null,
     button(w.verify, () => destinations(m, 'verify'), 'link'),
+    m.confirmed ? button(w.evidence, () => exportRecords(m), 'link exportRecords') : null,
     issue ? button(w.restore, () => destinations(m, 'donor'), 'link') : null,
     actions(
       close(),
@@ -834,6 +837,62 @@ function verifyReview(m, d) {
     ),
   )
 }
+function exportRecords(m) {
+  sheet(
+    w.evidence,
+    modelInfo(m),
+    el('p', '', w.recordScope),
+    el('p', 'muted', w.recordFolder),
+    actions(close(), primary(w.pickRecords, async () => {
+      if (await request('choose', {}, null)) await plan('evidence', { model: m.id }, m)
+    })),
+  )
+}
+
+function verifyRecords() {
+  const reference = el('input', 'rename recordReference')
+  reference.autocomplete = 'off'
+  reference.spellcheck = false
+  const error = el('div', 'error')
+  error.role = 'alert'
+  reference.oninput = () => {
+    error.textContent = ''
+    reference.removeAttribute('aria-invalid')
+  }
+  const check = primary(w.chooseRecords, async () => {
+    const expected = reference.value.trim().toLowerCase()
+    if (expected && !/^[a-f0-9]{64}$/.test(expected)) {
+      reference.setAttribute('aria-invalid', 'true')
+      error.textContent = w.invalidReference
+      reference.focus()
+      return
+    }
+    const path = await request('choose', {}, null)
+    if (!path) return
+    const report = await request('verifyrecords', expected ? { expected } : {})
+    if (!report) return
+    sheet(
+      w.verifyRecords,
+      success(report.reference_matches ? w.recordMatch : w.recordSignature),
+      fact(w.location, path),
+      fact(w.identity, report.pin.model),
+      fact(w.id, report.pin.vault),
+      fact(w.identityDigest, report.identity_sha256),
+      el('p', 'muted', w.noTrust),
+      raw(w.technical, report),
+      actions(close()),
+    )
+  })
+  sheet(
+    w.verifyRecords,
+    el('p', '', w.referenceHint),
+    el('label', '', w.optionalHash, reference),
+    error,
+    el('p', 'muted', w.noTrust),
+    actions(close(), check),
+  )
+}
+
 async function choose(op) {
   const path = await request('choose', {}, null)
   if (!path) return
@@ -879,6 +938,7 @@ async function plan(op, fields, m, d, donor, edit) {
   const p = await request(op, fields, w.pending, edit ? () => edit(fields.name ?? '') : null)
   if (!p) return
   reviewing = true
+  const exporting = op === 'evidence'
   const saving = ['save', 'hub', 'direct', 'import'].includes(op)
   if (saving) fields.name = p.input.name
   const remote = p.remote
@@ -915,7 +975,7 @@ async function plan(op, fields, m, d, donor, edit) {
     }
     const out = await request(
       'approve',
-      { hash: p.plan_hash },
+      exporting ? { hash: p.plan_hash, confirmation: p.destination } : { hash: p.plan_hash },
       p.network
         ? w.downloading
         : saving
@@ -945,12 +1005,14 @@ async function plan(op, fields, m, d, donor, edit) {
         ? format('savedOk', { drive: label(active) })
         : b?.mode === 'create'
           ? format('copiedOk', { drive: label(d) })
-          : { create: w.createdOk, register: w.registeredOk, repair: w.repairOk }[op] || w.passed,
+          : { create: w.createdOk, register: w.registeredOk, repair: w.repairOk, evidence: w.evidenceOk }[op] || w.passed,
       success(safe(fields.name || m?.name || title)),
       fact(w.destination, p.destination),
       fact(w.id, out.vault_id),
       out.model_id ? fact(w.identity, out.model_id) : null,
       fact(w.receipt, out.operation_id),
+      exporting ? fact(w.identityDigest, out.identity_sha256) : null,
+      exporting ? el('p', 'recordReminder', w.keepReference) : null,
       retained ? warning(retained) : null,
       b ? el('p', '', w.copyDone) : null,
       raw(w.technical, out),
@@ -962,6 +1024,8 @@ async function plan(op, fields, m, d, donor, edit) {
     title,
     m ? modelInfo(m) : null,
     fields.name ? fact(w.name, fields.name) : null,
+    exporting ? el('p', '', w.recordScope) : null,
+    exporting ? warning(p.evidence_storage === 'unconfirmed' ? w.uncertain : w.same) : null,
     saving && !p.network ? el('p', 'muted', w.saveInfo) : null,
     saving && !p.network ? fact(w.source, p.input.source) : null,
     op === 'import' && p.input.item ? fact(w.item, p.input.item) : null,
@@ -999,7 +1063,7 @@ async function plan(op, fields, m, d, donor, edit) {
     donor ? fact(w.donor, driveInfo(donor)) : null,
     fact(w.destination, p.destination),
     p.vault_id ? fact(w.id, p.vault_id) : null,
-    saving ? fact(w.fileCount, op === 'direct' ? 1 : plannedFiles.length) : null,
+    saving || exporting ? fact(w.fileCount, op === 'direct' ? 1 : plannedFiles.length) : null,
     fact(w.bytes, bytes(p.copy_bytes)),
     fact(w.peak, bytes(p.peak_bytes)),
     fact(w.available, bytes(p.free_bytes)),

@@ -23,6 +23,12 @@
 
 Export recovery evidence for each model while its files still pass a full check. This includes the signed record, recovery instructions and, with `--with-index`, a copy of the repair index. The export can identify the archive even if you lose your computer. You still need a separate copy of the weights.
 
+**On macOS**, open a confirmed model in **My models** and choose **Export recovery records**. Choose a private folder on another physical drive. Review the new destination, storage warning and file list before approving. Keep the SHA-256 from the receipt somewhere separate.
+
+To verify, open **Drives → Verify recovery records**. Paste the SHA-256 you kept and select the new folder containing `identity.json`. If you leave the field empty, you can check the signature but cannot compare against your saved reference. Verification does not establish local trust or require the original drive.
+
+**In the CLI**, use the same registered vault and private profile you used to save the model.
+
 1. Choose a new destination folder under a private directory on a **different physical drive**. Confirm the drives are separate even if the preview shows no warning.
 2. Replace `sample` with a model ID from `rlq list` and replace the example path. Run each command separately. Review the first preview before approving the export. Add `--json` before `recovery` for individual file sizes and SHA-256 hashes.
 3. Keep both folders connected until the export finishes. Verify the resulting folder and compare the reported model and vault IDs with the originals.

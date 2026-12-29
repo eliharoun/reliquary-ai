@@ -107,6 +107,14 @@ enum Request {
         folder: String,
         name: Option<String>,
     },
+    Evidence {
+        folder: String,
+        model: String,
+    },
+    Verifyrecords {
+        folder: String,
+        expected: Option<String>,
+    },
     Repair {
         model: String,
     },
@@ -379,6 +387,13 @@ impl Session {
                     item: None,
                 },
             ),
+            Request::Verifyrecords { folder, expected } => {
+                return verify_evidence_against(&folder, expected.as_deref());
+            }
+            Request::Evidence { folder, model } => {
+                let review = DesktopReview::evidence(self.current()?, folder.into(), model)?;
+                return self.present(review);
+            }
             Request::Repair { model } => (self.current()?, Input::Check { model }),
             Request::Copy {
                 model,
