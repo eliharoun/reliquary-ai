@@ -1694,8 +1694,21 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     };
                     return Ok(drill_result(report, "rlq engines list"));
                 }
-                let model = model.ok_or(Fault::Invalid)?;
                 *action = "check";
+                if model.is_none() && no_repair {
+                    if quick
+                        || !from.is_empty()
+                        || restore_to.is_some()
+                        || o.yes
+                        || o.permanently
+                        || o.dry_run
+                        || stored.is_some()
+                    {
+                        return Err(Fault::Invalid);
+                    }
+                    return Ok(inspection_report(cx.inspect_all()?));
+                }
+                let model = model.ok_or(Fault::Invalid)?;
                 if quick {
                     if o.yes || o.dry_run || stored.is_some() {
                         return Err(Fault::Invalid);
@@ -1718,7 +1731,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                         }
                         let scan = cx.inspect(&model)?;
                         if let Some(fault) = scan.fault() {
-                            return Ok(inspection_error(scan, fault));
+                            return Ok(inspection_error(json!(scan), fault));
                         }
                         look!("check", json!(scan))
                     }

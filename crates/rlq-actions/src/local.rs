@@ -2,6 +2,7 @@ mod adoption;
 mod backup_check;
 mod conversion;
 mod desktop;
+mod inspect_all;
 mod organizer;
 mod vault_trash;
 pub use desktop::{DesktopEmergency, DesktopPack, DesktopReview, desktop_history};

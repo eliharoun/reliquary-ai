@@ -1,6 +1,42 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { folderSaveMatches, inventory, search, notice, safe, savedReceiptMatches, savedModel } from '../desktop/library.mjs'
+import { inspectAllScope, inspectAllResults, inspectAllCurrent } from '../desktop/library.mjs'
+
+test('a vault check covers every saved copy, grouping problems first without merging IDs', () => {
+  const drive = '0193a000-1111-7000-8000-1111ccdd1234'
+  const models = Array.from({ length: 18 }, (_, i) => ({
+    id: '0193a000-1111-7000-8000-' + String(i).padStart(12, '0'),
+    content_id: 'a'.repeat(64), name: 'sample', total_bytes: 1024, confirmed: i !== 1,
+  }))
+  const scope = inspectAllScope(drive, models)
+  assert.equal(scope.total, 18 * 1024)
+  const checks = models.map(({id, content_id}, i) => ({
+    model_id:id, content_id, status: ['verified','unconfirmed','damaged','altered'][i] ?? 'verified',
+  }))
+  const reply = {vault_id:drive, checks}
+  const report = inspectAllResults(scope, reply)
+  assert.deepEqual(report.counts, {verified:15, unconfirmed:1, damaged:1, altered:1})
+  assert.deepEqual(report.entries.slice(0,3).map(row => row.status), ['altered','damaged','unconfirmed'])
+  assert.deepEqual(report.entries.map(row => row.id).sort(), models.map(m => m.id))
+  assert.equal(inspectAllResults(scope, {...reply,vault_id:models[0].id}), null)
+  for (const invalid of [null, [], checks.slice(1), [...checks,checks[0]], [checks[1],...checks.slice(1)]])
+    assert.equal(inspectAllResults(scope, {vault_id:drive, checks:invalid}), null)
+  for (const change of [{model_id:drive}, {content_id:'b'.repeat(64)}, {status:'ready'},
+      {status:'__proto__'}, {status:'unconfirmed'}, {history:true}])
+    assert.equal(inspectAllResults(scope, {...reply,checks:[{...checks[0],...change},...checks.slice(1)]}), null)
+  assert.equal(inspectAllResults(scope, {...reply, checks:checks.map(c => ({...c,status:'verified'}))}), null)
+  for (const invalid of [[], [...models, models[0]], [{...models[0], total_bytes:-1}],
+      [{...models[0], total_bytes:Number.MAX_SAFE_INTEGER}, models[1]], [{...models[0],id:'short'}]])
+    assert.equal(inspectAllScope(drive, invalid), null)
+  assert.ok(inspectAllCurrent(scope, {id:drive, models:[...models].reverse()}))
+  assert.ok(!inspectAllCurrent(scope, {id:models[0].id, models}))
+  assert.ok(!inspectAllCurrent(scope, {id:drive, models:[models[1], ...models.slice(1)]}))
+  models[0].content_id = 'b'.repeat(64)
+  assert.ok(!inspectAllCurrent(scope, {id:drive, models}))
+  assert.equal(inspectAllResults(inspectAllScope(drive, models), reply), null)
+  assert.deepEqual(inspectAllResults(scope, reply), report)
+})
 
 test('single-model receipts bind the reviewed operation and drive, including resumes and existing seals', () => {
   const drive = '0193a000-1111-7000-8000-1111ccdd1234'

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.5 • Check every live model on a drive without writing to the vault · 29 December 2026
+
+D596 updates vault inspection, shared actions, both CLI names, the Mac gallery, English strings, schema, guides and tests. The native Apple silicon gallery passed cancellation, checking hidden copies and opening the damaged copy. Plain and JSON tests covered both identity states and damage, with no changes to the vault or profile. Replacement of scanned files and pins invalidated results. Workspace tests passed 429 with 40 ignored. All 45 Node tests, gallery worker, build, formatting, Clippy, schema, policy, language, cargo-deny and diff checks exited 0. Windows x64 read-only targets passed cross-Clippy only. Native Windows, hosted CI, hardware trials and all gates remain pending.
+
 ## 2.3 • Verify the private runtime health response before accepting traffic · 29 December 2026
 
 D595 updates the watcher, HTTP media checks, tests and runtime guide. On Apple silicon, synthetic child tests passed exact success and loading, contradictory 200, incorrect 503, interrupted partial body and cleanup. Engine gateway tests passed 101 with 28 ignored, then all 19 opt-in socket policy tests passed. Locked workspace passed 427 with 40 ignored. Formatting, build, both Clippy configurations, policy, language, schema, cargo-deny and diff checks exited 0. Gateway tests compiled for Intel Mac and Linux x64 and arm64. The anonymous tests/runtime_release.py check exited 0 with v1.2.0 at 7b923e60af99239b876f33c192b736623ab573cf, missing 5 of 5 standard and 17 of 17 extended assets. No runtime was downloaded. Production startup, real generation, hosted CI and all gates remain pending.

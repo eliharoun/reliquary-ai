@@ -1,5 +1,7 @@
 #![cfg(any(unix, windows))]
-use rlq_actions::{Fault, Health, portable_inspect, portable_list, portable_quick};
+use rlq_actions::{
+    Fault, Health, portable_inspect, portable_inspect_all, portable_list, portable_quick,
+};
 use std::{fs, path::PathBuf};
 
 #[test]
@@ -20,6 +22,7 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     let models = root.join("models");
     fs::create_dir(&models)?;
     let list = |selector: Option<&str>| portable_list(&root, selector);
+    assert!(matches!(portable_inspect_all(&root), Err(Fault::Missing)));
     assert_eq!(
         list(None)
             .map_err(|_| "empty")?
@@ -67,6 +70,7 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     let alias = root.join("linked");
     fs::hard_link(model.join("model.json"), &alias)?;
     assert!(list(None).is_err());
+    assert!(portable_inspect_all(&root).is_err());
     fs::remove_file(alias)?;
     let copy = model.join("repair/model.json.sig.copy");
     fs::write(&copy, b"bad")?;
@@ -114,6 +118,18 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
         fs::write(model.join("repair").join(name), &index)?;
     }
     let quick = || portable_quick(&root, "sample").map_err(|_| "quick");
+    let inspect_all = |fault| -> Result<(), Box<dyn std::error::Error>> {
+        let report = portable_inspect_all(&root).map_err(|_| "whole vault")?;
+        let [scan] = report.checks.as_slice() else {
+            return Err("expected one full inspection".into());
+        };
+        assert_eq!(scan.model.id, id);
+        assert!(!scan.model.confirmed && !scan.intact);
+        assert_eq!(scan.fault(), Some(fault));
+        let selected = portable_inspect(&root, id).map_err(|_| "selected")?;
+        assert_eq!(serde_json::to_value(scan)?, serde_json::to_value(selected)?);
+        Ok(())
+    };
     assert_eq!(quick()?.status, Health::Changed);
     fs::write(model.join("README.txt"), field("guide")?)?;
     let q = quick()?;
@@ -149,6 +165,8 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     );
     drill("failed_verification", "unreadable")?;
     assert_eq!(quick()?.status, Health::Unconfirmed);
+    inspect_all(Fault::Damage)?;
+    assert_eq!(fs::read(&payload)?, vec![1; 65537]);
     assert!(matches!(
         portable_inspect(&root, id).map_err(|_| "scan")?.fault(),
         Some(Fault::Damage)
@@ -157,6 +175,24 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     let check = portable_inspect(&root, "sample").map_err(|_| "scan")?;
     assert!(check.integrity_matches && !check.intact && !check.model.confirmed);
     assert!(matches!(check.fault(), Some(Fault::UnknownIdentity)));
+    inspect_all(Fault::UnknownIdentity)?;
+    assert!(!control.join("lock").exists());
+    // Even an identical replacement after a provisional full read invalidates
+    // the aggregate. Keep the original file alive to prevent inode reuse.
+    let before = rlq_vault::inventory_unconfirmed(&root)?;
+    let mut replaced = None;
+    let observed = before.visit_stable_checks(|entry, check| {
+        assert_eq!(entry.pin.model.to_string(), id);
+        assert!(check.integrity_matches());
+        replaced = Some(
+            fs::rename(&payload, root.join("old-payload"))
+                .and_then(|()| fs::write(&payload, vec![0; 65537])),
+        );
+    });
+    replaced.ok_or("no full read")??;
+    assert!(observed.is_err());
+    assert!(before.inspect(id)?.integrity_matches());
+    drop(before);
     let before = rlq_vault::inventory_unconfirmed(&root)?;
     fs::write(&copy, b"changed")?;
     drill("failed_verification", "unreadable")?;
@@ -165,6 +201,7 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     drop(before);
     let changed = portable_inspect(&root, id).map_err(|_| "changed")?;
     assert!(matches!(changed.fault(), Some(Fault::Altered)));
+    inspect_all(Fault::Altered)?;
     fs::write(&copy, sig)?;
     let before = rlq_vault::inventory_unconfirmed(&root)?;
     let mut intervened = None;
@@ -190,6 +227,7 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     let check = portable_inspect(&root, id).map_err(|_| "damage")?;
     assert!(matches!(check.fault(), Some(Fault::Damage)));
     assert_eq!(check.damaged_blocks, Some(1));
+    inspect_all(Fault::Damage)?;
     assert_eq!(fs::metadata(payload)?.len(), 65536);
     let before = rlq_vault::inventory_unconfirmed(&root)?;
     let held = root.join("held");
@@ -211,6 +249,7 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     assert!(before.inspect(id).is_err());
     assert!(before.quick_complete(id).is_err());
     assert!(rlq_actions::portable_drill(&root).is_err());
+    assert!(portable_inspect_all(&root).is_err());
     drop(before);
     fs::remove_dir_all(root)?;
     Ok(())

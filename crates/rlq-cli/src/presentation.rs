@@ -853,6 +853,22 @@ pub(super) fn render(data: &Value, details: bool) -> String {
             }
         }
         rows.join("\n")
+    } else if let Some(checks) = data.get("checks").and_then(Value::as_array)
+        && checks.first().is_some_and(|c| c.get("intact").is_some())
+    {
+        let mut rows = Vec::new();
+        for scan in checks {
+            if let Some(name) = scan.pointer("/model/name").and_then(Value::as_str) {
+                field(&mut rows, "model-name", name);
+            }
+            if scan.pointer("/model/confirmed") == Some(&Value::Bool(true))
+                && let Some(id) = scan.pointer("/model/id").and_then(Value::as_str)
+            {
+                field(&mut rows, "copy-id", id);
+            }
+            rows.push(render(scan, false));
+        }
+        rows.join("\n")
     } else if let Some(intact) = data.get("intact").and_then(Value::as_bool) {
         let mut rows = vec![t(if intact {
             "intact"

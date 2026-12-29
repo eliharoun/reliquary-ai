@@ -308,6 +308,38 @@ impl Connected {
         }
         self.verify()
     }
+    fn fingerprint(&self, entry: &ListedRecord) -> Result<blake3::Hash> {
+        self.read_entry(entry, |entry, dir, _| {
+            ensure(observations(dir)? == entry.metadata)?;
+            let tree = Tree::open(dir)?;
+            let digest = tree.fingerprint(&entry.metadata)?;
+            tree.stable()?;
+            ensure(observations(dir)? == entry.metadata)?;
+            Ok(digest)
+        })
+    }
+    /// Bind every full read to the same file stamps before and after the entire
+    /// visit. Discard all provisional results if any read or recheck fails.
+    pub fn visit_stable_checks(&self, mut visit: impl FnMut(&ListedRecord, Check)) -> Result<()> {
+        self.verify()?;
+        let snapshots = self
+            .records
+            .iter()
+            .map(|entry| self.fingerprint(entry))
+            .collect::<Result<Vec<_>>>()?;
+        self.verify()?;
+        for (entry, &expected) in self.records.iter().zip(&snapshots) {
+            let check = self.read_entry(entry, |_, _, path| {
+                inspect_model_inner(path, Some(expected))
+            })?;
+            ensure(check.pin == entry.pin && !check.report.identity_confirmed)?;
+            visit(entry, check);
+        }
+        for (entry, expected) in self.records.iter().zip(snapshots) {
+            ensure(self.fingerprint(entry)? == expected)?;
+        }
+        self.verify()
+    }
     /// List only the bounded recovery kit identifiers, never archive contents.
     pub fn recovery_ids(&self) -> Result<Vec<String>> {
         crate::kit::installed_ids(&self.drive.root.child("recovery")?)

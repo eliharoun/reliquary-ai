@@ -497,6 +497,8 @@ function render() {
         : button(w.refresh, () => reload(active.id)),
     ),
   )
+  if (page === 'checks' && collection.models.length)
+    main.append(button(w.inspectAll, inspectAllReview, 'inspectAll', 'check'))
   if (collection.trash.length)
     main.append(
       button(w.modelTrash + ' · ' + collection.trash.length, modelTrash, 'link openTrash'),

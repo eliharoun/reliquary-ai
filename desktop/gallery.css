@@ -1091,6 +1091,7 @@ dialog .option:has(.restoreModel) {
   margin-top: 18px;
 }
 .driveChoices button,
+.inspectAll,
 .manageDrive,
 dialog .actions > button:not(.primary),
 dialog .actions > .primary:not(:has(.face)) {
@@ -1107,6 +1108,7 @@ dialog .actions > .primary:not(:has(.face)) {
   min-height: 48px;
 }
 .driveChoices button:hover,
+.inspectAll:hover,
 .manageDrive:hover,
 dialog .actions > button:not(.primary):enabled:hover {
   background: var(--selection);

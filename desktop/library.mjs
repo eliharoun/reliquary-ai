@@ -76,6 +76,112 @@ export function savedModel(rows, modelID) {
   return selected
 }
 
+// Review every physical copy, including copies hidden by filters or a shared content ID.
+export function inspectAllScope(driveID, models) {
+  if (!savedID(driveID) || !Array.isArray(models) || !models.length) return null
+  const copies = new Map()
+  let total = 0
+  for (const model of models) {
+    if (!savedID(model?.id) || copies.has(model.id) || typeof model.content_id !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(model.content_id) || typeof model.confirmed !== 'boolean' ||
+        !Number.isSafeInteger(model.total_bytes) || model.total_bytes < 0) return null
+    total += model.total_bytes
+    if (!Number.isSafeInteger(total)) return null
+    copies.set(model.id, { ...model })
+  }
+  return { driveID, copies, total }
+}
+
+export function inspectAllResults(scope, reply) {
+  if (!scope || reply?.vault_id !== scope.driveID || !Array.isArray(reply.checks) ||
+      reply.checks.length !== scope.copies.size || Object.keys(reply).length !== 2) return null
+  const groups = { altered: [], damaged: [], unconfirmed: [], verified: [] }
+  const remaining = new Map(scope.copies)
+  for (const check of reply.checks) {
+    const model = remaining.get(check?.model_id)
+    if (!model || model.content_id !== check.content_id || Object.keys(check).length !== 3 ||
+        typeof check.status !== 'string' || !Object.hasOwn(groups, check.status) ||
+        (check.status === 'verified' && !model.confirmed) ||
+        (check.status === 'unconfirmed' && model.confirmed)) return null
+    remaining.delete(model.id)
+    groups[check.status].push({ id: model.id, name: model.name, content_id: model.content_id, status: check.status })
+  }
+  const counts = Object.fromEntries(Object.entries(groups).map(([key, group]) => [key, group.length]))
+  return { counts, entries: Object.values(groups).flat() }
+}
+
+export function inspectAllCurrent(scope, held) {
+  if (!scope || held?.id !== scope.driveID || !Array.isArray(held.models) ||
+      held.models.length !== scope.copies.size) return false
+  const remaining = new Map(scope.copies)
+  return held.models.every(model => {
+    const copy = remaining.get(model?.id)
+    return copy && remaining.delete(model.id) && copy.content_id === model.content_id &&
+      copy.confirmed === model.confirmed && copy.location === model.location &&
+      copy.name === model.name && copy.total_bytes === model.total_bytes
+  }) && !remaining.size
+}
+
+function inspectAllReview() {
+  const drive = active
+  const held = collection
+  const scope = inspectAllScope(drive?.id, held?.models)
+  if (!scope || scope.driveID !== held.id) return problem('PLAN_CHANGED')
+  const current = () => active === drive && collection === held && drive.id === scope.driveID &&
+    inspectAllCurrent(scope, held)
+  const cancel = button(w.cancel, dismiss, 'cancelInspectAll')
+  const start = primary(w.startInspectAll, async () => {
+    if (busy || !dialog.open || !start.isConnected) return
+    if (!current()) return problem('PLAN_CHANGED')
+    const reply = await request('inspectall', { drive: drive.id }, w.ready)
+    if (reply === undefined) return
+    const report = inspectAllResults(scope, reply)
+    if (!report || !current()) return problem('PLAN_CHANGED')
+    show(report, 0)
+  }, 'check')
+  start.classList.add('startInspectAll')
+
+  function outcome(entry) {
+    const open = button(w.openChecked, () => {
+      if (!open.isConnected || busy || !dialog.open) return
+      const copy = current() && savedModel(rows, entry.id)
+      if (!copy || copy.content_id !== entry.content_id) return problem('PLAN_CHANGED')
+      details(copy)
+    }, 'link openChecked', 'arrow')
+    open.setAttribute('aria-label', [w.openChecked, safe(entry.name), entry.id].join(' · '))
+    return el('section', 'workItem inspectAllRow ' + entry.status,
+      el('strong', '', el('bdi', '', safe(entry.name))),
+      fact(w.inspectAllOutcome, w.inspectAllStatuses[entry.status]),
+      fact(w.savedModelID, entry.id), open)
+  }
+
+  function show(report, offset) {
+    if (!current()) return problem('PLAN_CHANGED')
+    const { counts, entries } = report
+    const end = Math.min(offset + 16, entries.length)
+    sheet(w.report,
+      el('div', 'inspectAllReport',
+        fact(w.drive, driveInfo(drive)),
+        ...Object.entries(counts).map(([key, count]) => fact(w.inspectAllStatuses[key], count)),
+        el('p', 'muted', w.inspectAllHistory),
+        el('p', '', format('savedRange', { start: offset + 1, end, total: entries.length })),
+        ...entries.slice(offset, end).map(outcome)),
+      actions(close(),
+        offset ? button(w.savedPrevious, () => show(report, offset - 16), 'inspectAllPrevious') : null,
+        end < entries.length ? button(w.savedNext, () => show(report, end), 'inspectAllNext') : null))
+  }
+
+  sheet(w.inspectAll,
+    el('div', 'inspectAllReview',
+      fact(w.drive, driveInfo(drive)),
+      fact(w.inspectAllCount, scope.copies.size),
+      fact(w.modelFilesSize, bytes(scope.total)),
+      el('p', '', w.inspectAllScope),
+      warning(w.inspectAllOverhead)),
+    actions(cancel, start))
+  cancel.focus({ preventScroll: true })
+}
+
 export function inventory({ models, groups }) {
   const names = new Map()
   const suffixes = new Set()

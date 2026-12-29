@@ -256,7 +256,7 @@ enum Cmd {
     Check {
         #[arg(long,conflicts_with_all=["model","drill","quick","no_repair","from","restore_to"])]
         sources: bool,
-        #[arg(required_unless_present_any=["drill","sources"])]
+        #[arg(required_unless_present_any=["drill","sources","no_repair"])]
         model: Option<String>,
         #[arg(long,conflicts_with_all=["model","no_repair","quick","from","restore_to"])]
         drill: bool,
@@ -2129,10 +2129,17 @@ fn quick_result(q: QuickInspection) -> (u8, Value) {
     (0, success("check", json!(q), &[]))
 }
 #[cfg(any(unix, windows))]
-fn inspection_error(scan: Inspection, fault: Fault) -> (u8, Value) {
+fn inspection_report(report: InspectionReport) -> (u8, Value) {
+    match report.fault() {
+        Some(fault) => inspection_error(json!(report), fault),
+        None => (0, success("check", json!(report), &[])),
+    }
+}
+#[cfg(any(unix, windows))]
+fn inspection_error(scan: Value, fault: Fault) -> (u8, Value) {
     let (code, mut e) = error("check", fault);
     if let Some(obj) = e.get_mut("error").and_then(Value::as_object_mut) {
-        obj.insert("inspection".into(), json!(scan));
+        obj.insert("inspection".into(), scan);
     }
     (code, e)
 }
@@ -2595,7 +2602,7 @@ fn run_cli() -> ExitCode {
         }
         #[cfg(windows)]
         if let Some(Cmd::Check {
-            model: Some(model),
+            model,
             no_repair,
             from,
             restore_to,
@@ -2621,12 +2628,15 @@ fn run_cli() -> ExitCode {
                 return Err(Fault::Unsupported);
             }
             let root = o.vault.as_deref().ok_or(Fault::Invalid)?;
+            let Some(model) = model else {
+                return Ok(inspection_report(portable_inspect_all(root)?));
+            };
             if *quick {
                 return Ok(quick_result(portable_quick(root, model)?));
             }
             let scan = portable_inspect(root, model)?;
             let fault = scan.fault().ok_or(Fault::UnknownIdentity)?;
-            return Ok(inspection_error(scan, fault));
+            return Ok(inspection_error(json!(scan), fault));
         }
         #[cfg(any(unix, windows))]
         if let Some(Cmd::Recovery {

@@ -48,10 +48,10 @@ const BLOCKED: u32 = FILE_ATTRIBUTE_DEVICE
     | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
     | FILE_ATTRIBUTE_RECALL_ON_OPEN;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct Id(u64, u64);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct Stamp {
     id: Id,
     pub(crate) len: u64,

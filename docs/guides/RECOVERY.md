@@ -11,6 +11,7 @@
 **In this guide**
 
 - [Prepare for recovery](#prepare-for-recovery)
+- [Check every model on a drive](#check-every-model-on-a-drive)
 - [Inspect a model before deciding whether to trust it](#inspect-a-model-before-deciding-whether-to-trust-it)
 - [Confirm one model in a fresh profile](#confirm-one-model-in-a-fresh-profile)
 - [Preserve extra bytes before recovery](#preserve-extra-bytes-before-recovery)
@@ -42,6 +43,25 @@ rlq recovery verify /other/private/evidence
 Keep the **SHA-256 of identity.json** separately from both the vault and the evidence folder. You can use it to [confirm the model on a new computer](#confirm-one-model-in-a-fresh-profile). Keep a trusted copy of the [recovery utility](#build-the-recovery-utility) too. A signature or inventory stored only on the same drive cannot tell you who supplied it.
 
 The estimate rounds file sizes up to whole allocation units. Use a fresh preview for older plans. If an export stops early, it may leave a folder named after the operation ID. Verify any final folder separately before relying on it.
+
+## Check every model on a drive
+
+In the Mac gallery, select the drive, open **Check and repair** and choose **Check all models**. Review the drive and copy count, then choose **Start check**. This includes copies hidden by filters. Keep the drive connected while Reliquary reads the model files, records and recovery data. Large collections can take hours.
+
+In the CLI, replace the example path with your vault folder and leave out the model name.
+
+```sh
+rlq --offline --vault "/Volumes/Travel/My Vault" check --no-repair
+```
+
+Each saved copy has its own result and model ID, even when two copies have identical content. The check leaves trash, files, trust settings and saved check history alone.
+
+- **Exit 0** means all copies passed with confirmed identities.
+- **Exit 3** means there were no live models to check in an empty vault.
+- **Exit 4** means the files matched but at least one identity still needs [independent confirmation](#inspect-a-model-before-deciding-whether-to-trust-it). Windows read-only checks cannot confirm identities.
+- **Exit 6** means you should read the diagnostic before proceeding. For a damaged copy, open that result and choose **Check files**, or run `rlq check MODEL --no-repair` with its ID and the same vault. Preserve the originals before considering repairs.
+
+If the drive changes or a read fails, wait until the drive is stable and repeat the check. An incomplete scan cannot tell you which other copies are healthy.
 
 ## Inspect a model before deciding whether to trust it
 

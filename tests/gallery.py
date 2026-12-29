@@ -69,6 +69,11 @@ with tempfile.TemporaryDirectory() as tmp:
         assert data["groups"][0]["at_risk"]
         model = data["models"][0]["id"]
         assert not send("inspect", model=model)["issue"]
+        send("inspectall", drive=model, error="PLAN_CHANGED")
+        send("inspectall", drive=drive, model=model, error="INVALID_INPUT")
+        assert send("inspectall", drive=drive) == dict(vault_id=drive, checks=[
+            dict(model_id=model, content_id=data["models"][0]["content_id"], status="verified")
+        ])
         # Recovery records are a separately approved offline export. Only
         # the native picker supplies the parent. A preview cannot create it.
         records = dict(folder=str(root), model=model)
@@ -269,6 +274,9 @@ with tempfile.TemporaryDirectory() as tmp:
         saved = [path.read_bytes() for path in indexes]
         for path in indexes:
             path.write_bytes(b"invalid")
+        report = send("inspectall", drive=drive)
+        assert {item["model_id"]: item["status"] for item in report["checks"]} == {
+            model:"damaged", willow:"verified"}
         scan = send("inspect", model=model)["scan"]
         assert scan["damaged_blocks"] is None and scan["missing_blocks"] is None
         assert scan["repair_blocks_damaged"] is None and scan["repair_candidate"]

@@ -349,7 +349,27 @@ impl Inventory {
     }
 }
 
+/// Temporary file identities for a read-only inspection, including missing,
+/// damaged and unconfirmed members. This is not proof of integrity or trust.
+#[derive(PartialEq, Eq)]
+pub struct InspectionSnapshot(String);
+
+pub fn inspection_snapshot(dir: &Directory) -> Result<InspectionSnapshot> {
+    let meta = observations(dir)?;
+    let tree = Tree::open(dir)?;
+    let snapshot = stamp_digest(dir, &meta, &tree)?;
+    tree.stable()?;
+    ensure(meta == observations(dir)?)?;
+    dir.verify()?;
+    Ok(InspectionSnapshot(snapshot))
+}
+
 impl Check {
+    /// Compare the files observed by the full scan without granting reuse.
+    pub fn matches_snapshot(&self, expected: &InspectionSnapshot) -> bool {
+        self.snapshot == expected.0
+    }
+
     /// Reconcile a completed scan after reading input headers.
     pub fn verify_snapshot(&self, vault: &Vault, local: &Directory, dir: &Directory) -> Result<()> {
         ensure(self.intact())?;

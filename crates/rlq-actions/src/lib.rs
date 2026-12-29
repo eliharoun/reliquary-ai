@@ -485,6 +485,24 @@ pub fn portable_quick(path: &std::path::Path, selector: &str) -> Result<QuickIns
     })
 }
 
+/// Inspect every live model without consulting local trust or writing history.
+/// A failed read or inventory recheck invalidates the entire report.
+#[cfg(any(unix, windows))]
+pub fn portable_inspect_all(path: &std::path::Path) -> Result<InspectionReport> {
+    export_path(path.to_str().ok_or(Fault::Invalid)?)?;
+    let drive = rlq_vault::inventory_unconfirmed(path).map_err(evidence_error)?;
+    let mut checks = Vec::new();
+    checks
+        .try_reserve_exact(drive.records().len())
+        .map_err(|_| Fault::Storage)?;
+    drive
+        .visit_stable_checks(|entry, check| {
+            checks.push(inspection(unconfirmed_model(entry), &check));
+        })
+        .map_err(evidence_error)?;
+    InspectionReport::new(checks)
+}
+
 #[cfg(any(unix, windows))]
 pub fn portable_inspect(path: &std::path::Path, selector: &str) -> Result<Inspection> {
     let (drive, model) = selected_record(path, selector)?;

@@ -3832,6 +3832,229 @@
     "title": "Inspection",
     "type": "object"
   },
+  "inspection_report": {
+    "$defs": {
+      "AffectedFile": {
+        "properties": {
+          "actual_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "expected_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/$defs/FileReason"
+          }
+        },
+        "required": [
+          "path",
+          "expected_bytes",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "FileReason": {
+        "enum": [
+          "missing",
+          "short",
+          "long",
+          "changed"
+        ],
+        "type": "string"
+      },
+      "Inspection": {
+        "properties": {
+          "affected_files": {
+            "items": {
+              "$ref": "#/$defs/AffectedFile"
+            },
+            "type": "array"
+          },
+          "altered": {
+            "type": "boolean"
+          },
+          "damaged_blocks": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "index_valid": {
+            "items": {
+              "type": "boolean"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "intact": {
+            "type": "boolean"
+          },
+          "integrity_matches": {
+            "type": "boolean"
+          },
+          "lengths_changed": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "long_files": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "missing_blocks": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "model": {
+            "$ref": "#/$defs/Model"
+          },
+          "omitted_files": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "record_sha256": {
+            "type": "string"
+          },
+          "repair_blocks_damaged": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "repair_candidate": {
+            "description": "The scan permits a repair preview. Space, permissions and approval still apply.",
+            "type": "boolean"
+          },
+          "seal_issues": {
+            "items": {
+              "$ref": "#/$defs/SealIssue"
+            },
+            "type": "array"
+          },
+          "unexpected_files": {
+            "type": "boolean"
+          },
+          "vault_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "seal_issues",
+          "index_valid",
+          "repair_candidate",
+          "affected_files",
+          "omitted_files",
+          "unexpected_files",
+          "vault_id",
+          "fingerprint",
+          "record_sha256",
+          "integrity_matches",
+          "model",
+          "intact",
+          "long_files",
+          "altered",
+          "lengths_changed"
+        ],
+        "type": "object"
+      },
+      "Model": {
+        "properties": {
+          "confirmed": {
+            "type": "boolean"
+          },
+          "content_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "location",
+          "content_id",
+          "total_bytes",
+          "confirmed"
+        ],
+        "type": "object"
+      },
+      "SealIssue": {
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/$defs/SealStatus"
+          }
+        },
+        "required": [
+          "path",
+          "status"
+        ],
+        "type": "object"
+      },
+      "SealStatus": {
+        "enum": [
+          "missing",
+          "altered",
+          "failed",
+          "unverified"
+        ],
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "Full read-only results for every live model in one connected vault.",
+    "properties": {
+      "checks": {
+        "items": {
+          "$ref": "#/$defs/Inspection"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "checks"
+    ],
+    "title": "InspectionReport",
+    "type": "object"
+  },
   "journal": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {

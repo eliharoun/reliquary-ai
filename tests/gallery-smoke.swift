@@ -1658,6 +1658,61 @@ func smoke(_ host: Host) {
     if(one('.portDefault') || one('.gatewayPort').value!=='8642')throw Error('port default not restored')
     await cancelSetting()
     """
+  let inspectAll = """
+    const driveID=one('.driveRow').textContent.match(/[a-f0-9-]{36}/)?.[0]
+    click('[data-page=checks]')
+    await wait(()=>one('.inspectAll'))
+    const copies=Array.from(document.querySelectorAll('.checks .tile'),tile=>({
+      name:tile.querySelector('.model').textContent,id:tile.dataset.id
+    }))
+    const damaged=copies.find(copy=>copy.name==='luna')
+    if(!damaged||copies.length!==4)throw Error('expected four live copies')
+    const filter=one('input[type=search]')
+    filter.value='cedar'
+    filter.dispatchEvent(new Event('input'))
+    if(document.querySelectorAll('.checks .tile').length!==1||one('.model').textContent!=='cedar')
+      throw Error('failed to hide damaged model')
+    const review=async()=>{
+      click('.inspectAll')
+      await wait(()=>one('.inspectAllReview'))
+      const text=one('.inspectAllReview').textContent
+      const facts=Array.from(document.querySelectorAll('.inspectAllReview .fact bdi'),b=>b.textContent)
+      if(document.activeElement!==one('.cancelInspectAll')||!text.includes('Travel')||
+        !driveID||!text.includes(driveID)||!facts.includes('4')||!text.includes('20.5')||one('.inspectAllReport'))
+        throw Error('whole drive review missing or not cancel-first')
+    }
+    await review()
+    click('.cancelInspectAll')
+    await wait(()=>!one('dialog[open]'))
+    await review()
+    click('.startInspectAll')
+    await wait(()=>one('.inspectAllReport'))
+    const results=Array.from(document.querySelectorAll('.inspectAllRow'))
+    if(results.length!==copies.length||!results[0].classList.contains('damaged')||
+      one('.runCheck')||one('.providerCheck')||one('.recoverModel'))
+      throw Error('unexpected results or action for a mixed drive')
+    for(const copy of copies){
+      const row=results.find(r=>r.textContent.includes(copy.id))
+      if(!row?.textContent.includes(copy.name)||!row.querySelector('.openChecked')||
+        !row.classList.contains(copy===damaged?'damaged':'verified'))
+        throw Error('missing or misclassified model '+copy.name)
+    }
+    click('.inspectAllRow.damaged .openChecked')
+    await wait(()=>one('.inspectSaved'))
+    if(!one('dialog .identity').textContent.includes(damaged.id))throw Error('wrong model opened')
+    click('.inspectSaved')
+    await wait(()=>one('.recoverModel'))
+    const details=one('dialog').textContent
+    if(!details.includes(damaged.id)||!details.includes('Truncated file')||
+      !details.includes('files/weights.bin')||one('.runCheck')||one('.providerCheck'))
+      throw Error('damaged copy detail mismatch')
+    click('dialog .actions button:first-child')
+    await wait(()=>!one('dialog[open]'))
+    if(!filter.isConnected||filter.value!=='cedar'||document.querySelectorAll('.checks .tile').length!==1)
+      throw Error('whole drive inspection changed the current filter')
+    filter.value=''
+    filter.dispatchEvent(new Event('input'))
+    """
   let flows = inspectHistory + """
 
     let blocked=false
@@ -2092,12 +2147,17 @@ func smoke(_ host: Host) {
               check(profile) {
                 // Changing future history preferences must leave saved conversations intact.
                 guard (try? Data(contentsOf: saved)) == before, savedDate() == modified else { exit(8) }
-                check("click('[data-page=models]');" + flows) {
-                  try? host.input.fileHandleForWriting.close()
-                  host.process.waitUntilExit()
-                  guard host.process.terminationStatus == 0 else { exit(4) }
-                  print("Native gallery checks passed")
-                  exit(0)
+                let start = observedOperations.count
+                check(inspectAll) {
+                  guard Array(observedOperations.dropFirst(start)) == ["inspectall", "inspect"]
+                  else { print(observedOperations.dropFirst(start)); exit(10) }
+                  check("click('[data-page=models]');" + flows) {
+                    try? host.input.fileHandleForWriting.close()
+                    host.process.waitUntilExit()
+                    guard host.process.terminationStatus == 0 else { exit(4) }
+                    print("Native gallery checks passed")
+                    exit(0)
+                  }
                 }
               }
             }

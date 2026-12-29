@@ -359,6 +359,9 @@ enum Request {
         #[serde(default, deserialize_with = "selected_value")]
         donors: Option<String>,
     },
+    Inspectall {
+        drive: String,
+    },
     Inspect {
         model: String,
     },
@@ -1350,6 +1353,28 @@ impl Session {
                         from: ids.into_iter().map(path).collect::<Result<_>>()?,
                     },
                 )
+            }
+            Request::Inspectall { drive } => {
+                if self.selected.as_deref() != Some(&drive) {
+                    return Err(Fault::Changed);
+                }
+                let report = self.connected_context(&drive)?.inspect_all()?;
+                self.connected_context(&drive)?;
+                let mut rows = Vec::new();
+                for scan in report.checks {
+                    if scan.vault_id != drive {
+                        return Err(Fault::Changed);
+                    }
+                    let status = match scan.fault() {
+                        None => "verified",
+                        Some(Fault::UnknownIdentity) => "unconfirmed",
+                        Some(Fault::Altered) => "altered",
+                        Some(Fault::Damage | Fault::LongFiles) => "damaged",
+                        Some(fault) => return Err(fault),
+                    };
+                    rows.push(json!({"model_id":scan.model.id,"content_id":scan.model.content_id,"status":status}));
+                }
+                return Ok(json!({"vault_id":drive,"checks":rows}));
             }
             Request::Inspect { model } => {
                 let scan = self.current()?.inspect(&model)?;

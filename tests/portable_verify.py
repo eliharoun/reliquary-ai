@@ -114,6 +114,36 @@ def windows_fit(root, build, env, snapshot):
         invoke("--remember", "--vault", vault, status=2)
 
 
+def windows_full_checks(root, build, env, snapshot, status, fault):
+    vault = root / "vault"
+    for alias in ("rlq.exe", "reliquary.exe"):
+        def check(*args, code=status):
+            before = snapshot()
+            result = subprocess.run([(build / alias).resolve(), "--vault", vault, "--json",
+                                     "check", "--no-repair", *args], cwd=root, env=env,
+                                    capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+            assert result.returncode == code, (args, result.returncode, result.stdout[:400])
+            assert snapshot() == before and b"private_" not in result.stdout + result.stderr
+            response = json.loads(result.stdout)
+            assert not response["ok"] and response["action"] == "check"
+            return response["error"]
+
+        error = check()
+        assert error["code"] == fault
+        if status == 3:
+            assert "inspection" not in error
+            continue
+        row, = error["inspection"]["checks"]
+        assert row == check("sample")["inspection"]
+        assert not row["intact"] and not row["model"]["confirmed"] and not row["repair_candidate"]
+        assert row["integrity_matches"] == (status == 4)
+        if status == 4:
+            for flag in ("--yes", "--dry-run", "--permanently"):
+                check(flag, code=2)
+        else:
+            assert row["damaged_blocks"] == 1 and row["repair_blocks_damaged"] == 2
+
+
 def exercise(root, build):
     model, proof = sample(root)
     binary = "rlq-recover.exe" if os.name == "nt" else "rlq-recover"
@@ -151,6 +181,11 @@ def exercise(root, build):
         journal.mkdir()
         (journal / "2026-01.jsonl").write_bytes(b"private_fragment")
         (journal / "2026-02.jsonl").write_bytes(b"private_line\n")
+        windows_full_checks(root, build, env, snapshot, 4, "IDENTITY_UNCONFIRMED")
+        hidden = root / "detached"
+        model.parent.rename(hidden)
+        windows_full_checks(root, build, env, snapshot, 3, "NOT_FOUND")
+        hidden.rename(model.parent)
         blocked = run("restore", *args, "--to", root / "new", "--yes", code=2)
         assert blocked["code"] == "UNSUPPORTED"
         before = snapshot()
@@ -241,6 +276,8 @@ def exercise(root, build):
         assert b"Window 0  Missing blocks 1" in plain
 
     shortage(model)
+    if os.name == "nt":
+        windows_full_checks(root, build, env, snapshot, 6, "DAMAGED")
     for name in ["index.bin", "index.copy.bin"]:
         (model / "repair" / name).write_bytes(b"broken")
     shortage(*args)

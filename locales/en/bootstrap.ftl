@@ -30,7 +30,7 @@ help = Reliquary AI · Local model archives
     list [MODEL] --verify-backup VAULT_ID [--verify-backup VAULT_ID ...]
                                Read and check both copies now.
     check MODEL --quick        Compare file details with the last full check.
-    check MODEL --no-repair    Check all saved bytes without writing.
+    check [MODEL] --no-repair  Check one or all models without writing.
     check MODEL                Review repairs before choosing to apply them.
     copy DRIVE [--model ID]    Back up all sealed models or one selected model.
 
@@ -176,7 +176,7 @@ help-windows = Reliquary AI · Windows (experimental, read-only)
     Fit estimates use unconfirmed headers and never run a model.
     rlq --vault DRIVE check MODEL --quick
     Quick checks compare file sizes without a previous full check.
-    rlq --vault DRIVE check MODEL --no-repair
+    rlq --vault DRIVE check [MODEL] --no-repair
     Matching files return exit 4 until you verify independent evidence.
     rlq --vault DRIVE check --drill
     Reads all models offline. No launch or trust proof. Returns exit 6.

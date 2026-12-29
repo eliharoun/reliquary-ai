@@ -74,6 +74,14 @@ impl<'a> Tree<'a> {
     pub(crate) fn stable(&self) -> Result<()> {
         ensure(self.files == Self::open(self.dir)?.files)
     }
+    // Ephemeral comparison only. Stream the sorted names and stamps so an
+    // aggregate scan retains a single fixed-size value per model.
+    fn fingerprint(&self, meta: &[Option<Stamp>]) -> Result<blake3::Hash> {
+        let mut hash = blake3::Hasher::new();
+        serde_json::to_writer(&mut hash, &(self.dir.identity(), meta, &self.files))
+            .map_err(|_| BAD)?;
+        Ok(hash.finalize())
+    }
 }
 impl Snapshot for Tree<'_> {
     fn payload_names(&self) -> std::result::Result<BTreeSet<String>, scan::Error> {
@@ -376,6 +384,10 @@ pub(crate) fn read_reference(
 
 /// Use only the adjacent descriptor for integrity inspection. No trust or repair authority.
 pub fn inspect_model(path: &std::path::Path) -> Result<Check> {
+    inspect_model_inner(path, None)
+}
+
+fn inspect_model_inner(path: &std::path::Path, expected: Option<blake3::Hash>) -> Result<Check> {
     let leaf = path.file_name().and_then(|n| n.to_str()).ok_or(BAD)?;
     let group = path.parent().ok_or(BAD)?;
     let slug = group.file_name().and_then(|n| n.to_str()).ok_or(BAD)?;
@@ -400,6 +412,9 @@ pub fn inspect_model(path: &std::path::Path) -> Result<Check> {
     let start = observations(&dir)?;
     let (reference, replicas) = read_reference(&dir, id, field("public_key")?, None)?;
     let tree = Tree::open(&dir)?;
+    if let Some(expected) = expected {
+        ensure(tree.fingerprint(&start)? == expected)?;
+    }
     let sums = limited(&dir, "SHA256SUMS", 16 << 20)?;
     let report = reference.check(
         &tree,

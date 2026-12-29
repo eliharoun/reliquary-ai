@@ -1346,6 +1346,45 @@ pub enum SealStatus {
     Unverified,
 }
 
+/// Full read-only results for every live model in one connected vault.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct InspectionReport {
+    pub checks: Vec<Inspection>,
+}
+
+impl InspectionReport {
+    #[cfg(any(unix, windows))]
+    pub(crate) fn new(mut checks: Vec<Inspection>) -> Result<Self> {
+        let first = checks.first().ok_or(Fault::Missing)?;
+        if checks.iter().any(|row| row.vault_id != first.vault_id) {
+            return Err(Fault::Changed);
+        }
+        checks.sort_unstable_by(|a, b| a.model.id.cmp(&b.model.id));
+        if checks
+            .windows(2)
+            .any(|pair| matches!(pair, [a,b] if a.model.id == b.model.id))
+        {
+            return Err(Fault::Damage);
+        }
+        Ok(Self { checks })
+    }
+
+    pub fn fault(&self) -> Option<Fault> {
+        if self.checks.is_empty() {
+            return Some(Fault::Missing);
+        }
+        self.checks
+            .iter()
+            .filter_map(Inspection::fault)
+            .max_by_key(|f| match f {
+                Fault::Altered => 3,
+                Fault::Damage => 2,
+                Fault::LongFiles => 1,
+                _ => 0,
+            })
+    }
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Inspection {
     pub seal_issues: Vec<SealIssue>,
@@ -1426,7 +1465,7 @@ impl From<rlq_vault::fsx::JournalHealth> for JournalReport {
     }
 }
 pub fn schemas() -> serde_json::Value {
-    serde_json::json!({"backup_report":schemars::schema_for!(BackupReport),"journal":schemars::schema_for!(JournalReport),"evidence":schemars::schema_for!(BTreeMap<String,FileEvidence>),"ask_reply":crate::reply_schema(),"shrink":schemars::schema_for!(ShrinkCheck),"space_plan":schemars::schema_for!(SpacePlan),"drill":schemars::schema_for!(Drill),"provider_review":schemars::schema_for!(ProviderReview),"run":schemars::schema_for!(RunCheck),"device_inventory":schemars::schema_for!(DeviceInventory),"fit":schemars::schema_for!(FitReport),"checks":schemars::schema_for!(Vec<HistoricalCheck>),"unfinished":schemars::schema_for!(Vec<Unfinished>),"discovery":schemars::schema_for!(Discovery),"protection":schemars::schema_for!(Vec<Protection>),"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection":schemars::schema_for!(Inspection)})
+    serde_json::json!({"backup_report":schemars::schema_for!(BackupReport),"journal":schemars::schema_for!(JournalReport),"evidence":schemars::schema_for!(BTreeMap<String,FileEvidence>),"ask_reply":crate::reply_schema(),"shrink":schemars::schema_for!(ShrinkCheck),"space_plan":schemars::schema_for!(SpacePlan),"drill":schemars::schema_for!(Drill),"provider_review":schemars::schema_for!(ProviderReview),"run":schemars::schema_for!(RunCheck),"device_inventory":schemars::schema_for!(DeviceInventory),"fit":schemars::schema_for!(FitReport),"checks":schemars::schema_for!(Vec<HistoricalCheck>),"unfinished":schemars::schema_for!(Vec<Unfinished>),"discovery":schemars::schema_for!(Discovery),"protection":schemars::schema_for!(Vec<Protection>),"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection_report":schemars::schema_for!(InspectionReport),"inspection":schemars::schema_for!(Inspection)})
 }
 
 use std::collections::BTreeMap;
