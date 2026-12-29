@@ -53,6 +53,9 @@ help = Reliquary AI · Local model archives
     import-ollama MODEL --provider-folder PATH --dry-run
                                Review an import to local Ollama.
     run MODEL --dry-run        Verify the model and inspect launch eligibility.
+    run MODEL --engine lmstudio --provider-folder PATH --check-loaded
+                               Check a publisher/model folder with one GGUF.
+                               Ask before reading the service list. No chat.
     fit --remember             Compare and remember this computer locally.
     fit [MODEL]                Estimate memory. Try --on "32GB Mac".
                                --context sets the number of tokens.
@@ -423,6 +426,9 @@ provider-unchecked = No provider folder was checked.
 provider-link = A linked import would need the drive to stay connected.
 provider-cost = Estimated additional weight storage
 provider-preview = Preview only. Provider installation and compatibility are unverified. Nothing was imported or run.
+lmstudio-loaded-review = Read the model list from LM Studio at the address above? This sends no model name, files or chat messages. Verify the service independently. Type the address to continue or press Enter to cancel.
+lmstudio-loaded-mismatch = Could not confirm one loaded model. Choose a publisher/model folder containing only the matching GGUF and check the loaded model key, file size and context.
+lmstudio-loaded-result = LM Studio reports one loaded model with the expected key, format, size and context. The service does not confirm the loaded file checksum or whether inference is local. Chat remains disabled.
 run-runtime = No compatible runtime has been verified. Check the engine inventory.
 chat-title = Private chat
 chat-send = Send

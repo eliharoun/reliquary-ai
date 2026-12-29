@@ -5,6 +5,7 @@
 These optional integrations are separate from archiving. A local provider can log or forward a request. Check the service, endpoint and permissions before sharing questions or inventory. Keep model files and responses untrusted.
 
 - [Compare a provider weight without importing it](#compare-a-provider-weight-without-importing-it)
+- [Check what LM Studio reports as loaded](#check-what-lm-studio-reports-as-loaded)
 - [Import into local Ollama](#import-into-local-ollama)
 - [Chat with an already loaded Ollama import](#chat-with-an-already-loaded-ollama-import)
 - [Ask a local provider](#ask-a-local-provider)
@@ -35,6 +36,18 @@ only. On Apple Silicon an Ollama preview also checks the CLI in
 `/Applications/Ollama.app` against the exact build tested with an isolated
 import. A match shows `tested_cli_version`. This check never starts Ollama,
 connects to a server or authorizes an import. Use the separate command below to request an import.
+
+## Check what LM Studio reports as loaded
+
+With the HTTPS build on macOS or Linux, select a confirmed chat GGUF and a separate provider folder named `publisher/model` containing only that matching GGUF. Start your trusted LM Studio server separately. Replace `MODEL` and the folder below.
+
+```sh
+rlq run MODEL --engine lmstudio --provider-folder /path/to/publisher/model --check-loaded
+```
+
+Check the model ID and address, then type `127.0.0.1:1234` to allow a single read of the [LM Studio model list](https://lmstudio.ai/docs/developer/rest/list). Press Enter to cancel. You can first add `--dry-run` to limit the check to local files. The live check requires interactive approval and refuses offline mode.
+
+Reliquary AI compares the local file with your archive and checks the reported publisher, model key, format, size and loaded context. If necessary, specify the loaded context with `--context 4096`, substituting your token count. The server does not attest the loaded file’s digest. [LM Link can serve requests remotely](https://lmstudio.ai/docs/developer/core/lmlink) even through a local address. This check sends no prompts, loads no weights and leaves chat disabled.
 
 ## Import into local Ollama
 

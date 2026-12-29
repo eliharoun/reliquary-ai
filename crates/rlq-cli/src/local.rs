@@ -1206,6 +1206,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             connected_drive,
             provider_folder,
             provider_item,
+            check_loaded,
         }) => {
             *action = "run";
             if browser
@@ -1220,6 +1221,40 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             }
             if stored.is_some() || (o.yes && o.dry_run) {
                 return Err(Fault::Invalid);
+            }
+            if check_loaded {
+                if engine.as_deref() != Some("lmstudio") {
+                    return Err(Fault::Invalid);
+                }
+                if !o.dry_run {
+                    #[cfg(not(feature = "https"))]
+                    return Err(Fault::Unsupported);
+                    #[cfg(feature = "https")]
+                    {
+                        if !interactive || !io::stdout().is_terminal() || o.yes {
+                            return Err(Fault::Restricted);
+                        }
+                        let folder = provider_folder.as_deref().ok_or(Fault::Invalid)?;
+                        let mut review = cx
+                            .lmstudio_loaded_review(&model, context, folder, |id, address| {
+                                emit(true, &format!("{id}  {address}"))?;
+                                if line("lmstudio-loaded-review")? != address {
+                                    return Err(Fault::Cancelled);
+                                }
+                                Ok(())
+                            })
+                            .inspect_err(|e| {
+                                if matches!(e, Fault::Unsupported) {
+                                    let _ = emit(true, &t("lmstudio-loaded-mismatch"));
+                                }
+                            })?;
+                        review.run.history = cx.chat_history_enabled(no_history)?;
+                        return Ok((
+                            0,
+                            success("run", json!(review), &[t("lmstudio-loaded-result")]),
+                        ));
+                    }
+                }
             }
             let mut report = match engine.as_deref() {
                 Some(e @ ("ollama" | "lmstudio")) if verify_key.is_none() => {

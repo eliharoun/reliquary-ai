@@ -171,6 +171,9 @@ def trial(root, *, generation=False, pair=False):
         print("One 256 MiB sample across models, checked copy budget and rejection of damaged samples passed")
         return
     assert "drive_read" not in report
+    if sys.argv[1:] == ["--lmstudio-loaded"]:
+        from contracts.lmstudio_loaded import exercise
+        return exercise(root, vault, report, DATA, BIN)
     if sys.argv[1:] == ["--ollama-chat"]:
         from contracts.ollama_chat import exercise
         return exercise(root,vault,run,report,DATA,BIN)

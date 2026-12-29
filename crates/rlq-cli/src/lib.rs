@@ -193,6 +193,8 @@ enum Cmd {
         provider_folder: Option<PathBuf>,
         #[arg(long, requires = "provider_folder")]
         provider_item: Option<String>,
+        #[arg(long, requires = "provider_folder", conflicts_with_all = ["provider_item", "connected_drive", "browser", "verify_key"])]
+        check_loaded: bool,
         #[arg(long, requires = "engine")]
         connected_drive: bool,
         #[arg(long)]

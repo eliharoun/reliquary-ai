@@ -19,6 +19,8 @@ mod engine_release;
 mod engine_remove;
 mod engine_repair;
 mod journal;
+#[cfg(feature = "https")]
+mod lmstudio;
 mod ollama;
 mod resume;
 #[cfg(feature = "https")]

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Check LM Studio loaded metadata with explicit terminal consent · 29 December 2026
+
+D550 passed the synthetic LM Studio loaded-list and provider review tests, including offline refusal, ambiguous listing rejection, changed inputs and no POST. No live provider qualification. See [Integrations](guides/INTEGRATIONS.md).
+
 ## 2.2 • Estimate model and whole-vault memory needs in the gallery · 29 December 2026
 
 D549 reproduced missing fit support and a native numeric-field rejection. Protocol and native checks passed whole-vault estimates, invalid contexts, hypothetical hardware, the 4096-token header limit and a 2048-token GGUF estimate. The profile and model snapshot stayed unchanged. See [Planning](guides/PLANNING.md).

@@ -921,8 +921,15 @@ impl Context {
         folder: Option<&Path>,
         item: Option<&str>,
     ) -> Result<ProviderReview> {
-        self.provider_selection(selector, context, engine, connected, folder, item)
-            .map(|(report, _)| report)
+        self.provider_selection(
+            selector,
+            context,
+            engine,
+            connected,
+            folder.map(|p| (p, None)),
+            item,
+        )
+        .map(|(report, _)| report)
     }
 
     pub(super) fn provider_selection(
@@ -931,7 +938,7 @@ impl Context {
         context: Option<u64>,
         engine: &str,
         connected: bool,
-        folder: Option<&Path>,
+        folder: Option<(&Path, Option<rlq_vault::fsx::Object>)>,
         item: Option<&str>,
     ) -> Result<(ProviderReview, Option<rlq_engine::inputs::InputReview>)> {
         use rlq_engine::provider::{Mode, Preview};
@@ -942,7 +949,7 @@ impl Context {
             _ => return Err(Fault::Invalid),
         };
         let provider = folder
-            .map(|path| -> Result<_> {
+            .map(|(path, expected)| -> Result<_> {
                 let path = host_path(path.to_owned())?;
                 separate(&path, &self.home)?;
                 separate(&path, &self.vault)?;
@@ -952,6 +959,9 @@ impl Context {
                     return Err(Fault::Invalid);
                 }
                 let dir = Directory::absolute(&path)?;
+                if expected.is_some_and(|held| dir.identity() != held) {
+                    return Err(Fault::Changed);
+                }
                 Ok((path, dir))
             })
             .transpose()?;
