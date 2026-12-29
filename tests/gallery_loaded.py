@@ -190,6 +190,8 @@ def exercise(root):
                         send("providerloaded", id=model, drive=drive, model=model, engine=engine,
                              confirmation=address, refuse=True)
                         send("ollamachat", id=model, drive=drive, model=model, confirmation=address, refuse=True)
+                        send("ollamamemory", id=model, drive=drive, model=model, action="load",
+                             confirmation="LOAD " + address, refuse=True)
                         send("ollamaturn", id=model, drive=drive, model=model, prompt="private", refuse=True)
                         continue
                     # No chat may start from another provider or from an
@@ -199,6 +201,11 @@ def exercise(root):
                     if engine == "ollama":
                         start["prompt"] = "private"
                     send("ollamachat", refuse=True, **start)
+                    spent(fields)
+                    fields = preview(engine)
+                    # The inventory phrase cannot authorize changing memory.
+                    memory = {k: v for k, v in fields.items() if k != "engine"}
+                    send("ollamamemory", refuse=True, action="load", **memory)
                     spent(fields)
                     fields = preview(engine)
                     send("cancel")

@@ -78,6 +78,22 @@ fn loopback() -> Result<Client> {
         .map_err(|_| Error::Unavailable)
 }
 
+/// Change residency only for a canonical, locally imported tag. The caller
+/// cannot supply generation text, a URL, or arbitrary runtime options.
+pub fn ollama_memory(import: uuid::Uuid, context: Option<std::num::NonZeroU32>) -> Result<Vec<u8>> {
+    if crate::records::id(&import.to_string()).is_err() || ollama_port() != 11434 {
+        return Err(Error::Restricted);
+    }
+    let tag = format!("reliquary/{import}:latest");
+    let body = match context {
+        Some(n) => {
+            serde_json::json!({"model":tag,"stream":false,"keep_alive":"5m","options":{"num_ctx":n.get()}})
+        }
+        None => serde_json::json!({"model":tag,"stream":false,"keep_alive":0}),
+    };
+    request("http://127.0.0.1:11434/api/generate", Some(&body))
+}
+
 pub fn ollama_running() -> Result<Vec<u8>> {
     request(&format!("http://127.0.0.1:{}/api/ps", ollama_port()), None)
 }

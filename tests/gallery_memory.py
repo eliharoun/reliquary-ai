@@ -1,0 +1,373 @@
+"""Synthetic Ollama residency changes through gallery consent. No live service or inference."""
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import select
+import signal
+import shutil
+import subprocess
+import tempfile
+import threading
+from uuid import UUID
+
+from gallery_chat import ADDRESS
+from gallery_loaded import write_loaded_ollama
+from local_chat import weights
+
+INVENTORY = {"/api/version", "/api/tags", "/api/ps"}
+
+
+@contextmanager
+def memory_server(row, loaded=False):
+    """Own the production loopback port exclusively before starting any client."""
+    class Listener(ThreadingHTTPServer):
+        allow_reuse_port = False
+
+        def handle_error(self, request, client_address):
+            self.calls.append("handler error")
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def api(self, allowed):
+            self.server.calls.append(self.path)
+            forbidden = ("Authorization", "Proxy-Authorization", "Cookie", "X-Api-Key", "Transfer-Encoding")
+            if (self.path not in allowed or self.headers.get("Host") != ADDRESS
+                    or any(h in self.headers for h in forbidden)):
+                self.server.calls.append("unexpected request")
+                self.send_error(400)
+                return False
+            return True
+
+        def reply(self, doc):
+            data = json.dumps(doc).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            if not self.api(INVENTORY):
+                return
+            assert "Content-Length" not in self.headers
+            mode = self.server.mode
+            if self.path == "/api/version":
+                version = dict(version="0.0.0" if mode == "version" else "0.35.1")
+                if mode == "remote-version":
+                    version["remote_host"] = "hidden-sentinel"
+                self.reply(version)
+                return
+            current = row.copy()
+            rows = [current]
+            if self.path == "/api/tags":
+                if mode == "alias-tag":
+                    rows.append(dict(row, name="other"))
+                if mode == "error-tag":
+                    current["error"] = "hidden-sentinel"
+                if mode == "remote-tag":
+                    current["remote_model"] = "hidden-sentinel"
+                if mode == "changed-tag":
+                    current["digest"] = "0" * 64
+                if mode == "missing-tag":
+                    rows = []
+            else:
+                if self.server.during:
+                    self.server.during()
+                if not self.server.loaded:
+                    rows = []
+                    if self.server.lingering:
+                        self.server.lingering -= 1
+                        rows = [current]
+                if mode == "remote":
+                    current["remote_host"] = "hidden-sentinel"
+                if mode == "context":
+                    current["context_length"] += 1
+                if mode == "digest" or (mode == "after-digest" and self.server.transitioned):
+                    current["digest"] = "0" * 64
+            self.reply(dict(models=rows))
+
+        def do_POST(self):
+            if not self.api({"/api/generate"}):
+                return
+            length = int(self.headers["Content-Length"])
+            assert 0 < length < 4096
+            body = json.loads(self.rfile.read(length))
+            self.server.posts.append(body)
+            load = body["keep_alive"] == "5m"
+            expected = dict(model=row["model"], stream=False, keep_alive="5m" if load else 0)
+            if load:
+                expected["options"] = dict(num_ctx=row["context_length"])
+            # Check the exact serialized types too. In Python, False compares equal to 0.
+            assert json.dumps(body, sort_keys=True) == json.dumps(expected, sort_keys=True)
+            assert self.server.loaded is not load
+            mode = self.server.mode
+            if mode != "unchanged":
+                self.server.loaded = load
+            if mode == "delayed-unload" and not load:
+                self.server.lingering = 1
+            self.server.transitioned = True
+            if mode == "stalled":
+                self.server.received.set()
+                self.server.resume.wait(timeout=12)
+                return
+            reply = dict(model=row["model"], done=True, response="", done_reason="load" if load else "unload")
+            if mode == "wrong-model":
+                reply["model"] = "hidden-sentinel"
+            if mode == "wrong-reason":
+                reply["done_reason"] = "stop"
+            if mode == "unfinished":
+                reply["done"] = False
+            if mode == "text":
+                reply["response"] = "hidden-sentinel"
+            if mode == "error":
+                reply["error"] = "hidden-sentinel"
+            self.reply(reply)
+
+    with Listener(("127.0.0.1", 11434), Handler) as server:
+        server.calls, server.posts = [], []
+        server.loaded, server.transitioned = loaded, False
+        server.lingering = 0
+        server.mode, server.during = "valid", None
+        server.received, server.resume = threading.Event(), threading.Event()
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.resume.set()
+            server.shutdown()
+            thread.join()
+            assert set(server.calls) <= INVENTORY | {"/api/generate"}, server.calls
+
+
+def exercise(root):
+    vault, state, store = root / "vault", root / "state", root / "ollama"
+    env = dict(HOME=str(root), RELIQUARY_HOME=str(state))
+
+    def cli(*args):
+        result = subprocess.run(
+            ["target/debug/rlq", "--vault", vault, "--json", "--offline", *args],
+            env=env, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=45,
+        )
+        return json.loads(result.stdout)["data"]
+
+    def snapshot():
+        return {p: (p.lstat().st_ino, p.lstat().st_mtime_ns) for p in root.rglob("*")}
+
+    drive = cli("vault", "create", "--yes")["vault_id"]
+    source = root / "sample"
+    source.mkdir()
+    data = weights()
+    (source / "model.gguf").write_bytes(data)
+    model = cli("add", source, "--source", "folder-chat", "--yes")["model_id"]
+    pin, = state.glob(f"*-{model}.pin")
+    context = 512
+    store.mkdir(mode=0o700)
+    row = write_loaded_ollama(store, model, data, context)
+    binding = dict(drive=drive, model=model)
+    seen = set()
+
+    def fresh(identifier):
+        assert UUID(identifier).version == 7 and str(UUID(identifier)) == identifier
+        assert identifier not in seen
+        seen.add(identifier)
+        return identifier
+
+    def ticket(offer):
+        assert offer == dict(id=offer["id"], address=ADDRESS)
+        return fresh(offer["id"])
+
+    def request(identifier, action="load"):
+        return dict(**binding, id=identifier, action=action, confirmation=action.upper() + " " + ADDRESS)
+
+    with memory_server(row) as server:
+        def run(offline):
+            child_env = dict(env, RELIQUARY_OFFLINE="1") if offline else env
+            with subprocess.Popen(
+                ["target/debug/examples/gallery"], env=child_env,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
+            ) as worker:
+                def send(op, *, refuse=False, metadata=False, post=False, mutation=False, **fields):
+                    before, count, posts = snapshot(), len(server.calls), len(server.posts)
+                    worker.stdin.write((json.dumps(dict(op=op, **fields)) + "\n").encode())
+                    assert select.select([worker.stdout], [], [], 15)[0], (op, server.mode)
+                    line = worker.stdout.readline().decode()
+                    assert "hidden-sentinel" not in line
+                    if op in ("ollamamemory", "ollamachat"):
+                        assert str(root) not in line and row["digest"] not in line
+                    reply = json.loads(line)
+                    if not mutation:
+                        assert snapshot() == before, op
+                    calls = server.calls[count:]
+                    assert len(server.posts) == posts + int(post), (op, server.mode, calls)
+                    assert calls.count("/api/generate") == int(post)
+                    if not metadata and not post:
+                        assert not calls, (op, calls)
+                    if post:
+                        at = calls.index("/api/generate")
+                        assert set(calls[:at]) == INVENTORY, calls
+                        if not refuse:
+                            assert set(calls[at+1:]) == INVENTORY, calls
+                    elif metadata and not refuse:
+                        assert set(calls) == INVENTORY, calls
+                    if refuse:
+                        assert "error" in reply and "result" not in reply, (op, server.mode)
+                        return
+                    assert "result" in reply, (op, server.mode, reply.get("error"))
+                    return reply["result"]
+
+                listing = send("list", drive=drive)
+                assert listing["offline"] is offline and listing["collection"]["id"] == drive
+
+                def inquiry():
+                    found = send("discover", kind="ollama", folder=str(store))
+                    assert len(found["candidates"]) == 1
+                    review = send("providercheck", **binding, engine="ollama", mode="copy", index="0", context=context)
+                    provider = review["report"]["provider"]
+                    assert provider["weight_match"] and provider["tested_cli_version"] == "0.35.1"
+                    if offline:
+                        assert "inquiry" not in review
+                        return None
+                    return ticket(review["inquiry"])
+
+                def change(identifier, action):
+                    loaded = action == "load"
+                    changed = server.loaded != loaded
+                    result = send("ollamamemory", **request(identifier, action), metadata=True, post=changed)
+                    assert server.loaded is loaded and server.lingering == 0
+                    next_id = ticket(result["inquiry"])
+                    assert result == dict(id=identifier, vault_id=drive, model_id=model, context=context,
+                                          loaded=loaded, changed=changed, history=False,
+                                          inquiry=dict(id=next_id, address=ADDRESS))
+                    return next_id
+
+                def spent(identifier):
+                    send("ollamamemory", **request(identifier), refuse=True)
+
+                if offline:
+                    inquiry()
+                    spent(drive)
+                    worker.stdin.close()
+                    assert worker.wait(timeout=10) == 0
+                    return
+
+                for invalid in (dict(action="reload"), dict(action="unload"), dict(confirmation=ADDRESS),
+                                dict(confirmation="LOAD " + ADDRESS + " "), dict(model=drive), dict(drive=model),
+                                dict(id=model), dict(prompt="hidden-sentinel"), dict(keep_alive="1h"),
+                                dict(context=context), dict(url=ADDRESS)):
+                    identifier = inquiry()
+                    send("ollamamemory", **dict(request(identifier), **invalid), refuse=True)
+                    spent(identifier)
+                identifier = inquiry()
+                send("cancel")
+                spent(identifier)
+
+                # Each transition and each verified no-op rotates the consent token.
+                token = change(inquiry(), "unload")
+                token = change(token, "load")
+                token = change(token, "load")
+                server.mode = "delayed-unload"
+                token = change(token, "unload")
+                server.mode = "valid"
+                assert len(server.posts) == 2
+                prior = token
+                token = change(token, "load")
+                spent(prior)
+                spent(token)
+
+                # A new load review can open chat, but cannot submit any prompt.
+                token = change(inquiry(), "unload")
+                token = change(token, "load")
+                chat = send("ollamachat", **binding, id=token, confirmation=ADDRESS, metadata=True)
+                assert chat == dict(id=fresh(chat["id"]), vault_id=drive, model_id=model,
+                                    turn=0, context=context, history=False)
+                send("cancel")
+                spent(token)
+
+                for mode in ("version", "remote-version", "remote-tag", "alias-tag", "error-tag",
+                             "changed-tag", "missing-tag", "remote", "digest", "context"):
+                    identifier = inquiry()
+                    server.mode = mode
+                    send("ollamamemory", **request(identifier, "unload"), metadata=True, refuse=True)
+                    server.mode = "valid"
+                    spent(identifier)
+
+                held = root / "revoked"
+                manifest = store / "manifests/registry.ollama.ai/reliquary" / model / "latest"
+                for target in (pin, manifest):
+                    identifier = inquiry()
+                    target.rename(held)
+                    try:
+                        shutil.copy2(held, target)
+                        send("ollamamemory", **request(identifier, "unload"), metadata=True, refuse=True)
+                    finally:
+                        held.replace(target)
+                    spent(identifier)
+
+                identifier = inquiry()
+                server.during = lambda: pin.rename(held)
+                try:
+                    send("ollamamemory", **request(identifier, "unload"), metadata=True, refuse=True, mutation=True)
+                    assert held.exists()
+                finally:
+                    server.during = None
+                    if held.exists():
+                        held.rename(pin)
+                spent(identifier)
+
+                identifier = inquiry()
+                server.during = lambda: store.chmod(0o755)
+                try:
+                    send("ollamamemory", **request(identifier, "unload"), metadata=True, refuse=True, mutation=True)
+                    assert store.stat().st_mode & 0o077
+                finally:
+                    server.during = None
+                    store.chmod(0o700)
+                spent(identifier)
+
+                # Absence from both lists must never authorize a pull or a load.
+                identifier = inquiry()
+                server.loaded, server.mode = False, "missing-tag"
+                send("ollamamemory", **request(identifier), metadata=True, refuse=True)
+                server.mode = "valid"
+                spent(identifier)
+
+                # A successful POST is insufficient without a valid reply and verified state.
+                for mode in ("wrong-model", "wrong-reason", "unfinished", "text", "error", "unchanged", "after-digest"):
+                    identifier = inquiry()
+                    server.mode, server.loaded, server.transitioned = mode, False, False
+                    send("ollamamemory", **request(identifier), post=True, refuse=True)
+                    server.mode = "valid"
+                    spent(identifier)
+                # Cancelling after dispatch cannot undo a provider change.
+                # Drop the ticket, send no retry and require a new observation.
+                identifier = inquiry()
+                server.mode, server.loaded = "stalled", False
+                count = len(server.posts)
+                worker.stdin.write((json.dumps(dict(op="ollamamemory", **request(identifier))) + "\n").encode())
+                assert server.received.wait(timeout=10)
+                worker.send_signal(signal.SIGUSR1)
+                try:
+                    assert select.select([worker.stdout], [], [], 4)[0]
+                    assert "error" in json.loads(worker.stdout.readline())
+                finally:
+                    server.resume.set()
+                assert server.loaded and len(server.posts) == count + 1
+                server.mode = "valid"
+                spent(identifier)
+                worker.stdin.close()
+                assert worker.wait(timeout=10) == 0
+
+        run(True)
+        assert not server.calls
+        run(False)
+        assert not (state / "chat-history").exists()
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        exercise(Path(tmp).resolve())
+    print("Gallery Ollama load, unload, state rechecks, chat handoff, trust and replay passed")

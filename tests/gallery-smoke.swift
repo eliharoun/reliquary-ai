@@ -388,6 +388,87 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--ollama-memory" {
+    check("""
+      await wait(()=>one('.tile'))
+      click('.cover')
+      click('.providerCheck')
+      const address='127.0.0.1:11434'
+      const enter=(selector,value)=>{
+        const field=one(selector)
+        field.value=value
+        field.dispatchEvent(new Event('input'))
+      }
+      const review=async()=>{
+        await wait(()=>one('.providerSubmit'))
+        if(one('.providerEngine').value!=='ollama')throw Error('unexpected provider')
+        enter('.providerTokens','512')
+        click('.providerFolder')
+        await wait(()=>one('.providerCandidate'))
+        if(document.querySelectorAll('.providerCandidate').length!==1)throw Error('ambiguous provider fixture')
+        click('.providerCandidate')
+        await wait(()=>one('.providerResults'))
+        if(!one('.providerMatch')||!one('.ollamaMemoryManage'))throw Error('matched tested provider required')
+        click('.ollamaMemoryManage')
+        await wait(()=>one('.ollamaMemoryReview'))
+        const text=one('.ollamaMemoryReview').textContent
+        for(const value of [modelID,storePath,address,'512']){
+          if(!text.includes(value))throw Error('incomplete memory review')
+        }
+        if(document.activeElement!==one('.ollamaMemoryCancel')||!one('.ollamaMemoryApply').disabled||
+          !one('.ollamaMemoryConfirmation').disabled||!one('input.ollamaLoad[type=radio]')||
+          !one('input.ollamaUnload[type=radio]')||
+          one('.ollamaLoad').checked||one('.ollamaUnload').checked||one('.ollamaMemoryConfirmation').value)
+          throw Error('memory review must default to cancel without preselection')
+      }
+      const confirm=(action)=>{
+        const field='.ollamaMemoryConfirmation'
+        const apply=one('.ollamaMemoryApply')
+        click(action==='LOAD'?'.ollamaLoad':'.ollamaUnload')
+        if(!apply.disabled||one(field).disabled||one(field).value)throw Error('memory selection was not reset')
+        enter(field,address)
+        if(!apply.disabled)throw Error('endpoint without action accepted')
+        enter(field,action+' '+address+'0')
+        if(!apply.disabled)throw Error('wrong endpoint accepted')
+        enter(field,action+' '+address)
+        if(apply.disabled)throw Error('correct confirmation refused')
+      }
+      const expectResult=async loaded=>{
+        click('.ollamaMemoryApply')
+        await wait(()=>one('.ollamaMemoryResult')||one('.ollamaMemoryError'))
+        if(!one('.ollamaChanged')||!one(loaded?'.ollamaLoaded':'.ollamaUnloaded')||
+          !one('.ollamaMemoryManage')||!!one('.ollamaChat')!==loaded)throw Error('incorrect memory result')
+      }
+      await review()
+      confirm('LOAD')
+      confirm('UNLOAD')
+      click('.ollamaMemoryCancel')
+      await review()
+      confirm('LOAD')
+      await expectResult(true)
+      click('.ollamaChat')
+      await wait(()=>one('.ollamaChatReview'))
+      if(document.activeElement!==one('.ollamaChatCancel')||!one('.ollamaChatStart').disabled)
+        throw Error('load approval carried over into chat')
+      click('.ollamaChatCancel')
+      await review()
+      confirm('UNLOAD')
+      await expectResult(false)
+      click('dialog .actions button')
+      await wait(()=>!one('dialog[open]'))
+      """, arguments: ["storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 3,
+          observedOperations == ["list", "discoverfolder", "providercheck", "cancel",
+            "discoverfolder", "providercheck", "ollamamemory", "cancel",
+            "discoverfolder", "providercheck", "ollamamemory", "cancel"]
+        else { print(observedOperations); exit(10) }
+        print("Ollama memory review, load, separate chat consent and unload passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--ollama-chat" {
     check("""
       await wait(()=>one('.tile'))
@@ -1950,7 +2031,7 @@ host.pickPack = {
 }
 host.pick = {
   picks += 1
-  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--ollama-chat" {
+  if CommandLine.arguments.count == 5, ["--ollama-chat", "--ollama-memory"].contains(CommandLine.arguments[2]) {
     guard picks <= 3 else { return nil }
     return CommandLine.arguments[3]
   }

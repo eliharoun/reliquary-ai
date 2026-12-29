@@ -216,9 +216,17 @@ An offline comparison with matching weights may produce one private, five-minute
 
 Use only GET /api/ps on 127.0.0.1:11434 for a local Reliquary AI Ollama tag, or GET /api/v1/models on 127.0.0.1:1234 for a single-file LM Studio folder. Send no body or credentials. Ignore proxy settings and reject redirects. The renderer receives only the checked identifiers, context and advisory match status. No service output or loaded-instance ID is retained. This grants no import, execution, chat or isolation authority.
 
+### Mac gallery Ollama memory controls
+
+An exact comparison on Apple silicon can also be consumed by a single load or unload. No operation is preselected. Bind the typed operation and address, profile, vault generation, pin, model, private store, manifest, referenced files and context. Require the tested client, the same service version, the local tag and matching digest. Reject ambiguous aliases, remote metadata, conflicting names and mismatched loaded contexts before changing memory.
+
+Use the [Ollama 0.35.1 generate handler](https://github.com/ollama/ollama/blob/v0.35.1/server/routes.go) on the fixed IPv4 loopback endpoint. Omit the prompt. Send only the canonical import tag, disabled streaming and either a five-minute keep-alive with the reviewed context, or zero keep-alive to unload. If the target state already holds, skip the POST. Otherwise require an empty acknowledgement for the exact operation and tag and recheck the service, local evidence and running inventory. Allow short read-only polling for delayed unload. Never replay the POST. Failure or interruption leaves the actual service state uncertain. A fresh review ID can start another decision, including chat after loading, without inheriting approval.
+
+Run `python3 -B tests/gallery_memory.py` with the tested CLI and ordinary HTTPS worker on Apple silicon. Use `RLQ_MEMORY_SMOKE=1` in the native gallery suite for the confirmation screens and handoff. These checks require port 11434 to be unused so a disposable listener can bind it. They use synthetic service responses and cannot qualify model execution.
+
 ### Mac gallery chat with a loaded Ollama tag
 
-On Apple silicon with HTTPS support, an exact Ollama comparison can be used once for either an inventory inquiry or a separate chat review. The chat review requires typing the service address. It checks the tested CLI and service version, tag, digest and loaded context before accepting a prompt. A completed inventory inquiry cannot open a session. No application, model or browser listener is started by this action.
+On Apple silicon with HTTPS support, a matching Ollama review can be used once for an inventory inquiry, a memory change or a separate chat review. The chat review requires typing the service address. It checks the tested CLI and service version, tag, digest and loaded context before accepting a prompt. A completed inventory inquiry cannot open a session. No application, model or browser listener is started by this action.
 
 The worker holds the model selection, trust record stamp, vault generation, private profile, provider folder and file observations. Require the private store before and after service checks. Validate the evidence around every turn, at first visible output and periodically during streaming. Use the single-model gateway and the same restricted Ollama response conversion as terminal chat. Only a clean stop and EOF with successful final checks can advance the conversation. Rotate the single-use ID on each turn. A malformed request, another operation, cancellation or failed check consumes the session. Poll cancellation while waiting for HTTP metadata, headers or chunks without retrying a POST.
 

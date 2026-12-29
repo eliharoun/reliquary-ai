@@ -160,6 +160,8 @@ function showProviderReport(model, {engine, mode, report, inquiry}, candidate, e
     actions(close(), button(w.adjust, adjust, 'providerAdjust'),
       offer ? button(w.ollamaImport, () => planOllama(model, p, edit), 'ollamaImport') : null,
       inquiry ? button(w.providerLoaded, review, 'providerLoaded') : null,
+      chat ? button(w.ollamaManage, () => ollamaMemoryReview(model, candidate, inputs.context, inquiry, adjust),
+        'ollamaMemoryManage') : null,
       chat ? button(w.ollamaChatTitle, () => ollamaChatReview(model, candidate, inputs.context, inquiry, adjust),
         'ollamaChat') : null))
 }

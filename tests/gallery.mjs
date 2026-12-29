@@ -611,7 +611,28 @@ test('private cache review binds the original, target, signer, action and destin
 
 import {providerLoadedMatches, providerMatches, runMatches} from '../desktop/run-check.mjs'
 import {canImportOllama, ollamaImportMatches, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
-import {canChatOllama, ollamaPromptValid, ollamaSessionMatches, ollamaStream} from '../desktop/ollama-chat.mjs'
+import {canChatOllama, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
+  ollamaSessionMatches, ollamaStream} from '../desktop/ollama-chat.mjs'
+
+test('Ollama memory changes bind the selected action and issue a new review, never a chat', () => {
+  const id = '0193a000-1111-7000-8000-1111ccdd1234'
+  const inquiry = {id:id.replace('1234','abcd'),address:'127.0.0.1:11434'}
+  for (const invalid of [undefined, '', 'LOAD', 'restart']) assert.equal(ollamaMemoryPhrase(invalid), null)
+  for (const action of ['load','unload']) {
+    const fields = {drive:'vault',model:'model',id,context:512,action}
+    const loaded = action === 'load'
+    assert.equal(ollamaMemoryPhrase(action), (loaded ? 'LOAD ' : 'UNLOAD ') + inquiry.address)
+    const reply = {id, vault_id:fields.drive,model_id:fields.model,context:512,loaded,changed:true,
+      history:false,inquiry}
+    assert.ok(ollamaMemoryMatches(reply,fields))
+    assert.ok(ollamaMemoryMatches({...reply,changed:false},fields))
+    assert.ok(!ollamaMemoryMatches(reply,{...fields,action:'other'}))
+    for (const change of [{id:inquiry.id},{vault_id:'other'},{model_id:'other'},{context:513},{loaded:!loaded},
+      {loaded:1},{changed:'yes'},{history:true},{execution:true},{inquiry:null},{inquiry:{...inquiry,id}},
+      {inquiry:{...inquiry,id:'invalid'}},{inquiry:{...inquiry,address:'127.0.0.1:1234'}},
+      {inquiry:{...inquiry,chat:true}}]) assert.ok(!ollamaMemoryMatches({...reply,...change},fields))
+  }
+})
 
 test('Ollama chat requires its own matched review, exact tested build and fresh per-turn ticket', () => {
   const id = '0193a000-1111-7000-8000-1111ccdd1234'

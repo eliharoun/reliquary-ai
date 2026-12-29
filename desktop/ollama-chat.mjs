@@ -10,6 +10,23 @@ export function canChatOllama(p, inquiry, offline) {
     chatTicket(inquiry?.id) && inquiry.address === '127.0.0.1:11434'
 }
 
+export function ollamaMemoryPhrase(action) {
+  if (action === 'load') return 'LOAD 127.0.0.1:11434'
+  if (action === 'unload') return 'UNLOAD 127.0.0.1:11434'
+  return null
+}
+
+export function ollamaMemoryMatches(data, {id, drive, model, context, action}) {
+  const next = data?.inquiry
+  return chatTicket(id) && data?.id === id && Object.keys(data).length === 8 &&
+    !!drive && data.vault_id === drive && !!model && data.model_id === model &&
+    Number.isSafeInteger(context) && context > 0 && data.context === context &&
+    ollamaMemoryPhrase(action) !== null && data.loaded === (action === 'load') &&
+    typeof data.changed === 'boolean' && data.history === false &&
+    chatTicket(next?.id) && next.id !== id && next.address === '127.0.0.1:11434' &&
+    Object.keys(next).length === 2
+}
+
 export function ollamaSessionMatches(data, {drive, model, context, turn}, seen) {
   return chatTicket(data?.id) && !seen.has(data.id) && Object.keys(data).length === 6 &&
     data.vault_id === drive && data.model_id === model && data.history === false &&
@@ -38,6 +55,99 @@ export function ollamaStream(id, append) {
     },
     complete: () => valid && frames > 0,
   }
+}
+
+let interruptOllamaMemory
+
+function ollamaMemoryReview(model, candidate, context, inquiry, cancel) {
+  const drive = active
+  const details = () => el('div', '', modelInfo(model), fact(w.ollamaFolder, candidate.folder),
+    fact(w.item, candidate.item), fact(w.providerAddress, inquiry.address), fact(w.fitContext, context))
+  const typed = el('input', 'rename ollamaMemoryConfirmation')
+  typed.autocomplete = 'off'
+  typed.spellcheck = false
+  typed.disabled = true
+  const instruction = el('span', '', w.ollamaChooseAction)
+  const back = button(w.cancel, cancel, 'ollamaMemoryCancel')
+  const apply = primary(w.ollamaApply, async () => {
+    const action = selected()
+    if (busy || !reviewing || apply.disabled || !apply.isConnected || !action ||
+      typed.value !== ollamaMemoryPhrase(action)) return
+    if (offline || active !== drive) return cancel()
+    reviewing = false
+    apply.disabled = true
+    const fields = {id:inquiry.id, drive:drive.id, model:model.id, action, confirmation:typed.value}
+    typed.value = ''
+    const result = await changeOllamaMemory(fields, context, drive)
+    if (!result) return
+    // The result is another short-lived review. Neither a new memory change
+    // nor a chat inherits consent from the operation that just finished.
+    reviewing = true
+    const next = result.inquiry
+    sheet(w.ollamaManage, el('div', 'ollamaMemoryResult',
+      el('strong', result.loaded ? 'ollamaLoaded' : 'ollamaUnloaded',
+        result.loaded ? w.ollamaLoaded : w.ollamaUnloaded),
+      el('p', result.changed ? 'ollamaChanged' : 'ollamaUnchanged',
+        result.changed ? w.ollamaChanged : w.ollamaUnchanged), details()),
+      el('p', 'muted', w.providerAdvisory), actions(close(),
+        button(w.ollamaManage, () => ollamaMemoryReview(model, candidate, context, next, cancel), 'ollamaMemoryManage'),
+        result.loaded ? button(w.ollamaChatTitle, () => ollamaChatReview(model, candidate, context, next, cancel),
+          'ollamaChat') : null))
+  })
+  apply.classList.add('ollamaMemoryApply')
+  apply.disabled = true
+  function choice(cls, title, hint) {
+    const radio = el('input', cls)
+    radio.type = 'radio'
+    radio.name = 'ollama-memory-action'
+    radio.autocomplete = 'off'
+    radio.onchange = () => {
+      typed.value = ''
+      typed.disabled = false
+      apply.disabled = true
+      instruction.textContent = format('ollamaMemoryType', {phrase:ollamaMemoryPhrase(selected())})
+    }
+    return {radio, label:el('label', 'option', radio,
+      el('div', '', el('strong', '', title), el('div', 'muted', hint)))}
+  }
+  const load = choice('ollamaLoad', w.ollamaLoad, w.ollamaLoadHint)
+  const unload = choice('ollamaUnload', w.ollamaUnload, w.ollamaUnloadHint)
+  const selected = () => load.radio.checked ? 'load' : unload.radio.checked ? 'unload' : null
+  typed.oninput = () => { apply.disabled = typed.value !== ollamaMemoryPhrase(selected()) }
+  sheet(w.ollamaManage, el('div', 'ollamaMemoryReview', details(),
+    el('p', '', w.ollamaMemoryScope), load.label, unload.label, warning(w.ollamaMemoryDisclosure),
+    el('label', '', instruction, typed)), actions(back, apply))
+  back.focus({preventScroll:true})
+}
+
+async function changeOllamaMemory(fields, context, drive) {
+  const bridge = window.webkit.messageHandlers.library
+  let interrupted = false
+  const stop = button(w.ollamaStopMemory, () => {
+    if (interrupted || !stop.isConnected) return
+    interrupted = true
+    stop.disabled = true
+    stop.textContent = w.stopping
+    bridge.postMessage({op:'interrupt'}).catch(() => {})
+  }, 'ollamaMemoryStop')
+  interruptOllamaMemory = () => stop.click()
+  busy = true
+  sheet(fields.action === 'load' ? w.ollamaLoading : w.ollamaUnloading,
+    fact(w.providerAddress, ollamaAddress), el('progress', ''), actions(stop))
+  try {
+    const reply = await bridge.postMessage({op:'ollamamemory', ...fields})
+    if (!interrupted && !offline && active === drive && !reply?.error &&
+      ollamaMemoryMatches(reply?.result, {...fields, context})) return reply.result
+  } catch {
+    // Losing the reply cannot prove whether the provider applied a change.
+  } finally {
+    interruptOllamaMemory = null
+    busy = false
+  }
+  await request('cancel', {}, null)
+  sheet(w.ollamaManage, el('p', 'error ollamaMemoryError',
+    interrupted ? w.ollamaMemoryInterrupted : w.ollamaMemoryFailed),
+    warning(w.ollamaCheckState), actions(close()))
 }
 
 function ollamaChatReview(model, candidate, context, inquiry, cancel) {

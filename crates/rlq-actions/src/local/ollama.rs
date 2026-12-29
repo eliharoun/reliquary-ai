@@ -54,15 +54,15 @@ pub(super) fn port() -> u16 {
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
-mod native {
+pub(super) mod native {
     use super::*;
     use rlq_vault::fsx::{SessionTree, Stamp};
-    pub(super) fn service(id: Uuid, imported: bool) -> Result<Option<String>> {
+    pub(in crate::local) fn service(id: Uuid, imported: bool) -> Result<Option<String>> {
         let get = |tags| {
             let data =
                 rlq_source::local_chat::ollama_import_check(tags).map_err(|_| Fault::Offline)?;
             let doc = records::parse(&data).map_err(|_| Fault::Damage)?;
-            if doc.get("error").is_some() {
+            if doc.get("error").is_some() || (!tags && helper::remote(&doc)) {
                 return Err(Fault::Damage);
             }
             Ok::<_, Fault>(doc)
@@ -83,12 +83,18 @@ mod native {
                 .get("name")
                 .and_then(|x| x.as_str())
                 .ok_or(Fault::Damage)?;
-            if !current.to_ascii_lowercase().contains(&tag) {
+            if !current.to_ascii_lowercase().contains(&tag)
+                && !item
+                    .get("model")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|s| s.to_ascii_lowercase().contains(&tag))
+            {
                 continue;
             }
             if !imported
                 || current != name
                 || matched.is_some()
+                || item.get("error").is_some()
                 || helper::remote(item)
                 || item.get("model").is_some_and(|other| other != &name)
             {

@@ -1,4 +1,4 @@
-//! A single inventory GET after an exact, still-current local comparison.
+//! Single-use provider reviews after an exact, still-current local comparison.
 //! Nothing returned by a loopback service gives authority to start a model.
 use super::*;
 use rlq_source::import::WeightObservation;
@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod conversation;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod memory;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub use conversation::DesktopConversation;
 

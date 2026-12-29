@@ -247,6 +247,34 @@ tasks:
             assert provider_snapshot() == before_review
             assert not any((store / "blobs").iterdir())
 
+        if env.get("RLQ_MEMORY_SMOKE") == "1":
+            if env.get("RELIQUARY_OFFLINE") == "1":
+                raise ValueError("Loopback memory checks conflict with offline mode")
+            from gallery_loaded import write_loaded_ollama
+            from gallery_memory import memory_server
+
+            memory_store = local_chat / "synthetic-memory"
+            memory_store.mkdir(mode=0o700)
+            row = write_loaded_ollama(memory_store, manifest["id"], originals["model.gguf"], context=512)
+            memory_env = {**env, **environment(local_chat)}
+            memory_env.pop("RELIQUARY_OFFLINE")
+            memory_env.pop("RLQ_FIXTURE_OLLAMA", None)
+            before_memory = provider_snapshot()
+            # Start the window only after the disposable listener owns the port.
+            with memory_server(row) as server:
+                assert not server.loaded
+                subprocess.run(
+                    [str(root / "preview"), str(output), "--ollama-memory", str(memory_store), manifest["id"]],
+                    env=memory_env, timeout=90, check=True,
+                )
+            assert not server.loaded
+            assert set(server.calls) == {"/api/version", "/api/tags", "/api/ps", "/api/generate"}
+            assert server.posts == [
+                dict(model=row["model"], stream=False, keep_alive="5m", options=dict(num_ctx=512)),
+                dict(model=row["model"], stream=False, keep_alive=0),
+            ]
+            assert provider_snapshot() == before_memory
+
         if env.get("RLQ_CHAT_SMOKE") == "1":
             if env.get("RELIQUARY_OFFLINE") == "1":
                 raise ValueError("Loopback chat checks conflict with offline mode")

@@ -8,6 +8,7 @@ These optional integrations are separate from archiving. A local provider can lo
 - [Ask a running app for its model list](#ask-a-running-app-for-its-model-list)
 - [Check what LM Studio reports as loaded](#check-what-lm-studio-reports-as-loaded)
 - [Import into local Ollama](#import-into-local-ollama)
+- [Load or unload an Ollama import](#load-or-unload-an-ollama-import)
 - [Chat with an already loaded Ollama import](#chat-with-an-already-loaded-ollama-import)
 - [Ask a local provider](#ask-a-local-provider)
 - [Local MCP inspection and offline jobs](#local-mcp-inspection-and-offline-jobs)
@@ -97,7 +98,7 @@ Choose one intact, confirmed single-file chat GGUF that fits the host.
 2. Select **Ollama** and **Estimate space**. Leave the library comparison for checking a copy you already have.
 3. Select **Choose Ollama models folder** and pick the service’s models root. If you can’t see it in Finder, press **Command-Shift-G** and enter its path.
 4. Check the folder, new tag, weight digest and peak space. Cancel is selected by default. To proceed, type `127.0.0.1:11434` exactly and choose **Import into Ollama**.
-5. Keep the drive connected until verification finishes. Save the displayed tag for loading in Ollama.
+5. Keep the drive connected until verification finishes. Keep the displayed tag handy when you [load the model](#load-or-unload-an-ollama-import).
 
 If the folder button is missing, check that offline mode is off, the storage estimate found a supported GGUF and the tested CLI version appears. A library comparison offers different actions. Return to the estimate to start a new import.
 
@@ -126,10 +127,28 @@ after matching the tag digest to the stored manifest and checking the
 blobs and original. A failed or interrupted import can leave provider data. Check the tag before making a
 fresh plan. Offline mode disables importing into Ollama. No inference runs.
 
+## Load or unload an Ollama import
+
+On Apple silicon, start the trusted Ollama 0.35.1 service separately with cloud forwarding disabled. Check that it uses your private models folder and listens at `127.0.0.1:11434`. Keep the vault connected. This action contacts the service, so offline mode must be off.
+
+1. In **My models**, open the saved GGUF and choose **Check Ollama or LM Studio**.
+2. Choose **Ollama** and enter the context length in tokens. To unload, use the current loaded context.
+3. Under **Compare with an existing model**, choose **Choose folder** and select the Ollama models root. Select the entry for your imported `reliquary/<plan-id>` tag.
+4. After the weights match, choose **Manage Ollama memory**. Check the path, tag and context. Select an action and type its confirmation exactly.
+
+   | Action | Confirmation | Effect |
+   | --- | --- | --- |
+   | Load into memory | `LOAD 127.0.0.1:11434` | Requests five minutes of idle time. Loading can displace other models. |
+   | Unload from memory | `UNLOAD 127.0.0.1:11434` | Releases the model from memory. Other sessions may be interrupted. Both copies stay on disk. |
+
+5. Select **Apply memory change**. After a verified load, choose **Chat with Ollama** to review chat access separately.
+
+The app checks what Ollama reports before making a change. If the model is already in the requested state, the app skips the change. No prompt is sent. **Stop request** stops waiting but cannot undo a change the service already made. Check Ollama before retrying. A loaded status does not establish that the model can generate text.
+
 ## Chat with an already loaded Ollama import
 
 On the same supported build, independently verify the local service,
-disable cloud forwarding and load the exact imported tag in Ollama first.
+disable cloud forwarding and [load the exact imported tag](#load-or-unload-an-ollama-import) first.
 Use its actual context length. The service can keep or forward prompts
 and earlier turns even when Reliquary AI history is off. The development
 tests used simulated replies. Live inference is still unqualified.
@@ -144,7 +163,7 @@ tests used simulated replies. Live inference is still unqualified.
 
 The Mac app keeps this conversation in memory only, even if history is enabled. Sessions last up to an hour or 16 turns. Each message can use up to 8,192 UTF-8 bytes. A long conversation can reach the size limit sooner. To reconnect or start over, compare the model again. Clearing the window cannot remove data already sent to Ollama.
 
-If you don’t see **Chat with Ollama**, confirm you have the tested Apple silicon build, offline mode is off and you selected a matching Reliquary AI import. If the connection fails, check that the models root is private to your user, the drive is connected and the tag and loaded context still match. The app won’t start Ollama or load the model for you.
+If you don’t see **Chat with Ollama**, confirm you have the tested Apple silicon build, offline mode is off and you selected a matching Reliquary AI import. If the connection fails, check that the models root is private to your user, the drive is connected and the tag and loaded context still match. Starting chat does not start Ollama or load the model.
 
 ### Chat in a terminal or browser
 

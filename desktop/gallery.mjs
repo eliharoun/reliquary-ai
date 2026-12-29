@@ -96,6 +96,7 @@ document.addEventListener('pointerdown', (e) => {
 })
 async function dismiss() {
   if (currentOllamaChat) return currentOllamaChat.close()
+  if (interruptOllamaMemory) return interruptOllamaMemory()
   if (busy) return
   if (emergencyOpen) {
     emergencyOpen = false
