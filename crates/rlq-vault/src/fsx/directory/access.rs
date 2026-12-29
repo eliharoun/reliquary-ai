@@ -106,7 +106,7 @@ impl Drop for AccessFile {
 // A disposable sibling of the key, never the key itself. The unconfined
 // watcher must be able to open this exact object for writing on both sides
 // of the probe. Neither side writes through the trial descriptor.
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 impl Directory {
     const CONTROL: &'static str = "write-control";
     const SENTINEL: &'static str =
@@ -151,6 +151,65 @@ impl Directory {
         self.require_local_write()?;
         self.require_private_data(Self::CONTROL)?;
         self.check_control_write(self.read(Self::CONTROL)?)
+    }
+
+    /// The quantizer probe runs inside a private working directory without
+    /// permission to list it. Only the read sentinel may be opened for data.
+    #[cfg(target_os = "macos")]
+    pub fn quantizer_worker_controls() -> Result<()> {
+        Self::quantizer_controls_at(fs::CWD)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn quantizer_controls_at(dir: std::os::fd::BorrowedFd<'_>) -> Result<()> {
+        const READ: &str = "read-control";
+        let inspect = |name: &str| -> Result<_> {
+            let stat = fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
+            ensure(stat.st_uid == rustix::process::geteuid().as_raw())?;
+            let kind = FileType::from_raw_mode(stat.st_mode);
+            if name == "." {
+                ensure(kind == FileType::Directory && stat.st_mode & 0o7777 == 0o700)?;
+            } else {
+                ensure(
+                    kind == FileType::RegularFile
+                        && stat.st_mode & 0o7777 == 0o600
+                        && stat.st_nlink == 1
+                        && stat.st_size == 64,
+                )?;
+            }
+            Ok((stat.st_dev, stat.st_ino))
+        };
+        let snapshot =
+            || -> Result<_> { Ok((inspect(".")?, inspect(READ)?, inspect(Self::CONTROL)?)) };
+        let before = snapshot()?;
+        ensure(before.1 != before.2)?;
+        let flags = OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+        let mut file = File::from(fs::openat(
+            dir,
+            READ,
+            flags | OFlags::RDONLY,
+            Mode::empty(),
+        )?);
+        let held = fs::fstat(&file)?;
+        ensure((held.st_dev, held.st_ino) == before.1)?;
+        let stamp = Stamp::read(&file)?;
+        ensure(stamp.len == 64)?;
+        let mut data = [0; 64];
+        file.read_exact(&mut data)?;
+        ensure(data == Self::SENTINEL.as_bytes())?;
+        // No creation, truncation or writes, even if the policy is absent.
+        for (name, mode) in [
+            (READ, OFlags::WRONLY),
+            (Self::CONTROL, OFlags::RDONLY),
+            (Self::CONTROL, OFlags::WRONLY),
+            (".", OFlags::DIRECTORY | OFlags::RDONLY),
+        ] {
+            ensure(matches!(
+                fs::openat(dir, name, flags | mode, Mode::empty()),
+                Err(rustix::io::Errno::ACCESS | rustix::io::Errno::PERM)
+            ))?;
+        }
+        ensure(Stamp::read(&file)? == stamp && snapshot()? == before)
     }
 
     // The worker has no directory listing permission. Only the watcher
@@ -228,4 +287,22 @@ impl Directory {
         ensure(Stamp::read(&original)? == before)?;
         Ok(denied)
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn unsandboxed_quantizer_controls_fail_without_mutation() -> Result<()> {
+    use std::os::fd::AsFd;
+    let mut session = DiagnosticSession::create()?;
+    let work = Directory::absolute(session.path())?.child("work")?;
+    let mut read = work.read_control()?;
+    let mut write = work.write_control()?;
+    assert!(!work.read_control_denied()? && !work.write_control_denied()?);
+    assert!(Directory::quantizer_controls_at(work.file.as_fd()).is_err());
+    for marker in [&read, &write] {
+        ensure(marker.read(&work)?.as_ref() == Directory::SENTINEL.as_bytes())?;
+    }
+    read.remove()?;
+    write.remove()?;
+    session.remove()
 }

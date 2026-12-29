@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.6 • Probe the read-only Mac sizing sandbox with disposable controls · 29 December 2026
+
+D618 updates vault file controls, engine supervision, CLI and gallery worker dispatch and tests. On Apple silicon the CLI and gallery handled full and truncated requests correctly. Gallery runtime and cache checks passed. All 20 socket tests passed including cancellation and rejection of permissive profiles. Workspace 466 passed and 44 ignored. Build, formatting, Clippy after two redundant reference fixes, dependencies, schema, language, policy, diff and x86_64 Linux engine cross-check exited zero. Real sizing with approved publisher images and exact model permissions, native Linux tests, hosted CI, hardware and gates remain pending.
+
 ## 3.6 • Verify every staged Mac quantizer image against the approved developer team · 29 December 2026
 
 D617 adds offline signature checks and cancellation during hashing. Apple silicon tests passed for offline signatures and signed runtime selection including an inventory-valid library with damaged code signature, ad hoc team rejection, no launch and unchanged inventory. Workspace 465 passed and 42 ignored. Separately all 19 socket policy tests passed. Workspace build, formatting, Clippy including gateway and HTTPS, dependencies, schema, language, policy and diff checks passed. Positive publisher evidence, isolation, real conversion, hosted CI, hardware and gates remain pending.

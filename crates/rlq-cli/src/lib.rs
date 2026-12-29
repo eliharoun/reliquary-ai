@@ -2659,6 +2659,13 @@ fn run_cli() -> ExitCode {
     {
         return ExitCode::from(network_probe_exit());
     }
+    #[cfg(target_os = "macos")]
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from("--quantizer-isolation-probe")])
+    {
+        return ExitCode::from(quantizer_probe_exit());
+    }
     #[cfg(all(unix, feature = "mcp"))]
     if std::env::args_os()
         .skip(1)

@@ -3,6 +3,8 @@
 pub use rlq_engine::supervision::import_probe_exit;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use rlq_engine::supervision::network_probe_exit;
+#[cfg(target_os = "macos")]
+pub use rlq_engine::supervision::quantizer_probe_exit;
 mod locale;
 pub use locale::{history_date, model_count, translate};
 pub enum Message {

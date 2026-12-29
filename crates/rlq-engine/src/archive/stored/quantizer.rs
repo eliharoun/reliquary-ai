@@ -235,6 +235,25 @@ pub struct QuantizerSession<'a> {
     plan: QuantizerPlan<'a>,
 }
 impl QuantizerSession<'_> {
+    /// Explicit local controls, separate from staging. No model or staged
+    /// program is opened by the worker. This grants no right to launch.
+    #[cfg(target_os = "macos")]
+    pub fn check_sizing_isolation(
+        &self,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<(), Failure> {
+        self.verify_while(&mut cancelled)?;
+        crate::supervision::check_quantizer(|| {
+            if cancelled() {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            self.tree
+                .verify(&self.path)
+                .map_err(|e| std::io::Error::from(e.0))
+        })
+        .map_err(|_| Payload)?;
+        self.verify_while(cancelled)
+    }
     pub fn verify(&self) -> Result<(), Failure> {
         self.verify_while(|| false)
     }

@@ -2,7 +2,14 @@
 //! loopback ports over the watcher's short-lived pipe. No host or payload
 //! is supplied by the caller. Require the platform-specific kernel outcome and live controls.
 use super::*;
+#[cfg(target_os = "macos")]
+#[path = "quantizer_probe.rs"]
+mod quantizer;
 use crate::isolation::{Coverage, Evidence, Method};
+#[cfg(target_os = "macos")]
+pub(crate) use quantizer::check_quantizer;
+#[cfg(target_os = "macos")]
+pub use quantizer::quantizer_probe_exit;
 use rlq_vault::fsx::ProbeSocket;
 
 #[cfg(any(test, target_os = "linux"))]
@@ -310,10 +317,44 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
     if spec.lifecycle_only {
         return Ok(Evidence::untested(spec.application_offline));
     }
+    #[cfg(target_os = "macos")]
+    {
+        let worker = rlq_vault::fsx::trusted_worker_path().map_err(|e| e.0)?;
+        exercise(
+            mac_server(spec, key, &worker)?,
+            &spec.cwd,
+            spec.expected,
+            spec.application_offline,
+            false,
+            || watcher.check(),
+        )
+    }
+    #[cfg(target_os = "linux")]
+    exercise(watcher, spec, key)
+}
+
+fn exercise(
+    #[cfg(target_os = "linux")] watcher: &Watcher,
+    #[cfg(target_os = "linux")] spec: &Launch,
+    #[cfg(target_os = "linux")] key: &Path,
+    #[cfg(target_os = "macos")] mut cmd: Command,
+    #[cfg(target_os = "macos")] cwd: &Path,
+    #[cfg(target_os = "macos")] expected: Object,
+    #[cfg(target_os = "macos")] application_offline: bool,
+    #[cfg(target_os = "macos")] sizing: bool,
+    #[cfg(target_os = "macos")] mut check: impl FnMut() -> io::Result<()>,
+) -> io::Result<Evidence> {
+    #[cfg(target_os = "linux")]
+    let (cwd, expected, application_offline, sizing, check) = (
+        &spec.cwd,
+        spec.expected,
+        spec.application_offline,
+        false,
+        || watcher.check(),
+    );
+    #[cfg(target_os = "linux")]
     let worker =
         rlq_vault::fsx::trusted_worker_path().map_err(|_| io::ErrorKind::PermissionDenied)?;
-    #[cfg(target_os = "macos")]
-    let mut cmd = mac_server(spec, key, &worker)?;
     #[cfg(target_os = "linux")]
     let (keys, mut write_control, mut read_control) = {
         let dir = Directory::absolute(key.parent().ok_or(io::ErrorKind::PermissionDenied)?)
@@ -338,19 +379,21 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
     )?;
     #[cfg(target_os = "linux")]
     let (boundary, mut cmd) = spec.restricted_command(&worker, &policy)?;
-    #[cfg(test)]
-    cmd.args([
-        "--ignored",
-        "--exact",
-        "supervision::tests::network_probe",
-        "--nocapture",
-    ]);
-    #[cfg(not(test))]
-    cmd.arg("--runtime-network-probe");
+    if !sizing {
+        #[cfg(test)]
+        cmd.args([
+            "--ignored",
+            "--exact",
+            "supervision::tests::network_probe",
+            "--nocapture",
+        ]);
+        #[cfg(not(test))]
+        cmd.arg("--runtime-network-probe");
+    }
     let mut controls = Vec::new();
     let mut request = Vec::new();
     for host in HOSTS {
-        watcher.check()?;
+        check()?;
         let control = Control::bind(host)?;
         for address in [control.stream.local_addr()?, control.datagram.local_addr()?] {
             if address.port() < MIN_PORT {
@@ -364,8 +407,14 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
     resolver_connect(&resolver_socket()?)?;
     #[cfg(target_os = "linux")]
     let resolvers = resolver_linux::Controls::start();
-    let ipc = ProbeSocket::bind(&spec.cwd, spec.expected).map_err(|e| e.0)?;
-    let mut client = UnixStream::connect(spec.cwd.join(ProbeSocket::NAME))?;
+    let ipc = ProbeSocket::bind(cwd, expected).map_err(|e| e.0)?;
+    #[cfg(target_os = "macos")]
+    let files = if sizing {
+        Some(quantizer::Controls::create(cwd, expected)?)
+    } else {
+        None
+    };
+    let mut client = UnixStream::connect(cwd.join(ProbeSocket::NAME))?;
     client.set_write_timeout(Some(LIMIT))?;
     client.write_all(b"rlq")?;
     let (mut peer, _) = ipc.listener().accept()?;
@@ -390,7 +439,7 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
         }
     }
     bounded_descriptors()?;
-    cmd.current_dir(&spec.cwd)
+    cmd.current_dir(cwd)
         .env_clear()
         .env("LC_ALL", "C")
         .stdin(Stdio::piped())
@@ -400,7 +449,7 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
     let (mut child, method) = (cmd.spawn()?, Method::MacSandbox);
     #[cfg(target_os = "linux")]
     let (mut child, method, channel) =
-        linux::start_worker(cmd, boundary.as_ref(), spec.expected, &policy)?;
+        linux::start_worker(cmd, boundary.as_ref(), expected, &policy)?;
     let udp = if method == Method::LandlockTcp {
         Coverage::Reachable
     } else {
@@ -415,7 +464,7 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
             let pid = child.id();
             if let Some(ns) = &boundary {
                 ns.wait(pid, || {
-                    watcher.check()?;
+                    check()?;
                     if child.try_wait()?.is_some() {
                         return refuse();
                     }
@@ -448,7 +497,7 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
             .ok_or(io::ErrorKind::BrokenPipe)?
             .write_all(&request)?;
         loop {
-            watcher.check()?;
+            check()?;
             #[cfg(target_os = "linux")]
             if !connected {
                 connected = linux::acknowledge(&ipc, Pid::from_child(&child), boundary.as_ref())?;
@@ -486,6 +535,10 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
     if reply != *b"ok" {
         return refuse();
     }
+    #[cfg(target_os = "macos")]
+    if let Some(files) = files {
+        files.finish()?;
+    }
     ipc.finish().map_err(|e| e.0)?;
     #[cfg(target_os = "linux")]
     {
@@ -512,7 +565,7 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
         tcp6: Coverage::Blocked,
         udp4: udp,
         udp6: udp,
-        ..Evidence::untested(spec.application_offline)
+        ..Evidence::untested(application_offline)
     })
 }
 

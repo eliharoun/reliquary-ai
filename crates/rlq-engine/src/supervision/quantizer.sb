@@ -1,0 +1,13 @@
+(version 1)
+(deny default)
+(allow process-exec (literal (param "RLQ_PROGRAM")))
+(allow sysctl-read file-read-metadata)
+(allow file-read-data file-map-executable
+    (literal (param "RLQ_PROGRAM"))
+    (subpath "/System/Library")
+    (subpath "/usr/lib"))
+(allow file-read-data
+    (literal "/")
+    (literal "/dev/null")
+    (literal "/dev/urandom")
+    (literal (param "RLQ_INPUT")))

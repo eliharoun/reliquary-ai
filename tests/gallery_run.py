@@ -4,10 +4,47 @@ from base64 import b64decode
 import json
 from pathlib import Path
 import shutil
+import socket
+from contextlib import ExitStack
 import subprocess
+import sys
 import tempfile
 
 from runtime_inventory import KEY, OTHER, sha
+
+
+def sizing_worker():
+    policy = Path("crates/rlq-engine/src/supervision/quantizer.sb").read_text()
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as tmp, ExitStack() as stack:
+        cwd = Path(tmp)
+        source = cwd / "read-control"
+        controls = (source, cwd / "write-control")
+        for path in controls:
+            path.write_bytes(b"0" * 64)
+            path.chmod(0o600)
+        ipc = stack.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
+        ipc.bind(str(cwd / "other.sock"))
+        ipc.listen()
+        request = bytearray()
+        for family, host in [(socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")]:
+            for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+                listener = stack.enter_context(socket.socket(family, kind))
+                listener.bind((host, 0))
+                if kind == socket.SOCK_STREAM:
+                    listener.listen()
+                request.extend(listener.getsockname()[1].to_bytes(2, "big"))
+        for binary in ("target/debug/rlq", "target/debug/examples/gallery"):
+            program = Path(binary).resolve()
+            for data, expected in [(request, 73), (request[:-1], 1)]:
+                result = subprocess.run(
+                    ["/usr/bin/sandbox-exec", "-D", f"RLQ_PROGRAM={program}",
+                     "-D", f"RLQ_INPUT={source}", "-p", policy,
+                     program, "--quantizer-isolation-probe"],
+                    input=bytes(data), cwd=cwd, env={"LC_ALL": "C"},
+                    capture_output=True, close_fds=True, timeout=10,
+                )
+                assert result.returncode == expected and not result.stdout, (binary, result.returncode)
+        assert all(path.read_bytes() == b"0" * 64 for path in controls)
 
 
 def exercise(root, runtime=False):
@@ -34,6 +71,13 @@ def exercise(root, runtime=False):
             cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
         )
         assert refused.returncode == status and not refused.stdout, (refused.returncode, refused.stdout[:120])
+    if sys.platform == "darwin":
+        for binary in ["target/debug/rlq", "target/debug/examples/gallery"]:
+            refused = subprocess.run(
+                [Path(binary).resolve(), "--quantizer-isolation-probe"],
+                cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
+            )
+            assert refused.returncode == 1 and not refused.stdout, (binary, refused.returncode)
     assert snapshot() == before
 
     if runtime:
@@ -195,6 +239,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--runtime", action="store_true", help="also use the TLS loopback Hub and signed Mach-O fixtures")
     args = parser.parse_args()
+    if sys.platform == "darwin":
+        sizing_worker()
     with tempfile.TemporaryDirectory() as tmp:
         exercise(Path(tmp).resolve())
     print("Gallery offline run preview, identity, consent and CLI parity passed")
