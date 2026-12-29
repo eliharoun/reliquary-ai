@@ -1,4 +1,4 @@
-//! Read-only Windows handles for detached program inspection.
+//! Read-only Windows handles for vault, evidence and program inspection.
 //! No component from the caller is ever joined to a Win32 path.
 use super::{Failure, windows_path};
 use crate::{paths, records};
@@ -59,11 +59,22 @@ pub(crate) struct Stamp {
     modified: u64,
 }
 
+// Only a successful enumeration with no match can establish absence.
+// Disappearing handles and previously observed names invalidate the read.
+fn observed(err: io::Error) -> Failure {
+    let failure = Failure::from(err);
+    if failure.0 == io::ErrorKind::NotFound {
+        BAD
+    } else {
+        failure
+    }
+}
+
 fn info(handle: &File, directory: bool) -> Result<(Id, file::Information)> {
-    let meta = file::information(handle)?;
+    let meta = file::information(handle).map_err(observed)?;
     let attrs = meta.file_attributes();
     let id = Id(meta.volume_serial_number(), meta.file_index());
-    if !file::typ(handle)?.is_disk()
+    if !file::typ(handle).map_err(observed)?.is_disk()
         || id.0 == 0
         || id.1 == 0
         || attrs & u64::from(BLOCKED) != 0
@@ -110,7 +121,7 @@ pub(crate) fn checked_digest(mut file: File, stamp: Stamp) -> Result<String> {
 #[derive(Clone)]
 pub(crate) struct Directory {
     file: Arc<File>,
-    parents: Vec<Arc<File>>,
+    parents: Vec<(Arc<File>, Arc<str>)>,
     ids: Vec<Id>,
 }
 
@@ -171,27 +182,36 @@ impl Directory {
         Ok(())
     }
 
-    fn scan(&self, limit: usize, mut visit: impl FnMut(&str) -> Result<()>) -> Result<()> {
-        let mut copy = self.file.try_clone()?;
-        for (index, entry) in fs_at::read_dir(&mut copy)?.enumerate() {
-            if index >= limit + 2 {
+    fn scan(parent: &File, limit: usize, mut visit: impl FnMut(&str) -> Result<()>) -> Result<()> {
+        let mut copy = parent.try_clone().map_err(observed)?;
+        let mut count = 0usize;
+        let maximum = limit.checked_add(2).ok_or(BAD)?;
+        for (index, entry) in fs_at::read_dir(&mut copy).map_err(observed)?.enumerate() {
+            if index >= maximum {
                 return Err(BAD);
             }
-            let entry = entry?;
+            let entry = entry.map_err(observed)?;
             let name = entry.name().to_str().ok_or(BAD)?;
-            if !matches!(name, "." | "..") {
-                visit(name)?;
+            if matches!(name, "." | "..") {
+                continue;
             }
+            if count >= limit {
+                return Err(BAD);
+            }
+            count = count.checked_add(1).ok_or(BAD)?;
+            visit(name)?;
         }
         Ok(())
     }
 
     pub(crate) fn check_names(&self, expected: &[(String, bool)]) -> Result<()> {
         let mut found = Vec::new();
-        self.scan(expected.len(), |name| {
+        self.check_chain()?;
+        Self::scan(&self.file, expected.len(), |name| {
             found.push(name.to_owned());
             Ok(())
         })?;
+        self.check_chain()?;
         found.sort_unstable();
         // Each expected type is checked on its own handle by child/read.
         if found.iter().ne(expected.iter().map(|(name, _)| name)) {
@@ -200,49 +220,72 @@ impl Directory {
         Ok(())
     }
 
+    fn exact(parent: &File, name: &str) -> Result<bool> {
+        let mut spelling = windows_path::ExactName::new(name);
+        Self::scan(parent, 100_000, |found| spelling.observe(found))?;
+        Ok(spelling.found())
+    }
+
+    // fs_at opens directories with delete sharing. A still-valid handle
+    // can therefore name a detached subtree. Replay the original spelling
+    // at each held parent, including ancestors above the immediate parent.
+    // A missing edge here is stale evidence, never an optional missing file.
+    fn check_chain(&self) -> Result<()> {
+        if self.ids.len() != self.parents.len().checked_add(1).ok_or(BAD)?
+            || info(&self.file, true)?.0 != *self.ids.last().ok_or(BAD)?
+        {
+            return Err(BAD);
+        }
+        for ((parent, name), edge) in self.parents.iter().zip(self.ids.windows(2)) {
+            let [from, to] = edge else { return Err(BAD) };
+            if info(parent, true)?.0 != *from
+                || !Self::exact(parent, name)?
+                || Self::open_seen(parent, name, true)?.1 != *to
+            {
+                return Err(BAD);
+            }
+        }
+        Ok(())
+    }
+
     fn open(&self, name: &str, directory: bool) -> Result<(File, Id)> {
         if !paths::component(name) {
             return Err(BAD);
         }
-        let key = paths::comparison_key(name);
-        let mut exact = false;
-        self.scan(100_000, |found| {
-            if paths::comparison_key(found) == key {
-                if exact || found != name {
-                    return Err(BAD);
-                }
-                exact = true;
-            }
-            Ok(())
-        })?;
-        if !exact {
+        self.check_chain()?;
+        if !Self::exact(&self.file, name)? {
+            self.check_chain()?;
             return Err(Failure::io(io::ErrorKind::NotFound));
         }
+        let (handle, id) = Self::open_seen(&self.file, name, directory)?;
+        if id.0 != self.ids.first().ok_or(BAD)?.0
+            || self.ids.contains(&id)
+            || !Self::exact(&self.file, name)?
+            || Self::open_seen(&self.file, name, directory)?.1 != id
+        {
+            return Err(BAD);
+        }
+        self.check_chain()?;
+        Ok((handle, id))
+    }
+
+    fn open_seen(parent: &File, name: &str, directory: bool) -> Result<(File, Id)> {
         let mut opts = fs_at::OpenOptions::default();
         opts.read(true).follow(false);
         let handle = if directory {
-            opts.open_dir_at(&self.file, name)
+            opts.open_dir_at(parent, name)
         } else {
-            opts.open_at(&self.file, name)
+            opts.open_at(parent, name)
         }
-        .map_err(|err| {
-            let failure = Failure::from(err);
-            if failure.0 == io::ErrorKind::NotFound {
-                BAD
-            } else {
-                failure
-            }
-        })?;
+        .map_err(observed)?;
         let (id, _) = info(&handle, directory)?;
-        if id.0 != self.ids.first().ok_or(BAD)?.0 || self.ids.contains(&id) {
-            return Err(BAD);
-        }
         Ok((handle, id))
     }
 
     pub(crate) fn entries(&self) -> Result<Vec<(String, bool)>> {
         let mut names = Vec::new();
-        self.scan(100_000, |name| {
+        self.check_chain()?;
+        Self::scan(&self.file, 100_000, |name| {
             if names.len() >= 100_000 || !paths::component(name) {
                 return Err(BAD);
             }
@@ -255,20 +298,22 @@ impl Directory {
         names.sort_unstable();
         let mut opts = fs_at::OpenOptions::default();
         opts.read(true).follow(false);
-        names
+        let entries = names
             .into_iter()
             .map(|name| {
                 // open_at accepts either file type. Classify the held object
                 // and reject invalid attributes before traversing any child.
-                let handle = opts.open_at(&self.file, &name)?;
-                let dir = handle.metadata()?.is_dir();
+                let handle = opts.open_at(&self.file, &name).map_err(observed)?;
+                let dir = handle.metadata().map_err(observed)?.is_dir();
                 let (id, _) = info(&handle, dir)?;
                 if id.0 != self.ids.first().ok_or(BAD)?.0 || self.ids.contains(&id) {
                     return Err(BAD);
                 }
                 Ok((name, dir))
             })
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        self.check_chain()?;
+        Ok(entries)
     }
 
     pub(crate) fn read_path(&self, path: &str) -> Result<File> {
@@ -287,7 +332,7 @@ impl Directory {
     pub(crate) fn child(&self, name: &str) -> Result<Self> {
         let (file, id) = self.open(name, true)?;
         let mut child = self.clone();
-        child.parents.push(self.file.clone());
+        child.parents.push((self.file.clone(), Arc::from(name)));
         child.ids.push(id);
         child.file = Arc::new(file);
         Ok(child)
@@ -300,4 +345,47 @@ impl Directory {
         path.split('/')
             .try_fold(self.clone(), |parent, name| parent.child(name))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn held_windows_directories_require_every_original_edge() -> Result<()> {
+    use std::fs;
+    let path = std::env::temp_dir().join(uuid::Uuid::now_v7().to_string());
+    fs::create_dir(&path)?;
+    for name in ["old", "new"] {
+        let leaf = path.join(name).join("leaf");
+        fs::create_dir_all(&leaf)?;
+        fs::write(leaf.join("file"), b"fixture")?;
+    }
+    // The temporary path need not satisfy the product's drive spelling
+    // policy. Only the test root is trusted, all edges use product opens.
+    let handle = OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(&path)?;
+    let (id, _) = info(&handle, true)?;
+    let root = Directory {
+        file: Arc::new(handle),
+        parents: Vec::new(),
+        ids: vec![id],
+    };
+    let mut leaf = root.relative("old/leaf", false)?;
+    assert!(leaf.read("file").is_ok());
+    assert_eq!(
+        leaf.read("absent").err(),
+        Some(Failure::io(io::ErrorKind::NotFound))
+    );
+    // Model a replaced ancestor without depending on OS rename rules for
+    // directories with open children. The immediate parent is still intact.
+    let (_, component) = leaf.parents.first_mut().ok_or(BAD)?;
+    *component = Arc::from("new");
+    assert_eq!(leaf.read("file").err(), Some(BAD));
+    assert_eq!(leaf.read("absent").err(), Some(BAD));
+    assert_eq!(leaf.entries().err(), Some(BAD));
+    assert_eq!(leaf.check_names(&[("file".to_owned(), false)]), Err(BAD));
+    drop(leaf);
+    drop(root);
+    fs::remove_dir_all(path)?;
+    Ok(())
 }

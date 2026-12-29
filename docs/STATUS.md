@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Recheck Windows directory ancestry during reads · 29 December 2026
+
+D533 passed two portable path tests and Windows MSVC cross-target Clippy for rlq-vault. Native ancestor substitution tests, private ACLs and safe promotion remain pending.
+
 ## 2.3 • Intel macOS watcher and Python framework isolation · 29 December 2026
 
 [Verify #51](https://github.com/eliharoun/reliquary-ai/actions/runs/52455222309/job/162270719399) at 099cc49 reported Loader in the mapping control, Identity before the rekey case and a framework Python launch denial. D532 changes fixtures only. The production mapping policy, sandbox and workflow matrix are unchanged.
