@@ -401,6 +401,30 @@ func smoke(_ host: Host) {
       await done()
     }
     click('[data-page=sources]')
+    click('.spacePlan')
+    click('dialog .primary')
+    await wait(()=>one('.spaceChoice .link'))
+    click('.spaceChoice .link')
+    await wait(()=>one('.confirmAction'))
+    click('dialog .actions button')
+    await wait(()=>!one('dialog[open]'))
+    click('.spacePlan')
+    one('.spaceSize').value='0'
+    click('dialog .primary')
+    if(!one('.spaceSize').validationMessage)throw Error('invalid size accepted')
+    one('.spaceSize').value='250'
+    click('.spaceUses input[value=vision]')
+    click('dialog .primary')
+    await wait(()=>one('.spaceResult'))
+    if(!one('.spaceChoice')||!one('.spaceResult').innerText.includes('Vision'))throw Error('missing forecast')
+    click('.editSpace')
+    if(!one('.spaceUses input[value=vision]').checked)throw Error('lost preferences')
+    one('.spaceSize').value='1'
+    one('.spacePriority').value='models'
+    click('dialog .primary')
+    await wait(()=>one('.spaceGap'))
+    if(one('.spaceChoice')||!one('.spaceGap').innerText.includes('Coding'))throw Error('budget exceeded')
+    click('dialog .actions button')
     click('.wishes')
     click('dialog .primary')
     one('dialog .rename').value='example/one'

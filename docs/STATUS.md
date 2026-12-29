@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.1 • Plan storage offline from the macOS gallery · 29 December 2026
+
+D553 adds Browse → Plan storage with dated choices, capacity and priority controls, current disk risk, peak costs and exact file inventories. The gallery excludes engines and does not apply pinned downloads. Gallery protocol checks passed for unchanged files, same-volume exclusion, invalid input and tight budgets. The local TLS fixture observed no planner requests. Native gallery checks passed for adjustment, cancellation and budget gaps. A first online UI rerun exposed a shared tab selector. Separate toolbar markup fixed it and both native suites passed on rerun. Workspace tests exited 0 with 383 passed and 39 ignored. Formatting, Clippy, policy, schemas, packaging, language, cargo-deny and nine Node tests passed. Physical media and acceptance remain pending.
+
 ## 4.1 • List verified detached jobs in the original owner profile · 29 December 2026
 
 D552 passed the delegation fixture covering both outputs, no writes, pagination, unavailable drives, copied profiles and forged outcomes. Combined D548–D552 workspace tests passed (383 passed, 39 ignored), as did formatting, policy, schemas, Clippy, build, cargo deny, archive and Homebrew checks, language, nine Node tests and diff checks. All acceptance gates remain deferred.

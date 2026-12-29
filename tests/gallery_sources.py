@@ -142,6 +142,9 @@ def trial(root, server):
         assert info["revision"] == REV and info["files"][0]["path"] == "file.bin"
         approve(send("create", folder=str(root), name="Travel"))
         send("list")
+        before = len(requests)
+        forecast = send("spaceplan", size="250GB", uses="vision", priority="models")
+        assert not forecast["uncovered"] and len(requests) == before
         choice = dict(repo=REPO, revision=REV, variant="archive")
         send("hub", **choice, use_hf_token=True, error="INVALID_INPUT")
         send(

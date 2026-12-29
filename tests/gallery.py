@@ -156,6 +156,27 @@ with tempfile.TemporaryDirectory() as tmp:
         other = next(
             d["id"] for d in send("list", drive=drive)["drives"] if d["id"] != drive
         )
+        options = dict(size="250GB", uses="coding,vision", priority="backups")
+        before = {p: p.stat().st_mtime_ns for p in root.rglob("*")}
+        forecast = send("spaceplan", **options)
+        assert forecast["volume"] is None and not forecast["uncovered"]
+        assert forecast["copies"][0]["proposed"] and forecast["refresh_required"]
+        assert any(
+            f["role"] == "projector"
+            for row in forecast["recommendations"] if "vision" in row["covers"]
+            for f in row["files"]
+        )
+        checked = send("spaceplan", **options, target=other)
+        assert checked["volume"]["same_volume"] and not checked["copies"][0]["proposed"]
+        assert checked["volume"]["proposed_bytes"] == 0
+        tight = send("spaceplan", size="1GB", uses="writing", priority="models")
+        assert tight["uncovered"] == ["writing"] and not tight["new_peak_bytes"]
+        send("spaceplan", **options, target=str(root), error="NOT_FOUND")
+        send("spaceplan", **options, target=drive, error="INVALID_INPUT")
+        send("spaceplan", **options, to=str(root), error="INVALID_INPUT")
+        for invalid in [dict(size="4097GB"), dict(priority="any"), dict(uses="other")]:
+            send("spaceplan", **{**options, **invalid}, error="INVALID_INPUT")
+        assert before == {p: p.stat().st_mtime_ns for p in root.rglob("*")}
         copy = send("copy", model=model, target=other)
         assert copy["backup"]["same_volume"]
         approve(copy)

@@ -121,7 +121,12 @@ function sourcePage(title) {
   main.append(
     el('div', 'sourceFind', el('label', 'search', icon('search'), field), submit, online),
     el('p', 'muted', offline ? w.offlineSources : w.hubPrivacy),
-    active ? button(w.wishes + ' · ' + collection.wishes.length, wishes, 'link wishes') : null,
+    active
+      ? el('div', 'sourceTools',
+          button(w.wishes + ' · ' + collection.wishes.length, wishes, 'link wishes'),
+          button(w.planSpace, () => spacePlan(), 'link spacePlan'),
+        )
+      : null,
     alert,
     list,
   )
@@ -430,5 +435,115 @@ function librarySource(kind) {
       button(w.customRoot, () => scan(true), 'link'),
       primary(w.scanLocal, () => scan(false)),
     ),
+  )
+}
+
+function spacePlan(previous = {}) {
+  const size = el('input', 'rename spaceSize')
+  size.type = 'number'
+  size.required = true
+  size.min = '1'
+  size.max = '4096'
+  size.value = previous.size?.slice(0, -2) ?? '250'
+  const options = drives.filter((d) => d !== active && d.free != null && !d.trashed)
+  const target = el('select', 'spaceTarget', new Option(w.hypothetical, ''))
+  for (const d of options)
+    target.add(new Option(label(d) + ' · ' + format('free', { size: bytes(d.free) }), d.id))
+  target.value = previous.target ?? ''
+  const priority = el('select', 'spacePriority',
+    new Option(w.backupsFirst, 'backups'), new Option(w.modelsFirst, 'models'))
+  priority.value = previous.priority ?? 'backups'
+  const uses = el('fieldset', 'spaceUses', el('legend', '', w.spaceUses))
+  const choices = Object.entries(w.useNames).map(([id, title]) => {
+    const input = el('input', '')
+    input.type = 'checkbox'
+    input.value = id
+    input.checked = (previous.uses ?? 'coding,writing').split(',').includes(id)
+    uses.append(el('label', 'option', input, title))
+    return input
+  })
+  const error = el('p', 'error')
+  error.role = 'alert'
+  const calculate = primary(w.calculateSpace, async () => {
+    if (!size.reportValidity()) return
+    const goals = choices.filter((c) => c.checked).map((c) => c.value)
+    if (!goals.length) {
+      error.textContent = w.needUse
+      choices[0].focus()
+      return
+    }
+    const fields = {
+      size: size.valueAsNumber + 'GB', uses: goals.join(','), priority: priority.value,
+      ...(target.value ? { target: target.value } : {}),
+    }
+    const edit = () => spacePlan(fields)
+    const result = await request('spaceplan', fields, w.ready, edit)
+    if (result) spaceResult(result, options.find((d) => d.id === fields.target), edit)
+  })
+  sheet(w.planSpace,
+    el('p', 'muted', format('plannerHint', { drive: label(active) })),
+    el('label', 'filterField', w.spaceTarget, target),
+    el('label', '', w.spaceLimit, size),
+    el('label', 'filterField', w.spacePriority, priority),
+    uses, error, actions(close(), calculate),
+  )
+}
+
+function spaceResult(p, destination, edit) {
+  const names = (ids) => ids.map((id) => w.useNames[id]).join(', ')
+  const v = p.volume
+  const budget = v?.budget_bytes ?? Math.max(0, p.capacity_bytes - p.reserve_bytes)
+  const copies = p.copies.filter((c) => c.proposed)
+  const copyCost = copies.reduce((sum, c) => sum + c.peak_bytes, 0)
+  const choices = p.recommendations.filter((r) => r.covers.length || r.additional)
+  const skipped = p.recommendations.filter((r) => !r.covers.length && !r.additional)
+  const models = new Map(collection.models.map((m) => [m.content_id, m]))
+  sheet(w.planSpace,
+    el('div', 'spaceResult',
+      fact(w.spaceTarget, destination ? label(destination) : w.hypothetical),
+      fact(w.spaceLimitLabel, bytes(p.capacity_bytes)),
+      v ? fact(w.available, bytes(v.available_bytes)) : null,
+      fact(w.afterReserve, bytes(budget)),
+      fact(w.modelPeak, bytes(p.new_peak_bytes)),
+      fact(w.copyPeak, bytes(copyCost)),
+      el('p', 'muted', format('catalogDate', { date: p.observed_utc })),
+      v && (v.same_volume || v.shared_backing_detected || !v.independence_confirmed)
+        ? warning(w.noIndependentSpace) : null,
+      p.uncovered.length
+        ? el('div', 'spaceGap', warning(format('spaceMissing', { uses: names(p.uncovered) }))) : null,
+      ...choices.map((r) => el('section', 'workItem spaceChoice',
+        el('strong', '', safe(r.repo)),
+        el('p', '', r.additional ? w.extraChoice : names(r.covers)),
+        r.present ? el('p', '', w.alreadyPresent) : fact(w.peak, bytes(r.peak_bytes)),
+        fact(w.licence, r.licence),
+        fact(w.memoryMin, bytes(r.memory_floor_bytes)),
+        fact(w.modelFilesSize, bytes(r.data_bytes)),
+        fact(w.repairBytes, bytes(r.repair_bytes)),
+        raw(w.files, { revision: r.revision, files: r.files }),
+        !r.present && !collection.wishes.includes(r.repo)
+          ? button(w.addWish, () => managementReview('wish', active, null, { repo: r.repo }), 'link')
+          : null,
+      )),
+      skipped.length ? el('details', '', el('summary', '', w.otherChoices),
+        el('p', 'muted', w.choiceRule),
+        ...skipped.map((r) => fact(r.repo, r.present ? w.alreadyPresent : bytes(r.peak_bytes))),
+      ) : null,
+      p.extra_device_bytes ? fact(w.separateCost, bytes(p.extra_device_bytes)) : null,
+      p.copies.length ? el('details', '', el('summary', '', w.currentProtection),
+        ...p.copies.map((c) => fact(models.get(c.content_id)?.name ?? c.content_id,
+          w.spaceLoss[c.volume_loss ?? 'hypothetical'])),
+      ) : null,
+      ...copies.map((c) => {
+        const model = models.get(c.content_id)
+        return el('section', 'workItem',
+          el('strong', '', safe(model?.name ?? c.content_id)),
+          fact(w.copyPeak, bytes(c.peak_bytes)),
+          model && destination ? button(w.reviewCopySpace, () =>
+            plan('copy', { model: model.id, target: destination.id }, model, destination), 'link') : null,
+        )
+      }),
+      raw(w.technical, p),
+    ),
+    actions(close(), button(w.adjustPlan, edit, 'editSpace')),
   )
 }

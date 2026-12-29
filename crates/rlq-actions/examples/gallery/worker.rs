@@ -52,6 +52,12 @@ enum Request {
         key: Option<String>,
         version: Option<String>,
     },
+    Spaceplan {
+        size: String,
+        uses: String,
+        priority: String,
+        target: Option<String>,
+    },
     Fit {
         model: Option<String>,
         on: Option<String>,
@@ -324,6 +330,27 @@ impl Session {
                     _ => return Err(Fault::Invalid),
                 };
                 return Ok(json!(report));
+            }
+            Request::Spaceplan {
+                size,
+                uses,
+                priority,
+                target,
+            } => {
+                let broad = match priority.as_str() {
+                    "backups" => false,
+                    "models" => true,
+                    _ => return Err(Fault::Invalid),
+                };
+                let path = target.as_deref().map(|id| self.path(id)).transpose()?;
+                let to = path
+                    .as_deref()
+                    .map(|p| p.to_str().ok_or(Fault::Invalid))
+                    .transpose()?;
+                return Ok(json!(
+                    self.current()?
+                        .space_plan_for(&size, &uses, broad, to, None)?
+                ));
             }
             Request::Fit { model, on, context } => {
                 let cx = self.current()?;

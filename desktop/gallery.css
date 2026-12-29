@@ -963,6 +963,7 @@ dialog .addCollection {
 /* Browse keeps the gallery's column rhythm and uses the same review sheets. */
 .sourceFind,
 .cacheTools,
+.sourceTools,
 .sourceTabs,
 .sourceName {
   display: flex;
@@ -1155,4 +1156,14 @@ dialog .actions {
 .transferSettings input {
   min-width: 0;
   width: 100%;
+}
+.spaceUses {
+  border: 0;
+  margin: 16px 0 0;
+  padding: 0;
+}
+.spaceUses .option {
+  min-height: 44px;
+  margin: 4px 0;
+  padding: 8px 12px;
 }

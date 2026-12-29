@@ -4,9 +4,18 @@
 
 Use these previews before downloading another copy or choosing a smaller file. Memory estimates depend on the information in the model files and the hardware assumptions you supply. They cannot establish whether a model will run.
 
+- [Plan storage in the macOS gallery](#plan-storage-in-the-macos-gallery)
 - [Planning commands](#planning-commands)
 - [Estimate memory without starting a model](#estimate-memory-without-starting-a-model)
 - [Inspect a smaller model or conversion kit](#inspect-a-smaller-model-or-conversion-kit)
+
+## Plan storage in the macOS gallery
+
+Open a vault, then choose **Browse → Plan storage**. To compare drive sizes before buying one, leave **Hypothetical separate drive** selected. Enter the capacity in decimal GB, choose which uses matter to you and select **Calculate plan**. The check reads local files and a dated catalog. It works offline.
+
+- Choose a connected second vault to cap the budget by its current free space. If the drives might share physical storage, the planner leaves backups out of that budget.
+- Use **Adjust plan** to compare prioritizing backups with covering more uses. The budget leaves 2 GiB free and excludes runtime files. A proposed backup still needs a separate review and verification.
+- Expand **Files and space** for the exact revision and files. **Save for later** stores the repository name only after review. When you return online, compare the revision, files and sizes before downloading. A repository can change.
 
 ## Planning commands
 
