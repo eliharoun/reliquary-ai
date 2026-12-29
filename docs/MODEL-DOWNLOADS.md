@@ -10,6 +10,8 @@ The [gallery](../desktop/README.md) and CLI share the same registered vaults. Ke
 4. Choose the desired file set. A GGUF selection includes all required shards. **Original Safetensors** can be much larger. **Entire repository** can include multiple copies in different formats.
 5. Choose **Review download**. Check the uploader, license, revision, selected files, estimated transfer and peak space. The drive must retain an additional 2 GiB. Choose **Download to** followed by the drive name to approve. Wait for the receipt and choose **Done** to return to **My models**. Run **Check files** and make a separate backup.
 
+The gallery checks a downloaded root `tokenizer_config.json` up to 1 MiB for an embedded chat template before sealing the archive. This checks for a template without executing it. Older signed records are unchanged. After a successful save the gallery clears verified scratch files for that transfer. Keep interrupted jobs in place for resumption.
+
 ### Discover other models
 
 - Type a model name and choose **Search Hugging Face** or press Return. You can also paste a public repository URL or an owner/model ID.

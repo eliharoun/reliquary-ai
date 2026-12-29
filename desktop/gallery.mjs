@@ -176,6 +176,7 @@ async function request(op, fields = {}, text = w.working, edit) {
 window.progress = (e, message) => {
   if (!operation || operation.id !== e.operation_id || e.sequence <= sequence) return
   sequence = e.sequence
+  if (e.phase === 'transfer-retained') operation.retained = message
   const status = dialog.querySelector('.progress')
   if (!status) return
   status.replaceChildren(
@@ -851,6 +852,10 @@ async function plan(op, fields, m, d, donor, edit) {
   if (saving) fields.name = p.input.name
   const remote = p.remote
   const plannedFiles = remote?.selected ?? p.files
+  const pendingTemplate =
+    remote?.missing.includes('template') &&
+    plannedFiles.some((f) => f.path === 'tokenizer_config.json' && f.size <= 1048576)
+  const missing = remote?.missing.filter((key) => key !== 'template' || !pendingTemplate)
   const b = p.backup
   const title =
     b?.mode === 'create'
@@ -888,6 +893,7 @@ async function plan(op, fields, m, d, donor, edit) {
             ? w.copyWorking
             : w.working,
     )
+    const retained = operation.retained
     operation = null
     if (!out) return
     const target = ['create', 'register'].includes(op) ? out.vault_id : active.id
@@ -914,6 +920,7 @@ async function plan(op, fields, m, d, donor, edit) {
       fact(w.id, out.vault_id),
       out.model_id ? fact(w.identity, out.model_id) : null,
       fact(w.receipt, out.operation_id),
+      retained ? warning(retained) : null,
       b ? el('p', '', w.copyDone) : null,
       raw(w.technical, out),
       actions(button(w.done, dismiss), b ? primary(w.verify, () => verifyReview(m, d)) : null),
@@ -943,9 +950,8 @@ async function plan(op, fields, m, d, donor, edit) {
     remote ? fact(w.revision, remote.revision) : null,
     remote ? fact(w.license, remote.licence || w.unknown) : null,
     remote ? el('p', 'muted', safe(remote.licence_review.summary)) : null,
-    remote?.missing?.length
-      ? warning(w.incompleteSource + ' ' + safe(remote.missing.join(', ')))
-      : null,
+    pendingTemplate ? el('p', 'muted', w.pendingTemplate) : null,
+    missing?.length ? warning(w.incompleteSource + ' ' + safe(missing.join(', '))) : null,
     remote
       ? fact(
           w.sourceChecks,

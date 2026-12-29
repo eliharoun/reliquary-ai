@@ -175,9 +175,17 @@ def trial(root, server):
             resume.set()
             thread.join()
         assert started.is_set() and not list((root / "Travel" / "models").glob("*/*"))
+        (paused,) = (root / "Travel" / ".reliquary" / "staging").glob("transfer-*")
+        assert list(paused.rglob("data.part"))
         stall = False
         plan = send("hub", **choice)
+        staging = root / "Travel" / ".reliquary" / "staging"
+        untouched = staging / "transfer-unrelated"
+        untouched.mkdir(mode=0o700)
+        (untouched / "data.part").write_bytes(b"unrelated")
         receipt = approve(plan)
+        assert list(staging.glob("transfer-*")) == [untouched]
+        assert (untouched / "data.part").read_bytes() == b"unrelated"
         assert (
             receipt["model_id"]
             and not send("inspect", model=receipt["model_id"])["issue"]
@@ -187,7 +195,14 @@ def trial(root, server):
         plan = send("direct", url=link, sha256=hashlib.sha256(body).hexdigest())
         assert link not in json.dumps(plan) and "/desktop.bin" not in payloads
         assert approve(plan)["model_id"]
+        assert not list(staging.glob("web-*"))
         assert next((root / "Travel").rglob("files/desktop.bin")).read_bytes() == body
+        # Extra files in a checkpoint tree must prevent its retirement.
+        paused.mkdir(mode=0o700)
+        unexpected = paused / "unrelated"
+        unexpected.write_bytes(b"keep")
+        assert approve(send("hub", **choice))["model_id"] == receipt["model_id"]
+        assert unexpected.read_bytes() == b"keep" and list(paused.rglob("data.part"))
         assert all(auth is None for _, auth in requests)
         worker.stdin.close()
         assert worker.wait(timeout=10) == 0

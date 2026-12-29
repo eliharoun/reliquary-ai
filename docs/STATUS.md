@@ -1,5 +1,12 @@
 # Implementation status
 
+## 3.8 • Live gallery storage retest · 29 December 2026
+
+The macOS gallery downloaded the original SmolLM2 135M Instruct selection from HuggingFaceTB at `12fd25f77366fa6b3b4b768ec3050bf629380bac` into a fresh disposable vault. The native test used the normal HTTPS worker, automated the folder selection, reviewed the pinned plan and approved 272,503,171 bytes. The receipt, library, read-only check and Safetensors header view succeeded. Reopening offline repeated the file check and header view. The CLI also reported an intact seal, two valid indexes, zero missing or damaged blocks and no unexpected files. Independent comparison with pinned repository metadata matched one SHA-256 and 12 Git object IDs.
+
+- Before D526 the same workflow left about 260 MiB of transfer data and incorrectly listed the embedded chat template as missing. After D526 the signed record reported only publisher and licence file gaps. The vault used about 273 MiB, down from 533 MiB. Staging was empty.
+- This is a single model on one Mac. No model execution, physical backup, hardware qualification or stage acceptance is implied.
+
 ## 3.8 • Browse and save models on macOS · 28 December 2026
 
 The [gallery](../desktop/README.md) now opens a bundled catalog, with separate actions for searching Hugging Face and browsing current repositories. The [download walkthrough](MODEL-DOWNLOADS.md) covers file selection, review, direct links and local sources. See D525 and the test record below. Hardware qualification and all four acceptance gates remain pending.
@@ -2314,3 +2321,7 @@ After 2e351f2, Browse opens locally. Explicit search and online browsing use sep
 - Both native macOS smoke runs exited 0. Local tests covered filtering and widths from 360 to 1440 pixels, folder review, backup and repair. The loopback TLS run checked request order, both listing sorts, explicit search, back navigation, restricted entries, missing files, review cancellation, Hub and direct downloads into a disposable vault, and an LM Studio import. Worker tests checked offline refusal, changed metadata, stale approvals, interruption, sealed bytes and absent credentials. The rebuilt normal worker excludes fixture routing. Nine Node tests, Swift compilation with warnings denied and the local worker test exited 0.
 - Anonymous live metadata requests returned 50 results each for most downloaded, recently updated and DeepSeek search. Three initial plans reported insufficient space. After regenerating the Cargo debug build, all four pinned plans reached review with the reserve unchanged. Qwen 2.5, DeepSeek R1 Distill, Qwen Coder and SmolLM2 showed 1,117,336,935, 1,117,346,735, 1,117,337,103 and 272,503,171 download bytes respectively. Each was cancelled before transfer.
 - Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (380 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Hardware, real model transfers through the UI, manual accessibility and usability checks and all stage gates remain pending.
+
+### 3.8 Detect embedded templates and retire verified gallery transfers
+
+The new native live retest above used the normal HTTPS worker. Nine Node tests and native loopback TLS flows passed, including interrupted download preservation, Hub and direct cleanup and refusal of unexpected members. The initial workspace run timed out in f25_orphan_prevention. The unchanged test passed in isolation and in the full rerun. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (381 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Hardware and all four acceptance gates remain pending.

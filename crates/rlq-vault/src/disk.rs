@@ -482,6 +482,47 @@ pub struct Sealed {
     pub leaf: String,
     pub pin: Pin,
 }
+impl Sealed {
+    /// Best-effort retirement of only the exact scratch files that produced this seal.
+    /// Leave failed retries, unexpected members and uncommitted suffixes alone.
+    pub fn finish_transfer(
+        &self,
+        tx: &crate::layout::Transaction<'_>,
+        source: &Directory,
+        plan: &Inventory,
+        name: &str,
+        checkpoints: &BTreeMap<String, Stamp>,
+    ) -> Result<()> {
+        tx.verify()?;
+        let hub = plan.kind == "huggingface";
+        ensure((hub && plan.origin.is_some() || plan.kind == "web") && plan.oversized.is_empty())?;
+        source.completed_transfer_root(tx.staging_identity(), hub)?;
+        let published = tx.vault().models.child(name)?.child(&self.leaf)?;
+        let (reference, _) = metadata(tx.vault(), &published)?;
+        ensure(
+            reference.pin() == &self.pin && archive_locations(plan, name)?.1 == self.pin.content,
+        )?;
+        let mut exact = BTreeMap::new();
+        for (file, (stamp, _)) in &plan.files {
+            let path = plan.mapping.get(file).ok_or(BAD)?;
+            ensure(if hub {
+                path.strip_suffix("/data.part")
+                    .is_some_and(|s| records::hex(s, 64))
+            } else {
+                path == "data.part"
+            })?;
+            ensure(exact.insert(path.clone(), *stamp).is_none())?;
+            if let Some(sidecar) = checkpoints.get(file) {
+                exact.insert(format!("{path}.json"), *sidecar);
+            }
+        }
+        source.checked_data_tree(&exact)?;
+        source.unlink_checked(&exact, || {
+            tx.verify()?;
+            published.verify()
+        })
+    }
+}
 fn archive_text() -> Result<String> {
     use fluent::{FluentBundle, FluentResource};
     let mut bundle = FluentBundle::new(vec!["en".parse().map_err(|_| BAD)?]);
@@ -552,6 +593,40 @@ pub fn safetensor_set(payload: &Directory, paths: &[&str]) -> Result<usize> {
     }
 
     Ok(1_000_000 - count)
+}
+// Presence is evidence only. Never interpret template source or enable execution.
+fn has_chat_template(bytes: &[u8]) -> bool {
+    let Ok(config) = records::parse(bytes) else {
+        return false;
+    };
+    let text = |value: &serde_json::Value| value.as_str().is_some_and(|s| !s.trim().is_empty());
+    match config.get("chat_template") {
+        Some(serde_json::Value::Array(items)) => {
+            !items.is_empty()
+                && items.iter().all(|item| {
+                    item.get("name").is_some_and(text) && item.get("template").is_some_and(text)
+                })
+        }
+        Some(value) => text(value),
+        None => false,
+    }
+}
+#[test]
+fn tokenizer_templates_are_data_only() {
+    assert!(has_chat_template(br#"{"chat_template":"{{ messages }}"}"#));
+    assert!(has_chat_template(
+        br#"{"chat_template":[{"name":"default","template":"a"}]}"#
+    ));
+    for bad in [
+        r#"{"chat_template":"  "}"#,
+        r#"{"chat_template":"a","chat_template":"b"}"#,
+        r#"{"chat_template":[]}"#,
+        r#"{"chat_template":true}"#,
+        r#"{"chat_template":[{"name":"a"}]}"#,
+        "{",
+    ] {
+        assert!(!has_chat_template(bad.as_bytes()));
+    }
 }
 fn verify_selection(
     payload: &Directory,
@@ -1009,6 +1084,21 @@ pub fn archive_reviewed(
     }
     if licence.is_none() && !missing.contains(&"licence") {
         missing.push("licence");
+    }
+    if selected.is_none()
+        && missing.contains(&"template")
+        && let Some((stamp, hash)) = plan.files.get("tokenizer_config.json")
+        && stamp.len <= 1 << 20
+    {
+        let mut raw = Vec::new();
+        payload
+            .read_path("tokenizer_config.json")?
+            .take(stamp.len + 1)
+            .read_to_end(&mut raw)?;
+        ensure(raw.len() as u64 == stamp.len && records::digest(&raw) == hex_digest(*hash))?;
+        if has_chat_template(&raw) {
+            missing.retain(|s| *s != "template");
+        }
     }
     let (purpose, entry, chat) = if let Some(selected) = selected {
         // A runtime-oriented selection does not confer compatibility.

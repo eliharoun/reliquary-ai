@@ -1357,6 +1357,7 @@ impl Hub {
 }
 #[cfg(unix)]
 pub struct Staged {
+    pub checkpoints: std::collections::BTreeMap<String, rlq_vault::fsx::Stamp>,
     pub directory: rlq_vault::fsx::Directory,
     pub mapping: std::collections::BTreeMap<String, String>,
     pub digests: std::collections::BTreeMap<String, String>,
@@ -1402,6 +1403,7 @@ impl Snapshot {
         let raw = serde_json::to_vec(self).map_err(|_| Error::Invalid)?;
         let directory = folder(parent, &format!("transfer-{}", records::digest(&raw)))?;
         let mut result = Staged {
+            checkpoints: Default::default(),
             directory,
             mapping: Default::default(),
             digests: Default::default(),
@@ -1438,6 +1440,11 @@ impl Snapshot {
                             progress(ordinal, base + end, false);
                         }
                     });
+                if transfer.is_ok()
+                    && let Some(stamp) = sink.checkpoint_stamp()?
+                {
+                    result.checkpoints.insert(file.path.clone(), stamp);
+                }
                 // A failed isolated retry is terminal for this approval.
                 // Preserve its bytes under a non-resumable, no-clobber name.
                 // Otherwise a new approval would replay the same corrupt tail.

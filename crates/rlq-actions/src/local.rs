@@ -2341,6 +2341,7 @@ impl Context {
                 )
                 .map_err(crate::remote::fault)?;
                 let mut streams = 0u32;
+                let mut checkpoints = std::collections::BTreeMap::new();
                 let mut hint = None;
                 let revoked = std::cell::Cell::new(false);
                 let permitted = || {
@@ -2430,6 +2431,11 @@ impl Context {
                                 }
                             },
                         );
+                        if result.is_ok()
+                            && let Some(stamp) = part.checkpoint_stamp()?
+                        {
+                            checkpoints.insert(file.clone(), stamp);
+                        }
                         let result = result.map(|(verified, digest)| {
                             reused_bytes = Some(verified);
                             digest
@@ -2500,6 +2506,13 @@ impl Context {
                 let seal = disk::archive_locked(&tx, &local, &stage, &inv, name, &|_| Ok(()))?;
                 tx.verify()?;
                 hint.ok_or(Fault::Changed)?.complete()?;
+                if self.caller == "desktop"
+                    && seal
+                        .finish_transfer(&tx, &stage, &inv, name, &checkpoints)
+                        .is_err()
+                {
+                    emit("transfer-retained", None, total);
+                }
                 (v.id, Some(seal.pin.model.to_string()))
             }
             #[cfg(feature = "https")]
@@ -2697,6 +2710,19 @@ impl Context {
                     tx.verify()?;
                     hint.complete()?;
                     model_ids.push(seal.pin.model.to_string());
+                    if self.caller == "desktop"
+                        && seal
+                            .finish_transfer(
+                                &tx,
+                                &staged.directory,
+                                &inv,
+                                name,
+                                &staged.checkpoints,
+                            )
+                            .is_err()
+                    {
+                        emit("transfer-retained", None, total);
+                    }
                     if matches!(input, Input::PackSave { .. } | Input::Family { .. }) {
                         // Each sealed entry survives cancellation of a later one.
                         // Persist its inventory before beginning another transfer.

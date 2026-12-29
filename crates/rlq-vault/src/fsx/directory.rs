@@ -1192,6 +1192,11 @@ impl Part<'_> {
             ensure(self.dir.checkpoint_file()?.is_none())
         }
     }
+    /// Capture only the checkpoint held by this locked transfer.
+    pub fn checkpoint_stamp(&self) -> Result<Option<Stamp>> {
+        self.verify()?;
+        Ok(self.record.as_ref().map(|(_, stamp)| *stamp))
+    }
     pub fn stored_len(&self) -> Result<u64> {
         self.verify()?;
         Ok(self.stamp.len)
@@ -1524,6 +1529,20 @@ impl Directory {
             Ok(seen)
         }
         ensure(!files.is_empty() && check(self, "", files, &dirs, data_only)? == files.len())
+    }
+
+    pub(crate) fn completed_transfer_root(&self, staging: Object, hub: bool) -> Result<()> {
+        let (parent, name) = self.parent.as_ref().ok_or(INVALID)?;
+        ensure(
+            parent.identity() == staging
+                && if hub {
+                    name.strip_prefix("transfer-")
+                        .is_some_and(|s| crate::records::hex(s, 64))
+                } else {
+                    name.starts_with("web-")
+                },
+        )?;
+        self.verify()
     }
 
     pub(crate) fn unlink_checked(

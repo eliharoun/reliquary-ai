@@ -329,6 +329,7 @@ more-models = Use rlq list to see all saved models.
 alternative-risk = This separate web archive must match the missing public Hub file.
     Check that you trust the alternate website before approving.
 revision = Pinned revision
+transfer-retained = The saved model is intact. Some temporary files could not be cleared safely.
 warning = The download could not be verified. Rechecking access before restarting from the beginning.
 kit-trust = Verify the kit public key independently. The archive stays unopened.
     Check that recovery works on your computer before relying on it.
