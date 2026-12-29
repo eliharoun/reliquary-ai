@@ -207,3 +207,24 @@ test('undo offers consent only for history opt-in and refuses unknown or conflic
     assert.equal(undoKind(p, 'drive'), null)
   assert.equal(undoKind(view('gateway_port'), 'other'), null)
 })
+
+import { readFileSync } from 'node:fs'
+import { savedAction, savedStatus } from '../desktop/history.mjs'
+test('saved checks distinguish an interrupted scan from unresolved damage', () => {
+  assert.equal(savedStatus(null), 'unconfirmed')
+  assert.equal(savedStatus({ status: 'recent', incomplete_scan: true }), 'savedInterrupted')
+  assert.equal(savedStatus({ status: 'unresolved_fault', incomplete_scan: true }), 'unresolved_fault')
+  assert.equal(savedStatus({ status: 'recent', last_fault: {} }), 'recent')
+  assert.equal(savedStatus({ status: 'verified' }), 'unconfirmed')
+})
+test('saved activity labels cover the action contract without rendering arbitrary text', () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
+  const words = JSON.parse(read('../locales/en/gallery.json'))
+  const ids = read('../crates/rlq-actions/src/contract.rs').split('pub fn id(&self)')[1].split('\n}')[0]
+  const actions = Array.from(ids.matchAll(/=> "([^"]+)"/g), (match) => match[1])
+  assert.ok(actions.length > 40)
+  for (const id of [...actions, 'family.entry', 'pack.entry', 'delete.staged'])
+    assert.notEqual(savedAction(id, words), words.unknown, id)
+  for (const id of ['constructor', '__proto__', '/private/path'])
+    assert.equal(savedAction(id, words), words.unknown)
+})

@@ -159,6 +159,25 @@ tasks:
         ],
         check=True,
     )
+    if picker and "RLQ_FIXTURE_PORT" not in env:
+        # A fresh process must be able to read remembered history with no mounted vault.
+        catalogue = root / "home" / "drives.json"
+        before = catalogue.read_bytes()
+        operation = json.loads(before)["history"][-1][0]
+        travel = root / "Travel"
+        detached = root / "disconnected"
+        travel.rename(detached)
+        try:
+            subprocess.run(
+                [str(root / "preview"), str(output), "--disconnected", operation],
+                env=dict(env, RELIQUARY_OFFLINE="1"),
+                timeout=45,
+                check=True,
+            )
+            assert not travel.exists()
+            assert catalogue.read_bytes() == before
+        finally:
+            detached.rename(travel)
     subprocess.run(
         [str(root / "preview"), str(output), *picker],
         env=env,

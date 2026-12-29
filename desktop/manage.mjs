@@ -11,6 +11,7 @@ function manageDrive(d) {
     el(
       'div',
       'driveChoices',
+      !d.trashed ? button(w.driveHistory, () => driveHistory(d), 'driveHistory', 'restore') : null,
       !d.trashed && connected && !current
         ? button(
             w.openManage,

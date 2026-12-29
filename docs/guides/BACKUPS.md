@@ -35,6 +35,17 @@ Keep independent evidence and avoid replacing the original files.
 
 ## Check history while a drive is offline
 
+In the Mac app, open **Drives → Manage → View history** for a registered
+vault, even when it is disconnected. **Saved model checks** shows the
+archived model names, sizes and IDs. Compare the last full pass with the
+last recorded damage. An incomplete scan leaves the files unconfirmed.
+Choose **Vault activity** for recorded operations and their IDs, newest
+first. You can match an ID to a terminal receipt.
+
+Both views read this computer’s profile. They do not verify files, count
+backups or contact a model source. Reconnect the drive and run a check
+before relying on a copy.
+
 Use `rlq vault list` for remembered drive labels and dates, or `rlq list MODEL`
 for a disconnected vault you selected. The dates use UTC. The last full pass
 and most recent confirmed damage are separate entries. A successful repair

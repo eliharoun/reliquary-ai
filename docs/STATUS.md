@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.8 • Inspect saved checks and activity for disconnected vaults in the gallery · 29 December 2026
+
+D570 adds Drives → Manage → View history, worker and native tests, guide and CI. Verified offline and reattached disposable vaults, unchanged catalogue, CLI parity, paging, isolation, private data exclusion, damaged evidence and approval invalidation. Native smoke, gallery protocol and undo, history, removal, vault picker and 14 Node tests passed. Locked workspace exited 0 with 398 passed and 40 ignored. Formatting, Clippy, schema, policy, language, cargo-deny and diff checks passed. Both macOS jobs on published 51784ab failed at the same vault picker assertion addressed locally in 9fefcc2. Hosted retry, physical media and gates remain pending.
+
 ## 1.8 • Review and undo eligible changes from the macOS gallery · 29 December 2026
 
 D569 adds Drives → Undo a change and the library guide. The previous worker rejected Undo. A simulated interrupted restore also reproduced duplicate live and Trash listings. All seven inverse paths, interrupted projection without writes, profile and drive changes, tamper, refusal, replay and CLI interoperability passed. Six focused Rust tests, twelve Node tests, gallery protocol, agent jobs and rebuilt native smoke including cancelled consent, empty Undo, default resets and recovery of a renamed model passed. Combined workspace and policy checks recorded in D568 passed. Final gallery Clippy and formatting passed. Reviewing an active model may involve an additional full file scan. Hosted CI, physical media and gates remain pending.

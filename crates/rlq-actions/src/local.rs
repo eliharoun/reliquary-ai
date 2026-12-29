@@ -4,7 +4,7 @@ mod conversion;
 mod desktop;
 mod organizer;
 mod vault_trash;
-pub use desktop::{DesktopPack, DesktopReview};
+pub use desktop::{DesktopPack, DesktopReview, desktop_history};
 #[cfg(feature = "https")]
 pub use desktop::{desktop_repository, desktop_search};
 

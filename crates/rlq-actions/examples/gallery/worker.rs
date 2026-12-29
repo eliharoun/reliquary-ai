@@ -88,6 +88,11 @@ enum Request {
         confirmation: String,
     },
     Sourcehistory {},
+    Drivehistory {
+        drive: String,
+        section: String,
+        offset: String,
+    },
     #[cfg(feature = "https")]
     Checksources {},
     Spaceplan {
@@ -507,6 +512,17 @@ impl Session {
                 });
             }
             Request::Sourcehistory {} => return Ok(json!(history(&self.home)?.notices)),
+            Request::Drivehistory {
+                drive,
+                section,
+                offset,
+            } => {
+                let start = offset.parse::<usize>().map_err(|_| Fault::Invalid)?;
+                if start.to_string() != offset {
+                    return Err(Fault::Invalid);
+                }
+                return desktop_history(&self.home, &drive, &section, start);
+            }
             #[cfg(feature = "https")]
             Request::Checksources {} => {
                 return self.present(DesktopReview::sources(self.current()?)?);

@@ -345,6 +345,50 @@ func smoke(_ host: Host) {
     }
     return
   }
+  let inspectHistory = """
+    const inspectHistory=async(count,operation)=>{
+      click('.driveHistory')
+      await wait(()=>one('dialog[open] .historyNotice') && one('.historyModel'))
+      const models=()=>Array.from(document.querySelectorAll('dialog .historyModel'),row=>row.innerText)
+      const rows=models()
+      if(rows.length!==count || !['cedar','dune','luna','estuary'].every(name=>rows.some(row=>row.includes(name))))
+        throw Error('incomplete remembered inventory')
+      if(!one('.historyNotice').innerText.trim() || one('dialog').textContent.includes('private sentinel'))
+        throw Error('missing history notice or private chat exposed')
+      click('.historyActivity')
+      await wait(()=>one('dialog .historyEntry'))
+      const entries=Array.from(document.querySelectorAll('dialog .historyEntry'),row=>row.innerText)
+      if(entries.length<5 || (operation && !entries.some(row=>row.includes(operation))))
+        throw Error('missing recorded operation')
+      if(one('dialog').textContent.includes('private sentinel'))throw Error('private chat exposed in activity')
+      click('.historyModels')
+      await wait(()=>one('dialog .historyModel'))
+      if(JSON.stringify(models())!==JSON.stringify(rows))throw Error('remembered inventory changed on return')
+      click('dialog .actions button')
+      await wait(()=>!one('dialog[open]'))
+    }
+    """
+  if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--disconnected" {
+    guard let operation = UUID(uuidString: CommandLine.arguments[3]) else { exit(9) }
+    check(inspectHistory + """
+
+      click('[data-page=drives]')
+      await wait(()=>one('.driveRow .manageDrive'))
+      if(!one('.driveRow').innerText.includes('Travel') || one('.driveRow .link') || one('.tile'))
+        throw Error('expected disconnected drive')
+      click('.manageDrive')
+      if(one('.trashVault') || one('.drill'))throw Error('connected controls on disconnected drive')
+      await inspectHistory(4,'\(operation.uuidString.lowercased())')
+      """
+    ) {
+      try? host.input.fileHandleForWriting.close()
+      host.process.waitUntilExit()
+      guard host.process.terminationStatus == 0 else { exit(4) }
+      print("Disconnected drive history checks passed")
+      exit(0)
+    }
+    return
+  }
   let requireJob = ProcessInfo.processInfo.environment["RLQ_JOB_SMOKE"] != nil
   let profile = """
     click('[data-page=drives]')
@@ -450,7 +494,8 @@ func smoke(_ host: Host) {
     if(one('.portDefault') || one('.gatewayPort').value!=='8642')throw Error('port default not restored')
     await cancelSetting()
     """
-  let flows = """
+  let flows = inspectHistory + """
+
     let blocked=false
     try {
       await window.webkit.messageHandlers.library.postMessage({
@@ -739,6 +784,9 @@ func smoke(_ host: Host) {
     }
     visibleButton('.manageDrive')
     const travel=()=>Array.from(document.querySelectorAll('.driveRow')).find(d=>d.innerText.includes('Travel'))
+    travel().querySelector('.manageDrive').click()
+    visibleButton('.driveHistory')
+    await inspectHistory(5)
     travel().querySelector('.manageDrive').click()
     visibleButton('.drill')
     click('.drill')
