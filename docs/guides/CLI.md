@@ -116,6 +116,14 @@ The terminal menu offers Chat readiness (`rlq open --dry-run`) and Ask. Chat sho
 
 ## Gateway and chat settings
 
+In the macOS gallery, open a registered vault and go to **Drives → Chat & gateway**. These preferences apply to all vaults in this local profile. The gallery and CLI share the same settings.
+
+- To allow future chat saves, choose **Turn on chat history**, read the plain-text storage warning, check the consent box and select **Save setting**. Turning history off leaves existing chats intact. Use **Drives → Saved chats** to review a separate deletion.
+- To change the local gateway port, enter a number from 1 to 65535 and choose **Review port change**. Check both values before saving. To remove your override, choose **Use default port (8642)**.
+- If someone changes a setting in the CLI while you review it, reopen **Chat & gateway** and check the updated values before trying again.
+
+Run `rlq settings get` to check the current values in the terminal.
+
 The local gateway defaults to 127.0.0.1 on port 8642. Set `port = 9123` in
 the private `config.toml` or preview `rlq settings set port 9123 --dry-run` with a
 registered vault selected. Review the change before applying with `--yes`.

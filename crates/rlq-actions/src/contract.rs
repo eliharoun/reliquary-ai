@@ -648,6 +648,32 @@ impl RemotePlan {
     }
 }
 impl Plan {
+    #[cfg(unix)]
+    pub(crate) fn is_desktop_preference(&self) -> bool {
+        let opt_in = match self.input {
+            Input::ChatHistory { enabled } => enabled == Some(true),
+            Input::GatewayPort { port } if port != Some(0) => false,
+            _ => return false,
+        };
+        self.caller == "desktop"
+            && self.destination == "RELIQUARY_HOME/config.toml"
+            && self.vault_id.is_some()
+            && self.effect == Effect::Change
+            && self.trust_change == opt_in
+            && self.offline
+            && !self.network
+            && !self.execution
+            && !self.disclosure
+            && !self.permanent
+            && self.deletions.is_empty()
+            && self.files.is_empty()
+            && self.copy_bytes == 0
+            && self.download_bytes == 0
+            && self.remote.is_none()
+            && self.kit.is_none()
+            && self.inverse.is_none()
+    }
+
     pub fn clears_deletion_hint(&self) -> bool {
         matches!(self.input, Input::FinishDeletion { .. })
             && self.destination == "RELIQUARY_HOME/drives.json"
@@ -849,9 +875,27 @@ impl Approval {
     }
 
     #[cfg(unix)]
+    pub(crate) fn desktop_preference(plan: &Plan, typed: Option<&str>) -> Result<Self> {
+        if !plan.is_desktop_preference()
+            || (plan.trust_change && typed != Some(plan.plan_id.as_str()))
+        {
+            return Err(Fault::Restricted);
+        }
+        if !plan.trust_change && typed.is_some() {
+            return Err(Fault::Invalid);
+        }
+        Ok(Self {
+            permanent: false,
+            hash: plan.plan_hash.clone(),
+        })
+    }
+
+    #[cfg(unix)]
     pub(crate) fn desktop(plan: &Plan) -> Result<Self> {
-        if matches!(plan.input, Input::PackExport { .. })
-            || (matches!(plan.input, Input::PackSave { .. }) && !plan.network)
+        if matches!(
+            plan.input,
+            Input::PackExport { .. } | Input::ChatHistory { .. } | Input::GatewayPort { .. }
+        ) || (matches!(plan.input, Input::PackSave { .. }) && !plan.network)
         {
             return Err(Fault::Restricted);
         }

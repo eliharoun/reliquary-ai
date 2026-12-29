@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.4/2.6 • Review local chat and gateway settings in the macOS gallery · 29 December 2026
+
+D567 adds Drives → Chat & gateway, both overrides and resets, stale review recovery and a guide. The original worker rejected the new requests. Four focused Rust tests, CLI history, port, default vault, clearing, gallery protocol and 11 Node tests passed. Bundled native tests covered withdrawal of consent, cancellation, stale refresh, invalid ports, saving and resetting both settings. They checked the exact config with comments and unchanged transcript bytes and modification time before separate deletion. Locked workspace exited 0 with 395 passed and 40 ignored. Formatting, Clippy, policy, schema, cargo-deny, language and diff checks passed. No server or real model started in the settings tests. Hosted CI, hardware and gates remain pending.
+
 ## 2.2 • Manage local memory fit records in the gallery and CLI · 29 December 2026
 
 D566 adds Drives → Manage → Memory fit settings and rlq fit --clear-remembered. The old CLI and worker rejected the new requests. Both aliases, isolated CLI and worker tests, bundled native cancellation, save, update and clear, 10 Node tests and a loopback TLS fixture with simulated memory change passed. Verified stale and replay refusal, identical vault replacement, isolation across two vaults, no media writes, privacy and one-time notices after reset. Workspace tests exited 0 with 394 passed and 40 ignored. Formatting, Clippy, regenerated action schema, cargo-deny, policy, language and diff checks passed. Windows no-default-features MSVC CLI cross-check passed. Default-feature cross-build lacks Windows SDK headers. Native Windows, real hardware changes, hosted CI and gates remain pending.

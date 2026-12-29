@@ -23,6 +23,11 @@ func smoke(_ host: Host) {
       await wait(()=>one('.brand'))
       if(document.title!=='Reliquary AI'||one('.brand').innerText.trim()!=='Reliquary AI')throw Error('app name '+document.title+' '+one('.brand').innerText)
       const click=s=>one(s).click()
+      const done=async()=>{
+        await wait(()=>one('dialog .success'))
+        click('dialog .actions button')
+        await wait(()=>!one('dialog[open]')&&!one('dialog .success'))
+      }
       \(body)
       return true
       """, arguments: [:], in: nil, in: .page
@@ -341,6 +346,85 @@ func smoke(_ host: Host) {
     return
   }
   let requireJob = ProcessInfo.processInfo.environment["RLQ_JOB_SMOKE"] != nil
+  let profile = """
+    click('[data-page=drives]')
+    const openSettings=async()=>{
+      await wait(()=>one('.profileSettings'))
+      click('.profileSettings')
+      await wait(()=>one('dialog[open] .historyToggle') && one('.gatewayPort'))
+      if(one('dialog').textContent.includes('private sentinel'))throw Error('saved chat in settings')
+    }
+    const cancelSetting=async()=>{
+      click('dialog .actions button:first-child')
+      await wait(()=>!one('dialog[open]'))
+    }
+    const approveSetting=async selector=>{
+      click(selector)
+      await wait(()=>one('.settingConfirm'))
+      if(one('.historyConsent') || one('.settingConfirm').disabled)throw Error('unexpected consent')
+      click('.settingConfirm')
+      await done()
+      await openSettings()
+    }
+    await openSettings()
+    click('.historyToggle')
+    await wait(()=>one('.historyConsent'))
+    click('.historyConsent')
+    await window.webkit.messageHandlers.library.postMessage({op:'cancel'})
+    click('.settingConfirm')
+    await wait(()=>one('.refreshSettings'))
+    click('.refreshSettings')
+    await wait(()=>one('.historyToggle'))
+    if(one('.historyDefault'))throw Error('stale approval changed settings')
+    await cancelSetting()
+    for(const cancel of [true,false]){
+      await openSettings()
+      if(one('.historyDefault') || one('.portDefault') || one('.gatewayPort').value!=='8642')
+        throw Error('unexpected custom profile')
+      click('.historyToggle')
+      await wait(()=>one('.historyConsent'))
+      if(one('.historyConsent').checked || !one('.settingConfirm').disabled)throw Error('implicit chat consent')
+      click('.historyConsent')
+      if(one('.settingConfirm').disabled)throw Error('consent ignored')
+      if(cancel){
+        click('.historyConsent')
+        if(!one('.settingConfirm').disabled)throw Error('withdrawn consent')
+        await cancelSetting()
+      }else{
+        click('.settingConfirm')
+        await done()
+      }
+    }
+    await openSettings()
+    if(!one('.historyDefault'))throw Error('missing history override')
+    const turnOff=one('.historyToggle').textContent
+    await approveSetting('.historyToggle')
+    if(!one('.historyDefault') || one('.historyToggle').textContent===turnOff)throw Error('history still enabled')
+    await approveSetting('.historyDefault')
+    if(one('.historyDefault'))throw Error('history default not restored')
+    const editPort=value=>{
+      one('.gatewayPort').value=value
+      one('.gatewayPort').dispatchEvent(new Event('input'))
+    }
+    for(const invalid of ['0','65536']){
+      editPort(invalid)
+      click('.portReview')
+      if(!one('dialog .error[role=alert]')?.textContent || one('.settingConfirm'))throw Error('invalid port '+invalid)
+    }
+    editPort('49321')
+    click('.portReview')
+    await wait(()=>one('.settingConfirm'))
+    if(!one('dialog').innerText.includes('49321'))throw Error('port missing from review')
+    await cancelSetting()
+    await openSettings()
+    if(one('.portDefault') || one('.gatewayPort').value!=='8642')throw Error('cancelled port saved')
+    editPort('49321')
+    await approveSetting('.portReview')
+    if(!one('.portDefault') || one('.gatewayPort').value!=='49321')throw Error('port not saved')
+    await approveSetting('.portDefault')
+    if(one('.portDefault') || one('.gatewayPort').value!=='8642')throw Error('port default not restored')
+    await cancelSetting()
+    """
   let flows = """
     let blocked=false
     try {
@@ -510,11 +594,6 @@ func smoke(_ host: Host) {
     }
     await window.webkit.messageHandlers.resize.postMessage(1024)
     await wait(()=>innerWidth===1024)
-    const done=async()=>{
-      await wait(()=>one('dialog .success'))
-      click('dialog .actions button')
-      await wait(()=>!one('dialog[open]')&&!one('dialog .success'))
-    }
     const review=async()=>{
       await wait(()=>one('.confirmAction'))
       click('.confirmAction')
@@ -746,12 +825,23 @@ func smoke(_ host: Host) {
             "click('[data-page=sources]');await Promise.all(Array.from(document.images).map(i=>i.decode()))"
           ) {
             snapshot("browse") {
-              check("click('[data-page=models]');" + flows) {
-                try? host.input.fileHandleForWriting.close()
-                host.process.waitUntilExit()
-                guard host.process.terminationStatus == 0 else { exit(4) }
-                print("Native gallery checks passed")
-                exit(0)
+              let saved = URL(fileURLWithPath: CommandLine.arguments[2]).deletingLastPathComponent()
+                .appendingPathComponent("home/chat-history/chat-019246fc-8dd0-7a40-8c0e-b878580cd080.json")
+              func savedDate() -> Date? {
+                let attributes = try? FileManager.default.attributesOfItem(atPath: saved.path)
+                return attributes?[.modificationDate] as? Date
+              }
+              guard let before = try? Data(contentsOf: saved), let modified = savedDate() else { exit(7) }
+              check(profile) {
+                // Changing future history preferences must leave saved conversations intact.
+                guard (try? Data(contentsOf: saved)) == before, savedDate() == modified else { exit(8) }
+                check("click('[data-page=models]');" + flows) {
+                  try? host.input.fileHandleForWriting.close()
+                  host.process.waitUntilExit()
+                  guard host.process.terminationStatus == 0 else { exit(4) }
+                  print("Native gallery checks passed")
+                  exit(0)
+                }
               }
             }
           }

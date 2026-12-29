@@ -40,8 +40,10 @@ with tempfile.TemporaryDirectory() as tmp:
             return send("approve", hash=plan["plan_hash"])
 
         assert send("list")["drives"] == [] and not (root / "home").exists()
-        for action in ("rememberfit", "clearfit"):
+        for action in ("rememberfit", "clearfit", "preferences"):
             send(action, error="NOT_FOUND")
+        send("chathistory", choice="on", error="NOT_FOUND")
+        send("gatewayport", choice="9100", error="NOT_FOUND")
         assert not (root / "home").exists()
         travel = dict(folder=str(root), name="Travel")
         plan = send("create", **travel)
@@ -462,6 +464,86 @@ tasks:
         entry = chats / f"chat-{model}.json"
         entry.write_bytes(b"{}")
         entry.chmod(0o600)
+        # Settings are a one-use snapshot of profile preferences. The gallery
+        # cannot supply the previous settings or a different profile path.
+        config = root / "home" / "config.toml"
+        defaults = dict(history=False, history_custom=False, port=8642,
+                        port_custom=False, default_port=8642)
+
+        def settings_cli(*args):
+            result = subprocess.run(
+                ["target/debug/rlq", "--json", "--vault", root / "Travel", "settings", *args],
+                env=dict(HOME=str(root), RELIQUARY_HOME=str(root / "home"), RELIQUARY_OFFLINE="1"),
+                stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=20,
+            )
+            assert b"private-preference" not in result.stdout + result.stderr
+            return json.loads(result.stdout)["data"]
+
+        def preference(op, choice):
+            send("preferences")
+            plan = send(op, choice=choice)
+            assert plan["destination"] == "RELIQUARY_HOME/config.toml"
+            assert plan["vault_id"] == drive and plan["caller"] == "desktop"
+            assert plan["offline"] and not any(
+                plan[key] for key in ("permanent", "network", "execution", "disclosure")
+            )
+            assert plan["trust_change"] == (op == "chathistory" and choice == "on")
+            assert str(root) not in json.dumps(plan) and "private-preference" not in json.dumps(plan)
+            return plan
+
+        assert send("preferences") == defaults
+        send("preferences", drive=drive, error="INVALID_INPUT")
+        send("gatewayport", choice="9100", error="PLAN_CHANGED")
+        for op, malformed in [
+            ("gatewayport", [0, 9111, "0", "65536", "+80", "080", "1.1", "localhost:9000"]),
+            ("chathistory", [True, 1, "true", "auto", "ON", ""]),
+        ]:
+            for bad in malformed:
+                send("preferences")
+                send(op, choice=bad, error="INVALID_INPUT")
+            choice = "on" if op == "chathistory" else "9100"
+            for extra in (dict(expected=defaults), dict(drive=drive), dict(confirmation="yes")):
+                send("preferences")
+                send(op, choice=choice, **extra, error="INVALID_INPUT")
+                send(op, choice=choice, error="PLAN_CHANGED")
+            send("preferences")
+            send("list", drive=drive)
+            send(op, choice=choice, error="PLAN_CHANGED")
+        assert send("preferences") == defaults
+        settings_cli("set", "port", "9100", "--yes")
+        send("chathistory", choice="on", error="PLAN_CHANGED")
+        assert send("preferences") == dict(defaults, port=9100, port_custom=True)
+        p = preference("gatewayport", "9101")
+        config.write_text(config.read_text() + "# private-preference\n")
+        previous = config.read_bytes()
+        send("approve", hash=p["plan_hash"], error="PLAN_CHANGED")
+        send("approve", hash=p["plan_hash"], error="PLAN_USED")
+        p = preference("gatewayport", "9101")
+        send("approve", hash=p["plan_hash"], confirmation=p["plan_id"], error="INVALID_INPUT")
+        p = preference("chathistory", "on")
+        send("cancel")
+        send("approve", hash=p["plan_hash"], error="PLAN_USED")
+        for invalid in ({}, dict(confirmation=drive)):
+            p = preference("chathistory", "on")
+            send("approve", hash=p["plan_hash"], **invalid, error="SOURCE_RESTRICTED")
+            send("approve", hash=p["plan_hash"], confirmation=p["plan_id"], error="PLAN_USED")
+        assert config.read_bytes() == previous
+        p = preference("chathistory", "on")
+        receipt = send("approve", hash=p["plan_hash"], confirmation=p["plan_id"])
+        assert str(root) not in json.dumps(receipt) and "private-preference" not in json.dumps(receipt)
+        send("approve", hash=p["plan_hash"], confirmation=p["plan_id"], error="PLAN_USED")
+        assert settings_cli("get")["history"] is True
+        assert send("preferences") == dict(defaults, history=True, history_custom=True,
+                                           port=9100, port_custom=True)
+        approve(preference("gatewayport", "9101"))
+        assert settings_cli("get")["port"] == 9101
+        approve(preference("gatewayport", "default"))
+        approve(preference("chathistory", "off"))
+        assert send("preferences") == dict(defaults, history_custom=True)
+        approve(preference("chathistory", "default"))
+        assert send("preferences") == defaults
+        assert settings_cli("get")["history"] is False
+        assert "private-preference" in config.read_text() and entry.read_bytes() == b"{}"
         p = send("clearchats")
         assert p["caller"] == "desktop"
         send("approve", hash=p["plan_hash"], confirmation=model, error="INVALID_INPUT")

@@ -171,6 +171,10 @@ async function request(op, fields = {}, text = w.working, edit) {
     }
     const reply = await window.webkit.messageHandlers.library.postMessage({ op, ...fields })
     if (reply.error) {
+      if (edit === reopenSettings && ['PLAN_CHANGED', 'PLAN_USED', 'PLAN_EXPIRED'].includes(reply.error)) {
+        reopenSettings()
+        return
+      }
       if (op === 'stopjob') {
         sheet(w.stopUnavailable, el('p', '', w.stopUnavailableHint),
           actions(close(), button(w.agentJobs, () => agentJobs())))
@@ -378,6 +382,7 @@ function render() {
   if (page === 'drives' || !active) {
     title.append(button(w.refresh, () => reload(active?.id)))
     main.append(el('div', 'sourceTools',
+      active ? button(w.profileSettings, profileSettings, 'link profileSettings') : null,
       button(w.localData, localData, 'link localData'),
       button(w.agentJobs, () => agentJobs(), 'link agentJobs'),
     ))

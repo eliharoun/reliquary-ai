@@ -103,6 +103,37 @@ pub(super) struct Change {
     current: Option<String>,
 }
 impl Context {
+    /// The gallery needs no catalogue, private paths or saved source information.
+    pub fn desktop_settings(&self) -> Result<Value> {
+        if self.caller != "desktop" || !self.offline || self.kit.is_some() {
+            return Err(Fault::Restricted);
+        }
+        let profile = Profile::capture(self)?;
+        let binding = profile.binding(self)?;
+        let pref = self
+            .local(false)?
+            .as_ref()
+            .map(config)
+            .transpose()?
+            .unwrap_or_default();
+        profile.verify(self, &binding)?;
+        Ok(pref.desktop_view())
+    }
+
+    pub(super) fn verify_preference_view(&self, plan: &Plan, expected: &Value) -> Result<()> {
+        // Check the very same config snapshot that contributes to the plan
+        // baseline, even if the file changes twice during planning.
+        let catalogue = self.catalogue()?;
+        let change = self.preference_change(&catalogue, &plan.input)?;
+        if &parse(change.before.as_deref().unwrap_or_default())?.desktop_view() != expected
+            || plan.baseline != digest(&(&change.baseline, &catalogue))?
+            || plan.vault_id.as_ref() != Some(&change.scope)
+        {
+            return Err(Fault::Changed);
+        }
+        Profile::capture(self)?.verify(self, &plan.private_context)
+    }
+
     pub fn chat_history_enabled(&self, no_history: bool) -> Result<bool> {
         if no_history {
             return Ok(false);
@@ -229,6 +260,17 @@ impl Context {
             current,
             port,
             chat_history,
+        })
+    }
+}
+impl Preferences {
+    fn desktop_view(&self) -> Value {
+        json!({
+            "history": self.history.unwrap_or(false),
+            "history_custom": self.history.is_some(),
+            "port": self.port.unwrap_or(DEFAULT_PORT),
+            "port_custom": self.port.is_some(),
+            "default_port": DEFAULT_PORT,
         })
     }
 }

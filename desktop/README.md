@@ -13,6 +13,7 @@ demo="$(mktemp -d)" && demo="$(cd "$demo" && pwd -P)" &&
 
 Use **Drives → Create a vault** to choose a parent folder and name a new vault. Choose disposable folders outside the private profile. Keep originals. Opening an existing vault registers it only after review. Use **Refresh** after reconnecting a drive.
 
+- **Drives → Chat & gateway** lets you [choose whether to allow local chat saves and set the gateway port](../docs/guides/CLI.md#gateway-and-chat-settings) for this profile. Open a registered vault first. Changing either preference leaves saved chats intact.
 - **Drives → Manage** opens a vault’s controls. Open a connected vault to rename it or make it the default. Clear the default before forgetting or trashing it. Forgetting only disconnects the registration. Moving to Trash keeps the entire folder on that drive. Use **Manage** again to restore or permanently delete it. Keep the original profile and drive available.
 - **Drives → Manage → Memory fit settings** lets you [save, update or clear memory fit](../docs/guides/PLANNING.md#remember-or-clear-memory-fit) for the active vault. Each change needs approval and affects only the local profile.
 - **My models → Compare** opens a [private comparison preview](../docs/guides/PLANNING.md#preview-a-model-comparison) when the vault has at least two distinct models. Choose a local YAML file to check the response budget without starting a model.

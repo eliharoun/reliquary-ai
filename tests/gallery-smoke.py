@@ -123,6 +123,11 @@ tasks:
             saved = history / "chat-019246fc-8dd0-7a40-8c0e-b878580cd080.json"
             saved.write_bytes(b'{"version":1,"turns":[["question","private sentinel"]]}')
             saved.chmod(0o600)
+            config = root / "home" / "config.toml"
+            original = config.read_bytes() if config.exists() else b""
+            original = b"# Keep this local comment.\n" + original
+            config.write_bytes(original)
+            config.chmod(0o600)
             unknown = root / "Travel/.reliquary/staging/01901234-1234-7123-8000-123456789abc"
             unknown.mkdir(mode=0o700)
             marker = unknown / "index.bin"
@@ -164,5 +169,9 @@ tasks:
     if picker and "RLQ_FIXTURE_PORT" not in env:
         assert tasks.read_bytes() == content
         assert marker.read_bytes() == b"unverified"
+        assert config.read_bytes() == original
+        log = json.loads((root / "home" / "drives.json").read_bytes())["history"]
+        changes = [action for _, action, _ in log if action in ("settings.history", "settings.port")]
+        assert changes == ["settings.history"] * 3 + ["settings.port"] * 2, changes
         assert not saved.exists()
         assert luna.read_bytes() == b"luna" * 1024

@@ -174,3 +174,12 @@ test('comparison requires distinct selections and bounded whole repeats before t
     models: JSON.stringify(eight), repeat: '10', blind: 'false', key: 'key', version: 'version',
   })
 })
+
+test('gateway port accepts only a canonical local port number', async () => {
+  const { validGatewayPort } = await import('../desktop/preferences.mjs')
+  for (const input of ['1', '80', '8642', '65535']) assert.equal(validGatewayPort(input), true)
+  for (const input of ['', '0', '01', '65536', '+80', '-1', '8.5', '1e3', '80 ', '80\n',
+    'default', 'localhost:80', 'https://example.com', '１２３', 80]) {
+    assert.equal(validGatewayPort(input), false)
+  }
+})

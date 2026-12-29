@@ -24,6 +24,25 @@ impl Context {
 }
 
 impl DesktopReview {
+    pub fn preference(
+        context: Context,
+        input: Input,
+        expected: &serde_json::Value,
+    ) -> Result<Self> {
+        if !matches!(input, Input::ChatHistory { .. } | Input::GatewayPort { .. }) {
+            return Err(Fault::Restricted);
+        }
+        if &context.desktop_settings()? != expected {
+            return Err(Fault::Changed);
+        }
+        let plan = context.plan(input)?;
+        if !plan.is_desktop_preference() {
+            return Err(Fault::Restricted);
+        }
+        context.verify_preference_view(&plan, expected)?;
+        Ok(Self { context, plan })
+    }
+
     pub fn prepare(context: Context, input: Input) -> Result<Self> {
         let allowed = match &input {
             Input::TrashVault { .. }
@@ -270,6 +289,14 @@ impl DesktopReview {
             return Err(Fault::Changed);
         }
         let approval = match typed {
+            confirmation
+                if matches!(
+                    p.input,
+                    Input::ChatHistory { .. } | Input::GatewayPort { .. }
+                ) =>
+            {
+                Approval::desktop_preference(p, confirmation)?
+            }
             Some(destination) if matches!(p.input, Input::PackExport { .. }) => {
                 Approval::desktop_pack_export(p, destination)?
             }
@@ -321,6 +348,23 @@ fn preview_rejects_other_principals_and_effects_before_planning() -> Result<()> 
         ));
     }
     let cli = Context::new(home.clone(), drive.clone(), true)?;
+    assert_eq!(cli.desktop_settings(), Err(Fault::Restricted));
+    let mut online = Context::desktop(home.clone(), drive.clone())?;
+    online.offline = false;
+    assert_eq!(online.desktop_settings(), Err(Fault::Restricted));
+    assert!(matches!(
+        DesktopReview::preference(
+            online,
+            Input::GatewayPort { port: None },
+            &serde_json::Value::Null
+        ),
+        Err(Fault::Restricted)
+    ));
+    let desktop = Context::desktop(home.clone(), drive.clone())?;
+    assert!(matches!(
+        DesktopReview::preference(desktop, Input::ClearHistory, &serde_json::Value::Null),
+        Err(Fault::Restricted)
+    ));
     assert!(matches!(
         DesktopReview::prepare(cli, Input::Register),
         Err(Fault::Restricted)
@@ -332,6 +376,10 @@ fn preview_rejects_other_principals_and_effects_before_planning() -> Result<()> 
             index: true,
         },
         Input::ClearHistory,
+        Input::ChatHistory {
+            enabled: Some(true),
+        },
+        Input::GatewayPort { port: Some(8080) },
         Input::Sources { targets: vec![] },
         Input::Destroy { model: "x".into() },
         Input::Add {
@@ -349,6 +397,113 @@ fn preview_rejects_other_principals_and_effects_before_planning() -> Result<()> 
     }
     assert!(!home.exists() && !drive.exists());
     Ok(())
+}
+
+#[test]
+fn desktop_preferences_require_the_displayed_state_and_typed_opt_in() -> Result<()> {
+    let temp = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|_| Fault::Storage)?;
+    let name = Uuid::now_v7().to_string();
+    Directory::absolute(&temp)?.mkdir(&name)?;
+    let root = temp.join(name);
+    let desktop = || Context::desktop(root.join("private"), root.join("vault"));
+    let create = DesktopReview::prepare(
+        desktop()?,
+        Input::Create {
+            name: "Travel".into(),
+        },
+    )?;
+    let hash = create.plan().plan_hash.clone();
+    create.approve(&hash, |_| {})?;
+    let before = desktop()?.desktop_settings()?;
+    assert_eq!(
+        before,
+        serde_json::json!({
+            "history":false,"history_custom":false,"port":DEFAULT_PORT,
+            "port_custom":false,"default_port":DEFAULT_PORT
+        })
+    );
+    let on = || {
+        DesktopReview::preference(
+            desktop()?,
+            Input::ChatHistory {
+                enabled: Some(true),
+            },
+            &before,
+        )
+    };
+    let review = on()?;
+    let plan = review.plan().clone();
+    assert!(matches!(Approval::desktop(&plan), Err(Fault::Restricted)));
+    assert!(matches!(
+        desktop()?.apply(&plan.input, &plan, Approval::script(&plan), |_| {}),
+        Err(Fault::Restricted)
+    ));
+    let mut altered = plan.clone();
+    altered.trust_change = false;
+    assert!(matches!(
+        Approval::desktop_preference(&altered, None),
+        Err(Fault::Restricted)
+    ));
+    altered.trust_change = true;
+    altered.execution = true;
+    assert!(matches!(
+        Approval::desktop_preference(&altered, Some(&plan.plan_id)),
+        Err(Fault::Restricted)
+    ));
+    assert!(matches!(
+        review.approve(&plan.plan_hash, |_| {}),
+        Err(Fault::Restricted)
+    ));
+    let wrong = on()?;
+    let hash = wrong.plan().plan_hash.clone();
+    assert!(matches!(
+        wrong.approve_typed(&hash, Some(&plan.plan_id), |_| {}),
+        Err(Fault::Restricted)
+    ));
+    assert_eq!(desktop()?.desktop_settings()?, before);
+    let pending = on()?;
+    let pending_plan = pending.plan().clone();
+    let custom = DesktopReview::preference(
+        desktop()?,
+        Input::GatewayPort {
+            port: Some(DEFAULT_PORT),
+        },
+        &before,
+    )?;
+    let hash = custom.plan().plan_hash.clone();
+    custom.approve(&hash, |_| {})?;
+    assert!(matches!(on(), Err(Fault::Changed)));
+    assert!(matches!(
+        pending.approve_typed(&pending_plan.plan_hash, Some(&pending_plan.plan_id), |_| {}),
+        Err(Fault::Changed)
+    ));
+    let latest = desktop()?.desktop_settings()?;
+    assert_eq!(
+        latest.get("port_custom"),
+        Some(&serde_json::Value::Bool(true))
+    );
+    let review = DesktopReview::preference(
+        desktop()?,
+        Input::ChatHistory {
+            enabled: Some(true),
+        },
+        &latest,
+    )?;
+    let plan = review.plan().clone();
+    review.approve_typed(&plan.plan_hash, Some(&plan.plan_id), |_| {})?;
+    assert!(desktop()?.chat_history_enabled(false)?);
+    for input in [
+        Input::ChatHistory { enabled: None },
+        Input::GatewayPort { port: None },
+    ] {
+        let change = DesktopReview::preference(desktop()?, input, &desktop()?.desktop_settings()?)?;
+        let hash = change.plan().plan_hash.clone();
+        change.approve(&hash, |_| {})?;
+    }
+    assert_eq!(desktop()?.desktop_settings()?, before);
+    std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
 }
 
 #[cfg(feature = "https")]

@@ -108,6 +108,13 @@ enum Request {
     },
     Rememberfit {},
     Clearfit {},
+    Preferences {},
+    Chathistory {
+        choice: String,
+    },
+    Gatewayport {
+        choice: String,
+    },
     Specs {
         model: String,
     },
@@ -209,6 +216,7 @@ struct Session {
     drives: Vec<ConnectedVault>,
     selected: Option<String>,
     review: Option<DesktopReview>,
+    preferences: Option<Value>,
     job: Option<(String, String, String)>,
     pack: Option<DesktopPack>,
     sealed: Vec<String>,
@@ -308,8 +316,14 @@ impl Session {
         self.review = Some(review);
         Ok(plan)
     }
+    fn preference(&mut self, input: Input, displayed: Option<Value>) -> Result<Value> {
+        let context = self.current()?;
+        let expected = displayed.ok_or(Fault::Changed)?;
+        self.present(DesktopReview::preference(context, input, &expected)?)
+    }
     fn handle(&mut self, req: Request) -> Result<Value> {
         let pending = self.review.take();
+        let displayed = self.preferences.take();
         let job = self.job.take();
         let _opened = self.pack.take();
         let chat = self.chat_clear.take();
@@ -528,6 +542,23 @@ impl Session {
             }
             Request::Rememberfit {} => (self.current()?, Input::RememberFit),
             Request::Clearfit {} => (self.current()?, Input::ClearFit),
+            Request::Preferences {} => {
+                let view = self.current()?.desktop_settings()?;
+                self.preferences = Some(view.clone());
+                return Ok(view);
+            }
+            Request::Chathistory { choice } => {
+                let enabled = match choice.as_str() {
+                    "on" => Some(true),
+                    "off" => Some(false),
+                    "default" => None,
+                    _ => return Err(Fault::Invalid),
+                };
+                return self.preference(Input::ChatHistory { enabled }, displayed);
+            }
+            Request::Gatewayport { choice } => {
+                return self.preference(Context::port_input(&choice)?, displayed);
+            }
             Request::Specs { model } => return self.current()?.desktop_specs(&model),
             Request::Organize { revision, change } => {
                 return self.current()?.organize(&revision, change);
@@ -716,6 +747,7 @@ pub fn run() -> io::Result<()> {
         drives: vec![],
         selected: None,
         review: None,
+        preferences: None,
         job: None,
         pack: None,
         sealed: vec![],
@@ -740,6 +772,7 @@ pub fn run() -> io::Result<()> {
             Ok(request) => session.handle(request),
             Err(_) => {
                 session.review = None;
+                session.preferences = None;
                 session.job = None;
                 session.pack = None;
                 session.chat_clear = None;
