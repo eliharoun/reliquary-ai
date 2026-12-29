@@ -3,6 +3,32 @@ import assert from 'node:assert/strict'
 import { folderSaveMatches, inventory, search, notice, safe, savedReceiptMatches, savedModel } from '../desktop/library.mjs'
 import { inspectAllScope, inspectAllResults, inspectAllCurrent, backupSummary } from '../desktop/library.mjs'
 import { adoptionMatches, adoptionReceiptMatches } from '../desktop/library.mjs'
+import { approvalPageMatches } from '../desktop/jobs.mjs'
+
+test('pending approvals expose only bounded read-only summaries with exact scoped effects', () => {
+  const page = {approvals:[],unavailable:0,next_offset:null}
+  assert.ok(approvalPageMatches(page,0))
+  // Already approved or expired requests may occupy an entire scanned page.
+  assert.ok(approvalPageMatches({...page,next_offset:64},32))
+  const item = (n, action = 'add', effect = 'costly', network = false) => ({
+    plan_id:'0193a000-1111-7000-8000-' + String(n).padStart(12,'0'),
+    action,effect,network,expires_at:1800000000,
+  })
+  const approvals = [item(5), item(4,'copy'), item(3,'save','costly',true), item(2,'check','change'),
+    item(1,'remove','change'), item(0,'remove.now','permanent')]
+  const mixed = {approvals,unavailable:26,next_offset:32}
+  assert.ok(approvalPageMatches(mixed,0))
+  assert.ok(approvalPageMatches({...page,approvals:Array.from({length:32},(_,i)=>item(i))},64))
+  for (const offset of [-32,1,'0',NaN,Number.MAX_SAFE_INTEGER]) assert.ok(!approvalPageMatches(page,offset))
+  for (const change of [{unavailable:27},{unavailable:-1},{unavailable:'0'},{next_offset:0},{next_offset:33},
+    {next_offset:'32'},{command:'unexpected'},{approvals:null},{approvals:[item(1),item(1)]}])
+    assert.ok(!approvalPageMatches({...mixed,...change},0))
+  for (const change of [{plan_id:item(1).plan_id+' --yes'},{plan_id:'../private'},
+    {action:'__proto__'},{action:'install'},{action:'remove.now'},{effect:'permanent'},{network:true},
+    {action:'save',network:false},{caller:'private'},{command:'rlq approve'},{expires_at:'1800000000'},
+    {expires_at:0},{expires_at:8640000000001}])
+    assert.ok(!approvalPageMatches({...page,approvals:[{...item(0),...change}]},0))
+})
 
 test('confirming identity binds one unconfirmed copy, independent evidence and only a local trust change', () => {
   const id = i => '0193a000-1111-7000-8000-1111ccdd123' + i

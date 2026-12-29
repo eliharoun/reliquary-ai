@@ -2405,6 +2405,31 @@ func smoke(_ host: Host) {
   let requireJob = ProcessInfo.processInfo.environment["RLQ_JOB_SMOKE"] != nil
   let profile = """
     click('[data-page=drives]')
+    click('.agentJobs')
+    await wait(()=>one('.pendingApprovals'))
+    click('.pendingApprovals')
+    await wait(()=>one('.approvalsPage'))
+    const verifyApprovals=()=>{
+      const text=one('dialog').innerText
+      if(!text.includes('separate trusted terminal') || one('dialog input, dialog .primary, dialog .confirmAction') ||
+          ['job-source','private sentinel','mcp.save.','/Travel'].some(secret=>text.includes(secret)))
+        throw Error('approval discovery exposed details or allowed a decision')
+      if(pendingID){
+        if(document.querySelectorAll('.approvalItem').length!==1 ||
+          one('.approvalCommand')?.textContent!=='rlq approve '+pendingID ||
+          !text.includes('Import folder') || !text.includes('No network access requested'))
+          throw Error('wrong pending approval')
+      }else if(!one('.approvalsEmpty') || one('.approvalCommand'))throw Error('unexpected approval')
+    }
+    verifyApprovals()
+    const pageBeforeRefresh=one('.approvalsPage')
+    click('.approvalsRefresh')
+    await wait(()=>one('.approvalsPage') && one('.approvalsPage')!==pageBeforeRefresh)
+    verifyApprovals()
+    click('.approvalsBack')
+    await wait(()=>one('.jobsPage'))
+    click('dialog .actions button')
+    await wait(()=>!one('dialog[open]'))
     const openSettings=async()=>{
       await wait(()=>one('.profileSettings'))
       click('.profileSettings')
@@ -3097,7 +3122,9 @@ func smoke(_ host: Host) {
                 return attributes?[.modificationDate] as? Date
               }
               guard let before = try? Data(contentsOf: saved), let modified = savedDate() else { exit(7) }
-              check(profile) {
+              check(profile, arguments: [
+                "pendingID": ProcessInfo.processInfo.environment["RLQ_PENDING_ID"] ?? ""
+              ]) {
                 // Changing future history preferences must leave saved conversations intact.
                 guard (try? Data(contentsOf: saved)) == before, savedDate() == modified else { exit(8) }
                 let start = observedOperations.count

@@ -29,6 +29,27 @@ pub struct Review {
     context: Context,
     id: Uuid,
 }
+
+// Directory::entries is sorted. Any companion record (including a claim
+// without its grant) or receipt can suppress a row, never create one.
+fn awaiting(entries: &[(String, bool)], id: Uuid) -> bool {
+    let prefix = format!("agent-{id}.");
+    let receipt = format!("{id}.receipt");
+    if entries
+        .binary_search_by(|(name, _)| name.cmp(&receipt))
+        .is_ok()
+    {
+        return false;
+    }
+    let start = entries.partition_point(|(name, _)| name < &prefix);
+    let mut records = entries
+        .iter()
+        .skip(start)
+        .take_while(|(name, _)| name.starts_with(&prefix));
+    matches!(records.next(), Some((name, false)) if name.strip_prefix(&prefix) == Some("request"))
+        && records.next().is_none()
+}
+
 fn supported(plan: &Plan) -> bool {
     if plan.network || !plan.offline {
         return online::pinned(plan);
@@ -442,6 +463,100 @@ impl Review {
         Ok(json!({"plan_id":id.to_string(),"job_id":job_id,
             "action":review.plan().input.id(),"state":state}))
     }
+    /// Owner-only discovery of requests. Never call load/validate here:
+    /// rebuilding a Hub plan can contact the source. Only the trusted
+    /// terminal can revalidate costs, show private details and grant approval.
+    pub fn list_approvals(home: PathBuf, offset: usize) -> Result<Value> {
+        Self::approval_page(home, offset, || Ok(()))
+    }
+
+    fn approval_page(
+        home: PathBuf,
+        offset: usize,
+        before_recheck: impl FnOnce() -> Result<()>,
+    ) -> Result<Value> {
+        const PAGE: usize = 32;
+        let home = host_path(home)?;
+        let Some(local) = optional(Directory::absolute(&home))? else {
+            return Ok(json!({"approvals":[],"unavailable":0,"next_offset":null}));
+        };
+        local.require_local_write()?;
+        let entries = local.entries()?;
+        let mut ids = entries
+            .iter()
+            .rev()
+            .filter_map(|(name, dir)| {
+                if *dir {
+                    return None;
+                }
+                records::id(name.strip_prefix("agent-")?.strip_suffix(".request")?).ok()
+            })
+            .skip(offset);
+        let mut candidates = Vec::new();
+        let mut unavailable = 0;
+        for id in ids.by_ref().take(PAGE) {
+            if !awaiting(&entries, id) {
+                continue;
+            }
+            match Self::pending_request(&home, &local, id) {
+                Ok(Some((binding, _))) => candidates.push((id, binding)),
+                Ok(None) => (),
+                Err(_) => unavailable += 1,
+            }
+        }
+        let next = ids.next().and_then(|_| offset.checked_add(PAGE));
+        before_recheck()?;
+        let mut checked = Vec::new();
+        for (id, binding) in candidates {
+            match Self::pending_request(&home, &local, id) {
+                Ok(Some((current, row))) if current == binding => checked.push((id, row)),
+                Ok(None) => (),
+                _ => unavailable += 1,
+            }
+        }
+        let current = local.entries()?;
+        local.require_local_write()?;
+        local.verify()?;
+        let now = Timestamp::now().as_second();
+        let approvals = checked
+            .into_iter()
+            .filter_map(|(id, row)| {
+                (awaiting(&current, id) && row.get("expires_at")?.as_i64()? > now).then_some(row)
+            })
+            .collect::<Vec<_>>();
+        Ok(json!({"approvals":approvals,"unavailable":unavailable,"next_offset":next}))
+    }
+
+    fn pending_request(
+        home: &Path,
+        local: &Directory,
+        id: Uuid,
+    ) -> Result<Option<(String, Value)>> {
+        let review = Self::read_request_at(home.to_owned(), local, id)?;
+        let p = review.plan();
+        let now = Timestamp::now().as_second();
+        if p.expires_at <= now {
+            return Ok(None);
+        }
+        if p.created_at > now
+            || !supported(p)
+            || p.trust_change
+            || p.execution
+            || p.disclosure
+            || p.digest()? != p.plan_hash
+        {
+            return Err(Fault::Restricted);
+        }
+        review.verify_job_scope(local)?;
+        Ok(Some((
+            digest(&review.request)?,
+            json!({
+                "plan_id":p.plan_id, "action":p.input.id(), "effect":p.effect,
+                "network":p.network, "expires_at":p.expires_at
+            }),
+        )))
+    }
+
     /// Owner-only discovery. Never pass file names or unverified IDs to the
     /// caller. Count inaccessible jobs toward the page limit to bound work.
     pub fn list_jobs(home: PathBuf, offset: usize) -> Result<Value> {
@@ -944,6 +1059,96 @@ impl Look {
             "missing_count":remote.missing.len(),"warnings":["cached_estimate","untrusted_source"]}),
         )
     }
+}
+
+#[test]
+fn owner_approvals_are_offline_redacted_and_rechecked() -> Result<()> {
+    let tmp = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|_| Fault::Storage)?;
+    let name = format!("rlq-requests-{}", Uuid::now_v7());
+    let root = Directory::absolute(&tmp)?.mkdir(&name)?;
+    root.mkdir("source")?.put_new("private.bin", b"inert")?;
+    let path = tmp.join(name);
+    let home = path.join("home");
+    let vault = path.join("vault");
+    let empty = json!({"approvals":[],"unavailable":0,"next_offset":null});
+    let list = || Review::list_approvals(home.clone(), 0);
+    assert_eq!(list()?, empty);
+    assert!(!home.exists());
+    let cx = Context::new(home.clone(), vault.clone(), true)?;
+    let create = cx.plan(Input::Create {
+        name: "demo".into(),
+    })?;
+    cx.apply(&create.input, &create, Approval::script(&create), |_| {})?;
+    let look = Look::new(home.clone(), vault.clone(), true)?
+        .with_previews(
+            false,
+            None,
+            Some(path.join("source").to_str().ok_or(Fault::Invalid)?),
+        )?
+        .delegated(false)?;
+    let preview = look.call("plan_add", json!({}))?;
+    let id = preview
+        .get("plan_id")
+        .and_then(Value::as_str)
+        .ok_or(Fault::Invalid)?;
+    assert_eq!(list()?, empty);
+    look.call("request_approval", json!({"plan_id":id}))?;
+    let local = Directory::absolute(&home)?;
+    let review = Review::read_request(home.clone(), id)?;
+    let expected = json!({"approvals":[{
+        "plan_id":id,"action":"add","effect":"costly","network":false,
+        "expires_at":review.plan().expires_at
+    }],"unavailable":0,"next_offset":null});
+    let before = local.entries()?;
+    let generation = cx.open()?.generation(&vault)?;
+    // A missing import folder would fail a plan rebuild. Discovery reports
+    // only the signed request, never a current determination of eligibility.
+    let source = path.join("source");
+    let held = path.join("held");
+    std::fs::rename(&source, &held).map_err(|_| Fault::Storage)?;
+    assert_eq!(list()?, expected);
+    std::fs::rename(&held, &source).map_err(|_| Fault::Storage)?;
+    assert_eq!(before, local.entries()?);
+    generation.verify()?;
+    let removed = Review::approval_page(home.clone(), 0, || {
+        std::fs::rename(&vault, &held).map_err(|_| Fault::Storage)
+    })?;
+    assert_eq!(
+        removed,
+        json!({"approvals":[],"unavailable":1,"next_offset":null})
+    );
+    std::fs::rename(&held, &vault).map_err(|_| Fault::Storage)?;
+    assert_eq!(list()?, expected);
+    let granted = Review::approval_page(home.clone(), 0, || {
+        Review::load(home.clone(), id, true)?.approve(id, None, None, None)
+    })?;
+    assert_eq!(granted, empty);
+    assert_eq!(list()?, empty);
+
+    let mut ticket = review.request;
+    let expired = Uuid::now_v7();
+    ticket.plan.plan_id = expired.to_string();
+    ticket.plan.expires_at = Timestamp::now().as_second() - 1;
+    ticket.plan.created_at = ticket.plan.expires_at - 1800;
+    ticket.plan.plan_hash = ticket.plan.digest()?;
+    local.agent_put(
+        expired,
+        AgentRecord::Request,
+        &serde_json::to_vec(&ticket).map_err(|_| Fault::Invalid)?,
+    )?;
+    assert_eq!(list()?, empty);
+    // Failed signature checks take a slot, without returning untrusted IDs.
+    for _ in 0..32 {
+        local.put_new(&format!("agent-{}.request", Uuid::now_v7()), b"invalid")?;
+    }
+    assert_eq!(
+        list()?,
+        json!({"approvals":[],"unavailable":32,"next_offset":32})
+    );
+    assert_eq!(Review::list_approvals(home, 32)?, empty);
+    std::fs::remove_dir_all(path).map_err(|_| Fault::Storage)
 }
 
 #[test]

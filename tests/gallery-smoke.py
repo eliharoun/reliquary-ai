@@ -134,6 +134,12 @@ tasks:
             marker = unknown / "index.bin"
             marker.write_bytes(b"unverified")
             marker.chmod(0o600)
+            if "RLQ_JOB_SMOKE" in env:
+                with client(job_env, root / "Travel", "--level", "save",
+                            "--add-from", source) as (call, _):
+                    pending = call("plan_add", {})["plan_id"]
+                    call("request_approval", dict(plan_id=pending))
+                    env["RLQ_PENDING_ID"] = pending
         picker = [str(chosen)]
         from helper_fixture import make_fixture
         evaluation = root / "private-helper-evaluation"

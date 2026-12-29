@@ -108,12 +108,28 @@ def trial(root):
     drive=root/"vault"
     home=root/"state"
     env=dict(RELIQUARY_HOME=str(home),HOME=str(root),RELIQUARY_OFFLINE="1",NO_COLOR="1")
-    def jobs(*args,profile=home,plain=False):
-        p=subprocess.run([BIN,"jobs","--plain" if plain else "--json",*args],
+    def listing(command,*args,profile=home,plain=False):
+        p=subprocess.run([BIN,command,"--plain" if plain else "--json",*args],
                          env=dict(env,RELIQUARY_HOME=str(profile)),capture_output=True,check=True,timeout=15)
         for private in (str(root).encode(),b"sentinel",b"mcp.save.",b"mcp.full."):
             assert private not in p.stdout+p.stderr
-        return p.stdout if plain else json.loads(p.stdout)["data"]
+        if plain:
+            return p.stdout
+        response=json.loads(p.stdout)
+        assert response["action"]==command and response["ok"]
+        return response["data"]
+    def jobs(*args,**kwargs):
+        return listing("jobs",*args,**kwargs)
+    def approvals(*args,**kwargs):
+        return listing("approvals",*args,**kwargs)
+    empty=dict(approvals=[],unavailable=0,next_offset=None)
+    assert approvals()==empty and not home.exists()
+    assert b"No pending agent requests" in approvals(plain=True) and not home.exists()
+    for flags in (["--yes"],["--permanently"],["--dry-run"],["--apply-plan",root/"outside"],
+                  ["--vault",drive],["--offset","-1"],["--offset","bad"]):
+        p=subprocess.run([BIN,"approvals","--json",*flags],env=env,stdin=subprocess.DEVNULL,
+                         capture_output=True,timeout=10)
+        assert p.returncode!=0 and not home.exists()
     assert jobs()==dict(jobs=[],unavailable=0,next_offset=None) and not home.exists()
     source=root/"sentinel-folder"
     source.mkdir()
@@ -143,13 +159,24 @@ def trial(root):
         assert "irreversible" in preview["warnings"] and preview["delete_bytes"]>=10
         plan=preview["plan_id"]
         args=dict(plan_id=plan)
+        assert approvals()==empty
         call("request_approval",args)
+        row=dict(plan_id=plan,action="remove.now",effect="permanent",network=False,
+                 expires_at=preview["expires_at"])
+        assert approvals()==dict(empty,approvals=[row])
+        rendered=approvals(plain=True)
+        for label in (plan.encode(),b"remove.now",b"Permanent deletion",b"Offline",
+                      str(row["expires_at"]).encode(),b"rlq approve PLAN_ID"):
+            assert label in rendered
+        assert doomed.encode() not in rendered and model.encode() not in rendered
         call("apply_plan",dict(args,target=doomed),True)
         for wrong in ("","yes",model,plan):
             approve(env,plan,plan,130,target=wrong)
             call("apply_plan",args,True)
         assert len(cli("list")["models"])==2
+        assert approvals()==dict(empty,approvals=[row])
         approve(env,plan,plan,0,target=doomed)
+        assert approvals()==empty
         assert len(cli("list")["models"])==2
         with client(env,drive,"--level","full") as (foreign,_):
             foreign("apply_plan",args,True)
@@ -165,8 +192,9 @@ def trial(root):
     before=files()
     with client(env,drive,"--level","save") as (call,tools):
         assert not tools["request_approval"]["annotations"]["readOnlyHint"]
-        assert "list_jobs" not in tools and "jobs" not in tools
-        plan=call("plan_check",dict(model_id=model))["plan_id"]
+        assert not set(tools).intersection({"list_jobs","jobs","list_approvals","approvals"})
+        check=call("plan_check",dict(model_id=model))
+        plan=check["plan_id"]
         args=dict(plan_id=plan)
         assert files()==before
         call("request_approval",dict(args,yes=True),True)
@@ -175,6 +203,35 @@ def trial(root):
         assert files()==before
         assert call("request_approval",args)["status"]=="awaiting_human"
         assert all(row["plan_id"]!=plan for row in jobs()["jobs"])
+        before_listing=files()
+        expected=dict(empty,approvals=[dict(plan_id=plan,action="check",effect=check["effect"],
+                                            network=False,expires_at=check["expires_at"])])
+        assert approvals("--offline")==expected
+        assert not (home/f"agent-{plan}.approved").exists()
+        assert files()==before_listing
+        # A different profile or disconnected vault must not disclose a request ID.
+        copied=shutil.copytree(home,root/"approval-profile-copy")
+        hidden=dict(empty,unavailable=1)
+        assert approvals(profile=copied)==hidden
+        away=drive.rename(root/"approval-disconnected")
+        try:
+            assert approvals()==hidden and plan.encode() not in approvals(plain=True)
+        finally:
+            away.rename(drive)
+        # Unauthenticated names count against the page limit without revealing IDs.
+        fakes=[]
+        for n in range(32):
+            path=home/f"agent-ffffffff-ffff-7000-8000-{n:012x}.request"
+            shutil.copyfile(home/f"agent-{plan}.request",path)
+            path.chmod(0o600)
+            fakes.append(path)
+        assert approvals()==dict(empty,unavailable=32,next_offset=32)
+        first=approvals(plain=True)
+        assert b"rlq approvals --offset 32" in first and b"ffffffff-ffff" not in first
+        assert approvals("--offset","32")==expected
+        for path in fakes:
+            path.unlink()
+        assert approvals()==expected
         call("request_approval",args,True)
         for flags in [["--yes"],["--json"],[]]:
             r=subprocess.run([BIN,"approve",plan,*flags],env=env,capture_output=True,stdin=subprocess.DEVNULL)
@@ -184,6 +241,7 @@ def trial(root):
         approve(env,plan,"yes",130)
         approve(env,plan,"",130)
         approve(env,plan,plan,0)
+        assert approvals()==empty
         original_home=root/"original-profile"
         home.rename(original_home)
         try:
@@ -232,6 +290,7 @@ def trial(root):
         swapped=call("plan_check",dict(model_id=model))["plan_id"]
         call("request_approval",dict(plan_id=swapped))
         (home/f"agent-{swapped}.request").write_bytes((home/f"agent-{plan}.approved").read_bytes())
+        assert approvals()==hidden
         assert b"Type this plan ID" not in approve(env,swapped,swapped,6)
         stale=call("plan_check",dict(model_id=model))["plan_id"]
         call("request_approval",dict(plan_id=stale))
@@ -242,6 +301,10 @@ def trial(root):
         request=home/f"agent-{bad}.request"
         raw=request.read_bytes()
         request.write_bytes(raw[:-1]+bytes([raw[-1]^1]))
+        damaged=approvals()
+        assert damaged["unavailable"]>=2
+        for hidden_id in (bad,swapped):
+            assert hidden_id not in json.dumps(damaged) and hidden_id.encode() not in approvals(plain=True)
         assert b"Type this plan ID" not in approve(env,bad,bad,6)
         assert cli("list")["models"][0]["id"]==model
     extra=root/"extra"

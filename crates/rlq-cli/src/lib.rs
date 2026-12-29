@@ -64,6 +64,11 @@ enum PackCommand {
 enum Cmd {
     ClearHistory,
     #[cfg(all(unix, feature = "mcp"))]
+    Approvals {
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+    },
+    #[cfg(all(unix, feature = "mcp"))]
     Jobs {
         #[arg(long, default_value_t = 0)]
         offset: usize,
@@ -1216,6 +1221,53 @@ fn selected_storage_explains_why_a_copy_was_skipped() {
 }
 
 fn text(data: &Value) -> String {
+    if let Some(approvals) = data.get("approvals").and_then(Value::as_array) {
+        let mut rows = Vec::new();
+        for request in approvals {
+            let field = |key: &str| request.get(key).and_then(Value::as_str).unwrap_or_default();
+            let effect = match field("effect") {
+                "change" => t("agent-request-change"),
+                "costly" => t("agent-request-costly"),
+                "permanent" => t("agent-request-permanent"),
+                _ => return t("agent-approvals-unavailable"),
+            };
+            let network = match request.get("network").and_then(Value::as_bool) {
+                Some(true) => t("agent-request-network"),
+                Some(false) => t("agent-request-local"),
+                None => return t("agent-approvals-unavailable"),
+            };
+            let Some(expiry) = request.get("expires_at").and_then(Value::as_i64) else {
+                return t("agent-approvals-unavailable");
+            };
+            rows.push(format!(
+                "{}  {}  {}  {effect}  {network}",
+                t("agent-plan-id"),
+                safe(field("plan_id")),
+                safe(field("action"))
+            ));
+            rows.push(format!("{}  {expiry}", t("agent-expiry")));
+        }
+        if let Some(n) = data
+            .get("unavailable")
+            .and_then(Value::as_u64)
+            .filter(|n| *n > 0)
+        {
+            rows.push(format!("{}  {n}", t("agent-approvals-unavailable")));
+        }
+        if let Some(offset) = data.get("next_offset").and_then(Value::as_u64) {
+            rows.push(format!(
+                "{}  rlq approvals --offset {offset}",
+                t("agent-jobs-next")
+            ));
+        }
+        if rows.is_empty() {
+            return t("agent-approvals-empty");
+        }
+        if !approvals.is_empty() {
+            rows.push(t("agent-approvals-review"));
+        }
+        return rows.join("\n");
+    }
     if let Some(jobs) = data.get("jobs").and_then(Value::as_array) {
         let mut rows = Vec::new();
         for job in jobs {

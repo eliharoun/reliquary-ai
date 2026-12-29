@@ -657,15 +657,18 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         return Err(Fault::Invalid);
     }
     #[cfg(feature = "mcp")]
-    if let Some(Cmd::Jobs { offset }) = &o.command {
-        *action = "jobs";
+    if let Some(Cmd::Jobs { offset } | Cmd::Approvals { offset }) = &o.command {
+        let approvals = matches!(o.command, Some(Cmd::Approvals { .. }));
+        *action = if approvals { "approvals" } else { "jobs" };
         if o.yes || o.permanently || o.dry_run || o.apply_plan.is_some() || o.vault.is_some() {
             return Err(Fault::Invalid);
         }
-        return Ok((
-            0,
-            success("jobs", Review::list_jobs(home_path()?, *offset)?, &[]),
-        ));
+        let data = if approvals {
+            Review::list_approvals(home_path()?, *offset)?
+        } else {
+            Review::list_jobs(home_path()?, *offset)?
+        };
+        return Ok((0, success(action, data, &[])));
     }
     #[cfg(feature = "mcp")]
     if let Some(Cmd::Job { plan_id, cancel }) = &o.command {
@@ -1048,7 +1051,13 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             Input::InstallClient { registration }
         }
         #[cfg(feature = "mcp")]
-        Some(Cmd::Mcp { .. } | Cmd::Jobs { .. } | Cmd::Job { .. } | Cmd::Approve { .. }) => {
+        Some(
+            Cmd::Mcp { .. }
+            | Cmd::Jobs { .. }
+            | Cmd::Approvals { .. }
+            | Cmd::Job { .. }
+            | Cmd::Approve { .. },
+        ) => {
             return Err(Fault::Restricted);
         }
         Some(Cmd::Pack {

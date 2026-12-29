@@ -320,6 +320,9 @@ enum Request {
     Reviewpack {
         index: Option<String>,
     },
+    Approvals {
+        offset: Option<String>,
+    },
     Jobs {
         offset: Option<String>,
     },
@@ -1533,6 +1536,15 @@ impl Session {
                     })
                     .transpose()?;
                 return self.present(pack.review(self.current()?, index)?);
+            }
+            Request::Approvals { offset } => {
+                let raw = offset.as_deref().unwrap_or("0");
+                let offset = raw
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| n.to_string() == raw)
+                    .ok_or(Fault::Invalid)?;
+                return Review::list_approvals(self.home.clone(), offset);
             }
             Request::Jobs { offset } => {
                 let offset = offset

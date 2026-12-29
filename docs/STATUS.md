@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.1 • Find pending agent requests offline in the CLI and Mac gallery · 29 December 2026
+
+D665 The old gallery worker rejected the new request. After implementation, workspace exited 0 with 583 passed and 65 ignored. Passed 78 JavaScript tests, the native Mac walkthrough with a pending request and cancelled job, CLI delegation, gallery jobs and the loopback pinned save test including unchanged request count and files during listing. Formatting, Clippy, offline builds, helper tamper checks, dependency, policy, schema, language and diff checks passed. Remote CI, hardware and gates remain pending.
+
 ## 2.9 • Recheck portable drill files after the last model read · 29 December 2026
 
 D664 Both portable tests passed on Apple silicon, including identical-byte replacement, missing and damaged files and a writer interruption. Workspace exited 0 with 582 passed and 65 ignored. Formatting, Clippy, dependency, policy, schema, language and diff checks passed. Full Windows cross-check exited 101 because aws-lc-sys could not find Windows C headers. Offline Windows all-target type checks for vault, actions and CLI with no default features exited 0. Native Windows execution, hardware and gates remain pending.

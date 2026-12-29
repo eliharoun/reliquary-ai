@@ -81,6 +81,14 @@ def trial(root,s):
         pid=call("plan_save",request)["plan_id"]
         call("request_approval",dict(plan_id=pid))
         count=len(s.requests)
+        before=files()
+        for opts in ([],["--offline"]):
+            page=subprocess.run([BIN,*opts,"approvals","--json"],env=env,capture_output=True,check=True)
+            assert all(token not in page.stdout+page.stderr for token in
+                       (REPO.encode(),REV.encode(),b"sentinel",str(root).encode(),b"mcp.save."))
+            pending,=json.loads(page.stdout)["data"]["approvals"]
+            assert pending["plan_id"]==pid and pending["network"] and pending["action"]=="save"
+            assert len(s.requests)==count and files()==before
         assert b"Type this plan ID" not in delegation.approve(dict(env,RELIQUARY_OFFLINE="1"),pid,pid,5)
         assert len(s.requests)==count
         delegation.approve(env,pid,pid,0)

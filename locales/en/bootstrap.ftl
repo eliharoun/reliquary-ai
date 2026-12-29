@@ -60,6 +60,7 @@ help = Reliquary AI · Local model archives
     jobs [--offset N]          Find recent agent jobs and their plan IDs.
     job PLAN_ID                Check a private agent job after disconnecting.
     job PLAN_ID --cancel       Stop an agent job in a separate terminal.
+    approvals [--offset N]     List pending agent requests offline.
     approve PLAN_ID            Review one agent request in a separate terminal.
     mcp --vault PATH           Offline inspection over standard input and output.
                                Add --allow-inventory only for a trusted client.
@@ -787,6 +788,14 @@ agent-job = Read progress for this session’s job.
 agent-cancel = Stop during preflight or payload copying. Sealing cannot be stopped.
 agent-plan-id = Plan ID
 agent-job-id = Job ID
+agent-approvals-empty = No pending agent requests found.
+agent-approvals-unavailable = Requests hidden because they could not be verified
+agent-approvals-review = This list grants no approval. Review the current details in a separate trusted terminal with rlq approve PLAN_ID.
+agent-request-change = Change
+agent-request-costly = Resource-intensive change
+agent-request-permanent = Permanent deletion
+agent-request-network = Requires network access
+agent-request-local = Offline
 agent-jobs-empty = No agent jobs found.
 agent-jobs-next = Next page
 agent-jobs-unavailable = Jobs hidden because the vault or records could not be verified
