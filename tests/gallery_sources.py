@@ -14,8 +14,11 @@ import tomllib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from https_gate import REPO, REV, tls
+from provider_review import NAME, SECOND_REV, gguf
 
 body = b"desktop source"
+chat_body = gguf()
+chat_path = f"/{REPO}/resolve/{SECOND_REV}/{NAME}"
 requests = []
 payloads = []
 denied = False
@@ -99,6 +102,13 @@ class Source(BaseHTTPRequestHandler):
         elif self.path == metadata_path:
             data = recommendation_metadata(self.server.changed_role)
             self.send_response(200)
+        elif self.path == f"/api/models/{REPO}/revision/{SECOND_REV}?blobs=true":
+            weight = dict(size=len(chat_body), sha256=hashlib.sha256(chat_body).hexdigest())
+            data = json.dumps(dict(
+                id=REPO, sha=SECOND_REV, private=False, gated=False,
+                siblings=[dict(rfilename=NAME, size=len(chat_body), lfs=weight)],
+            )).encode()
+            self.send_response(200)
         elif self.path.startswith((f"/api/models/{REPO}/revision/", "/api/models/synthetic/other/revision/")):
             other = self.path.startswith("/api/models/synthetic/other/")
             drift = other and self.server.pack_changed and len(payloads) > self.server.pack_before
@@ -121,12 +131,12 @@ class Source(BaseHTTPRequestHandler):
             ).encode()
             self.send_response(200)
         else:
-            assert self.path in (f"/{REPO}/resolve/{REV}/file.bin", f"/synthetic/other/resolve/{REV}/other.bin", "/desktop.bin")
+            assert self.path in (f"/{REPO}/resolve/{REV}/file.bin", f"/synthetic/other/resolve/{REV}/other.bin", "/desktop.bin", chat_path)
             payloads.append(self.path)
-            data = body
+            data = chat_body if self.path == chat_path else body
             if self.headers.get("Range"):
                 self.send_response(206)
-                self.send_header("Content-Range", f"bytes 0-{len(body)-1}/{len(body)}")
+                self.send_header("Content-Range", f"bytes 0-{len(data)-1}/{len(data)}")
             else:
                 assert self.path == "/desktop.bin"
                 self.send_response(200)
@@ -175,6 +185,30 @@ def trial(root, server):
 
         def approve(plan, **kwargs):
             return send("approve", hash=plan["plan_hash"], **kwargs)
+
+        def check_saved(plan, receipt, status="archive_only"):
+            before = len(requests)
+            drive, model = receipt["vault_id"], receipt["model_id"]
+            assert drive == plan["vault_id"] == active
+            assert receipt["operation_id"] == plan["plan_id"] != model
+            collection = send("list", drive=drive)["collection"]
+            assert collection["id"] == drive
+            (saved,) = (row for row in collection["models"] if row["id"] == model)
+            assert saved["confirmed"]
+            inspection = send("inspect", model=model)
+            scan = inspection["scan"]
+            assert not inspection["issue"] and scan["intact"]
+            assert scan["vault_id"] == drive and scan["model"] == saved
+            result = send("runcheck", drive=drive, model=model)
+            report = result["report"]
+            assert result["vault_id"] == drive and report["model_id"] == model
+            assert report["status"] == status and not report["execution"] and not report["history"]
+            if status == "missing_runtime":
+                assert report["inputs"]["weight_bytes"] == len(chat_body)
+            send("runcheck", drive=drive, model=plan["plan_id"], error="NOT_FOUND")
+            send("runcheck", drive=other, model=model, error="PLAN_CHANGED")
+            assert len(requests) == before
+            return saved
 
         assert not send("list")["drives"] and not requests
         send("browse", order="invalid", error="INVALID_INPUT")
@@ -292,6 +326,7 @@ def trial(root, server):
         denied = False
         assert not payloads
         plan = send("hub", **choice)
+        interrupted = plan["plan_id"]
         stall = True
 
         def interrupt():
@@ -317,10 +352,8 @@ def trial(root, server):
         receipt = approve(plan)
         assert list(staging.glob("transfer-*")) == [untouched]
         assert (untouched / "data.part").read_bytes() == b"unrelated"
-        assert (
-            receipt["model_id"]
-            and not send("inspect", model=receipt["model_id"])["issue"]
-        )
+        assert interrupted not in (receipt["operation_id"], receipt["model_id"])
+        archived = check_saved(plan, receipt)
         assert next((root / "Travel").rglob("file.bin")).read_bytes() == body
         from gallery_source_checks import exercise
         server.worker = worker
@@ -334,14 +367,25 @@ def trial(root, server):
         plan = send("direct", url=link, sha256=hashlib.sha256(body).hexdigest(), **controls)
         assert all(plan["input"][k] == v for k, v in controls.items())
         assert link not in json.dumps(plan) and "/desktop.bin" not in payloads
-        assert approve(plan)["model_id"]
+        direct = check_saved(plan, approve(plan))
+        assert direct["id"] != archived["id"]
         assert not list(staging.glob("web-*"))
         assert next((root / "Travel").rglob("files/desktop.bin")).read_bytes() == body
+        # Two revisions share the same display name. Only the second has chat
+        # inputs, so resolving by name instead of the receipt would be ambiguous.
+        plan = send("hub", repo=REPO, revision=SECOND_REV, variant="gguf")
+        chat = check_saved(plan, approve(plan), "missing_runtime")
+        assert chat["name"] == archived["name"] and chat["id"] != archived["id"]
+        assert payloads.count(chat_path) == 1
         # Extra files in a checkpoint tree must prevent its retirement.
         paused.mkdir(mode=0o700)
         unexpected = paused / "unrelated"
         unexpected.write_bytes(b"keep")
-        assert approve(send("hub", **choice))["model_id"] == receipt["model_id"]
+        plan = send("hub", **choice)
+        reused = approve(plan)
+        assert reused["operation_id"] != receipt["operation_id"]
+        assert reused["model_id"] == receipt["model_id"]
+        assert check_saved(plan, reused) == archived
         assert unexpected.read_bytes() == b"keep" and list(paused.rglob("data.part"))
         assert all(auth is None for _, auth in requests)
         worker.stdin.close()

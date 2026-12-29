@@ -687,7 +687,7 @@ function tile(m) {
   }
   return li
 }
-async function reload(drive, next = page) {
+async function reload(drive, next = page, openModel) {
   const data = await request('list', drive ? { drive } : {}, w.loading)
   if (!data) {
     if (!main.children.length) {
@@ -720,8 +720,14 @@ async function reload(drive, next = page) {
   rows = collection ? inventory(collection) : []
   page = next
   render()
-  if (data.issue) problem(data.issue)
-  else dismiss()
+  if (data.issue) return problem(data.issue)
+  if (openModel !== undefined) {
+    if (active?.id !== drive || collection?.id !== drive) return problem('PLAN_CHANGED')
+    const copy = savedModel(rows, openModel)
+    if (!copy) return problem('PLAN_CHANGED')
+    return details(copy)
+  }
+  dismiss()
 }
 const driveInfo = (d) => [label(d), d.id, safe(d.path)].join(' · ')
 const modelInfo = (m) =>
@@ -732,7 +738,15 @@ const modelInfo = (m) =>
     fact(w.identity, m.id),
     fact(w.source, driveInfo(active) + ' / ' + safe(m.location)),
   )
+function runtimeLinks(m) {
+  return m.confirmed ? [
+    button(w.runCheck, () => runCheckForm(m), 'link runCheck', 'arrow'),
+    button(w.providerCheck, () => providerForm(m), 'link providerCheck', 'arrow'),
+  ] : []
+}
 function details(m) {
+  const check = primary(w.inspect, () => inspect(m))
+  check.classList.add('inspectSaved')
   const alternatives = m.copies?.filter((c) => c.id !== m.id) ?? []
   sheet(
     safe(m.name),
@@ -743,8 +757,7 @@ function details(m) {
     fact(w.fileCount, collection.evidence?.[m.id]?.files ?? w.unknown),
     fact(w.purpose, collection.evidence?.[m.id]?.purpose ?? w.unknown),
     fact(w.runs, w.untested),
-    m.confirmed ? button(w.runCheck, () => runCheckForm(m), 'link runCheck', 'arrow') : null,
-    m.confirmed ? button(w.providerCheck, () => providerForm(m), 'link providerCheck', 'arrow') : null,
+    ...runtimeLinks(m),
     button(w.memoryFit, () => memoryReview(m), 'link memoryFit', 'arrow'),
     m.confirmed ? button(w.shrinkCheck, () => memoryReview(m, true), 'link shrinkCheck', 'arrow') : null,
     m.confirmed ? button(w.modelSettings, () => modelSettings(m), 'link') : null,
@@ -794,14 +807,18 @@ function details(m) {
     el('p', 'muted', w.checkRead),
     actions(
       close(),
-      primary(w.inspect, () => inspect(m)),
+      check,
     ),
   )
 }
 async function inspect(m) {
+  const drive = active
   const result = await request('inspect', { model: m.id }, w.ready)
   if (!result) return
   const { issue, scan } = result
+  if (drive !== active || scan?.vault_id !== drive.id || scan.model?.id !== m.id ||
+    (!issue && (issue !== null || scan.intact !== true || scan.integrity_matches !== true ||
+      !scan.model.confirmed || scan.model.content_id !== m.content_id))) return problem('CHECK_INCOMPLETE')
   const extra = canReviewTails(scan, active.id, m)
   const files = scan.affected_files.map((file) => fact(w['file_' + file.reason], file.path))
   const more = files.slice(3)
@@ -818,6 +835,7 @@ async function inspect(m) {
     scan.omitted_files ? el('p', '', format('omittedFiles', { count: scan.omitted_files })) : null,
     scan.unexpected_files ? warning(w.unexpectedFiles) : null,
     raw(w.technical, scan),
+    ...(!issue ? runtimeLinks(m) : []),
     issue ? el('p', '', w.readOnlyCheck) : null,
     extra ? tailOptions(m) : issue ? el('p', '', scan.repair_candidate ? w.repairRisk : w.noRepair) : null,
     button(w.verify, () => destinations(m, 'verify'), 'link'),
@@ -1133,6 +1151,19 @@ async function plan(op, fields, m, d, donors, edit, folder) {
     operation = null
     if (!out) return
     const target = ['create', 'register'].includes(op) ? out.vault_id : saveDrive.id
+    let openSaved
+    if (saving) {
+      if (!savedReceiptMatches(out, p, target)) return problem('CHECK_INCOMPLETE')
+      openSaved = primary(w.openSaved, () => {
+        if (busy || !openSaved.isConnected || !dialog.open || afterReceipt !== finish) return
+        // Replace the receipt in place. Do not queue a second reload on close.
+        afterReceipt = null
+        query = ''
+        filters = {}
+        return reload(target, 'models', out.model_id)
+      })
+      openSaved.classList.add('openSaved')
+    }
     const finish = async () => {
       const keep = (m || batch) && target === active?.id
       if (!keep) {
@@ -1162,7 +1193,7 @@ async function plan(op, fields, m, d, donors, edit, folder) {
       donors ? rescueStats(out) : null,
       b || batch ? el('p', '', donors ? w.checkRecovered : w.copyDone) : null,
       raw(w.technical, out),
-      actions(button(w.done, dismiss),
+      actions(button(w.done, dismiss), openSaved,
         op === 'create' ? receiptKits(out.vault_id, p.destination)
           : b || batch ? receiptKits(d.id, d.path) : null,
         b || batch ? primary(batch ? w.verifyAll : w.verify, () => verifyReview(m, d)) : null),

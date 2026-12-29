@@ -1,6 +1,74 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { folderSaveMatches, inventory, search, notice, safe } from '../desktop/library.mjs'
+import { folderSaveMatches, inventory, search, notice, safe, savedReceiptMatches, savedModel } from '../desktop/library.mjs'
+
+test('single-model receipts bind the reviewed operation and drive, including resumes and existing seals', () => {
+  const drive = '0193a000-1111-7000-8000-1111ccdd1234'
+  const operation = '0193a000-2222-7000-9000-2222ccddabcd'
+  const saved = '0193a000-0001-7000-b000-3333ccdd9876'
+  const out = {operation_id:operation,vault_id:drive,model_id:saved}
+  const local = {version:1,caller:'desktop',effect:'costly',plan_id:operation,plan_hash:'a'.repeat(64),
+    vault_id:drive,network:false,offline:true,disclosure:false,execution:false,trust_change:false,
+    permanent:false,input:{action:'add',kind:'folder',item:null}}
+  for (const kind of ['folder','folder-chat','lmstudio','hf_cache','ollama']) {
+    const item = ['ollama','hf_cache'].includes(kind) ? 'sample' : null
+    assert.ok(savedReceiptMatches(out,{...local,input:{action:'add',kind,item}},drive))
+  }
+  const online = {...local,network:true,offline:false}
+  const web = {...online,input:{action:'web'},web_retry_bytes:800}
+  assert.ok(savedReceiptMatches(out,web,drive))
+  assert.ok(savedReceiptMatches({...out,reused_bytes:120},web,drive))
+  assert.ok(!savedReceiptMatches({...out,reused_bytes:801},web,drive))
+  const hub = {...online,input:{action:'hub'},remote:{bytes:800}}
+  const resumed = {...out,reused_bytes:120}
+  assert.ok(savedReceiptMatches(resumed,hub,drive))
+  assert.ok(!savedReceiptMatches(out,hub,drive))
+  assert.ok(!savedReceiptMatches({...out,reused_bytes:801},hub,drive))
+  const pinned = {...hub,input:{action:'hub',expected:[{path:'sample.gguf'}]},
+    remote:{bytes:800,reuse:{model_id:saved}}}
+  assert.ok(savedReceiptMatches({...out,reused_bytes:800},pinned,drive))
+  assert.ok(!savedReceiptMatches({...out,reused_bytes:800,model_id:operation},pinned,drive))
+  assert.ok(!savedReceiptMatches(out,local,saved))
+  for (const change of [{operation_id:saved},{vault_id:saved},{model_id:saved.toUpperCase()},
+    {model_id:null},{model_id:'sample'},{model_id:saved.replace('-7000','-4000')},
+    {model_ids:[saved]},{reused_bytes:-1},{ollama_tag:'other'}])
+    assert.ok(!savedReceiptMatches({...out,...change},local,drive))
+  for (const change of [{caller:'cli'},{plan_hash:'bad'},{network:true},{offline:false},{disclosure:true},
+    {execution:true},{trust_change:true},{permanent:true},{deletions:[]},{pack_items:[{}]},
+    {input:{action:'pack_save'}},{input:{action:'add',kind:'unknown'}},{input:{action:'remove'}}])
+    assert.ok(!savedReceiptMatches(out,{...local,...change},drive))
+  assert.ok(!savedReceiptMatches(resumed,{...hub,input:{action:'hub',use_hf_token:true}},drive))
+  assert.ok(!savedReceiptMatches(out,{...web,input:{action:'web',alternative:{}}},drive))
+  assert.ok(!savedReceiptMatches(null,null,null))
+})
+
+test('a saved model must still exist exactly once, even when a different copy heads its group', () => {
+  const first = '0193a000-1111-7000-8000-1111ccdd1234'
+  const id = '0193a000-1111-7000-8000-2222ccdd1234'
+  const content_id = 'e'.repeat(64)
+  const models = [{id:first,name:id,location:'older',content_id}, {id,name:'other',location:'fresh',content_id}]
+  const group = {content_id,at_risk:false,remembered_vaults:['copy'],current_models:[
+    {model_id:first,status:'changed',incomplete_scan:true},{model_id:id,status:'recent'},
+  ]}
+  const rows = inventory({models,groups:[group]})
+  const copy = savedModel(rows,id)
+  assert.equal(copy.id,id)
+  assert.equal(copy.location,'fresh')
+  assert.equal(copy.status,'recent')
+  assert.ok(!copy.incomplete_scan)
+  assert.equal(copy.copies,rows[0].copies)
+  assert.deepEqual(copy.remembered_vaults,['copy'])
+  assert.equal(copy.at_risk,false)
+  assert.equal(rows[0].id,first)
+  assert.equal(savedModel(rows,first).id,first)
+  for (const wrong of [null,id.toUpperCase(),id.slice(-8),content_id,'other']) assert.equal(savedModel(rows,wrong),null)
+  assert.equal(savedModel(inventory({models:models.slice(0,1),groups:[group]}),id),null)
+  assert.equal(savedModel([{...rows[0],id,copies:[rows[0].copies[0]]}],id),null)
+  assert.equal(savedModel([{...rows[0],current_models:group.current_models.slice(0,1)}],id),null)
+  assert.equal(savedModel([...rows,...rows],id),null)
+  assert.equal(savedModel(inventory({models:[...models,models[1]],groups:[group]}),id),null)
+  assert.equal(savedModel(inventory({models:[...models,{...models[1],content_id:'other'}],groups:[group]}),id),null)
+})
 
 test('local imports bind the selected folder, drive and explicit chat choice to an offline review', () => {
   const input = { action: 'add', kind: 'folder-chat', name: 'sample', source: '/picked', item: null }

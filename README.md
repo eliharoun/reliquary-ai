@@ -40,7 +40,7 @@ For your first vault, choose a new folder on APFS (macOS) or a local filesystem 
 1. Open **Drives → Create a vault**. Choose a parent folder, name your vault, and confirm the location.
 2. Open **Browse**. The starter catalog and filtering work offline. Select **SmolLM2** for a small first download or **Qwen 2.5** for a larger one. Selecting a card, **Search Hugging Face**, or **Browse online** contacts Hugging Face.
 3. Choose a file set, such as **Original Safetensors** for SmolLM2, and select **Review download**. Check the uploader, license, revision, size, and destination. Select **Download to** followed by your vault’s name to approve.
-4. When the receipt appears, choose **Done**. Open the model in **My models** and select **Check files**. Look for **Files matched**.
+4. On the receipt, choose **Open saved model** and select **Check files**. Look for **Files matched**.
 
 Already have the files? In **Browse**, choose **Import folder** to preserve them or [**Import chat GGUF**](docs/guides/SOURCES.md#import-a-local-gguf-for-chat-checks) to check a local model for offline chat. To keep the app offline, launch it with `RELIQUARY_OFFLINE=1 ./desktop/run`. Building still needs any uncached dependencies.
 

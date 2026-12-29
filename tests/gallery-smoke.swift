@@ -29,6 +29,42 @@ func smoke(_ host: Host) {
         click('dialog .actions button')
         await wait(()=>!one('dialog[open]')&&!one('dialog .success'))
       }
+      const inspectReceipt=async(count,name)=>{
+        await wait(()=>one('dialog .success')&&one('.openSaved'))
+        click('dialog details summary')
+        await wait(()=>one('dialog details pre'))
+        const receipt=JSON.parse(one('dialog details pre').textContent)
+        const id=receipt.model_id, drive=receipt.vault_id
+        if(!id||!drive)throw Error('missing receipt identity')
+        click('.openSaved')
+        await wait(()=>one('.inspectSaved'))
+        const tiles=Array.from(document.querySelectorAll('.tile'))
+        const identity=one('dialog .identity')?.textContent
+        if(tiles.length!==count||!tiles.some(tile=>tile.dataset.id===id)||
+          !identity?.includes(id)||!identity.includes(drive)||(name&&one('#sheetTitle').textContent!==name))
+          throw Error('details did not match the saved model and drive')
+        click('.inspectSaved')
+        await wait(()=>one('dialog .success')&&one('.runCheck')&&one('.providerCheck'))
+        if(!one('dialog').textContent.includes(id)||one('.recoverModel'))throw Error('wrong inspection report')
+        click('dialog details summary')
+        await wait(()=>one('dialog details pre'))
+        const scan=JSON.parse(one('dialog details pre').textContent)
+        if(scan.model.id!==id||scan.vault_id!==drive||!scan.intact||!scan.integrity_matches)
+          throw Error('inspection did not verify the saved copy')
+        click('.runCheck')
+        await wait(()=>one('.runSubmit'))
+        click('.runSubmit')
+        await wait(()=>one('.runResults'))
+        if(!one('.runResults').textContent.includes(id))throw Error('wrong model in run preview')
+        if(!name&&one('.runStatus').textContent!=='Saved for preservation only.')
+          throw Error('downloaded archive offered as runnable')
+        if(name&&!one('.runStatus').textContent.includes('No runtime has been verified'))
+          throw Error('incorrect local chat preview')
+        const closed=new Promise(resolve=>one('dialog').addEventListener('close',resolve,{once:true}))
+        click('dialog .actions button')
+        await closed
+        if(one('dialog[open]'))throw Error('unexpected second refresh after opening receipt')
+      }
       \(body)
       return true
       """, arguments: arguments, in: nil, in: .page
@@ -243,9 +279,7 @@ func smoke(_ host: Host) {
       click('dialog .primary')
       await wait(()=>one('dialog .actions button:nth-child(3)'))
       click('dialog .primary')
-      await wait(()=>one('dialog .success') && !one('dialog .primary'))
-      click('dialog .actions button')
-      await wait(()=>document.querySelectorAll('.tile').length===5)
+      await inspectReceipt(5)
       click('[data-page=sources]')
       click('.sourceChanges')
       await wait(()=>one('.checkSources'))
@@ -295,9 +329,7 @@ func smoke(_ host: Host) {
       if(!one('dialog').innerText.includes('2MB/s'))throw Error('direct rate')
       if(!one('dialog').textContent.includes('desktop.bin'))throw Error('direct review')
       click('dialog .primary')
-      await wait(()=>one('dialog .success') && !one('dialog .primary'))
-      click('dialog .actions button')
-      await wait(()=>document.querySelectorAll('.tile').length===6)
+      await inspectReceipt(6)
       click('[data-page=sources]')
       click('.cacheTools button:nth-child(2)')
       click('dialog .actions button:nth-child(2)')
@@ -306,7 +338,7 @@ func smoke(_ host: Host) {
       await wait(()=>one('dialog details') && one('dialog .primary'))
       if(!one('dialog').textContent.includes('native-sample'))throw Error('library selection')
       click('dialog .primary')
-      await wait(()=>one('dialog .success') && !one('dialog .primary'))
+      await wait(()=>one('dialog .success') && one('.openSaved'))
       click('dialog .actions button')
       await wait(()=>document.querySelectorAll('.tile').length===7)
       Array.from(document.querySelectorAll('.model')).find(b=>b.innerText.includes('native-sample')).click()
@@ -341,6 +373,11 @@ func smoke(_ host: Host) {
       try? host.input.fileHandleForWriting.close()
       host.process.waitUntilExit()
       guard host.process.terminationStatus == 0 else { exit(4) }
+      for op in ["hub", "direct"] {
+        guard let start = observedOperations.lastIndex(of: op),
+          Array(observedOperations[start...].prefix(5)) == [op, "approve", "list", "inspect", "runcheck"]
+        else { print(observedOperations); exit(10) }
+      }
       print("Native online gallery checks passed")
       exit(0)
     }
@@ -818,24 +855,16 @@ func smoke(_ host: Host) {
         await wait(()=>one('dialog[open] .chatFolderReview'))
         if(!one('dialog').innerText.includes('edited-chat'))throw Error('lost chat choice on edit')
         click('dialog .primary')
-        await done()
+        await inspectReceipt(1,'edited-chat')
       }
-      await wait(()=>one('.tile'))
-      click('.cover')
-      click('.runCheck')
-      await wait(()=>one('.runSubmit'))
-      click('.runSubmit')
-      await wait(()=>one('.runResults'))
-      if(!one('.runStatus').textContent.includes('No runtime has been verified'))
-        throw Error('incorrect local chat preview')
       """) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
         guard host.process.terminationStatus == 0, picks == 3,
-          observedOperations.filter({ $0 == "approve" }).count == 1,
-          Set(observedOperations).isSubset(of: ["list", "save", "cancel", "approve", "runcheck"])
+          observedOperations == ["list", "save", "save", "cancel", "save", "save", "approve",
+            "list", "inspect", "runcheck"]
         else { print(observedOperations); exit(10) }
-        print("Offline chat folder selection, cancellation, import and run preview passed")
+        print("Chat folder selection, cancellation, import receipt, inspection and run preview passed")
         exit(0)
     }
     return
@@ -1713,6 +1742,7 @@ func smoke(_ host: Host) {
     await wait(()=>one('dialog details'))
     const report=one('dialog')
     if(!report.innerText.includes('Truncated file')||!report.innerText.includes('files/weights.bin'))throw Error('file damage')
+    if(one('.runCheck')||one('.providerCheck'))throw Error('runtime controls on damaged inspection')
     const previous=one('dialog .primary')
     previous.click()
     await wait(()=>!previous.isConnected && one('dialog .primary') && one('dialog details'))
@@ -1758,7 +1788,7 @@ func smoke(_ host: Host) {
     click('.folderSource')
     await wait(()=>one('dialog[open] details') && one('dialog .primary'))
     click('dialog .primary')
-    await wait(()=>one('dialog[open] details') && !one('dialog .primary'))
+    await wait(()=>one('dialog[open] details') && one('.openSaved'))
     click('dialog .actions button')
     await wait(()=>document.querySelectorAll('.tile').length===5 && !one('dialog[open]'))
     click('[data-page=drives]')

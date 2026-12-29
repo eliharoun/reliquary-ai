@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.9 • Open the exact saved model from a gallery receipt and check readiness · 29 December 2026
+
+D594 updates the gallery, English strings, README, download guide and tests. Initial isolated download testing hit the storage reserve. Cleared generated compiler files and reran with the reserve unchanged. Native Apple silicon tests passed receipt to inspection and readiness for a chat folder, simulated Hub and direct HTTPS downloads. Worker checks covered interruption, same-name revisions, a synthetic GGUF, seal reuse, wrong IDs and no extra network requests during inspection. Full Mac gallery, provider, local import, 44 Node tests, formatting, Clippy, schema, policy, language, cargo-deny and diff checks exited 0. Locked workspace passed 424 with 40 ignored. No public downloads or real inference ran. Hosted CI, hardware trials and all gates remain pending.
+
 ## 2.7 • End private chat and review memory for the same Ollama model · 29 December 2026
 
 D593 updates the desktop worker, conversation action, gallery, guide, English strings and tests. On Apple silicon the native window passed a synthetic load, streamed reply, draft and transcript clearing, fresh unload approval and cancellation. Worker tests passed no contact on end, replay and extra field refusal, stale pin, manifest and permissions changes, stream cancellation and separate unload. Full native gallery, provider comparison, local import, 42 Node tests, formatting, Clippy, policy, schema, language, cargo-deny and diff checks exited 0. Locked workspace passed 424 with 40 ignored. Intel Mac HTTPS and Linux x64 and arm64 default gallery checks compiled. No real inference ran. Platform qualification, hosted CI and gates remain pending.

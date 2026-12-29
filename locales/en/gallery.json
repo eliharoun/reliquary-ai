@@ -503,6 +503,7 @@
   "whereCopy": "Copy {name} to {drive}?",
   "fileCount": "Selected files",
   "matchCount": "Matching models",
+  "openSaved": "Open saved model",
   "savedOk": "Saved to {drive}",
   "copiedOk": "Copied to {drive}",
   "createdOk": "Vault created",

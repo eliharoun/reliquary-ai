@@ -24,7 +24,10 @@ Use the estimate for your own drive and file selection. If you see `NOT_ENOUGH_S
 3. Pick a starter such as **Qwen 2.5** or **DeepSeek R1 Distill** to request files for a pinned Hugging Face revision. The DeepSeek card uses an Unsloth conversion. For original weights, enter `deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B` and choose **Open repository**.
 4. Choose the desired file set. A GGUF selection includes all required shards. **Original Safetensors** can be much larger. **Entire repository** can include multiple copies in different formats.
 5. Optionally open [**Download speed and hours**](guides/SOURCES.md#limit-download-speed-or-set-a-schedule) to limit bandwidth or schedule the transfer.
-6. Choose **Review download**. Check the uploader, license, revision, selected files, estimated transfer and peak space. The drive must retain an additional 2 GiB. Choose **Download to** followed by the drive name to approve. Wait for the receipt and choose **Done** to return to **My models**. Run **Check files** and make a separate backup.
+6. Choose **Review download**. Check the uploader, license, revision, selected files, estimated transfer and peak space. The drive must retain an additional 2 GiB. Choose **Download to** followed by the drive name to approve. Wait for the receipt.
+7. Choose **Open saved model** to open the exact copy on that drive. Select **Check files** and look for **Files matched**. Make a [backup on another drive](guides/BACKUPS.md). Choose **Done** on the receipt instead if you just want to return to **My models**.
+
+To see whether you can chat with the model, select **Check offline chat readiness** on the successful file report. For a compatible GGUF, you can also [check Ollama or LM Studio](guides/INTEGRATIONS.md#compare-a-provider-weight-without-importing-it). A file check confirms the saved bytes. It does not start a model or prove it can run.
 
 The gallery checks a downloaded root `tokenizer_config.json` up to 1 MiB for an embedded chat template before sealing the archive. This checks for a template without executing it. Older signed records are unchanged. After a successful save the gallery clears verified scratch files for that transfer. Keep interrupted jobs in place for resumption.
 

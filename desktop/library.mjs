@@ -21,6 +21,61 @@ export function folderSaveMatches(plan, fields, folder, drive) {
     plan.files.length > 0
 }
 
+function savedID(value) {
+  return typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value)
+}
+
+export function savedReceiptMatches(out, plan, driveID) {
+  if (!savedID(driveID) || !savedID(plan?.plan_id) || !savedID(out?.model_id) ||
+      out.operation_id !== plan.plan_id || plan.vault_id !== driveID || out.vault_id !== driveID ||
+      plan.version !== 1 || plan.caller !== 'desktop' || plan.effect !== 'costly' ||
+      typeof plan.plan_hash !== 'string' || !/^[a-f0-9]{64}$/.test(plan.plan_hash) ||
+      plan.disclosure !== false || plan.execution !== false || plan.trust_change !== false ||
+      plan.permanent !== false || ['deletions','pack_items','batch','kit','inverse','backup','removal',
+        'engine_damage','adoption','vault_contents','removal_history','evidence_storage']
+        .some(key => Object.hasOwn(plan, key)) ||
+      Object.keys(out).some(key => !['operation_id','vault_id','model_id','reused_bytes'].includes(key))) return false
+  const input = plan.input
+  if (input?.action === 'add') {
+    return plan.network === false && plan.offline === true && !('remote' in plan) &&
+      !('web_retry_bytes' in plan) && !('reused_bytes' in out) &&
+      (['folder','folder-chat','lmstudio'].includes(input.kind) && input.item === null ||
+       ['hf_cache','ollama'].includes(input.kind) && typeof input.item === 'string' && !!input.item)
+  }
+  if (plan.network !== true || plan.offline !== false || ('reused_bytes' in out &&
+      (!Number.isSafeInteger(out.reused_bytes) || out.reused_bytes < 0))) return false
+  if (input?.action === 'web') return !('alternative' in input) && !('remote' in plan) &&
+    Number.isSafeInteger(plan.web_retry_bytes) && plan.web_retry_bytes >= 0 &&
+    (!('reused_bytes' in out) || out.reused_bytes <= plan.web_retry_bytes)
+  // A resume can finish an older seal. Only explicit seal reuse pins the model ID in advance.
+  const remote = plan.remote
+  return input?.action === 'hub' && !('use_hf_token' in input) && !('cached_token' in input) &&
+    !('web_retry_bytes' in plan) && Number.isSafeInteger(remote?.bytes) && out.reused_bytes <= remote.bytes &&
+    (!('reuse' in remote) || remote.reuse?.model_id === out.model_id && out.reused_bytes === remote.bytes)
+}
+
+export function savedModel(rows, modelID) {
+  if (!savedID(modelID) || !Array.isArray(rows)) return null
+  let selected = null
+  for (const row of rows) {
+    if (!Array.isArray(row?.copies)) return null
+    for (const copy of row.copies) {
+      if (copy?.id !== modelID) continue
+      if (selected || copy.content_id !== row.content_id ||
+          ('model_id' in copy && copy.model_id !== modelID) ||
+          ('current_models' in row && (!Array.isArray(row.current_models) ||
+            row.current_models.filter(m => m?.model_id === modelID).length !== 1))) return null
+      const primary = row.copies.find(m => m?.id === row.id)
+      if (!primary) return null
+      // Drop all primary-only fields, including optional warnings, before projecting this copy.
+      const group = { ...row }
+      for (const key of Object.keys(primary)) delete group[key]
+      selected = { ...group, ...copy }
+    }
+  }
+  return selected
+}
+
 export function inventory({ models, groups }) {
   const names = new Map()
   const suffixes = new Set()
