@@ -2124,6 +2124,12 @@ fn separate_evidence(
 impl RestorePaths<'_> {
     fn destination(&self, parent: &Directory) -> Result<()> {
         parent.controlled()?;
+        parent.require_restore_location(
+            self.to
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or(BAD)?,
+        )?;
         ensure(Directory::absolute(self.to.parent().ok_or(BAD)?)?.identity() == parent.identity())
     }
     pub fn verify(

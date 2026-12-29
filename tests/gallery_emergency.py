@@ -46,7 +46,11 @@ def exercise(root):
     cli("vault", "create", "--yes", drive=registered)
     registered.rename(root / "detached")
     registered.mkdir(mode=0o700)
-    rejected = [dict(restore, folder=str(path)) for path in (home, registered, root / "REGISTERED")]
+    damaged = root / "unregistered"
+    (damaged / ".reliquary").mkdir(parents=True)
+    nested = damaged / "nested"
+    nested.mkdir(mode=0o700)
+    rejected = [dict(restore, folder=str(path)) for path in (home, registered, root / "REGISTERED", nested)]
     before = snapshot(root)
     result = subprocess.run(
         ["target/debug/examples/gallery"], env=env(home), text=True,
@@ -124,6 +128,11 @@ def exercise(root):
         send(**dict(restore, extra=True), error="INVALID_INPUT")
         approve(held, "PLAN_USED")
         assert before == snapshot(root)
+        held = send(**restore)
+        (folder / ".reliquary").mkdir()
+        approve(held, "PLAN_CHANGED")
+        (folder / ".reliquary").rmdir()
+        assert not list(folder.iterdir())
         saved = root / "desktop-plan.json"
         saved.write_text(json.dumps(plan))
         args = ("restore", model, "--evidence", proof, "--identity-sha256", expected,

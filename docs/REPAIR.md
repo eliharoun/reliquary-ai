@@ -95,6 +95,10 @@ Expose `reliquary check <model> --from <vault> --restore-to <healthy-vault>` wit
 3. Use decoder indices from the reference, verify results, copy known-good bytes into the new folder, recreate missing repair material and verify all complete file hashes and signed metadata. Preserve original identity via the copy acceptance policy. Report bytes read by source, donor payload separately, reconstructed blocks and verification results.
 4. If evidence is insufficient, report which windows still need data. Never publish a partial rescue. Keep resumable staging only under the approved job. No source writes on success or failure. See ACCEPTANCE.md for the 192 KiB case.
 
+## Standalone destination checks
+
+Both interfaces inspect the held destination parent and its ancestors before approval and during restore through the final check. Reject vault markers, model records, backup seal or repair material, profile markers and recognizable recovery exports. Check names without following links to possible records. The desktop also excludes remembered vault paths. Standalone recovery must work without a catalogue or profile. It cannot identify a tree stripped of every marker or detect changes that disappear between checks. If a check fails, preserve the intent and any staged data for inspection.
+
 ## Golden vectors
 
 The adjacent repair-vectors.json is normative. It includes the file hashes and content IDs in addition to both original binary-format vectors. A .gguf filename in these fixtures is synthetic random data for codec testing only. It must never enter an engine.

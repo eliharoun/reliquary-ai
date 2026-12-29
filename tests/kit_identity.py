@@ -261,7 +261,7 @@ def exercise(root):
     assert shortage["deficit"] == 257 and not result.exists()
     assert shortage["deficit_windows"] == [{"window": 0, "blocks": 257}]
     # Intervene only after the worker creates its own unpublished stage.
-    for change in ("move-parent","replace-donor-record","replace-evidence","replace-intent",
+    for change in ("move-parent","new-vault","replace-donor-record","replace-evidence","replace-intent",
                    "expose-recovery","extra-file","empty-folder","executable-payload","change-readme"):
         parent=root/change
         parent.mkdir(mode=0o700)
@@ -285,6 +285,8 @@ def exercise(root):
                     parent.rename(moved)
                     parent.mkdir(mode=0o700)
                     stage=moved/approved["plan_id"]
+                elif change=="new-vault":
+                    (parent/".reliquary").mkdir(mode=0o700)
                 elif change=="extra-file":
                     unexpected=stage/"unexpected.txt"
                     unexpected.write_bytes(b"unreviewed")

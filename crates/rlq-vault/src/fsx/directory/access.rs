@@ -12,10 +12,16 @@ impl Directory {
         other.outside(self)
     }
     pub(crate) fn outside(&self, other: &Self) -> Result<()> {
+        self.walk_ancestors(|_, id| ensure(id != other.identity()))
+    }
+    pub(super) fn walk_ancestors(
+        &self,
+        mut visit: impl FnMut(&File, Object) -> Result<()>,
+    ) -> Result<()> {
         let mut ancestor = self.file.try_clone()?;
         for _ in 0..256 {
             let id = object(&ancestor)?;
-            ensure(id != other.identity())?;
+            visit(&ancestor, id)?;
             let parent = File::from(fs::openat(
                 &ancestor,
                 "..",

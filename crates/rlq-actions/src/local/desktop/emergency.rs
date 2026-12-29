@@ -65,7 +65,6 @@ impl DesktopEmergency {
 
     pub(in crate::local) fn destination(home: &Path, to: &Path) -> Result<()> {
         separate(home, to)?;
-        let folder = to.parent().ok_or(Fault::Invalid)?;
         // Compare remembered paths as data, including alternate case and Unicode
         // spellings on portable media. Never open disconnected drive paths.
         let output = PathBuf::from(rlq_vault::paths::comparison_key(
@@ -74,19 +73,6 @@ impl DesktopEmergency {
         for drive in history(home)?.drives.values() {
             let path = host_path(rlq_vault::paths::comparison_key(&drive.path).into())?;
             if output.starts_with(&path) || path.starts_with(&output) {
-                return Err(Fault::Invalid);
-            }
-        }
-        // Protect unregistered vaults and sealed copies too, including the
-        // backup manifest when the primary evidence has been damaged.
-        for path in folder.ancestors() {
-            let dir = Directory::absolute(path)?;
-            if optional(dir.read("model.json"))?.is_some()
-                || optional(dir.read("model.json.sig"))?.is_some()
-                || optional(dir.read_path(".reliquary/vault.json"))?.is_some()
-                || optional(dir.read_path("repair/model.json.copy"))?.is_some()
-                || optional(dir.read_path("repair/model.json.sig.copy"))?.is_some()
-            {
                 return Err(Fault::Invalid);
             }
         }

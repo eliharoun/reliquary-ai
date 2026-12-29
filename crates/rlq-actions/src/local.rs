@@ -4186,6 +4186,9 @@ impl Emergency {
             DesktopEmergency::destination(home, &out)?;
         }
         let (destination, leaf) = parent(&out)?;
+        destination
+            .require_restore_location(leaf)
+            .map_err(|_| Fault::Invalid)?;
         if destination.fat_file_limit()? {
             return Err(Fault::FatWrite);
         }
@@ -4362,7 +4365,10 @@ impl Emergency {
         let Input::Restore { to, .. } = &input else {
             return Err(Fault::Invalid);
         };
-        let (held, _) = parent(&host_path(to.into())?)?;
+        let output = host_path(to.into())?;
+        let (held, leaf) = parent(&output)?;
+        held.require_restore_location(leaf)
+            .map_err(|_| Fault::Changed)?;
         if held.identity().device != p.device || held.identity().inode != p.directory {
             return Err(Fault::Changed);
         }

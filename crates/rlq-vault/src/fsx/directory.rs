@@ -14,6 +14,7 @@ pub use diagnostic::DiagnosticSession;
 mod exfat;
 mod ollama;
 mod repair_output;
+mod restore_location;
 pub(crate) use repair_output::RepairOutput;
 mod session_tree;
 use super::{Failure, install_named};

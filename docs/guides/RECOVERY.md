@@ -199,6 +199,8 @@ cargo build --locked -p rlq-cli --bin rlq-recover --no-default-features
 
 ## Recover to a separate folder
 
+For either method, choose a private folder on healthy storage outside all vaults, sealed model folders, exported records and the Reliquary AI profile. A new subfolder under a vault’s `models` folder is still inside that vault. If the destination is refused, choose another location. Keep existing records in place, even if they look damaged.
+
 ### In the Mac app
 
 You can check and restore a sealed folder even on a Mac with no registered drives. You need the folder, the exported recovery records and the SHA-256 of `identity.json` that you kept separately. If you have only the damaged drive, do not use a digest copied from it as independent confirmation.
