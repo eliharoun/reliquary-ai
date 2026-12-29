@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.10 • Distinguish vault payloads from macOS private paths in terminal tests · 29 December 2026
+
+D541 reproduced the [Apple Silicon job failure](https://github.com/eliharoun/reliquary-ai/actions/runs/52468568078/job/162314456203) at the assertion matching /private in the temporary root. All 27 preservation scripts passed locally across the original run and rerun starting at vault_picker. Three workspace transactions initially reported StorageFull at the reserve. After clearing generated debug objects the full suite exited 0 (383 passed, 39 ignored) with unchanged storage checks. Format, Clippy, build, schema, policy, cargo deny, packaging, language and diff checks passed. Native Intel results and all acceptance gates remain pending.
+
 ## 2.1 • Stop runtime archive reuse when approval lapses · 29 December 2026
 
 D540 passed deterministic mid-copy cancellation, expiry and changed-authority checks, 62 actions tests (one ignored) and the engine fetch TLS fixture with inert archives. Combined D537–D540 checks exited 0 for formatting, policy, schema comparison, workspace and feature Clippy, build, cargo deny, portable archive, Homebrew syntax, language, diff and workspace tests (383 passed, 39 ignored). All acceptance gates remain pending.

@@ -14,7 +14,10 @@ def check(root):
     second=root/"two"
     sample=root/"sample"
     sample.mkdir()
-    (sample/"note").write_text("private")
+    # macOS temporary roots begin with /private. The list after selection
+    # includes drive paths, so use a distinct marker for file contents.
+    payload = b"private-vault-payload-" + os.urandom(16).hex().encode()
+    (sample/"note").write_bytes(payload)
     def run(*args,code=0):
         p=subprocess.run(["target/debug/rlq","--json",*args],env=env,capture_output=True,timeout=15)
         assert p.returncode==code,(args,p.stdout[:320])
@@ -43,6 +46,7 @@ def check(root):
                                 assert b"Choose a connected vault" in data
                                 assert b"Travel" in data and b"Archive" in data and b"GB" in data
                                 assert a.encode() in data and b.encode() in data
+                                assert os.fsencode(root) not in data
                                 if swap:
                                     first.rename(root/"gone")
                                     second.rename(first)
@@ -53,7 +57,7 @@ def check(root):
                     elif proc.poll() is not None:
                         break
                 assert proc.poll()==code and sent==len(choices),bytes(data)
-                assert b"\x1b" not in data and b"private" not in data
+                assert b"\x1b" not in data and payload not in data
                 return data
             finally:
                 if proc.poll() is None:
