@@ -675,6 +675,54 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--install-runtime" {
+    check(openRuntimes + """
+
+      const {key,version,target,commit,signer,assets,manifests}=JSON.parse(installation)
+      if(!one('.runtimeOnline').disabled)throw Error('online lookup enabled during offline install')
+      click('.installRuntime')
+      await wait(()=>one('.installSelection'))
+      if(one('.installSelection').value!=='standard')throw Error('unexpected default runtime selection')
+      for(const [selector,value] of [['.installVersion',version],['.installKey',key],['.installSelection',target]]){
+        const field=one(selector)
+        field.value=value
+        field.dispatchEvent(new Event('input'))
+        field.dispatchEvent(new Event('change'))
+      }
+      const review=async()=>{
+        if(one('.installSelection').value!==target || one('.installVersion').value!==version ||
+           one('.installKey').value!==key)throw Error('runtime form values changed')
+        click('.chooseRuntime')
+        await wait(()=>one('.approveRuntime'))
+        const details=one('dialog').innerText
+        for(const item of [key,version,target,commit,signer,...assets]){
+          if(!details.includes(item))throw Error('missing runtime review detail '+item)
+        }
+      }
+      await review()
+      click('.cancelRuntime')
+      await wait(()=>one('.chooseRuntime'))
+      await review()
+      click('.approveRuntime')
+      await wait(()=>one('.runtimeStored'))
+      click('.verifyInstalled')
+      await wait(()=>one('.runtimeChecked'))
+      const report=one('dialog').innerText
+      for(const item of [version,target,commit,...manifests,'No programs were run.']){
+        if(!report.includes(item))throw Error('missing installed runtime detail '+item)
+      }
+      if(report.includes(key))throw Error('runtime key retained in inventory')
+      """, arguments: ["installation": CommandLine.arguments[4]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 2,
+          !observedOperations.contains("checkengines")
+        else { exit(10) }
+        print("Offline runtime installation, cancellation and verification passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 3, CommandLine.arguments[2] == "--runtime-online" {
     let env = ProcessInfo.processInfo.environment
     guard env["RLQ_RUNTIME_SMOKE"] == "1", env["RELIQUARY_OFFLINE"] != "1" else { exit(10) }
@@ -1344,6 +1392,12 @@ host.pickPack = {
 }
 host.pick = {
   picks += 1
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--install-runtime" {
+    let source = URL(fileURLWithPath: CommandLine.arguments[3])
+    let engines = source.deletingLastPathComponent().appendingPathComponent("vault/engines")
+    guard !FileManager.default.fileExists(atPath: engines.path) else { exit(10) }
+    return source.path
+  }
   if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--kits" {
     return CommandLine.arguments[3]
   }

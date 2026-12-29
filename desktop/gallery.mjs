@@ -184,6 +184,10 @@ async function request(op, fields = {}, text = w.working, edit) {
         edit(reply)
         return
       }
+      if (op === 'addengine' && edit && ['IDENTITY_UNCONFIRMED','DAMAGED','INVALID_INPUT','ALTERED','PLAN_CHANGED','NOT_FOUND'].includes(reply.error)) {
+        edit(reply)
+        return
+      }
       if (op === 'undo' && reply.error === 'NOT_FOUND') {
         sheet(w.undoChange, el('p', 'undoEmpty', w.undoEmpty), actions(close()))
         return

@@ -80,6 +80,7 @@ pub struct Context {
     engine_evidence: Option<PathBuf>,
     engine_source: Option<PathBuf>,
     engine_key: Option<String>,
+    desktop_engine_selection: Option<String>,
     report: Option<compare::delivery::Bundle>,
     caller: String,
     kit: Option<(PathBuf, String)>,
@@ -545,6 +546,7 @@ impl Context {
             engine_evidence: None,
             engine_source: None,
             engine_key: None,
+            desktop_engine_selection: None,
             report: None,
             kit: None,
             desktop_kit_source: None,
@@ -998,6 +1000,9 @@ impl Context {
         now: i64,
         approval: Option<(&Plan, &str)>,
     ) -> Result<Plan> {
+        if self.desktop_engine_selection.is_some() && !matches!(input, Input::AddEngine { .. }) {
+            return Err(Fault::Restricted);
+        }
         if self.kit.is_some()
             && self.caller != "cli"
             && (!self.desktop_kit_selected() || input != Input::AddKit)

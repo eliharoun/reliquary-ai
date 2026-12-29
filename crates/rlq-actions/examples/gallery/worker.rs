@@ -36,6 +36,13 @@ enum Request {
         drive: String,
         key: Option<String>,
     },
+    Addengine {
+        drive: String,
+        version: String,
+        folder: String,
+        key: String,
+        selection: String,
+    },
     Kits {
         drive: String,
     },
@@ -440,6 +447,13 @@ impl Session {
         self.review = Some(review);
         Ok(plan)
     }
+    fn present_for_drive(&mut self, drive: &str, review: DesktopReview) -> Result<Value> {
+        self.connected_context(drive)?;
+        if review.plan().vault_id.as_deref() != Some(drive) {
+            return Err(Fault::Changed);
+        }
+        self.present(review)
+    }
     fn preference(&mut self, input: Input, displayed: Option<Value>) -> Result<Value> {
         let context = self.current()?;
         let expected = displayed.ok_or(Fault::Changed)?;
@@ -459,16 +473,34 @@ impl Session {
             Request::Checkengines { drive, key } => {
                 return self.engines(&drive, true, key.as_deref());
             }
+            Request::Addengine {
+                drive,
+                version,
+                folder,
+                key,
+                selection,
+            } => {
+                let (target, all) = match selection.as_str() {
+                    "standard" => (None, false),
+                    "extended" => (None, true),
+                    _ => (Some(selection), false),
+                };
+                let review = DesktopReview::add_engine(
+                    self.connected_context(&drive)?,
+                    version,
+                    folder.into(),
+                    key,
+                    target,
+                    all,
+                )?;
+                return self.present_for_drive(&drive, review);
+            }
             Request::Kits { drive } => return self.kits(&drive, None),
             Request::Verifykit { drive, id, key } => return self.kits(&drive, Some((&id, &key))),
             Request::Addkit { drive, folder, key } => {
                 let review =
                     DesktopReview::add_kit(self.connected_context(&drive)?, folder.into(), key)?;
-                self.path(&drive)?;
-                if review.plan().vault_id.as_ref() != Some(&drive) {
-                    return Err(Fault::Changed);
-                }
-                return self.present(review);
+                return self.present_for_drive(&drive, review);
             }
             #[cfg(feature = "https")]
             Request::Browse { order } => {
@@ -813,7 +845,7 @@ impl Session {
                     return clear_history(&self.home, &plan, grant);
                 }
                 let review = pending.ok_or(Fault::Replay)?;
-                if matches!(review.plan().input, Input::AddKit) {
+                if matches!(review.plan().input, Input::AddKit | Input::AddEngine { .. }) {
                     let id = review.plan().vault_id.as_deref().ok_or(Fault::Changed)?;
                     self.connected_context(id)?;
                 }

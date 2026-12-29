@@ -507,8 +507,8 @@ def interrupt_removal(cli, env, vault, version, remove, vault_id, verifier):
     cli("--apply-plan", plan, "--yes", "--permanently", *remove, status=4)
 
 
-def matrix(root, interrupt=False):
-    from base64 import b64encode, b64decode
+def signed_matrix(root):
+    from base64 import b64encode
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from runtime_inventory import sha
     import tarfile
@@ -569,6 +569,15 @@ def matrix(root, interrupt=False):
         (folder/record["asset"]).write_bytes(raw)
         sign(folder/"engine.json", record)
 
+    return source, public, key, sign
+
+
+def matrix(root, interrupt=False):
+    from base64 import b64decode
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from runtime_inventory import sha
+
+    source, public, key, sign = signed_matrix(root)
     for mode, expected in [([], 5), (["--all"], 17)]:
         vault = root/f"vault-{expected}"
         env = dict(HOME=str(root), RELIQUARY_HOME=str(root/f"home-{expected}"), RELIQUARY_OFFLINE="1")

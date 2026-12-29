@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import UniformTypeIdentifiers
 import WebKit
 
@@ -55,6 +56,7 @@ func document() throws -> String {
     \(try read("desktop/emergency.mjs"))
     \(try read("desktop/kits.mjs"))
     \(try read("desktop/runtimes.mjs"))
+    \(try read("desktop/install.mjs"))
     \(try read("desktop/history.mjs"))
     \(try read("desktop/undo.mjs"))
     \(try read("desktop/preferences.mjs"))
@@ -137,6 +139,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
   var folder: String?
   private var emergency = EmergencySelection()
   private var kitFolder: String?
+  private var enginePick: (fields: [String: String], folder: String)?
   var pick: () -> String? = {
     let panel = NSOpenPanel()
     panel.canChooseFiles = false
@@ -253,8 +256,37 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     // The signed media picker grants only the next kit preview a path.
     let media = kitFolder
     kitFolder = nil
+    let grant = enginePick
+    enginePick = nil
     var pickedPath: String?
+    var selectedEngine: [String: String]?
     switch op {
+    case "enginefolder":
+      guard Set(request.keys) == ["op", "drive", "key", "version", "selection"],
+        let key = request["key"], key.hasPrefix("ed25519:"),
+        let bytes = Data(base64Encoded: String(key.dropFirst(8))), bytes.count == 32,
+        "ed25519:" + bytes.base64EncodedString() == key
+      else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+      busy = true
+      let path = pick()
+      busy = false
+      if let path {
+        request["op"] = "addengine"
+        enginePick = (request, path)
+        let fingerprint = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        selectedEngine = ["folder": path, "signer": fingerprint]
+      } else {
+        pickedPath = ""
+      }
+    case "addengine":
+      guard let grant, request == grant.fields else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+      request["folder"] = grant.folder
     case "kitfolder":
       guard request.count == 1 else {
         replyHandler(["error": "INVALID_INPUT"], nil)
@@ -307,9 +339,10 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     default: break
     }
     // Editing a selection also retires any previous worker approval.
-    let edited = ["kitfolder", "emergencyPick", "emergencyRemove", "emergencyReset"].contains(op)
+    let edited = ["enginefolder", "kitfolder", "emergencyPick", "emergencyRemove", "emergencyReset"].contains(op)
     if edited { request = ["op": "cancel"] }
     let chosenPath = pickedPath
+    let chosenEngine = selectedEngine
     if op == "openpack" {
       guard request.count == 1, let path = pickPack() else {
         replyHandler(["result": false], nil)
@@ -393,7 +426,9 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
               DispatchQueue.main.async {
                 self.busy = false
                 if edited && response["error"] == nil {
-                  if let chosenPath {
+                  if let chosenEngine {
+                    replyHandler(["result": chosenEngine], nil)
+                  } else if let chosenPath {
                     replyHandler(["result": chosenPath], nil)
                   } else {
                     replyHandler(["result": true], nil)

@@ -126,7 +126,8 @@ async function runtimeInventory(d, key, online = false) {
     ...data.conversion_kits.map((k) => el('section', 'workItem', el('h3', '', w.runtimeConversion),
       fact(w.runtimeChecked, k.release), k.evidence ? runtimeEvidence(k.evidence) : fact(w.runtimeUnverified, k.target))),
     offline ? el('p', 'muted', w.offline) : null,
-    actions(close(), check, count ? button(w.verifyRuntime, () => runtimeKeyForm(d), 'verifyRuntime') : null))
+    actions(close(), button(w.installRuntime, () => runtimeInstall(d), 'installRuntime'), check,
+      count ? button(w.verifyRuntime, () => runtimeKeyForm(d), 'verifyRuntime') : null))
   show()
 }
 
@@ -153,4 +154,44 @@ function runtimeKeyForm(d) {
   submit.classList.add('checkRuntime')
   sheet(w.verifyRuntime, fact(w.drive, driveInfo(d)), el('p', '', w.runtimeKeyHint),
     el('label', '', w.runtimeKey, field), error, actions(close(), submit))
+}
+
+export function installTargets(selection) {
+  if (selection === 'standard') return [...standardTargets]
+  if (selection === 'extended') return [...extendedTargets]
+  if (!extendedTargets.includes(selection) || selection.endsWith('-cudart')) return []
+  return selection.endsWith('-cuda') ? [selection, selection + 'rt'] : [selection]
+}
+
+export function installMatches(p, {drive, version, selection, signer}) {
+  const i = p.input
+  const targets = installTargets(selection)
+  const single = selection !== 'standard' && selection !== 'extended'
+  if (!targets.length || !stableRuntime(version) || !runtimeDigest(signer) ||
+    p.caller !== 'desktop' || p.effect !== 'costly' || p.offline !== true ||
+    p.execution !== false || p.network !== false || p.permanent !== false ||
+    p.trust_change !== true || p.disclosure !== false || p.download_bytes !== 0 ||
+    p.vault_id !== drive || p.destination !== 'VAULT/engines/llama.cpp/' + version ||
+    i?.action !== 'add_engine' || i.version !== version || i.signer !== signer ||
+    !runtimeCommit(i.commit) || i.target !== (single ? selection : null) ||
+    i.all !== (selection === 'extended') || !/^\.version-[0-9a-f]{64}\.ready$/.test(i.staging) ||
+    !Number.isSafeInteger(p.copy_bytes) || p.copy_bytes < 0 || i.reuse_staged !== (p.copy_bytes === 0) ||
+    !Array.isArray(p.files) || p.files.length !== targets.length + 1 ||
+    !Array.isArray(i.missing_digests)) return false
+  const names = new Set()
+  const remaining = new Set(targets)
+  for (const file of p.files) {
+    if (!runtimeDigest(file?.sha256) || !Number.isSafeInteger(file.size) || file.size <= 0) return false
+    const path = file.path
+    if (path === 'source.tar.gz') names.add(path)
+    else {
+      if (typeof path !== 'string') return false
+      const [target, name, extra] = path.split('/')
+      if (extra !== undefined || !remaining.delete(target) ||
+        !/^[a-zA-Z0-9_-][a-zA-Z0-9._-]*\.(tar\.gz|zip)$/.test(name)) return false
+      names.add(name)
+    }
+  }
+  return !remaining.size && names.size === p.files.length &&
+    i.missing_digests.every((name) => names.delete(name))
 }

@@ -448,3 +448,39 @@ test('runtime comparison requires the same signed commit and never treats a conv
   assert.ok(!matches(row,{...evidence,execution:true}))
   assert.ok(!matches(row,{...evidence,target:'other'}))
 })
+
+import { installMatches, installTargets } from '../desktop/runtimes.mjs'
+
+test('runtime selection includes required companions and excludes standalone CUDA libraries', () => {
+  assert.equal(installTargets('standard').length,5)
+  assert.equal(installTargets('extended').length,17)
+  assert.deepEqual(installTargets('macos-arm64-metal'),['macos-arm64-metal'])
+  for (const prefix of ['linux-x64','linux-arm64','windows-x64','windows-arm64']) {
+    const target = prefix+'-cuda'
+    assert.deepEqual(installTargets(target),[target,target+'rt'])
+    assert.deepEqual(installTargets(target+'rt'),[])
+  }
+  assert.deepEqual(installTargets('other'),[])
+})
+
+test('offline installation ties review to signer, selection, version, archive set and vault', () => {
+  const version = 'v1.2.3', signer = 'a'.repeat(64), drive = 'vault', selection = 'macos-arm64-metal'
+  const selected = {version, signer, drive, selection}
+  const file = (path) => ({path, size:321, sha256:'c'.repeat(64)})
+  const source = file('source.tar.gz'), archive = file('macos-arm64-metal/llama-v1.2.3-bin-macos-arm64.tar.gz')
+  const input = {action:'add_engine',version,all:false,target:selection,signer,commit:'d'.repeat(40),
+    staging:'.version-'+'b'.repeat(64)+'.ready', reuse_staged:false, missing_digests:['source.tar.gz']}
+  const plan = {input,vault_id:drive,offline:true,caller:'desktop',network:false,execution:false,permanent:false,
+    trust_change:true,disclosure:false,effect:'costly',destination:'VAULT/engines/llama.cpp/'+version,
+    copy_bytes:1200,download_bytes:0,files:[source,archive]}
+  assert.ok(installMatches(plan,selected))
+  assert.ok(installMatches({...plan,copy_bytes:0,input:{...input,reuse_staged:true}},selected))
+  for (const changes of [{offline:false},{network:true},{execution:true},{permanent:true},{trust_change:false},
+    {disclosure:true},{effect:'change'},{vault_id:'other'},{caller:'cli'},{destination:'elsewhere'},
+    {download_bytes:1},{copy_bytes:0},{files:[source]},{files:[source,source]},{files:[source,archive,archive]},
+    {files:[source,{...archive,sha256:''}]},{files:[source,file('macos-arm64-metal/../other')]}])
+    assert.ok(!installMatches({...plan,...changes},selected))
+  for (const changes of [{action:'copy'},{version:'v1.2.4'},{target:'linux-x64-cpu'},{signer:'e'.repeat(64)},
+    {all:true},{staging:'other'},{commit:'main'},{missing_digests:['unrelated']},{reuse_staged:true}])
+    assert.ok(!installMatches({...plan,input:{...input,...changes}},selected))
+})

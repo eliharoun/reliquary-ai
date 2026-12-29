@@ -180,6 +180,31 @@ is executed.
 
 ## Store an independently signed runtime set offline
 
+You only need this step if you have a signed bundle and its independently
+verified Ed25519 public key. You can save and back up models without either.
+Storing a bundle does not run it or grant its publisher ongoing trust.
+
+### In the Mac app
+
+1. On the destination drive, choose **Drives → Manage → Local runtimes → Add signed runtime**.
+2. Enter the exact stable tag from the signed records, including the leading
+   `v`. Choose one platform, **Standard** (five targets) or **Extended**
+   (17 targets). A CUDA selection includes its matching runtime companion.
+3. Enter the public key you confirmed separately. Choose **Choose bundle folder**
+   and select the folder containing `source.json`, `source.json.sig`,
+   `source.tar.gz` and the platform folders. Keep the source connected.
+4. Check the destination, commit, signer fingerprint, archive hashes and
+   space required. If a publisher checksum is missing, confirm the archive
+   origin independently before proceeding. Cancel if anything is unexpected.
+5. Choose **Store runtime**. If a complete staged copy matches, choose
+   **Finish installation** to recheck and promote it. Existing versions stay
+   in place. The app may create a local key for signing recovery receipts.
+6. Once you see the receipt, choose **Verify stored files**. This checks
+   every stored runtime on that drive with the same public key. A version
+   signed by another publisher will fail that check.
+
+### From the command line
+
 Use an absolute external directory laid out as described in
 [whole-version staging](../RUNTIME.md#whole-version-staging). Supply the
 public key through a separate trusted channel. Review the version, commit,

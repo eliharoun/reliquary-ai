@@ -3,6 +3,7 @@ mod drive_history;
 pub use drive_history::desktop_history;
 mod emergency;
 pub use emergency::DesktopEmergency;
+mod engine_add;
 mod engines;
 pub(super) use engines::ENGINE_LIMIT;
 mod kits;
@@ -412,6 +413,9 @@ impl DesktopReview {
             return Err(Fault::Changed);
         }
         let approval = match typed {
+            confirmation if matches!(p.input, Input::AddEngine { .. }) => {
+                Approval::desktop_engine(p, confirmation)?
+            }
             confirmation if p.input == Input::AddKit => {
                 self.context.check_kit_plan(p)?;
                 Approval::desktop_kit(p, confirmation)?

@@ -1054,11 +1054,24 @@ impl Approval {
         })
     }
     #[cfg(unix)]
+    pub(crate) fn desktop_engine(plan: &Plan, typed: Option<&str>) -> Result<Self> {
+        if !plan.is_desktop_engine()
+            || !matches!(&plan.input, Input::AddEngine { signer, .. } if typed == Some(signer.as_str()))
+        {
+            return Err(Fault::Restricted);
+        }
+        Ok(Self {
+            permanent: false,
+            hash: plan.plan_hash.clone(),
+        })
+    }
+    #[cfg(unix)]
     pub(crate) fn desktop(plan: &Plan) -> Result<Self> {
         if plan.kit.is_some()
             || matches!(
                 plan.input,
                 Input::AddKit
+                    | Input::AddEngine { .. }
                     | Input::PackExport { .. }
                     | Input::ExportTails { .. }
                     | Input::DiscardTails { .. }

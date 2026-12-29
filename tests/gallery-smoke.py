@@ -364,6 +364,55 @@ tasks:
         )
         assert originals_snapshot(fixture / "vault", fixture / "local") == before_runtime
 
+        from engine_add import FIX, KEY as install_key
+
+        fixture = root / "runtime-install"
+        fixture.mkdir()
+        cli(fixture, "vault", "create", "--yes")
+        media = fixture / "external"
+        manifest = (FIX / "stage/tar.json").read_bytes()
+        record = json.loads(manifest)
+        version, target = record["release"], record["target"]
+        folder = media / target
+        folder.mkdir(parents=True)
+        for name in ("source.json", "source.json.sig", "source.tar.gz"):
+            shutil.copyfile(FIX / "source" / name, media / name)
+        (folder / "engine.json").write_bytes(manifest)
+        shutil.copyfile(FIX / "source/tar.sig", folder / "engine.json.sig")
+        shutil.copyfile(FIX / "stage/tar.bin", folder / record["asset"])
+        import base64
+        info = dict(key=install_key, version=version, target=target, commit=record["commit"],
+                    signer=sha256(base64.b64decode(install_key.split(":")[1])).hexdigest(),
+                    assets=[record["asset"], record["asset_sha256"], "source.tar.gz",
+                            sha256((media / "source.tar.gz").read_bytes()).hexdigest()],
+                    manifests=[sha256(manifest).hexdigest(), sha256((media / "source.json").read_bytes()).hexdigest()])
+        before_install = originals_snapshot(media)
+        subprocess.run(
+            [str(root / "preview"), str(output), "--install-runtime", str(media), json.dumps(info)],
+            env={**env, **environment(fixture)}, timeout=90, check=True,
+        )
+        assert originals_snapshot(media) == before_install
+        installed = fixture / "vault/engines/llama.cpp" / version
+        expected_files = {path.relative_to(media): sha256(path.read_bytes()).hexdigest()
+                          for path in media.rglob("*") if path.is_file() and path.name != record["asset"]}
+        for member in record["files"]:
+            expected_files[Path(target) / "payload" / member["path"]] = member["sha256"]
+        for relative, digest in expected_files.items():
+            path = installed / relative
+            assert not path.is_symlink() and not path.stat().st_mode & 0o111
+            assert sha256(path.read_bytes()).hexdigest() == digest, relative
+        generated = {prefix / name for prefix in (Path(), Path(target))
+                     for name in ("SHA256SUMS", "repair/recovery.bin", "repair/index.bin", "repair/index.copy.bin")}
+        assert {p.relative_to(installed) for p in installed.rglob("*") if p.is_file()} == set(expected_files) | generated
+        media.rename(fixture / "disconnected-runtime")
+        entry, = cli(fixture, "engines", "list", "--verify-key", install_key)["engine_versions"]
+        inventory, = entry["inventories"]
+        assert entry["version"] == version and inventory["target"] == target
+        for item in (entry["source"], inventory):
+            assert item["recovery_verified"] and not item["execution"]
+        log = json.loads((fixture / "local/drives.json").read_bytes())["history"]
+        assert [row[1] for row in log] == ["vault.create", "engines.add"]
+
         if env.get("RLQ_RUNTIME_SMOKE") == "1":
             if env.get("RELIQUARY_OFFLINE") == "1":
                 raise ValueError("Live runtime metadata checks conflict with offline mode")

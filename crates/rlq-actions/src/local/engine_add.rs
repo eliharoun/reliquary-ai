@@ -1,4 +1,4 @@
-//! A command-supplied external signer authorizes data verification only.
+//! An independently supplied signer authorizes data verification only.
 use super::*;
 use engine_cache::{Review, fault};
 use rlq_engine::archive::stored::BundlePlan;
@@ -97,9 +97,24 @@ impl Context {
         target: Option<String>,
         all: bool,
     ) -> Result<Input> {
-        if self.caller != "cli" || self.kit.is_some() || !rlq_engine::release::stable_tag(&version)
-        {
+        if self.caller != "cli" {
             return Err(Fault::Invalid);
+        }
+        self.select_bundle(version, source, key, target, all)
+    }
+    pub(super) fn select_bundle(
+        &mut self,
+        version: String,
+        source: PathBuf,
+        key: String,
+        target: Option<String>,
+        all: bool,
+    ) -> Result<Input> {
+        if self.kit.is_some() || !rlq_engine::release::stable_tag(&version) {
+            return Err(Fault::Invalid);
+        }
+        if self.caller != "cli" && !self.offline_desktop() {
+            return Err(Fault::Restricted);
         }
         let source = host_path(source)?;
         separate(&self.vault, &source)?;
@@ -107,6 +122,9 @@ impl Context {
         let public = records::public(&key).map_err(|_| Fault::UnknownIdentity)?;
         let signer = records::digest(public.as_bytes());
         let v = self.open()?;
+        if self.offline_desktop() {
+            file_limits::writer(&v)?;
+        }
         Destination::review(&v, &version)?;
         let dir = Directory::absolute(&source)?;
         let plan = BundlePlan::review(&dir, &v.staging, &version, &key, all, target.as_deref())
@@ -115,6 +133,15 @@ impl Context {
         let missing_digests = missing(&plan);
         let reuse_staged = plan.reusing();
         let staging = plan.ready_name().to_string();
+        if self.offline_desktop() {
+            self.desktop_engine_selection = Some(digest(&(
+                &source,
+                &key,
+                identity(&dir),
+                identity(&v.root),
+                &plan,
+            ))?);
+        }
         self.engine_source = Some(source);
         self.engine_key = Some(key);
         Ok(Input::AddEngine {
@@ -146,7 +173,11 @@ impl Context {
         else {
             return Err(Fault::Invalid);
         };
-        if self.caller != "cli" || self.kit.is_some() || !rlq_engine::release::stable_tag(version) {
+        if (self.caller != "cli"
+            && (!self.offline_desktop() || self.desktop_engine_selection.is_none()))
+            || self.kit.is_some()
+            || !rlq_engine::release::stable_tag(version)
+        {
             return Err(Fault::Restricted);
         }
         let source = self.engine_source.as_ref().ok_or(Fault::Invalid)?;
@@ -168,6 +199,11 @@ impl Context {
         let dir = Directory::absolute(source)?;
         let plan = BundlePlan::review(&dir, &v.staging, version, key, *all, target.as_deref())
             .map_err(fault)?;
+        if let Some(binding) = &self.desktop_engine_selection
+            && *binding != digest(&(source, key, identity(&dir), identity(&v.root), &plan))?
+        {
+            return Err(Fault::Changed);
+        }
         if plan.source().commit != *commit || missing(&plan) != *missing_digests {
             return Err(Fault::Changed);
         }
