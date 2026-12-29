@@ -106,6 +106,12 @@ def exercise(root, runtime=False):
             send("runcheck", error="IDENTITY_UNCONFIRMED", **fields, key=bad)
         send("runcheck", error="NOT_FOUND", drive=drive, model=other)
         send("runcheck", error="PLAN_CHANGED", drive=other, model=model)
+        diagnostic = dict(fields, key=key, context=512, version="v1.10.0",
+                          inputs="a"*64, manifest="b"*64)
+        for extra in (dict(record=True), dict(confirmation="yes"), dict(plan_hash="a"*64),
+                      dict(context="512"), dict(context=2**32), dict(challenge="a"*64)):
+            send("diagnostic", error="INVALID_INPUT", **dict(diagnostic, **extra))
+        send("approvediagnostic", error="INVALID_INPUT", **fields)
         plan = send("rememberfit")
         base = review()
         send("approve", hash=plan["plan_hash"], error="PLAN_USED")
@@ -120,6 +126,11 @@ def exercise(root, runtime=False):
             assert current["version"] == "v1.10.0" and not current["pinned"] and current["cache_verified"]
             assert current["qualification"] == "unqualified"
             assert not current["launch_authorized"] and not current["loader_verified"]
+            diagnostic.update(inputs=short["inputs"]["inputs_sha256"], manifest=current["manifest_sha256"])
+            prior = send("rememberfit")
+            send("diagnostic", error="SOURCE_RESTRICTED", **diagnostic)
+            send("approve", hash=prior["plan_hash"], error="PLAN_USED")
+            send("diagnostic", error="PLAN_CHANGED", **dict(diagnostic,drive=other))
             drill = send("drill", key=key, version="v1.10.0")
             assert drill["offline"] and not drill["isolation_verified"] and not drill["capability_passes"]
             candidates = {row["model_id"]: row["runtime"] for row in drill["outcomes"] if "runtime" in row}

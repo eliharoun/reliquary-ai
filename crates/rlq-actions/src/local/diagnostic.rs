@@ -1,8 +1,12 @@
 //! A live review is owned by the dedicated watcher. Presentation data,
 //! including a copied plan hash, can never recreate its selected inputs.
 mod handoff;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod native;
 use super::*;
 pub use handoff::diagnostic_worker;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub use native::verify_consent_helper;
 use rlq_engine::supervision::{ReviewedDiagnostic, Watcher};
 use rlq_vault::fsx::{DiagnosticSession, Stamp};
 use std::time::{Duration, Instant};

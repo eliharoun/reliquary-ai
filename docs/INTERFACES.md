@@ -36,6 +36,11 @@ agree to record the signed measurement. The action uses the `diagnostic_receipt`
 schema only after the watcher exits successfully. A failed arithmetic check
 can be a valid measurement. Generic plan replay, `--yes`, agent requests,
 provider modes and raw gallery requests cannot approve this action.
+On Apple silicon a gallery `diagnostic` request identifies the selected
+inputs for a new native review. It accepts only `drive`, `model`, `key`,
+`version`, `context`, `inputs` and `manifest` alongside `op`. A completed
+operation returns the receipt. Native refusal before handoff returns false.
+Recheck saved measurements after an uncertain result.
 See the [watcher contract](RUNTIME.md#watcher-readiness-on-unix).
 
 ## Plans and approval

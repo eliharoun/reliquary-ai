@@ -861,3 +861,41 @@ mod tests;
 mod nvidia;
 #[cfg(target_os = "linux")]
 pub use nvidia::Nvidia;
+
+/// An idle owner pipe must remain open and silent throughout native review.
+/// The command reader is suspended while this guard is in use.
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "gateway-http"))]
+pub struct GalleryOwner(Pid);
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "gateway-http"))]
+impl GalleryOwner {
+    pub fn capture() -> io::Result<Self> {
+        let parent = process::getppid()
+            .filter(|p| !p.is_init())
+            .ok_or(io::ErrorKind::PermissionDenied)?;
+        if !std::fs::metadata("/dev/fd/0")?.file_type().is_fifo() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let owner = Self(parent);
+        if !owner.live() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        Ok(owner)
+    }
+
+    pub fn live(&self) -> bool {
+        let input = io::stdin();
+        let mut fds = [PollFd::new(&input, PollFlags::IN)];
+        process::getppid() == Some(self.0)
+            && matches!(
+                poll(
+                    &mut fds,
+                    Some(&Timespec {
+                        tv_sec: 0,
+                        tv_nsec: 0
+                    })
+                ),
+                Ok(0)
+            )
+    }
+}

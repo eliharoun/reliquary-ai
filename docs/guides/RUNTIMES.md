@@ -85,6 +85,21 @@ In the Mac app, open **My models**, select a model with confirmed identity and c
 
 “Saved for preservation only” means the copy is an archive. A runtime cannot supply missing chat inputs. If the memory estimate is too high, try a shorter context or a smaller model. Without a key the app skips runtime verification. A match confirms the stored files only. The check runs offline, saves no trust or chat history and never starts the model. Any previous generation figures describe an earlier run.
 
+### What does the offline test do?
+
+**No runtime in this preview qualifies for the test.** On an eligible
+Apple silicon build, choosing an exact approved version with a verified
+private cache makes **Review offline test…** available. The Mac dialog
+shows the model, runtime and space requirements. Review those details,
+enter the displayed plan hash and choose whether to save a signed
+measurement. Cancel leaves the model untested.
+
+The test asks the model to double the numbers from 1 through 10. A saved
+measurement includes speed, visible token count and whether the answer
+was correct. It stores no prompt or response. If you stop the test or
+close the app, keep the drive connected and recheck the model before
+retrying. The result may already have been saved.
+
 ### From the command line
 
 Supply the inventory signer's public key through an independent channel. The second command limits inspection to one version.

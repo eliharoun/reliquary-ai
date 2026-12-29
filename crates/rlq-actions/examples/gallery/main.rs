@@ -30,6 +30,17 @@ fn main() -> std::io::Result<std::process::ExitCode> {
             rlq_actions::diagnostic_worker(true),
         ));
     }
+    #[cfg(all(feature = "https", target_os = "macos", target_arch = "aarch64"))]
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from("--verify-diagnostic-consent")])
+    {
+        return Ok(if rlq_actions::verify_consent_helper().is_ok() {
+            std::process::ExitCode::SUCCESS
+        } else {
+            std::process::ExitCode::FAILURE
+        });
+    }
     worker::run()?;
     Ok(std::process::ExitCode::SUCCESS)
 }

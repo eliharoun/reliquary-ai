@@ -9,7 +9,12 @@ use std::{
         fd::AsFd,
         unix::{net::UnixStream, process::CommandExt},
     },
-    process::{self, Command, Stdio},
+    process::{self, Child, ChildStdin, Command, Stdio},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
 };
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -104,11 +109,112 @@ impl Consent {
     }
 }
 
+// The owner must be able to revoke the only pipe writer even while the
+// foreground thread is signing, blocked on stdout, or reaping the watcher.
+struct Ownership<'a> {
+    socket: &'a UnixStream,
+    pipe: Mutex<Option<ChildStdin>>,
+    live: &'a (dyn Fn() -> bool + Sync),
+    cancelled: AtomicBool,
+}
+
+impl Ownership<'_> {
+    fn close(&self) {
+        self.pipe.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let _ = self.socket.shutdown(Shutdown::Both);
+    }
+
+    fn check(&self) -> Result<()> {
+        if !(self.live)() {
+            self.cancelled.store(true, Ordering::Release);
+            self.close();
+        }
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err(Fault::Cancelled);
+        }
+        Ok(())
+    }
+
+    fn provision(&self, key: &DiagnosticKey) -> Result<()> {
+        self.check()?;
+        let mut pipe = self.pipe.lock().map_err(|_| Fault::Restricted)?;
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err(Fault::Cancelled);
+        }
+        // Only one 64-byte write into an empty pipe holds this lock.
+        key.provision(pipe.as_mut().ok_or(Fault::Restricted)?)
+            .map_err(channel)
+    }
+}
+
+fn supervise<T>(
+    child: &mut Child,
+    socket: &UnixStream,
+    live: &(dyn Fn() -> bool + Sync),
+    exchange: impl FnOnce(&Ownership<'_>) -> Result<T>,
+) -> Result<T> {
+    let owner = Ownership {
+        socket,
+        pipe: Mutex::new(child.stdin.take()),
+        live,
+        cancelled: AtomicBool::new(false),
+    };
+    std::thread::scope(|scope| {
+        let (finished, stop) = mpsc::channel::<()>();
+        let guard = &owner;
+        let monitor = std::thread::Builder::new().spawn_scoped(scope, move || {
+            while matches!(
+                stop.recv_timeout(Duration::from_millis(20)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ) {
+                if guard.check().is_err() {
+                    break;
+                }
+            }
+        });
+        let result = match &monitor {
+            Ok(_) => owner.check().and_then(|()| exchange(&owner)),
+            Err(_) => Err(Fault::Restricted),
+        };
+        if result.is_err() {
+            owner.close();
+        }
+        // stdin was taken above. Even after receiving a complete reply the
+        // owner must keep it alive until the watcher exits.
+        let status = child.wait().map_err(channel);
+        drop(finished);
+        if let Ok(thread) = monitor {
+            thread.join().map_err(|_| Fault::Restricted)?;
+        }
+        owner.check()?;
+        let receipt = result?;
+        if !status?.success() {
+            return Err(Fault::Restricted);
+        }
+        Ok(receipt)
+    })
+}
+
 impl DiagnosticReview {
     /// The trusted owner calls this only after presenting the exact review
     /// and obtaining separate consent to record the result.
     pub fn approve(self, displayed: &str, record: bool) -> Result<DiagnosticReceipt> {
+        if self.cx.caller != "cli" {
+            return Err(Fault::Restricted);
+        }
+        self.approve_while(displayed, record, &|| true)
+    }
+
+    pub(super) fn approve_while(
+        self,
+        displayed: &str,
+        record: bool,
+        live: &(dyn Fn() -> bool + Sync),
+    ) -> Result<DiagnosticReceipt> {
         let confirm = || {
+            if !live() {
+                return Err(Fault::Cancelled);
+            }
             self.consent
                 .confirm(displayed, record, Timestamp::now().as_second())
         };
@@ -129,7 +235,7 @@ impl DiagnosticReview {
             created_at: plan.created_at,
             hash: displayed.into(),
         };
-        let (mut socket, peer) = UnixStream::pair().map_err(channel)?;
+        let (socket, peer) = UnixStream::pair().map_err(channel)?;
         socket
             .set_read_timeout(Some(Duration::from_secs(LIFETIME as u64)))
             .map_err(channel)?;
@@ -140,6 +246,7 @@ impl DiagnosticReview {
         let executable = PathBuf::from("/proc/self/exe");
         #[cfg(target_os = "macos")]
         let executable = rlq_vault::fsx::trusted_worker_path()?;
+        confirm()?;
         let mut child = Command::new(executable)
             .arg("--runtime-diagnostic-worker")
             .env_clear()
@@ -151,28 +258,25 @@ impl DiagnosticReview {
             .stderr(Stdio::null())
             .spawn()
             .map_err(channel)?;
-        let mut pipe = child.stdin.take();
-        let result = (|| {
+        let pid = child.id();
+        supervise(&mut child, &socket, live, |owner| {
+            let mut socket = &socket;
             send(&mut socket, &request)?;
             let mut nonce = [0; 64];
             socket.read_exact(&mut nonce).map_err(channel)?;
+            owner.check()?;
             let key = DiagnosticKey::generate().map_err(channel)?;
-            let bound = binding(
-                request.parent,
-                child.id(),
-                &nonce,
-                displayed,
-                &key.fingerprint(),
-            )?;
+            let bound = binding(request.parent, pid, &nonce, displayed, &key.fingerprint())?;
             let local = self.cx.local(false)?.ok_or(Fault::Changed)?;
+            owner.check()?;
             let proof = local.sign_diagnostic(&bound)?;
             local.verify_diagnostic(&self.signer, &bound, &proof)?;
             local.verify()?;
             confirm()?;
+            owner.check()?;
             socket.write_all(&proof).map_err(channel)?;
             socket.shutdown(Shutdown::Write).map_err(channel)?;
-            key.provision(pipe.as_mut().ok_or(Fault::Restricted)?)
-                .map_err(channel)?;
+            owner.provision(&key)?;
             drop(key);
             let receipt: DiagnosticReceipt = receive(&mut socket)?;
             end(&mut socket)?;
@@ -185,18 +289,7 @@ impl DiagnosticReview {
                 return Err(Fault::Changed);
             }
             Ok(receipt)
-        })();
-        drop(socket);
-        if result.is_err() {
-            drop(pipe.take())
-        }
-        let status = child.wait().map_err(channel)?;
-        drop(pipe);
-        let receipt = result?;
-        if !status.success() {
-            return Err(Fault::Restricted);
-        }
-        Ok(receipt)
+        })
     }
 }
 
@@ -310,6 +403,78 @@ fn diagnostic_framing_rejects_partial_or_extra_data() -> Result<()> {
     assert_eq!(receive::<String>(&mut stream)?, "test");
     assert_eq!(end(&mut stream), Err(Fault::Invalid));
     assert_eq!(send(&mut vec![], &"a".repeat(65536)), Err(Fault::Invalid));
+    Ok(())
+}
+
+#[test]
+fn diagnostic_cancellation_during_blocking_handoff()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    const CHILD: &str = "RLQ_BLOCK_DIAGNOSTIC";
+    if let Ok(parent) = std::env::var(CHILD) {
+        let mut socket = control().map_err(|f| format!("{f:?}"))?;
+        let watch = Watcher::arm(parent.parse()?)?;
+        watch.ensure_owner()?;
+        socket.write_all(&[255])?;
+        let start = Instant::now();
+        while watch.ensure_owner().is_ok() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // The test harness cannot print its summary on the closed socket.
+        std::process::exit(0);
+    }
+    for block_on_socket in [true, false] {
+        let (socket, peer) = UnixStream::pair()?;
+        socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+        let mut child = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "local::diagnostic::handoff::diagnostic_cancellation_during_blocking_handoff",
+                "--nocapture",
+            ])
+            .env_clear()
+            .env(CHILD, process::id().to_string())
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::from(std::os::fd::OwnedFd::from(peer)))
+            .spawn()?;
+        let armed = std::sync::OnceLock::<Instant>::new();
+        let lost = AtomicBool::new(false);
+        // Simulate a single cancellation event, then return true again.
+        let live = || {
+            armed
+                .get()
+                .is_none_or(|at| at.elapsed() < Duration::from_millis(100))
+                || lost.swap(true, Ordering::AcqRel)
+        };
+        let result = supervise(&mut child, &socket, &live, |owner| {
+            owner.provision(&DiagnosticKey::generate().map_err(channel)?)?;
+            let mut input = &socket;
+            let mut marker = [0];
+            for _ in 0..1024 {
+                input.read_exact(&mut marker).map_err(channel)?;
+                if marker == [255] {
+                    break;
+                }
+            }
+            if marker != [255] {
+                return Err(Fault::Invalid);
+            }
+            armed.set(Instant::now()).map_err(|_| Fault::Invalid)?;
+            if block_on_socket {
+                input.read_exact(&mut marker).map_err(channel)?;
+            }
+            Ok(())
+        });
+        assert_eq!(result, Err(Fault::Cancelled));
+        assert!(lost.load(Ordering::Acquire));
+        assert!(
+            armed
+                .get()
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(3))
+        );
+        assert!(child.try_wait()?.is_some_and(|status| status.success()));
+    }
     Ok(())
 }
 

@@ -873,6 +873,12 @@ func smoke(_ host: Host) {
     check("""
       await wait(()=>one('.tile'))
       if(one('.tile').dataset.id!==modelID)throw Error('wrong signed run model')
+      for(const extra of [{record:'true'},{hash:'a'.repeat(64)},{challenge:'a'.repeat(64)},{context:'4294967296'}]){
+        const denial=await window.webkit.messageHandlers.library.postMessage({
+          op:'diagnostic',drive:modelID,model:modelID,key:publicKey,context:'512',version:'v1.10.0',
+          inputs:'a'.repeat(64),manifest:'b'.repeat(64),...extra})
+        if(denial.error!=='INVALID_INPUT')throw Error('invalid native diagnostic fields forwarded')
+      }
       click('.cover')
       click('.runCheck')
       await wait(()=>one('.runTokens'))
@@ -884,7 +890,7 @@ func smoke(_ host: Host) {
         click('.runSubmit')
         await wait(()=>one('.runResults'))
         const report=one('.runResults').textContent
-        if(!report.includes(modelID)||one('dialog').textContent.includes(publicKey))
+        if(one('.reviewDiagnostic')||!report.includes(modelID)||one('dialog').textContent.includes(publicKey))
           throw Error('incorrect signed report identity')
         if(expected){
           if(!report.includes(expected+' · macos-arm64-metal')||!report.includes('512')||

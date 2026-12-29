@@ -28,6 +28,16 @@ enum Request {
     List {
         drive: Option<String>,
     },
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    Diagnostic {
+        drive: String,
+        model: String,
+        context: u32,
+        version: String,
+        key: String,
+        inputs: String,
+        manifest: String,
+    },
     Runcheck {
         drive: String,
         model: String,
@@ -575,6 +585,30 @@ impl Session {
         let conversation = self.conversation.take();
         let (cx, input) = match req {
             Request::List { drive } => return self.list(drive),
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+            Request::Diagnostic {
+                drive,
+                model,
+                context,
+                version,
+                key,
+                inputs,
+                manifest,
+            } => {
+                let review = self
+                    .active_model_context(&drive, &model)?
+                    .review_diagnostic(&drive, &model, context, &version, &key)?;
+                self.connected_context(&drive)?;
+                if review.plan().inputs.inputs_sha256 != inputs
+                    || review.plan().runtime.manifest_sha256 != manifest
+                {
+                    return Err(Fault::Changed);
+                }
+                return Ok(match review.approve_native()? {
+                    Some(receipt) => json!(receipt),
+                    None => Value::Bool(false),
+                });
+            }
             Request::Runcheck {
                 drive,
                 model,

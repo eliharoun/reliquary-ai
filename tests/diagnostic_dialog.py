@@ -1,0 +1,106 @@
+"""Opt-in native modal trial. The disposable app contains no worker or vault."""
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import select
+import shutil
+import subprocess
+import tempfile
+import time
+
+from diagnostic_native import fixture, encode
+
+# Drive the real AppKit controls in the temporary host only. The parent is
+# this test, and discards the synthetic reply. Never pair with an app worker.
+DRIVER = r'''
+  private var tested = false
+  @objc private func checkParent() {
+    if !tested {
+      tested = true
+      guard let cancel = alert.buttons.first, let run = alert.buttons.last,
+        !run.isEnabled, record.state == .off, alert.window.isVisible,
+        alert.window.defaultButtonCell === cancel.cell
+      else { exit(31) }
+      field.stringValue = consent.hash
+      updateConsent()
+      if run.isEnabled { exit(32) }
+      field.stringValue += " "
+      record.performClick(nil)
+      if run.isEnabled { exit(33) }
+      field.stringValue = consent.hash
+      updateConsent()
+      if !run.isEnabled { exit(34) }
+      switch ProcessInfo.processInfo.environment["TEST_DECISION"] {
+      case "cancel": cancel.performClick(nil)
+      case "approve": run.performClick(nil)
+      default: FileHandle.standardError.write(Data([0x7f]))
+      }
+    }
+'''
+
+
+def trial(app, case, digest):
+    envelope = fixture()
+    envelope["labels_sha256"] = digest
+    now = int(time.time())
+    envelope["plan"].update(created_at=now, expires_at=now + 1800)
+    with subprocess.Popen([app, "--diagnostic-consent"], cwd=app.parent, env={"TEST_DECISION": case},
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+        try:
+            p.stdin.write(encode(envelope) + b"\n")
+            p.stdin.flush()
+            if case in ("eof", "extra"):
+                until = time.monotonic() + 10
+                while time.monotonic() < until:
+                    if select.select([p.stderr], [], [], 1)[0]:
+                        chunk = os.read(p.stderr.fileno(), 4096)
+                        assert chunk, (case, p.poll())
+                        if b"\x7f" in chunk:
+                            break
+                else:
+                    raise TimeoutError(case)
+                if case == "eof":
+                    p.stdin.close()
+                else:
+                    p.stdin.write(b"!")
+                    p.stdin.flush()
+            code = p.wait(timeout=15)
+            result = p.stdout.read()
+            assert code == (0 if case == "approve" else 130), (case, code, p.stderr.read()[-400:])
+            if case == "approve":
+                assert json.loads(result) == dict(challenge=envelope["challenge"],
+                                                 plan_hash=envelope["plan"]["plan_hash"], record=True)
+            else:
+                assert not result
+        finally:
+            if p.poll() is None:
+                p.kill()
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        app = root / "Diagnostic Trial.app/Contents"
+        labels = app / "Resources/locales/en/diagnostic.json"
+        binary = app / "MacOS/ReliquaryGallery"
+        labels.parent.mkdir(parents=True)
+        binary.parent.mkdir()
+        shutil.copyfile("desktop/Info.plist", app / "Info.plist")
+        text = json.loads(Path("locales/en/diagnostic.json").read_bytes())
+        text["title"] = "Disposable interface test"
+        labels.write_bytes(encode(text))
+        src = Path("desktop/Host.swift").read_text()
+        before = "  @objc private func checkParent() {"
+        assert src.count(before) == 1
+        main = root / "main.swift"
+        main.write_text(src.replace(before, DRIVER))
+        subprocess.run(["swiftc", "-module-cache-path", "target/swift-cache", main, "-o", binary],
+                       check=True, timeout=120)
+        for case in ("eof", "extra", "cancel", "approve"):
+            trial(binary, case, sha256(labels.read_bytes()).hexdigest())
+            print("AppKit diagnostic trial passed", case)
+
+
+if __name__ == "__main__":
+    main()

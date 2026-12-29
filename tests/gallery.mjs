@@ -992,6 +992,47 @@ test('offline readiness only displays results for the selected model, context an
 })
 
 import { qualificationNotes, drillRuntimeMatches } from '../desktop/run-check.mjs'
+import { diagnosticFields, diagnosticReceiptMatches } from '../desktop/run-check.mjs'
+
+test('native diagnostic review forwards only the exact matched offline selection', () => {
+  const drive = '0193a000-1111-7000-8000-1111ccdd1234'
+  const model = '0193a000-1111-7000-8000-2222ccdd1234'
+  const signer = 'a'.repeat(64), version = 'v1.10.0', key = 'ed25519:' + 'A'.repeat(43) + '='
+  const fields = {drive, model, key, version, signer}
+  const inputs = {context:512,weight_files:2,weight_bytes:800,inputs_sha256:'b'.repeat(64),template_sha256:signer}
+  const runtime = {version,target:'macos-arm64-metal',signer,commit:'e'.repeat(40),pinned:true,
+    cache_verified:true,cache_copy_bytes:0,cache_peak_bytes:0,cache_space_sufficient:true,session_peak_bytes:4096,
+    local_space_sufficient:true,manifest_sha256:'c'.repeat(64),source_manifest_sha256:signer,server_sha256:signer,
+    code_bytes:100,library_count:3,required_library_count:2,generated_text:false,
+    launch_authorized:false,loader_verified:false,qualification:'matched'}
+  const report = {model_id:model,status:'runtime_checks_pending',execution:false,history:false,inputs,runtime}
+  const check = (changes, selection = fields) =>
+    diagnosticFields({vault_id:drive,report:{...report,...changes}}, selection)
+  assert.deepEqual(check({}, {...fields,hash:'ignored',record:true,approval:true}),
+    {drive,model,key,version,context:'512',inputs:inputs.inputs_sha256,manifest:runtime.manifest_sha256})
+  for (const change of [{target:'linux-arm64-cpu'},{pinned:false},{qualification:'unqualified'},
+      {qualification:'mismatch'},{local_space_sufficient:false},{cache_space_sufficient:false},
+      {cache_verified:false,cache_copy_bytes:100,cache_peak_bytes:150},{launch_authorized:true}])
+    assert.equal(check({runtime:{...runtime,...change}}),null)
+  for (const change of [{key:null},{version:null},{context:1024},{model:drive},{drive:model},{signer:inputs.inputs_sha256}])
+    assert.equal(check({}, {...fields,...change}),null)
+  for (const change of [{execution:true},{history:true},{inputs:{...inputs,context:4294967296}}])
+    assert.equal(check(change),null)
+})
+
+test('a saved diagnostic receipt binds the vault and model, even when arithmetic failed', () => {
+  const drive = '0193a000-1111-7000-8000-1111ccdd1234'
+  const model = '0193a000-1111-7000-8000-2222ccdd1234'
+  const result = {plan_id:'0193a000-1111-7000-8000-3333ccdd1234',plan_hash:'c'.repeat(64),
+    vault_id:drive,model_id:model,visible_tokens:8,measured_millitokens_per_second:1,chat_passed:false}
+  const valid = changes => diagnosticReceiptMatches({...result,...changes},{drive,model})
+  assert.ok(valid({}))
+  assert.ok(valid({chat_passed:true,visible_tokens:64}))
+  for (const change of [{plan_id:'invalid'},{plan_hash:'C'.repeat(64)},{vault_id:model},{model_id:drive},
+    {visible_tokens:7},{visible_tokens:65},{visible_tokens:8.5},{chat_passed:'true'},{history:false},
+    {measured_millitokens_per_second:0},{measured_millitokens_per_second:1e20}]) assert.ok(!valid(change))
+  for (const missing of [null,undefined,false,{}]) assert.ok(!diagnosticReceiptMatches(missing,{drive,model}))
+})
 import { comparisonInventoryMatches } from '../desktop/compare.mjs'
 
 test('comparison shows only inventory evidence from an explicitly selected runtime', () => {

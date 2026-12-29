@@ -85,6 +85,30 @@ function isInquiryId(id) {
   return typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)
 }
 
+// The native owner reviews a fresh plan and collects both decisions.
+// Never forward a renderer-supplied hash, recording choice or approval.
+export function diagnosticFields(result, selection) {
+  const {drive, model, key, version} = selection
+  if (!isInquiryId(drive) || !isInquiryId(model) || typeof key !== 'string' ||
+      !/^ed25519:[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(key) ||
+      !version || !runMatches(result, selection)) return null
+  const {inputs, runtime:r} = result.report
+  if (r?.qualification !== 'matched' || r.target !== 'macos-arm64-metal' || !r.pinned ||
+      !r.cache_verified || !r.cache_space_sufficient || !r.local_space_sufficient ||
+      inputs.context > 4294967295) return null
+  return {drive, model, key, version, context:String(inputs.context),
+    inputs:inputs.inputs_sha256, manifest:r.manifest_sha256}
+}
+
+export function diagnosticReceiptMatches(result, {drive, model}) {
+  return isInquiryId(drive) && isInquiryId(model) && isInquiryId(result?.plan_id) &&
+    Object.keys(result).length === 7 && result.vault_id === drive && result.model_id === model &&
+    typeof result.plan_hash === 'string' && /^[a-f0-9]{64}$/.test(result.plan_hash) &&
+    Number.isSafeInteger(result.visible_tokens) && result.visible_tokens >= 8 && result.visible_tokens <= 64 &&
+    Number.isSafeInteger(result.measured_millitokens_per_second) && result.measured_millitokens_per_second > 0 &&
+    typeof result.chat_passed === 'boolean'
+}
+
 export function providerLoadedMatches(reply, {id, drive, model, engine, context}) {
   return isInquiryId(id) && reply?.id === id && Object.keys(reply).length === 8 &&
     !!drive && reply.vault_id === drive && !!model && reply.model_id === model &&
@@ -186,9 +210,10 @@ function runCheckForm(model) {
     })
     if (!response) return
     const data = fields.key ? response.check : response
-    if (active !== drive || !runMatches(data, {...fields, context, signer:response.signer}))
+    const selection = {...fields, context, signer:response.signer}
+    if (active !== drive || !runMatches(data, selection))
       return problem('CHECK_INCOMPLETE')
-    showRunCheck(drive, model, data.report, fields, show)
+    showRunCheck(drive, model, data.report, selection, show)
   }
   show()
 }
@@ -230,6 +255,40 @@ function showRunCheck(drive, model, row, fields, edit) {
       !r ? el('p', 'muted', w.runCostUnknown) : null,
       read.same_volume ? warning(w.runSameVolume) : null,
       read.local_shortfall_bytes ? fact(w.shortfall, bytes(read.local_shortfall_bytes)) : null) : null))
+  const diagnostic = model.confirmed === true && diagnosticFields({vault_id:drive.id,report:row}, fields)
+  if (diagnostic) {
+    const review = button(w.reviewDiagnostic, async () => {
+      if (busy || !dialog.open || !review.isConnected) return
+      if (active !== drive || drive.id !== diagnostic.drive || model.id !== diagnostic.model)
+        return problem('PLAN_CHANGED')
+      const stop = interruptButton(true)
+      stop.classList.add('stopDiagnostic')
+      stop.textContent = w.stopDiagnostic
+      const status = el('div', 'progress', w.diagnosticWorking, el('progress', ''))
+      status.role = 'status'
+      sheet(w.reviewDiagnostic, status, actions(stop))
+      const receipt = await request('diagnostic', diagnostic, null)
+      if (receipt === false && active === drive)
+        return showRunCheck(drive, model, row, fields, edit)
+      if (active !== drive || !diagnosticReceiptMatches(receipt, diagnostic)) {
+        const error = el('p', 'error diagnosticUncertain', w.diagnosticUncertain)
+        error.role = 'alert'
+        // Preserve any specific storage or connection failure shown by request().
+        const fault = dialog.querySelector('.error')
+        if (fault?.textContent === w.CANCELLED) sheet(w.stopDiagnostic, error, actions(close()))
+        else if (fault) fault.after(error)
+        else sheet(w.reviewDiagnostic, error, actions(close()))
+        return
+      }
+      sheet(w.diagnosticSaved, el('section', 'diagnosticReceipt',
+        modelInfo(model), fact(w.receipt, receipt.plan_id), fact(w.diagnosticDigest, receipt.plan_hash),
+        fact(w.runVisible, receipt.visible_tokens),
+        fact(w.runRate, receipt.measured_millitokens_per_second / 1000),
+        fact(w.runArithmetic, receipt.chat_passed ? w.runPassed : w.runNotPassed),
+        el('p', 'muted', w.diagnosticScope)), actions(close()))
+    }, 'reviewDiagnostic', 'arrow')
+    section.append(el('section', 'workItem', el('p', '', w.diagnosticExplain), actions(review)))
+  }
   sheet(w.runCheck, section, raw(w.technical, row), actions(close(),
     button(w.adjust, edit, 'runAdjust'),
     ['too_large','unsupported'].includes(status) ? button(w.memoryFit, () => memoryReview(model)) : null,

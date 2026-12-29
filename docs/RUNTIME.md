@@ -469,8 +469,34 @@ For a terminal diagnostic, the trusted owner retains the initial review
 through explicit approval. The dedicated child of the same executable
 reconstructs the selection independently, using only the original plan ID
 and issue time to reproduce the plan digest. It must match the exact original
-hash. The CLI and gallery entry points set their own caller roles. The
-gallery has no public approval control yet.
+hash. The CLI and gallery entry points set their own caller roles.
+
+On Apple silicon the gallery renderer can request a fresh review for a
+specific vault, model, input digest, context, runtime key, version and
+manifest digest. The worker rechecks the active drive and selection.
+The renderer cannot supply the approval hash or the recording decision.
+No production release currently qualifies.
+
+The local app build compiles the Swift executable first, then pins its
+SHA-256 in the Rust worker. Only the adjacent executable in the expected
+bundle layout can present this dialog. The worker checks ownership,
+permissions, file identity and bytes. The helper validates the entire plan
+and the digest of the packaged English labels before opening AppKit. The
+worker sends one fresh challenge and accepts one matching response on
+private pipes. A native Cancel before the handoff returns false. No approval
+message enters the gallery command stream. A build without the pin cannot
+collect desktop consent. Rebuild the worker after changing the Swift binary.
+These local build checks assume trusted build inputs and exclusive control
+of the app folder. They do not certify the developer or eliminate transient
+path substitutions between checks and launch.
+
+Stop, host loss or an interrupted command pipe withdraws authority. While
+the worker waits for the watcher it checks the owner every 20 ms, including
+during a blocked reply or child wait. On cancellation it closes the sole
+credential writer and the control socket, then waits for watcher cleanup.
+Storage operations in progress may take longer. The native consent process
+has no model or vault handles. The disposable AppKit test drives only the
+dialog. It never connects to the runtime watcher.
 
 The private stdout socket pair carries a length-prefixed selection, a fresh
 64-byte challenge, a 64-byte Ed25519 proof followed by owner write shutdown,

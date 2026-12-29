@@ -4,6 +4,8 @@ mod conversion;
 mod desktop;
 #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
 mod diagnostic;
+#[cfg(all(feature = "https", target_os = "macos", target_arch = "aarch64"))]
+pub use diagnostic::verify_consent_helper;
 mod inspect_all;
 #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
 pub use diagnostic::{DiagnosticReview, diagnostic_worker};

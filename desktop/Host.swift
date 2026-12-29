@@ -137,11 +137,330 @@ private struct EmergencySelection {
   }
 }
 
+// This helper runs in its own process. The worker retains the live plan and
+// verifies the response. No web content participates in this confirmation.
+struct DiagnosticConsent {
+  private typealias Fields = [String: Any]
+  private let plan: Fields
+  private let inputs: Fields
+  private let runtime: Fields
+  private let challenge: String
+  private let labelsDigest: String
+  private let issued: Int64
+  private let expires: Int64
+  let hash: String
+
+  private static func matches(_ value: Any?, _ pattern: String) -> Bool {
+    guard let text = value as? String, text.utf8.count <= 128 else { return false }
+    return text.range(of: "\\A" + pattern + "\\z", options: .regularExpression) != nil
+  }
+
+  private static func number(_ value: Any?) -> UInt64? {
+    guard let n = value as? NSNumber,
+      CFGetTypeID(n) != CFBooleanGetTypeID(), !CFNumberIsFloatType(n)
+    else { return nil }
+    return UInt64(n.stringValue)
+  }
+
+  private static func flag(_ value: Any?) -> Bool? {
+    guard let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
+    return n.boolValue
+  }
+
+  private static func validHistory(_ runtime: Fields) -> Bool {
+    guard let generated = flag(runtime["generated_text"]) else { return false }
+    if !generated { return runtime.count == 22 && runtime["previous_generation"] == nil }
+    guard runtime.count == 23, let old = runtime["previous_generation"] as? Fields,
+      let date = old["date"] as? String, matches(date, "[0-9T:.\\-]{19,29}Z"),
+      let tokens = number(old["visible_tokens"]), (1...UInt64(UInt32.max)).contains(tokens),
+      number(old["measured_millitokens_per_second"]) != nil,
+      old["chat_passed"] == nil ? old.count == 3 : old.count == 4 && flag(old["chat_passed"]) != nil
+    else { return false }
+    let format = ISO8601DateFormatter()
+    if date.contains(".") { format.formatOptions.insert(.withFractionalSeconds) }
+    return format.date(from: date) != nil
+  }
+
+  private static func validRuntime(_ r: Fields, profile: UInt64) -> Bool {
+    guard validHistory(r), r["qualification"] as? String == "matched",
+      r["target"] as? String == "macos-arm64-metal",
+      let version = r["version"] as? String, matches(version, "v[0-9]+\\.[0-9]+\\.[0-9]+"),
+      version.dropFirst().split(separator: ".").allSatisfy({ part in
+        guard let n = UInt32(part) else { return false }
+        return String(n) == part
+      }),
+      let minimum = r["minimum_os"] as? String, minimum.utf8.count <= 32,
+      matches(minimum, "[0-9]+(\\.[0-9]+){0,3}"),
+      matches(r["commit"], "[a-f0-9]{40}"),
+      ["signer", "server_sha256", "manifest_sha256", "source_manifest_sha256"]
+        .allSatisfy({ matches(r[$0], "[a-f0-9]{64}") }),
+      ["pinned", "local_space_sufficient", "cache_space_sufficient", "cache_verified"]
+        .allSatisfy({ flag(r[$0]) == true }),
+      flag(r["loader_verified"]) == false, flag(r["launch_authorized"]) == false,
+      number(r["cache_copy_bytes"]) == 0, number(r["cache_peak_bytes"]) == 0,
+      let count = number(r["library_count"]), let required = number(r["required_library_count"]),
+      required <= count, let code = number(r["code_bytes"]), code > 0,
+      let session = number(r["session_peak_bytes"]), session >= code, profile > session
+    else { return false }
+    return true
+  }
+
+  static func validate(_ line: Data, now: Int64) -> DiagnosticConsent? {
+    // Wire values are ASCII without escapes. Count keys on the wire because
+    // Foundation's dictionary parser would otherwise collapse duplicate keys.
+    guard line.count <= 65_535, line.allSatisfy({ (32...126).contains($0) && $0 != 92 }),
+      let envelope = try? JSONSerialization.jsonObject(with: line) as? Fields, envelope.count == 3,
+      let challenge = envelope["challenge"] as? String, matches(challenge, "[a-f0-9]{64}"),
+      let labels = envelope["labels_sha256"] as? String, matches(labels, "[a-f0-9]{64}"),
+      let p = envelope["plan"] as? Fields, p.count == 24,
+      let inputs = p["inputs"] as? Fields, inputs.count == 5,
+      let runtime = p["runtime"] as? Fields
+    else { return nil }
+    var quoted = false, keys = 0, previous: UInt8 = 0
+    for byte in line where byte != 32 {
+      if byte == 34 { quoted.toggle() }
+      if !quoted && byte == 58 { keys += 1 }
+      if !quoted && byte == 125 && previous == 44 { return nil }
+      previous = byte
+    }
+    let historical = (runtime["previous_generation"] as? Fields)?.count ?? 0
+    guard keys == envelope.count + p.count + inputs.count + runtime.count + historical,
+      number(p["version"]) == 1, p["caller"] as? String == "desktop",
+      p["action"] as? String == "diagnostic.chat-v1", p["effect"] as? String == "costly",
+      p["isolation"] as? String == "mac_sandbox",
+      ["offline", "execution", "record_measurement"].allSatisfy({ flag(p[$0]) == true }),
+      flag(p["network"]) == false, flag(p["history"]) == false,
+      number(p["max_tokens"]) == 64, number(p["reserve_bytes"]) == 2_147_483_648,
+      let state = number(p["state_budget_bytes"]), state > 1_048_576,
+      let workspace = number(p["workspace_budget_bytes"]), workspace > 0,
+      let profile = number(p["profile_budget_bytes"]), validRuntime(runtime, profile: profile),
+      let context = number(inputs["context"]), (1...UInt64(UInt32.max)).contains(context),
+      let files = number(inputs["weight_files"]), files > 0,
+      let bytes = number(inputs["weight_bytes"]), bytes >= files,
+      matches(inputs["inputs_sha256"], "[a-f0-9]{64}"),
+      matches(inputs["template_sha256"], "[a-f0-9]{64}"),
+      matches(p["content_id"], "[a-f0-9]{64}"),
+      let hash = p["plan_hash"] as? String, matches(hash, "[a-f0-9]{64}"),
+      ["plan_id", "vault_id", "model_id"].allSatisfy({
+        matches(p[$0], "[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
+      }),
+      let start = number(p["created_at"]), let issued = Int64(exactly: start),
+      let end = number(p["expires_at"]), let expires = Int64(exactly: end),
+      expires - issued == 1800, issued <= now, now < expires
+    else { return nil }
+    return DiagnosticConsent(
+      plan: p, inputs: inputs, runtime: runtime, challenge: challenge, labelsDigest: labels,
+      issued: issued, expires: expires, hash: hash)
+  }
+
+  func fresh(_ now: Int64) -> Bool { issued <= now && now < expires }
+
+  func approval(typed: String, record: Bool, now: Int64) -> Data? {
+    guard record, typed.utf8.elementsEqual(hash.utf8), fresh(now) else { return nil }
+    return Data("{\"challenge\":\"\(challenge)\",\"plan_hash\":\"\(hash)\",\"record\":true}\n".utf8)
+  }
+
+  func labels(_ bytes: Data) -> [String: String]? {
+    guard bytes.count <= 65_535,
+      SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined() == labelsDigest,
+      let words = try? JSONDecoder().decode([String: String].self, from: bytes),
+      ["cancel", "approve", "title", "summary", "hash", "type", "details", "record", "previous"]
+        .allSatisfy({ words[$0]?.isEmpty == false }), details(words) != nil
+    else { return nil }
+    return words
+  }
+
+  func details(_ labels: [String: String]) -> String? {
+    guard let effects = labels["effects"] else { return nil }
+    var lines = [effects, ""]
+    let groups = [
+      (plan, ["vault_id", "model_id", "content_id", "plan_id", "created_at", "expires_at"]),
+      (inputs, ["context", "weight_files", "weight_bytes", "inputs_sha256", "template_sha256"]),
+      (runtime, ["version", "target", "minimum_os", "commit", "signer", "manifest_sha256",
+                 "source_manifest_sha256", "server_sha256", "library_count",
+                 "required_library_count", "code_bytes", "session_peak_bytes"]),
+      (plan, ["state_budget_bytes", "profile_budget_bytes", "workspace_budget_bytes", "reserve_bytes"])
+    ]
+    for (values, names) in groups {
+      for name in names {
+        guard let value = values[name], let label = labels[name] else { return nil }
+        lines.append("\(label)   \(value)")
+      }
+      lines.append("")
+    }
+    if runtime["previous_generation"] != nil {
+      guard let previous = labels["previous"] else { return nil }
+      lines.append(previous)
+    }
+    return lines.joined(separator: "\n")
+  }
+}
+
+@MainActor
+private final class DiagnosticDialog: NSObject, NSTextFieldDelegate {
+  private let consent: DiagnosticConsent
+  private let parent: pid_t
+  private let alert = NSAlert()
+  private let field = NSTextField()
+  private let record = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+
+  private init(_ consent: DiagnosticConsent, parent: pid_t) {
+    self.consent = consent
+    self.parent = parent
+  }
+
+  private static var now: Int64 { Int64(Date().timeIntervalSince1970) }
+
+  private static func pollInput(_ timeout: Int32) -> Int32 {
+    var input = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+    return Darwin.poll(&input, 1, timeout)
+  }
+
+  private func valid() -> Bool {
+    getppid() == parent && Self.pollInput(0) == 0 && consent.fresh(Self.now)
+  }
+
+  private func approval() -> Data? {
+    consent.approval(typed: field.stringValue, record: record.state == .on, now: Self.now)
+  }
+
+  @objc private func updateConsent() {
+    alert.buttons.last?.isEnabled = approval() != nil
+  }
+
+  func controlTextDidChange(_ notification: Notification) { updateConsent() }
+
+  private func present(_ words: [String: String]) -> Data? {
+    guard let details = consent.details(words), valid() else { return nil }
+    let label = { (key: String) in words[key] ?? "" }
+    alert.messageText = label("title")
+    alert.informativeText = label("summary")
+    let cancel = alert.addButton(withTitle: label("cancel"))
+    cancel.keyEquivalent = "\r"
+    let approve = alert.addButton(withTitle: label("approve"))
+    approve.keyEquivalent = ""
+    approve.isEnabled = false
+
+    let width: CGFloat = 540
+    let panel = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 343))
+    let scroll = NSTextView.scrollableTextView()
+    guard let text = scroll.documentView as? NSTextView else { return nil }
+    scroll.frame = NSRect(x: 0, y: 154, width: width, height: 189)
+    scroll.hasVerticalScroller = true
+    scroll.borderType = .bezelBorder
+    text.isEditable = false
+    text.isSelectable = true
+    text.textContainerInset = NSSize(width: 5, height: 6)
+    text.font = .systemFont(ofSize: 13)
+    text.string = details
+    text.setAccessibilityLabel(label("details"))
+    panel.addSubview(scroll)
+    let hashLabel = NSTextField(labelWithString: label("hash"))
+    hashLabel.frame = NSRect(x: 0, y: 126, width: width, height: 20)
+    panel.addSubview(hashLabel)
+    let hash = NSTextField(labelWithString: consent.hash)
+    hash.isSelectable = true
+    hash.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+    hash.frame = NSRect(x: 0, y: 103, width: width, height: 22)
+    hash.setAccessibilityLabel(label("hash"))
+    panel.addSubview(hash)
+    let prompt = NSTextField(labelWithString: label("type"))
+    prompt.frame = NSRect(x: 0, y: 75, width: width, height: 21)
+    panel.addSubview(prompt)
+    field.frame = NSRect(x: 0, y: 44, width: width, height: 26)
+    field.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+    field.setAccessibilityLabel(label("type"))
+    field.delegate = self
+    panel.addSubview(field)
+    record.title = label("record")
+    record.state = .off
+    record.frame = NSRect(x: 0, y: 7, width: width, height: 24)
+    record.target = self
+    record.action = #selector(updateConsent)
+    panel.addSubview(record)
+    alert.accessoryView = panel
+    alert.window.defaultButtonCell = cancel.cell as? NSButtonCell
+    alert.window.initialFirstResponder = field
+    let monitor = Timer(timeInterval: 0.15, target: self, selector: #selector(checkParent),
+                        userInfo: nil, repeats: true)
+    RunLoop.main.add(monitor, forMode: .modalPanel)
+    // This accessory process has no application menu to route Edit shortcuts.
+    let keyboard = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+      if event.keyCode == 53 {
+        NSApp.abortModal()
+        return nil
+      }
+      guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command else { return event }
+      switch event.charactersIgnoringModifiers {
+      case "a": NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
+      case "c": NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
+      case "v": NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
+      case "w", "q": NSApp.abortModal()
+      default: return event
+      }
+      return nil
+    }
+    defer {
+      monitor.invalidate()
+      if let keyboard { NSEvent.removeMonitor(keyboard) }
+    }
+    NSApp.activate(ignoringOtherApps: true)
+    guard alert.runModal() == .alertSecondButtonReturn, valid() else { return nil }
+    return approval()
+  }
+
+  @objc private func checkParent() {
+    if !valid() { NSApp.abortModal() }
+  }
+
+  static func run() -> Int32 {
+    let parent = getppid()
+    var info = stat()
+    guard bundled, parent > 1, fstat(STDIN_FILENO, &info) == 0,
+      info.st_mode & S_IFMT == S_IFIFO, fstat(STDOUT_FILENO, &info) == 0,
+      info.st_mode & S_IFMT == S_IFIFO
+    else { return 2 }
+    let deadline = DispatchTime.now() + .seconds(10)
+    var line = Data()
+    while true {
+      guard getppid() == parent else { return 130 }
+      guard DispatchTime.now() < deadline else { return 2 }
+      let status = pollInput(100)
+      guard status >= 0 else { return 2 }
+      if status == 0 { continue }
+      var buffer = [UInt8](repeating: 0, count: 4096)
+      let n = Darwin.read(STDIN_FILENO, &buffer, 4096)
+      guard n >= 0 else { return 2 }
+      guard n > 0 else { return 130 }
+      let bytes = buffer.prefix(n)
+      if let end = bytes.firstIndex(of: 10) {
+        guard end == n - 1 else { return 130 }
+        line.append(contentsOf: bytes.prefix(end))
+        break
+      }
+      line.append(contentsOf: bytes)
+      guard line.count <= 65_535 else { return 2 }
+    }
+    guard pollInput(0) == 0, getppid() == parent else { return 130 }
+    guard let consent = DiagnosticConsent.validate(line, now: now),
+      let bytes = try? Data(contentsOf: asset("locales/en/diagnostic.json")),
+      let words = consent.labels(bytes) else { return 2 }
+    let application = NSApplication.shared
+    application.setActivationPolicy(.accessory)
+    application.finishLaunching()
+    let dialog = DiagnosticDialog(consent, parent: parent)
+    guard let reply = dialog.present(words), dialog.valid() else { return 130 }
+    signal(SIGPIPE, SIG_IGN)
+    return reply.withUnsafeBytes { Darwin.write(STDOUT_FILENO, $0.baseAddress, $0.count) == $0.count ? 0 : 2 }
+  }
+}
+
 final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate, NSWindowDelegate,
   NSApplicationDelegate
 {
   let process = Process(), input = Pipe(), output = Pipe()
   var busy = false
+  private var diagnosticActive = false
   var folder: String?
   private var emergency = EmergencySelection()
   private var kitFolder: String?
@@ -234,12 +553,13 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       action.request.url?.absoluteString == "about:blank" && action.targetFrame?.isMainFrame == true
         ? .allow : .cancel)
   }
-  func windowShouldClose(_ sender: NSWindow) -> Bool { !busy }
+  func windowShouldClose(_ sender: NSWindow) -> Bool { !busy || diagnosticActive }
   func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    busy ? .terminateCancel : .terminateNow
+    busy && !diagnosticActive ? .terminateCancel : .terminateNow
   }
   func applicationWillTerminate(_ notification: Notification) {
+    if diagnosticActive, process.isRunning { kill(process.processIdentifier, SIGUSR1) }
     try? input.fileHandleForWriting.close()
   }
 
@@ -270,6 +590,22 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     enginePick = nil
     var pickedPath: String?
     var selectedEngine: [String: String]?
+    if op == "diagnostic" {
+      // A renderer may only identify a selection for a fresh native review.
+      guard Set(request.keys) == ["op", "drive", "model", "version", "key", "context", "inputs", "manifest"],
+        let key = request["key"], key.hasPrefix("ed25519:"),
+        let bytes = Data(base64Encoded: String(key.dropFirst(8))), bytes.count == 32,
+        "ed25519:" + bytes.base64EncodedString() == key,
+        let text = request["context"], let value = UInt32(text), value > 0, String(value) == text,
+        ["inputs", "manifest"].allSatisfy({ field in
+          guard let digest = request[field] else { return false }
+          return digest.utf8.count == 64 && digest.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        })
+      else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+    }
     let runtimeSigner: String?
     if ["enginefolder", "repairengine", "removeengine", "cacheengine"].contains(op) || (op == "runcheck" && request["key"] != nil) {
       var fields: Set<String> = ["op", "drive", "key", "version"]
@@ -436,7 +772,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     let turnID = op == "ollamaturn" ? request["id"] : nil
     var payload: [String: Any] = request
-    if ["fit", "shrink", "runcheck", "providercheck"].contains(op), let text = request["context"] {
+    if ["fit", "shrink", "runcheck", "providercheck", "diagnostic"].contains(op), let text = request["context"] {
       guard let tokens = UInt64(text), tokens > 0, String(tokens) == text else {
         replyHandler(["error": "INVALID_INPUT"], nil)
         return
@@ -453,6 +789,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     data.append(10)
     busy = true
+    diagnosticActive = op == "diagnostic"
     let packet = data
     DispatchQueue.global(qos: .userInitiated).async { [self] in
       do {
@@ -511,6 +848,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
               }
             } else {
               DispatchQueue.main.async {
+                self.diagnosticActive = false
                 self.busy = false
                 if let runtimeSigner, let plan = response["result"], response["error"] == nil {
                   let kind = op == "runcheck" ? "check" : "plan"
@@ -538,6 +876,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       }
       try? input.fileHandleForWriting.close()
       DispatchQueue.main.async {
+        self.diagnosticActive = false
         self.busy = false
         replyHandler(nil, "CHECK_INCOMPLETE")
       }
@@ -545,6 +884,9 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
   }
 }
 
+if CommandLine.arguments.dropFirst() == ["--diagnostic-consent"] {
+  exit(MainActor.assumeIsolated { DiagnosticDialog.run() })
+}
 if let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String {
   ProcessInfo.processInfo.processName = name
 }

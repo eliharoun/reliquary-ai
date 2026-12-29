@@ -207,6 +207,55 @@ impl Drop for DiagnosticSession {
     }
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub struct ConsentProgram {
+    path: PathBuf,
+    folder: Directory,
+    handle: File,
+    stamp: Stamp,
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+impl ConsentProgram {
+    const NAME: &'static str = "ReliquaryGallery";
+
+    pub fn open(expected: &str) -> Result<Self> {
+        let worker = trusted_worker_path()?;
+        ensure(worker.ends_with("Contents/MacOS/gallery"))?;
+        let dir = worker.parent().ok_or(INVALID)?;
+        let folder = Directory::absolute(dir)?;
+        let handle = folder.read(Self::NAME)?;
+        let meta = handle.metadata()?;
+        ensure(
+            meta.len() > 0
+                && meta.len() <= 64 * 1024 * 1024
+                && meta.mode() & 0o7122 == 0o100
+                && (meta.uid() == 0 || meta.uid() == rustix::process::geteuid().as_raw()),
+        )?;
+        let stamp = Stamp::read(&handle)?;
+        ensure(crate::records::hex_digest(crate::disk::sha(handle.try_clone()?)?) == expected)?;
+        let program = Self {
+            path: dir.join(Self::NAME),
+            folder,
+            handle,
+            stamp,
+        };
+        program.verify()?;
+        Ok(program)
+    }
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+    pub fn verify(&self) -> Result<()> {
+        let worker = trusted_worker_path()?;
+        ensure(worker == self.path.with_file_name("gallery"))?;
+        let named = Directory::absolute(self.path.parent().ok_or(INVALID)?)?;
+        ensure(named.identity() == self.folder.identity())?;
+        named.same(Self::NAME, &self.handle)?;
+        ensure(Stamp::read(&self.handle)? == self.stamp)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
