@@ -183,6 +183,15 @@ async function request(op, fields = {}, text = w.working, edit) {
         edit(reply)
         return
       }
+      if (op === 'save' && fields.mode === 'chat' && ['INVALID_INPUT', 'DAMAGED'].includes(reply.error)) {
+        const error = el('div', 'error chatFolderError', w.chatFolderRequirement)
+        error.role = 'alert'
+        sheet(w.addChatFolder, error, el('p', '', w.chatFolderFallback),
+          el('p', 'muted', safe(reply.error)),
+          actions(close(), edit && reply.error === 'INVALID_INPUT' ? button(w.fixName, edit) : null,
+            primary(w.chooseChatFolder, () => choose('save', 'chat'))))
+        return
+      }
       if (edit && (op === 'runcheck' || op === 'removeengine' || op === 'engines' || op === 'checkengines' || op === 'emergency' || op === 'inspectsealed' ||
         (op === 'copy' && fields.donors && reply.error !== 'NOT_ENOUGH_SPACE'))) {
         edit(reply)
@@ -1001,10 +1010,11 @@ function verifyRecords() {
   )
 }
 
-async function choose(op) {
+async function choose(op, mode) {
   const path = await request('choose', {}, null)
   if (!path) return
   if (op === 'register') return plan(op, {})
+  const options = mode === undefined ? {} : { mode }
   const field = el('input', 'rename')
   field.autocomplete = 'off'
   const show = () => {
@@ -1016,7 +1026,7 @@ async function choose(op) {
         nameError.textContent = w.invalidName
         return
       }
-      plan(op, { name: field.value }, null, null, null, show)
+      plan(op, { ...options, name: field.value }, null, null, null, show, path)
     })
     field.oninput = () => {
       nameError.textContent = ''
@@ -1025,7 +1035,7 @@ async function choose(op) {
       if (e.key === 'Enter' && !e.isComposing) review.click()
     }
     sheet(
-      w[op],
+      mode === 'chat' ? w.addChatFolder : w[op],
       fact(w.source, path),
       el('label', '', op === 'save' ? w.name : w.newName, field),
       nameError,
@@ -1036,22 +1046,24 @@ async function choose(op) {
     field.select()
   }
   if (op === 'save')
-    return plan(op, {}, null, null, null, (name) => {
+    return plan(op, options, null, null, null, (name) => {
       field.value = name
       show()
-    })
+    }, path)
   show()
 }
-async function plan(op, fields, m, d, donors, edit) {
+async function plan(op, fields, m, d, donors, edit, folder) {
   const retry = donors ? (reply) => recoveryProblem(m, donors, reply) : edit ? () => edit(fields.name ?? '') : null
   const p = await request(op, fields, w.pending, retry)
   if (!p) return
-  if (donors && !rescueMatches(p, m, active, d, donors)) {
+  if ((op === 'save' && !folderSaveMatches(p, fields, folder, active?.id)) ||
+      (donors && !rescueMatches(p, m, active, d, donors))) {
     await request('cancel', {}, null)
     return problem('PLAN_CHANGED')
   }
   reviewing = true
   const exporting = op === 'evidence'
+  const chatFolder = op === 'save' && fields.mode === 'chat'
   const saving = ['save', 'hub', 'recommend', 'direct', 'import'].includes(op)
   const saveDrive = op === 'recommend' ? d : active
   if (saving) fields.name = p.input.name
@@ -1068,7 +1080,7 @@ async function plan(op, fields, m, d, donors, edit) {
       ? format('whereCopy', { name: m.name, drive: label(d) })
       : b
         ? w['copy_' + b.mode]
-        : w[op + 'Review'] || w[op]
+        : chatFolder ? w.chatFolderTitle : w[op + 'Review'] || w[op]
   const caption = donors ? format('recoverOn', { drive: label(d) }) : batch ? w.batchApply : p.network
     ? format(remote?.reuse ? 'reuseOn' : 'downloadTo', { drive: label(saveDrive) })
     : saving
@@ -1160,6 +1172,7 @@ async function plan(op, fields, m, d, donors, edit) {
     exporting ? el('p', '', w.recordScope) : null,
     exporting ? warning(p.evidence_storage === 'unconfirmed' ? w.uncertain : w.same) : null,
     saving && !p.network ? el('p', 'muted', w.saveInfo) : null,
+    chatFolder ? el('p', 'chatFolderReview', w.chatFolderScope) : null,
     saving && !p.network ? fact(w.source, p.input.source) : null,
     op === 'import' && p.input.item ? fact(w.item, p.input.item) : null,
     p.network ? fact(w.source, remote?.source_url ?? fields.url) : null,
@@ -1207,7 +1220,7 @@ async function plan(op, fields, m, d, donors, edit) {
     donors ? el('p', '', w.recoveryScope) : null,
     b ? warning(b.same_volume || b.shared_backing_detected ? w.same : w.uncertain) : null,
     op === 'repair' || ['repair', 'reconcile'].includes(b?.mode) ? warning(w.repairRisk) : null,
-    saving && !p.network ? warning(w.personal + ' ' + w.archive) : null,
+    saving && !p.network ? warning(w.personal + ' ' + (chatFolder ? w.chatFolderTrust : w.archive)) : null,
     ['create', 'register'].includes(op) ? el('p', '', w[op + 'Info']) : null,
     fact(w.expiry, new Date(p.expires_at * 1000).toLocaleString('en-GB')),
     el(

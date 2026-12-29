@@ -5,6 +5,7 @@
 Start with the [Qwen and DeepSeek walkthrough](../MODEL-DOWNLOADS.md) for the gallery or CLI. Use this reference for existing libraries, file selection, authentication and interrupted transfers. A remote preview can send a query or file request even with `--dry-run`.
 
 - [Save a local folder](#save-a-local-folder)
+- [Import a local GGUF for chat checks](#import-a-local-gguf-for-chat-checks)
 - [Discover existing models](#discover-existing-models)
 - [Archive files from Hugging Face](#archive-files-from-hugging-face)
 - [Select files and pin a revision](#select-files-and-pin-a-revision)
@@ -26,6 +27,26 @@ rlq --offline check sample --no-repair
 ```
 
 The original folder stays in place. If a copy stops, follow the [interruption guide](BACKUPS.md#resume-a-partial-copy).
+
+## Import a local GGUF for chat checks
+
+If you already have a GGUF on your computer, you can check its suitability for offline chat without downloading it again.
+
+1. Put **one model** in a folder. Include every shard of a split model and keep its licence and model card. Leave out other weight sets. Reliquary AI copies the entire folder, including hidden files.
+2. In the Mac app, select the destination vault and choose **Browse → Import chat GGUF**. Pick the folder, review the files and storage cost, then approve the copy.
+3. Open the saved model in **My models** and choose [Check offline chat readiness](RUNTIMES.md#check-the-runtime-for-a-model).
+
+The equivalent CLI steps use a new name so you can distinguish this copy from any existing archive.
+
+```sh
+rlq --offline add "/absolute/path/to/model" --source folder-chat --name local-chat --dry-run
+rlq --offline add "/absolute/path/to/model" --source folder-chat --name local-chat
+rlq --offline run local-chat --dry-run
+```
+
+The primary GGUF must declare a tokenizer and include a chat template. An external configuration file cannot replace either. The check reads metadata without evaluating the template. A successful import leaves the model untested. It grants no execution permission and does not establish the publisher’s identity or licence terms.
+
+For incomplete files, several weight sets or an archive you simply want to preserve, use **Import folder** or omit `--source folder-chat`. An existing archive stays unchanged. Importing the same folder for chat creates a separate copy and consumes additional space.
 
 ## Discover existing models
 

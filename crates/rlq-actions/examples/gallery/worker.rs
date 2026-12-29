@@ -267,6 +267,8 @@ enum Request {
     Save {
         folder: String,
         name: Option<String>,
+        #[serde(default, deserialize_with = "selected_value")]
+        mode: Option<String>,
     },
     Evidence {
         folder: String,
@@ -990,15 +992,22 @@ impl Session {
                 Context::desktop(self.home.clone(), folder.into())?,
                 Input::Register,
             ),
-            Request::Save { folder, name } => (
-                self.current()?,
-                Input::Add {
-                    name: name.map_or_else(|| archive_name(&folder), Ok)?,
-                    source: folder,
-                    kind: "folder".into(),
-                    item: None,
-                },
-            ),
+            Request::Save { folder, name, mode } => {
+                let kind = match mode.as_deref() {
+                    None => "folder",
+                    Some("chat") => "folder-chat",
+                    Some(_) => return Err(Fault::Invalid),
+                };
+                (
+                    self.current()?,
+                    Input::Add {
+                        name: name.map_or_else(|| archive_name(&folder), Ok)?,
+                        source: folder,
+                        kind: kind.into(),
+                        item: None,
+                    },
+                )
+            }
             Request::Verifyrecords { folder, expected } => {
                 return verify_evidence_against(&folder, expected.as_deref());
             }

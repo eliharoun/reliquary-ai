@@ -169,7 +169,7 @@ impl DesktopReview {
             | Input::Copy { .. } => true,
             Input::Add {
                 kind, item: None, ..
-            } => kind == "folder",
+            } => matches!(kind.as_str(), "folder" | "folder-chat"),
             _ => false,
         };
         if !allowed || context.caller != "desktop" || !context.offline || context.kit.is_some() {

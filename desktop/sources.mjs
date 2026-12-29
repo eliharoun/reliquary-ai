@@ -59,13 +59,16 @@ function pickDestination() {
 }
 function sourcePage(title) {
   const local = button(w.addFolder, () => choose('save'), 'link folderSource', 'plus')
-  local.disabled = !active
+  const chat = button(w.addChatFolder, () => choose('save', 'chat'), 'link chatFolderSource', 'plus')
+  chat.title = w.chatFolderRequirement
+  local.disabled = chat.disabled = !active
   title.append(
     el(
       'div',
       'tools',
       button(w.directLink, () => directForm(), 'link webSource'),
       local,
+      chat,
     ),
   )
   if (!active)

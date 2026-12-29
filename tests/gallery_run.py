@@ -26,9 +26,13 @@ def exercise(root, runtime=False):
         return {p: (p.lstat().st_ino, p.lstat().st_mtime_ns) for p in root.rglob("*")}
 
     if runtime:
-        from provider_review import trial
+        from provider_review import gguf, trial
         key, _ = trial(root, generation=True)
         drive = json.loads((vault / ".reliquary/vault.json").read_bytes())["vault_id"]
+        local = root / "local-chat"
+        local.mkdir()
+        (local / "weights.gguf").write_bytes(gguf(elements=32))
+        local_id = cli(vault, "add", local, "--source", "folder-chat", "--yes")["model_id"]
     else:
         key = KEY
         drive = cli(vault, "vault", "create", "--yes")["vault_id"]
@@ -107,8 +111,39 @@ def exercise(root, runtime=False):
             send("runcheck", **fields, context=4097, error="INVALID_INPUT")
             send("runcheck", **fields, key=OTHER, error="IDENTITY_UNCONFIRMED")
             assert review() == base  # verification keys never persist
+            local_report = send("runcheck", drive=drive, model=local_id, key=key)["report"]
+            assert local_report == cli(vault, "run", local_id, "--verify-key", key, "--no-history", "--dry-run")
+            assert local_report["status"] == "runtime_checks_pending"
+            assert local_report["inputs"]["inputs_sha256"] != base["inputs"]["inputs_sha256"]
+            assert local_report["runtime"] == current
+            assert not local_report["execution"] and not local_report["history"]
         else:
             assert short == base
+            from provider_review import gguf
+
+            chat = root / "offline-chat"
+            chat.mkdir()
+            weights = chat / "sample.gguf"
+            weights.write_bytes(gguf())
+            card = chat / "README.md"
+            card.write_bytes(b"local model card")
+            choice = dict(folder=str(chat), name="offline-chat")
+            for bad in (None, "", True, "ready", "Chat"):
+                send("save", **choice, mode=bad, error="INVALID_INPUT")
+            proposed = send("save", **choice, mode="chat")
+            assert proposed["input"]["kind"] == "folder-chat"
+            assert not any(proposed[k] for k in ("network", "execution", "disclosure", "trust_change"))
+            assert {f["path"] for f in proposed["files"]} == {"sample.gguf", "README.md"}
+            send("cancel")
+            send("approve", hash=proposed["plan_hash"], error="PLAN_USED")
+            proposed = send("save", **choice, mode="chat")
+            card.write_bytes(b"revised model card")
+            send("approve", hash=proposed["plan_hash"], error="PLAN_CHANGED")
+            assert len(send("list", drive=drive)["collection"]["models"]) == 1
+            (chat / "second.gguf").write_bytes(gguf())
+            send("save", **choice, mode="chat", error="INVALID_INPUT")
+            assert send("save", **choice)["input"]["kind"] == "folder"
+            send("cancel")
             cli(vault, "settings", "set", "history", "on", "--yes")
             assert cli(vault, "run", model, "--dry-run")["history"]
             assert review() == base

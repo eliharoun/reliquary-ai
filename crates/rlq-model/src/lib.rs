@@ -432,12 +432,13 @@ fn parse_gguf(
     }
     let alignment = number(&meta, "general.alignment")?.unwrap_or(32);
     check(alignment.is_multiple_of(8) && (8..=65536).contains(&alignment))?;
+    let embedded = |key: &str| matches!(meta.get(key), Some(Value::Text(t)) if !t.trim().is_empty() && !t.contains('\0'));
     let mut facts = Facts {
         quantization_version: number(&meta, "general.quantization_version")?,
         architecture: text(&meta, "general.architecture")?,
         kind: text(&meta, "general.type")?,
-        template: matches!(meta.get("tokenizer.chat_template"),Some(Value::Text(t)) if !t.is_empty()),
-        tokenizer: matches!(meta.get("tokenizer.ggml.model"),Some(Value::Text(t)) if !t.is_empty()),
+        template: embedded("tokenizer.chat_template"),
+        tokenizer: embedded("tokenizer.ggml.model"),
         tensors,
         ..Facts::default()
     };
@@ -558,8 +559,8 @@ fn parse_gguf(
         check(end == h.len || end.checked_next_multiple_of(alignment) == Some(h.len))?;
         layout.payload(&mut h.reader, pending, h.len - start)?;
     }
-    if let Some(Value::Text(value)) = meta.get("tokenizer.chat_template")
-        && !value.is_empty()
+    if facts.template
+        && let Some(Value::Text(value)) = meta.get("tokenizer.chat_template")
     {
         observe(value.as_bytes());
     }

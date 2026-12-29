@@ -9,6 +9,18 @@ export function modelLabel(m) {
   return m.duplicate ? safe(m.name) + ' · ' + safe(m.id) : safe(m.name)
 }
 
+export function folderSaveMatches(plan, fields, folder, drive) {
+  const input = plan?.input
+  const chat = fields.mode === 'chat'
+  return (chat || !Object.hasOwn(fields, 'mode')) && input?.action === 'add' &&
+    input.kind === (chat ? 'folder-chat' : 'folder') && input.item === null && input.source === folder &&
+    typeof input.name === 'string' && !!input.name && (fields.name === undefined || fields.name === input.name) &&
+    plan.caller === 'desktop' && plan.offline === true && plan.permanent === false && !('deletions' in plan) &&
+    !!drive && plan.vault_id === drive && plan.network === false && plan.execution === false &&
+    plan.disclosure === false && plan.trust_change === false && !plan.remote && Array.isArray(plan.files) &&
+    plan.files.length > 0
+}
+
 export function inventory({ models, groups }) {
   const names = new Map()
   const suffixes = new Set()

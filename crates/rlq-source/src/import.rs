@@ -126,6 +126,7 @@ fn git_blob(file: &mut dyn Read, size: u64, id: &str) -> Result<[u8; 32]> {
 pub fn inventory(root: &Directory, kind: &str, item: Option<&str>) -> Result<Inventory> {
     match (kind, item) {
         ("folder", None) => Inventory::scan(root),
+        ("folder-chat", None) => Inventory::scan_chat(root),
         ("lmstudio", None) => {
             let inv = Inventory::scan(root)?;
             inv.validate_provider(root)?;

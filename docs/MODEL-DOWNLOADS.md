@@ -33,7 +33,7 @@ The gallery checks a downloaded root `tokenizer_config.json` up to 1 MiB for an 
 - Type a model name and choose **Search Hugging Face** or press Return. You can also paste a public repository URL or an owner/model ID.
 - Choose **Browse online** with no search term. Switch between **Most downloaded** and **Recently updated** for up to 50 current repositories per request. Choose **View files** to inspect one. **Back to catalog** is local.
 - For another public file host, choose **Direct link**. Enter an HTTPS file URL without credentials or query parameters. Supply a trusted SHA-256 when available. Review contacts the host. A file link saves one file, so use a repository or local folder for models needing companions.
-- Choose **Import folder** for local files. Under **On this Mac**, choose Ollama, LM Studio or the Hugging Face cache to inspect a library before copying a model.
+- Choose **Import folder** for preservation or [**Import chat GGUF**](guides/SOURCES.md#import-a-local-gguf-for-chat-checks) to check a complete local GGUF model for offline chat. Under **On this Mac**, choose Ollama, LM Studio or the Hugging Face cache to inspect a library before copying a model.
 
 Online actions use anonymous requests. Restricted repositories may require separate access through the publisher. The gallery does not send a saved token or execute downloaded files. `RELIQUARY_OFFLINE=1 ./desktop/run` disables online actions in the app. The bundled catalog, local folders and local library imports remain available.
 

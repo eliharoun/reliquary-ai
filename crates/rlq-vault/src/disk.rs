@@ -99,6 +99,9 @@ pub struct OriginInfo {
 }
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Inventory {
+    // Preserve the exact approval and resume identity of ordinary archives.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    folder_chat: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     cache: Option<(String, u64, u64)>,
     // Logical lengths live in files. Retain the full source stamp for every
@@ -126,6 +129,7 @@ impl Inventory {
         }
         ensure(!files.is_empty())?;
         Ok(Self {
+            folder_chat: false,
             files,
             oversized: BTreeMap::new(),
             cache: None,
@@ -134,6 +138,29 @@ impl Inventory {
             origin: None,
         })
     }
+    /// An explicit local choice only. Preserve the entire folder, while
+    /// selecting exactly one structurally complete embedded chat input.
+    pub fn scan_chat(source: &Directory) -> Result<Self> {
+        let mut plan = Self::scan(source)?;
+        plan.folder_chat = true;
+        plan.chat_selection(source).map_err(|err| {
+            if err == BAD {
+                Failure::io(io::ErrorKind::InvalidInput)
+            } else {
+                err
+            }
+        })?;
+        plan.verify_source(source)?;
+        Ok(plan)
+    }
+
+    fn chat_selection(&self, payload: &Directory) -> Result<Selected> {
+        ensure(self.kind == "folder" && self.origin.is_none() && self.mapping.is_empty())?;
+        let selected = select_gguf(payload, self.files.keys().map(String::as_str))?;
+        ensure(selected.tokenizer && selected.template && selected.template_sha256.is_some())?;
+        Ok(selected)
+    }
+
     pub fn selected(
         source: &Directory,
         kind: &str,
@@ -244,6 +271,7 @@ impl Inventory {
             files.insert(name.clone(), (Stamp { len, ..stamp }, digest));
         }
         Ok(Self {
+            folder_chat: false,
             files,
             oversized,
             kind: kind.into(),
@@ -258,7 +286,9 @@ impl Inventory {
         Ok(self)
     }
     fn refresh(&self, source: &Directory) -> Result<Self> {
-        if self.mapping.is_empty() {
+        if self.folder_chat {
+            Self::scan_chat(source)
+        } else if self.mapping.is_empty() {
             Self::scan(source)
         } else {
             self.verify_source(source)?;
@@ -656,7 +686,10 @@ fn select_gguf<'a>(payload: &Directory, files: impl Iterator<Item = &'a str>) ->
         let (facts, names) = rlq_model::gguf_observe_template(payload.read_path(path)?, |bytes| {
             templates.insert(path, records::digest(bytes));
         })
-        .map_err(|_| BAD)?;
+        .map_err(|err| match err {
+            rlq_model::Error::Io(kind) => Failure::io(kind),
+            _ => BAD,
+        })?;
         ensure(role(path, Some(&facts)) == Role::Weights && facts.tensors > 0)?;
         shards.observe(path, names).map_err(|_| BAD)?;
         candidates.push(Candidate { path, facts });
@@ -858,7 +891,9 @@ fn archive_locations<'a>(
     let variant = plan
         .origin
         .as_ref()
-        .map_or("original", |o| o.variant.as_str());
+        .map_or(if plan.folder_chat { "gguf" } else { "original" }, |o| {
+            o.variant.as_str()
+        });
     let version = plan
         .origin
         .as_ref()
@@ -942,13 +977,20 @@ pub fn archive_reviewed(
         let raw = limited(&existing, "model.json", 16 << 20)?.ok_or(BAD)?;
         ensure(records::digest(&raw) == check.pin.record)?;
         let doc = records::parse(&raw).map_err(|_| BAD)?;
-        if doc.pointer("/source/kind") != Some(&json!(plan.kind)) {
+        if doc.pointer("/source/kind") != Some(&json!(plan.kind))
+            || doc.pointer("/variant/label") != Some(&json!(variant))
+        {
             continue;
+        }
+        if plan.kind == "folder" {
+            let purpose = if plan.folder_chat { "ready" } else { "archive" };
+            if doc.pointer("/variant/purpose") != Some(&json!(purpose)) {
+                continue;
+            }
         }
         if let Some(origin) = &plan.origin
             && (doc.pointer("/source/repo") != Some(&json!(origin.repo))
-                || doc.pointer("/source/revision") != Some(&json!(origin.revision))
-                || doc.pointer("/variant/label") != Some(&json!(variant)))
+                || doc.pointer("/source/revision") != Some(&json!(origin.revision)))
         {
             continue;
         }
@@ -1033,6 +1075,7 @@ pub fn archive_reviewed(
     }
     let selected = match &plan.origin {
         Some(o) => verify_selection(&payload, plan, &o.variant)?,
+        None if plan.folder_chat => Some(plan.chat_selection(&payload)?),
         None => None,
     };
     let expected = incoming
@@ -2751,6 +2794,86 @@ fn staged_suffix_remains_bound_to_the_complete_object() -> Result<()> {
     assert_eq!(select("web", 10)?, entire);
     std::fs::write(temp.join(&name).join("data.part"), b"model-other")?;
     assert!(web.refresh(&source).is_err());
+    std::fs::remove_dir_all(temp.join(name))?;
+    Ok(())
+}
+
+#[test]
+fn folder_chat_selection_is_explicit_complete_and_bound_to_rescans() -> Result<()> {
+    fn gguf(tokenizer: &str, template: &str) -> Vec<u8> {
+        fn field(out: &mut Vec<u8>, text: &str) {
+            out.extend((text.len() as u64).to_le_bytes());
+            out.extend(text.as_bytes());
+        }
+        let mut bytes = b"GGUF".to_vec();
+        bytes.extend(3u32.to_le_bytes());
+        bytes.extend(1u64.to_le_bytes());
+        bytes.extend(2u64.to_le_bytes());
+        for (key, value) in [
+            ("tokenizer.ggml.model", tokenizer),
+            ("tokenizer.chat_template", template),
+        ] {
+            field(&mut bytes, key);
+            bytes.extend(8u32.to_le_bytes());
+            field(&mut bytes, value);
+        }
+        field(&mut bytes, "x");
+        bytes.extend(1u32.to_le_bytes());
+        bytes.extend(1u64.to_le_bytes());
+        bytes.extend(0u32.to_le_bytes());
+        bytes.extend(0u64.to_le_bytes());
+        bytes.resize(bytes.len().next_multiple_of(32) + 4, 0);
+        bytes
+    }
+    let temp = std::env::temp_dir().canonicalize()?;
+    let name = Uuid::now_v7().to_string();
+    let root = Directory::absolute(&temp)?.mkdir(&name)?;
+    let source = root.mkdir("source")?;
+    let model = gguf("llama", "{{ untrusted }}");
+    source.put_new("model.gguf", &model)?;
+    source.put_new("README.md", b"keep")?;
+    let plain = Inventory::scan(&source)?;
+    let chat = Inventory::scan_chat(&source)?;
+    assert_eq!(plain.files, chat.files);
+    assert_eq!(chat.files.len(), 2);
+    assert_eq!(chat.kind, "folder");
+    assert!(
+        serde_json::to_value(&plain)
+            .map_err(|_| BAD)?
+            .get("folder_chat")
+            .is_none()
+    );
+    assert_eq!(
+        serde_json::to_value(&chat)
+            .map_err(|_| BAD)?
+            .get("folder_chat"),
+        Some(&json!(true))
+    );
+    let (_, content, label, leaves) = archive_locations(&plain, "sample")?;
+    let (_, same, ready, other) = archive_locations(&chat, "sample")?;
+    assert_eq!(content, same);
+    assert_eq!((label, ready), ("original", "gguf"));
+    assert!(leaves.iter().all(|leaf| !other.contains(leaf)));
+    assert_eq!(chat.refresh(&source)?, chat);
+    source.put_new("another.gguf", &model)?;
+    assert!(chat.refresh(&source).is_err());
+    assert!(chat.verify_source(&source).is_err());
+    for (folder, bytes) in [
+        ("no-template", gguf("llama", "")),
+        ("no-tokenizer", gguf("", "template")),
+        ("spaces", gguf("llama", " \n\t")),
+        ("blank", gguf("  ", "template")),
+        ("embedded-nul", gguf("llama", "a\0b")),
+    ] {
+        let dir = root.mkdir(folder)?;
+        dir.put_new("model.gguf", &bytes)?;
+        dir.put_new("tokenizer_config.json", br#"{"chat_template":"external"}"#)?;
+        assert_eq!(
+            Inventory::scan_chat(&dir),
+            Err(Failure::io(io::ErrorKind::InvalidInput))
+        );
+        Inventory::scan(&dir)?;
+    }
     std::fs::remove_dir_all(temp.join(name))?;
     Ok(())
 }

@@ -1,6 +1,29 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { inventory, search, notice, safe } from '../desktop/library.mjs'
+import { folderSaveMatches, inventory, search, notice, safe } from '../desktop/library.mjs'
+
+test('local imports bind the selected folder, drive and explicit chat choice to an offline review', () => {
+  const input = { action: 'add', kind: 'folder-chat', name: 'sample', source: '/picked', item: null }
+  const plan = {
+    caller: 'desktop', offline: true, permanent: false,
+    input, vault_id: 'drive', network: false, execution: false, disclosure: false, trust_change: false,
+    files: [{ path: 'weights.gguf' }, { path: 'LICENSE' }],
+  }
+  const matches = (p, fields = { mode: 'chat' }) => folderSaveMatches(p, fields, '/picked', 'drive')
+  assert.ok(matches(plan))
+  const archive = { ...plan, input: { ...input, kind: 'folder' } }
+  assert.ok(matches(archive, {}))
+  assert.ok(!matches(archive))
+  assert.ok(!matches(plan, {}))
+  for (const mode of [null, '', 'archive', 'CHAT']) assert.ok(!matches(archive, { mode }))
+  assert.ok(!matches(plan, { mode: 'chat', name: 'other' }))
+  assert.ok(!matches({ ...plan, input: { ...input, source: '/other' } }))
+  assert.ok(!matches({ ...plan, vault_id: 'other' }))
+  for (const field of ['execution', 'network', 'disclosure', 'trust_change'])
+    assert.ok(!matches({ ...plan, [field]: true }))
+  for (const change of [{offline:false}, {caller:'cli'}, {permanent:true}, {deletions:[{}]}, {files:[]}])
+    assert.ok(!matches({...plan, ...change}))
+})
 
 const model = { id: 'a', name: 'Cedar', content_id: 'A', total_bytes: 8 }
 const group = {

@@ -1897,6 +1897,9 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }) => {
             let folder = folder.ok_or(Fault::Invalid)?;
             let source = source.unwrap_or_else(|| "folder".into());
+            if source == "folder-chat" && item.is_some() {
+                return Err(Fault::Invalid);
+            }
             if discover {
                 look!(
                     "add.discover",
@@ -1982,7 +1985,19 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             input.clone(),
             resume_check.as_deref().ok_or(Fault::Invalid)?,
         )?,
-        None => cx.plan(input.clone())?,
+        None => match cx.plan(input.clone()) {
+            Err(Fault::Invalid) if matches!(&input, Input::Add { kind, .. } if kind == "folder-chat") =>
+            {
+                let (code, mut value) = error(action, Fault::Invalid);
+                let detail = value
+                    .get_mut("error")
+                    .and_then(Value::as_object_mut)
+                    .ok_or(Fault::Invalid)?;
+                detail.insert("message".into(), json!(t("folder-chat-rejected")));
+                return Ok((code, value));
+            }
+            result => result?,
+        },
     };
     if o.permanently && !p.permanent {
         return Err(Fault::Invalid);
@@ -2116,6 +2131,9 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 _ => "independence",
             }),
         ],
+        Input::Add { kind, .. } if kind == "folder-chat" => {
+            vec![t("unknown"), t("folder-chat-unverified")]
+        }
         Input::Add { .. } => vec![t("unknown")],
         _ => vec![],
     };

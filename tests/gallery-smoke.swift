@@ -388,6 +388,53 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--chat-import" {
+    check("""
+      await wait(()=>one('.title .primary'))
+      click('.title .primary')
+      await wait(()=>one('.chatFolderSource'))
+      click('.chatFolderSource')
+      await wait(()=>one('.chatFolderError'))
+      click('dialog .actions button:first-child')
+      await wait(()=>!one('dialog[open]'))
+      for(const confirm of [false,true]){
+        click('.chatFolderSource')
+        await wait(()=>one('dialog[open] .chatFolderReview')&&one('dialog .primary'))
+        if(!one('dialog').innerText.includes('local-chat'))throw Error('missing chat folder name')
+        if(!confirm){
+          click('dialog .actions button:first-child')
+          await wait(()=>!one('dialog[open]'))
+          continue
+        }
+        click('dialog .actions button:nth-child(2)')
+        await wait(()=>one('dialog .rename'))
+        one('dialog .rename').value='edited-chat'
+        click('dialog .primary')
+        await wait(()=>one('dialog[open] .chatFolderReview'))
+        if(!one('dialog').innerText.includes('edited-chat'))throw Error('lost chat choice on edit')
+        click('dialog .primary')
+        await done()
+      }
+      await wait(()=>one('.tile'))
+      click('.cover')
+      click('.runCheck')
+      await wait(()=>one('.runSubmit'))
+      click('.runSubmit')
+      await wait(()=>one('.runResults'))
+      if(!one('.runStatus').textContent.includes('No runtime has been verified'))
+        throw Error('incorrect local chat preview')
+      """) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 3,
+          observedOperations.filter({ $0 == "approve" }).count == 1,
+          Set(observedOperations).isSubset(of: ["list", "save", "cancel", "approve", "runcheck"])
+        else { print(observedOperations); exit(10) }
+        print("Offline chat folder selection, cancellation, import and run preview passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--signed-run" {
     check("""
       await wait(()=>one('.tile'))
@@ -1653,6 +1700,9 @@ host.pickPack = {
 }
 host.pick = {
   picks += 1
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--chat-import" {
+    return CommandLine.arguments[picks == 1 ? 3 : 4]
+  }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--install-runtime" {
     let source = URL(fileURLWithPath: CommandLine.arguments[3])
     let engines = source.deletingLastPathComponent().appendingPathComponent("vault/engines")

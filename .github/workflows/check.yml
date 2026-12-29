@@ -123,6 +123,7 @@ jobs:
         if: ${{ runner.os != 'Windows' && !cancelled() && steps.workspace_build.outcome == 'success' && steps.offline_build.outcome == 'success' }}
         shell: bash
         run: |
+          python3 -B tests/local_chat.py
           python3 -B tests/mcp.py
           python3 -B tests/delegation.py
           python3 -B tests/client_install.py

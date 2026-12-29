@@ -167,6 +167,33 @@ tasks:
     if picker and "RLQ_FIXTURE_PORT" not in env:
         from gallery_finish import cli, environment
 
+        from provider_review import gguf
+
+        local_chat = root / "chat-import"
+        local_chat.mkdir()
+        cli(local_chat, "vault", "create", "--yes")
+        source = local_chat / "local-chat"
+        source.mkdir()
+        originals = {"model.gguf": gguf(), "LICENSE": b"test licence"}
+        for name, data in originals.items():
+            (source / name).write_bytes(data)
+        broken = local_chat / "incomplete"
+        broken.mkdir()
+        (broken / "broken.gguf").write_bytes(b"GGUF")
+        subprocess.run(
+            [str(root / "preview"), str(output), "--chat-import", str(broken), str(source)],
+            env={**env, **environment(local_chat)}, timeout=90, check=True,
+        )
+        sealed, = (local_chat / "vault/models").glob("*/*/model.json")
+        manifest = json.loads(sealed.read_bytes())
+        assert manifest["name"] == "edited-chat"
+        assert manifest["source"]["kind"] == "folder" and manifest["variant"]["purpose"] == "ready"
+        assert manifest["capabilities"]["chat"] == "unknown"
+        for name, data in originals.items():
+            assert (source / name).read_bytes() == (sealed.parent / "files" / name).read_bytes() == data
+        report = cli(local_chat, "run", manifest["id"], "--dry-run")
+        assert report["status"] == "missing_runtime" and not report["execution"] and not report["history"]
+
         if "RLQ_RUN_SMOKE" in env:
             from provider_review import trial
 

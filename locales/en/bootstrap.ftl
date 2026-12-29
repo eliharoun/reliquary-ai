@@ -22,6 +22,10 @@ help = Reliquary AI · Local model archives
     save FOLDER                Save a local folder. Use its full path.
     add --discover             List local provider candidates without copying.
     add FOLDER [--discover]    Preview or copy a local archive.
+    add FOLDER --source folder-chat --dry-run
+                               Preview one GGUF model for local chat checks.
+                               Include every shard and keep the tokenizer
+                               and chat template embedded in the model.
     list [MODEL]               Find saved models, their IDs and last checks.
     list [MODEL] --verify-backup VAULT_ID [--verify-backup VAULT_ID ...]
                                Read and check both copies now.
@@ -232,6 +236,9 @@ health-stale = Last full check was over 180 days ago. Check again.
 health-recent = File details match a recent full check. Keep a separate backup.
 unverified-candidates = These locations are unverified. Preview a selection before copying.
 plan-add = Copy local files into a protected archive
+plan-add-chat = Save this folder for local chat checks
+folder-chat-unverified = Chat has not been tested. This import saves the entire folder without running the model.
+folder-chat-rejected = Choose a full folder path with one complete GGUF model, including all shards, an embedded tokenizer and a chat template. To archive the folder without selecting a chat model, omit --source folder-chat.
 plan-save = Download a model archive
 plan-check = Check the model and repair verified damage
 plan-copy = Verify or update a backup

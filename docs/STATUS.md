@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.9 • Import a complete local GGUF for offline chat checks · 29 December 2026
+
+D586 updates vault selection, source import, GGUF metadata checks, CLI and Mac reviews, documentation and CI. On Apple silicon the CLI and worker passed separate archive and chat saves, stale approvals, incomplete and ambiguous GGUF rejection, split model backup, a local provider weight comparison and signed runtime previews. Both native window runs passed after correcting the test to wait for the open review and freeing compiler intermediates to retain the full storage reserve. The window covered rejection, cancellation, name editing, saving and readiness. Gallery, shrink and 33 Node tests passed. Two watcher tests required subprocess permission outside the sandbox. Renamed a reserved test directory and reran the locked workspace with exit 0, 418 passed and 40 ignored. Formatting, Clippy, schema, policy, language, cargo-deny and diff checks passed. No model ran. Remote CI, signed production runtime launch, hardware trials and all gates remain pending.
+
 ## 2.3 • Check a saved model for offline chat readiness in the Mac gallery · 29 December 2026
 
 D585 adds the gallery action, guide and macOS worker CI check. On Apple silicon the archive and signed fixtures matched CLI previews. Wrong keys, replaced vaults, damage, stale approvals and invalid options failed closed. Native window tests passed both the archive flow and signed automatic, pinned and unavailable selections. No model ran. Gallery and runtime inventory checks and 32 Node tests passed. Locked workspace exited 0 with 417 passed and 40 ignored. Formatting, Clippy, schema, policy, language, cargo-deny and diff checks passed. Hosted CI, production runtime trust, real generation, native qualification and all gates remain pending.

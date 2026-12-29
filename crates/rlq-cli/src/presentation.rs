@@ -73,6 +73,9 @@ fn summary(p: &Plan) -> String {
         Some(Inverse::Added { .. }) => t("undo-added"),
         Some(Inverse::CopyGoal { .. }) => t("undo-goal"),
         Some(Inverse::Priority { .. }) => t("undo-priority"),
+        None if matches!(&p.input, Input::Add { kind, .. } if kind == "folder-chat") => {
+            t("plan-add-chat")
+        }
         None if matches!(&p.input, Input::Copy {from, ..} if !from.is_empty())
             && p.backup
                 .as_ref()
@@ -306,8 +309,14 @@ fn summary(p: &Plan) -> String {
             }
         }
         Input::Add {
-            name, source, item, ..
+            name,
+            source,
+            item,
+            kind,
         } => {
+            if kind == "folder" {
+                rows.push(t("archive-only"));
+            }
             field(&mut rows, "source", source);
             if let Some(item) = item {
                 field(&mut rows, "model-name", item)
