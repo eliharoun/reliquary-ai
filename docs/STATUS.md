@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Require actual socket EOF within the worker handoff deadline · 29 December 2026
+
+D677 The new trailing-output assertion failed before the fixture fix. Under load a timeout also masqueraded as an expected refusal. Temporary tracing identified the proof EOF wait. Removed tracing after a policy failure. Darwin rejected timeout changes after peer closure, so the final implementation leaves timeout options intact. Passed 30 consecutive runs of five private channel tests, default parallel workspace (614 passed, 66 ignored), signed generation, diagnostic consent, sealed comparison and inert conversion. Diagnostic consent first reported insufficient disk space and passed after three regenerable build binaries were removed. Formatting, Clippy, dependency, schema, policy, language and diff checks passed. Apple silicon only. Remote CI and acceptance remain pending.
+
 ## 4.7 • Locate verified comparison reports in Finder from the Mac gallery · 29 December 2026
 
 D676 Added Show in Finder for saved and trashed reports. Passed the bounded request test, 89 gallery tests, workspace with four test threads (613 passed, 66 ignored), formatting, Clippy, dependency, policy, schema, language and diff checks. Ran the ignored report interface fixture separately including native Mac, CLI and worker tests. Covered cancellation, stale state, forged paths and mismatched replies. The native fixture substituted the alert response and intercepted the Finder request. Actual Finder display remains unverified. Comparison privacy and MCP checks passed. No acceptance gate attempted.

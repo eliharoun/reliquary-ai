@@ -52,12 +52,70 @@ fn receive<T: serde::de::DeserializeOwned>(input: &mut impl Read) -> Result<T> {
     input.read_exact(&mut body).map_err(channel)?;
     serde_json::from_slice(&body).map_err(|_| Fault::Invalid)
 }
-fn end(input: &mut impl Read) -> Result<()> {
-    if input.read(&mut [0]).map_err(channel)? != 0 {
-        return Err(Fault::Invalid);
+// A Darwin socket can time out on the final read even after the peer
+// half-closed. Recheck in short intervals within the existing read budget.
+// Only an actual zero-byte read is EOF. Never retry a trailing byte.
+fn socket_end(mut socket: &UnixStream) -> Result<()> {
+    let budget = socket
+        .read_timeout()
+        .map_err(channel)?
+        .ok_or(Fault::Restricted)?;
+    // This is the last read on the endpoint. Use nonblocking reads because
+    // Darwin can reject timeout changes once the other endpoint has closed.
+    let started = Instant::now();
+    socket.set_nonblocking(true).map_err(channel)?;
+    let result = loop {
+        let remaining = budget.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            break Err(Fault::Restricted);
+        }
+        match socket.read(&mut [0]) {
+            Ok(0) if started.elapsed() < budget => break Ok(()),
+            Ok(0) => break Err(Fault::Restricted),
+            Ok(_) => break Err(Fault::Invalid),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(remaining.min(Duration::from_millis(10)));
+            }
+            Err(_) => break Err(Fault::Restricted),
+        }
+    };
+    socket.set_nonblocking(false).map_err(channel)?;
+    result
+}
+
+#[test]
+fn private_channel_end_requires_real_eof() -> io::Result<()> {
+    for trailing in [false, true] {
+        let (socket, mut peer) = UnixStream::pair()?;
+        socket.set_read_timeout(Some(Duration::from_secs(2)))?;
+        let budget = socket.read_timeout()?;
+        let sender = std::thread::spawn(move || -> io::Result<()> {
+            std::thread::sleep(Duration::from_millis(180));
+            if trailing {
+                peer.write_all(&[0])?;
+            }
+            peer.shutdown(Shutdown::Write)
+        });
+        let result = socket_end(&socket);
+        sender.join().map_err(|_| io::ErrorKind::Other)??;
+        assert_eq!(
+            result,
+            if trailing {
+                Err(Fault::Invalid)
+            } else {
+                Ok(())
+            }
+        );
+        assert_eq!(socket.read_timeout()?, budget);
     }
+    let (socket, _peer) = UnixStream::pair()?;
+    assert_eq!(socket_end(&socket), Err(Fault::Restricted));
+    socket.set_read_timeout(Some(Duration::from_millis(180)))?;
+    assert_eq!(socket_end(&socket), Err(Fault::Restricted));
     Ok(())
 }
+
 fn control() -> Result<UnixStream> {
     let fd = io::stdout().as_fd().try_clone_to_owned().map_err(channel)?;
     let socket = UnixStream::from(fd);
@@ -399,7 +457,7 @@ fn complete<R: serde::de::DeserializeOwned, T>(
 ) -> Result<T> {
     let mut socket = owner.socket;
     let receipt = receive(&mut socket)?;
-    end(&mut socket)?;
+    socket_end(socket)?;
     if matches!(purpose, Purpose::Serving) {
         // The receipt's EOF is a half-close, not evidence of process exit.
         // The callback owns the live session only while it holds the pipe.
@@ -677,7 +735,7 @@ fn authenticate(
     socket.write_all(nonce).map_err(channel)?;
     let mut proof = [0; 64];
     socket.read_exact(&mut proof).map_err(channel)?;
-    end(&mut socket)?;
+    socket_end(&socket)?;
     drop(socket);
     let watcher = Watcher::arm(parent).map_err(channel)?;
     let bound = purpose.binding(
@@ -745,7 +803,7 @@ fn diagnostic_framing_rejects_partial_or_extra_data() -> Result<()> {
     data.push(0);
     let mut stream = data.as_slice();
     assert_eq!(receive::<String>(&mut stream)?, "test");
-    assert_eq!(end(&mut stream), Err(Fault::Invalid));
+    assert_eq!(stream, [0]);
     assert_eq!(send(&mut vec![], &"a".repeat(65536)), Err(Fault::Invalid));
     Ok(())
 }
@@ -940,7 +998,7 @@ fn diagnostic_private_channel() -> std::result::Result<(), Box<dyn std::error::E
     if std::env::var_os(CHILD).is_some() {
         let mut socket = control().map_err(|f| format!("{f:?}"))?;
         socket.write_all(&[255])?;
-        let (home, parent, signer, expected): (PathBuf, u32, String, bool) =
+        let (home, parent, signer, case): (PathBuf, u32, String, String) =
             receive(&mut socket).map_err(|f| format!("{f:?}"))?;
         let cx = Context::new(home.clone(), home.with_file_name("vault"), true)
             .map_err(|f| format!("{f:?}"))?;
@@ -952,7 +1010,13 @@ fn diagnostic_private_channel() -> std::result::Result<(), Box<dyn std::error::E
             parent,
             "test-plan",
         );
-        assert_eq!(result.is_ok(), expected);
+        let expected = match case.as_str() {
+            "valid" => None,
+            "trailing-proof" => Some(Fault::Invalid),
+            "different-key" | "wrong-process" => Some(Fault::Storage),
+            _ => return Err("unknown fixture case".into()),
+        };
+        assert_eq!(result.as_ref().err(), expected.as_ref(), "{case}");
         if let Ok(watch) = result {
             watch.ensure_owner()?;
             control().map_err(|f| format!("{f:?}"))?.write_all(&[42])?;
@@ -962,7 +1026,18 @@ fn diagnostic_private_channel() -> std::result::Result<(), Box<dyn std::error::E
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
-        return Ok(());
+        // Never append the libtest summary to the protocol socket.
+        process::exit(0);
+    }
+    // Retain ownership through the handshake and reap even on a failed read.
+    struct FixtureChild(Child);
+    impl Drop for FixtureChild {
+        fn drop(&mut self) {
+            if !matches!(self.0.try_wait(), Ok(Some(_))) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
     }
     let mut session = DiagnosticSession::create()?;
     let home = session.path().join("work");
@@ -970,36 +1045,46 @@ fn diagnostic_private_channel() -> std::result::Result<(), Box<dyn std::error::E
     let signer = local.identity_key(true)?.public_key();
     for case in ["valid", "different-key", "wrong-process", "trailing-proof"] {
         let (mut channel, peer) = UnixStream::pair()?;
-        channel.set_read_timeout(Some(Duration::from_secs(10)))?;
-        let mut child = Command::new(std::env::current_exe()?)
-            .args([
-                "--exact",
-                "local::diagnostic::handoff::diagnostic_private_channel",
-                "--nocapture",
-            ])
-            .env_clear()
-            .env(CHILD, "1")
-            .process_group(0)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::from(std::os::fd::OwnedFd::from(peer)))
-            .spawn()?;
+        // Give the child time to report its own ten-second protocol timeout
+        // before the test parent closes the ownership pipe.
+        channel.set_read_timeout(Some(Duration::from_secs(20)))?;
+        let started = Instant::now();
+        let failed = |stage: &str, error: io::Error| {
+            format!("{case} {stage} after {:?}: {error}", started.elapsed())
+        };
+        let mut worker = FixtureChild(
+            Command::new(std::env::current_exe()?)
+                .args([
+                    "--exact",
+                    "local::diagnostic::handoff::diagnostic_private_channel",
+                    "--nocapture",
+                ])
+                .env_clear()
+                .env(CHILD, "1")
+                .process_group(0)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::from(std::os::fd::OwnedFd::from(peer)))
+                .spawn()?,
+        );
+        let child = &mut worker.0;
         let mut pipe = child.stdin.take().ok_or("no pipe")?;
         // Skip the test harness banner, which precedes the worker.
         let mut marker = [0];
         for _ in 0..1024 {
-            channel.read_exact(&mut marker)?;
+            channel
+                .read_exact(&mut marker)
+                .map_err(|e| failed("banner", e))?;
             if marker == [255] {
                 break;
             }
         }
         assert_eq!(marker, [255]);
-        send(
-            &mut channel,
-            &(&home, process::id(), &signer, case == "valid"),
-        )
-        .map_err(|f| format!("{f:?}"))?;
+        send(&mut channel, &(&home, process::id(), &signer, case)).map_err(|f| format!("{f:?}"))?;
         let mut nonce = [0; 64];
-        channel.read_exact(&mut nonce)?;
+        channel
+            .read_exact(&mut nonce)
+            .map_err(|e| failed("nonce", e))?;
+        let challenged = started.elapsed();
         let key = DiagnosticKey::generate()?;
         let pid = if case == "wrong-process" {
             process::id()
@@ -1019,12 +1104,22 @@ fn diagnostic_private_channel() -> std::result::Result<(), Box<dyn std::error::E
             channel.write_all(&[0])?
         }
         channel.shutdown(Shutdown::Write)?;
+        let sent = started.elapsed();
         if case == "valid" {
-            channel.read_exact(&mut marker)?;
-            assert_eq!(marker, [42]);
+            channel
+                .read_exact(&mut marker)
+                .map_err(|e| failed("ready", e))?;
+            assert_eq!(
+                marker,
+                [42],
+                "challenge at {challenged:?}, response at {sent:?}, ready at {:?}",
+                started.elapsed()
+            );
             pipe.write_all(&[0])?;
         }
         assert!(child.wait()?.success(), "{case}");
+        // The worker owns stdout exclusively, even after refusal.
+        assert_eq!(channel.read(&mut marker)?, 0, "{case}: trailing output");
     }
     std::fs::remove_file(home.join("identity.key"))?;
     session.remove()?;
@@ -1124,7 +1219,7 @@ fn conversion_private_channel() -> std::result::Result<(), Box<dyn std::error::E
                 42
             );
         }
-        end(&mut socket).map_err(|f| format!("{f:?}"))?;
+        socket_end(&socket).map_err(|f| format!("{f:?}"))?;
         assert!(child.wait()?.success(), "{case}");
     }
     std::fs::remove_file(home.join("identity.key"))?;
