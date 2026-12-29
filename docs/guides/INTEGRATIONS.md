@@ -293,7 +293,15 @@ None of these flags grants access to apply, execute or contact a network.
 
 ## Review signed helper evaluations
 
-On Unix, obtain the current history digest and the observer's public key through an independent trusted channel. Use a dedicated observer key. The CLI rejects known vault signers in that role. Prepare the [private evaluation folder](../../evals/ask/README.md#signed-history-review). Replace the path, key and digest in this example.
+On a Mac, open **Drives → Manage → Local AI helpers** for the drive you want to check. You can see whether the candidate weights match and whether the saved entry also matches the catalog. Expand the technical details for the file size requirements and revision. This works offline without an evaluation.
+
+To check an evaluation, prepare the [private evaluation folder](../../evals/ask/README.md#signed-history-review) outside your vault and profile. Obtain the SHA-256 of `evaluation.json` and the observer’s public key through an independent trusted channel. Known vault signers are rejected.
+
+1. Choose **Review a signed evaluation**. Enter the observer’s public key and the expected SHA-256.
+2. Optionally open **Compare a local runtime** and enter the runtime publisher’s public key and exact installed version.
+3. Select **Choose evaluation folder** and open the folder containing `evaluation.json` and `evaluation.json.sig`. Check the first-ranked candidate against the files on this drive. A candidate can rank first even if you have no local copy.
+
+For the Unix CLI, replace the path, key and digest in this example.
 
 ```sh
 rlq --offline ask "Review helper candidates" --dry-run \

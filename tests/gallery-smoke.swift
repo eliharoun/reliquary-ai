@@ -2186,6 +2186,13 @@ func smoke(_ host: Host) {
       })
     } catch { blocked=true }
     if(!blocked)throw Error('comparison accepted a browser path')
+    let rejectedPath=false
+    try {
+      await window.webkit.messageHandlers.library.postMessage({
+        op:'helperevidence',drive:'unused',observer:observerKey,digest:historyDigest,folder:'private'
+      })
+    } catch { rejectedPath=true }
+    if(!rejectedPath)throw Error('helper review accepted a browser path')
     click('.compareModels')
     await wait(()=>one('dialog .compareChoice'))
     const choices=Array.from(document.querySelectorAll('dialog .compareChoice'))
@@ -2476,6 +2483,30 @@ func smoke(_ host: Host) {
     visibleButton('.driveHistory')
     await inspectHistory(5)
     travel().querySelector('.manageDrive').click()
+    visibleButton('.helpers')
+    click('.helpers')
+    await wait(()=>one('.helperInventory'))
+    if(document.querySelectorAll('.helperCandidate').length!==2)throw Error('helper inventory')
+    click('.helperEvidence')
+    const setHelper=(selector,value)=>{
+      one(selector).value=value
+      one(selector).dispatchEvent(new Event('input'))
+    }
+    setHelper('.helperObserver',observerKey)
+    setHelper('.helperDigest',historyDigest)
+    const firstForm=one('.helperObserver').parentElement
+    click('.chooseHelperEvidence')
+    await wait(()=>!firstForm.isConnected&&one('.chooseHelperEvidence'))
+    if(one('.helperObserver').value!==observerKey||one('.helperDigest').value!==historyDigest)
+      throw Error('evaluation picker cancellation lost pins')
+    click('.chooseHelperEvidence')
+    await wait(()=>one('.helperEvaluation'))
+    if(!one('.helperRank').textContent.includes('Qwen')||
+       document.querySelectorAll('.helperScore').length!==2||
+       !one('.helperRuntime').textContent.includes('Not checked')||
+       one('dialog').innerText.includes('private-helper-evaluation'))throw Error('signed helper review')
+    click('dialog .actions button')
+    travel().querySelector('.manageDrive').click()
     visibleButton('.drill')
     click('.drill')
     click('.runtimeOptions summary')
@@ -2615,7 +2646,11 @@ func smoke(_ host: Host) {
                 check(inspectAll) {
                   guard Array(observedOperations.dropFirst(start)) == ["inspectall", "inspect"]
                   else { print(observedOperations.dropFirst(start)); exit(10) }
-                  check("click('[data-page=models]');" + flows) {
+                  let environment = ProcessInfo.processInfo.environment
+                  check("click('[data-page=models]');" + flows, arguments: [
+                    "observerKey": environment["RLQ_TEST_OBSERVER"] ?? "",
+                    "historyDigest": environment["RLQ_TEST_DIGEST"] ?? "",
+                  ]) {
                     try? host.input.fileHandleForWriting.close()
                     host.process.waitUntilExit()
                     guard host.process.terminationStatus == 0 else { exit(4) }
@@ -2645,6 +2680,13 @@ final class Resize: NSObject, WKScriptMessageHandlerWithReply {
 host.web.configuration.userContentController.addScriptMessageHandler(
   Resize(), contentWorld: .page, name: "resize")
 var picks = 0
+var helperPicks = 0
+host.pickHelperEvidence = {
+  helperPicks += 1
+  if helperPicks == 1 { return nil }
+  guard helperPicks == 2 else { exit(10) }
+  return ProcessInfo.processInfo.environment["RLQ_TEST_EVALUATION"]
+}
 var recordPicks = 0
 host.pickEngineRecord = {
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--repair-runtime",

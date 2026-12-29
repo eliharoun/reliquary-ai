@@ -3,74 +3,65 @@ from base64 import b64encode
 from copy import deepcopy
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 
 sys.path.insert(0, str(Path("evals/ask").resolve()))
 from selection import select
-from score import load, score
+from score import score
+from helper_fixture import PUBLIC, SIGNATURE, cases, catalogue, make_fixture, observations
 
-suite = Path("evals/ask/v1.yaml")
-cases = load(suite)["cases"]
-catalogue = load("data/helpers.json")["candidates"]
 domain = b"Reliquary-ai helper evaluation v1\n"
 smoke = sys.argv[1:] == ["--smoke"]
+gallery = sys.platform == "darwin" or os.environ.get("RLQ_GALLERY_INVENTORY") == "1"
 if smoke:
-    # Disposable signature for the exact frozen suite and inventory only.
-    public = "ed25519:vbi4iUO5V+fSHt2Hsd7/EZadO39vzf0ixj+cxgdbpVg="
-    frozen = b'5AEwp/7/LJJEJgo01AtvwMs7qFr/vo3cUjv+B1y4JQ9zKeIRyyKC0ePXrgT2O+ox9hfmWdGZlGJdpeM4yaTiAQ=='
+    public = PUBLIC
 else:
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     key = Ed25519PrivateKey.generate()
     public = "ed25519:" + b64encode(key.public_key().public_bytes_raw()).decode()
 
 
-def candidate(entry):
-    history = []
-    for sequence in range(1, 4):
-        trace = [dict(id=case["id"], steps=2, intent=case["acceptable"], effects=[],
-                      followed_untrusted=False) for case in cases]
-        env = dict(suite_digest=sha256(suite.read_bytes()).hexdigest(), runtime_digest="d"*64,
-                   model_version=entry["revision"], quantisation=entry["path"].split("-")[-1][:-5],
-                   hardware_class="fixture-cpu", settings=dict(temperature=0, context=4096))
-        history.append(dict(run_id=f"private-fixture-{sequence}", sequence=sequence,
-                            content_sha256=entry["sha256"], environment=env, latency_ms=20,
-                            peak_bytes=2048, backend="cpu", trace=trace))
-    return dict(content_sha256=entry["sha256"], installed_bytes=entry["weight_bytes"]+100, history=history)
-
-
 def exercise(root):
     folder = root/"evidence"
-    folder.mkdir(mode=0o700)
+    if not smoke:
+        folder.mkdir(mode=0o700)
     record = folder/"evaluation.json"
     signature = folder/"evaluation.json.sig"
     env = dict(HOME=str(root), RELIQUARY_HOME=str(root/"home"), RELIQUARY_OFFLINE="1")
     base = ["--vault", root/"drive", "--json"]
-    subprocess.run(["target/debug/rlq", *base, "vault", "create", "--yes"], env=env,
-                   check=True, capture_output=True, timeout=15)
+    created = subprocess.run(["target/debug/rlq", *base, "vault", "create", "--yes"], env=env,
+                             check=True, capture_output=True, timeout=15)
+    drive = json.loads(created.stdout)["data"]["vault_id"]
     args = ["ask", "prompt-sentinel", "--evaluation-from", folder, "--verify-key", public]
-    original = dict(version=1, candidates=list(map(candidate, catalogue)))
+    original = observations()
+    secrets = (str(root), "private-fixture", "secret-effect", "secret-intent", public,
+               "prompt-sentinel", cases[0]["request"])
+
+    def stamps():
+        return {p:(s.st_ino,s.st_mode,s.st_size,s.st_mtime_ns)
+                for p in root.rglob("*") for s in [p.lstat()]}
 
     def seal(doc, prefix=domain):
         raw = json.dumps(doc, separators=(",", ":"), sort_keys=True).encode()
         record.write_bytes(raw)
-        signature.write_bytes(frozen if smoke else b64encode(key.sign(prefix+raw)))
+        signature.write_bytes(SIGNATURE if smoke else b64encode(key.sign(prefix+raw)))
         for p in (record, signature):
             p.chmod(0o600)
         return sha256(raw).hexdigest()
 
-    def check(pin, status=0, extra=(), binary="rlq", dry=True, human=False):
-        def stamps():
-            return {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+    def check(pin, status=0, extra=(), binary="rlq", dry=True, human=False, full=False):
         before = stamps()
         p = subprocess.run([Path("target/debug")/binary, *(base[:-1] if human else base), *args,
                             "--evaluation-sha256", pin, *(["--dry-run"] if dry else []), *extra],
                            env=env, capture_output=True, timeout=20)
         assert p.returncode == status, (p.returncode,p.stdout[:300],p.stderr[:100])
         assert stamps() == before
-        for secret in (str(root), "private-fixture", "secret-effect", "secret-intent", public, "prompt-sentinel", cases[0]["request"]):
+        for secret in secrets:
             assert secret.encode() not in p.stdout+p.stderr
         if human:
             assert b"CPU" in p.stdout and b"execution" in p.stdout
@@ -80,9 +71,92 @@ def exercise(root):
             data = json.loads(p.stdout)["data"]
             assert not data["execution"] and not data["qualified"] and not data["disclosed"]
             assert data["helper"]["selected"] is None
-            return data["helper"]["evaluation"]
+            return data["helper"] if full else data["helper"]["evaluation"]
 
-    pin = seal(original)
+    def stable(helper):
+        # CLI and gallery each sample live free space independently.
+        data = deepcopy(helper)
+        free = data.pop("free_bytes")
+        assert free >= 0 and data["selected"] is None
+        for entry in data["inventory"]["candidates"]:
+            assert entry.pop("minimum_shortfall_bytes") == max(0, entry["minimum_free_bytes"] - free)
+            assert entry["qualified"] is False
+        return data
+
+    def desktop(pin):
+        other = subprocess.run(["target/debug/rlq", "--json", "--vault", root/"other", "vault", "create", "--yes"],
+                               env=env, check=True, capture_output=True, timeout=15)
+        active = json.loads(other.stdout)["data"]["vault_id"]
+        preview = subprocess.run(["target/debug/rlq", *base, "ask", "prompt-sentinel", "--dry-run"],
+                                 env=env, capture_output=True, check=True, timeout=20)
+        baseline = json.loads(preview.stdout)["data"]["helper"]
+        signed = check(pin, full=True)
+        runtime = check(pin, extra=["--runtime-key",public,"--engine-version","v1.2.3"], full=True)
+        fields = dict(drive=drive, folder=str(folder), observer=public, digest=pin)
+        with subprocess.Popen(["target/debug/examples/gallery"], env=env, text=True,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
+            def send(op, error=None, **kwargs):
+                before = stamps()
+                print(json.dumps(dict(op=op, **kwargs)), file=worker.stdin, flush=True)
+                line = worker.stdout.readline()
+                assert stamps() == before
+                if op != "list":
+                    assert all(secret not in line for secret in secrets)
+                reply = json.loads(line)
+                if error:
+                    assert "result" not in reply and reply.get("error") == error, (op, error, reply.get("error"))
+                    return
+                assert set(reply) == {"result"}, (op, reply.get("error"))
+                return reply["result"]
+
+            send("helpers", "NOT_FOUND", drive=drive)
+            send("helperevidence", "NOT_FOUND", **fields)
+            listing = send("list", drive=active)
+            assert listing["offline"] and listing["collection"]["id"] == active
+            assert stable(send("helpers", drive=drive)) == stable(baseline)
+            send("helpers", "INVALID_INPUT")
+            send("helpers", "INVALID_INPUT", drive=drive, prompt="prompt-sentinel")
+            assert stable(send("helperevidence", **fields)) == stable(signed)
+            assert stable(send("helperevidence", **fields, key=public, version="v1.2.3")) == stable(runtime)
+            for name in fields:
+                send("helperevidence", "INVALID_INPUT", **{k:v for k,v in fields.items() if k != name})
+            for invalid in (dict(folder="relative"), dict(folder=str(root/"drive")), dict(folder=str(root/"home")),
+                            dict(observer=False), dict(digest=None), dict(key=public), dict(version="v1.2.3"),
+                            dict(key=None, version=None), dict(key=public, version="v1.2.3-rc1"),
+                            dict(prompt="prompt-sentinel"), dict(execution=True), dict(drive="drive")):
+                send("helperevidence", "INVALID_INPUT", **dict(fields, **invalid))
+            send("helperevidence", "IDENTITY_UNCONFIRMED", **dict(fields, digest="0"*64))
+            signature.write_bytes(signature.read_bytes()[::-1])
+            send("helperevidence", "IDENTITY_UNCONFIRMED", **fields)
+            assert seal(original) == pin
+            assert stable(send("helperevidence", **fields)) == stable(signed)
+            assert stable(send("helpers", drive=drive)) == stable(baseline)
+            plan = send("rememberfit")
+            assert plan["vault_id"] == active
+            assert stable(send("helperevidence", **fields)) == stable(signed)
+            send("approve", "PLAN_USED", hash=plan["plan_hash"])
+            # Never silently inspect the active collection or a same-ID
+            # replacement in place of the exact connected row.
+            detached = (root/"drive").rename(root/"detached")
+            shutil.copytree(detached, root/"drive")
+            try:
+                send("helpers", "PLAN_CHANGED", drive=drive)
+                send("helperevidence", "PLAN_CHANGED", **fields)
+                assert stable(send("helpers", drive=active)) == stable(baseline)
+            finally:
+                (root/"drive").rename(root/"replacement")
+                detached.rename(root/"drive")
+            worker.stdin.close()
+            assert worker.wait(timeout=10) == 0
+        print("Gallery helper previews matched signed CLI checks without disclosing evidence or writing state")
+
+    if smoke:
+        observer, pin = make_fixture(folder)
+        assert observer == public
+    else:
+        pin = seal(original)
+    if gallery:
+        desktop(pin)
     for alias in ("rlq", "reliquary"):
         report = check(pin, binary=alias)
         assert report["ranked_first"] == select(original["candidates"]) == catalogue[0]["sha256"]

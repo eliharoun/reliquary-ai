@@ -49,6 +49,7 @@ func document() throws -> String {
     \(try read("desktop/sources.mjs"))
     \(try read("desktop/packs.mjs"))
     \(try read("desktop/compare.mjs"))
+    \(try read("desktop/helpers.mjs"))
     \(try read("desktop/readiness.mjs"))
     \(try read("desktop/run-check.mjs"))
     \(try read("desktop/provider-check.mjs"))
@@ -486,6 +487,15 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     panel.canCreateDirectories = false
     return panel.runModal() == .OK ? panel.url?.path : nil
   }
+  var pickHelperEvidence: () -> String? = {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = false
+    panel.canChooseDirectories = true
+    panel.canCreateDirectories = false
+    panel.resolvesAliases = false
+    guard panel.runModal() == .OK, let url = panel.url, url.isFileURL else { return nil }
+    return url.path
+  }
   var pickPack: () -> String? = {
     let panel = NSOpenPanel()
     panel.canChooseFiles = true
@@ -875,6 +885,19 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         return
       }
       request["file"] = path
+    }
+    if op == "helperevidence" {
+      let fields: Set<String> = ["op", "drive", "observer", "digest"]
+      let keys = Set(request.keys)
+      guard keys == fields || keys == fields.union(["key", "version"]) else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+      guard let path = pickHelperEvidence() else {
+        replyHandler(["result": false], nil)
+        return
+      }
+      request["folder"] = path
     }
     if op == "compare" {
       let fields: Set<String> = ["op", "models", "repeat", "blind"]

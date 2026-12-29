@@ -296,7 +296,7 @@ impl Context {
         pin: &str,
         runtime: Option<(&str, &str)>,
     ) -> Result<Value> {
-        if self.caller != "cli" {
+        if self.caller != "cli" && !self.offline_desktop() {
             return Err(Fault::Restricted);
         }
         let path = host_path(path.to_owned())?;
@@ -330,7 +330,7 @@ impl Context {
         verify()?;
         let (files, mut evidence) = Self::helper_evidence(&path, observer, pin)?;
         if let Some((signer, version)) = runtime {
-            self.validate_runtime_review(signer, Some(version))?;
+            Self::validate_runtime_key(signer, Some(version))?;
         }
         let (mut helper, actual) = self.helper_review(&vault, || match runtime {
             Some((signer, version)) => self.native_candidate(&vault, signer, Some(version)),

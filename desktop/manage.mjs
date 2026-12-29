@@ -15,6 +15,7 @@ function manageDrive(d) {
       !d.trashed && connected
         ? button(w.runtimeInventory, () => runtimeInventory(d), 'runtimeInventory', 'layers')
         : null,
+      connected && !d.trashed ? button(w.helpers, () => helpers(d), 'helpers', 'layers') : null,
       !d.trashed && connected ? button(w.recoveryKits, () => recoveryKits(d), 'recoveryKits', 'layers') : null,
       !d.trashed && connected && !current
         ? button(

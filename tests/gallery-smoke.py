@@ -135,6 +135,11 @@ tasks:
             marker.write_bytes(b"unverified")
             marker.chmod(0o600)
         picker = [str(chosen)]
+        from helper_fixture import make_fixture
+        evaluation = root / "private-helper-evaluation"
+        observer, digest = make_fixture(evaluation)
+        env.update(RLQ_TEST_OBSERVER=observer, RLQ_TEST_DIGEST=digest,
+                   RLQ_TEST_EVALUATION=str(evaluation))
     from gallery_host import compile_host
     compile_host(root, env)
     if picker and "RLQ_FIXTURE_PORT" not in env:

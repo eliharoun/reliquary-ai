@@ -232,6 +232,19 @@ enum Request {
         key: Option<String>,
         version: Option<String>,
     },
+    Helpers {
+        drive: String,
+    },
+    Helperevidence {
+        drive: String,
+        folder: String,
+        observer: String,
+        digest: String,
+        #[serde(default, deserialize_with = "selected_value")]
+        key: Option<String>,
+        #[serde(default, deserialize_with = "selected_value")]
+        version: Option<String>,
+    },
     Compare {
         file: String,
         models: String,
@@ -1135,6 +1148,34 @@ impl Session {
                     _ => return Err(Fault::Invalid),
                 };
                 return Ok(json!(report));
+            }
+            Request::Helpers { drive } => {
+                let report = self.connected_context(&drive)?.helper_preview()?;
+                self.connected_context(&drive)?;
+                return Ok(report);
+            }
+            Request::Helperevidence {
+                drive,
+                folder,
+                observer,
+                digest,
+                key,
+                version,
+            } => {
+                let folder = PathBuf::from(folder);
+                if !folder.is_absolute() {
+                    return Err(Fault::Invalid);
+                }
+                let runtime = match (key.as_deref(), version.as_deref()) {
+                    (None, None) => None,
+                    (Some(key), Some(version)) => Some((key, version)),
+                    _ => return Err(Fault::Invalid),
+                };
+                let report = self
+                    .connected_context(&drive)?
+                    .reviewed_helper(&folder, &observer, &digest, runtime)?;
+                self.connected_context(&drive)?;
+                return Ok(report);
             }
             Request::Compare {
                 file,

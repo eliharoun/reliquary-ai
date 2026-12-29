@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.5 • Review signed helper evaluations offline in the Mac gallery · 29 December 2026
+
+D627 updates actions, worker, native picker and helper views, English labels, tests and guides. On Apple silicon, frozen and newly signed synthetic histories matched CLI results. Altered signatures, substituted drives, injected paths and stale approvals were rejected. Native WebKit passed cancellation and signed ranking. All 60 gallery tests passed. The locked workspace passed 472 with 45 ignored. Build, format, Clippy including gateway and HTTPS, dependency checks, policy, schema, language and diff checks exited 0. Remote CI, real candidate CPU trials, qualified execution, hardware trials and all four gates remain pending.
+
 ## 4.4 • Explain the six-step Ask limit and reset consent for another question · 29 December 2026
 
 D626 updates the shared helper summary, Mac worker and screen, English messages, tests and guides. The mixed scripted run recorded five inspections and one rejected request including a removal preview and a blocked shrink preview. The signed local provider with generated weights passed Ask again, Chrome, terminal and native chat checks. Clippy caught unchecked test slices and passed after correction. Storage pressure stopped gallery cache and recovery checks and a workspace import test failed before the expected file swap. Removed unused generated compiler artifacts and reran sequentially with the reserve unchanged. Native gallery and the import test passed, locked workspace passed 472 with 45 ignored. All 59 Node tests, formatting, policy, schemas, language, dependency checks and diff checks exited 0. No third-party generation, hosted CI or gate claims.
@@ -1237,7 +1241,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-### Engineering review through D625
+### Engineering review through D627
 
 All four acceptance gates remain open. The following describes the local development branch. See [ordered tasks](BUILD.md) and [qualification cases](ACCEPTANCE.md) for the full requirements.
 
@@ -1246,7 +1250,7 @@ All four acceptance gates remain open. The following describes the local develop
 | 1 • Safe vault | Browse, download, resume, verify, back up and recover models. The Mac gallery handles interrupted changes and recovery records. | Rehearse a clean install and independent recovery on separate drives, including interrupted writes and fault trials on the supported systems. |
 | 2 • Run offline | Check memory, inspect signed runtimes and review offline readiness. The Mac gallery supports verified Ollama imports, load, chat and unload. | Verify a representative open-weight chat model. Obtain independently approved runtime material for bundled generation, then verify offline operation and recovery on each target. |
 | 3 • Simpler use | Plan storage, manage packs and transfer settings, and inspect conversion tools, matrices and candidate outputs offline. | Finish bounded sizing, conversion and sealing with verified tools. Exercise live switching, sustained transfers, sleep and clock changes, accessibility and five independent usability sessions. |
-| 4 • Agents | Inspect and stop jobs, review provider metadata, ask a loaded local model and preview comparisons. | Finish live routing and approved helper and comparison runs. Demonstrate both clients with loaded providers and pass the 100-case CPU evaluation three consecutive times. |
+| 4 • Agents | Inspect and stop jobs, review provider metadata, ask a loaded local model, [review signed helper evaluations](guides/INTEGRATIONS.md#review-signed-helper-evaluations) and preview comparisons. | Finish live routing and approved helper and comparison runs. Demonstrate both clients with loaded providers and pass the 100-case CPU evaluation three consecutive times. |
 
 The [live Ollama trial](RUNTIME.md#live-ollama-smoke-test-on-apple-silicon) passed with a generated two-layer model, the installed signed provider, the CLI and the native Mac gallery. It used a disposable vault and no external downloads. Chrome also used the same loaded tag with history disabled and with an explicitly approved local save. The CLI and gallery each returned a structured answer with inventory disabled and retained the 512-token context. The native window also showed the read-only inspection list with a scripted service. Next run the provider workflow on representative open weights. Real-world language quality and bundled offline generation require separate evidence.
 

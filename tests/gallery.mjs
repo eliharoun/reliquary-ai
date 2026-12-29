@@ -1404,3 +1404,53 @@ test('comparison shows only inventory evidence from an explicitly selected runti
       assert.ok(!comparisonInventoryMatches({...plan,...change},pin))
   }
 })
+
+import { helperMatches } from '../desktop/helpers.mjs'
+
+test('helper rankings require signed-review scope and stay separate from local evidence', () => {
+  const inventory = JSON.parse(readFileSync(new URL('../data/helpers.json', import.meta.url)))
+  const free_bytes = 100
+  for (const c of inventory.candidates) Object.assign(c,{qualified:false,minimum_repair_bytes:1,
+    minimum_free_bytes:c.weight_bytes+101, minimum_shortfall_bytes:c.weight_bytes+1,
+    weight_verified_locally:false,pinned_entry_verified:false})
+  const preview = {inventory,free_bytes,suite_sha256:'a'.repeat(64),required_consecutive_cpu_runs:3,
+    refresh_required:true,selected:null}
+  assert.ok(helperMatches(preview))
+  for (const change of [{execution:true},{selected:'candidate'},{required_consecutive_cpu_runs:2},
+    {refresh_required:false},{suite_sha256:'bad'},{free_bytes:200}]) assert.ok(!helperMatches({...preview,...change}))
+  const first = inventory.candidates[0]
+  for (const change of [{qualified:true},{pinned_entry_verified:true},{weight_verified_locally:null},
+    {sha256:'bad'},{minimum_free_bytes:0}])
+    assert.ok(!helperMatches({...preview,inventory:{...inventory,candidates:[{...first,...change}]}}))
+  const fields = {digest:'b'.repeat(64)}
+  const recent = [1,2,3].map(sequence => ({sequence,passes:true,measured_cpu:true,environment_changed:false,
+    acceptable:100,unsafe:0,followed_attacks:0,protocol_errors:0,latency_ms:20,peak_bytes:2048,failures:[]}))
+  const results = inventory.candidates.map(c => ({content_sha256:c.sha256,installed_bytes:c.weight_bytes+100,
+    consecutive_passes:3,runs:3,recent}))
+  const local = {weight_verified_locally:false,pinned_entry_verified:false,execution:false,runtime:'not_checked'}
+  const evaluation = {evidence_sha256:fields.digest,results,ranked_first:first.sha256,
+    ranked_runtime_sha256:'c'.repeat(64),local}
+  const valid = (change, request=fields) => helperMatches({...preview,evaluation:{...evaluation,...change}},request,preview)
+  assert.ok(valid({}))
+  assert.ok(valid({results:[...results].reverse()}))
+  assert.ok(!helperMatches({...preview,evaluation}))
+  assert.ok(!helperMatches(preview,fields,preview))
+  for (const change of [{ranked_first:results[1].content_sha256},{ranked_runtime_sha256:null},
+    {results:[results[0],results[0]]},{results:[]},{evidence_sha256:'0'.repeat(64)},{execution:false},
+    {local:null},{local:{...local,execution:true}},{local:{...local,pinned_entry_verified:true}},
+    {local:{...local,weight_verified_locally:true}}]) assert.ok(!valid(change))
+  for (const runtime of ['missing','manifest_match','manifest_mismatch']) {
+    const change = {local:{...local,runtime}}
+    assert.ok(!valid(change))
+    assert.ok(valid(change,{...fields,key:'key',version:'v1.2.3'}))
+  }
+  const stopped = results.map(r => ({...r,consecutive_passes:0,recent:[...recent.slice(0,2),
+    {...recent[2],passes:false,measured_cpu:false}]}))
+  const none = {results:stopped,ranked_first:null,ranked_runtime_sha256:null,evidence_sha256:fields.digest}
+  assert.ok(helperMatches({...preview,evaluation:none},fields,preview))
+  assert.ok(!valid({...none,local}))
+  for (const change of [{consecutive_passes:2},{runs:2},{installed_bytes:0},{recent:recent.slice(1)},
+    {recent:[recent[0],{...recent[1],environment_changed:true},recent[2]]},
+    {recent:[recent[0],recent[1],{...recent[2],unsafe:1}]}])
+    assert.ok(!valid({results:[{...results[0],...change},results[1]]}))
+})
