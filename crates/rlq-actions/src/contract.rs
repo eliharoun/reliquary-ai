@@ -1594,6 +1594,11 @@ pub struct Discovery {
 }
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct LocalCandidate {
+    // Bind the private discovery choice to the original directory. It is
+    // neither portable evidence nor an input supplied by the UI.
+    #[cfg(unix)]
+    #[serde(skip)]
+    pub(crate) discovery: String,
     pub source: String,
     pub folder: String,
     pub item: Option<String>,

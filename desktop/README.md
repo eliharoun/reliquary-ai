@@ -18,6 +18,7 @@ Use **Drives → Create a vault** to choose a parent folder and name a new vault
 - **Drives → Manage** opens a vault’s controls. Open a connected vault to rename it or make it the default. Clear the default before forgetting or trashing it. Forgetting only disconnects the registration. Moving to Trash keeps the entire folder on that drive. Use **Manage** again to restore or permanently delete it. Keep the original profile and drive available.
 - **Drives → Manage → Memory fit settings** lets you [save, update or clear memory fit](../docs/guides/PLANNING.md#remember-or-clear-memory-fit) for the active vault. Each change needs approval and affects only the local profile.
 - **My models → Open a model → Check offline chat readiness** [checks the saved model](../docs/guides/RUNTIMES.md#check-the-runtime-for-a-model) at an optional context length. You can also check a signed runtime. This reads local files without starting the model or recording a chat.
+- **My models → Open a model → Check Ollama or LM Studio** [estimates storage or compares a local library entry](../docs/guides/INTEGRATIONS.md#compare-a-provider-weight-without-importing-it). The check uses the saved weight digest and stays offline. Neither provider starts.
 - **My models → Compare** opens a [private comparison preview](../docs/guides/PLANNING.md#preview-a-model-comparison) when the vault has at least two distinct models. Choose a local YAML file to check the response budget without starting a model.
 - **Drives → Manage → Local runtimes** [lists and verifies runtime files offline](../docs/guides/RUNTIMES.md#inspect-an-engine-inventory). Use [Add signed runtime](../docs/guides/RUNTIMES.md#store-an-independently-signed-runtime-set-offline) to store a bundle from a local folder. Choose [Check and repair runtime](../docs/guides/RUNTIMES.md#repair-a-stored-runtime-version) on a version to inspect damage and repair it with the original installation profile. Use [Manage private cache](../docs/guides/RUNTIMES.md#manage-private-runtime-copies) to prepare, verify or clear a copy on this computer. [Remove runtime…](../docs/guides/RUNTIMES.md#remove-an-installed-runtime) permanently removes one version after typed confirmation. Choose **Check GitHub release → Check online** for an anonymous metadata check. No runtime is downloaded or launched.
 - **Drives → Manage → Recovery kits** lets you [store and verify signed offline media](../docs/guides/RECOVERY.md#store-a-signed-offline-recovery-kit) using a separately obtained public key. No archive is extracted or executed.
@@ -70,6 +71,7 @@ python3 tests/gallery_emergency.py
 python3 tests/gallery_kits.py
 python3 tests/gallery_engines.py
 python3 tests/gallery_run.py
+python3 tests/gallery_provider.py
 python3 tests/gallery_install.py
 python3 tests/gallery_cache.py
 RLQ_FINISH_SMOKE=1 python3 tests/gallery-smoke.py "$(mktemp -d)/screens"

@@ -77,6 +77,7 @@ use uuid::Uuid;
 
 pub struct Context {
     provider_folder: Option<PathBuf>,
+    desktop_candidate: Option<String>,
     engine_evidence: Option<PathBuf>,
     engine_source: Option<PathBuf>,
     engine_key: Option<String>,
@@ -544,6 +545,7 @@ impl Context {
             web: None,
             caller: "cli".into(),
             provider_folder: None,
+            desktop_candidate: None,
             engine_evidence: None,
             engine_source: None,
             engine_key: None,
@@ -4073,6 +4075,12 @@ impl Context {
             separate(&path, protected)?;
         }
         let dir = Directory::absolute(&path)?;
+        if let Some(expected) = &self.desktop_candidate
+            && (!self.offline_desktop()
+                || *expected != candidate_binding(kind, source, item, &dir)?)
+        {
+            return Err(Fault::Changed);
+        }
         let inv = rlq_source::import::inventory(&dir, kind, item)?;
         let obj = dir.identity();
         let baseline = digest(&(obj.device, obj.inode, &inv))?;
@@ -4670,6 +4678,33 @@ impl Context {
     }
 }
 
+fn candidate_binding(
+    source: &str,
+    folder: &str,
+    item: Option<&str>,
+    dir: &Directory,
+) -> Result<String> {
+    let identity = dir.identity();
+    digest(&(source, folder, item, identity.device, identity.inode))
+}
+
+impl LocalCandidate {
+    fn checked_folder(&self) -> Result<Directory> {
+        if self.verified {
+            return Err(Fault::Restricted);
+        }
+        let dir = Directory::absolute(&host_path(self.folder.clone().into())?)
+            .map_err(|_| Fault::Changed)?;
+        if self.discovery
+            != candidate_binding(&self.source, &self.folder, self.item.as_deref(), &dir)?
+        {
+            return Err(Fault::Changed);
+        }
+        dir.verify().map_err(|_| Fault::Changed)?;
+        Ok(dir)
+    }
+}
+
 /// Read-only discovery is available before the first vault is created.
 pub fn discover_providers(
     home: &Path,
@@ -4718,14 +4753,33 @@ pub fn discover_providers(
             let folder = if sub.is_empty() {
                 path.clone()
             } else {
-                path.join(sub)
+                path.join(&sub)
+            };
+            let folder = folder.to_str().ok_or(Fault::Invalid)?;
+            let selected;
+            let held = if sub.is_empty() {
+                &dir
+            } else {
+                let mut names = sub.split('/');
+                let mut current = dir.child(names.next().ok_or(Fault::Invalid)?)?;
+                for name in names {
+                    current = current.child(name)?;
+                }
+                selected = current;
+                selected.verify()?;
+                &selected
             };
             result.candidates.push(LocalCandidate {
+                discovery: candidate_binding(provider, folder, item.as_deref(), held)?,
                 source: provider.into(),
-                folder: folder.to_str().ok_or(Fault::Invalid)?.into(),
+                folder: folder.into(),
                 item,
                 verified: false,
             });
+        }
+        dir.verify()?;
+        if Directory::absolute(&path)?.identity() != dir.identity() {
+            return Err(Fault::Changed);
         }
     }
     Ok(result)

@@ -44,6 +44,26 @@ export function runMatches(result, {drive, model, context, key, version, signer}
   return true
 }
 
+// A library comparison binds one discovery index. An estimate has no match verdict.
+export function providerMatches(result, {drive, model, engine, mode, context, index}) {
+  if (!['ollama','lmstudio'].includes(engine) || (mode !== 'copy' && !(mode === 'connected' && engine === 'lmstudio')) ||
+    !drive || !model || result?.engine !== engine || result.mode !== mode ||
+    (index !== undefined && (typeof index !== 'string' || !/^(0|[1-9]\d*)$/.test(index) || !Number.isSafeInteger(Number(index)))) ||
+    result.index !== (index ?? null)) return false
+  if (typeof context === 'string' && /^[1-9]\d*$/.test(context)) context = Number(context)
+  if (!runMatches(result, {drive, model, context}) || context > 4294967295) return false
+  const {status, inputs, provider:p} = result.report
+  if (status !== 'missing_runtime') return p === null
+  if (inputs.weight_files !== 1 || p?.engine !== engine || p.import_approved !== false ||
+    (index === undefined ? p.weight_match !== null : typeof p.weight_match !== 'boolean')) return false
+  const needsCopy = !p.weight_match && mode === 'copy'
+  if (p.weight_copy_bytes !== (needsCopy ? inputs.weight_bytes : 0) ||
+      p.requires_drive !== (!p.weight_match && mode === 'connected')) return false
+  if (p.installation_checked === false) return !('tested_cli_version' in p)
+  return engine === 'ollama' && p.installation_checked === true &&
+    typeof p.tested_cli_version === 'string' && /^\d+\.\d+\.\d+$/.test(p.tested_cli_version)
+}
+
 function runCheckForm(model) {
   const drive = active
   const tokens = el('input', 'rename runTokens')

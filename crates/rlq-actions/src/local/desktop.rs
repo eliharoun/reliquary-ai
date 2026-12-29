@@ -361,7 +361,7 @@ impl DesktopReview {
         Self::checked(context, plan)
     }
 
-    pub fn import_candidate(context: Context, candidate: &LocalCandidate) -> Result<Self> {
+    pub fn import_candidate(mut context: Context, candidate: &LocalCandidate) -> Result<Self> {
         if context.caller != "desktop"
             || !context.offline
             || context.kit.is_some()
@@ -372,12 +372,17 @@ impl DesktopReview {
         {
             return Err(Fault::Restricted);
         }
+        let selected = candidate.checked_folder()?;
+        context.desktop_candidate = Some(candidate.discovery.clone());
         let plan = context.plan(Input::Add {
             name: crate::archive_name(candidate.item.as_ref().unwrap_or(&candidate.folder))?,
             source: candidate.folder.clone(),
             kind: candidate.source.clone(),
             item: candidate.item.clone(),
         })?;
+        if candidate.checked_folder()?.identity() != selected.identity() {
+            return Err(Fault::Changed);
+        }
         Self::checked(context, plan)
     }
 
@@ -1029,5 +1034,97 @@ fn desktop_run_check_requires_exact_offline_selection_and_is_read_only() -> Resu
         cx.desktop_run_check(&id, None, None, None),
         Err(Fault::Damage)
     ));
+    std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
+}
+
+#[test]
+fn desktop_provider_check_binds_discovery_and_rejects_replaced_folders() -> Result<()> {
+    let root = desktop_fixture()?;
+    let desktop = || Context::desktop(root.join("private"), root.join("vault"));
+    let dir = Directory::absolute(&root)?;
+    dir.mkdir("sample")?.put_new("file.bin", b"archive")?;
+    let save = DesktopReview::prepare(
+        desktop()?,
+        Input::Add {
+            name: "sample".into(),
+            kind: "folder".into(),
+            item: None,
+            source: root
+                .join("sample")
+                .to_str()
+                .ok_or(Fault::Invalid)?
+                .to_owned(),
+        },
+    )?;
+    let hash = save.plan().plan_hash.clone();
+    let id = save
+        .approve(&hash, |_| {})?
+        .model_id
+        .ok_or(Fault::Missing)?;
+    let library = dir.mkdir("library")?;
+    let publisher = library.mkdir("publisher")?;
+    publisher.mkdir("repo")?.put_new("model.gguf", b"inert")?;
+    let cx = desktop()?;
+    let mut candidate = discover_providers(
+        &cx.home,
+        Some(&cx.vault),
+        Some("lmstudio"),
+        root.join("library").to_str(),
+    )?
+    .candidates
+    .pop()
+    .ok_or(Fault::Missing)?;
+    let raw = serde_json::to_value(&candidate).map_err(|_| Fault::Invalid)?;
+    assert_eq!(
+        raw,
+        serde_json::json!({"source":"lmstudio","item":null,"folder":candidate.folder,"verified":false})
+    );
+    let inspect = |candidate: &LocalCandidate| {
+        cx.desktop_provider_check(&id, None, "lmstudio", false, Some(candidate))
+    };
+    let before = cx.open()?.generation(&cx.vault)?;
+    let report = inspect(&candidate)?;
+    assert!(report.provider.is_none() && matches!(report.run.status, RunStatus::ArchiveOnly));
+    assert!(!report.run.execution && !report.run.history);
+    assert!(matches!(
+        cx.desktop_provider_check(&id, None, "ollama", false, Some(&candidate)),
+        Err(Fault::Changed)
+    ));
+    assert!(matches!(
+        cx.desktop_provider_check("sample", None, "lmstudio", false, None),
+        Err(Fault::Invalid)
+    ));
+    assert!(matches!(
+        cx.desktop_provider_check(&id, Some(0), "lmstudio", true, None),
+        Err(Fault::Invalid)
+    ));
+    assert!(matches!(
+        cx.desktop_provider_check(&id, None, "ollama", true, None),
+        Err(Fault::Invalid)
+    ));
+    let cli = Context::new(cx.home.clone(), cx.vault.clone(), true)?;
+    let mut online = desktop()?;
+    online.offline = false;
+    for rejected in [cli, online] {
+        assert!(matches!(
+            rejected.desktop_provider_check(&id, None, "ollama", false, None),
+            Err(Fault::Restricted)
+        ));
+    }
+    candidate.verified = true;
+    assert!(inspect(&candidate).is_err());
+    assert!(DesktopReview::import_candidate(desktop()?, &candidate).is_err());
+    candidate.verified = false;
+    candidate.item = Some("other".into());
+    assert!(inspect(&candidate).is_err());
+    candidate.item = None;
+    std::fs::rename(&candidate.folder, root.join("original")).map_err(|_| Fault::Storage)?;
+    publisher.mkdir("repo")?.put_new("model.gguf", b"inert")?;
+    assert!(matches!(inspect(&candidate), Err(Fault::Changed)));
+    assert!(matches!(
+        DesktopReview::import_candidate(desktop()?, &candidate),
+        Err(Fault::Changed)
+    ));
+    before.verify()?;
     std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
 }

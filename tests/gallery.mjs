@@ -609,7 +609,41 @@ test('private cache review binds the original, target, signer, action and destin
   assert.equal(engineCacheMatches({...finish,files:[{...files[0],path:'other'}]},pending),false)
 })
 
-import {runMatches} from '../desktop/run-check.mjs'
+import {providerMatches, runMatches} from '../desktop/run-check.mjs'
+
+test('provider previews bind the selected library entry, mode, copy size and drive requirement', () => {
+  const fields = {model:'id', drive:'vault', engine:'ollama', mode:'copy', context:'512'}
+  const inputs = {context:512,weight_files:1,weight_bytes:123,inputs_sha256:'a'.repeat(64),template_sha256:'b'.repeat(64)}
+  const row = {model_id:'id',execution:false,history:false}
+  const provider = {engine:'ollama',weight_match:null,weight_copy_bytes:123,requires_drive:false,
+    installation_checked:false,import_approved:false}
+  const report = {...row,inputs,status:'missing_runtime',provider}
+  const result = {vault_id:'vault',engine:'ollama',mode:'copy',index:null,report}
+  assert.ok(providerMatches(result,fields))
+  const archive = {...row,status:'archive_only',provider:null}
+  assert.ok(providerMatches({...result,report:archive},fields))
+  assert.ok(!providerMatches({...result,report:{...archive,provider}},fields))
+  for (const change of [{drive:'other'},{model:'other'},{context:'513'},{index:'0'},{mode:'connected'},{engine:'lmstudio'}])
+    assert.ok(!providerMatches(result,{...fields,...change}))
+  for (const change of [{history:true},{execution:true},{provider:null},{inputs:{...inputs,weight_files:2}}])
+    assert.ok(!providerMatches({...result,report:{...report,...change}},fields))
+  for (const change of [{engine:'lmstudio'},{import_approved:true},{requires_drive:true},{weight_copy_bytes:0},
+    {weight_match:false},{weight_match:true},{installation_checked:true},{tested_cli_version:'0.35.1'}])
+    assert.ok(!providerMatches({...result,report:{...report,provider:{...provider,...change}}},fields))
+  const checked = {...provider,installation_checked:true,tested_cli_version:'0.35.1'}
+  assert.ok(providerMatches({...result,report:{...report,provider:checked}},fields))
+  const link = {engine:'lmstudio',mode:'connected'}
+  const connected = {...provider,engine:'lmstudio',weight_copy_bytes:0,requires_drive:true}
+  const compare = (index, changes) => providerMatches({...result,...link,index,
+    report:{...report,provider:{...connected,...changes}}},{...fields,...link,...(index===null?{}:{index})})
+  assert.ok(compare(null,{}))
+  assert.ok(compare('0',{weight_match:false}))
+  assert.ok(compare('0',{weight_match:true,requires_drive:false}))
+  assert.ok(!compare('0',{weight_match:true}))
+  assert.ok(!compare('0',{}))
+  assert.ok(!compare('01',{weight_match:false}))
+  assert.ok(!compare(null,{installation_checked:true,tested_cli_version:'0.35.1'}))
+})
 
 test('offline readiness only displays results for the selected model, context and runtime', () => {
   const model = 'id', drive = 'vault', signer = 'a'.repeat(64), version = 'v1.2.3'

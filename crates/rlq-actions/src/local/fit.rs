@@ -964,6 +964,72 @@ impl Context {
 }
 
 impl Context {
+    /// A one-shot desktop comparison uses only the candidate held by the
+    /// worker. A matching weight is never permission to import or run it.
+    pub fn desktop_provider_check(
+        &self,
+        model: &str,
+        context: Option<u64>,
+        engine: &str,
+        connected: bool,
+        candidate: Option<&LocalCandidate>,
+    ) -> Result<ProviderReview> {
+        if !self.offline_desktop() {
+            return Err(Fault::Restricted);
+        }
+        if context == Some(0)
+            || records::id(model).is_err()
+            || !matches!((engine, connected), ("ollama", false) | ("lmstudio", _))
+        {
+            return Err(Fault::Invalid);
+        }
+        let profile = Profile::capture(self)?;
+        let binding = profile.binding(self)?;
+        let held = candidate
+            .map(|choice| {
+                if choice.source != engine {
+                    return Err(Fault::Changed);
+                }
+                match (engine, choice.item.as_deref()) {
+                    ("lmstudio", None) => {}
+                    ("ollama", Some(path))
+                        if rlq_vault::paths::valid(path)
+                            && (path.starts_with("manifests/")
+                                || path.starts_with("manifests-v2/")) => {}
+                    _ => return Err(Fault::Invalid),
+                }
+                choice.checked_folder()
+            })
+            .transpose()?;
+        let folder = candidate
+            .zip(held.as_ref())
+            .map(|(choice, dir)| (Path::new(&choice.folder), Some(dir.identity())));
+        let item = candidate.and_then(|choice| choice.item.as_deref());
+        let (report, _) =
+            self.provider_selection(model, context, engine, connected, folder, item)?;
+        if let Some((choice, dir)) = candidate.zip(held)
+            && choice.checked_folder()?.identity() != dir.identity()
+        {
+            return Err(Fault::Changed);
+        }
+        profile.verify(self, &binding)?;
+        if report.run.model_id != model {
+            return Err(Fault::Changed);
+        }
+        if report.run.execution
+            || report.run.history
+            || report.run.runtime.is_some()
+            || report.provider.as_ref().is_some_and(|p| {
+                p.import_approved
+                    || p.engine != engine
+                    || p.weight_match.is_some() != candidate.is_some()
+            })
+        {
+            return Err(Fault::Restricted);
+        }
+        Ok(report)
+    }
+
     /// An explicit provider inspection is read-only. Do not select an
     /// external model, import, start a daemon or reveal local paths.
     pub fn provider_review(
@@ -1025,7 +1091,17 @@ impl Context {
             .verify_vault(&v, &self.vault)
             .map_err(|_| Fault::Changed)?;
         let (run, selection) = self.assess_inputs(&v, &dir, m.clone(), check, context)?;
-        generation.verify().map_err(|_| Fault::Changed)?;
+        let verify_model = || -> Result<()> {
+            if self.offline_desktop() {
+                let local = self.local(false)?.ok_or(Fault::Changed)?;
+                if info(&dir, &v, Some(&local), m.location.clone())? != m {
+                    return Err(Fault::Changed);
+                }
+                dir.verify().map_err(|_| Fault::Changed)?;
+            }
+            generation.verify().map_err(|_| Fault::Changed)
+        };
+        verify_model()?;
         if !matches!(run.status, RunStatus::MissingRuntime) {
             return Ok((
                 ProviderReview {
@@ -1084,9 +1160,9 @@ impl Context {
             digest,
         )
         .ok_or(Fault::Unsupported)?;
-        let weight_match = provider
+        let observation = provider
             .as_ref()
-            .map(|(_, root)| rlq_source::import::weight_match(root, engine, item, digest))
+            .map(|(_, root)| rlq_source::import::observe_weight(root, engine, item, digest))
             .transpose()?;
         if !plan.matches(dir.read_path(entry)?) {
             return Err(Fault::Damage);
@@ -1097,12 +1173,18 @@ impl Context {
         let tested_cli_version = rlq_engine::provider::tested_cli(mode).map(str::to_owned);
         let selection = selection.ok_or(Fault::Changed)?;
         self.verify_input(&v, &selection)?;
-        if let Some((path, root)) = provider
-            && Directory::absolute(&path)?.identity() != root.identity()
-        {
-            return Err(Fault::Changed);
-        }
-        generation.verify().map_err(|_| Fault::Changed)?;
+        let weight_match = match (provider, observation) {
+            (Some((path, root)), Some(observed)) => {
+                let matched = observed.checked_match(&root).map_err(|_| Fault::Changed)?;
+                if Directory::absolute(&path)?.identity() != root.identity() {
+                    return Err(Fault::Changed);
+                }
+                Some(matched)
+            }
+            (None, None) => None,
+            _ => return Err(Fault::Changed),
+        };
+        verify_model()?;
         let existing = weight_match == Some(true);
         Ok((
             ProviderReview {

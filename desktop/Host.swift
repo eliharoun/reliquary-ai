@@ -51,6 +51,7 @@ func document() throws -> String {
     \(try read("desktop/compare.mjs"))
     \(try read("desktop/readiness.mjs"))
     \(try read("desktop/run-check.mjs"))
+    \(try read("desktop/provider-check.mjs"))
     \(try read("desktop/manage.mjs"))
     \(try read("desktop/tails.mjs"))
     \(try read("desktop/recovery.mjs"))
@@ -402,7 +403,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     if ["cancel", "approve", "list"].contains(op) { folder = nil }
     var payload: [String: Any] = request
-    if ["fit", "shrink", "runcheck"].contains(op), let text = request["context"] {
+    if ["fit", "shrink", "runcheck", "providercheck"].contains(op), let text = request["context"] {
       guard let tokens = UInt64(text), tokens > 0, String(tokens) == text else {
         replyHandler(["error": "INVALID_INPUT"], nil)
         return

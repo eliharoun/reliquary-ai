@@ -1,0 +1,175 @@
+"""Provider comparisons over inert local GGUF data. No service or runtime is started."""
+from hashlib import sha256
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+from local_chat import weights
+
+
+def write_ollama(root, payload):
+    item = "manifests/registry.example/user/sample/latest"
+    manifest = root / item
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    (root / "blobs").mkdir(exist_ok=True)
+
+    def blob(media, payload):
+        digest = sha256(payload).hexdigest()
+        (root / "blobs" / ("sha256-" + digest)).write_bytes(payload)
+        return dict(mediaType=media, digest="sha256:" + digest, size=len(payload))
+
+    config = blob("application/vnd.oci.image.config.v1+json", b"{}")
+    layer = blob("application/vnd.ollama.image.model", payload)
+    manifest.write_text(json.dumps(dict(schemaVersion=2, config=config, layers=[layer])))
+    return item
+
+
+def exercise(root):
+    vault, home = root / "vault", root / "state"
+    env = dict(HOME=str(root), RELIQUARY_HOME=str(home), RELIQUARY_OFFLINE="1")
+
+    def cli(path, *args):
+        result = subprocess.run(
+            ["target/debug/rlq", "--json", "--vault", path, *args], env=env,
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=45,
+        )
+        assert result.returncode == 0, (args[:2], result.returncode, result.stdout[:240])
+        return json.loads(result.stdout)["data"]
+
+    def snapshot():
+        return {p: (p.lstat().st_ino, p.lstat().st_mtime_ns) for p in root.rglob("*")}
+
+    drive = cli(vault, "vault", "create", "--yes")["vault_id"]
+    other = cli(root / "Travel", "vault", "create", "--yes")["vault_id"]
+    sample = root / "sample"
+    sample.mkdir()
+    data = weights()
+    (sample / "model.gguf").write_bytes(data)
+    model = cli(vault, "add", sample, "--source", "folder-chat", "--yes")["model_id"]
+    archive = cli(vault, "add", sample, "--yes")["model_id"]
+    lm = root / "external"
+    folder = lm / "publisher" / "private-model"
+    folder.mkdir(parents=True)
+    weight = folder / "private-name.gguf"
+    weight.write_bytes(data)
+    ollama = root / "ollama"
+    item = write_ollama(ollama, data)
+    with subprocess.Popen(
+        ["target/debug/examples/gallery"], env=env, text=True,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    ) as worker:
+        def send(op, error=None, **fields):
+            before = snapshot()
+            print(json.dumps(dict(op=op, **fields)), file=worker.stdin, flush=True)
+            line = worker.stdout.readline()
+            if op == "providercheck" or error:
+                assert all(secret not in line for secret in (str(root), item, "private-name", "private-model"))
+            reply = json.loads(line)
+            assert "event" not in reply and reply.get("error") == error, (op, reply.get("error"), error)
+            assert snapshot() == before
+            return reply.get("result")
+
+        def discover(engine="lmstudio"):
+            path = lm if engine == "lmstudio" else ollama
+            row, = send("discover", kind=engine, folder=str(path))["candidates"]
+            assert row == dict(source=engine, folder=str(folder if engine == "lmstudio" else ollama),
+                               verified=False, item=None if engine == "lmstudio" else item)
+
+        def review(engine, mode="copy", compare=False, selected=model):
+            fields = dict(drive=drive, model=selected, engine=engine, mode=mode, context=512)
+            args = ["run", selected, "--dry-run", "--no-history", "--engine", engine, "--context", "512"]
+            if mode == "connected":
+                args.append("--connected-drive")
+            if compare:
+                discover(engine)
+                fields["index"] = "0"
+                args += ["--provider-folder", folder if engine == "lmstudio" else ollama]
+                if engine == "ollama":
+                    args += ["--provider-item", item]
+            before = snapshot()
+            expected = cli(vault, *args)
+            assert before == snapshot()
+            result = send("providercheck", **fields)
+            assert result == dict(vault_id=drive, engine=engine, mode=mode, index=fields.get("index"), report=expected)
+            assert not expected["execution"] and not expected["history"]
+            if expected["provider"]:
+                assert not expected["provider"]["import_approved"]
+            subprocess.run(["node", "--input-type=module", "-e", """
+                import {providerMatches} from './desktop/run-check.mjs'
+                import {readFileSync} from 'node:fs'
+                import {strictEqual} from 'node:assert'
+                const [result, fields] = JSON.parse(readFileSync(0))
+                strictEqual(providerMatches(result, fields), true)
+            """], input=json.dumps([result, fields]), text=True, check=True, timeout=10)
+            if compare:
+                send("providercheck", error="PLAN_CHANGED", **fields)
+            return expected["provider"]
+
+        base = dict(drive=drive, model=model, engine="lmstudio", mode="copy")
+        send("providercheck", **base, error="NOT_FOUND")
+        assert send("list", drive=drive)["collection"]["id"] == drive
+        for change in (dict(drive=str(vault)), dict(model="sample"), dict(engine="hf_cache"),
+                       dict(mode="other"), dict(engine="ollama", mode="connected"),
+                       dict(context=None), dict(context=0), dict(context="512"), dict(context=4097),
+                       dict(folder=str(folder)), dict(item=item), dict(port=1234), dict(prompt="hello"),
+                       dict(execution="true"), dict(approve="yes")):
+            send("providercheck", error="INVALID_INPUT", **dict(base, **change))
+        send("providercheck", error="PLAN_CHANGED", **dict(base, drive=other))
+        send("providercheck", error="NOT_FOUND", **dict(base, model=other))
+        for index in (None, 0, "", "+0", "-1", " 0", "00", "0.0", "0" * 100):
+            discover()
+            send("providercheck", index=index, error="INVALID_INPUT", **base)
+            send("providercheck", index="0", error="PLAN_CHANGED", **base)
+        discover()
+        send("providercheck", index="1", error="PLAN_CHANGED", **base)
+        discover()
+        send("providercheck", index="0", error="PLAN_CHANGED", **dict(base, engine="ollama"))
+        discover()
+        send("list", drive=other)
+        send("list", drive=drive)
+        send("providercheck", index="0", error="PLAN_CHANGED", **base)
+        discover()
+        folder.rename(root / "original")
+        shutil.copytree(root / "original", folder)
+        send("providercheck", index="0", error="PLAN_CHANGED", **base)
+        # The same discovery list is used for separately approved imports.
+        # Swapping the folder after review must also stop a pending copy.
+        discover()
+        pending = send("import", index="0")
+        folder.rename(root / "reviewed")
+        shutil.copytree(root / "reviewed", folder)
+        send("approve", hash=pending["plan_hash"], error="PLAN_CHANGED")
+        send("approve", hash=pending["plan_hash"], error="PLAN_USED")
+        assert len(send("list", drive=drive)["collection"]["models"]) == 2
+        plan = send("rememberfit")
+        assert review("lmstudio")["weight_copy_bytes"] == len(data)
+        send("approve", hash=plan["plan_hash"], error="PLAN_USED")
+        linked = review("lmstudio", "connected")
+        assert linked["requires_drive"] and linked["weight_copy_bytes"] == 0
+        assert review("lmstudio", selected=archive) is None
+        for engine in ("lmstudio", "ollama"):
+            matched = review(engine, compare=True)
+            assert matched["weight_match"] is True and matched["weight_copy_bytes"] == 0
+        assert review("lmstudio", "connected", compare=True)["weight_match"] is True
+        weight.write_bytes(data[:-1] + b"x")
+        write_ollama(ollama, b"other")
+        for engine in ("lmstudio", "ollama"):
+            mismatch = review(engine, compare=True)
+            assert mismatch["weight_match"] is False and mismatch["weight_copy_bytes"] == len(data)
+        (ollama / "blobs" / ("sha256-" + sha256(b"other").hexdigest())).write_bytes(b"bad")
+        discover("ollama")
+        send("providercheck", index="0", error="CHECK_INCOMPLETE", **dict(base, engine="ollama"))
+        send("providercheck", index="0", error="PLAN_CHANGED", **dict(base, engine="ollama"))
+        vault.rename(root / "detached")
+        shutil.copytree(root / "detached", vault)
+        send("providercheck", error="PLAN_CHANGED", **base)
+        worker.stdin.close()
+        assert worker.wait(timeout=10) == 0
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        exercise(Path(tmp).resolve())
+    print("Gallery offline provider comparison, CLI parity, candidate lifetime and drive binding passed")

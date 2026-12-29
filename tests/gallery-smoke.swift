@@ -388,6 +388,62 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--providers" {
+    check("""
+      await wait(()=>one('.tile'))
+      click('.cover')
+      click('.providerCheck')
+      await wait(()=>one('.providerEngine'))
+      const setField=(selector,value)=>{
+        one(selector).value=value
+        one(selector).dispatchEvent(new Event('input'))
+        one(selector).dispatchEvent(new Event('change'))
+      }
+      const adjust=async()=>{
+        click('.providerAdjust')
+        await wait(()=>one('.providerSubmit'))
+      }
+      const compare=async(expected)=>{
+        click('.providerFolder')
+        await wait(()=>one('.providerCandidate'))
+        if(document.querySelectorAll('.providerCandidate').length!==1)throw Error('unexpected candidates')
+        click('.providerCandidate')
+        await wait(()=>one('.providerResults'))
+        if(!one(expected)||!one('.providerCopyBytes')||one('.providerRequiresDrive'))
+          throw Error('incorrect weight comparison '+one('.providerResults').textContent)
+      }
+      setField('.providerEngine','ollama')
+      setField('.providerTokens','0')
+      click('.providerSubmit')
+      if(!one('.providerError')?.textContent)throw Error('invalid context accepted')
+      setField('.providerTokens','512')
+      click('.providerSubmit')
+      await wait(()=>one('.providerResults'))
+      if(!one('.providerCopyBytes')||one('.providerMatch')||one('.providerMismatch'))
+        throw Error('estimated bytes confused with a comparison')
+      await adjust()
+      await compare('.providerMatch')
+      await adjust()
+      setField('.providerEngine','lmstudio')
+      setField('.providerMode','connected')
+      click('.providerSubmit')
+      await wait(()=>one('.providerResults'))
+      if(!one('.providerRequiresDrive'))throw Error('missing connected drive warning')
+      await adjust()
+      setField('.providerMode','copy')
+      await compare('.providerMismatch')
+      """) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 2,
+          observedOperations == ["list", "providercheck", "discoverfolder", "providercheck",
+            "providercheck", "discoverfolder", "providercheck"]
+        else { print(observedOperations); exit(10) }
+        print("Offline provider estimates, Ollama match and LM Studio mismatch passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--chat-import" {
     check("""
       await wait(()=>one('.title .primary'))
@@ -1700,6 +1756,10 @@ host.pickPack = {
 }
 host.pick = {
   picks += 1
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--providers" {
+    guard picks <= 2 else { return nil }
+    return CommandLine.arguments[2 + picks]
+  }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--chat-import" {
     return CommandLine.arguments[picks == 1 ? 3 : 4]
   }

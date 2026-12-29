@@ -208,7 +208,9 @@ impl Inventory {
         snapshot.verify()?;
         Ok(inv)
     }
-    fn verify_source(&self, source: &Directory) -> Result<()> {
+    /// Recheck the source file identities and stamps after a read-only review.
+    /// This does not replace byte verification or establish publisher trust.
+    pub fn verify_source(&self, source: &Directory) -> Result<()> {
         if matches!(self.kind.as_str(), "folder" | "lmstudio") {
             let mut entries = BTreeMap::new();
             walk(source, "", &mut entries, crate::paths::PAYLOAD_DEPTH)?;

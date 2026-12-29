@@ -17,8 +17,21 @@ These optional integrations are separate from archiving. A local provider can lo
 
 ## Compare a provider weight without importing it
 
-For a confirmed, intact single-file chat GGUF that fits this host, preview
-the weight storage required by a provider. With no folder specified,
+Use a confirmed model with one GGUF weight file that fits this computer. If you have the original GGUF but saved it for preservation only, [import the folder for chat checks](SOURCES.md#import-a-local-gguf-for-chat-checks). The original archive stays unchanged.
+
+### In the Mac app
+
+1. In **My models**, open the model and choose **Check Ollama or LM Studio**.
+2. Choose the app and, optionally, a context length. For LM Studio, choose **Copy to this Mac** or **Use the connected drive**.
+3. Choose **Estimate space** to check storage without searching the library. To compare existing files instead, choose **Find models** for the standard library or **Choose folder** for a custom location. Select the library entry to compare.
+
+For Ollama, choose the models folder containing `manifests` and `blobs`. For LM Studio, choose the library root above `publisher/model`. For example, if your file is `Models/Publisher/Model/model.gguf`, pick `Models`. If you move the library, scan it again.
+
+**A match means the selected weights have the same SHA-256.** The app checks the files offline. It cannot tell whether that model is loaded or whether chat works. A mismatch leaves both copies intact. The connected-drive estimate assumes you keep the vault attached when a separate copy is absent. This check creates no links, imports no files and sends no prompts.
+
+### From the command line
+
+With no folder specified,
 Reliquary AI skips the provider weight scan. To compare bytes, choose the exact
 external model folder for LM Studio or the models root and relative
 manifest for Ollama.

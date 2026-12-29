@@ -38,6 +38,16 @@ enum Request {
         #[serde(default, deserialize_with = "selected_value")]
         version: Option<String>,
     },
+    Providercheck {
+        drive: String,
+        model: String,
+        engine: String,
+        mode: String,
+        #[serde(default, deserialize_with = "selected_value")]
+        context: Option<u64>,
+        #[serde(default, deserialize_with = "selected_value")]
+        index: Option<String>,
+    },
     Engines {
         drive: String,
         key: Option<String>,
@@ -354,6 +364,15 @@ impl Session {
             self.path(self.selected.as_deref().ok_or(Fault::Missing)?)?,
         )
     }
+    fn active_model_context(&self, drive: &str, model: &str) -> Result<Context> {
+        if !picker_id(drive) || !picker_id(model) {
+            return Err(Fault::Invalid);
+        }
+        if self.selected.as_deref().ok_or(Fault::Missing)? != drive {
+            return Err(Fault::Changed);
+        }
+        self.connected_context(drive)
+    }
     // Drive controls belong to the selected row in Drives, which need not
     // be the active collection. Never fall back to a remembered path.
     fn connected_context(&self, drive: &str) -> Result<Context> {
@@ -506,23 +525,48 @@ impl Session {
                 key,
                 version,
             } => {
-                if !picker_id(&drive) || !picker_id(&model) {
-                    return Err(Fault::Invalid);
-                }
-                if self.selected.as_ref().ok_or(Fault::Missing)? != &drive {
-                    return Err(Fault::Changed);
-                }
-                let report = self.connected_context(&drive)?.desktop_run_check(
-                    &model,
-                    context,
-                    key.as_deref(),
-                    version.as_deref(),
-                )?;
+                let report = self
+                    .active_model_context(&drive, &model)?
+                    .desktop_run_check(&model, context, key.as_deref(), version.as_deref())?;
                 self.connected_context(&drive)?;
                 if report.model_id != model || report.execution || report.history {
                     return Err(Fault::Changed);
                 }
                 return Ok(json!({"vault_id":drive,"report":report}));
+            }
+            Request::Providercheck {
+                drive,
+                model,
+                engine,
+                mode,
+                context,
+                index,
+            } => {
+                let connected = match (engine.as_str(), mode.as_str()) {
+                    ("ollama" | "lmstudio", "copy") => false,
+                    ("lmstudio", "connected") => true,
+                    _ => return Err(Fault::Invalid),
+                };
+                let cx = self.active_model_context(&drive, &model)?;
+                let candidate = index
+                    .as_deref()
+                    .map(|text| {
+                        let i = text.parse::<usize>().map_err(|_| Fault::Invalid)?;
+                        if i.to_string() != text {
+                            return Err(Fault::Invalid);
+                        }
+                        candidates
+                            .get(i)
+                            .filter(|c| c.source == engine)
+                            .ok_or(Fault::Changed)
+                    })
+                    .transpose()?;
+                let report =
+                    cx.desktop_provider_check(&model, context, &engine, connected, candidate)?;
+                self.active_model_context(&drive, &model)?;
+                return Ok(json!({
+                    "vault_id":drive, "engine":engine, "mode":mode, "index":index, "report":report
+                }));
             }
             Request::Engines { drive, key } => return self.engines(&drive, false, key.as_deref()),
             Request::Checkengines { drive, key } => {
@@ -1154,6 +1198,7 @@ pub fn run() -> io::Result<()> {
             Ok(request) => session.handle(request),
             Err(_) => {
                 session.review = None;
+                session.candidates.clear();
                 session.emergency = None;
                 session.preferences = None;
                 session.job = None;

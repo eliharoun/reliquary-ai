@@ -88,10 +88,36 @@ pub fn weight_match(
     item: Option<&str>,
     digest: &str,
 ) -> Result<bool> {
+    observe_weight(root, kind, item, digest)?.checked_match(root)
+}
+
+/// Hold the inspected file set until all other checks finish.
+pub struct WeightObservation {
+    inventory: Inventory,
+    matched: bool,
+}
+
+impl WeightObservation {
+    pub fn checked_match(&self, root: &Directory) -> Result<bool> {
+        self.inventory.verify_source(root)?;
+        root.verify()?;
+        Ok(self.matched)
+    }
+}
+
+pub fn observe_weight(
+    root: &Directory,
+    kind: &str,
+    item: Option<&str>,
+    digest: &str,
+) -> Result<WeightObservation> {
     match (kind, item) {
         ("ollama", Some(item)) => {
-            let (_, models) = ollama(root, item)?;
-            Ok(matches!(models.as_slice(),[one] if one==digest))
+            let (inventory, models) = ollama(root, item)?;
+            Ok(WeightObservation {
+                inventory,
+                matched: matches!(models.as_slice(),[one] if one==digest),
+            })
         }
         ("lmstudio", None) => {
             let inv = inventory(root, kind, None)?;
@@ -102,7 +128,11 @@ pub fn weight_match(
             let matched = files.next().is_some_and(|(path, (_, sum))| {
                 path.to_ascii_lowercase().ends_with(".gguf") && records::hex_digest(*sum) == digest
             });
-            Ok(matched && files.next().is_none())
+            let matched = matched && files.next().is_none();
+            Ok(WeightObservation {
+                inventory: inv,
+                matched,
+            })
         }
         _ => Err(BAD),
     }
@@ -256,6 +286,21 @@ fn ollama_import_requires_service_and_disk_agreement() -> Result<()> {
     let changed = serde_json::to_vec_pretty(&doc).map_err(|_| BAD)?;
     manifest.put_new("changed", &changed)?;
     assert!(verified_ollama_import(&root, "manifests/changed", &weight, &expected).is_err());
+    let review = observe_weight(&root, "ollama", Some("manifests/latest"), &weight)?;
+    assert!(review.checked_match(&root)?);
+    // A byte-identical replacement after hashing must invalidate the comparison.
+    let path = tmp.join(&name).join("manifests/latest");
+    std::fs::rename(&path, path.with_file_name("prior"))?;
+    manifest.put_new("latest", &raw)?;
+    assert!(review.checked_match(&root).is_err());
+    let refreshed = observe_weight(&root, "ollama", Some("manifests/latest"), &weight)?;
+    let blob = tmp
+        .join(&name)
+        .join("blobs")
+        .join(format!("sha256-{weight}"));
+    std::fs::rename(&blob, blob.with_file_name("previous"))?;
+    blobs.put_new(&format!("sha256-{weight}"), b"weight")?;
+    assert!(refreshed.checked_match(&root).is_err());
     std::fs::remove_dir_all(tmp.join(name))?;
     Ok(())
 }

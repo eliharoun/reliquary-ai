@@ -194,6 +194,27 @@ tasks:
         report = cli(local_chat, "run", manifest["id"], "--dry-run")
         assert report["status"] == "missing_runtime" and not report["execution"] and not report["history"]
 
+        # Compare disposable provider files without running a service. The LM
+        # Studio copy has a different digest despite an identical filename.
+        lm_root = local_chat / "lm-library"
+        lm_model = lm_root / "publisher" / "trial"
+        lm_model.mkdir(parents=True)
+        (lm_model / "model.gguf").write_bytes(gguf(elements=16))
+        ollama_root = local_chat / "ollama-library"
+        from gallery_provider import write_ollama
+        write_ollama(ollama_root, originals["model.gguf"])
+
+        def provider_snapshot():
+            return {path: (path.lstat().st_ino, path.lstat().st_mtime_ns)
+                    for path in local_chat.rglob("*")}
+
+        before_providers = provider_snapshot()
+        subprocess.run(
+            [str(root / "preview"), str(output), "--providers", str(ollama_root), str(lm_root)],
+            env={**env, **environment(local_chat)}, timeout=90, check=True,
+        )
+        assert provider_snapshot() == before_providers
+
         if "RLQ_RUN_SMOKE" in env:
             from provider_review import trial
 
