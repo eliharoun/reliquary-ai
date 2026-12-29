@@ -10,6 +10,7 @@ Use these previews before downloading another copy or choosing a smaller file. M
 - [Preview a model comparison](#preview-a-model-comparison)
 - [Planning commands](#planning-commands)
 - [Estimate memory without starting a model](#estimate-memory-without-starting-a-model)
+- [Remember or clear memory fit](#remember-or-clear-memory-fit)
 - [Inspect a smaller model or conversion kit](#inspect-a-smaller-model-or-conversion-kit)
 
 ## Plan storage in the macOS gallery
@@ -164,9 +165,27 @@ chat model that needs less memory at the same context. The suggested
 command checks it on this computer. A single-model query stays scoped
 to that model. These estimates cannot establish that a model will run.
 
-On a registered vault, `rlq fit --remember --dry-run` previews a local
-capacity comparison. Approve it with `rlq fit --remember --yes`. The first
-update lists eligible chat models that fit installed memory. Later updates
+## Remember or clear memory fit
+
+In the macOS app, open **Drives → Manage → Memory fit settings** on the active vault. Choose **Remember which models fit** and review the local change. After upgrading memory, choose **Update memory fit** to check for newly fitting models. This is a manual check. Estimates cannot guarantee that a model will run.
+
+Choose **Clear remembered fit** and confirm to remove the fingerprint and eligible IDs for this vault. This keeps the vault connected and leaves model files, backups, other vaults and the local activity log intact. The next approved check starts fresh.
+
+For the CLI, the following commands use the current vault. Review each dry run before approving a change.
+
+```sh
+rlq fit --remember --dry-run
+rlq fit --remember --yes
+```
+
+To remove that comparison later, run
+
+```sh
+rlq fit --clear-remembered --dry-run
+rlq fit --clear-remembered --yes
+```
+
+The first update lists eligible chat models that fit installed memory. Later updates
 compare against the previous capacity fingerprint and report newly fitting
 models once after a hardware change. Only the local catalogue stores that
 fingerprint and the eligible IDs. Forgetting the vault removes its comparison

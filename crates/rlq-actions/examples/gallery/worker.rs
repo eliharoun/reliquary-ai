@@ -106,6 +106,8 @@ enum Request {
         on: Option<String>,
         context: Option<u64>,
     },
+    Rememberfit {},
+    Clearfit {},
     Specs {
         model: String,
     },
@@ -286,7 +288,8 @@ impl Session {
                 let unfinished = cx.unfinished()?;
                 self.path(id)?;
                 Ok(
-                    json!({"id":id,"wishes":catalogue.wishes,"trash":catalogue.trash.iter().filter(|x|x.vault==*id).map(|x|&x.original).collect::<Vec<_>>(),"organizer":cx.organizer().ok(),"evidence":evidence,"models":models,"groups":groups,"unfinished":unfinished}),
+                    json!({"id":id,"capacity_saved":catalogue.capacity_saved(id),
+                    "wishes":catalogue.wishes,"trash":catalogue.trash.iter().filter(|x|x.vault==*id).map(|x|&x.original).collect::<Vec<_>>(),"organizer":cx.organizer().ok(),"evidence":evidence,"models":models,"groups":groups,"unfinished":unfinished}),
                 )
             };
             data = match inventory() {
@@ -523,6 +526,8 @@ impl Session {
                 let report = cx.fit(model.as_deref(), on.as_deref(), context)?;
                 return Ok(json!(report));
             }
+            Request::Rememberfit {} => (self.current()?, Input::RememberFit),
+            Request::Clearfit {} => (self.current()?, Input::ClearFit),
             Request::Specs { model } => return self.current()?.desktop_specs(&model),
             Request::Organize { revision, change } => {
                 return self.current()?.organize(&revision, change);

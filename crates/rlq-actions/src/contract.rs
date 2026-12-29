@@ -225,6 +225,7 @@ pub enum Input {
         placement: Option<String>,
     },
     RememberFit,
+    ClearFit,
     DefaultVault {
         vault: Option<String>,
     },
@@ -373,6 +374,7 @@ impl Input {
             Self::SourceAlerts { .. } => "settings.source_alerts",
             Self::ProbeNvidia { .. } => "fit.nvidia",
             Self::RememberFit => "fit.remember",
+            Self::ClearFit => "fit.clear",
             Self::Family { .. } => "save.family",
             Self::PackSave { .. } => "pack.save",
             Self::PackExport { .. } => "pack.export",

@@ -293,6 +293,88 @@ def exercise(root):
     print("F21 offline fit passed for both aliases, two shards and zero writes")
 
 
+def clear_remembered(root):
+    home = root / "state"
+    first, second = root / "first", root / "second"
+    env = dict(RELIQUARY_HOME=str(home), RELIQUARY_OFFLINE="1")
+    clear = ("fit", "--clear-remembered")
+
+    def cli(*args, vault=first, binary="rlq", code=0):
+        command = [Path("target/debug") / binary, "--json", "--vault", vault, *args]
+        p = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=45)
+        assert p.returncode == code, (args, p.returncode, p.stdout[:400])
+        return json.loads(p.stdout)
+
+    def capacity():
+        return json.loads((home / "drives.json").read_bytes()).get("capacity", {})
+
+    def stamps(folder):
+        return {p: p.stat().st_mtime_ns for p in folder.rglob("*")}
+
+    ids = [cli("vault", "create", "--yes", vault=v)["data"]["vault_id"] for v in (first, second)]
+    media = [stamps(v) for v in (first, second)]
+    assert cli(*clear, "--yes", code=3)["error"]["code"] == "NOT_FOUND"
+    for vault in (first, second):
+        cli("fit", "--remember", "--yes", vault=vault)
+    saved = capacity()
+    assert set(saved) == set(ids)
+    before = stamps(root)
+    for conflict in [
+        ["sample"], ["--context", "512"], ["--on", "32GB Mac"], ["--remember"],
+        ["--device-stdin", "Metal0", "--device-memory", "unified"],
+        ["--list-devices-stdin"], ["--probe-nvidia", "0" * 64],
+        ["--probe-nvidia", "0" * 64, "--nvidia-device", "nvidia0", "--device-memory", "dedicated"],
+    ]:
+        cli(*clear, *conflict, code=2)
+    assert cli(*clear, code=4)["error"]["code"] == "NEEDS_APPROVAL"
+    preview = cli(*clear, "--dry-run")
+    assert preview["action"] == "fit.clear"
+    plan = preview["data"]
+    assert plan["input"] == {"action": "clear_fit"} and plan["vault_id"] == ids[0]
+    assert plan["destination"] == "RELIQUARY_HOME/drives.json"
+    assert not plan["network"] and not plan["execution"] and not plan["permanent"]
+    assert saved[ids[0]]["fingerprint"] not in json.dumps(preview)
+    plain = subprocess.run(["target/debug/reliquary", "--vault", first, *clear, "--dry-run"],
+                           env=env, capture_output=True, timeout=45, check=True)
+    assert b"Clear remembered capacity for this vault" in plain.stdout
+    assert before == stamps(root)
+    # Replacing the selected vault with a byte-identical copy must invalidate
+    # either kind of local settings review, even with the same signed ID.
+    originals = root / "original"
+    clone = root / "clone"
+    stale = []
+    for option in ("--remember", "--clear-remembered"):
+        path = root / option
+        path.write_text(json.dumps(cli("fit", option, "--dry-run")["data"]))
+        stale.append(path)
+    first.rename(originals)
+    try:
+        shutil.copytree(originals, first)
+        before = stamps(root)
+        for path in stale:
+            error = cli("--apply-plan", path, "--yes", code=4)["error"]
+            assert error["code"] == "PLAN_CHANGED", error
+        assert before == stamps(root) and capacity() == saved
+    finally:
+        if first.exists():
+            first.rename(clone)
+        originals.rename(first)
+    path = root / "preview"
+    path.write_text(json.dumps(plan))
+    apply = ("--apply-plan", path, "--yes")
+    assert cli(*apply, binary="reliquary")["action"] == "fit.clear"
+    assert capacity() == {ids[1]: saved[ids[1]]}
+    cli(*apply, code=4)
+    cli(*clear, "--dry-run", code=3)
+    cli("fit", "--remember", "--yes")
+    cli(*apply, code=4)
+    assert set(capacity()) == set(ids)
+    cli(*clear, "--yes")
+    cli(*clear, "--yes", vault=second)
+    assert not capacity() and media == [stamps(v) for v in (first, second)]
+    print("F21 approved local fit clearing, vault isolation and replay refusal passed")
+
+
 def mixed(root):
     env=dict(RELIQUARY_HOME=str(root/"state"),RELIQUARY_OFFLINE="1")
     vault=root/"vault"
@@ -336,6 +418,8 @@ def mixed(root):
 
 
 if __name__=="__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        clear_remembered(Path(tmp).resolve())
     with tempfile.TemporaryDirectory() as tmp:
         mixed(Path(tmp).resolve())
     with tempfile.TemporaryDirectory() as tmp:

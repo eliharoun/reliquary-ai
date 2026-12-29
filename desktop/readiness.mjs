@@ -186,3 +186,48 @@ function shrinkResult(model, report, fields, adjust) {
     actions(close(), button(w.adjust, adjust)),
   )
 }
+
+// Remember only the installed capacity of this host. Hypothetical settings
+// and single-model filters from the estimate dialog never reach this review.
+function fitSettings() {
+  const saved = collection.capacity_saved
+  sheet(w.fitSettings, fact(w.drive, driveInfo(active)),
+    el('p', '', saved ? w.fitNext : w.fitFirst),
+    el('p', 'muted', w.fitLocal),
+    el('div', 'driveChoices',
+      collection.models.length
+        ? button(saved ? w.fitUpdate : w.fitRemember, () => fitReview(false), 'rememberFit', 'layers')
+        : null,
+      saved ? button(w.fitClear, () => fitReview(true), 'danger clearFit', 'trash') : null),
+    actions(close()))
+}
+
+async function fitReview(clear) {
+  const drive = active
+  const title = clear ? w.fitClear : collection.capacity_saved ? w.fitUpdate : w.fitRemember
+  const plan = await request(clear ? 'clearfit' : 'rememberfit', {}, w.pending)
+  if (!plan) return
+  reviewing = true
+  const confirm = button(title, async () => {
+    if (busy || !confirm.isConnected) return
+    reviewing = false
+    const receipt = await request('approve', { hash: plan.plan_hash })
+    if (!receipt) return
+    const names = receipt.newly_fitting ?? []
+    sheet(w.managementDone,
+      el('section', 'fitReceipt',
+        success(clear ? w.fitCleared : w.fitRemembered),
+        clear ? null : names.length
+          ? el('div', '', el('h3', '', w.fitNew),
+            ...names.map((name) => el('p', 'workItem', safe(name))), el('p', 'muted', w.estimateOnly))
+          : el('p', '', w.fitNoNew),
+        fact(w.receipt, receipt.operation_id)),
+      actions(button(w.done, dismiss)))
+    afterReceipt = () => reload(drive.id, 'drives')
+  }, clear ? 'danger confirmAction fitConfirm' : 'primary confirmAction fitConfirm')
+  sheet(title, fact(w.drive, driveInfo(drive)), fact(w.destination, plan.destination),
+    clear ? warning(w.fitClearNote) : el('p', '', w.fitLocal),
+    fact(w.expiry, new Date(plan.expires_at * 1000).toLocaleString('en-GB')),
+    actions(button(w.cancel, dismiss), confirm))
+  expireReview(confirm, plan.expires_at)
+}

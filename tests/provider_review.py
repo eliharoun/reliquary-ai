@@ -63,9 +63,11 @@ class Origin(BaseHTTPRequestHandler):
 def trial(root, *, generation=False, pair=False):
     vault=root/"vault"
     env=dict(HOME=str(root),RELIQUARY_HOME=str(root/"state"))
+    private_fingerprints=[]
     def run(*args,code=0,binary=BIN,where=vault):
         r=subprocess.run([binary,"--json","--vault",where,*args],env=env,
                          capture_output=True,timeout=60)
+        assert all(value not in r.stdout+r.stderr for value in private_fingerprints)
         assert r.returncode==code,(args,r.returncode,r.stdout[:480],r.stderr[:200])
         if "run" in args:
             assert str(root).encode() not in r.stdout+r.stderr
@@ -261,9 +263,52 @@ def trial(root, *, generation=False, pair=False):
     state=json.loads(private.read_bytes())
     entry,=state["capacity"].values()
     assert len(entry["fingerprint"])==64 and len(entry["eligible"])==1
+    assert entry["eligible"]==[report["model_id"]]
     assert entry["fingerprint"] not in json.dumps(result)
     assert entry["fingerprint"] not in json.dumps(run("vault","list"))
     assert entry["fingerprint"] not in json.dumps(run("log"))
+    private_fingerprints.append(entry["fingerprint"].encode())
+    vault_id=preview["vault_id"]
+    assert state["capacity"]=={vault_id:entry}
+    clear=("fit","--clear-remembered")
+    prior=snapshot()
+    run(*clear,code=4)
+    pending=run(*clear,"--dry-run")
+    assert pending["input"]=={"action":"clear_fit"} and pending["vault_id"]==vault_id
+    assert pending["destination"]=="RELIQUARY_HOME/drives.json"
+    assert not any(pending[key] for key in ("network","execution","disclosure","trust_change","permanent"))
+    assert str(root) not in json.dumps(pending) and report["model_id"] not in json.dumps(pending)
+    assert prior==snapshot()
+    # Simulate an older machine's private baseline in this disposable profile.
+    # No catalogue field other than the saved capacity changes.
+    plan.write_text(json.dumps(pending))
+    prior_host=sha256(b"synthetic previous capacity").hexdigest()
+    private_fingerprints.append(prior_host.encode())
+    state["capacity"][vault_id]=dict(fingerprint=prior_host,eligible=[])
+    private.write_text(json.dumps(state))
+    prior=snapshot()
+    run("--apply-plan",plan,"--yes",code=4)
+    assert prior==snapshot()
+    assert run("fit","--remember","--yes")["newly_fitting"]==["sample"]
+    assert json.loads(private.read_bytes())["capacity"]=={vault_id:entry}
+    assert run("fit","--remember","--yes")["newly_fitting"]==[]
+    # A direct clear must also invalidate an earlier pending remember.
+    remember=root/"pending-remember"
+    remember.write_text(json.dumps(run("fit","--remember","--dry-run")))
+    plan.write_text(json.dumps(run(*clear,"--dry-run")))
+    run("--apply-plan",plan,"--yes")
+    cleared=json.loads(private.read_bytes())
+    assert "capacity" not in cleared
+    assert cleared["history"][-1]==[json.loads(plan.read_text())["plan_id"],"fit.clear",vault_id]
+    prior=snapshot()
+    run("--apply-plan",plan,"--yes",code=4)
+    run("--apply-plan",remember,"--yes",code=4)
+    run(*clear,"--dry-run",code=3)
+    run("fit","sample")
+    assert prior==snapshot()
+    assert run("fit","--remember","--yes")["newly_fitting"]==["sample"]
+    assert run("fit","--remember","--yes")["newly_fitting"]==[]
+    assert json.loads(private.read_bytes())["capacity"]=={vault_id:entry}
     assert before==media()
     # The same vault contains a declared small model and two local archives.
     for label, layers, limit in [("heavy",256,8192),("tiny",1,4096)]:
@@ -292,7 +337,7 @@ def trial(root, *, generation=False, pair=False):
     assert ("rlq fit "+small["model_id"]+" --context 4096").encode() in human.stdout
     assert snapshot()==prior
     print("Same-context fit suggestions, archive exclusion and scoped read passed")
-    print("Approved local fit baseline, one-time notice, no portable writes and replay refusal passed")
+    print("Fit baseline changes, approved clear, one-time notices after reset, privacy and stale plan refusal passed")
     print("Provider checks, same-name mismatch, config-only match refusal and no mutation passed")
 
 if __name__=="__main__":

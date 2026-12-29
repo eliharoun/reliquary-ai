@@ -18,12 +18,12 @@ with tempfile.TemporaryDirectory() as tmp:
         text=True,
     ) as process:
 
-        def send(op, error=None, **fields):
+        def send(op, error=None, *, client=process, **fields):
             if op == "organize":
                 fields = dict(revision=fields.pop("revision"), change=fields)
-            print(json.dumps(dict(op=op, **fields)), file=process.stdin, flush=True)
+            print(json.dumps(dict(op=op, **fields)), file=client.stdin, flush=True)
             while True:
-                reply = json.loads(process.stdout.readline())
+                reply = json.loads(client.stdout.readline())
                 if op == "compare":
                     assert "event" not in reply
                     assert all(x not in json.dumps(reply) for x in (
@@ -40,6 +40,9 @@ with tempfile.TemporaryDirectory() as tmp:
             return send("approve", hash=plan["plan_hash"])
 
         assert send("list")["drives"] == [] and not (root / "home").exists()
+        for action in ("rememberfit", "clearfit"):
+            send(action, error="NOT_FOUND")
+        assert not (root / "home").exists()
         travel = dict(folder=str(root), name="Travel")
         plan = send("create", **travel)
         send("cancel")
@@ -189,6 +192,61 @@ with tempfile.TemporaryDirectory() as tmp:
         assert (
             not report["independence_confirmed"] and report["copy_counts"][0]["at_risk"]
         )
+        def stored(vault):
+            collection = send("list", drive=vault)["collection"]
+            assert "capacity" not in collection and "fingerprint" not in collection
+            return collection["capacity_saved"]
+
+        def private_fit(plan, action, vault):
+            assert plan["input"] == {"action": action}
+            assert plan["vault_id"] == vault
+            assert plan["destination"] == "RELIQUARY_HOME/drives.json"
+            assert not any(plan[k] for k in ("permanent", "network", "disclosure", "execution"))
+            receipt = approve(plan)
+            for payload in (plan, receipt):
+                text = json.dumps(payload)
+                assert all(secret not in text for secret in (str(root), "fingerprint", "eligible"))
+            send("approve", hash=plan["plan_hash"], error="PLAN_USED")
+            return receipt
+
+        assert stored(drive) is False
+        catalogue = root / "home" / "drives.json"
+        initial = catalogue.read_bytes()
+        send("clearfit", error="NOT_FOUND")
+        for action in ("rememberfit", "clearfit"):
+            for extra in (dict(drive=other), dict(model=model), dict(on="16GB"),
+                          dict(capacity={}), dict(context=512), dict(target=other)):
+                send(action, **extra, error="INVALID_INPUT")
+        pending = send("rememberfit")
+        send("cancel")
+        send("approve", hash=pending["plan_hash"], error="PLAN_USED")
+        assert catalogue.read_bytes() == initial
+        assert private_fit(send("rememberfit"), "remember_fit", drive)["newly_fitting"] == []
+        assert stored(other) is False and stored(drive) is True
+        stale = send("clearfit")
+        with subprocess.Popen(
+            [worker], env={**os.environ, "RELIQUARY_HOME": str(root / "home")},
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        ) as peer:
+            send("list", drive=other, client=peer)
+            second = send("rememberfit", client=peer)
+            send("approve", hash=second["plan_hash"], client=peer)
+            peer.stdin.close()
+            assert peer.wait(timeout=10) == 0
+        both = catalogue.read_bytes()
+        send("approve", hash=stale["plan_hash"], error="PLAN_CHANGED")
+        send("approve", hash=stale["plan_hash"], error="PLAN_USED")
+        assert catalogue.read_bytes() == both
+        assert stored(other) is True and stored(drive) is True
+        pending = send("clearfit")
+        send("list", drive=other)
+        send("approve", hash=pending["plan_hash"], error="PLAN_USED")
+        assert stored(drive) is True
+        private_fit(send("clearfit"), "clear_fit", drive)
+        assert stored(drive) is False and stored(other) is True
+        private_fit(send("clearfit"), "clear_fit", other)
+        assert stored(other) is False and stored(drive) is False
+        assert "capacity" not in json.loads(catalogue.read_bytes())
         payload = next((root / "Travel").rglob("weights.bin"))
         file.write_bytes(b"another model")
         willow = approve(send("save", folder=str(source), name="willow"))["model_id"]

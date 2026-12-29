@@ -58,6 +58,7 @@ help = Reliquary AI · Local model archives
                                Check a publisher/model folder with one GGUF.
                                Ask before reading the service list. No chat.
     fit --remember             Compare and remember this computer locally.
+    fit --clear-remembered     Forget the saved estimate for this vault.
     fit [MODEL]                Estimate memory. Try --on "32GB Mac".
                                --context sets the number of tokens.
     fit --list-devices-stdin
@@ -541,6 +542,8 @@ evidence-missing = Missing items recorded at save time
 try-command = Try
 
 plan-fit-remember = Remember estimated capacity for this vault
+plan-fit-clear = Clear remembered capacity for this vault
+fit-clear-local = Remove this vault’s saved hardware fingerprint and fitting model IDs from this computer. The vault stays unchanged.
 fit-local = Store a hardware fingerprint and fitting model IDs on this computer only.
 fit-no-change = No newly fitting chat models were found.
 fit-new = These chat models now appear to fit the installed memory. Check current free memory with rlq fit before starting.

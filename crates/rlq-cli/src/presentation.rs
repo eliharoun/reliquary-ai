@@ -569,6 +569,7 @@ fn summary(p: &Plan) -> String {
             }
         }
         Input::RememberFit => rows.push(t("fit-local")),
+        Input::ClearFit => rows.push(t("fit-clear-local")),
         Input::AddKit | Input::Register => {}
         Input::Undo => match &p.inverse {
             Some(Inverse::ChatHistory { previous, .. }) => rows.push(history_preference(*previous)),

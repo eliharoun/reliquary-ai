@@ -1081,6 +1081,7 @@ impl Context {
 
 pub(super) struct Snapshot {
     pub vault: Uuid,
+    pub generation: rlq_vault::layout::Generation,
     pub baseline: String,
     pub state: Capacity,
     pub notices: BTreeMap<String, String>,
@@ -1097,7 +1098,12 @@ fn changes(previous: Option<&Capacity>, current: &Capacity) -> Vec<String> {
         .collect()
 }
 impl Context {
-    pub(super) fn capacity(&self, catalogue: &Catalogue) -> Result<Snapshot> {
+    fn capacity_vault(&self, catalogue: &Catalogue) -> Result<Vault> {
+        if !matches!(self.caller.as_str(), "cli" | "desktop")
+            || (self.caller == "desktop" && !self.offline)
+        {
+            return Err(Fault::Restricted);
+        }
         let v = self.open()?;
         let id = v.id.to_string();
         let registered = catalogue.drives.get(&id).ok_or(Fault::UnknownIdentity)?;
@@ -1107,6 +1113,30 @@ impl Context {
         {
             return Err(Fault::Changed);
         }
+        Ok(v)
+    }
+
+    // Clearing a local setting never depends on scanning model payloads or
+    // detecting current hardware. Still require the registered vault identity.
+    pub(super) fn capacity_reset(&self, catalogue: &Catalogue) -> Result<(Uuid, String)> {
+        let v = self.capacity_vault(catalogue)?;
+        let state = catalogue
+            .capacity
+            .get(&v.id.to_string())
+            .ok_or(Fault::Missing)?;
+        let root = v.root.identity();
+        let baseline = digest(&(v.descriptor_digest(), root.device, root.inode, state))?;
+        v.unchanged()?;
+        if Directory::absolute(&self.vault)?.identity() != root {
+            return Err(Fault::Changed);
+        }
+        Ok((v.id, baseline))
+    }
+
+    pub(super) fn capacity(&self, catalogue: &Catalogue) -> Result<Snapshot> {
+        let v = self.capacity_vault(catalogue)?;
+        let generation = v.generation(&self.vault)?;
+        let id = v.id.to_string();
         // Memory pressure varies even between a plan and its application.
         // Only installed capacity belongs in the host comparison.
         let mut host = Hardware::detect().map_err(|_| Fault::Unsupported)?;
@@ -1133,10 +1163,18 @@ impl Context {
             .into_iter()
             .map(|id| Ok((id.clone(), eligible.get(&id).ok_or(Fault::Changed)?.clone())))
             .collect::<Result<_>>()?;
-        let baseline = digest(&(v.descriptor_digest(), &state, &report))?;
-        v.unchanged()?;
+        let root = v.root.identity();
+        let baseline = digest(&(
+            v.descriptor_digest(),
+            root.device,
+            root.inode,
+            &state,
+            &report,
+        ))?;
+        generation.verify().map_err(|_| Fault::Changed)?;
         Ok(Snapshot {
             vault: v.id,
+            generation,
             baseline,
             state,
             notices,

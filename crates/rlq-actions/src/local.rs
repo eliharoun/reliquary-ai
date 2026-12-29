@@ -1584,6 +1584,15 @@ impl Context {
                 effect = Effect::Costly;
                 (v.root, Some(v.id.to_string()), probe.baseline, 0)
             }
+            Input::ClearFit => {
+                let (vault, baseline) = self.capacity_reset(&catalogue)?;
+                (
+                    self.local(false)?.ok_or(Fault::Missing)?,
+                    Some(vault.to_string()),
+                    baseline,
+                    0,
+                )
+            }
             Input::RememberFit => {
                 let snapshot = self.capacity(&catalogue)?;
                 (
@@ -1797,9 +1806,10 @@ impl Context {
             private_context: binding,
             destination: match &input {
                 Input::Organize { .. } => "RELIQUARY_HOME/organizer.json".into(),
-                Input::UpdateWish { .. } | Input::Wish { .. } => {
-                    "RELIQUARY_HOME/drives.json".into()
-                }
+                Input::UpdateWish { .. }
+                | Input::Wish { .. }
+                | Input::ClearFit
+                | Input::RememberFit => "RELIQUARY_HOME/drives.json".into(),
                 Input::DiscardRepair { job } => format!("VAULT/.reliquary/staging/{job}"),
                 Input::Adopt { .. } => self.home.to_str().ok_or(Fault::Invalid)?.into(),
                 Input::TrashVault { .. }
@@ -1826,9 +1836,7 @@ impl Context {
                 | Input::GatewayPort { .. }
                 | Input::DefaultVault { .. } => "RELIQUARY_HOME/config.toml".into(),
                 Input::InstallClient { .. } => client_destination.ok_or(Fault::Invalid)?.into(),
-                Input::SourceAlerts { .. } | Input::RememberFit => {
-                    self.home.to_str().ok_or(Fault::Invalid)?.into()
-                }
+                Input::SourceAlerts { .. } => self.home.to_str().ok_or(Fault::Invalid)?.into(),
                 Input::FetchEngine { to, .. }
                 | Input::ExportEngineRecovery { to, .. }
                 | Input::PackExport { to }
@@ -2856,6 +2864,19 @@ impl Context {
                 }
                 (v.id, None)
             }
+            Input::ClearFit => {
+                let (vault, baseline) = self.capacity_reset(&catalogue)?;
+                let id = vault.to_string();
+                if bound(baseline)? != p.baseline
+                    || p.directory != local.identity().inode
+                    || p.device != local.identity().device
+                    || p.vault_id.as_deref() != Some(id.as_str())
+                {
+                    return Err(Fault::Changed);
+                }
+                catalogue.capacity.remove(&id).ok_or(Fault::Changed)?;
+                (vault, None)
+            }
             Input::RememberFit => {
                 let snapshot = self.capacity(&catalogue)?;
                 if bound(snapshot.baseline)? != p.baseline
@@ -2878,6 +2899,7 @@ impl Context {
                         return Err(Fault::Changed);
                     }
                 }
+                snapshot.generation.verify().map_err(|_| Fault::Changed)?;
                 newly_fitting = Some(names);
                 catalogue
                     .capacity
@@ -3415,6 +3437,7 @@ impl Context {
                     | Input::PurgeVault { .. }
                     | Input::ProbeNvidia { .. }
                     | Input::RememberFit
+                    | Input::ClearFit
                     | Input::SourceAlerts { .. }
             ) {
                 self.remember(&mut catalogue)?;
@@ -3424,6 +3447,12 @@ impl Context {
                 .push((id.to_string(), input.id().into(), vault_id.to_string()));
         }
         verify_profile()?;
+        if matches!(input, Input::RememberFit | Input::ClearFit) {
+            let now = Timestamp::now().as_second();
+            if now < p.created_at || now >= p.expires_at {
+                return Err(Fault::Expired);
+            }
+        }
         match input {
             #[cfg(feature = "https")]
             Input::Sources { .. } => source_watch

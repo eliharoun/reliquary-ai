@@ -31,6 +31,9 @@ function manageDrive(d) {
       current && connected && collection.models.length
         ? button(w.fitAll, () => memoryReview(), 'fitAll', 'layers')
         : null,
+      current && connected && (collection.models.length || collection.capacity_saved)
+        ? button(w.fitSettings, fitSettings, 'fitSettings', 'layers')
+        : null,
       current && connected && collection.models.length
         ? button(w.drill, drillReview, 'drill', 'check')
         : null,

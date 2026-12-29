@@ -210,6 +210,11 @@ enum Cmd {
         browser: bool,
     },
     Fit {
+        #[arg(long, conflicts_with_all = [
+            "remember", "model", "on", "context", "device_stdin", "probe_nvidia",
+            "nvidia_device", "device_memory", "list_devices_stdin",
+        ])]
+        clear_remembered: bool,
         #[arg(long,conflicts_with_all=["model","context","on"])]
         remember: bool,
         model: Option<String>,
@@ -2513,6 +2518,7 @@ fn run_cli() -> ExitCode {
             device_stdin,
             device_memory,
             remember: false,
+            clear_remembered: false,
             probe_nvidia: None,
             nvidia_device: None,
             list_devices_stdin: false,

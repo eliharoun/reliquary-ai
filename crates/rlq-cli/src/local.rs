@@ -1379,6 +1379,10 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             device_stdin: None,
             ..
         }) => return Err(Fault::Invalid),
+        Some(Cmd::Fit {
+            clear_remembered: true,
+            ..
+        }) => Input::ClearFit,
         Some(Cmd::Fit { remember: true, .. }) => Input::RememberFit,
         Some(Cmd::Fit {
             model,
@@ -1390,6 +1394,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             nvidia_device: _,
             context,
             remember: false,
+            clear_remembered: false,
         }) => look!(
             "fit",
             json!(if let Some(device) = device_stdin {
@@ -1550,6 +1555,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                         | Input::SourceAlerts { .. }
                         | Input::ProbeNvidia { .. }
                         | Input::RememberFit
+                        | Input::ClearFit
                         | Input::Organize { .. }
                         | Input::UpdateWish { .. }
                         | Input::TrashVault { .. }

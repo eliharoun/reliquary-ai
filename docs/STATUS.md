@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.2 • Manage local memory fit records in the gallery and CLI · 29 December 2026
+
+D566 adds Drives → Manage → Memory fit settings and rlq fit --clear-remembered. The old CLI and worker rejected the new requests. Both aliases, isolated CLI and worker tests, bundled native cancellation, save, update and clear, 10 Node tests and a loopback TLS fixture with simulated memory change passed. Verified stale and replay refusal, identical vault replacement, isolation across two vaults, no media writes, privacy and one-time notices after reset. Workspace tests exited 0 with 394 passed and 40 ignored. Formatting, Clippy, regenerated action schema, cargo-deny, policy, language and diff checks passed. Windows no-default-features MSVC CLI cross-check passed. Default-feature cross-build lacks Windows SDK headers. Native Windows, real hardware changes, hosted CI and gates remain pending.
+
 ## 4.7 • Preview private comparisons from the macOS model library · 29 December 2026
 
 D565 adds My models → Compare and a YAML example in the planning guide. The previous worker rejected the new operation and initial pinned preview. Tests now cover selection bounds, stale approvals, privacy, malformed requests, native picker cancellation and retry, runtime field pairing and 108 models in both themes at 360–1440 px. Ten Node tests, gallery protocol, CLI, bundled native smoke and Apple Silicon signed handoff with loopback TLS and a synthetic runner passed. The latter confirmed that a matching inventory cannot enable desktop execution. Final workspace run exited 0 with 394 passed and 40 ignored. Formatting, Clippy, schema, language, policy, cargo-deny and diff checks passed. CI coverage added. Hosted runs, manual picker use, production inference, hardware and gates remain pending.

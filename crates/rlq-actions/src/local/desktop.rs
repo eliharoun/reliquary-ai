@@ -8,6 +8,13 @@ pub struct DesktopReview {
     plan: Plan,
 }
 
+impl Catalogue {
+    /// The gallery needs only the saved state for the selected vault.
+    pub fn capacity_saved(&self, vault: &str) -> bool {
+        self.capacity.contains_key(vault)
+    }
+}
+
 impl Context {
     pub fn desktop(home: PathBuf, vault: PathBuf) -> Result<Self> {
         let mut cx = Self::new(home, vault, true)?;
@@ -27,6 +34,8 @@ impl DesktopReview {
             | Input::CopyGoal { .. }
             | Input::Priority { .. }
             | Input::DefaultVault { .. }
+            | Input::RememberFit
+            | Input::ClearFit
             | Input::Remove { .. }
             | Input::RestoreTrash { .. }
             | Input::Create { .. }

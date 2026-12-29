@@ -2920,6 +2920,19 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "clear_fit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "default_vault",
             "type": "string"
           },
@@ -5273,6 +5286,19 @@
             "properties": {
               "action": {
                 "const": "remember_fit",
+                "type": "string"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "clear_fit",
                 "type": "string"
               }
             },
