@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod ask;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod conversation;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod memory;
@@ -167,10 +169,14 @@ impl DesktopLoaded {
             Target::Ollama { .. } => "127.0.0.1:11434",
         }
     }
-    fn verify(&self, cx: &Context) -> Result<()> {
+    fn verify_deadline(&self) -> Result<()> {
         if self.created.elapsed() >= Duration::from_secs(300) {
             return Err(Fault::Expired);
         }
+        Ok(())
+    }
+    fn verify(&self, cx: &Context) -> Result<()> {
+        self.verify_deadline()?;
         self.verify_current(cx)
     }
     fn verify_current(&self, cx: &Context) -> Result<()> {

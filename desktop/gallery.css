@@ -1225,12 +1225,14 @@ dialog:has(.ollamaConversation, .ollamaOpening) {
   margin-left: 9%;
 }
 .ollamaAssistant,
+.ollamaAskText,
 .ollamaUser {
   white-space: pre-wrap;
   line-height: 1.55;
   margin-top: 4px;
   user-select: text;
 }
+.ollamaAskPrompt,
 .ollamaPrompt {
   width: 100%;
   font: inherit;
@@ -1242,6 +1244,7 @@ dialog:has(.ollamaConversation, .ollamaOpening) {
   resize: vertical;
   max-height: 30vh;
 }
+.ollamaAskPrompt:focus-visible,
 .ollamaPrompt:focus-visible,
 .ollamaTranscript:focus-visible {
   outline: 2px solid var(--action);

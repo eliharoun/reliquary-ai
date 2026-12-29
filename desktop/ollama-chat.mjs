@@ -66,6 +66,34 @@ export function ollamaStream(id, append) {
   }
 }
 
+const askLabels = {
+  list_models:'askListModels', list_drives:'askListDrives', check_fit:'askCheckFit',
+  plan_check:'askPlanCheck', plan_remove:'askPlanRemove', plan_set:'askPlanSet', plan_shrink:'askPlanShrink',
+}
+
+export function ollamaAskPhrase(scope) {
+  if (scope === 'question') return 'ASK 127.0.0.1:11434'
+  if (scope === 'inventory') return 'INVENTORY 127.0.0.1:11434'
+  return null
+}
+
+// Match clean_field's scalar bound and display controls without truncating.
+export function ollamaAskValid(text) {
+  return typeof text === 'string' && text.length <= 4000 && !!text.trim() &&
+    !/[\p{Cc}\p{Cs}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u.test(text) &&
+    Array.from(text).length <= 2000
+}
+
+export function ollamaAskMatches(data, fields) {
+  return renewedOllamaReview(data, fields) && Object.keys(data).length === 10 &&
+    data.scope === fields.scope && ollamaAskPhrase(fields.scope) !== null &&
+    (data.kind === 'limit' ? data.text === '' :
+      ['answer','question'].includes(data.kind) && ollamaAskValid(data.text)) &&
+    Array.isArray(data.inspections) && data.inspections.length <= (fields.scope === 'inventory' ? 6 : 0) &&
+    data.inspections.every(a => typeof a === 'string' && Object.hasOwn(askLabels,a))
+}
+
+// Escape stops either pending provider request via the dialog's dismiss handler.
 let interruptOllamaMemory
 
 function ollamaMemoryReview(model, candidate, context, inquiry, cancel) {
@@ -87,7 +115,7 @@ function ollamaMemoryReview(model, candidate, context, inquiry, cancel) {
     apply.disabled = true
     const fields = {id:inquiry.id, drive:drive.id, model:model.id, action, confirmation:typed.value}
     typed.value = ''
-    const result = await changeOllamaMemory(fields, context, drive)
+    const result = await ollamaRequest('ollamamemory', fields, context, drive)
     if (!result) return
     // The result is another short-lived review. Neither a new memory change
     // nor a chat inherits consent from the operation that just finished.
@@ -100,6 +128,7 @@ function ollamaMemoryReview(model, candidate, context, inquiry, cancel) {
         result.changed ? w.ollamaChanged : w.ollamaUnchanged), details()),
       el('p', 'muted', w.providerAdvisory), actions(close(),
         button(w.ollamaManage, () => ollamaMemoryReview(model, candidate, context, next, cancel), 'ollamaMemoryManage'),
+        result.loaded ? ollamaAskButton(model, candidate, context, next, cancel) : null,
         result.loaded ? button(w.ollamaChatTitle, () => ollamaChatReview(model, candidate, context, next, cancel),
           'ollamaChat') : null))
   })
@@ -129,34 +158,133 @@ function ollamaMemoryReview(model, candidate, context, inquiry, cancel) {
   back.focus({preventScroll:true})
 }
 
-async function changeOllamaMemory(fields, context, drive) {
+async function ollamaRequest(op, fields, context, drive) {
   const bridge = window.webkit.messageHandlers.library
-  let interrupted = false
+  const ask = op === 'ollamaask'
+  const matches = ask ? ollamaAskMatches : ollamaMemoryMatches
+  let interrupted = false, interrupt
   const stop = button(w.ollamaStopMemory, () => {
     if (interrupted || !stop.isConnected) return
     interrupted = true
     stop.disabled = true
     stop.textContent = w.stopping
-    bridge.postMessage({op:'interrupt'}).catch(() => {})
-  }, 'ollamaMemoryStop')
+    interrupt = bridge.postMessage({op:'interrupt'}).catch(() => {})
+  }, ask ? 'ollamaAskStop' : 'ollamaMemoryStop')
   interruptOllamaMemory = () => stop.click()
   busy = true
-  sheet(fields.action === 'load' ? w.ollamaLoading : w.ollamaUnloading,
+  sheet(ask ? w.ollamaAsking : fields.action === 'load' ? w.ollamaLoading : w.ollamaUnloading,
     fact(w.providerAddress, ollamaAddress), el('progress', ''), actions(stop))
   try {
-    const reply = await bridge.postMessage({op:'ollamamemory', ...fields})
-    if (!interrupted && !offline && active === drive && !reply?.error &&
-      ollamaMemoryMatches(reply?.result, {...fields, context})) return reply.result
+    const reply = await bridge.postMessage({op, ...fields})
+    if (!interrupted && !offline && active === drive && reply && Object.keys(reply).length === 1 &&
+      matches(reply.result, {...fields, context})) return reply.result
   } catch {
     // Losing the reply cannot prove whether the provider applied a change.
   } finally {
     interruptOllamaMemory = null
+    if (interrupt) await interrupt
     busy = false
   }
   await request('cancel', {}, null)
+  if (ask) return sheet(w.ollamaAsk, el('p', 'error ollamaAskError',
+    interrupted ? w.ollamaAskInterrupted : w.ollamaAskFailed), actions(close()))
   sheet(w.ollamaManage, el('p', 'error ollamaMemoryError',
     interrupted ? w.ollamaMemoryInterrupted : w.ollamaMemoryFailed),
     warning(w.ollamaCheckState), actions(close()))
+}
+
+function ollamaAskButton(model, candidate, context, inquiry, cancel) {
+  return button(w.ollamaAsk, () => ollamaAskReview(model, candidate, context, inquiry, cancel), 'ollamaAsk')
+}
+
+function ollamaAskReview(model, candidate, context, inquiry, cancel) {
+  const drive = active
+  const prompt = el('textarea', 'ollamaAskPrompt')
+  prompt.rows = 3
+  prompt.setAttribute('aria-describedby', 'askInvalid')
+  const error = el('p', 'error ollamaAskInvalid')
+  error.id = 'askInvalid'
+  error.role = 'alert'
+  const inventory = el('input', 'ollamaAskInventory')
+  inventory.type = 'checkbox'
+  inventory.autocomplete = 'off'
+  const scope = () => inventory.checked ? 'inventory' : 'question'
+  const instruction = el('span', '')
+  const typed = el('input', 'rename ollamaAskConfirmation')
+  for (const field of [prompt,typed]) {
+    field.autocomplete = 'off'
+    field.autocapitalize = 'off'
+    field.setAttribute('autocorrect', 'off')
+    field.spellcheck = false
+  }
+  const clear = () => {
+    prompt.value = typed.value = ''
+    dialog.removeEventListener('close', clear)
+  }
+  const back = button(w.cancel, () => { clear(); return cancel() }, 'ollamaAskCancel')
+  const valid = () => ollamaAskValid(prompt.value) && typed.value === ollamaAskPhrase(scope())
+  const send = primary(w.ollamaAskSend, async () => {
+    if (busy || !reviewing || !send.isConnected || send.disabled || !valid()) return
+    if (offline || active !== drive) return back.click()
+    reviewing = false
+    send.disabled = true
+    const fields = {id:inquiry.id, drive:drive.id, model:model.id, prompt:prompt.value,
+      scope:scope(), confirmation:typed.value}
+    clear()
+    const result = await ollamaRequest('ollamaask', fields, context, drive)
+    if (result) ollamaAskResult(model, candidate, context, result, cancel)
+  })
+  send.classList.add('ollamaAskSend')
+  function validate() {
+    const invalid = !!prompt.value && !ollamaAskValid(prompt.value)
+    error.textContent = invalid ? w.ollamaAskInvalid : ''
+    prompt.setAttribute('aria-invalid', String(invalid))
+    send.disabled = !valid()
+  }
+  prompt.oninput = typed.oninput = validate
+  inventory.onchange = () => {
+    typed.value = ''
+    instruction.textContent = format('ollamaMemoryType', {phrase:ollamaAskPhrase(scope())})
+    validate()
+  }
+  inventory.onchange()
+  dialog.addEventListener('close', clear, {once:true})
+  sheet(w.ollamaAsk, el('div', 'ollamaAskReview', modelInfo(model),
+    fact(w.ollamaFolder, candidate.folder), fact(w.item, candidate.item),
+    fact(w.providerAddress, inquiry.address), fact(w.fitContext, context),
+    el('p', '', w.ollamaAskScope), el('label', '', w.ollamaAskPrompt, prompt), error,
+    el('label', 'option', inventory, el('div', '', el('strong', '', w.ollamaAskInventory),
+      el('div', 'muted', w.ollamaAskPermissions))),
+    warning(w.ollamaAskPrivacy), el('label', '', instruction, typed)), actions(back, send))
+  back.focus({preventScroll:true})
+}
+
+function ollamaAskResult(model, candidate, context, result, cancel) {
+  reviewing = true
+  const next = result.inquiry
+  const answer = el('p', 'ollamaAskText', result.kind === 'limit' ? w.ollamaAskLimit : result.text)
+  answer.dir = 'auto'
+  const title = result.kind === 'question' ? w.ollamaAskQuestion :
+    result.kind === 'limit' ? w.ollamaAsk : w.ollamaAskAnswer
+  const inspections = result.inspections.map(a => el('li', 'ollamaAskInspection', w[askLabels[a]]))
+  const panel = el('div', 'ollamaAskResult', modelInfo(model), fact(w.providerAddress, next.address),
+    el('section', 'workItem', answer, el('p', 'muted', w.ollamaAskAdvisory)),
+    el('section', 'workItem', el('h3', '', w.ollamaAskChecks),
+      inspections.length ? el('ol', '', ...inspections) : el('p', 'muted', w.ollamaAskNone)))
+  // A dismissed native dialog otherwise retains its contents while hidden.
+  function clear() {
+    panel.replaceChildren()
+    dialog.removeEventListener('close', clear)
+  }
+  function proceed(review) {
+    if (busy || !reviewing || !panel.isConnected) return
+    clear()
+    review(model, candidate, context, next, cancel)
+  }
+  dialog.addEventListener('close', clear, {once:true})
+  sheet(title, panel, actions(close(),
+    button(w.ollamaManage, () => proceed(ollamaMemoryReview), 'ollamaMemoryManage'),
+    button(w.ollamaChatTitle, () => proceed(ollamaChatReview), 'ollamaChat')))
 }
 
 function ollamaChatReview(model, candidate, context, inquiry, cancel) {

@@ -185,9 +185,17 @@ def exercise(root, vault, models, port, model, item, server, own):
                 before = snapshot()
             own(server)
             ask(env, vault, tag, server)
+            own(server)
+            identifier = inquiry(end)
+            answer = send("ollamaask", **binding, id=identifier, prompt="hello",
+                          scope="question", confirmation="ASK " + address)
+            assert answer == dict(**status, id=identifier, scope="question", kind="answer",
+                                  text="A", inspections=[], inquiry=answer["inquiry"])
+            assert snapshot() == before
+            own(server)
             current, = inventory("/api/ps")
             assert exact(current) and current["context_length"] == 512, current["context_length"]
-            change(inquiry(end), "unload")
+            change(inquiry(answer), "unload")
             assert inventory("/api/ps") == []
             assert send("cancel") is None
             worker.stdin.close()

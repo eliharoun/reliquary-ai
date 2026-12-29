@@ -192,6 +192,17 @@ clears the displayed conversation.
 
 ## Ask a local provider
 
+### Ask one question in the Mac gallery
+
+1. [Load your verified Ollama import](#load-or-unload-an-ollama-import) and choose **Ask Ollama**. If the model is already loaded, you can also start from a matching **Check Ollama or LM Studio** result.
+2. Enter a single line of up to 2,000 characters. For a general question such as “What is GGUF?”, leave **Allow read-only inventory checks for this question** off. Type `ASK 127.0.0.1:11434`.
+3. For a question such as “Which saved models fit in 8 GB?”, enable the inventory option and type `INVENTORY 127.0.0.1:11434`. Changing the option clears your previous confirmation. The model can request up to six checks, including a full read of a saved file. The service can receive model and drive identifiers, sizes, fit estimates and change previews.
+4. Choose **Send question**. Check the list of inspections below the reply. Treat the answer as advice. The model cannot approve or apply any changes.
+
+Reliquary AI keeps the exchange out of chat history. Ollama may retain or forward what it receives. Stopping the request cannot recall a question or data already sent. Opening a chat or managing memory from the result requires a fresh decision. A new chat starts without the question and answer.
+
+### Ask from the terminal
+
 Use an already loaded model and a service you trust. Check the exact model identifier and port in your local service. Run a preview first.
 
 ```sh

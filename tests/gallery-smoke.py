@@ -277,6 +277,7 @@ tasks:
             # Start the window only after the disposable listener owns the port.
             with memory_server(row, chat=True) as server:
                 assert not server.loaded
+                server.answers.extend([dict(action="list_models", input={}), dict(answer="<b>only text</b>")])
                 subprocess.run(
                     [str(root / "preview"), str(output), "--ollama-memory", str(memory_store), manifest["id"]],
                     env=memory_env, timeout=90, check=True,
@@ -284,8 +285,12 @@ tasks:
             assert not server.loaded
             assert set(server.calls) == {"/api/version", "/api/tags", "/api/ps", "/api/generate", "/api/chat"}
             assert [path for path in server.calls if path in {"/api/chat", "/api/generate"}] == [
-                "/api/generate", "/api/chat", "/api/generate",
+                "/api/generate", "/api/chat", "/api/chat", "/api/chat", "/api/generate",
             ]
+            first, second = [json.loads(body["messages"][1]["content"]) for body in server.asks]
+            assert not first["observations"] and first["request"] == "sample"
+            check, = second["observations"]
+            assert check["action"] == "list_models" and manifest["id"] in check["result"]
             assert server.chats == [
                 dict(model=row["model"], stream=True, options=dict(num_ctx=512),
                      messages=[dict(role="user", content="synthetic memory test")]),

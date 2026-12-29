@@ -36,6 +36,20 @@ pub struct Request {
     pub endpoint: &'static str,
     pub body: Value,
 }
+#[cfg(all(unix, feature = "https"))]
+impl Request {
+    pub(crate) fn ollama_context(&mut self, tokens: u32) -> Result<()> {
+        if tokens == 0 || self.endpoint != "http://127.0.0.1:11434/api/chat" {
+            return Err(Fault::Restricted);
+        }
+        self.body
+            .get_mut("options")
+            .and_then(Value::as_object_mut)
+            .ok_or(Fault::Invalid)?
+            .insert("num_ctx".into(), json!(tokens));
+        Ok(())
+    }
+}
 impl Provider {
     #[cfg(any(test, unix))]
     fn content<'a>(&self, doc: &'a Value) -> Result<&'a str> {

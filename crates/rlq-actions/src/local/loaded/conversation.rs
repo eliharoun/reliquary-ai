@@ -34,6 +34,26 @@ fn bounded_desktop_prompts() {
 }
 
 impl DesktopLoaded {
+    pub(super) fn verified_tag(&self, cx: &Context) -> Result<&str> {
+        let Target::Ollama { tag, manifest } = &self.target else {
+            return Err(Fault::Restricted);
+        };
+        let import = tag
+            .strip_prefix("reliquary/")
+            .and_then(|s| s.strip_suffix(":latest"))
+            .ok_or(Fault::Invalid)?;
+        let id = records::id(import).map_err(|_| Fault::Invalid)?;
+        self.verify_current(cx)?;
+        if ollama::port() != 11434 || tested_cli(Mode::Ollama) != Some("0.35.1") {
+            return Err(Fault::Unsupported);
+        }
+        self.root.require_local_write()?;
+        ollama::chat::running(id, tag, manifest, self.context)?;
+        self.verify_current(cx)?;
+        self.root.require_local_write()?;
+        Ok(tag)
+    }
+
     pub fn start_chat(
         self,
         cx: &Context,
@@ -84,23 +104,7 @@ impl DesktopConversation {
 
     fn verify(&self, cx: &Context) -> Result<&str> {
         self.check_time()?;
-        let p = &self.proof;
-        let Target::Ollama { tag, manifest } = &p.target else {
-            return Err(Fault::Restricted);
-        };
-        let import = tag
-            .strip_prefix("reliquary/")
-            .and_then(|s| s.strip_suffix(":latest"))
-            .ok_or(Fault::Invalid)?;
-        let id = records::id(import).map_err(|_| Fault::Invalid)?;
-        p.verify_current(cx)?;
-        if ollama::port() != 11434 || tested_cli(Mode::Ollama) != Some("0.35.1") {
-            return Err(Fault::Unsupported);
-        }
-        p.root.require_local_write()?;
-        ollama::chat::running(id, tag, manifest, p.context)?;
-        p.verify_current(cx)?;
-        p.root.require_local_write()?;
+        let tag = self.proof.verified_tag(cx)?;
         self.check_time()?;
         Ok(tag)
     }

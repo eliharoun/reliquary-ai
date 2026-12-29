@@ -95,9 +95,20 @@ def memory_server(row, loaded=False, *, chat=False):
             if not self.api(endpoints):
                 return
             length = int(self.headers["Content-Length"])
-            assert 0 < length < 4096
+            assert 0 < length < (65536 if self.path == "/api/chat" and self.server.answers else 4096)
             body = json.loads(self.rfile.read(length))
             if self.path == "/api/chat":
+                if self.server.answers:
+                    assert self.server.loaded and body["model"] == row["model"] and body["stream"] is False
+                    assert body["options"] == dict(num_ctx=row["context_length"], temperature=0)
+                    assert body["format"] and set(body) == {"model", "stream", "messages", "options", "format"}
+                    self.server.asks.append(body)
+                    answer = self.server.answers.pop(0)
+                    message = dict(role="assistant", content=json.dumps(answer), thinking="hidden-sentinel")
+                    if self.server.mode == "ask-changed":
+                        self.server.mode = "digest"
+                    self.reply(dict(model=row["model"], done=True, done_reason="stop", message=message))
+                    return
                 assert self.server.loaded and body["model"] == row["model"] and body["stream"] is True
                 assert body["options"] == dict(num_ctx=row["context_length"])
                 self.server.chats.append(body)
@@ -145,6 +156,7 @@ def memory_server(row, loaded=False, *, chat=False):
 
     with Listener(("127.0.0.1", 11434), Handler) as server:
         server.calls, server.posts, server.chats = [], [], []
+        server.asks, server.answers = [], []
         server.loaded, server.transitioned = loaded, False
         server.lingering = 0
         server.mode, server.during = "valid", None
@@ -207,7 +219,7 @@ def exercise(root):
                 ["target/debug/examples/gallery"], env=child_env,
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
             ) as worker:
-                def send(op, *, refuse=False, metadata=False, post=False, mutation=False, **fields):
+                def send(op, *, refuse=False, metadata=False, post=False, mutation=False, asks=0, **fields):
                     before, count, posts = snapshot(), len(server.calls), len(server.posts)
                     worker.stdin.write((json.dumps(dict(op=op, **fields)) + "\n").encode())
                     turn = op == "ollamaturn" and not refuse
@@ -216,7 +228,7 @@ def exercise(root):
                         assert select.select([worker.stdout], [], [], 15)[0], (op, server.mode)
                         line = worker.stdout.readline().decode()
                         assert "hidden-sentinel" not in line and "private-prompt" not in line
-                        if op in ("ollamamemory", "ollamachat", "ollamaend", "ollamaturn"):
+                        if op in ("ollamamemory", "ollamachat", "ollamaend", "ollamaturn", "ollamaask"):
                             assert str(root) not in line and row["digest"] not in line
                         reply = json.loads(line)
                         if "delta" not in reply:
@@ -228,8 +240,20 @@ def exercise(root):
                     calls = server.calls[count:]
                     assert len(server.posts) == posts + int(post), (op, server.mode, calls)
                     assert calls.count("/api/generate") == int(post)
-                    assert calls.count("/api/chat") == int(turn)
-                    if turn:
+                    assert calls.count("/api/chat") == int(turn) + asks, (op, server.mode, calls)
+                    if asks:
+                        assert not server.answers
+                        start = 0
+                        for i, endpoint in enumerate(calls):
+                            if endpoint == "/api/chat":
+                                # Between two prompts the previous post-check
+                                # and next pre-check must both be present.
+                                assert all(calls[start:i].count(path) == (2 if start else 1)
+                                           for path in INVENTORY), calls
+                                start = i + 1
+                        if not refuse:
+                            assert all(calls[start:].count(path) == 1 for path in INVENTORY), calls
+                    elif turn:
                         assert "".join(parts) == "Synthetic reply"
                         assert set(calls[:calls.index("/api/chat")]) == INVENTORY
                     elif not metadata and not post:
@@ -292,6 +316,8 @@ def exercise(root):
                 if offline:
                     inquiry()
                     spent(drive)
+                    send("ollamaask", **binding, id=drive, prompt="private-prompt", scope="question",
+                         confirmation="ASK " + ADDRESS, refuse=True)
                     send("ollamaend", **binding, id=drive, refuse=True)
                     worker.stdin.close()
                     assert worker.wait(timeout=10) == 0
@@ -363,6 +389,8 @@ def exercise(root):
                 # A new local review cannot inherit replaced trust from a chat.
                 held = root / "revoked"
                 manifest = store / "manifests/registry.ollama.ai/reliquary" / model / "latest"
+                from gallery_ask import exercise as ask
+                ask(root, server, send, inquiry, ticket, binding, context, pin, manifest)
                 for target in (pin, manifest):
                     session = start(inquiry())
                     target.rename(held)
@@ -462,4 +490,4 @@ def exercise(root):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         exercise(Path(tmp).resolve())
-    print("Gallery Ollama load, unload, state rechecks, chat handoff, trust and replay passed")
+    print("Gallery Ollama load, unload, chat handoff, scoped Ask, trust and replay passed")

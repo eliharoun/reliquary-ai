@@ -81,6 +81,15 @@ enum Request {
         confirmation: String,
     },
     #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    Ollamaask {
+        id: String,
+        drive: String,
+        model: String,
+        prompt: String,
+        scope: String,
+        confirmation: String,
+    },
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
     Ollamachat {
         id: String,
         drive: String,
@@ -812,6 +821,27 @@ impl Session {
                 self.active_model_context(&drive, &model)?;
                 self.inquiry = Some(token);
                 return Ok(report);
+            }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+            Request::Ollamaask {
+                id,
+                drive,
+                model,
+                prompt,
+                scope,
+                confirmation,
+            } => {
+                let cx = self.active_model_context(&drive, &model)?;
+                let (next, result) = inquiry.ok_or(Fault::Replay)?.ask(
+                    &cx,
+                    (&id, &drive, &model),
+                    &prompt,
+                    &scope,
+                    &confirmation,
+                )?;
+                self.active_model_context(&drive, &model)?;
+                self.inquiry = Some(next);
+                return Ok(result);
             }
             #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
             Request::Ollamachat {

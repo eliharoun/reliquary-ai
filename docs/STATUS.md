@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.4 • Ask a verified loaded Ollama import from the Mac gallery · 29 December 2026
+
+D625 adds Ask Ollama to provider and load results in the Apple silicon gallery, updates the action, worker, native bridge, English controls, guides and tests. Signed Ollama with generated weights passed the ordinary question, fresh chat and unload sequence. The full native suite passed with scripted inventory, literal markup, chat and memory. Worker tests passed scope, replay, changed inputs, service mismatch, refusal of apply, six-step limit and no mutation. Live Chrome and CLI checks, both local ask provider contracts, 58 Node tests, formatting, Clippy, cargo-deny, policy, schemas, language and diff checks exited 0. Locked workspace passed 472 with 45 ignored. Live inventory reasoning, representative third-party weights, hosted CI and gates remain pending.
+
 ## 4.4 • Preserve the loaded Ollama context across local ask requests · 29 December 2026
 
 D624 updates helper selection and requests, test weights, live gallery and local ask checks, runtime and integration guides. The signed Ollama 0.35.1 trial reproduced an unrequested switch from 512 to 4096 tokens. With the fix, the generated model answered the JSON request without inventory access, retained 512 tokens and unloaded. Chrome, terminal and native Mac checks passed. Ollama and LM Studio contract tests passed, including changed context before retry. Locked workspace passed 471 with 45 ignored. Formatting, Clippy, cargo-deny, schemas, policy, language and diff checks exited 0. The public SmolLM2 metadata and size preview passed without downloading weights. Third-party inference, installed LM Studio, hosted CI and gates remain pending.
@@ -1229,7 +1233,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-### Engineering review through D624
+### Engineering review through D625
 
 All four acceptance gates remain open. The following describes the local development branch. See [ordered tasks](BUILD.md) and [qualification cases](ACCEPTANCE.md) for the full requirements.
 
@@ -1240,7 +1244,7 @@ All four acceptance gates remain open. The following describes the local develop
 | 3 • Simpler use | Plan storage, manage packs and transfer settings, and inspect conversion tools, matrices and candidate outputs offline. | Finish bounded sizing, conversion and sealing with verified tools. Exercise live switching, sustained transfers, sleep and clock changes, accessibility and five independent usability sessions. |
 | 4 • Agents | Inspect and stop jobs, review provider metadata, ask a loaded local model and preview comparisons. | Finish live routing and approved helper and comparison runs. Demonstrate both clients with loaded providers and pass the 100-case CPU evaluation three consecutive times. |
 
-The [live Ollama trial](RUNTIME.md#live-ollama-smoke-test-on-apple-silicon) passed with a generated two-layer model, the installed signed provider, the CLI and the native Mac gallery. It used a disposable vault and no external downloads. Chrome also used the same loaded tag with history disabled and with an explicitly approved local save. A structured ask with inventory disabled returned a valid JSON answer and retained the 512-token loaded context. Next run the provider workflow on representative open weights. Real-world language quality and bundled offline generation require separate evidence.
+The [live Ollama trial](RUNTIME.md#live-ollama-smoke-test-on-apple-silicon) passed with a generated two-layer model, the installed signed provider, the CLI and the native Mac gallery. It used a disposable vault and no external downloads. Chrome also used the same loaded tag with history disabled and with an explicitly approved local save. The CLI and gallery each returned a structured answer with inventory disabled and retained the 512-token context. The native window also showed the read-only inspection list with a scripted service. Next run the provider workflow on representative open weights. Real-world language quality and bundled offline generation require separate evidence.
 
 ### Earlier detailed review
 

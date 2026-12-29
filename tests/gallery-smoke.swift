@@ -486,6 +486,33 @@ func smoke(_ host: Host) {
       await review()
       confirm('LOAD')
       await expectResult(true)
+      {
+        const inspect=expectedReply!=='A'
+        click('.ollamaAsk')
+        await wait(()=>one('.ollamaAskReview'))
+        const inventory=one('.ollamaAskInventory')
+        const send=one('.ollamaAskSend')
+        const typed=one('.ollamaAskConfirmation')
+        if(document.activeElement!==one('.ollamaAskCancel')||inventory.checked||typed.value||!send.disabled)
+          throw Error('Ask must begin with no inventory permission or confirmation')
+        enter('.ollamaAskPrompt','sample')
+        enter('.ollamaAskConfirmation','ASK '+address)
+        if(send.disabled)throw Error('ordinary question refused')
+        inventory.click()
+        if(!send.disabled)throw Error('inventory inherited question consent')
+        enter('.ollamaAskConfirmation','INVENTORY '+address)
+        if(send.disabled)throw Error('inventory confirmation refused')
+        if(!inspect){
+          inventory.click()
+          if(!send.disabled)throw Error('question inherited inventory consent')
+          enter('.ollamaAskConfirmation','ASK '+address)
+        }
+        click('.ollamaAskSend')
+        await wait(()=>one('.ollamaAskResult')||one('.ollamaAskError'))
+        if(one('.ollamaAskText')?.textContent!==(inspect?'<b>only text</b>':'A')||one('.ollamaAskText b')||
+          document.querySelectorAll('.ollamaAskInspection').length!==(inspect?1:0)||!one('.ollamaMemoryManage'))
+          throw Error('unexpected Ask result')
+      }
       click('.ollamaChat')
       await wait(()=>one('.ollamaChatReview'))
       if(document.activeElement!==one('.ollamaChatCancel')||!one('.ollamaChatStart').disabled)
@@ -517,8 +544,8 @@ func smoke(_ host: Host) {
         host.process.waitUntilExit()
         guard host.process.terminationStatus == 0, picks == 2,
           observedOperations == ["list", "discoverfolder", "providercheck", "cancel",
-            "discoverfolder", "providercheck", "ollamamemory", "ollamachat", "ollamaturn",
-            "ollamaend", "ollamamemory", "cancel"]
+            "discoverfolder", "providercheck", "ollamamemory", "ollamaask",
+            "ollamachat", "ollamaturn", "ollamaend", "ollamamemory", "cancel"]
         else { print(observedOperations); exit(10) }
         print("Ollama load, private turn, end and separate unload consent passed")
         exit(0)

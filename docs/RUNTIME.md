@@ -266,6 +266,12 @@ Accept a nonblank prompt of at most 8,192 UTF-8 bytes. Permit tab and line feed 
 
 With the tested CLI present and port 11434 unused, run `python3 -B tests/gallery_chat.py` against the ordinary HTTPS gallery worker. Set `RLQ_CHAT_SMOKE=1` for the native window test. Both use test-owned listeners and synthetic replies. Neither qualifies actual generation.
 
+### Ask Ollama from the Mac gallery
+
+[Ask Ollama](guides/INTEGRATIONS.md#ask-one-question-in-the-mac-gallery) consumes the same single-use review as chat or memory management. It accepts one question of up to 2,000 Unicode scalar values. Reject input that would change under helper text cleaning. The user chooses either a question alone or read-only inventory access. Changing that choice clears the typed confirmation. A successful response offers a new review for chat or memory management. Failure, cancellation and replay confer no new access.
+
+The live generated model trial tests a question without inventory access. The gallery memory test uses a scripted provider for both scopes, invalid requests, stale pins, service changes, denied operations and the six-step limit. Its native smoke test also checks a model listing and literal display of markup in the answer.
+
 ### Terminal and browser chat with a loaded Ollama tag
 
 On Apple Silicon with HTTPS enabled and the tested CLI installed, use an interactive terminal. Replace MODEL, STORE and ID with the confirmed model selector, absolute private Ollama models directory and import operation UUID. Check that the service already has this exact local tag loaded with the requested context. Verify the service and store independently.

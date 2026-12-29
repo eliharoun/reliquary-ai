@@ -277,12 +277,7 @@ impl Context {
                 // An omitted num_ctx can cause Ollama to reload a small
                 // resident model with its larger service-wide default.
                 if let Some(context) = verify_provider()? {
-                    request
-                        .body
-                        .get_mut("options")
-                        .and_then(Value::as_object_mut)
-                        .ok_or(Fault::Invalid)?
-                        .insert("num_ctx".into(), json!(context));
+                    request.ollama_context(context.get())?;
                 }
                 let bytes =
                     exchange(request.endpoint, Some(&request.body)).map_err(|_| Fault::Offline)?;

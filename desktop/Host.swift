@@ -907,6 +907,12 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       }
     }
     if ["cancel", "approve", "list"].contains(op) { folder = nil }
+    if op == "ollamaask" {
+      guard Set(request.keys) == ["op", "id", "drive", "model", "prompt", "scope", "confirmation"] else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+    }
     if op == "ollamachat" || op == "ollamaturn" {
       let field = op == "ollamachat" ? "confirmation" : "prompt"
       guard Set(request.keys) == ["op", "id", "drive", "model", field] else {

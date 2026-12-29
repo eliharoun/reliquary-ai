@@ -163,6 +163,7 @@ function showProviderReport(model, {engine, mode, report, inquiry}, candidate, e
       inquiry ? button(w.providerLoaded, review, 'providerLoaded') : null,
       chat ? button(w.ollamaManage, () => ollamaMemoryReview(model, candidate, inputs.context, inquiry, adjust),
         'ollamaMemoryManage') : null,
+      chat ? ollamaAskButton(model, candidate, inputs.context, inquiry, adjust) : null,
       chat ? button(w.ollamaChatTitle, () => ollamaChatReview(model, candidate, inputs.context, inquiry, adjust),
         'ollamaChat') : null))
 }

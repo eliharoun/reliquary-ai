@@ -1004,8 +1004,45 @@ test('private cache review binds the original, target, signer, action and destin
 
 import {ollamaContinuationMatches, providerLoadedMatches, providerMatches, runMatches} from '../desktop/run-check.mjs'
 import {canImportOllama, ollamaImportMatches, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
-import {canChatOllama, ollamaEndMatches, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
+import {canChatOllama, ollamaAskMatches, ollamaAskPhrase, ollamaAskValid, ollamaEndMatches, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
   ollamaSessionMatches, ollamaStream} from '../desktop/ollama-chat.mjs'
+
+test('Ask requires scope-specific approval and a bounded single-line question', () => {
+  assert.equal(ollamaAskPhrase('question'), 'ASK 127.0.0.1:11434')
+  assert.equal(ollamaAskPhrase('inventory'), 'INVENTORY 127.0.0.1:11434')
+  for (const invalid of ['chat', 'all', '', null, '__proto__']) assert.equal(ollamaAskPhrase(invalid), null)
+  assert.ok(ollamaAskValid('🌗'.repeat(2000)))
+  assert.ok(ollamaAskValid('模型é'))
+  for (const invalid of ['', null, 1, '  ', '🌗'.repeat(2001), '\ud800', '\udfff'])
+    assert.equal(ollamaAskValid(invalid),false)
+  for (const code of [0,9,10,13,31,127,159,0x061c,0x200e,0x200f,0x2028,0x2029,0x202e,0x2066,0x2069])
+    assert.equal(ollamaAskValid('a'+String.fromCodePoint(code)+'b'),false)
+})
+
+test('Ask binds a fresh review to one scope and rejects added capabilities or hidden inspections', () => {
+  const id = '0193a000-1111-7000-8000-1111ccdd1234'
+  const inquiry = {id:id.replace('1234','abcd'),address:'127.0.0.1:11434'}
+  const fields = {drive:'vault',model:'model',id,context:512,scope:'question'}
+  const base = {id,vault_id:'vault',model_id:'model',context:512,history:false,inquiry,
+    kind:'answer',scope:'question',text:'<script>untrusted text</script>',inspections:[]}
+  const valid = (change, request=fields) => ollamaAskMatches({...base,...change},request)
+  assert.ok(valid({}))
+  assert.ok(valid({kind:'question'}))
+  assert.ok(valid({kind:'limit',text:''}))
+  for (const change of [{history:true},{vault_id:'wrong'},{model_id:'wrong'},{context:513},{id:inquiry.id},
+    {inquiry:{...inquiry,id}},{inquiry:{...inquiry,address:'127.0.0.1:1234'}},{inquiry:{...inquiry,token:'x'}},
+    {execution:false},{prompt:'secret'},{kind:'limit'},{kind:'action'},{text:''},{text:' '},{text:'a\nb'},
+    {text:'\u202e'},{text:'x'.repeat(2001)},{scope:'inventory'},{inspections:['list_models']},{inspections:null}])
+    assert.equal(valid(change),false)
+  const scope = 'inventory', request = {...fields,scope}
+  for (const action of ['list_models','list_drives','check_fit','plan_check','plan_remove','plan_set','plan_shrink'])
+    assert.ok(valid({scope,inspections:Array(6).fill(action)},request))
+  for (const inspections of [Array(7).fill('check_fit'),['plan_add'],['approve'],['get_log'],['__proto__'],
+    ['constructor'],[null],[['list_models']],[{action:'list_drives'}],'list_drives'])
+    assert.equal(valid({scope,inspections},request),false)
+  assert.equal(valid({scope:'all'},{...fields,scope:'all'}),false)
+  assert.equal(ollamaAskMatches(null,fields),false)
+})
 
 test('ending a chat consumes its current ticket and issues only a fresh memory review', () => {
   const first = '0193a000-1111-7000-8000-1111ccdd1234'
