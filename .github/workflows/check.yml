@@ -101,6 +101,7 @@ jobs:
         run: |
           cargo build --offline --locked -p rlq-actions --example gallery --features https
           python3 -B tests/diagnostic_native.py
+          python3 -B tests/serving_native.py
           python3 -B tests/sizing_native.py
           python3 -B tests/quantize_native.py
           node --test tests/gallery.mjs

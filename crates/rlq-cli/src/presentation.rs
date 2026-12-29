@@ -753,7 +753,7 @@ fn summary(p: &Plan) -> String {
     rows.push(t("plan-details"));
     rows.join("\n")
 }
-fn diagnostic(data: &Value) -> String {
+fn runtime_review(data: &Value, serving: bool) -> String {
     let mut rows = vec![];
     let fields: &[(&str, &str)] =
         if let Some(passed) = data.get("chat_passed").and_then(Value::as_bool) {
@@ -768,8 +768,46 @@ fn diagnostic(data: &Value) -> String {
                 ("diagnostic-rate", "/measured_millitokens_per_second"),
             ]
         } else {
-            rows.push(t("diagnostic-review"));
-            rows.push(t("diagnostic-effects"));
+            if serving {
+                rows.push(t("serve-review"));
+                rows.push(t("serve-effects"));
+                if data.pointer("/routing/context_warning") == Some(&Value::Bool(true)) {
+                    rows.push(t("serve-short"));
+                }
+                for (key, path) in [
+                    ("ask-client", "/routing/client"),
+                    ("client-version", "/client_image/version"),
+                    ("serve-team", "/client_image/team"),
+                    ("serve-identifier", "/client_image/identifier"),
+                    ("serve-digest", "/client_image/sha256"),
+                    ("serve-image-size", "/client_image/bytes"),
+                    ("serve-address", "/address"),
+                    ("gateway-port", "/port"),
+                    ("serve-timeout", "/timeout_seconds"),
+                    ("model-name", "/model"),
+                    ("serve-credential", "/routing/credential_variable"),
+                ] {
+                    if let Some(value) = data.pointer(path) {
+                        match value {
+                            Value::String(s) => field(&mut rows, key, s),
+                            Value::Number(n) => field(&mut rows, key, &n.to_string()),
+                            _ => (),
+                        }
+                    }
+                }
+                for (key, path) in [
+                    ("serve-arguments", "/routing/arguments"),
+                    ("serve-environment", "/routing/child_environment"),
+                ] {
+                    if let Some(value) = data.pointer(path) {
+                        rows.push(t(key));
+                        rows.push(safe_json(value));
+                    }
+                }
+            } else {
+                rows.push(t("diagnostic-review"));
+                rows.push(t("diagnostic-effects"));
+            }
             &[
                 ("backup-content", "/content_id"),
                 ("fit-context", "/inputs/context"),
@@ -813,10 +851,20 @@ fn diagnostic(data: &Value) -> String {
 }
 
 pub(super) fn render(data: &Value, details: bool) -> String {
-    let mut out = if data.get("action").and_then(Value::as_str) == Some("diagnostic.chat-v1")
+    let mut out = if data.get("action").and_then(Value::as_str) == Some("serve.text-v1") {
+        if let Some(reply) = data.get("reply").and_then(Value::as_str) {
+            let mut result = t("serve-reply");
+            for line in reply.split('\n') {
+                result.push_str("\n  ");
+                result.push_str(&safe(line));
+            }
+            return result;
+        }
+        runtime_review(data, true)
+    } else if data.get("action").and_then(Value::as_str) == Some("diagnostic.chat-v1")
         || (data.get("plan_hash").is_some() && data.get("chat_passed").is_some())
     {
-        diagnostic(data)
+        runtime_review(data, false)
     } else if data.get("default_vault").is_some() {
         settings_text(data)
     } else if data.get("plan_hash").is_some() {

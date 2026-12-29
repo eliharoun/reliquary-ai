@@ -120,6 +120,31 @@ export function diagnosticReceiptMatches(result, {drive, model}) {
     typeof result.chat_passed === 'boolean'
 }
 
+function servingPromptValid(prompt) {
+  return typeof prompt === 'string' && prompt.length <= 4096 && !!prompt.trim() &&
+    !/[\p{Cc}\p{Cs}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u.test(prompt) &&
+    new TextEncoder().encode(prompt).length <= 4096
+}
+
+// Request a fresh native review. The renderer cannot supply an approval,
+// executable, credential, address, port, recording preference or command line.
+export function servingFields(result, selection, client, prompt) {
+  if (!result?.client_preview || !['codex','claude-code'].includes(client) ||
+      !servingPromptValid(prompt)) return null
+  const fields = diagnosticFields(result, selection)
+  return fields ? {...fields, client, prompt} : null
+}
+
+export function servingReceiptMatches(result, {drive, model, client}) {
+  return isInquiryId(drive) && isInquiryId(model) && ['codex','claude-code'].includes(client) &&
+    result?.drive === drive && result.model === model && result.client === client &&
+    Object.keys(result).length === 5 && typeof result.plan_hash === 'string' &&
+    /^[a-f0-9]{64}$/.test(result.plan_hash) && typeof result.answer === 'string' &&
+    result.answer.length <= 1048576 && !!result.answer.trim() &&
+    !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\p{Cs}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(result.answer) &&
+    new TextEncoder().encode(result.answer).length <= 1048576
+}
+
 export function providerLoadedMatches(reply, {id, drive, model, engine, context, followup}) {
   if (followup !== undefined) {
     const next = reply?.inquiry
@@ -311,9 +336,83 @@ function showRunCheck(drive, model, data, fields, edit) {
         el('p', 'muted', w.diagnosticScope)), actions(close()))
     }, 'reviewDiagnostic', 'arrow')
     section.append(el('section', 'workItem', el('p', '', w.diagnosticExplain), actions(review)))
+    if (preview) {
+      const open = button(w.reviewServing, () => {
+        if (!busy && dialog.open && open.isConnected)
+          servingForm(drive, model, data, fields, () => showRunCheck(drive, model, data, fields, edit))
+      }, 'reviewServing', 'arrow')
+      section.append(el('section', 'workItem', el('p', '', w.servingExplain), actions(open)))
+    }
   }
   sheet(w.runCheck, section, raw(w.technical, row), actions(close(),
     button(w.adjust, edit, 'runAdjust'),
     ['too_large','unsupported'].includes(status) ? button(w.memoryFit, () => memoryReview(model)) : null,
     inputs ? button(w.runtimeInventory, () => runtimeInventory(drive)) : null))
+}
+
+function servingForm(drive, model, data, selection, back) {
+  const current = () => active === drive && drive.id === selection.drive &&
+    model.id === selection.model && model.confirmed === true
+  if (!current()) return problem('PLAN_CHANGED')
+  const client = el('select', 'rename servingClient')
+  for (const [id, label] of [['',w.servingChoose],['codex',w.clientCodex],['claude-code',w.clientClaude]]) {
+    const option = el('option', '', label)
+    option.value = id
+    client.append(option)
+  }
+  const prompt = el('textarea', 'servingPrompt')
+  prompt.rows = 3
+  prompt.autocomplete = 'off'
+  prompt.autocapitalize = 'off'
+  prompt.setAttribute('autocorrect', 'off')
+  prompt.spellcheck = false
+  const hint = el('p', 'muted', w.servingHint)
+  hint.id = 'servingHint'
+  const error = el('p', 'error')
+  error.id = 'servingError'
+  error.role = 'alert'
+  prompt.setAttribute('aria-describedby', 'servingHint servingError')
+  const clear = () => {
+    prompt.value = ''
+    dialog.removeEventListener('close', clear)
+  }
+  const review = primary(w.servingReview, async () => {
+    if (busy || !dialog.open || !review.isConnected || review.disabled) return
+    const fields = servingFields(data, selection, client.value, prompt.value)
+    clear()
+    if (!current() || !fields) return problem('PLAN_CHANGED')
+    const stop = interruptButton(true)
+    stop.classList.add('stopServing')
+    stop.textContent = w.stopServing
+    const status = el('div', 'progress', w.servingWorking, el('progress', ''))
+    status.role = 'status'
+    sheet(w.reviewServing, status, actions(stop))
+    const result = await request('servetext', fields, null)
+    if (!dialog.open || !status.isConnected) return
+    if (!current()) return problem('PLAN_CHANGED')
+    if (result === false) return back()
+    if (stop.disabled) return sheet(w.reviewServing, el('p', '', w.servingStopped), actions(close()))
+    if (!servingReceiptMatches(result, fields)) return problem('CHECK_INCOMPLETE')
+    const answer = el('div', 'servingAnswer', result.answer)
+    answer.dir = 'auto'
+    dialog.addEventListener('close', () => answer.replaceChildren(), {once:true})
+    sheet(w.servingReply, modelInfo(model),
+      el('section', 'workItem', el('h3', '', fields.client === 'codex' ? w.clientCodex : w.clientClaude), answer),
+      fact(w.diagnosticDigest, result.plan_hash), el('p', 'muted', w.servingForget), actions(close()))
+  })
+  review.classList.add('servingReview')
+  const update = () => {
+    const valid = servingPromptValid(prompt.value)
+    const invalid = !!prompt.value && !valid
+    prompt.setAttribute('aria-invalid', String(invalid))
+    error.textContent = invalid ? w.servingInvalid : ''
+    review.disabled = !valid || !client.value
+  }
+  client.onchange = prompt.oninput = update
+  update()
+  dialog.addEventListener('close', clear, {once:true})
+  sheet(w.reviewServing, modelInfo(model), el('p', '', w.servingScope),
+    el('label', '', w.servingClient, client), el('label', '', w.servingPrompt, prompt), hint, error,
+    actions(button(w.back, () => { clear(); back() }), review))
+  client.focus({preventScroll:true})
 }

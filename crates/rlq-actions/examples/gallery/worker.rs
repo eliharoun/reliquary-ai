@@ -56,6 +56,18 @@ enum Request {
         inputs: String,
         manifest: String,
     },
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    Servetext {
+        client: String,
+        prompt: String,
+        drive: String,
+        model: String,
+        context: u32,
+        version: String,
+        key: String,
+        inputs: String,
+        manifest: String,
+    },
     Runcheck {
         drive: String,
         model: String,
@@ -754,6 +766,51 @@ impl Session {
                     Some(receipt) => json!(receipt),
                     None => Value::Bool(false),
                 });
+            }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+            Request::Servetext {
+                drive,
+                model,
+                client,
+                prompt,
+                context,
+                version,
+                key,
+                inputs,
+                manifest,
+            } => {
+                validate_gallery_prompt(&prompt)?;
+                let selection = ServingSelection {
+                    client: Client::parse(&client)?,
+                    port: None,
+                    context,
+                    version,
+                    verification_key: key,
+                };
+                let review = self
+                    .active_model_context(&drive, &model)?
+                    .review_serving(&drive, &model, selection)?;
+                self.connected_context(&drive)?;
+                let value = |pointer: &str| {
+                    review
+                        .plan()
+                        .pointer(pointer)
+                        .and_then(Value::as_str)
+                        .ok_or(Fault::Changed)
+                };
+                if value("/inputs/inputs_sha256")? != inputs
+                    || value("/runtime/manifest_sha256")? != manifest
+                {
+                    return Err(Fault::Changed);
+                }
+                let plan_hash = value("/plan_hash")?.to_owned();
+                let Some(answer) = review.approve_native(&prompt)? else {
+                    return Ok(Value::Bool(false));
+                };
+                self.active_model_context(&drive, &model)?;
+                return Ok(
+                    json!({ "drive":drive,"model":model,"client":client,"plan_hash":plan_hash,"answer":answer }),
+                );
             }
             Request::Runcheck {
                 drive,

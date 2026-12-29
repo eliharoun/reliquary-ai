@@ -367,6 +367,31 @@ impl ServingReview {
         live: &(dyn Fn() -> bool + Sync),
         prompt: &str,
     ) -> Result<String> {
+        if self.cx.caller != "cli" {
+            return Err(Fault::Restricted);
+        }
+        self.run_approved(displayed, allow, live, prompt)
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(super) fn is_desktop_review(&self) -> bool {
+        self.cx.caller == "desktop"
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(super) fn expired(&self) -> bool {
+        self.approval
+            .confirm(&self.approval.hash, true, Timestamp::now().as_second())
+            .is_err()
+    }
+
+    pub(super) fn run_approved(
+        self,
+        displayed: &str,
+        allow: bool,
+        live: &(dyn Fn() -> bool + Sync),
+        prompt: &str,
+    ) -> Result<String> {
         self.approval
             .confirm(displayed, allow, Timestamp::now().as_second())?;
         if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {

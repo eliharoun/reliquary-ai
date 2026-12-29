@@ -1013,6 +1013,12 @@ func smoke(_ host: Host) {
           inputs:'a'.repeat(64),manifest:'b'.repeat(64),...extra})
         if(denial.error!=='INVALID_INPUT')throw Error('invalid native diagnostic fields forwarded')
       }
+      for(const extra of [{serve:'true'},{port:'9000'},{client:'other'},{prompt:' '},{prompt:'é'.repeat(2049)}]){
+        const denial=await window.webkit.messageHandlers.library.postMessage({
+          op:'servetext',drive:modelID,model:modelID,key:publicKey,context:'512',version:'v1.10.0',
+          client:'codex',prompt:'fixture',inputs:'a'.repeat(64),manifest:'b'.repeat(64),...extra})
+        if(denial.error!=='INVALID_INPUT')throw Error('invalid native serving fields forwarded')
+      }
       click('.cover')
       click('.runCheck')
       await wait(()=>one('.runTokens'))
@@ -1028,7 +1034,7 @@ func smoke(_ host: Host) {
         if(!routes?.includes('http://127.0.0.1:8642/v1/') || !routes.includes('Claude Code') ||
            !routes.includes('Codex') || one('.clientPreview a'))
           throw Error('missing or actionable client preview')
-        if(one('.reviewDiagnostic')||!report.includes(modelID)||one('dialog').textContent.includes(publicKey))
+        if(one('.reviewDiagnostic')||one('.reviewServing')||!report.includes(modelID)||one('dialog').textContent.includes(publicKey))
           throw Error('incorrect signed report identity')
         if(expected){
           if(!report.includes(expected+' · macos-arm64-metal')||!report.includes('512')||
@@ -1041,13 +1047,32 @@ func smoke(_ host: Host) {
         }else if(one('.runtimeQualification')||!report.includes('No eligible runtime matched v0.0.1')||report.includes('macos-arm64-metal'))
           throw Error('missing pin substituted')
       }
+      for(const client of ['codex','claude-code']){
+        await window.smokeServing(modelID, publicKey)
+        await wait(()=>one('.reviewServing'))
+        click('.reviewServing')
+        const submit=one('.servingReview'), prompt=one('.servingPrompt'), picker=one('.servingClient')
+        if(!submit.disabled||prompt.value||picker.value)throw Error('unexpected initial selection')
+        picker.value=client
+        picker.dispatchEvent(new Event('change'))
+        for(const text of [' ','é'.repeat(2049),'untrusted fixture question']){
+          prompt.value=text
+          prompt.dispatchEvent(new Event('input'))
+          if(submit.disabled===text.startsWith('untrusted'))throw Error('prompt validation')
+        }
+        submit.click()
+        await wait(()=>one('dialog').textContent.includes('SOURCE_RESTRICTED'))
+        if(prompt.value || one('.servingAnswer') || one('dialog').textContent.includes('untrusted fixture'))
+          throw Error('retained prompt or unsolicited answer')
+      }
       """, arguments: ["modelID": CommandLine.arguments[3], "publicKey": CommandLine.arguments[4]]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
         guard host.process.terminationStatus == 0, picks == 0,
-          observedOperations == ["list", "runcheck", "runcheck", "runcheck"]
+          observedOperations == ["list", "runcheck", "runcheck", "runcheck",
+                                 "runcheck", "servetext", "runcheck", "servetext"]
         else { print(observedOperations); exit(10) }
-        print("Signed runtime selection in the offline window passed")
+        print("Signed runtime selection and refused client turns in the offline window passed")
         exit(0)
     }
     return

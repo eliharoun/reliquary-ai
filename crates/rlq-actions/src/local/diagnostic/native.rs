@@ -288,3 +288,122 @@ fn diagnostic_gallery_pipe_loss() -> std::result::Result<(), Box<dyn std::error:
     }
     Ok(())
 }
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ServeDecision {
+    challenge: String,
+    plan_hash: String,
+    serve: bool,
+}
+
+fn serve_decision(bytes: &[u8], challenge: &str, hash: &str) -> Result<()> {
+    let line = bytes
+        .strip_suffix(b"\n")
+        .filter(|s| s.len() < 512 && !s.iter().any(u8::is_ascii_control))
+        .ok_or(Fault::Invalid)?;
+    let reply: ServeDecision = serde_json::from_slice(line).map_err(|_| Fault::Invalid)?;
+    if !reply.serve || reply.challenge != challenge || reply.plan_hash != hash {
+        return Err(Fault::Changed);
+    }
+    Ok(())
+}
+
+pub(super) fn serving_line(
+    plan: &serde_json::Value,
+    prompt: &str,
+    challenge: &str,
+) -> Result<Vec<u8>> {
+    let labels = records::digest(include_bytes!("../../../../../locales/en/serving.json"));
+    serde_json::to_vec(&serde_json::json!({
+        "challenge":challenge,"plan":plan,"labels_sha256":labels,"prompt":prompt
+    }))
+    .map_err(|_| Fault::Invalid)
+}
+
+impl ServingReview {
+    /// Keep the prompt borrowed and immutable across the native sheet and
+    /// execution. Neither the renderer nor the worker protocol supplies a decision.
+    pub fn approve_native(self, prompt: &str) -> Result<Option<String>> {
+        if !self.is_desktop_review()
+            || self
+                .plan()
+                .pointer("/runtime/target")
+                .and_then(|v| v.as_str())
+                != Some("macos-arm64-metal")
+        {
+            return Err(Fault::Restricted);
+        }
+        validate_gallery_prompt(prompt)?;
+        let owner = GalleryOwner::capture().map_err(|_| Fault::Cancelled)?;
+        let stopped = crate::transfer_cancellation();
+        let live = || !stopped.load(Ordering::Acquire) && owner.live();
+        let challenge = DiagnosticKey::generate()
+            .map_err(|_| Fault::Restricted)?
+            .fingerprint();
+        let line = serving_line(self.plan(), prompt, &challenge)?;
+        let hash = self
+            .plan()
+            .get("plan_hash")
+            .and_then(|v| v.as_str())
+            .ok_or(Fault::Changed)?
+            .to_owned();
+        if !sheet(
+            "--serving-consent",
+            line,
+            &live,
+            || self.expired(),
+            |bytes| serve_decision(bytes, &challenge, &hash),
+        )? {
+            return Ok(None);
+        }
+        self.run_approved(&hash, true, &live, prompt).map(Some)
+    }
+}
+
+pub fn validate_gallery_prompt(prompt: &str) -> Result<()> {
+    if prompt.trim().is_empty() || prompt.len()>4096 || prompt.chars().any(|c| c.is_control() ||
+        matches!(c,'\u{061c}'|'\u{200e}'|'\u{200f}'|'\u{2028}'..='\u{202e}'|'\u{2066}'..='\u{2069}')){
+        return Err(Fault::Invalid);
+    }
+    Ok(())
+}
+
+#[test]
+fn serving_approval_is_distinct_from_other_effects() -> Result<()> {
+    let nonce = "a".repeat(64);
+    let hash = "b".repeat(64);
+    let good = format!(
+        "{}\n",
+        serde_json::json!({"challenge":nonce,"plan_hash":hash,"serve":true})
+    );
+    serve_decision(good.as_bytes(), &nonce, &hash)?;
+    assert!(decision(good.as_bytes(), &nonce, &hash).is_err());
+    assert!(conversion_decision(good.as_bytes(), &nonce, &hash).is_err());
+    for bad in [
+        good.repeat(2),
+        good.replace("serve", "record"),
+        good.replace("serve", "convert"),
+        good.replace(&nonce, &hash),
+        good.replace(&hash, &nonce),
+        good.replace("true", "1"),
+        good.replace("true", "false"),
+        good.replace("true", r#"true,"serve":true"#),
+        good.replace("true", r#"true,"prompt":"new""#),
+        good.replace('\n', "\r\n"),
+    ] {
+        assert!(serve_decision(bad.as_bytes(), &nonce, &hash).is_err());
+    }
+    validate_gallery_prompt(&"é".repeat(2048))?;
+    for bad in [
+        "  ",
+        "a\nb",
+        "a\0b",
+        "a\u{202e}b",
+        "a\u{2028}b",
+        &"é".repeat(2049),
+    ] {
+        assert!(validate_gallery_prompt(bad).is_err());
+    }
+    Ok(())
+}

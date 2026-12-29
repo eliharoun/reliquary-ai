@@ -10,7 +10,7 @@ pub use handoff::diagnostic_worker;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub(super) use native::ask_conversion;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-pub use native::verify_consent_helper;
+pub use native::{validate_gallery_prompt, verify_consent_helper};
 use rlq_engine::supervision::{ReviewedDiagnostic, Watcher};
 use rlq_vault::fsx::{DiagnosticSession, Stamp};
 use std::time::{Duration, Instant};

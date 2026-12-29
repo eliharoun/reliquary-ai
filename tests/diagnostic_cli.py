@@ -62,15 +62,30 @@ def exercise(root, binary):
     blocked = call(*run, "--dry-run", status=10)
     assert blocked["action"] == "diagnostic.chat-v1"
     assert "plan" not in blocked["error"]
+    turns = []
+    for client in ("codex", "claude-code"):
+        preview = ["serve", model, "--for", client]
+        assert call(*preview, "--dry-run")["data"]["routing"]["execution"] is False
+        turn = [*preview, *fields[1:]]
+        turns.append(turn)
+        for extra in (["--yes"], ["--permanently"], ["--port", "0"], ["--apply-plan", "-"]):
+            call(*turn, *extra, status=2)
+        call(*turn, "--dry-run", offline=False, status=2)
+        call(*turn, "--dry-run", path=clone, status=3)
+        call(*turn, status=10)
+        unavailable = call(*turn, "--dry-run", status=10)
+        assert unavailable["action"] == "serve.text-v1"
+        assert "plan" not in unavailable["error"]
     before = snapshot()
     # Terminal presence cannot turn an ineligible selection into a review.
     master, slave = pty.openpty()
     try:
-        result = subprocess.run(
-            [binary, "--plain", "--offline", "--vault", vault, *run],
-            env=env, stdin=slave, stdout=slave, stderr=slave, timeout=30,
-        )
-        assert result.returncode == 10
+        for request in [run, *turns]:
+            result = subprocess.run(
+                [binary, "--plain", "--offline", "--vault", vault, *request],
+                env=env, stdin=slave, stdout=slave, stderr=slave, timeout=30,
+            )
+            assert result.returncode == 10
     finally:
         os.close(master)
         os.close(slave)
@@ -84,4 +99,4 @@ if __name__ == "__main__":
     for alias in ("rlq", "reliquary"):
         with tempfile.TemporaryDirectory() as tmp:
             exercise(Path(tmp).resolve(), Path("target/debug", alias).resolve())
-    print("Both aliases refused unauthorised diagnostic execution and preserved offline previews")
+    print("Both aliases refused unauthorised diagnostic and client execution and preserved offline previews")

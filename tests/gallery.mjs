@@ -1407,7 +1407,7 @@ test('offline readiness only displays results for the selected model, context an
 })
 
 import { qualificationNotes, drillRuntimeMatches } from '../desktop/run-check.mjs'
-import { diagnosticFields, diagnosticReceiptMatches } from '../desktop/run-check.mjs'
+import { diagnosticFields, diagnosticReceiptMatches, servingFields, servingReceiptMatches } from '../desktop/run-check.mjs'
 
 function clientPreview({model_id, inputs}, port = 8642) {
   const origin = 'http://127.0.0.1:' + port
@@ -1462,6 +1462,26 @@ test('native diagnostic review forwards only the exact matched offline selection
   const client_preview = clientPreview(report)
   assert.deepEqual(diagnosticFields({vault_id:drive,report,client_preview}, fields), check({}))
   assert.equal(diagnosticFields({vault_id:drive,report,client_preview:{...client_preview,execution:true}}, fields),null)
+  const result = {vault_id:drive,report,client_preview}
+  const launch = (client,prompt,review=result,selection=fields) =>
+    servingFields(review,selection,client,prompt)
+  for (const client of ['codex','claude-code']) {
+    const prompt = '🌲'.repeat(1024)
+    const selected = {...fields,port:4321,history:true,record:true,plan_hash:'1'.repeat(64)}
+    assert.deepEqual(launch(client,prompt,result,selected), {...check({}),client,prompt})
+    assert.equal(launch(client,prompt + 'x'),null)
+    assert.equal(launch(client,prompt,{vault_id:drive,report}),null)
+    assert.equal(launch(client,prompt,{...result,client_preview:{...client_preview,proven:true}}),null)
+    assert.equal(launch(client,prompt,result,{...fields,model:drive}),null)
+    for (const change of [{target:'linux-arm64-cpu'},{pinned:false},{qualification:'unqualified'},
+      {cache_verified:false,cache_copy_bytes:100,cache_peak_bytes:150},{local_space_sufficient:false}]) {
+      const changed = {...result,report:{...report,runtime:{...runtime,...change}}}
+      assert.equal(launch(client,prompt,changed),null)
+    }
+  }
+  for (const client of ['','claude','Codex','/bin/sh',null]) assert.equal(launch(client,'Hello'),null)
+  for (const text of ['',null,123,'   ','one\ntwo','text\t','text\r','text\u0000','text\u0085',
+    'text\u2028','text\u2029','text\u202e','text\ud800']) assert.equal(launch('codex',text),null)
   for (const change of [{target:'linux-arm64-cpu'},{pinned:false},{qualification:'unqualified'},
       {qualification:'mismatch'},{local_space_sufficient:false},{cache_space_sufficient:false},
       {cache_verified:false,cache_copy_bytes:100,cache_peak_bytes:150},{launch_authorized:true}])
@@ -1470,6 +1490,30 @@ test('native diagnostic review forwards only the exact matched offline selection
     assert.equal(check({}, {...fields,...change}),null)
   for (const change of [{execution:true},{history:true},{inputs:{...inputs,context:4294967296}}])
     assert.equal(check(change),null)
+})
+
+test('one local client reply is bound to the chosen model and contains only bounded plain text', () => {
+  const drive = '0193a000-1111-7000-8000-1111ccdd1234'
+  const model = '0193a000-1111-7000-8000-2222ccdd1234'
+  for (const client of ['codex','claude-code']) {
+    const fields = {drive,model,client}
+    const reply = {...fields,answer:'<b>literal</b>\n\tsecond line',plan_hash:'a'.repeat(64)}
+    const valid = change => servingReceiptMatches({...reply,...change},fields)
+    assert.ok(valid({}))
+    for (const key of Object.keys(reply)) {
+      const changed = {...reply}
+      delete changed[key]
+      assert.equal(servingReceiptMatches(changed,fields),false)
+    }
+    for (const change of [{drive:model},{model:drive},{client:client === 'codex' ? 'claude-code' : 'codex'},
+      {plan_hash:'A'.repeat(64)},{plan_hash:'a'.repeat(63)},{history:false},{prompt:'echo'}])
+      assert.equal(valid(change),false)
+    for (const answer of ['','  ',null,42,'a\r','b\0','a\u2066','bad\udfff','🌲'.repeat(262145)])
+      assert.equal(valid({answer}),false)
+    assert.ok(valid({answer:'🌲'.repeat(262144)}))
+    assert.equal(servingReceiptMatches({...reply,client:'other'},{...fields,client:'other'}),false)
+    for (const malformed of [null,undefined,false,{}]) assert.equal(servingReceiptMatches(malformed,fields),false)
+  }
 })
 
 test('a saved diagnostic receipt binds the vault and model, even when arithmetic failed', () => {

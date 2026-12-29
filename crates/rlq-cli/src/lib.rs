@@ -160,6 +160,10 @@ enum Cmd {
         port: Option<u16>,
         #[arg(long)]
         context: Option<u64>,
+        #[arg(long, requires_all = ["verify_key", "context"])]
+        engine_version: Option<String>,
+        #[arg(long, requires = "engine_version")]
+        verify_key: Option<String>,
     },
     Shrink {
         model: String,
@@ -2552,6 +2556,12 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
             t("ask-stop")
         } else if action == "diagnostic.chat-v1" && f == Fault::Restricted {
             t("diagnostic-blocked")
+        } else if action == "serve.text-v1" && f == Fault::Restricted {
+            t("serve-blocked")
+        } else if action == "serve.text-v1" && f == Fault::Cancelled {
+            t("serve-cancelled")
+        } else if action == "serve.text-v1" && f == Fault::Invalid {
+            t("serve-invalid")
         } else if action == "shrink.sizing" && f == Fault::Restricted {
             t("sizing-blocked")
         } else if action == "shrink.sizing" && f == Fault::Cancelled {

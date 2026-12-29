@@ -17,6 +17,25 @@ fn consent(hash: &str, mut ask: impl FnMut(&str) -> Result<String>) -> Result<St
     Ok(displayed)
 }
 
+pub(super) fn registered(
+    cx: &Context,
+    home: &std::path::Path,
+    vault: &std::path::Path,
+) -> Result<ConnectedVault> {
+    let catalogue = cx.catalogue()?;
+    let mut ids = catalogue
+        .drives
+        .iter()
+        .filter(|(_, drive)| std::path::Path::new(&drive.path) == vault);
+    let (id, _) = ids.next().ok_or(Fault::Missing)?;
+    if ids.next().is_some() {
+        return Err(Fault::Changed);
+    }
+    connected_vaults(home, std::slice::from_ref(id))?
+        .pop()
+        .ok_or(Fault::Missing)
+}
+
 pub(super) fn run(o: Options, interactive: bool) -> Result<(u8, Value)> {
     let Some(Cmd::Run {
         model,
@@ -54,18 +73,8 @@ pub(super) fn run(o: Options, interactive: bool) -> Result<(u8, Value)> {
     }
     let home = home_path()?;
     let cx = Context::new(home.clone(), vault.clone(), true)?;
-    let catalogue = cx.catalogue()?;
-    let mut ids = catalogue
-        .drives
-        .iter()
-        .filter(|(_, drive)| std::path::Path::new(&drive.path) == vault.as_path());
-    let (id, _) = ids.next().ok_or(Fault::Missing)?;
-    if ids.next().is_some() {
-        return Err(Fault::Changed);
-    }
-    let connected = connected_vaults(&home, std::slice::from_ref(id))?;
-    let selected = connected.first().ok_or(Fault::Missing)?;
-    let review = cx.review_diagnostic(id, &model, context, &version, &key)?;
+    let selected = registered(&cx, &home, &vault)?;
+    let review = cx.review_diagnostic(&selected.id, &model, context, &version, &key)?;
     let plan = review.plan();
     let data = json!(plan);
     if o.dry_run {

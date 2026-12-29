@@ -11,6 +11,17 @@ def compile_host(root, env):
     end = "</script></body></html>"
     assert host.count(end) == 1
     host = host.replace(end, """
+    // Rendering a matched snapshot in this disposable window cannot change
+    // the actual worker's release policy. It must reject the proposed turn.
+    window.smokeServing = async (model, key) => {
+      const selected = rows.find(row => row.id === model)
+      const fields = {drive:active.id, model, version:'v1.10.0', context:'512', key}
+      const {check,signer} = await request('runcheck', fields, null)
+      if (check.report.runtime.qualification !== 'unqualified' ||
+          !check.report.runtime.cache_verified || !selected.confirmed) throw Error('invalid trial')
+      check.report.runtime.qualification = 'matched'
+      showRunCheck(active, selected, check, {...fields, signer, context:512}, () => {})
+    }
     window.smokeConversion = (created, stale = false) => {
       if (created === null) return showConversionUncertain(active)
       const copy = rows[0]

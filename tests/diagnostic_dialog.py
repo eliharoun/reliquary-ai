@@ -11,6 +11,7 @@ import time
 
 from diagnostic_native import fixture, encode
 from quantize_native import fixture as conversion_fixture
+from serving_native import fixture as serving_fixture
 
 # Drive the real AppKit controls in the temporary host only. The parent is
 # this test, and discards the synthetic reply. Never pair with an app worker.
@@ -50,6 +51,8 @@ DRIVER = r'''
 def trial(app, case, digest, kind):
     conversion = kind == "quantize"
     envelope = conversion_fixture() if conversion else fixture()
+    if kind == "serving":
+        envelope = serving_fixture()
     envelope["labels_sha256"] = digest
     now = int(time.time())
     if conversion:
@@ -57,7 +60,8 @@ def trial(app, case, digest, kind):
         expected = dict(challenge=envelope["challenge"], plan_hash=envelope["plan"]["hash"], convert=True)
     else:
         envelope["plan"].update(created_at=now, expires_at=now + 1800)
-        expected = dict(challenge=envelope["challenge"], plan_hash=envelope["plan"]["plan_hash"], record=True)
+        expected = dict(challenge=envelope["challenge"], plan_hash=envelope["plan"]["plan_hash"])
+        expected["serve" if kind == "serving" else "record"] = True
     with subprocess.Popen([app, f"--{kind}-consent"], cwd=app.parent, env={"TEST_DECISION": case},
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
         try:
@@ -106,7 +110,7 @@ def main():
         main.write_text(src.replace(before, DRIVER))
         subprocess.run(["swiftc", "-module-cache-path", "target/swift-cache", main, "-o", binary],
                        check=True, timeout=120)
-        for kind in ("diagnostic", "quantize"):
+        for kind in ("diagnostic", "quantize", "serving"):
             labels = labels.with_name(f"{kind}.json")
             text = json.loads((Path("locales/en") / labels.name).read_bytes())
             text["title"] = "Disposable interface test"

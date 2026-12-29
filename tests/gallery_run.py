@@ -134,6 +134,8 @@ def exercise(root, runtime=False):
             print(json.dumps(dict(op=op, **kwargs)), file=worker.stdin, flush=True)
             line = worker.stdout.readline()
             assert key not in line and OTHER not in line and "private fixture content" not in line
+            if op == "servetext":
+                assert "fixture-private-prompt" not in line
             if op == "runcheck" or error:
                 assert str(root) not in line and "weights.bin" not in line and ".gguf" not in line
             reply = json.loads(line)
@@ -207,6 +209,13 @@ def exercise(root, runtime=False):
                       dict(context="512"), dict(context=2**32), dict(challenge="a"*64)):
             send("diagnostic", error="INVALID_INPUT", **dict(diagnostic, **extra))
         send("approvediagnostic", error="INVALID_INPUT", **fields)
+        serving = dict(diagnostic, client="codex", prompt="fixture-private-prompt")
+        for extra in (dict(serve=True), dict(plan_hash="a"*64), dict(port=8642),
+                      dict(client="/bin/sh"), dict(challenge="a"*64), dict(prompt=" "),
+                      dict(prompt="a\nb"), dict(prompt="é"*2049), dict(prompt="a\u202eb"),
+                      dict(context="512"), dict(command=[]), dict(prompt=None)):
+            send("servetext", error="INVALID_INPUT", **dict(serving, **extra))
+        send("approveserving", error="INVALID_INPUT", **fields)
         plan = send("rememberfit")
         base = review()
         send("approve", hash=plan["plan_hash"], error="PLAN_USED")
@@ -226,6 +235,12 @@ def exercise(root, runtime=False):
             send("diagnostic", error="SOURCE_RESTRICTED", **diagnostic)
             send("approve", hash=prior["plan_hash"], error="PLAN_USED")
             send("diagnostic", error="PLAN_CHANGED", **dict(diagnostic,drive=other))
+            for client in ("codex", "claude-code"):
+                ask = dict(diagnostic, client=client, prompt="fixture-private-prompt")
+                prior = send("rememberfit")
+                send("servetext", error="SOURCE_RESTRICTED", **ask)
+                send("approve", hash=prior["plan_hash"], error="PLAN_USED")
+                send("servetext", error="PLAN_CHANGED", **dict(ask, drive=other))
             drill = send("drill", key=key, version="v1.10.0")
             assert drill["offline"] and not drill["isolation_verified"] and not drill["capability_passes"]
             candidates = {row["model_id"]: row["runtime"] for row in drill["outcomes"] if "runtime" in row}

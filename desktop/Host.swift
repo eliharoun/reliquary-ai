@@ -149,7 +149,7 @@ private protocol NativeConsent {
 }
 
 struct DiagnosticConsent {
-  private typealias Fields = [String: Any]
+  fileprivate typealias Fields = [String: Any]
   private let plan: Fields
   private let inputs: Fields
   private let runtime: Fields
@@ -159,19 +159,19 @@ struct DiagnosticConsent {
   private let expires: Int64
   let hash: String
 
-  private static func matches(_ value: Any?, _ pattern: String) -> Bool {
+  fileprivate static func matches(_ value: Any?, _ pattern: String) -> Bool {
     guard let text = value as? String, text.utf8.count <= 128 else { return false }
     return text.range(of: "\\A" + pattern + "\\z", options: .regularExpression) != nil
   }
 
-  private static func number(_ value: Any?) -> UInt64? {
+  fileprivate static func number(_ value: Any?) -> UInt64? {
     guard let n = value as? NSNumber,
       CFGetTypeID(n) != CFBooleanGetTypeID(), !CFNumberIsFloatType(n)
     else { return nil }
     return UInt64(n.stringValue)
   }
 
-  private static func flag(_ value: Any?) -> Bool? {
+  fileprivate static func flag(_ value: Any?) -> Bool? {
     guard let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
     return n.boolValue
   }
@@ -190,7 +190,7 @@ struct DiagnosticConsent {
     return format.date(from: date) != nil
   }
 
-  private static func validRuntime(_ r: Fields, profile: UInt64) -> Bool {
+  fileprivate static func validRuntime(_ r: Fields, profile: UInt64) -> Bool {
     guard validHistory(r), r["qualification"] as? String == "matched",
       r["target"] as? String == "macos-arm64-metal",
       let version = r["version"] as? String, matches(version, "v[0-9]+\\.[0-9]+\\.[0-9]+"),
@@ -424,7 +424,7 @@ private final class DiagnosticDialog: NSObject, NSTextFieldDelegate {
     if !valid() { NSApp.abortModal() }
   }
 
-  static func run(conversion: Bool = false) -> Int32 {
+  static func run(conversion: Bool = false, serving: Bool = false) -> Int32 {
     let parent = getppid()
     var info = stat()
     guard bundled, parent > 1, fstat(STDIN_FILENO, &info) == 0,
@@ -454,9 +454,11 @@ private final class DiagnosticDialog: NSObject, NSTextFieldDelegate {
     }
     guard pollInput(0) == 0, getppid() == parent else { return 130 }
     let consent: (any NativeConsent)?
-    if conversion { consent = QuantizeConsent.validate(line, now: now) }
+    if serving { consent = ServingConsent.validate(line, now: now) }
+    else if conversion { consent = QuantizeConsent.validate(line, now: now) }
     else { consent = DiagnosticConsent.validate(line, now: now) }
-    let labels = conversion ? "locales/en/quantize.json" : "locales/en/diagnostic.json"
+    let labels = serving ? "locales/en/serving.json" :
+      (conversion ? "locales/en/quantize.json" : "locales/en/diagnostic.json")
     guard let consent, let bytes = try? Data(contentsOf: asset(labels)),
       let words = consent.labels(bytes) else { return 2 }
     let application = NSApplication.shared
@@ -783,6 +785,218 @@ struct QuantizeConsent {
 extension DiagnosticConsent: NativeConsent {}
 extension QuantizeConsent: NativeConsent {}
 
+struct ServingConsent {
+  private typealias Fields = [String: Any]
+  private let challenge: String
+  private let labelsDigest: String
+  private let plan: Fields
+  private let prompt: String
+  private let issued: Int64
+  private let expires: Int64
+  let hash: String
+
+  static func validPrompt(_ prompt: String) -> Bool {
+    guard (1...4096).contains(prompt.utf8.count),
+      prompt.unicodeScalars.contains(where: { !$0.properties.isWhitespace })
+    else { return false }
+    return prompt.unicodeScalars.allSatisfy {
+      switch $0.value {
+      case 0...31, 127...159, 0x061c, 0x200e, 0x200f, 0x2028...0x202e, 0x2066...0x2069: return false
+      default: return true
+      }
+    }
+  }
+
+  static func validVersion(_ version: String) -> Bool {
+    DiagnosticConsent.matches(version, "v[0-9]+\\.[0-9]+\\.[0-9]+") &&
+      version.dropFirst().split(separator: ".").allSatisfy {
+        guard let n = UInt32($0) else { return false }
+        return String(n) == $0
+      }
+  }
+
+  // The pinned Rust writer emits UTF-8. Only quotes and backslashes in the
+  // argument strings and prompt need escaping. Count every structural key
+  // before trusting Foundation's dictionary, which can collapse duplicates.
+  private static func wireKeys(_ line: Data) -> Int? {
+    guard line.count <= 65_535, String(data: line, encoding: .utf8) != nil else { return nil }
+    var quoted = false, escaped = false, keys = 0, previous: UInt8 = 0
+    for byte in line {
+      guard byte >= 32, byte != 127 else { return nil }
+      if escaped {
+        guard byte == 34 || byte == 92 else { return nil }
+        escaped = false
+        continue
+      }
+      if quoted && byte == 92 { escaped = true; continue }
+      if byte == 34 { quoted.toggle() }
+      if quoted || byte == 32 { continue }
+      if byte == 58 { keys += 1 }
+      if (byte == 125 || byte == 93) && previous == 44 { return nil }
+      previous = byte
+    }
+    return quoted || escaped ? nil : keys
+  }
+
+  private static func validClient(_ route: Fields, image: Fields, model: String, port: UInt64,
+                                  context: UInt64) -> Bool {
+    let flag = DiagnosticConsent.flag, number = DiagnosticConsent.number
+    guard route.count == 8, image.count == 5, number(route["adapter_version"]) == 1,
+      flag(route["execution"]) == false, flag(route["proven"]) == false,
+      flag(route["context_warning"]) == (context < 64000),
+      let args = route["arguments"] as? [String], let env = route["child_environment"] as? [String: String]
+    else { return false }
+    let origin = "http://127.0.0.1:\(port)"
+    switch route["client"] as? String {
+    case "codex":
+      guard image["version"] as? String == "0.138.0", image["team"] as? String == "2DC432GLL2",
+        image["identifier"] as? String == "codex", number(image["bytes"]) == 205539536,
+        image["sha256"] as? String == "708f8e554c28bc4bb4a01270cbaea99a5f683e02ebcb0b77511880d3d3a15c5a",
+        env.isEmpty, route["credential_variable"] as? String == "RELIQUARY_API_KEY"
+      else { return false }
+      var expected = ["-m", model, "-c", "model_provider=\"reliquary\"",
+                      "-c", "model_providers.reliquary.name=\"Reliquary AI\"",
+                      "-c", "model_providers.reliquary.base_url=\"\(origin)/v1/\"",
+                      "-c", "model_providers.reliquary.wire_api=\"responses\"",
+                      "-c", "model_providers.reliquary.env_key=\"RELIQUARY_API_KEY\"",
+                      "--strict-config", "-c", "web_search=disabled"]
+      for feature in ["shell_tool", "unified_exec", "multi_agent", "apps", "plugins", "hooks",
+                      "plugin_hooks", "browser_use", "computer_use", "image_generation", "tool_suggest",
+                      "shell_snapshot", "goals"] {
+        expected += ["--disable", feature]
+      }
+      return args == expected
+    case "claude":
+      guard image["version"] as? String == "2.1.358", image["team"] as? String == "Q6L2SF6YDW",
+        image["identifier"] as? String == "com.anthropic.claude-code", number(image["bytes"]) == 339743312,
+        image["sha256"] as? String == "82c0947e258f28cc8531d6d37fb367f06f2731c9bc06368a54038250c34b8d89",
+        route["credential_variable"] as? String == "ANTHROPIC_AUTH_TOKEN",
+        args == ["--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", ""]
+      else { return false }
+      return env == [
+        "ANTHROPIC_BASE_URL": origin, "ANTHROPIC_API_KEY": "",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": model, "ANTHROPIC_DEFAULT_SONNET_MODEL": model,
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL": model, "CLAUDE_CODE_SUBAGENT_MODEL": model,
+        "CLAUDE_CODE_MAX_CONTEXT_TOKENS": String(context),
+        "CLAUDE_CODE_MAX_OUTPUT_TOKENS": String(min(8192, max(1, context / 2))),
+        "CLAUDE_CODE_EFFORT_LEVEL": "unset", "DISABLE_PROMPT_CACHING": "1",
+        "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1", "MAX_THINKING_TOKENS": "0",
+        "CLAUDE_CODE_DISABLE_THINKING": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        "DISABLE_AUTOUPDATER": "1", "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1"
+      ]
+    default: return false
+    }
+  }
+
+  static func validate(_ line: Data, now: Int64) -> ServingConsent? {
+    let number = DiagnosticConsent.number, flag = DiagnosticConsent.flag, matches = DiagnosticConsent.matches
+    let digest = "[a-f0-9]{64}"
+    guard let count = wireKeys(line),
+      let e = try? JSONSerialization.jsonObject(with: line) as? Fields, e.count == 4,
+      let challenge = e["challenge"] as? String, matches(challenge, digest),
+      let labels = e["labels_sha256"] as? String, matches(labels, digest),
+      let prompt = e["prompt"] as? String, validPrompt(prompt),
+      let p = e["plan"] as? Fields, p.count == 27, p["action"] as? String == "serve.text-v1",
+      number(p["version"]) == 1, p["caller"] as? String == "desktop",
+      number(p["turns"]) == 1, number(p["timeout_seconds"]) == 120,
+      p["address"] as? String == "127.0.0.1", let port = number(p["port"]), (1...65535).contains(port),
+      flag(p["execution"]) == true, flag(p["loopback_only"]) == true,
+      ["history", "tools", "record_measurement"].allSatisfy({ flag(p[$0]) == false }),
+      number(p["reserve_bytes"]) == 2_147_483_648,
+      let workspace = number(p["workspace_budget_bytes"]), workspace > 339743312,
+      let profile = number(p["profile_budget_bytes"]), let runtime = p["runtime"] as? Fields,
+      DiagnosticConsent.validRuntime(runtime, profile: profile),
+      let inputs = p["inputs"] as? Fields, inputs.count == 5,
+      let context = number(inputs["context"]), (1...UInt64(UInt32.max)).contains(context),
+      let files = number(inputs["weight_files"]), files > 0,
+      let bytes = number(inputs["weight_bytes"]), bytes >= files,
+      matches(inputs["inputs_sha256"], digest), matches(inputs["template_sha256"], digest),
+      matches(p["content_id"], digest),
+      ["plan_id", "model_id", "vault_id"].allSatisfy({
+        matches(p[$0], "[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
+      }),
+      let hash = p["plan_hash"] as? String, matches(hash, digest),
+      let start = number(p["created_at"]), let issued = Int64(exactly: start),
+      let end = number(p["expires_at"]), let expires = Int64(exactly: end),
+      expires - issued == 1800, issued <= now, now < expires
+    else { return nil }
+    guard let model = p["model"] as? String, matches(model, "[a-z0-9][a-z0-9._-]{0,63}"),
+      !model.hasSuffix("."), !model.hasSuffix("-gguf"),
+      !matches(model, "(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\\..*)?"),
+      let route = p["routing"] as? Fields, let image = p["client_image"] as? Fields,
+      validClient(route, image: image, model: model, port: port, context: context),
+      let env = route["child_environment"] as? Fields
+    else { return nil }
+    let history = (runtime["previous_generation"] as? Fields)?.count ?? 0
+    let expected = e.count + p.count + inputs.count + runtime.count + history
+    guard count == expected + route.count + image.count + env.count else { return nil }
+    return ServingConsent(challenge: challenge, labelsDigest: labels, plan: p, prompt: prompt,
+                          issued: issued, expires: expires, hash: hash)
+  }
+
+  func fresh(_ now: Int64) -> Bool { issued <= now && now < expires }
+
+  func approval(typed: String, record: Bool, now: Int64) -> Data? {
+    guard !record, fresh(now), typed.utf8.elementsEqual(hash.utf8) else { return nil }
+    return Data("{\"challenge\":\"\(challenge)\",\"plan_hash\":\"\(hash)\",\"serve\":true}\n".utf8)
+  }
+
+  func labels(_ bytes: Data) -> [String: String]? {
+    guard bytes.count <= 65_535,
+      SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined() == labelsDigest,
+      let words = try? JSONDecoder().decode([String: String].self, from: bytes),
+      details(words) != nil else { return nil }
+    return words
+  }
+
+  func details(_ words: [String: String]) -> String? {
+    let required = ["title", "summary", "details", "cancel", "approve", "hash", "type",
+                    "prompt", "effects", "arguments", "environment", "warning", "codex", "claude"]
+    guard required.allSatisfy({ words[$0]?.isEmpty == false }),
+      let route = plan["routing"] as? Fields, let inputs = plan["inputs"] as? Fields,
+      let runtime = plan["runtime"] as? Fields, let image = plan["client_image"] as? Fields,
+      let program = route["client"] as? String, let client = words[program],
+      let version = image["version"] as? String, let arguments = route["arguments"] as? [String],
+      let environment = route["child_environment"] as? [String: String],
+      let effects = words["effects"], let promptLabel = words["prompt"], let warning = words["warning"],
+      let argsLabel = words["arguments"], let envLabel = words["environment"]
+    else { return nil }
+    var lines = ["\(client)   \(version)"]
+    func append(_ values: Fields, _ keys: [String]) -> Bool {
+      for key in keys {
+        guard let value = values[key], let label = words[key], !label.isEmpty else { return false }
+        lines.append("\(label)   \(value)")
+      }
+      return true
+    }
+    guard append(plan, ["model", "address", "port"]), append(inputs, ["context"]) else { return nil }
+    lines += ["", promptLabel, prompt, ""]
+    if DiagnosticConsent.flag(route["context_warning"]) == true { lines.append(warning) }
+    lines += [effects, ""]
+    guard append(plan, ["turns", "timeout_seconds", "vault_id", "model_id", "content_id"]),
+      append(inputs, ["weight_files", "weight_bytes", "inputs_sha256", "template_sha256"]),
+      append(image, ["identifier", "team", "bytes", "sha256"]),
+      append(runtime, ["version", "target", "minimum_os", "commit", "signer", "manifest_sha256",
+                       "source_manifest_sha256", "server_sha256", "library_count",
+                       "required_library_count", "code_bytes", "session_peak_bytes"]),
+      append(plan, ["profile_budget_bytes", "workspace_budget_bytes", "reserve_bytes",
+                    "plan_id", "created_at", "expires_at"]),
+      append(route, ["credential_variable"])
+    else { return nil }
+    lines += ["", argsLabel]
+    lines += arguments.map { $0.isEmpty ? "\"\"" : $0 }
+    if !environment.isEmpty {
+      lines += ["", envLabel]
+      for (name, value) in environment.sorted(by: { $0.key < $1.key }) {
+        lines.append("\(name)=\(value)")
+      }
+    }
+    return lines.joined(separator: "\n")
+  }
+}
+
+extension ServingConsent: NativeConsent {}
+
 final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate, NSWindowDelegate,
   NSApplicationDelegate
 {
@@ -1019,9 +1233,21 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         return
       }
     }
-    if op == "diagnostic" {
+    if op == "diagnostic" || op == "servetext" {
       // A renderer may only identify a selection for a fresh native review.
-      guard Set(request.keys) == ["op", "drive", "model", "version", "key", "context", "inputs", "manifest"],
+      var fields: Set<String> = ["op", "drive", "model", "version", "key", "context", "inputs", "manifest"]
+      if op == "servetext" {
+        fields.formUnion(["client", "prompt"])
+        guard valid("drive", id), valid("model", id),
+          valid("client", "codex|claude-code"), let prompt = request["prompt"],
+          ServingConsent.validPrompt(prompt), let version = request["version"],
+          ServingConsent.validVersion(version)
+        else {
+          replyHandler(["error": "INVALID_INPUT"], nil)
+          return
+        }
+      }
+      guard Set(request.keys) == fields,
         let key = request["key"], key.hasPrefix("ed25519:"),
         let bytes = Data(base64Encoded: String(key.dropFirst(8))), bytes.count == 32,
         "ed25519:" + bytes.base64EncodedString() == key,
@@ -1307,7 +1533,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     let turnID = op == "ollamaturn" ? request["id"] : nil
     var payload: [String: Any] = request
-    if shrinkOutput || sizingRequest != nil || ["fit", "shrink", "shrinktool", "runcheck", "providercheck", "diagnostic"].contains(op), let text = request["context"] {
+    if shrinkOutput || sizingRequest != nil || ["fit", "shrink", "shrinktool", "runcheck", "providercheck", "diagnostic", "servetext"].contains(op), let text = request["context"] {
       guard let tokens = UInt64(text), tokens > 0, String(tokens) == text else {
         replyHandler(["error": "INVALID_INPUT"], nil)
         return
@@ -1337,7 +1563,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     data.append(10)
     busy = true
-    diagnosticActive = op == "diagnostic" || op == "convertapprove"
+    diagnosticActive = op == "diagnostic" || op == "convertapprove" || op == "servetext"
     let packet = data
     DispatchQueue.global(qos: .userInitiated).async { [self] in
       do {
@@ -1462,6 +1688,9 @@ if CommandLine.arguments.dropFirst() == ["--diagnostic-consent"] {
 }
 if CommandLine.arguments.dropFirst() == ["--quantize-consent"] {
   exit(MainActor.assumeIsolated { DiagnosticDialog.run(conversion: true) })
+}
+if CommandLine.arguments.dropFirst() == ["--serving-consent"] {
+  exit(MainActor.assumeIsolated { DiagnosticDialog.run(serving: true) })
 }
 if let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String {
   ProcessInfo.processInfo.processName = name

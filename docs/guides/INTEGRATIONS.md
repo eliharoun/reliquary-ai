@@ -254,12 +254,53 @@ client instructions and conversation history also use that space.
 
 You can review these addresses even if the runtime is missing. The preview
 does not open a port, contact a client, create a key or change settings.
-Repeat the check after changing the port or model. Live serving remains
-unavailable.
+Repeat the check after changing the port or model.
 
 For Claude Code, `rlq serve MODEL --for claude-code --dry-run` previews a text-only session with tools, MCP configuration and slash commands disabled. The isolated 2.1.358 and 2.1.153 clients received synthetic streamed answers through the local gateway. It discards the additional environment message sent by 2.1.358 in a single print request. The main prompt can still contain client instructions and local information. The text adapter checks the streamed reply against the requested model and token limit. Tool events, extra fields or incomplete streams interrupt the reply. Any text already displayed may be partial. Actual generation and interactive tool use remain unverified. This preview never launches a client or creates a credential.
 
 Use `rlq serve MODEL --for codex --dry-run` to inspect the Codex routing arguments. An isolated Codex 0.138.0 client received a single synthetic streamed answer with a read-only sandbox and a disposable profile. The text adapter strips the three remaining built-in tool definitions and rejects tool calls. The client can include its instructions and working directory in the local prompt. Never treat the preview as proof of client isolation or model compatibility.
+
+### Ask through a local client
+
+**Availability is limited to qualified builds on Apple silicon.** The current
+distribution has no approved bundled runtime for either client. You can use
+the previews above today. A signed download or a matching version by itself
+does not enable local questions.
+
+Once a runtime and its client protocol have independent approval, use a
+confirmed chat model in a registered vault. The launcher checks the exact
+signed build of Codex 0.138.0 at `/opt/homebrew/bin/codex` or Claude Code
+2.1.358 at `~/.local/bin/claude`. If an update changes the executable,
+wait for qualification of that build.
+
+1. In **Check offline chat readiness**, supply the exact runtime version and
+   its independently trusted public verification key. Choose a context size.
+2. When **Ask through a local client** appears, choose the client and enter
+   one question. Leave out secrets and personal information.
+3. Choose **Review on Mac**. Check the prompt, local address, model and
+   client settings in the separate Mac dialog. Enter the displayed hash and
+   choose **Send once**, or cancel. Closing the reply clears it.
+
+In a terminal, substitute the registered vault path, full model ID, context
+size, approved runtime version and verification key. This example previews
+the selection and never asks for a prompt.
+
+```sh
+rlq --offline --vault "/Volumes/Travel/Models" serve MODEL_ID --for codex \
+  --context 4096 --engine-version VERSION --verify-key PUBLIC_KEY --dry-run
+```
+
+Use `--for claude-code` to select Claude Code. For an eligible selection,
+remove `--dry-run` and review the fresh plan in a terminal. Enter its full
+hash, then one line of text. Press Control-C to stop. The client can receive
+the question before a stop takes effect. Terminal scrollback may retain
+both the question and the reply.
+
+Each turn uses a temporary profile and a loopback credential. Tools,
+cloud fallback and chat history are disabled. A client may add its own
+instructions. Check its answer before relying on it.
+
+### Allow a scoped search or save
 
 To authorise one external search, review the exact public term and recipient before starting the server. For example, `rlq mcp --vault /absolute/test/vault --allow-search qwen --disclose-to huggingface.co` allows `search_models` with only the term `qwen`. It grants no inventory access. The server sends the term anonymously, refuses metadata redirects, returns up to three untrusted repository IDs and caches the result for the session. A search term is visible in the launch arguments. Never include secrets. Offline mode disables the tool.
 

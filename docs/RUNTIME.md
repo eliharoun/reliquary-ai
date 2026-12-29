@@ -594,10 +594,16 @@ On the development Mac that restriction prevented codesign from validating
 the signed clients. Qualify the runtime verifier with actual distribution
 images before relying on it for release.
 
-The public CLI and Mac gallery still offer previews only. Production use
-requires front-end consent controls and
-independently qualified releases. Multi-model switching also needs a parent
-that coordinates the individual watchers.
+The CLI and Mac gallery can request one reviewed turn on Apple silicon.
+The gallery sends only a selection and a question. A separately pinned
+native helper displays the immutable question, client settings, runtime
+and plan hash. A unique challenge binds its decision to this request.
+Standard input from a script, a saved plan, a diagnostic approval and
+the gallery renderer cannot supply that decision. The CLI accepts an exact
+hash and a question in the same interactive terminal. See the
+[one-turn guide](guides/INTEGRATIONS.md#ask-through-a-local-client).
+No bundled runtime has the required independent approvals yet. Multi-model
+switching also needs a parent that coordinates individual watchers.
 
 ### Watcher readiness on Unix
 

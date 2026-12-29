@@ -1224,6 +1224,7 @@ dialog:has(.ollamaConversation, .ollamaOpening) {
   background: var(--selection);
   margin-left: 9%;
 }
+.servingAnswer,
 .ollamaAssistant,
 .ollamaAskText,
 .ollamaUser {
@@ -1232,6 +1233,7 @@ dialog:has(.ollamaConversation, .ollamaOpening) {
   margin-top: 4px;
   user-select: text;
 }
+.servingPrompt,
 .ollamaAskPrompt,
 .ollamaPrompt {
   width: 100%;
@@ -1244,6 +1246,7 @@ dialog:has(.ollamaConversation, .ollamaOpening) {
   resize: vertical;
   max-height: 30vh;
 }
+.servingPrompt:focus-visible,
 .ollamaAskPrompt:focus-visible,
 .ollamaPrompt:focus-visible,
 .ollamaTranscript:focus-visible {
@@ -1253,6 +1256,7 @@ dialog:has(.ollamaConversation, .ollamaOpening) {
 .ollamaConversation [hidden], .ollamaOpening [hidden] {
   display: none;
 }
+dialog .servingClient,
 dialog .installSelection {
   font: inherit;
   background: var(--surface);

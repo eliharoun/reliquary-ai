@@ -179,6 +179,15 @@ async function request(op, fields = {}, text = w.working, edit) {
     }
     const reply = await window.webkit.messageHandlers.library.postMessage({ op, ...fields })
     if (reply.error) {
+      if (op === 'servetext' && reply.error === 'SOURCE_RESTRICTED') {
+        sheet(w.servingUnavailable, el('p', 'error', w.servingRequirements),
+          el('p', 'muted', safe(reply.error)), actions(close()))
+        return
+      }
+      if (op === 'servetext' && reply.error === 'CANCELLED') {
+        sheet(w.reviewServing, el('p', '', w.servingStopped), actions(close()))
+        return
+      }
       // A stop may race publication. The conversion view offers a fresh
       // inventory check instead of promising resumable download progress.
       if (op === 'convertapprove' && reply.error === 'CANCELLED') return

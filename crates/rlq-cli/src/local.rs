@@ -1,6 +1,8 @@
 #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
 mod diagnostic;
 mod resume;
+#[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+mod serving;
 use super::*;
 fn line(prompt: &str) -> Result<String> {
     Ok(exact_line(prompt)?.trim().to_owned())
@@ -580,6 +582,26 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         if !o.dry_run && (!interactive || !io::stdout().is_terminal()) {
             return Err(Fault::Restricted);
         }
+    }
+    // An explicit release selects the one-turn path. It never accepts a
+    // stored plan, including a plan supplied on the prompt input stream.
+    if matches!(
+        o.command,
+        Some(
+            Cmd::Serve {
+                engine_version: Some(_),
+                ..
+            } | Cmd::Serve {
+                verify_key: Some(_),
+                ..
+            }
+        )
+    ) {
+        *action = "serve.text-v1";
+        #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+        return serving::run(o, interactive);
+        #[cfg(not(all(feature = "https", any(target_os = "macos", target_os = "linux"))))]
+        return Err(Fault::Unsupported);
     }
     // A diagnostic review belongs to its live watcher. Never read a generic
     // plan or enter the ordinary run or provider paths for this operation.
@@ -1163,6 +1185,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             client,
             port,
             context,
+            ..
         }) => {
             *action = "serve";
             if stored.is_some() || o.yes && o.dry_run {
