@@ -1712,7 +1712,7 @@ func smoke(_ host: Host) {
   }
   if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--quantizer-cache" {
     check("""
-      const {key,model,version,target,cached}=JSON.parse(details)
+      const {key,model,version,target,cached,modelDigest,matrixDigest}=JSON.parse(details)
       await wait(()=>one('.tile'))
       if(one('.tile').dataset.id!==model)throw Error('wrong original')
       click('.cover')
@@ -1740,6 +1740,25 @@ func smoke(_ host: Host) {
       const result=one('.quantizerCache').innerText
       if(!result.includes(cached?'Private copy verified':'No private copy on this Mac')||
          result.includes('Space for a private copy')===cached)throw Error(result)
+      if(cached){
+        click('.sizeReview')
+        click('.chooseSizeMatrix')
+        if(!one('.sizeModelHash[aria-invalid=true]'))throw Error('missing digest accepted')
+        one('.sizeModelHash').value=modelDigest
+        one('.sizeMatrixHash').value=matrixDigest
+        click('.chooseSizeMatrix')
+        await wait(()=>one('.chooseSizeMatrix')&&!one('.chooseSizeMatrix').disabled)
+        click('.chooseSizeMatrix')
+        await wait(()=>one('.sizePlan'))
+        const review=one('.sizePlan').textContent
+        if(!review.includes(modelDigest)||!review.includes(matrixDigest)||one('.sizeApprove')||
+           !one('.sizeStatus').textContent.includes('no independently approved quantizer'))throw Error(review)
+        const forged=await window.webkit.messageHandlers.library.postMessage({op:'sizeapprove',model})
+        if(forged.error!=='INVALID_INPUT')throw Error('unexpected sizing authority')
+        click('.sizeBack')
+        click('dialog .actions button:first-child')
+        await wait(()=>one('.quantizerCacheManage'))
+      }
       click('.quantizerCacheManage')
       await wait(()=>one('.engineCacheTarget'))
       const picker=one('.engineCacheTarget')
@@ -1748,7 +1767,9 @@ func smoke(_ host: Host) {
       """, arguments: ["details": CommandLine.arguments[3]]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        guard host.process.terminationStatus == 0, picks == 0,
+        guard host.process.terminationStatus == 0, picks == (ProcessInfo.processInfo.environment["RLQ_TEST_MATRIX"] == nil ? 0 : 2),
+          observedOperations.filter({ $0 == "sizereview" }).count == picks / 2,
+          !observedOperations.contains("sizeapprove"),
           observedOperations.filter({ $0 == "shrinktool" }).count == 1,
           !observedOperations.contains("approve")
         else { print(observedOperations); exit(10) }
@@ -2833,6 +2854,9 @@ host.pickPack = {
 }
 host.pick = {
   picks += 1
+  if let path = ProcessInfo.processInfo.environment["RLQ_TEST_MATRIX"] {
+    return picks == 2 ? path : nil
+  }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--shrink-output" {
     let path = CommandLine.arguments[3]
     switch picks {

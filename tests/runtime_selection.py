@@ -8,6 +8,106 @@ import os
 import stat
 import subprocess
 import tarfile
+from uuid import UUID
+
+
+def sizing_reviews(root, vault, public, proof, parent_id, folder, sanitized, gallery, plain):
+    # Exercise the shipping policy, before the engine tests enable synthetic pins.
+    drive = json.loads((vault/".reliquary/vault.json").read_bytes())["vault_id"]
+    original = (root/"parent/model.gguf").read_bytes()
+    matrix = (folder/"imatrix.gguf").read_bytes()
+    model_hash, matrix_hash = sha(original), sha(matrix)
+    env = dict(HOME=str(root), RELIQUARY_HOME=str(root/"state"))
+    forbidden = (str(root), public, "secret-corpus", "cache_key", "imatrix.gguf")
+    source = ["shrink", parent_id, "--on", "4GB", "--context", "512"]
+    options = ["--size-with-matrix", folder, "--quantizer", proof["release"], "--target",
+               proof["target"], "--verify-key", public, "--model-sha256", model_hash,
+               "--imatrix-sha256", matrix_hash, "--manifest-sha256", proof["manifest_sha256"]]
+
+    def cli(*args, code=0, action="shrink.sizing"):
+        p = subprocess.run(["target/debug/reliquary", "--json", "--vault", vault, *source, *args],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, timeout=60)
+        assert p.returncode == code, (p.returncode, code)
+        reply = json.loads(p.stdout)
+        assert reply["action"] == action and reply["ok"] == (code == 0)
+        # The invalid-input hint names the required file, never its location.
+        output = p.stdout.replace("containing only imatrix.gguf.", "") if code == 2 else p.stdout
+        assert all(s not in output+p.stderr for s in forbidden)
+        if code:
+            assert "data" not in reply
+            return reply["error"]["code"]
+        return reply["data"]
+
+    static = cli("--offline", "--dry-run", "--check-imatrix", folder, action="shrink")
+    budget = static["target"]
+    plan = cli("--offline", "--dry-run", *options)
+    assert UUID(plan["id"]).version == 7
+    assert plan["status"] == "unqualified"
+    assert (plan["drive"], plan["model"], plan["content_id"]) == (drive, parent_id, static["parent_content_id"])
+    assert plan["context"] == 512 and plan["target_bytes"] == budget["weight_ceiling_bytes"]
+    assert budget["minimum_layout_bytes"] <= plan["target_bytes"] < len(original)
+    for field in ("release", "target", "manifest_sha256", "executable_sha256"):
+        assert plan[field] == proof[field]
+    assert plan["signer_sha256"] == sha(b64decode(public.split(":")[1]))
+    assert (plan["model_sha256"], plan["imatrix_sha256"]) == (model_hash, matrix_hash)
+    assert (plan["private_sha256"], plan["private_bytes"]) == (sha(sanitized), len(sanitized))
+    unit = os.statvfs(root/"state").f_frsize
+    assert plan["temporary_bytes"] == proof["session_peak_bytes"] + unit * (1 + (len(sanitized)+unit-1)//unit)
+    shown = b" ".join(plain(*source, "--dry-run", *options).split())
+    assert b"Offline sizing review." in shown and b"No launch is authorized." in shown
+    assert all(s.encode() not in shown for s in forbidden)
+    for name in ("model_sha256", "imatrix_sha256", "manifest_sha256", "private_sha256", "executable_sha256"):
+        assert plan[name].encode() in shown
+    assert cli("--dry-run", *options, code=2) == "INVALID_INPUT"
+    assert cli("--offline", "--yes", *options, code=2) == "INVALID_INPUT"
+    assert cli("--offline", *options, code=10) == "SOURCE_RESTRICTED"
+    for digest in (model_hash, matrix_hash, proof["manifest_sha256"]):
+        changed = ["0"*64 if item == digest else item for item in options]
+        assert cli("--offline", "--dry-run", *changed, code=4) == "PLAN_CHANGED"
+    if not gallery:
+        return
+    request = dict(op="sizereview", drive=drive, model=parent_id, folder=str(folder),
+                   on="4GB", context=512, version=proof["release"], target=proof["target"],
+                   key=public, manifest=proof["manifest_sha256"], model_sha256=model_hash,
+                   imatrix_sha256=matrix_hash)
+    with subprocess.Popen(["target/debug/examples/gallery"], text=True, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          env=dict(env, RELIQUARY_OFFLINE="1")) as worker:
+        def send(fields, error=None):
+            print(json.dumps(fields), file=worker.stdin, flush=True)
+            line = worker.stdout.readline()
+            if fields["op"] != "list":
+                assert all(s not in line for s in forbidden)
+            reply = json.loads(line)
+            if error:
+                assert reply == {"error": error}, (fields["op"], reply.get("error"), error)
+                return
+            return reply["result"]
+
+        assert send(dict(op="list", drive=drive))["offline"]
+        for field in ("model_sha256", "imatrix_sha256", "manifest"):
+            send(dict(request, **{field:"0"*64}), "PLAN_CHANGED")
+        for injection in (dict(output=str(folder)), dict(execution=True), dict(id=plan["id"]),
+                          dict(confirmation=plan["id"]), dict(status="ready")):
+            send(dict(request, **injection), "INVALID_INPUT")
+        def approve(ticket, **extra):
+            return dict(op="sizeapprove", drive=drive, model=parent_id,
+                        id=ticket, confirmation=ticket, **extra)
+        send(approve(plan["id"]), "PLAN_CHANGED")
+        checked = send(request)
+        ticket = checked["id"]
+        assert ticket != plan["id"] and UUID(ticket).version == 7
+        assert checked == dict(plan, id=ticket)
+        send(approve(ticket), "PLAN_CHANGED")
+        send(approve(ticket), "PLAN_CHANGED")
+        forged = send(request)["id"]
+        assert forged != ticket
+        send(approve(forged, folder=str(folder)), "INVALID_INPUT")
+        send(approve(forged), "PLAN_CHANGED")
+        worker.stdin.close()
+        assert worker.wait(timeout=10) == 0
+        errors = worker.stderr.read()
+        assert all(s not in errors for s in forbidden)
 
 
 def signed_tools(root, run, public, signature):
@@ -438,6 +538,9 @@ tasks:
         assert len(sanitized) < len(original_matrix)
         calibration.write_bytes(original_matrix)
         before_stage = inventory()
+        previous = snapshot()
+        sizing_reviews(root, vault, public, ready, parent_id, matrix_dir, sanitized, gallery, plain)
+        assert snapshot() == previous and inventory() == before_stage
         # Synthetic pins are compiled only into the engine unit tests.
         output = subprocess.check_output([
             "cargo","test","--offline","--locked","-p","rlq-engine","--lib",

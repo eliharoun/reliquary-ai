@@ -1516,7 +1516,7 @@ pub struct DiagnosticReceipt {
 }
 
 pub fn schemas() -> serde_json::Value {
-    serde_json::json!({"backup_report":schemars::schema_for!(BackupReport),"journal":schemars::schema_for!(JournalReport),"evidence":schemars::schema_for!(BTreeMap<String,FileEvidence>),"ask_reply":crate::reply_schema(),"shrink":schemars::schema_for!(ShrinkCheck),"space_plan":schemars::schema_for!(SpacePlan),"drill":schemars::schema_for!(Drill),"provider_review":schemars::schema_for!(ProviderReview),"diagnostic_plan":schemars::schema_for!(DiagnosticPlan),"diagnostic_receipt":schemars::schema_for!(DiagnosticReceipt),"run":schemars::schema_for!(RunCheck),"device_inventory":schemars::schema_for!(DeviceInventory),"fit":schemars::schema_for!(FitReport),"checks":schemars::schema_for!(Vec<HistoricalCheck>),"unfinished":schemars::schema_for!(Vec<Unfinished>),"discovery":schemars::schema_for!(Discovery),"protection":schemars::schema_for!(Vec<Protection>),"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection_report":schemars::schema_for!(InspectionReport),"inspection":schemars::schema_for!(Inspection)})
+    serde_json::json!({"backup_report":schemars::schema_for!(BackupReport),"journal":schemars::schema_for!(JournalReport),"evidence":schemars::schema_for!(BTreeMap<String,FileEvidence>),"ask_reply":crate::reply_schema(),"shrink":schemars::schema_for!(ShrinkCheck),"sizing_plan":schemars::schema_for!(SizingPlan),"sizing_receipt":schemars::schema_for!(SizingReceipt),"space_plan":schemars::schema_for!(SpacePlan),"drill":schemars::schema_for!(Drill),"provider_review":schemars::schema_for!(ProviderReview),"diagnostic_plan":schemars::schema_for!(DiagnosticPlan),"diagnostic_receipt":schemars::schema_for!(DiagnosticReceipt),"run":schemars::schema_for!(RunCheck),"device_inventory":schemars::schema_for!(DeviceInventory),"fit":schemars::schema_for!(FitReport),"checks":schemars::schema_for!(Vec<HistoricalCheck>),"unfinished":schemars::schema_for!(Vec<Unfinished>),"discovery":schemars::schema_for!(Discovery),"protection":schemars::schema_for!(Vec<Protection>),"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection_report":schemars::schema_for!(InspectionReport),"inspection":schemars::schema_for!(Inspection)})
 }
 
 use std::collections::BTreeMap;
@@ -2054,6 +2054,49 @@ pub enum ShrinkTool<'a> {
     Conversion(KitSelection<'a>),
     Quantizer(KitSelection<'a>),
 }
+pub struct SizingSelection<'a> {
+    pub model: &'a str,
+    pub folder: &'a std::path::Path,
+    pub on: Option<&'a str>,
+    pub context: Option<u64>,
+    pub kit: KitSelection<'a>,
+    pub manifest: &'a str,
+    pub model_sha256: &'a str,
+    pub imatrix_sha256: &'a str,
+}
+
+/// Display evidence only. The one-use approval lives in the reviewing process.
+#[derive(Serialize, JsonSchema)]
+pub struct SizingPlan {
+    pub id: String,
+    pub drive: String,
+    pub model: String,
+    pub content_id: String,
+    pub release: String,
+    pub target: String,
+    pub signer_sha256: String,
+    pub manifest_sha256: String,
+    pub executable_sha256: String,
+    pub model_sha256: String,
+    pub imatrix_sha256: String,
+    pub private_sha256: String,
+    pub private_bytes: u64,
+    pub context: u64,
+    pub target_bytes: u64,
+    /// Rounded tool and private matrix allocation excluding the reserve.
+    #[schemars(schema_with = "minimum_layout_schema")]
+    pub temporary_bytes: Option<u64>,
+    pub status: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct SizingReceipt {
+    pub id: String,
+    pub target_bytes: u64,
+    pub minimum_tensor_bytes: u64,
+    pub maximum_tensor_bytes: u64,
+}
+
 pub struct KitSelection<'a> {
     pub release: &'a str,
     pub target: &'a str,

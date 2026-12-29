@@ -112,7 +112,34 @@ pub struct QuantizerPlan<'a> {
     approval: Box<approval::Pin>,
 }
 
+/// Hold the original installation and private cache observations across
+/// interactive sizing consent. A fresh plan must still pass full review.
+#[cfg(target_os = "macos")]
+pub struct QuantizerBinding {
+    selection: Selection,
+    snapshot: Box<cache::Snapshot>,
+}
 impl<'a> QuantizerPlan<'a> {
+    #[cfg(target_os = "macos")]
+    pub fn sizing_binding(self) -> Result<QuantizerBinding, Failure> {
+        if self.selection.identity.commit != sizing::SOURCE {
+            return Err(Authentication);
+        }
+        self.current()?;
+        Ok(QuantizerBinding {
+            selection: self.selection,
+            snapshot: self.snapshot,
+        })
+    }
+    #[cfg(target_os = "macos")]
+    pub fn confirm_binding(&self, previous: &QuantizerBinding) -> Result<(), Failure> {
+        previous.snapshot.check_home(self.home)?;
+        if self.selection != previous.selection {
+            return Err(Payload);
+        }
+        self.current()
+    }
+
     pub fn review(
         root: &'a Directory,
         home: &'a Directory,

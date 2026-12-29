@@ -509,7 +509,7 @@ async function shrinkToolForm(d, model, report, fields, tool, adjust) {
       verified.target?.context !== report.target?.context ||
       verified.target?.minimum_layout_bytes !== report.target?.minimum_layout_bytes) return problem('CHECK_INCOMPLETE')
     const proof = kit ? verified.conversion_kit : verified.quantizer
-    sheet(title, modelInfo(model), fact(w.content, model.content_id),
+    const resultView = () => sheet(title, modelInfo(model), fact(w.content, model.content_id),
       el('section', 'workItem shrinkToolResult', success(w.shrinkToolChecked),
         fact(w.runtimeTag, proof.release), fact(w.conversionTarget, proof.target),
         fact(w.installSigner, signer), fact(w.runtimeManifest, proof.manifest_sha256),
@@ -534,7 +534,10 @@ async function shrinkToolForm(d, model, report, fields, tool, adjust) {
       fact(w.machine, fields.on || w.thisMac),
       verified.target ? fact(w.fitContext, verified.target.context) : null,
       raw(w.technical, verified),
-      actions(close(), button(w.back, back), button(w.adjust, show, 'adjustShrinkTool')))
+      actions(close(), button(w.back, back), button(w.adjust, show, 'adjustShrinkTool'),
+        canReviewSize(verified) ? button(w.sizeReview,
+          () => sizeForm(d, model, verified, fields, key, resultView), 'sizeReview') : null))
+    resultView()
   })
   check.classList.add('checkShrinkTool')
   check.disabled = true
@@ -606,4 +609,142 @@ async function fitReview(clear) {
     fact(w.expiry, new Date(plan.expires_at * 1000).toLocaleString('en-GB')),
     actions(button(w.cancel, dismiss), confirm))
   expireReview(confirm, plan.expires_at)
+}
+
+// Separate from the static tool inspection. Only the native sheet can authorize a dry run.
+export function canReviewSize(check) {
+  return check?.input_kind === 'gguf' && check.eligible_precision === true && check.execution === false &&
+    check.matrix_check_available === true && check.quantizer?.target === 'macos-arm64-metal' &&
+    shrinkLayout(check.target) === 'possible'
+}
+
+export function sizeReviewMatches(p, fields, check) {
+  if (!p || Object.keys(p).length !== 17 || !shrinkID(p.id) ||
+    p.id === p.drive || p.id === p.model || !canReviewSize(check)) return false
+  const q = check.quantizer, t = check.target
+  if (!shrinkID(p.drive) || p.drive !== fields.drive || !shrinkID(p.model) || p.model !== fields.model ||
+    p.model !== check.model_id || p.content_id !== check.parent_content_id || !shrinkHash(p.content_id) ||
+    p.release !== fields.version || p.release !== q.release || p.target !== fields.target || p.target !== q.target ||
+    p.manifest_sha256 !== fields.manifest || ['signer_sha256','manifest_sha256','executable_sha256'].some(
+      k => !shrinkHash(p[k]) || p[k] !== q[k]) ||
+    !shrinkHash(p.model_sha256) || p.model_sha256 !== fields.model_sha256 ||
+    !shrinkHash(p.imatrix_sha256) || p.imatrix_sha256 !== fields.imatrix_sha256 ||
+    !shrinkHash(p.private_sha256) || !Number.isSafeInteger(p.private_bytes) ||
+    p.private_bytes <= 0 || p.private_bytes > 2 ** 30 ||
+    t.hypothetical !== Boolean(fields.on) || p.context !== t.context ||
+    (fields.context !== undefined && String(p.context) !== fields.context) ||
+    !Number.isSafeInteger(p.target_bytes) || p.target_bytes < 0 || p.target_bytes > t.weight_ceiling_bytes) return false
+  if (q.session_peak_bytes === null ? p.temporary_bytes !== null :
+    !Number.isSafeInteger(p.temporary_bytes) || p.temporary_bytes > Number.MAX_SAFE_INTEGER - 2 ** 31 ||
+    p.temporary_bytes < q.session_peak_bytes + p.private_bytes)
+    return false
+  if (q.qualification !== 'matched')
+    return ['unqualified','mismatch'].includes(q.qualification) && p.status === q.qualification
+  if (p.status === 'unsupported') return true
+  if (q.imports_matched !== true || p.temporary_bytes === null) return false
+  if (q.cache_verified !== true) return q.cache_verified === false && p.status === 'cache_missing'
+  if (p.target_bytes < t.minimum_layout_bytes) return p.status === 'no_budget'
+  return p.status === 'no_space' || p.status === 'ready'
+}
+
+export function sizeReceiptMatches(receipt, plan) {
+  return plan?.status === 'ready' && !!receipt && Object.keys(receipt).length === 4 &&
+    shrinkID(receipt.id) && receipt.id === plan.id && receipt.target_bytes === plan.target_bytes &&
+    Number.isSafeInteger(receipt.minimum_tensor_bytes) && receipt.minimum_tensor_bytes > 0 &&
+    Number.isSafeInteger(receipt.maximum_tensor_bytes) && receipt.maximum_tensor_bytes >= receipt.minimum_tensor_bytes &&
+    receipt.maximum_tensor_bytes <= plan.target_bytes
+}
+
+function sizeForm(d, model, check, fields, key, back) {
+  const q = check.quantizer
+  const weights = el('input', 'rename sizeModelHash')
+  const matrix = el('input', 'rename sizeMatrixHash')
+  const error = el('p', 'error sizeError')
+  error.role = 'alert'
+  for (const input of [weights,matrix]) {
+    input.autocomplete = 'off'
+    input.spellcheck = false
+    input.oninput = () => {
+      error.textContent = ''
+      input.removeAttribute('aria-invalid')
+    }
+  }
+  const show = () => sheet(w.sizeReview, modelInfo(model), el('p', '', w.sizeIntro),
+    el('label', '', w.matrixModelHash, weights), el('label', '', w.matrixFileHash, matrix),
+    error, actions(button(w.back, back), choose))
+  const choose = primary(w.matrixChoose, async () => {
+    if (busy || !choose.isConnected || active !== d) return
+    for (const field of [weights,matrix]) {
+      if (!matrixDigest(field.value)) {
+        error.textContent = w.sizeInvalid
+        field.setAttribute('aria-invalid','true')
+        field.focus()
+        return
+      }
+    }
+    const params = {...fields,drive:d.id,version:q.release,target:q.target,key,manifest:q.manifest_sha256,
+      model_sha256:matrixDigest(weights.value),imatrix_sha256:matrixDigest(matrix.value)}
+    const p = await request('sizereview', params, w.matrixInspecting, reply => {
+      error.textContent = (reply.error === 'PLAN_CHANGED' ? w.matrixChanged : w.matrixError) + ' ' + safe(reply.error)
+      show()
+    })
+    if (p === undefined) return
+    if (p === false) return show()
+    if (active !== d || !sizeReviewMatches(p, params, check)) {
+      await request('cancel', {}, null)
+      return problem('PLAN_CHANGED')
+    }
+    sizePlanView(d, model, p, params, show)
+  })
+  choose.classList.add('chooseSizeMatrix')
+  show()
+}
+
+function sizePlanView(d, model, p, fields, back) {
+  const ready = p.status === 'ready'
+  reviewing = ready
+  const exact = count => format('sizeBytes', {count})
+  const adjust = button(w.back, async () => {
+    if (busy || !adjust.isConnected) return
+    reviewing = false
+    if (ready) await request('cancel', {}, null)
+    back()
+  }, 'sizeBack')
+  const approve = primary(w.sizeApprove, async () => {
+    if (busy || !ready || !reviewing || !approve.isConnected) return
+    reviewing = false
+    if (active !== d || p.drive !== d.id || p.model !== model.id || p.content_id !== model.content_id) {
+      await request('cancel', {}, null)
+      return problem('PLAN_CHANGED')
+    }
+    const status = el('div', 'progress', w.sizeWaiting, el('progress', ''))
+    status.role = 'status'
+    sheet(w.sizeReview, status, actions(interruptButton(true)))
+    const receipt = await request('sizeapprove', {drive:p.drive,model:p.model,id:p.id}, null)
+    if (receipt === false && active === d) return back()
+    if (active !== d || !sizeReceiptMatches(receipt, p)) {
+      await request('cancel', {}, null)
+      const error = el('p', 'error sizeError', w.sizeUncertain)
+      error.role = 'alert'
+      const fault = dialog.querySelector('.error')
+      if (fault) fault.after(error)
+      else sheet(w.sizeReview, error, actions(close()))
+      return
+    }
+    sheet(w.sizeFinished, el('section', 'sizeReceipt', modelInfo(model), fact(w.receipt, receipt.id),
+      fact(w.weightCeiling, exact(receipt.target_bytes)), fact(w.sizeMinimum, exact(receipt.minimum_tensor_bytes)),
+      fact(w.sizeMaximum, exact(receipt.maximum_tensor_bytes)), el('p', 'muted', w.sizeLimits)), actions(close()))
+  })
+  approve.classList.add('sizeApprove')
+  sheet(w.sizeReview, modelInfo(model), el('section', 'workItem sizePlan',
+    el('p', 'sizeStatus', w.sizeStatus[p.status]), el('p', '', w.sizeScope),
+    fact(w.planID, p.id), fact(w.drive, driveInfo(d)), fact(w.content, p.content_id), fact(w.machine, fields.on || w.thisMac),
+    fact(w.fitContext, p.context), fact(w.weightCeiling, exact(p.target_bytes)),
+    fact(w.sizeStaging, p.temporary_bytes === null ? w.unknown : exact(p.temporary_bytes)),
+    el('p', 'muted', w.sizeReserve), fact(w.runtimeTag, p.release), fact(w.conversionTarget, p.target),
+    fact(w.installSigner, p.signer_sha256), fact(w.runtimeManifest, p.manifest_sha256),
+    fact(w.runtimeQuantizer, p.executable_sha256), fact(w.matrixModelHash, p.model_sha256),
+    fact(w.matrixFileHash, p.imatrix_sha256), el('h3', '', w.matrixPrivateTitle),
+    fact(w.matrixPrivateHash, p.private_sha256), fact(w.matrixPrivateSize, exact(p.private_bytes)),
+    warning(w.sizeRisks)), actions(close(), adjust, ready ? approve : null))
 }

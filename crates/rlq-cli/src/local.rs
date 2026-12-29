@@ -545,6 +545,22 @@ pub(super) fn load(path: &str) -> Result<Plan> {
 }
 pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8, Value)> {
     let interactive = !o.json && io::stdin().is_terminal() && io::stderr().is_terminal();
+    // Never load a saved plan, including one supplied on stdin, for live sizing.
+    if matches!(
+        o.command,
+        Some(Cmd::Shrink {
+            size_with_matrix: Some(_),
+            ..
+        })
+    ) {
+        *action = "shrink.sizing";
+        if !offline_mode(o.offline) || o.apply_plan.is_some() || o.yes || o.permanently {
+            return Err(Fault::Invalid);
+        }
+        if !o.dry_run && (!interactive || !io::stdout().is_terminal()) {
+            return Err(Fault::Restricted);
+        }
+    }
     // A diagnostic review belongs to its live watcher. Never read a generic
     // plan or enter the ordinary run or provider paths for this operation.
     if matches!(
@@ -1147,6 +1163,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             context,
             check_output,
             check_imatrix,
+            size_with_matrix,
+            manifest_sha256,
             model_sha256,
             imatrix_sha256,
             check_derived,
@@ -1155,6 +1173,45 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             target,
             verify_key,
         }) => {
+            if let Some(folder) = size_with_matrix {
+                let review = cx.review_sizing(SizingSelection {
+                    model: &model,
+                    folder: &folder,
+                    on: on.as_deref(),
+                    context,
+                    kit: KitSelection {
+                        release: quantizer.as_deref().ok_or(Fault::Invalid)?,
+                        target: target.as_deref().ok_or(Fault::Invalid)?,
+                        key: verify_key.as_deref().ok_or(Fault::Invalid)?,
+                    },
+                    manifest: manifest_sha256.as_deref().ok_or(Fault::Invalid)?,
+                    model_sha256: model_sha256.as_deref().ok_or(Fault::Invalid)?,
+                    imatrix_sha256: imatrix_sha256.as_deref().ok_or(Fault::Invalid)?,
+                })?;
+                let plan = review.plan();
+                let data = json!(plan);
+                if o.dry_run {
+                    return Ok((0, success("shrink.sizing", data, &[])));
+                }
+                emit(true, &sizing_text(&data))?;
+                if plan.status != "ready" {
+                    return Err(Fault::Restricted);
+                }
+                #[cfg(not(feature = "https"))]
+                return Err(Fault::Unsupported);
+                #[cfg(feature = "https")]
+                {
+                    let answer = exact_line("sizing-type")?;
+                    if answer.is_empty() || answer != plan.id {
+                        return Err(Fault::Cancelled);
+                    }
+                    install_interrupt()?;
+                    let stop = transfer_cancellation();
+                    let receipt = review
+                        .approve(&answer, || stop.load(std::sync::atomic::Ordering::Acquire))?;
+                    return Ok((0, success("shrink.sizing", json!(receipt), &[])));
+                }
+            }
             *action = "shrink";
             if stored.is_some() || o.yes && o.dry_run {
                 return Err(Fault::Invalid);

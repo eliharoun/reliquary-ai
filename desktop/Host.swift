@@ -456,12 +456,171 @@ private final class DiagnosticDialog: NSObject, NSTextFieldDelegate {
   }
 }
 
+// Native authority comes only from a completed worker review. Never accept a
+// result, a path or the typed confirmation from the web view.
+struct SizingConsent {
+  private static let uuid = "[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}"
+  private static let hashes = ["content_id", "signer_sha256", "manifest_sha256",
+                               "executable_sha256", "model_sha256", "imatrix_sha256", "private_sha256"]
+  private static let facts = ["temporary_bytes", "target_bytes", "context", "drive", "model", "content_id",
+                              "release", "target", "signer_sha256", "manifest_sha256", "executable_sha256",
+                              "model_sha256", "imatrix_sha256", "private_sha256", "private_bytes"]
+  private let values: [String: String]
+  let id: String
+
+  private static func matches(_ text: String?, _ pattern: String) -> Bool {
+    guard let text, text.utf8.count <= 128 else { return false }
+    return text.range(of: "\\A(?:" + pattern + ")\\z", options: .regularExpression) != nil
+  }
+
+  static func signer(_ request: [String: String]) -> String? {
+    let required: Set<String> = ["op", "drive", "model", "version", "target", "key", "manifest",
+                                 "model_sha256", "imatrix_sha256"]
+    guard Set(request.keys).subtracting(["on", "context"]) == required,
+      request["op"] == "sizereview", matches(request["drive"], uuid), matches(request["model"], uuid),
+      matches(request["manifest"], "[a-f0-9]{64}"), matches(request["model_sha256"], "[a-fA-F0-9]{64}"),
+      matches(request["imatrix_sha256"], "[a-fA-F0-9]{64}"),
+      matches(request["target"], "macos-arm64-metal|(?:linux|windows)-(?:x64|arm64)-(?:cpu|vulkan|cuda)"),
+      let version = request["version"], version.utf8.count <= 33, version.hasPrefix("v"),
+      let key = request["key"], key.utf8.count == 52, key.hasPrefix("ed25519:"),
+      let bytes = Data(base64Encoded: String(key.dropFirst(8))), bytes.count == 32,
+      "ed25519:" + bytes.base64EncodedString() == key
+    else { return nil }
+    let parts = version.dropFirst().split(separator: ".", omittingEmptySubsequences: false)
+    guard parts.count == 3, parts.allSatisfy({ part in
+      guard let n = UInt32(part) else { return false }
+      return String(n) == part
+    }) else { return nil }
+    if let on = request["on"], on.isEmpty || on.utf8.count > 128 || on.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) {
+      return nil
+    }
+    if let text = request["context"] {
+      guard let n = UInt64(text), n > 0, String(n) == text else { return nil }
+    }
+    return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+  }
+
+  static func ready(_ result: [String: Any], request: [String: String]) -> SizingConsent? {
+    guard let signer = signer(request), result["status"] as? String == "ready",
+      Set(result.keys) == Set(facts + ["status", "id"]),
+      let id = result["id"] as? String, matches(id, uuid),
+      result["drive"] as? String == request["drive"], result["model"] as? String == request["model"],
+      result["release"] as? String == request["version"], request["target"] == "macos-arm64-metal",
+      result["target"] as? String == request["target"], result["signer_sha256"] as? String == signer,
+      result["manifest_sha256"] as? String == request["manifest"],
+      result["model_sha256"] as? String == request["model_sha256"]?.lowercased(),
+      result["imatrix_sha256"] as? String == request["imatrix_sha256"]?.lowercased(),
+      hashes.allSatisfy({ matches(result[$0] as? String, "[0-9a-f]{64}") })
+    else { return nil }
+    var values = result.compactMapValues { $0 as? String }
+    for name in ["private_bytes", "temporary_bytes", "target_bytes", "context"] {
+      guard let n = result[name] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+        !CFNumberIsFloatType(n), let value = UInt64(n.stringValue), value > 0
+      else { return nil }
+      values[name] = String(value)
+    }
+    guard let size = (result["private_bytes"] as? NSNumber)?.uint64Value, size <= 1 << 30,
+      let total = (result["temporary_bytes"] as? NSNumber)?.uint64Value, total >= size,
+      total <= UInt64.max - (2 << 30),
+      request["context"] == nil || values["context"] == request["context"]
+    else { return nil }
+    return SizingConsent(values: values, id: id)
+  }
+
+  func matches(_ request: [String: String]) -> Bool {
+    request.count == 4 && request["op"] == "sizeapprove" && request["id"] == id &&
+      request["drive"] == values["drive"] && request["model"] == values["model"]
+  }
+
+  func approval(typed: String) -> String? {
+    typed.utf8.elementsEqual(id.utf8) ? id : nil
+  }
+
+  func details(_ words: [String: String]) -> String? {
+    guard (Self.facts + ["title", "summary", "effects", "details", "cancel", "approve", "type", "id"])
+      .allSatisfy({ words[$0]?.isEmpty == false }) else { return nil }
+    var lines = [String]()
+    for key in Self.facts {
+      guard let label = words[key], let value = values[key] else { return nil }
+      lines.append("\(label)   \(value)")
+    }
+    return lines.joined(separator: "\n")
+  }
+}
+
+@MainActor
+private final class SizingDialog: NSObject, NSTextFieldDelegate {
+  private let consent: SizingConsent
+  private let field = NSTextField()
+  private let alert = NSAlert()
+
+  init(_ consent: SizingConsent) { self.consent = consent }
+
+  func controlTextDidChange(_ notification: Notification) {
+    alert.buttons.last?.isEnabled = consent.approval(typed: field.stringValue) != nil
+  }
+
+  func present() -> String? {
+    guard let bytes = try? Data(contentsOf: asset("locales/en/sizing.json")), bytes.count <= 65_535,
+      let words = try? JSONDecoder().decode([String: String].self, from: bytes),
+      let details = consent.details(words)
+    else { return nil }
+    let label = { (key: String) in words[key] ?? "" }
+    alert.messageText = label("title")
+    alert.informativeText = label("summary") + "\n\n" + label("effects")
+    let cancel = alert.addButton(withTitle: label("cancel"))
+    cancel.keyEquivalent = "\r"
+    let approve = alert.addButton(withTitle: label("approve"))
+    approve.keyEquivalent = ""
+    approve.isEnabled = false
+
+    let width: CGFloat = 540
+    let panel = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 300))
+    let scroll = NSTextView.scrollableTextView()
+    guard let text = scroll.documentView as? NSTextView else { return nil }
+    scroll.frame = NSRect(x: 0, y: 112, width: width, height: 188)
+    scroll.hasVerticalScroller = true
+    scroll.borderType = .bezelBorder
+    text.isEditable = false
+    text.isSelectable = true
+    text.textContainerInset = NSSize(width: 5, height: 6)
+    text.font = .systemFont(ofSize: 13)
+    text.string = details
+    text.setAccessibilityLabel(label("details"))
+    panel.addSubview(scroll)
+    let idLabel = NSTextField(labelWithString: label("id"))
+    idLabel.frame = NSRect(x: 0, y: 85, width: width, height: 20)
+    panel.addSubview(idLabel)
+    let id = NSTextField(labelWithString: consent.id)
+    id.isSelectable = true
+    id.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+    id.frame = NSRect(x: 0, y: 62, width: width, height: 22)
+    id.setAccessibilityLabel(label("id"))
+    panel.addSubview(id)
+    let prompt = NSTextField(labelWithString: label("type"))
+    prompt.frame = NSRect(x: 0, y: 34, width: width, height: 21)
+    panel.addSubview(prompt)
+    field.frame = NSRect(x: 0, y: 2, width: width, height: 26)
+    field.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+    field.setAccessibilityLabel(label("type"))
+    field.delegate = self
+    panel.addSubview(field)
+    alert.accessoryView = panel
+    alert.window.defaultButtonCell = cancel.cell as? NSButtonCell
+    alert.window.initialFirstResponder = field
+    guard alert.runModal() == .alertSecondButtonReturn else { return nil }
+    return consent.approval(typed: field.stringValue)
+  }
+}
+
 final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate, NSWindowDelegate,
   NSApplicationDelegate
 {
   let process = Process(), input = Pipe(), output = Pipe()
   var busy = false
   private var diagnosticActive = false
+  private var sizingReview: SizingConsent?
+  private var sizingGeneration = UUID()
   var folder: String?
   private var emergency = EmergencySelection()
   private var kitFolder: String?
@@ -603,6 +762,10 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     replyHandler: @escaping (Any?, String?) -> Void
   ) {
     // These selections are single-use, even across malformed requests.
+    let sizing = sizingReview
+    sizingReview = nil
+    let generation = UUID()
+    sizingGeneration = generation
     let grant = enginePick
     enginePick = nil
     let fetch = fetchPick
@@ -633,6 +796,26 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     func valid(_ field: String, _ pattern: String) -> Bool {
       guard let text = request[field], text.utf8.count <= 64 else { return false }
       return text.range(of: "\\A(?:" + pattern + ")\\z", options: .regularExpression) != nil
+    }
+    let sizingRequest = op == "sizereview" ? request : nil
+    if let sizingRequest, SizingConsent.signer(sizingRequest) == nil {
+      replyHandler(["error": "INVALID_INPUT"], nil)
+      return
+    }
+    if op == "sizeapprove" {
+      guard let sizing, sizing.matches(request), process.isRunning else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+      busy = true
+      let dialog = SizingDialog(sizing)
+      let confirmation = withExtendedLifetime(dialog) { dialog.present() }
+      busy = false
+      guard let confirmation, sizingGeneration == generation, process.isRunning else {
+        replyHandler(["result": false], nil)
+        return
+      }
+      request["confirmation"] = confirmation
     }
     let shrinkPicker = op == "shrinkfolder" || op == "shrinkmatrix"
     let shrinkOutput = shrinkPicker || op == "shrinkderived"
@@ -945,7 +1128,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     let turnID = op == "ollamaturn" ? request["id"] : nil
     var payload: [String: Any] = request
-    if shrinkOutput || ["fit", "shrink", "shrinktool", "runcheck", "providercheck", "diagnostic"].contains(op), let text = request["context"] {
+    if shrinkOutput || ["fit", "shrink", "shrinktool", "sizereview", "runcheck", "providercheck", "diagnostic"].contains(op), let text = request["context"] {
       guard let tokens = UInt64(text), tokens > 0, String(tokens) == text else {
         replyHandler(["error": "INVALID_INPUT"], nil)
         return
@@ -954,12 +1137,12 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     // Use the chosen folder only for this check. Never retain it as a
     // generic selection or send its path back to the renderer.
-    if shrinkPicker {
+    if shrinkPicker || sizingRequest != nil {
       folder = nil
       busy = true
       let path = pick()
       busy = false
-      guard let path, path.hasPrefix("/") else {
+      guard let path, path.hasPrefix("/"), sizingRequest == nil || sizingGeneration == generation else {
         replyHandler(["result": false], nil)
         return
       }
@@ -1036,7 +1219,22 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
               DispatchQueue.main.async {
                 self.diagnosticActive = false
                 self.busy = false
-                if let runtimeSigner, let plan = response["result"], response["error"] == nil {
+                if let sizingRequest, response["error"] == nil {
+                  guard self.sizingGeneration == generation, response.count == 1,
+                    let review = response["result"] as? [String: Any], let status = review["status"] as? String
+                  else {
+                    replyHandler(["error": "CHECK_INCOMPLETE"], nil)
+                    return
+                  }
+                  if status == "ready" {
+                    guard let consent = SizingConsent.ready(review, request: sizingRequest) else {
+                      replyHandler(["error": "CHECK_INCOMPLETE"], nil)
+                      return
+                    }
+                    self.sizingReview = consent
+                  }
+                  replyHandler(response, nil)
+                } else if let runtimeSigner, let plan = response["result"], response["error"] == nil {
                   let kind = op == "runcheck" || op == "shrinktool" ? "check" : "plan"
                   replyHandler(["result": [kind: plan, "signer": runtimeSigner]], nil)
                 } else if edited && response["error"] == nil {

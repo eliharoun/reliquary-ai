@@ -808,10 +808,11 @@ tasks:
             if cached:
                 cli(fixture, "engines", "cache", release, platform_id, "--verify-key", key, "--yes")
             before = originals_snapshot(fixture)
-            details = dict(key=key, model=model, version=release, target=platform_id, cached=cached)
+            details = dict(key=key, model=model, version=release, target=platform_id, cached=cached,
+                           modelDigest=expected["modelDigest"], matrixDigest=expected["matrixDigest"])
             subprocess.run(
                 [str(root / "preview"), str(output), "--quantizer-cache", json.dumps(details)],
-                env={**env, **environment(fixture)}, timeout=90, check=True,
+                env={**env, **environment(fixture), **({"RLQ_TEST_MATRIX": str(private_matrix)} if cached else {})}, timeout=90, check=True,
             )
             assert originals_snapshot(fixture) == before
 

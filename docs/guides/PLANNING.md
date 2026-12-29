@@ -342,6 +342,45 @@ and output files, and conversion scratch space. The report omits these
 two estimates for CUDA pairs and unresolved dependencies. The check
 creates no temporary copy and runs no tool.
 
+### Review offline sizing
+
+**This build has no independently approved quantizer.** You can check the
+inputs together and see what would block an estimate. A signed tool or a
+verified private copy alone cannot enable it.
+
+On a Mac, [check the installed quantizer](#check-an-installed-tool-on-a-mac)
+for an eligible single GGUF. Choose **Review a sizing dry run**, enter the
+original model and matrix SHA-256 values from your trusted records, then
+choose the folder containing only `imatrix.gguf`. Compare the release,
+signer, manifest and file hashes with your records. The private matrix hash
+describes the copy with dataset names removed. Enter the original matrix
+hash, even when those two hashes differ.
+
+For a command-line review, replace the capitalized values and folder path.
+Use the installed release’s manifest hash. The example asks about a 4 GB
+machine with a 512-token context. Omit `--on 4GB` to use the current host.
+
+```sh
+rlq --offline --vault "/path/to/vault" shrink MODEL --dry-run \
+  --size-with-matrix "/path/to/calibration" --quantizer VERSION \
+  --target macos-arm64-metal --verify-key KEY \
+  --model-sha256 MODEL_HASH --imatrix-sha256 MATRIX_HASH \
+  --manifest-sha256 MANIFEST_HASH --on 4GB --context 512
+```
+
+A review never launches the tool. If the release differs from the approved
+build, stop and verify its origin. A missing private copy, unsupported setup,
+insufficient weight budget or too little temporary space can also block
+sizing. Keep 2 GiB free in addition to the displayed temporary space.
+
+Only a ready review on Apple silicon with the interrupt-capable build
+(`https` feature) can offer one isolated estimate. The operation stays
+offline. It requires the full review ID within five minutes in the native
+dialog or an interactive terminal (omit `--dry-run` for a fresh review).
+Saved plans, JSON input and `--yes` cannot approve it. Use **Stop** or
+Ctrl-C to cancel. The time limit is 30 minutes. The result bounds tensor
+bytes only. It excludes headers and padding and creates no smaller model.
+
 ### Estimate a target and compare an output
 
 Check an output folder separately. Its provenance cannot be inferred from

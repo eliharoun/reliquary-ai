@@ -1554,3 +1554,54 @@ test('helper download binds both the selected drive and catalog file, with optio
   for (const change of [{hash:'0'.repeat(64)},{algorithm:'git-blob-sha256'},{size:1},{role:'card'},{path:'other'}])
     assert.equal(ok({remote:{...remote,selected:[card,{...weight,...change}]}}),false)
 })
+
+import {canReviewSize, sizeReviewMatches, sizeReceiptMatches} from '../desktop/readiness.mjs'
+
+test('offline sizing binds the fresh review to both original hashes and the checked Mac tool', () => {
+  const keyHash = 'a'.repeat(64), manifest = 'b'.repeat(64), executable = 'c'.repeat(64)
+  const model = '0193a000-1111-7000-8000-1111ccdd1234', drive = '0193a000-1111-7000-8000-1111ccdd1235'
+  const target = 'macos-arm64-metal', version = 'v1.2.3'
+  const fields = {drive,model,target,version,manifest,context:'512',on:'32GB Mac',
+    model_sha256:'d'.repeat(64),imatrix_sha256:'e'.repeat(64)}
+  const q = {release:version,target,signer_sha256:keyHash,manifest_sha256:manifest,executable_sha256:executable,
+    qualification:'matched',imports_matched:true,cache_verified:true,session_peak_bytes:4096,build:'b123'}
+  const checked = {model_id:model,parent_content_id:'1'.repeat(64),input_kind:'gguf',eligible_precision:true,
+    matrix_check_available:true,execution:false,quantizer:q,
+    target:{context:512,hypothetical:true,minimum_layout_bytes:500,weight_ceiling_bytes:2000}}
+  const plan = {id:'0193a000-1111-7000-8000-1111ccdd1236',drive,model,content_id:checked.parent_content_id,
+    release:version,target,signer_sha256:keyHash,manifest_sha256:manifest,executable_sha256:executable,
+    model_sha256:fields.model_sha256,imatrix_sha256:fields.imatrix_sha256,private_sha256:'f'.repeat(64),
+    private_bytes:1024,context:512,target_bytes:1800,temporary_bytes:8192,status:'ready'}
+  assert.equal(canReviewSize(checked), true)
+  for (const change of [{matrix_check_available:false},{execution:true},{target:null},
+    {quantizer:{...q,target:'linux-x64-cpu'}},{target:{...checked.target,minimum_layout_bytes:2001}}])
+    assert.equal(canReviewSize({...checked,...change}),false)
+  const valid = (patch,proof={}) => sizeReviewMatches({...plan,...patch},fields,{...checked,quantizer:{...q,...proof}})
+  assert.equal(valid({}),true)
+  for (const patch of [{id:'oops'},{drive:model},{model:drive},{content_id:manifest},{release:'v1.2.4'},
+    {target:'linux-x64-cpu'},{signer_sha256:manifest},{manifest_sha256:keyHash},{executable_sha256:keyHash},
+    {model_sha256:keyHash},{imatrix_sha256:keyHash},{private_sha256:''},{private_bytes:0},{private_bytes:2**30+1},
+    {context:1024},{target_bytes:2001},{target_bytes:499},{temporary_bytes:null},{temporary_bytes:5119},
+    {status:'approved'},{status:'unqualified'},{status:'cache_missing'},{status:'no_budget'},{extra:true}])
+    assert.equal(valid(patch),false,JSON.stringify(patch))
+  assert.equal(valid({status:'no_space'}),true)
+  assert.equal(valid({status:'unsupported'}),true)
+  assert.equal(valid({status:'no_budget',target_bytes:0}),true)
+  assert.equal(valid({status:'cache_missing'},{cache_verified:false}),true)
+  assert.equal(valid({},{cache_verified:false}),false)
+  assert.equal(valid({},{imports_matched:false}),false)
+  for (const qualification of ['unqualified','mismatch']) {
+    const proof = {qualification,build:null}
+    assert.equal(valid({},proof),false)
+    assert.equal(valid({status:qualification},proof),true)
+  }
+  assert.equal(valid({status:'unqualified',temporary_bytes:null},
+    {qualification:'unqualified',build:null,session_peak_bytes:null,imports_matched:false}),true)
+  const receipt = {id:plan.id,target_bytes:1800,minimum_tensor_bytes:300,maximum_tensor_bytes:1400}
+  assert.equal(sizeReceiptMatches(receipt,plan),true)
+  assert.equal(sizeReceiptMatches(false,plan),false)
+  assert.equal(sizeReceiptMatches(receipt,{...plan,status:'unqualified'}),false)
+  for (const change of [{id:drive},{target_bytes:1801},{minimum_tensor_bytes:0},{minimum_tensor_bytes:1401},
+    {maximum_tensor_bytes:1801},{maximum_tensor_bytes:1.5},{extra:true}])
+    assert.equal(sizeReceiptMatches({...receipt,...change},plan),false)
+})

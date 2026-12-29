@@ -6,7 +6,7 @@ pub(super) struct Selection<'a> {
     pub expected: Option<(&'a str, &'a str)>,
 }
 impl<'a> Selection<'a> {
-    fn new(folder: &'a Path, expected: Option<(&'a str, &'a str)>) -> Result<Self> {
+    pub(super) fn new(folder: &'a Path, expected: Option<(&'a str, &'a str)>) -> Result<Self> {
         if let Some((model, matrix)) = expected
             && [model, matrix]
                 .iter()
@@ -87,7 +87,7 @@ impl Context {
 }
 
 pub(super) struct Checked {
-    observed: disk::SizingMatrix,
+    pub(super) observed: disk::SizingMatrix,
     pub report: ImportanceMatrixCheck,
 }
 impl Checked {

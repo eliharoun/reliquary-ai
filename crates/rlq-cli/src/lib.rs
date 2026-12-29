@@ -165,13 +165,19 @@ enum Cmd {
         model: String,
         #[arg(long, value_name = "FOLDER")]
         check_output: Option<String>,
-        #[arg(long, value_name = "DIR", conflicts_with_all = [
+        #[arg(long, value_name = "DIR", group = "matrix_source", conflicts_with_all = [
             "check_output", "check_derived", "convert_kit", "quantizer", "target", "verify_key"
         ])]
         check_imatrix: Option<String>,
-        #[arg(long, value_name = "HASH", requires = "check_imatrix")]
+        #[arg(long, value_name = "DIR", group = "matrix_source", requires_all = [
+            "quantizer", "target", "verify_key", "model_sha256", "imatrix_sha256", "manifest_sha256"
+        ], conflicts_with_all = ["check_output", "check_derived", "convert_kit"])]
+        size_with_matrix: Option<PathBuf>,
+        #[arg(long, value_name = "HASH", requires = "size_with_matrix")]
+        manifest_sha256: Option<String>,
+        #[arg(long, value_name = "HASH", requires = "matrix_source")]
         model_sha256: Option<String>,
-        #[arg(long, value_name = "HASH", requires = "check_imatrix")]
+        #[arg(long, value_name = "HASH", requires = "matrix_source")]
         imatrix_sha256: Option<String>,
         #[arg(long, value_name = "MODEL", conflicts_with = "check_output")]
         check_derived: Option<String>,
@@ -2537,6 +2543,12 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
             t("ask-stop")
         } else if action == "diagnostic.chat-v1" && f == Fault::Restricted {
             t("diagnostic-blocked")
+        } else if action == "shrink.sizing" && f == Fault::Restricted {
+            t("sizing-blocked")
+        } else if action == "shrink.sizing" && f == Fault::Cancelled {
+            t("sizing-cancelled")
+        } else if action == "shrink.sizing" && f == Fault::Invalid {
+            t("sizing-invalid")
         } else if action == "recovery.verify" && f == Fault::Altered {
             t("proof-mismatch")
         } else if action == "recovery.verify" && f == Fault::Unsupported {
@@ -2581,6 +2593,145 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
 
 #[cfg(unix)]
 mod local;
+
+#[test]
+fn sizing_needs_all_inputs_and_is_separate_from_static_checks() {
+    let required = [
+        ["--quantizer", "v1.2.3"],
+        ["--target", "aarch64-apple-darwin"],
+        ["--verify-key", "key"],
+        ["--model-sha256", "model"],
+        ["--imatrix-sha256", "matrix"],
+        ["--manifest-sha256", "manifest"],
+    ];
+    let parse = |omit: &str, extra: &[&str]| {
+        Options::try_parse_from(
+            [
+                "rlq",
+                "shrink",
+                "model",
+                "--offline",
+                "--size-with-matrix",
+                "folder",
+            ]
+            .into_iter()
+            .chain(
+                required
+                    .into_iter()
+                    .filter(|[flag, _]| *flag != omit)
+                    .flatten(),
+            )
+            .chain(extra.iter().copied()),
+        )
+    };
+    assert!(parse("", &[]).is_ok());
+    assert!(parse("", &["--dry-run", "--on", "4GB", "--context", "512"]).is_ok());
+    for [flag, _] in required {
+        assert!(parse(flag, &[]).is_err(), "{flag}");
+    }
+    for flag in [
+        "--check-imatrix",
+        "--check-output",
+        "--check-derived",
+        "--convert-kit",
+    ] {
+        assert!(parse("", &[flag, "other"]).is_err(), "{flag}");
+    }
+    let check = [
+        "rlq",
+        "shrink",
+        "model",
+        "--dry-run",
+        "--check-imatrix",
+        "dir",
+    ];
+    assert!(Options::try_parse_from(check).is_ok());
+    assert!(
+        Options::try_parse_from(check.into_iter().chain(["--manifest-sha256", "hash"])).is_err()
+    );
+    assert!(Options::try_parse_from(["rlq", "shrink", "model", "--model-sha256", "hash"]).is_err());
+}
+
+#[test]
+fn sizing_review_and_estimate_show_different_effects() {
+    let preview = success(
+        "shrink.sizing",
+        json!({
+            "id":"plan-id", "status":"unqualified", "target_bytes":10000, "temporary_bytes":null,
+            "manifest_sha256":"manifest-digest", "private_sha256":"private-digest"
+        }),
+        &[],
+    );
+    let shown = output(&preview, false, false);
+    for field in ["plan-id", "10000", "manifest-digest", "private-digest"] {
+        assert!(shown.contains(field));
+    }
+    assert!(shown.contains(&t("shrink-release-unqualified")));
+    assert!(!shown.contains(&t("sizing-temporary")));
+    assert!(!shown.contains(&t("sizing-effects")));
+    let receipt = success(
+        "shrink.sizing",
+        json!({
+            "id":"plan-id", "target_bytes":10000, "minimum_tensor_bytes":7500, "maximum_tensor_bytes":8500
+        }),
+        &[],
+    );
+    let result = output(&receipt, false, false);
+    assert!(
+        result.contains(&t("sizing-result")) && result.contains("7500") && result.contains("8500")
+    );
+    assert!(!result.contains(&t("sizing-review")));
+}
+
+fn sizing_text(data: &Value) -> String {
+    let preview = data.get("status").is_some();
+    let mut lines = vec![t(if preview {
+        "sizing-review"
+    } else {
+        "sizing-result"
+    })];
+    for (field, label) in [
+        ("drive", "vault-id"),
+        ("model", "copy-id"),
+        ("content_id", "sizing-content"),
+        ("release", "engine-release"),
+        ("target", "engine-target"),
+        ("signer_sha256", "engine-signer"),
+        ("manifest_sha256", "diagnostic-runtime"),
+        ("executable_sha256", "sizing-executable"),
+        ("model_sha256", "shrink-matrix-model-digest"),
+        ("imatrix_sha256", "shrink-matrix-digest"),
+        ("private_sha256", "sizing-private"),
+        ("private_bytes", "sizing-private-size"),
+        ("context", "fit-context"),
+        ("target_bytes", "sizing-target"),
+        ("temporary_bytes", "sizing-temporary"),
+        ("minimum_tensor_bytes", "sizing-minimum"),
+        ("maximum_tensor_bytes", "sizing-maximum"),
+        ("id", "agent-plan-id"),
+    ] {
+        if let Some(value) = data.get(field).filter(|v| !v.is_null()) {
+            let shown = value
+                .as_str()
+                .map(safe)
+                .unwrap_or_else(|| value.to_string());
+            lines.push(format!("{}  {shown}", t(label)));
+        }
+    }
+    if preview {
+        lines.push(t(match data.get("status").and_then(Value::as_str) {
+            Some("ready") => "sizing-effects",
+            Some("unqualified") => "shrink-release-unqualified",
+            Some("mismatch") => "shrink-release-mismatch",
+            Some("cache_missing") => "run-release-no-cache",
+            Some("no_budget") => "shrink-no-budget",
+            Some("no_space") => "sizing-no-space",
+            _ => "sizing-unsupported",
+        }));
+    }
+    lines.join("\n")
+}
+
 fn output(value: &Value, json: bool, details: bool) -> String {
     if json {
         value.to_string()
@@ -2590,7 +2741,13 @@ fn output(value: &Value, json: bool, details: bool) -> String {
             lines.extend(w.iter().filter_map(Value::as_str).map(String::from));
         }
         if let Some(v) = value.get("data") {
-            lines.push(presentation::render(v, details));
+            lines.push(
+                if value.get("action").and_then(Value::as_str) == Some("shrink.sizing") {
+                    sizing_text(v)
+                } else {
+                    presentation::render(v, details)
+                },
+            );
         }
         if let Some(items) = value.get("sealed").and_then(Value::as_array) {
             for source in items.iter().filter_map(Value::as_str) {

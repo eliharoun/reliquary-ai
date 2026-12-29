@@ -9273,6 +9273,127 @@
     "title": "ShrinkCheck",
     "type": "object"
   },
+  "sizing_plan": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "Display evidence only. The one-use approval lives in the reviewing process.",
+    "properties": {
+      "content_id": {
+        "type": "string"
+      },
+      "context": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "drive": {
+        "type": "string"
+      },
+      "executable_sha256": {
+        "type": "string"
+      },
+      "id": {
+        "type": "string"
+      },
+      "imatrix_sha256": {
+        "type": "string"
+      },
+      "manifest_sha256": {
+        "type": "string"
+      },
+      "model": {
+        "type": "string"
+      },
+      "model_sha256": {
+        "type": "string"
+      },
+      "private_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "private_sha256": {
+        "type": "string"
+      },
+      "release": {
+        "type": "string"
+      },
+      "signer_sha256": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string"
+      },
+      "target": {
+        "type": "string"
+      },
+      "target_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "temporary_bytes": {
+        "description": "Rounded tool and private matrix allocation excluding the reserve.",
+        "format": "uint64",
+        "minimum": 1,
+        "type": [
+          "integer",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "id",
+      "drive",
+      "model",
+      "content_id",
+      "release",
+      "target",
+      "signer_sha256",
+      "manifest_sha256",
+      "executable_sha256",
+      "model_sha256",
+      "imatrix_sha256",
+      "private_sha256",
+      "private_bytes",
+      "context",
+      "target_bytes",
+      "temporary_bytes",
+      "status"
+    ],
+    "title": "SizingPlan",
+    "type": "object"
+  },
+  "sizing_receipt": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "maximum_tensor_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "minimum_tensor_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "target_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "id",
+      "target_bytes",
+      "minimum_tensor_bytes",
+      "maximum_tensor_bytes"
+    ],
+    "title": "SizingReceipt",
+    "type": "object"
+  },
   "space_plan": {
     "$defs": {
       "CopyEstimate": {

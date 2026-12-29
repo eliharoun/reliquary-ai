@@ -60,6 +60,11 @@ help = Reliquary AI · Local model archives
                                To compare both files, add --model-sha256 HASH
                                and --imatrix-sha256 HASH. Use the original
                                GGUF file hash for the model.
+    shrink MODEL --size-with-matrix DIR --offline --quantizer VERSION
+        --target TARGET --verify-key KEY --manifest-sha256 HASH
+        --model-sha256 HASH --imatrix-sha256 HASH [--on DEVICE] [--context N]
+                               Add --dry-run to review without launching.
+                               Sizing requires approval in a terminal.
     import-ollama MODEL --provider-folder PATH --dry-run
                                Review an import to local Ollama.
     run MODEL --dry-run        Verify the model and inspect launch eligibility.
@@ -498,6 +503,23 @@ shrink-matrix-entries = Matrix entries
 shrink-matrix-matched = Matched tensors
 shrink-matrix-chunks = Calibration chunks
 shrink-matrix-chunk-size = Tokens per chunk
+sizing-review = Offline sizing review. The quantizer has not run.
+sizing-content = Original content ID
+sizing-executable = Quantizer executable SHA-256
+sizing-private = Matrix SHA-256 after removing dataset names
+sizing-private-size = Private matrix size in bytes
+sizing-target = Requested size in bytes
+sizing-temporary = Temporary bytes for the tool and private matrix, excluding the 2 GiB reserve
+sizing-no-space = There is too little space for temporary files and the 2 GiB reserve.
+sizing-unsupported = Offline sizing is unavailable for this configuration.
+sizing-invalid = Check the command arguments and files. Use --offline, all three hashes and a separate folder containing only imatrix.gguf. Omit --yes and saved plans.
+sizing-blocked = Sizing requires a ready plan and a terminal for approval. Add --dry-run to review the requirements without launching.
+sizing-cancelled = Sizing cancelled. Start a new review to try again.
+sizing-effects = Approval runs the quantizer once in isolation. It reads the original weights and a temporary matrix with dataset names removed. It estimates tensor size without creating a model or changing the original.
+sizing-type = Type the full plan ID to approve this estimate once. Press Enter to cancel.
+sizing-result = Estimated tensor data only. The range accounts for rounding and excludes GGUF headers and padding. No model was created or changed.
+sizing-minimum = Lower bound in bytes
+sizing-maximum = Upper bound in bytes
 shrink-projected = Projected content ID including licences and cards
 shrink-reviewed = The candidate structure matches and fits the estimate. Origin, quality, speed and tool workspace remain unverified. No model was run or saved.
 shrink-actual = Candidate weight size

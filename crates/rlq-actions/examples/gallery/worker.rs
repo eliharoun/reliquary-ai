@@ -306,6 +306,27 @@ enum Request {
         drive: String,
         model: String,
     },
+    Sizereview {
+        drive: String,
+        model: String,
+        version: String,
+        target: String,
+        key: String,
+        manifest: String,
+        model_sha256: String,
+        imatrix_sha256: String,
+        folder: PathBuf,
+        #[serde(default, deserialize_with = "selected_value")]
+        context: Option<u64>,
+        #[serde(default, deserialize_with = "selected_value")]
+        on: Option<String>,
+    },
+    Sizeapprove {
+        drive: String,
+        model: String,
+        id: String,
+        confirmation: String,
+    },
     Shrinkmatrix {
         #[serde(default, deserialize_with = "selected_value")]
         model_sha256: Option<String>,
@@ -495,6 +516,7 @@ struct Session {
     drives: Vec<ConnectedVault>,
     selected: Option<String>,
     review: Option<DesktopReview>,
+    sizing: Option<SizingReview>,
     emergency: Option<DesktopEmergency>,
     preferences: Option<Value>,
     job: Option<(String, String, String)>,
@@ -681,6 +703,7 @@ impl Session {
     }
     fn handle(&mut self, req: Request) -> Result<Value> {
         let pending = self.review.take();
+        let sizing = self.sizing.take();
         let emergency = self.emergency.take();
         let displayed = self.preferences.take();
         let job = self.job.take();
@@ -1347,6 +1370,70 @@ impl Session {
                 self.active_model_context(&drive, &model)?;
                 return Ok(children);
             }
+            Request::Sizereview {
+                drive,
+                model,
+                version,
+                target,
+                key,
+                manifest,
+                model_sha256,
+                imatrix_sha256,
+                folder,
+                on,
+                context,
+            } => {
+                let review =
+                    self.active_model_context(&drive, &model)?
+                        .review_sizing(SizingSelection {
+                            model: &model,
+                            folder: &folder,
+                            on: on.as_deref(),
+                            context,
+                            kit: KitSelection {
+                                release: &version,
+                                target: &target,
+                                key: &key,
+                            },
+                            manifest: &manifest,
+                            model_sha256: &model_sha256,
+                            imatrix_sha256: &imatrix_sha256,
+                        })?;
+                self.connected_context(&drive)?;
+                let plan = review.plan();
+                if plan.drive != drive || plan.model != model {
+                    return Err(Fault::Changed);
+                }
+                let value = json!(plan);
+                if plan.status == "ready" {
+                    self.sizing = Some(review);
+                }
+                return Ok(value);
+            }
+            Request::Sizeapprove {
+                drive,
+                model,
+                id,
+                confirmation,
+            } => {
+                let review = sizing.ok_or(Fault::Changed)?;
+                self.active_model_context(&drive, &model)?;
+                let p = review.plan();
+                if p.drive != drive || p.model != model || p.id != id || confirmation != id {
+                    return Err(Fault::Changed);
+                }
+                #[cfg(feature = "https")]
+                {
+                    let stop = transfer_cancellation();
+                    let result = review.approve(&confirmation, || {
+                        stop.load(std::sync::atomic::Ordering::Acquire)
+                    })?;
+                    self.connected_context(&drive)?;
+                    return Ok(json!(result));
+                }
+                #[cfg(not(feature = "https"))]
+                return Err(Fault::Unsupported);
+            }
             Request::Shrinkmatrix {
                 model_sha256,
                 imatrix_sha256,
@@ -1807,6 +1894,7 @@ pub fn run() -> io::Result<()> {
         drives: vec![],
         selected: None,
         review: None,
+        sizing: None,
         emergency: None,
         preferences: None,
         job: None,
@@ -1839,6 +1927,7 @@ pub fn run() -> io::Result<()> {
             Ok(request) => session.handle(request),
             Err(_) => {
                 session.review = None;
+                session.sizing = None;
                 session.candidates.clear();
                 #[cfg(feature = "https")]
                 {

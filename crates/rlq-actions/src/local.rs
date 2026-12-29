@@ -69,6 +69,7 @@ pub use agent::{Look, Reservation, Review, ToolSpec};
 mod disposal;
 mod file_limits;
 mod fit;
+pub use fit::SizingReview;
 mod pack;
 pub use pack::pack_input;
 pub(crate) mod planner;

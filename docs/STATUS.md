@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.6 • Review one offline sizing request in the CLI and Mac gallery · 29 December 2026
+
+D634 updates engine bindings, actions, schema, CLI, Mac gallery, English resources, CI, guides and tests. The first privacy assertion flagged the generic filename in usage guidance. The revised check still rejects private paths. Explicit dialog lifetime resolved a Swift warning. Clippy caught three test unwraps and passed after correction. Locked workspace passed 491 with 47 ignored. All 64 gallery tests, 128 synthetic sizing and 157 diagnostic consent cases, signed inert runtime selection, shrink checks and native gallery smoke passed. Build, format, Clippy including minimal builds, dependencies, policy, language, schema and diff checks passed. No production model or quantizer ran. Real approval, conversion, sealing, hardware trials, remote CI and gates remain open.
+
 ## 3.6 • Supervise read-only quantizer sizing on macOS · 29 December 2026
 
 D633 updates engine sizing, supervisor, vault input evidence, permission leases and tests. A successful child initially hit Darwin permission denial during group cleanup. The corrected path requires observed exit and confirmed group disappearance. A test error conversion was corrected before rerunning. The local compiled argument checker exercised the sandbox, denied other reads and writes and supplied a synthetic transcript. All 22 gateway socket policy tests passed on Apple silicon including that fixture. Signed staging rejected unapproved sizing. Lease, parser, cancellation, 16 MiB capture limit, timeout, CLI and gallery checks passed. Locked workspace passed 485 with 47 ignored. Builds, formatting, Clippy, dependencies, schema, policy, language and diff checks exited 0. No production quantizer or model ran. Approval flow, real release and output measurements, conversion, sealing, remote CI, hardware qualification and gates remain open.
@@ -1265,7 +1269,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-### Engineering review through D633
+### Engineering review through D634
 
 All four acceptance gates remain open. The following describes the local development branch. See [ordered tasks](BUILD.md) and [qualification cases](ACCEPTANCE.md) for the full requirements.
 
@@ -1273,7 +1277,7 @@ All four acceptance gates remain open. The following describes the local develop
 | --- | --- | --- |
 | 1 • Safe vault | Browse, download, resume, verify, back up and recover models. The Mac gallery handles interrupted changes and recovery records. | Rehearse a clean install and independent recovery on separate drives, including interrupted writes and fault trials on the supported systems. |
 | 2 • Run offline | Check memory, inspect signed runtimes and review offline readiness. The Mac gallery supports verified Ollama imports, load, chat and unload. A matching inventory check can lead to a separate confirmation without repeating folder selection. | Verify a representative open-weight chat model. Obtain independently approved runtime material for bundled generation, then verify offline operation and recovery on each target. |
-| 3 • Simpler use | Plan storage, rule out impossible GGUF sizes, manage packs and transfer settings, and inspect conversion tools, preview matrices without dataset names and check candidate outputs offline. | Verify the Mac sizing process with an independently approved release. Complete the approval flow, conversion and sealing. Exercise live switching, sustained transfers, sleep and clock changes, accessibility and five independent usability sessions. |
+| 3 • Simpler use | Plan storage, rule out impossible GGUF sizes, manage packs and transfer settings, inspect conversion tools, [review offline sizing](guides/PLANNING.md#review-offline-sizing) and check candidate outputs. | Verify the Mac sizing process with an independently approved release. Verify live approval and complete conversion and sealing. Exercise live switching, sustained transfers, sleep and clock changes, accessibility and five independent usability sessions. |
 | 4 • Agents | Inspect and stop jobs, review provider metadata, ask a loaded local model, save pinned helper candidates and [review signed helper evaluations](guides/INTEGRATIONS.md#review-signed-helper-evaluations) and preview comparisons. | Finish live routing and approved helper and comparison runs. Demonstrate both clients with loaded providers and pass the 100-case CPU evaluation three consecutive times. |
 
 The [live Ollama trial](RUNTIME.md#live-ollama-smoke-test-on-apple-silicon) passed with a generated two-layer model, the installed signed provider, the CLI and the native Mac gallery. It used a disposable vault and no external downloads. Chrome also used the same loaded tag with history disabled and with an explicitly approved local save. The CLI and gallery each returned a structured answer with inventory disabled and retained the 512-token context. The native window also showed the read-only inspection list with a scripted service. Next run the provider workflow on representative open weights. Real-world language quality and bundled offline generation require separate evidence.

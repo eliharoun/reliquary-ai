@@ -1,5 +1,7 @@
 mod generation;
 mod matrix;
+mod sizing;
+pub use sizing::SizingReview;
 mod output;
 use super::*;
 use rlq_fit::{Hardware, estimate};
@@ -759,6 +761,19 @@ impl Context {
         kit: Option<ShrinkTool<'_>>,
         matrix_folder: Option<matrix::Selection<'_>>,
     ) -> Result<ShrinkCheck> {
+        Ok(self
+            .inspect_inputs(selector, machine, context, output, kit, matrix_folder)?
+            .0)
+    }
+    fn inspect_inputs(
+        &self,
+        selector: &str,
+        machine: ShrinkHost,
+        context: Option<u64>,
+        output: Option<ShrinkCandidate<'_>>,
+        kit: Option<ShrinkTool<'_>>,
+        matrix_folder: Option<matrix::Selection<'_>>,
+    ) -> Result<(ShrinkCheck, sizing::Observation)> {
         let requests = [output.is_some(), kit.is_some(), matrix_folder.is_some()]
             .into_iter()
             .filter(|v| *v)
@@ -1039,28 +1054,41 @@ impl Context {
         if let Some(checked) = &matrix {
             checked.verify()?;
         }
-        Ok(ShrinkCheck {
-            matrix_check_available,
-            importance_matrix: matrix.map(|m| m.report),
-            output_bytes: candidate.as_ref().map(|r| r.report.estimate.weights_bytes),
-            candidate: candidate.map(|r| r.report),
-            target,
-            parent_content_id: m.content_id,
-            input_kind,
-            weight_bytes,
-            tensor_count,
-            free_bytes,
-            budget_bytes: free_bytes.saturating_sub(2 << 30),
-            conversion_kit_verified: conversion_kit.is_some(),
-            conversion_kit,
-            model_id: m.id,
-            original_bytes: m.total_bytes,
-            eligible_precision,
-            quantizer,
-            quantizer_verified: false,
-            workspace_bytes: None,
-            execution: false,
-        })
+        let (importance_matrix, observed) = matrix.map(|m| (m.report, m.observed)).unzip();
+        let scan = sizing::Observation {
+            v,
+            dir,
+            local,
+            check: c,
+            generation,
+            matrix: observed,
+            location: m.location,
+        };
+        Ok((
+            ShrinkCheck {
+                matrix_check_available,
+                importance_matrix,
+                output_bytes: candidate.as_ref().map(|r| r.report.estimate.weights_bytes),
+                candidate: candidate.map(|r| r.report),
+                target,
+                parent_content_id: m.content_id,
+                input_kind,
+                weight_bytes,
+                tensor_count,
+                free_bytes,
+                budget_bytes: free_bytes.saturating_sub(2 << 30),
+                conversion_kit_verified: conversion_kit.is_some(),
+                conversion_kit,
+                model_id: m.id,
+                original_bytes: m.total_bytes,
+                eligible_precision,
+                quantizer,
+                quantizer_verified: false,
+                workspace_bytes: None,
+                execution: false,
+            },
+            scan,
+        ))
     }
 }
 

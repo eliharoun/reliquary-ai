@@ -23,6 +23,7 @@ pub struct SizingPair<'p, 'a> {
     parent: &'p SizingParent<'a>,
     matrix: SizingMatrix,
 }
+pub(super) const SOURCE: &str = "7b923e60af99239b876f33c192b736623ab573cf";
 const MATRIX: &str = "imatrix.gguf";
 
 /// An independently tracked data tree. Never extend the tool inventory
@@ -301,7 +302,7 @@ impl QuantizerSession<'_> {
     ) -> Result<SizingEstimate, Failure> {
         let identity = &self.plan.selection.identity;
         if manifest_sha256 != identity.manifest
-            || identity.commit != "7b923e60af99239b876f33c192b736623ab573cf"
+            || identity.commit != SOURCE
             || !matches!(
                 approval::compare(identity, approval::approved()),
                 approval::Decision::Exact(_)
