@@ -20,6 +20,8 @@ pub mod assets;
 mod chat;
 pub use chat::ChatInputs;
 mod sizing;
+#[cfg(target_os = "macos")]
+pub use sizing::CalibratedOutput;
 pub use sizing::{SizingInput, SizingMatrix};
 mod generation_copy;
 pub use generation_copy::{

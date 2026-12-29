@@ -68,6 +68,13 @@ impl QuantizerOutput {
         &self.path
     }
 
+    pub fn verify_home(&self, home: &Directory) -> Result<()> {
+        let (original, _) = self.root.parent.as_ref().ok_or(INVALID)?;
+        home.verify()?;
+        ensure(original.identity() == home.identity())?;
+        self.verify()
+    }
+
     pub fn limit(&self) -> u64 {
         self.limit
     }
@@ -176,6 +183,12 @@ mod tests {
         let home = Directory::absolute(&base)?;
         let mut output = QuantizerOutput::new(&home, &base, 3)?;
         assert_eq!(output.limit(), 3);
+        output.verify_home(&home)?;
+        assert!(
+            output
+                .verify_home(&Directory::absolute(session.path())?)
+                .is_err()
+        );
         let file = output.path().to_owned();
         assert_eq!(file.file_name(), Some(std::ffi::OsStr::new(NAME)));
         assert_eq!(file.metadata()?.mode() & 0o7777, 0o600);

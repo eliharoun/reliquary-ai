@@ -53,6 +53,30 @@ impl PrivateMatrix<'_, '_, '_> {
     }
 }
 impl<'p, 'a> SizingPair<'p, 'a> {
+    /// Verify staged bytes against the held inputs. The result only
+    /// describes structure and content, never execution or model quality.
+    pub fn inspect_calibrated_output(
+        &self,
+        output: QuantizerOutput,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<rlq_vault::disk::CalibratedOutput, Failure> {
+        let parent = self.parent;
+        parent.target(output.limit())?;
+        output.verify_home(parent.local)?;
+        self.verify()?;
+        let candidate = self
+            .matrix
+            .check_calibrated(parent.dir, &parent.input, output, || {
+                cancelled() || parent.held().is_err()
+            })?;
+        self.verify()?;
+        if cancelled() {
+            return Err(Payload);
+        }
+        candidate.verify()?;
+        Ok(candidate)
+    }
+
     pub(super) fn stage_private(
         &self,
         base: &Path,

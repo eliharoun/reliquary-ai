@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.6 • Verify calibrated output against the held GGUF and private matrix · 29 December 2026
+
+D636 updates GGUF comparison, vault streaming and private storage, engine input checks, signed fixture, tests and extension notes. The first overlapping build used a vault library from before the new home check. Rebuilding the fixture, workspace and gallery passed. The synthetic calibrated result passed the bound comparison and failed the ordinary CLI comparison as required. Modified fields, changed payloads, wrong profile and cancellation were refused. Signed staging preserved the original inventory. Locked workspace passed 498 with 51 ignored. Shrink and gallery comparison tests, format, Clippy, dependency, policy, language, schema and diff checks passed. No production tool or model ran. The approved writer, derived sealing, live verification, remote CI, hardware trials and gates remain open.
+
 ## 3.6 • Test an isolated single output for Mac quantization · 29 December 2026
 
 D635 adds Mac output storage, probe, limit and synthetic stream tests and updates the signed inert fixture and extension notes. Fixed error conversions and a fixture that passed a staged tool directory instead of the parent. The workspace diagnostic channel test failed once under concurrent builds, passed 12 isolated repeats and passed the full rerun. Cause unconfirmed. Locked workspace passed 495 with 51 ignored. All 24 explicit socket tests passed, including denied extra writes, header rewrite and refusal at the kernel byte limit. Three output storage tests, signed staging, builds, format, Clippy, dependency checks, schema, policy, language and diff checks passed. No production quantizer ran. Conversion, sealing, live verification, remote CI, hardware trials and gates remain pending.
@@ -1273,7 +1277,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-### Engineering review through D635
+### Engineering review through D636
 
 All four acceptance gates remain open. The following describes the local development branch. See [ordered tasks](BUILD.md) and [qualification cases](ACCEPTANCE.md) for the full requirements.
 
@@ -1281,7 +1285,7 @@ All four acceptance gates remain open. The following describes the local develop
 | --- | --- | --- |
 | 1 • Safe vault | Browse, download, resume, verify, back up and recover models. The Mac gallery handles interrupted changes and recovery records. | Rehearse a clean install and independent recovery on separate drives, including interrupted writes and fault trials on the supported systems. |
 | 2 • Run offline | Check memory, inspect signed runtimes and review offline readiness. The Mac gallery supports verified Ollama imports, load, chat and unload. A matching inventory check can lead to a separate confirmation without repeating folder selection. | Verify a representative open-weight chat model. Obtain independently approved runtime material for bundled generation, then verify offline operation and recovery on each target. |
-| 3 • Simpler use | Plan storage, rule out impossible GGUF sizes, manage packs and transfer settings, inspect conversion tools, [review offline sizing](guides/PLANNING.md#review-offline-sizing) and check candidate outputs. | Verify the Mac sizing process with an independently approved release. Connect the [isolated output check](EXTENSIONS.md#isolated-output-check-on-macos) to a separately approved writer. Verify live approval, conversion and sealing. Exercise live switching, sustained transfers, sleep and clock changes, accessibility and five independent usability sessions. |
+| 3 • Simpler use | Plan storage, rule out impossible GGUF sizes, manage packs and transfer settings, inspect conversion tools, [review offline sizing](guides/PLANNING.md#review-offline-sizing) and check candidate outputs. | Verify the Mac sizing process with an independently approved release. Connect the [isolated output check](EXTENSIONS.md#isolated-output-check-on-macos) and [calibrated comparison](EXTENSIONS.md#comparing-a-staged-calibrated-gguf) to a separately approved writer. Verify live approval, conversion and sealing. Exercise live switching, sustained transfers, sleep and clock changes, accessibility and five independent usability sessions. |
 | 4 • Agents | Inspect and stop jobs, review provider metadata, ask a loaded local model, save pinned helper candidates and [review signed helper evaluations](guides/INTEGRATIONS.md#review-signed-helper-evaluations) and preview comparisons. | Finish live routing and approved helper and comparison runs. Demonstrate both clients with loaded providers and pass the 100-case CPU evaluation three consecutive times. |
 
 The [live Ollama trial](RUNTIME.md#live-ollama-smoke-test-on-apple-silicon) passed with a generated two-layer model, the installed signed provider, the CLI and the native Mac gallery. It used a disposable vault and no external downloads. Chrome also used the same loaded tag with history disabled and with an explicitly approved local save. The CLI and gallery each returned a structured answer with inventory disabled and retained the 512-token context. The native window also showed the read-only inspection list with a scripted service. Next run the provider workflow on representative open weights. Real-world language quality and bundled offline generation require separate evidence.

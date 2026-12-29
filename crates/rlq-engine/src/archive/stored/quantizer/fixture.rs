@@ -43,6 +43,7 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
         expected_matrix,
         private_digest,
         private_base64,
+        candidate_base64,
     ] = args.as_slice()
     else {
         return Err(Payload);
@@ -194,6 +195,47 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
         assert_eq!(home.entries()?, before);
         return Ok(());
     }
+    // The fixture is a structural comparison only. It must never be
+    // promoted to execution or tool provenance by a successful check.
+    let bytes = BASE64_STANDARD
+        .decode(candidate_base64)
+        .map_err(|_| Payload)?;
+    let make = |body: &[u8]| -> Result<_, crate::archive::stored::Failure> {
+        let output = rlq_vault::fsx::QuantizerOutput::new(&home, base, limit - 1)?;
+        std::fs::write(output.path(), body).map_err(|_| Payload)?;
+        Ok(output)
+    };
+    let checked = pair.inspect_calibrated_output(make(&bytes)?, || false)?;
+    checked.verify()?;
+    assert_eq!(checked.sha256(), rlq_vault::records::digest(&bytes));
+    assert_eq!(checked.bytes(), bytes.len() as u64);
+    assert_eq!(checked.facts().quantization_version, Some(2));
+    assert_eq!(checked.facts().architecture.as_deref(), Some("llama"));
+    checked.remove()?;
+    assert_eq!(home.entries()?, before);
+    let mut changed = bytes.clone();
+    let marker = b"imatrix.gguf";
+    let index = changed
+        .windows(marker.len())
+        .position(|p| p == marker)
+        .ok_or(Payload)?;
+    *changed.get_mut(index).ok_or(Payload)? = b'X';
+    assert!(
+        pair.inspect_calibrated_output(make(&changed)?, || false)
+            .is_err()
+    );
+    assert_eq!(home.entries()?, before);
+    let mut ticks = 0;
+    assert!(
+        pair.inspect_calibrated_output(make(&bytes)?, || {
+            ticks += 1;
+            ticks == 4
+        })
+        .is_err()
+    );
+    assert_eq!(ticks, 4);
+    assert_eq!(home.entries()?, before);
+    pair.verify()?;
     // A synthetic inventory and test pin never authorize a real sizing run.
     let unapproved = review()?.copy_data(base, || false)?;
     assert!(matches!(

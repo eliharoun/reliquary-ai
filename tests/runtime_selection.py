@@ -6,12 +6,31 @@ import io
 import json
 import os
 import stat
+import struct
 import subprocess
 import tarfile
 from uuid import UUID
 
 
-def sizing_reviews(root, vault, public, proof, parent_id, folder, sanitized, gallery, plain):
+def calibrated_candidate(sample, chunks):
+    """Add the five typed fields emitted for a single target-size output."""
+    from fit import text
+    descriptor = sample.index(text("example"))
+    header = bytearray(sample[:descriptor])
+    pairs, = struct.unpack_from("<Q", header, 16)
+    struct.pack_into("<Q", header, 16, pairs + 5)
+    # Target-size chooses individual tensor encodings while reporting F16.
+    header += text("general.file_type") + struct.pack("<II", 4, 1)
+    for key, value in (("file", "imatrix.gguf"), ("dataset", "x")):
+        header += text("quantize.imatrix." + key) + struct.pack("<I", 8) + text(value)
+    for key, value in (("entries_count", 1), ("chunks_count", chunks)):
+        header += text("quantize.imatrix." + key) + struct.pack("<II", 4, value)
+    end = descriptor + len(text("example")) + struct.calcsize("<IQQIQ")
+    header += sample[descriptor:end]
+    return bytes(header) + bytes(-len(header) % 32) + sample[end + (-end % 32):]
+
+
+def sizing_reviews(root, vault, public, proof, parent_id, folder, sanitized, candidate, gallery, plain):
     # Exercise the shipping policy, before the engine tests enable synthetic pins.
     drive = json.loads((vault/".reliquary/vault.json").read_bytes())["vault_id"]
     original = (root/"parent/model.gguf").read_bytes()
@@ -32,6 +51,8 @@ def sizing_reviews(root, vault, public, proof, parent_id, folder, sanitized, gal
         assert reply["action"] == action and reply["ok"] == (code == 0)
         # The invalid-input hint names the required file, never its location.
         output = p.stdout.replace("containing only imatrix.gguf.", "") if code == 2 else p.stdout
+        if code == 2 and action == "shrink":
+            output = output.replace("containing only a matching imatrix.gguf.", "")
         assert all(s not in output+p.stderr for s in forbidden)
         if code:
             assert "data" not in reply
@@ -40,6 +61,14 @@ def sizing_reviews(root, vault, public, proof, parent_id, folder, sanitized, gal
 
     static = cli("--offline", "--dry-run", "--check-imatrix", folder, action="shrink")
     budget = static["target"]
+    # Static comparison has no verified calibration binding. The same tensor
+    # layout is accepted without the additional calibration metadata.
+    for name, code in (("ordinary", 0), ("calibrated", 2)):
+        result = cli("--offline", "--dry-run", "--check-output", root/name, action="shrink", code=code)
+        if code:
+            assert result == "UNSUPPORTED"
+        else:
+            assert result["output_bytes"] < len(candidate) <= budget["weight_ceiling_bytes"]
     plan = cli("--offline", "--dry-run", *options)
     assert UUID(plan["id"]).version == 7
     assert plan["status"] == "unqualified"
@@ -407,7 +436,8 @@ tasks:
     from shrink import gguf
     parent = root/"parent"
     parent.mkdir()
-    (parent/"model.gguf").write_bytes(gguf("example",attention=True))
+    shape = (32, 64)
+    (parent/"model.gguf").write_bytes(gguf("example", attention=True, shape=shape))
     parent_id = run("add",parent,"--yes")["model_id"]
     opts = ["--dry-run","--quantizer","v1.9.0","--target",target,"--verify-key",public]
     def unqualified(preview):
@@ -533,13 +563,19 @@ tasks:
         matrix_dir = root/"calibration"
         matrix_dir.mkdir()
         calibration = matrix_dir/"imatrix.gguf"
-        original_matrix = matrix("example",width=32,dataset="secret-corpus/"*20)
-        sanitized = matrix("example",width=32,dataset="x")
+        chunks = 1
+        original_matrix = matrix("example",width=shape[0],chunks=chunks,dataset="secret-corpus/"*20)
+        sanitized = matrix("example",width=shape[0],chunks=chunks,dataset="x")
         assert len(sanitized) < len(original_matrix)
         calibration.write_bytes(original_matrix)
+        ordinary = gguf("example", tag=2, attention=True, shape=shape)
+        candidate = calibrated_candidate(ordinary, chunks)
+        for name, contents in (("ordinary", ordinary), ("calibrated", candidate)):
+            (root/name).mkdir(mode=0o700)
+            (root/name/"model.gguf").write_bytes(contents)
         before_stage = inventory()
         previous = snapshot()
-        sizing_reviews(root, vault, public, ready, parent_id, matrix_dir, sanitized, gallery, plain)
+        sizing_reviews(root, vault, public, ready, parent_id, matrix_dir, sanitized, candidate, gallery, plain)
         assert snapshot() == previous and inventory() == before_stage
         # Synthetic pins are compiled only into the engine unit tests.
         output = subprocess.check_output([
@@ -558,7 +594,7 @@ tasks:
                                sha((origin/target/"engine.json").read_bytes()),
                                sha(data["llama-quantize"]), parent_id, str(matrix_dir.resolve(strict=True)),
                                sha((parent/"model.gguf").read_bytes()),sha(calibration.read_bytes()),
-                               sha(sanitized),b64encode(sanitized).decode()])
+                               sha(sanitized),b64encode(sanitized).decode(),b64encode(candidate).decode()])
         env = dict(os.environ,RLQ_STAGE_INPUT=stage_inputs(proof["release"]))
         env.pop("RLQ_STAGE_CHANGE",None)
         assert b"1 passed" in subprocess.check_output(stage,env=env,timeout=60,close_fds=True)

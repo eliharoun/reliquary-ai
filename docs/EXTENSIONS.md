@@ -176,6 +176,29 @@ only when it still belongs to this session. Preserve replacements and
 unexpected entries. File identity and size alone cannot establish valid
 GGUF contents, fit, quality or permission to seal a derived model.
 
+### Comparing a staged calibrated GGUF
+
+The ordinary `--check-output` comparison still requires unchanged calibration
+metadata. Use a separate comparison for an isolated single-file output
+bound to the confirmed original and its private matrix. Reject a parent
+with split metadata or preexisting `quantize.imatrix.*` fields. The pinned
+[quantizer](https://github.com/ggml-org/llama.cpp/blob/7b923e60af99239b876f33c192b736623ab573cf/tools/quantize/quantize.cpp#L749-L785)
+adds four fields. Require the exact strings `imatrix.gguf` and `x` in
+`quantize.imatrix.file` and `quantize.imatrix.dataset`. Match
+`quantize.imatrix.entries_count` and `quantize.imatrix.chunks_count` to
+the validated matrix as [unsigned 32-bit values](https://github.com/ggml-org/llama.cpp/blob/7b923e60af99239b876f33c192b736623ab573cf/src/llama-quant.cpp#L3328-L3338).
+The [target-size invocation](https://github.com/ggml-org/llama.cpp/blob/7b923e60af99239b876f33c192b736623ab573cf/tools/quantize/quantize.cpp#L866-L876)
+selects [file type 1](https://github.com/ggml-org/llama.cpp/blob/7b923e60af99239b876f33c192b736623ab573cf/include/llama.h#L108-L111).
+Require that typed marker and quantization version 2. Compare actual tensor
+encodings, dimensions and unchanged payloads independently.
+
+Use the profile that owns the output. Read each file in order and hash
+the bytes consumed by the parser. Match the parent digest to the seal,
+check the actual output length against the ceiling and recheck file
+identity and cancellation at least every 8 MiB. The disposable result
+supplies observed bytes, digest and model facts for further review.
+It cannot establish the writer, execution eligibility or quality.
+
 ### Conversion kit storage
 
 The Mac gallery offers offline storage for missing targets on releases with a stored source. Bind a single native directory selection to the drive, version, target and independently confirmed signer. Require explicit review of the destination, space and signed file list. The worker accepts only its own plan with matching signer confirmation. Both interfaces bind the installed source archive, manifest and signature to their reviewed file identities. A separate inventory check after storage compares the manifest digest with the approved kit. No storage approval authorizes conversion.

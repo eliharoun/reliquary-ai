@@ -1,5 +1,9 @@
 //! Bind the single sizing input to the parent scan, without granting launch.
+#[cfg(target_os = "macos")]
+mod calibrated;
 use super::*;
+#[cfg(target_os = "macos")]
+pub use calibrated::CalibratedOutput;
 use rlq_model::{Candidate, Role, role};
 
 pub struct SizingInput {
