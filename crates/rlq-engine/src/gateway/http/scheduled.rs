@@ -206,12 +206,7 @@ impl<S: Supervisor> Router<S> {
                 Decision::Queued => sleep(Duration::from_millis(25)).await,
             }
             self.private_key().ok_or(Denied::Forbidden)?;
-            let mut state = lock(&self.state)?;
-            decision = if state.pool.front().is_some_and(|r| r.id == id) {
-                state.pool.advance(Instant::now())
-            } else {
-                Decision::Queued
-            };
+            decision = lock(&self.state)?.pool.advance_ticket(id, Instant::now());
         }
     }
     async fn route(&self, call: Dispatch<'_>) -> Result<Reply, Denied> {

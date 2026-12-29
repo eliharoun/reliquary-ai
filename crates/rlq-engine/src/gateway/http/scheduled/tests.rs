@@ -402,6 +402,56 @@ fn socket_policy_revoke_during_shutdown() -> Result<(), Box<dyn std::error::Erro
 
 #[test]
 #[ignore = "requires disposable loopback sockets"]
+fn socket_policy_warm_models_resume_independently() -> io::Result<()> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let mut r = Router::bind(
+                0,
+                vec![target("a", 10), target("b", 10)],
+                20,
+                2,
+                None,
+                Fake::default(),
+            )
+            .await?;
+            send(&r, "a", "hold", 200).await?;
+            let held_a = r
+                .supervisor
+                .retain
+                .take()
+                .ok_or(io::ErrorKind::InvalidData)?;
+            send(&r, "b", "hold", 200).await?;
+            let mut next_a = Box::pin(send(&r, "a", "next", 200));
+            assert!(
+                timeout(Duration::from_millis(150), &mut next_a)
+                    .await
+                    .is_err()
+            );
+            let mut next_b = Box::pin(send(&r, "b", "next", 200));
+            assert!(
+                timeout(Duration::from_millis(150), &mut next_b)
+                    .await
+                    .is_err()
+            );
+            send(&r, "b", "overflow", 503).await?;
+            drop(r.supervisor.retain.take());
+            next_b.await?;
+            assert!(lock(&r.state).is_ok_and(|s| s.pool.front().is_some_and(|q| q.content == "a")));
+            assert_eq!(
+                *r.supervisor.trace.borrow(),
+                ["start a", "serve a", "start b", "serve b", "serve b"]
+            );
+            drop(held_a);
+            next_a.await?;
+            r.shutdown(Duration::from_secs(1)).await?;
+            Ok(())
+        })
+}
+
+#[test]
+#[ignore = "requires disposable loopback sockets"]
 fn socket_policy_same_model_capacity() -> io::Result<()> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

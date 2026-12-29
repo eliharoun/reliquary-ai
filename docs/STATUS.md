@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.5 • Let independent warm models serve queued requests · 29 December 2026
+
+D559 fixes a regression where a busy model blocked another ready runtime. The regression reproduced before the fix. Eight policy and heartbeat checks, twelve scheduled socket tests and all nineteen gateway socket tests passed locally including the supervised watcher. Workspace tests passed with 393 passed and 40 ignored. Formatting, policy, schema, Clippy, packaging, language and cargo-deny passed. Hardware, live inference and hosted CI remain pending.
+
 ## 3.3 • Open, review, save and export starter packs in the macOS gallery · 29 December 2026
 
 D558 adds Browse → Starter packs and a user guide. Tests cover changed files and parents, forged fields, export cancellation, exact confirmation, no overwrite, one-entry and full reviews, partial failure after a seal and retry downloading only the missing item. The native macOS window used disposable picker selections and loopback HTTPS. Gallery, protocol, CLI fixtures, Node, Clippy, schemas, formatting, policy, language, packaging, cargo-deny and the workspace checks recorded in D557 passed. Both CLI aliases and the rebuilt app were verified locally. The public pack test used a README only. Manual picker use, hardware, hosted CI and gates remain pending.

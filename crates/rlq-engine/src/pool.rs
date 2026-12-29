@@ -23,6 +23,14 @@ struct Slot {
     ready: bool,
 }
 impl Slot {
+    fn compatible(&self, r: &Request) -> bool {
+        self.ready
+            && !self.stopping
+            && self.config.runtime == r.runtime
+            && self.config.context >= r.context
+            && self.config.bytes >= r.bytes
+            && self.config.parallelism == r.parallelism
+    }
     fn idle(&self, now: Instant, age: Duration) -> bool {
         !self.stopping
             && self.active.is_empty()
@@ -72,15 +80,41 @@ impl Pool {
         if r.bytes > self.capacity || self.pending.len() >= self.limit {
             return Decision::Unavailable;
         }
+        let id = r.id;
         self.pending.push_back(r);
-        if self.pending.len() > 1 {
-            Decision::Queued
-        } else {
-            self.advance(now)
-        }
+        self.advance_ticket(id, now)
     }
     pub fn front(&self) -> Option<&Request> {
         self.pending.front()
+    }
+    /// Only the head can start or evict a runtime. Other tickets can use
+    /// already reserved capacity if every earlier ticket is also waiting
+    /// for a compatible resident model and none needs this target.
+    pub(crate) fn advance_ticket(&mut self, id: u64, now: Instant) -> Decision {
+        let Some((index, r)) = self.pending.iter().enumerate().find(|(_, r)| r.id == id) else {
+            return Decision::Invalid;
+        };
+        if index == 0 {
+            return self.advance(now);
+        }
+        if self.pending.iter().take(index).any(|older| {
+            older.content == r.content
+                || !self
+                    .slots
+                    .get(&older.content)
+                    .is_some_and(|s| s.compatible(older))
+        }) {
+            return Decision::Queued;
+        }
+        let Some(slot) = self.slots.get_mut(&r.content) else {
+            return Decision::Queued;
+        };
+        if !slot.compatible(r) || slot.active.len() >= slot.config.parallelism {
+            return Decision::Queued;
+        }
+        slot.active.insert(id);
+        self.pending.remove(index);
+        Decision::Serve
     }
     pub fn advance(&mut self, now: Instant) -> Decision {
         let Some(r) = self.front().cloned() else {
@@ -94,11 +128,7 @@ impl Pool {
             if slot.stopping || !slot.ready {
                 return Decision::Queued;
             }
-            if slot.config.runtime == r.runtime
-                && slot.config.context >= r.context
-                && slot.config.bytes >= r.bytes
-                && slot.config.parallelism == r.parallelism
-            {
+            if slot.compatible(&r) {
                 if slot.active.len() >= slot.config.parallelism {
                     return Decision::Queued;
                 }
@@ -221,6 +251,49 @@ impl Pool {
         }
     }
 }
+#[test]
+fn f27_busy_model_does_not_block_a_different_warm_model() {
+    use Decision::*;
+    let mut pool = Pool::new(20, 3);
+    let now = Instant::now();
+    let r = |id, name: &str| Request {
+        id,
+        content: name.into(),
+        runtime: "cpu".into(),
+        context: 512,
+        bytes: 10,
+        parallelism: 1,
+    };
+    for (id, name) in [(1, "a"), (2, "b")] {
+        assert_eq!(pool.submit(r(id, name), now), Start);
+        assert!(pool.ready(name, id));
+    }
+    pool.finish(2, now);
+    assert_eq!(pool.submit(r(3, "a"), now), Queued);
+    assert_eq!(pool.submit(r(4, "b"), now), Serve);
+    assert_eq!(pool.front().map(|q| q.id), Some(3));
+    assert_eq!(pool.submit(r(5, "b"), now), Queued);
+    pool.finish(4, now);
+    // A new arrival cannot overtake an older ticket for the same target.
+    assert_eq!(pool.submit(r(6, "b"), now), Queued);
+    assert_eq!(pool.submit(r(7, "b"), now), Unavailable);
+    assert_eq!(pool.advance_ticket(6, now), Queued);
+    pool.finish(5, now);
+    assert_eq!(pool.advance_ticket(5, now), Invalid);
+    assert_eq!(pool.advance_ticket(6, now), Serve);
+    pool.finish(1, now);
+    assert_eq!(pool.advance(now), Serve);
+    assert!(pool.front().is_none());
+    pool.finish(6, now);
+    // A ticket cannot jump ahead of an eviction, even on its former target.
+    assert_eq!(pool.submit(r(8, "c"), now), Stop("b".into()));
+    pool.finish(3, now);
+    assert_eq!(pool.submit(r(9, "a"), now), Queued);
+    assert!(pool.stopped("b"));
+    assert_eq!(pool.advance(now), Start);
+    assert_eq!(pool.advance(now), Serve);
+}
+
 #[test]
 fn f27_active_requests_survive_pressure() {
     use Decision::*;
