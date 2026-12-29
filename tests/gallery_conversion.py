@@ -9,6 +9,32 @@ import tempfile
 
 from conversion_kit import KEY, TARGET, VERSION, fixture
 from runtime_inventory import OTHER
+from shrink import gguf, original
+
+
+def compare_shrink(report, terminal, request, content):
+    # Free space is observed independently by the two read-only clients.
+    def stable(check):
+        assert check["budget_bytes"] == max(0, check["free_bytes"] - (2 << 30))
+        assert check["model_id"] == request["model"] and check["parent_content_id"] == content
+        assert not check["execution"] and not check["quantizer_verified"]
+        assert check["output_bytes"] is None and "candidate" not in check
+        return {k: v for k, v in check.items() if k not in ("budget_bytes", "free_bytes")}
+
+    assert stable(report) == stable(terminal)
+    fields = request.copy()
+    fields["signer"] = sha256(b64decode(fields.pop("key").split(":")[1])).hexdigest()
+    fields["content"] = content
+    subprocess.run(["node", "--input-type=module", "-e", """
+        import {shrinkToolMatches} from './desktop/runtimes.mjs'
+        import {readFileSync} from 'node:fs'
+        import {strictEqual} from 'node:assert'
+        const [check, fields] = JSON.parse(readFileSync(0))
+        strictEqual(shrinkToolMatches(check, fields), true)
+        strictEqual(shrinkToolMatches({...check, execution:true}, fields), false)
+        strictEqual(shrinkToolMatches(check, {...fields, content:'0'.repeat(64)}), false)
+        strictEqual(shrinkToolMatches(check, {...fields, signer:'0'.repeat(64)}), false)
+    """], input=json.dumps([report, fields]), text=True, check=True, timeout=15)
 
 
 def renderer(plan, drive, signer):
@@ -186,6 +212,54 @@ def exercise(root):
         before = snapshot()
         send("addconversion", error="PLAN_CHANGED", **request)
         assert before == snapshot()
+
+        # A verified tool report cannot authorize conversion or write output.
+        weights, alternate = root / "weights", root / "alternate"
+        weights.mkdir()
+        alternate.mkdir()
+        (weights / "model.safetensors").write_bytes(original("test"))
+        (alternate / "model.gguf").write_bytes(gguf("alternate", attention=True))
+        model = cli(vault, "add", weights, "--yes")["model_id"]
+        wrong = cli(vault, "add", alternate, "--yes")["model_id"]
+        tool = dict(drive=drive, model=model, version=VERSION, target=TARGET, key=KEY, tool="conversion")
+        shrink = ["shrink", model, "--dry-run", "--convert-kit", VERSION,
+                  "--target", TARGET, "--verify-key", KEY]
+        before = snapshot()
+        send("shrinktool", error="PLAN_CHANGED", **tool)
+        models = send("list", drive=drive)["collection"]["models"]
+        content = next(row["content_id"] for row in models if row["id"] == model)
+        for field in tool:
+            send("shrinktool", error="INVALID_INPUT", **{k: v for k, v in tool.items() if k != field})
+        for bad in (dict(drive=str(vault)), dict(model="weights"), dict(version="latest"),
+                    dict(tool="other"), dict(target="unknown"), dict(key=True),
+                    dict(on=False), dict(on=None), dict(context=None), dict(context=0),
+                    dict(context="512"), dict(context=True),
+                    dict(output=str(origin)), dict(execution=True), dict(folder=str(kit))):
+            send("shrinktool", error="INVALID_INPUT", **dict(tool, **bad))
+        send("shrinktool", error="PLAN_CHANGED", **dict(tool, drive=selected))
+        send("shrinktool", error="IDENTITY_UNCONFIRMED", **dict(tool, key=OTHER))
+        send("shrinktool", error="UNSUPPORTED", **dict(tool, model=wrong))
+        send("shrinktool", error="UNSUPPORTED", **dict(tool, tool="quantizer", target=engine.name))
+        local = send("shrinktool", **tool)
+        assert local["conversion_kit_verified"] and not local["conversion_kit"]["qualified"]
+        assert local["conversion_kit"]["manifest_sha256"] == proof["manifest_sha256"]
+        compare_shrink(local, cli(vault, *shrink), tool, content)
+        hypothetical = dict(tool, on="32GB Mac", context=512)
+        compare_shrink(send("shrinktool", **hypothetical),
+                       cli(vault, *shrink, "--on", "32GB Mac", "--context", "512"), hypothetical, content)
+        send("approve", hash=plan["plan_hash"], confirmation=signer, error="PLAN_USED")
+        assert before == snapshot()
+        sealed, = (vault / "models/weights").glob("*/files/model.safetensors")
+        for path, error in ((installed / "conversion.json.sig", "IDENTITY_UNCONFIRMED"),
+                            (installed / "payload/python.tar.gz", "DAMAGED"),
+                            (sealed, "DAMAGED")):
+            data = path.read_bytes()
+            path.write_bytes(b"x" * len(data))
+            before = snapshot()
+            send("shrinktool", error=error, **tool)
+            assert snapshot() == before
+            path.write_bytes(data)
+        compare_shrink(send("shrinktool", **tool), local, tool, content)
         worker.stdin.close()
         assert worker.wait(timeout=10) == 0
 

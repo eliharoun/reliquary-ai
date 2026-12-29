@@ -1451,6 +1451,55 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--shrink-tool" {
+    check("""
+      const {model,drive,version,target,key,signer,digest,source,python}=JSON.parse(details)
+      await wait(()=>one('.tile'))
+      if(one('.tile').dataset.id!==model)throw Error('wrong Safetensors original')
+      const fields={op:'shrinktool',drive,model,version,target,key,tool:'conversion'}
+      for(const extra of [{key:'invalid'},{tool:'execute'},{context:'0'},{context:'0512'},
+        {target:'../outside'},{tool:'quantizer'},{output:'injected'},{signer}]){
+        const reply=await window.webkit.messageHandlers.library.postMessage({...fields,...extra})
+        if(reply.error!=='INVALID_INPUT')throw Error('invalid tool fields forwarded')
+      }
+      click('.cover')
+      await wait(()=>one('.shrinkCheck'))
+      click('.shrinkCheck')
+      one('.machine').value='32GB Mac'
+      one('.tokens').value='512'
+      click('dialog .primary')
+      await wait(()=>one('.shrinkTool'))
+      click('.shrinkTool')
+      await wait(()=>one('.toolSelection'))
+      const select=one('.toolSelection')
+      if(!one('.checkShrinkTool').disabled||select.selectedIndex!==0||select.options.length!==2)
+        throw Error('expected explicit tool choice')
+      select.selectedIndex=1
+      select.dispatchEvent(new Event('change'))
+      one('.toolKey').value=key
+      one('.toolKey').dispatchEvent(new Event('input'))
+      click('.checkShrinkTool')
+      await wait(()=>one('.shrinkToolResult'))
+      const report=one('dialog').innerText
+      for(const fact of [version,target,signer,digest,source,python]){
+        if(!report.includes(fact))throw Error('missing signed tool evidence '+fact)
+      }
+      if(report.includes(key))throw Error('tool key leaked in result')
+      click('.adjustShrinkTool')
+      await wait(()=>one('.toolSelection'))
+      """, arguments: ["details": CommandLine.arguments[3]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 0,
+          observedOperations.filter({ $0 == "shrinktool" }).count == 1,
+          observedOperations.contains("shrink"), observedOperations.contains("engines"),
+          !observedOperations.contains("approve"), !observedOperations.contains("checkengines")
+        else { print(observedOperations); exit(10) }
+        print("Offline Safetensors conversion tool review passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--conversion" {
     check(openRuntimes + """
 

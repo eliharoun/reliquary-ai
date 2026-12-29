@@ -751,7 +751,7 @@ tasks:
         from conversion_kit import fixture as conversion_fixture, KEY as conversion_key, TARGET as triple
         fixture = root / "conversion-install"
         fixture.mkdir()
-        cli(fixture, "vault", "create", "--yes")
+        kit_drive = cli(fixture, "vault", "create", "--yes")["vault_id"]
         kit = fixture / "kit"
         origin = fixture / "origin"
         binary, members = conversion_fixture(origin, kit)
@@ -770,6 +770,31 @@ tasks:
         row, = cli(fixture, "engines", "list", "--verify-key", conversion_key)["conversion_kits"]
         assert row["evidence"]["recovery_verified"] and not row["execution"]
         assert not row["evidence"]["qualified"]
+
+        # Bind the native tool report to the exact signed kit and a sealed
+        # Safetensors original. The read-only review must not create a variant.
+        from shrink import original as original_weights
+
+        weights = fixture / "original"
+        weights.mkdir()
+        (weights / "model.safetensors").write_bytes(original_weights("a"))
+        sealed = cli(fixture, "add", weights, "--yes")["model_id"]
+        before_tool = originals_snapshot(fixture)
+        check = cli(fixture, "shrink", sealed, "--dry-run", "--convert-kit", version,
+                    "--target", triple, "--verify-key", conversion_key,
+                    "--on", "32GB Mac", "--context", "512")
+        assert check["conversion_kit_verified"] and not check["execution"]
+        assert check["input_kind"] == "safetensors" and check["tensor_count"] == 1
+        proof = check["conversion_kit"]
+        assert proof["signer_sha256"] == details["signer"] and proof["manifest_sha256"] == details["digest"]
+        assert all(row["evidence"][name] == value for name, value in proof.items() if name != "signer_sha256")
+        tool = dict(details, model=sealed, drive=kit_drive, source=proof["source_sha256"],
+                    python=proof["python"])
+        subprocess.run(
+            [str(root / "preview"), str(output), "--shrink-tool", json.dumps(tool)],
+            env={**env, **environment(fixture)}, timeout=90, check=True,
+        )
+        assert originals_snapshot(fixture) == before_tool
 
         from gallery_cache import TARGET, VERSION, signed_runtime as cache_fixture
 

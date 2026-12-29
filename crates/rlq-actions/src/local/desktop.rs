@@ -957,6 +957,55 @@ pub fn desktop_repository(repo: &str, revision: &str) -> Result<serde_json::Valu
 }
 
 #[test]
+fn desktop_shrink_tool_requires_an_offline_exact_selection() -> Result<()> {
+    let root = desktop_fixture()?;
+    let desktop = || Context::desktop(root.join("private"), root.join("vault"));
+    let id = Uuid::now_v7().to_string();
+    let key = "ed25519:rpiELS7o7vDCYbcic0caIWZD51vd/p6rpl64r3lPjjc=";
+    let kit = || {
+        ShrinkTool::Conversion(KitSelection {
+            key,
+            release: "v1.2.3",
+            target: "aarch64-apple-darwin",
+        })
+    };
+    let cx = desktop()?;
+    let cli = Context::new(root.join("private"), root.join("vault"), true)?;
+    let mut online = desktop()?;
+    online.offline = false;
+    for invalid in [&cli, &online] {
+        assert!(matches!(
+            invalid.desktop_shrink_tool(&id, None, None, kit()),
+            Err(Fault::Restricted)
+        ));
+    }
+    for (model, context) in [("name", None), (id.as_str(), Some(0))] {
+        assert!(matches!(
+            cx.desktop_shrink_tool(model, None, context, kit()),
+            Err(Fault::Invalid)
+        ));
+    }
+    for target in ["linux-x64-cudart", "aarch64-apple-darwin", "../other"] {
+        let tool = ShrinkTool::Quantizer(KitSelection {
+            key,
+            release: "v1.2.3",
+            target,
+        });
+        assert!(matches!(
+            cx.desktop_shrink_tool(&id, None, None, tool),
+            Err(Fault::Invalid)
+        ));
+    }
+    for path in [None, Some("/tmp")] {
+        assert!(matches!(
+            cx.shrink_preview_with_tool(&id, None, None, path, Some(kit())),
+            Err(Fault::Invalid)
+        ));
+    }
+    std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
+}
+
+#[test]
 fn desktop_run_check_requires_exact_offline_selection_and_is_read_only() -> Result<()> {
     let root = desktop_fixture()?;
     let desktop = || Context::desktop(root.join("private"), root.join("vault"));

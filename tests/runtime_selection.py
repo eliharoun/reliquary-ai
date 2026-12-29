@@ -5,6 +5,7 @@ from engine_add import FIX
 from runtime_inventory import sha, OTHER
 import io
 import json
+import os
 import subprocess
 import tarfile
 
@@ -295,7 +296,7 @@ tasks:
     parent = root/"parent"
     parent.mkdir()
     (parent/"model.gguf").write_bytes(gguf("example",attention=True))
-    run("add",parent,"--yes")
+    parent_id = run("add",parent,"--yes")["model_id"]
     opts = ["--dry-run","--quantizer","v1.9.0","--target",target,"--verify-key",public]
     before = {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
     result = run("shrink","parent",*opts)
@@ -312,7 +313,38 @@ tasks:
     run("shrink","parent",*opts,"--check-output",parent,code=2)
     assert before == {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
     program=vault/"engines/llama.cpp/v1.9.0"/target/"payload/llama-quantize"
+    gallery = os.environ.get("RLQ_GALLERY_SHRINK") == "1"
+    if gallery:
+        from gallery_conversion import compare_shrink
+        drive = json.loads((vault/".reliquary/vault.json").read_bytes())["vault_id"]
+        fields = dict(drive=drive, model=parent_id, tool="quantizer", target=target,
+                      version="v1.9.0", key=public, on="3GB", context=512)
+
+        def inspect_gallery(*requests):
+            before = {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+            sequence = [dict(op="list", drive=drive), *(dict(op="shrinktool", **r) for r in requests)]
+            result = subprocess.run(["target/debug/examples/gallery"], check=True, timeout=60,
+                env=dict(HOME=str(root), RELIQUARY_HOME=str(root/"state"), RELIQUARY_OFFLINE="1"),
+                input="".join(json.dumps(r)+"\n" for r in sequence), text=True, capture_output=True)
+            inventory, *lines = result.stdout.splitlines()
+            assert len(lines) == len(requests)
+            assert all(value not in "".join(lines)+result.stderr for value in (str(root), public, OTHER))
+            assert before == {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+            models = json.loads(inventory)["result"]["collection"]["models"]
+            content = next(m["content_id"] for m in models if m["id"] == parent_id)
+            return content, list(map(json.loads, lines))
+
+        content, (checked, wrong, forged) = inspect_gallery(
+            fields, dict(fields, model=auto["model_id"]), dict(fields, key=OTHER))
+        assert wrong == {"error":"UNSUPPORTED"} and forged == {"error":"IDENTITY_UNCONFIRMED"}
+        terminal = run("shrink",parent_id,*opts,"--on","3GB","--context","512")
+        assert terminal["quantizer"] == proof and terminal["target"]["hypothetical"]
+        compare_shrink(checked["result"], terminal, fields, content)
     program.write_bytes(b"changed")
     run("shrink","parent",*opts,code=6)
+    if gallery:
+        _, (damaged,) = inspect_gallery(fields)
+        assert damaged == {"error":"DAMAGED"}
+        print("Gallery quantizer check, matching CLI evidence and tamper refusal passed")
     print("Signed quantizer binding, unchanged parent, tool separation and tamper refusal passed")
     print("Offline drill, native static selection, exact pin, numeric ordering, minimum OS, private cache, tamper refusal and no launch passed")

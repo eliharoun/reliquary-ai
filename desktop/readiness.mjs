@@ -159,8 +159,14 @@ function drillReview() {
 }
 
 function shrinkResult(model, report, fields, adjust) {
+  if (model.id !== fields.model || report.model_id !== model.id || report.parent_content_id !== model.content_id ||
+    report.original_bytes !== model.total_bytes || report.execution !== false || report.output_bytes !== null ||
+    report.workspace_bytes !== null || report.conversion_kit_verified !== false || report.quantizer_verified !== false ||
+    ['conversion_kit','quantizer','candidate'].some(k => k in report)) return problem('CHECK_INCOMPLETE')
   const t = report.target
   const gguf = report.input_kind === 'gguf'
+  const tool = report.input_kind === 'safetensors' ? 'conversion' :
+    gguf && report.eligible_precision === true ? 'quantizer' : null
   const unavailable = report.input_kind === 'safetensors' ? w.needConversionKit
     : !gguf ? w.noWeights : report.eligible_precision ? w.noShrinkTarget : w.noShrinkVariant
   sheet(w.shrinkCheck,
@@ -185,8 +191,87 @@ function shrinkResult(model, report, fields, adjust) {
     ) : warning(unavailable),
     el('p', 'muted', w.shrinkQuality),
     raw(w.technical, report),
-    actions(close(), button(w.adjust, adjust)),
+    actions(close(), tool ? button(tool === 'conversion' ? w.shrinkConversion : w.shrinkQuantizer,
+      () => shrinkToolForm(active, model, report, fields, tool, adjust), 'shrinkTool') : null,
+      button(w.adjust, adjust)),
   )
+}
+
+async function shrinkToolForm(d, model, report, fields, tool, adjust) {
+  const data = await request('engines', {drive:d.id}, w.ready)
+  if (!data) return
+  const choices = shrinkChoices(data, d.id, tool)
+  if (!choices || d !== active) return problem('CHECK_INCOMPLETE')
+  const kit = tool === 'conversion'
+  const title = kit ? w.shrinkConversion : w.shrinkQuantizer
+  const back = () => shrinkResult(model, report, fields, adjust)
+  const manage = () => button(w.runtimeInventory, () => runtimeInventory(d), 'shrinkRuntimes')
+  if (!choices.length) return sheet(title, modelInfo(model),
+    el('p', 'noShrinkTools', kit ? w.noShrinkKit : w.noQuantizer),
+    actions(close(), button(w.back, back), manage()))
+  const selection = el('select', 'rename toolSelection')
+  const placeholder = el('option', '', w.selectShrinkTool)
+  placeholder.value = ''
+  selection.append(placeholder)
+  choices.forEach(({version,target},index) => {
+    const option = el('option', '', version + ' · ' + (kit ? w.kitPlatforms[target] : w.installTargets[target]) + ' · ' + target)
+    option.value = String(index)
+    selection.append(option)
+  })
+  const field = el('input', 'rename toolKey')
+  field.autocomplete = 'off'
+  field.spellcheck = false
+  const error = el('p', 'error toolError')
+  error.role = 'alert'
+  const show = () => sheet(title, modelInfo(model),
+    el('p', '', kit ? w.shrinkKitScope : w.shrinkQuantizerScope),
+    el('label', '', w.shrinkToolSelection, selection), el('label', '', w.runtimeKey, field),
+    el('p', 'muted', w.installKeyHint), error, actions(button(w.back, back), manage(), check))
+  const check = primary(w.checkShrinkTool, async () => {
+    if (busy || !check.isConnected || selection.value === '' || d !== active) return
+    const choice = choices[Number(selection.value)]
+    if (!choice) return
+    const key = kitPublicKey(field.value)
+    if (!key) {
+      field.setAttribute('aria-invalid', 'true')
+      error.textContent = w.kitKeyInvalid
+      field.focus()
+      return
+    }
+    const params = {...fields, ...choice, tool, drive:d.id, key}
+    const result = await request('shrinktool', params, w.checkingShrinkTool, reply => {
+      error.textContent = w.shrinkToolFailed + ' ' + safe(reply.error)
+      show()
+    })
+    if (result === undefined) return
+    const {check:verified, signer} = result || {}
+    if (active !== d || !shrinkToolMatches(verified, {...params, signer, content:model.content_id}) ||
+      ['original_bytes','weight_bytes','tensor_count','input_kind'].some(k => verified[k] !== report[k]) ||
+      verified.target?.context !== report.target?.context) return problem('CHECK_INCOMPLETE')
+    const proof = kit ? verified.conversion_kit : verified.quantizer
+    sheet(title, modelInfo(model), fact(w.content, model.content_id),
+      el('section', 'workItem shrinkToolResult', success(w.shrinkToolChecked),
+        fact(w.runtimeTag, proof.release), fact(w.conversionTarget, proof.target),
+        fact(w.installSigner, signer), fact(w.runtimeManifest, proof.manifest_sha256),
+        fact(w.shrinkSourceHash, proof.source_sha256),
+        kit ? fact(w.shrinkPython, proof.python) : fact(w.runtimeQuantizer, proof.executable_sha256),
+        proof.companion_sha256 ? fact(w.shrinkCompanion, proof.companion_sha256) : null,
+        kit ? null : fact(w.runtimeDependencies, proof.imports_matched ? w.dependencies_matched : w.dependencies_unresolved),
+        proof.startup_code_bytes ? fact(w.shrinkStartup, bytes(proof.startup_code_bytes)) : null,
+        warning(w.shrinkStatic), el('p', 'muted', kit ? w.conversionLimits : w.quantizerLimits)),
+      fact(w.machine, fields.on || w.thisMac),
+      verified.target ? fact(w.fitContext, verified.target.context) : null,
+      raw(w.technical, verified),
+      actions(close(), button(w.back, back), button(w.adjust, show, 'adjustShrinkTool')))
+  })
+  check.classList.add('checkShrinkTool')
+  check.disabled = true
+  selection.onchange = field.oninput = () => {
+    field.removeAttribute('aria-invalid')
+    error.textContent = ''
+    check.disabled = selection.value === ''
+  }
+  show()
 }
 
 // Remember only the installed capacity of this host. Hypothetical settings

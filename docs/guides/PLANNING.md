@@ -209,6 +209,17 @@ The command makes no temporary model copy and runs no external programs.
 
 In the macOS gallery, open a saved model and select **Plan a smaller model**. Leave the computer field blank to check this Mac or supply a target such as `16GB Mac`. Choose **Check size limits**. The first limit reflects memory and context. The second also accounts for space on the vault. This reads and checks the original files offline. It never creates or runs a model.
 
+### Check an installed tool on a Mac
+
+1. From the size report, choose **Check conversion kit** for Safetensors or **Check quantizer** for an eligible GGUF. If no matching tools are listed, open **Local runtimes** to [review the stored source and platform files](RUNTIMES.md#inspect-an-engine-inventory).
+2. Choose a release and platform. The list shows folders on the active drive. A listing alone does not confirm that the tool is present or usable.
+3. Enter the publisher’s public key from an independent source and choose **Check files offline**. The app checks the original model again and verifies the selected files.
+4. Compare the signer fingerprint and source manifest hash with your records. A conversion kit report includes the Python version. A quantizer report includes the executable hash, linked library checks and any required CUDA companion.
+
+These are file checks only. They do not launch Python or a quantizer, measure conversion performance or create a smaller model.
+
+### Check from the command line
+
 Use `rlq shrink MODEL --dry-run` to check sealed GGUF tensor types or
 the complete safetensors shard map. Q8 shrink targets require quantization
 version 2. Conflicting tokenizer data across shards stops the preview.

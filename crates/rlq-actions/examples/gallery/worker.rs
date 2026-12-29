@@ -269,6 +269,18 @@ enum Request {
         on: Option<String>,
         context: Option<u64>,
     },
+    Shrinktool {
+        drive: String,
+        model: String,
+        tool: String,
+        version: String,
+        target: String,
+        key: String,
+        #[serde(default, deserialize_with = "selected_value")]
+        on: Option<String>,
+        #[serde(default, deserialize_with = "selected_value")]
+        context: Option<u64>,
+    },
     Fit {
         model: Option<String>,
         on: Option<String>,
@@ -1178,6 +1190,32 @@ impl Session {
                     self.current()?
                         .space_plan_for(&size, &uses, broad, to, None)?
                 ));
+            }
+            Request::Shrinktool {
+                drive,
+                model,
+                tool,
+                version,
+                target,
+                key,
+                on,
+                context,
+            } => {
+                let selection = KitSelection {
+                    release: &version,
+                    target: &target,
+                    key: &key,
+                };
+                let selected = match tool.as_str() {
+                    "conversion" => ShrinkTool::Conversion(selection),
+                    "quantizer" => ShrinkTool::Quantizer(selection),
+                    _ => return Err(Fault::Invalid),
+                };
+                let check = self
+                    .active_model_context(&drive, &model)?
+                    .desktop_shrink_tool(&model, on.as_deref(), context, selected)?;
+                self.active_model_context(&drive, &model)?;
+                return Ok(json!(check));
             }
             Request::Shrink { model, on, context } => {
                 return Ok(json!(self.current()?.shrink_on(

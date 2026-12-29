@@ -640,11 +640,16 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       "enginefolder": "addengine", "engineexportfolder": "engineexport", "conversionfolder": "addconversion"
     ][op]
     let enginePicker = folderAction != nil || op == "enginerecordpicker" || op == "fetchfolders"
-    if enginePicker || ["repairengine", "removeengine", "cacheengine"].contains(op) || (op == "runcheck" && request["key"] != nil) {
+    if enginePicker || ["repairengine", "removeengine", "cacheengine", "shrinktool"].contains(op) || (op == "runcheck" && request["key"] != nil) {
       var fields: Set<String> = ["op", "drive", "key", "version"]
       if op == "runcheck" {
         fields = ["op", "drive", "model", "key"]
         if request["version"] != nil { fields.insert("version") }
+        if request["context"] != nil { fields.insert("context") }
+      }
+      if op == "shrinktool" {
+        fields.formUnion(["model", "target", "tool"])
+        if request["on"] != nil { fields.insert("on") }
         if request["context"] != nil { fields.insert("context") }
       }
       if op == "enginefolder" { fields.insert("selection") }
@@ -663,7 +668,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       }
       let fingerprint = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
       runtimeSigner = enginePicker ? nil : fingerprint
-      if enginePicker && op != "enginefolder" {
+      if (enginePicker && op != "enginefolder") || op == "shrinktool" {
         let id = "[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}"
         func valid(_ field: String, _ pattern: String) -> Bool {
           guard let text = request[field], text.utf8.count <= 64 else { return false }
@@ -683,7 +688,16 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
           replyHandler(["error": "INVALID_INPUT"], nil)
           return
         }
-        if op == "conversionfolder" {
+        let runtimeTarget = "macos-arm64-metal|(?:linux|windows)-(?:x64|arm64)-(?:cpu|vulkan|cuda)"
+        if op == "shrinktool" {
+          guard valid("model", id), valid("tool", "conversion|quantizer"),
+            request["tool"] != "quantizer" || valid("target", runtimeTarget)
+          else {
+            replyHandler(["error": "INVALID_INPUT"], nil)
+            return
+          }
+        }
+        if op == "conversionfolder" || (op == "shrinktool" && request["tool"] == "conversion") {
           // Conversion kits use the portable kit targets, not runtime assets.
           let targets = [
             "aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc",
@@ -709,7 +723,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
           guard let prompts = fetchPrompts, !prompts.records.isEmpty, !prompts.output.isEmpty,
             prompts.records != prompts.output,
             request["resume"] == "" || valid("resume", "\\.fetch-" + id + "\\.partial"),
-            valid("selection", "standard|extended|macos-arm64-metal|(?:linux|windows)-(?:x64|arm64)-(?:cpu|vulkan|cuda)")
+            valid("selection", "standard|extended|" + runtimeTarget)
           else {
             replyHandler(["error": "INVALID_INPUT"], nil)
             return
@@ -879,7 +893,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     let turnID = op == "ollamaturn" ? request["id"] : nil
     var payload: [String: Any] = request
-    if ["fit", "shrink", "runcheck", "providercheck", "diagnostic"].contains(op), let text = request["context"] {
+    if ["fit", "shrink", "shrinktool", "runcheck", "providercheck", "diagnostic"].contains(op), let text = request["context"] {
       guard let tokens = UInt64(text), tokens > 0, String(tokens) == text else {
         replyHandler(["error": "INVALID_INPUT"], nil)
         return
@@ -958,7 +972,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
                 self.diagnosticActive = false
                 self.busy = false
                 if let runtimeSigner, let plan = response["result"], response["error"] == nil {
-                  let kind = op == "runcheck" ? "check" : "plan"
+                  let kind = op == "runcheck" || op == "shrinktool" ? "check" : "plan"
                   replyHandler(["result": [kind: plan, "signer": runtimeSigner]], nil)
                 } else if edited && response["error"] == nil {
                   self.enginePick = chosenGrant

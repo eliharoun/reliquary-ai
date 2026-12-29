@@ -163,6 +163,9 @@ jobs:
           python3 -B tests/provider_review.py --lmstudio-loaded
           python3 -B tests/provider_review.py --split
           python3 -B tests/provider_review.py --read-sample
+          if [[ "$RUNNER_OS" == macOS && "$RUNNER_ARCH" == ARM64 ]]; then
+            RLQ_GALLERY_SHRINK=1 python3 -B tests/provider_review.py --runtime-selection
+          fi
           python3 -B tests/alerts.py
           python3 -B tests/pin_alerts.py
           python3 -B tests/agent_search.py

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.6 • Check installed conversion kits and quantizers from the Mac model planner · 29 December 2026
+
+D612 updates actions, gallery, English copy, planning guide and CI. Both Safetensors and GGUF gallery worker checks matched CLI results on disposable signed inputs and refused tampering. The native Mac window showed the signed kit details and left the fixture unchanged. The quantizer was inspected only. Workspace passed 459 with 41 ignored. Native smoke, 53 Node tests, shrink, derived parent, gallery, locked builds, formatting, Clippy, schema generation and comparison, policy, language, cargo-deny and diff checks exited 0. Output and derived model checks still require CLI. Conversion execution, hosted verification, hardware and gates remain pending.
+
 ## 3.6 • Store and verify signed conversion kits from the Mac gallery · 29 December 2026
 
 D611 updates actions, engine, desktop, English copy, runtime guides and CI. After reclaiming generated Cargo files the old CLI accepted identical source replacement. The original kit estimate also included the reserve twice. New CLI and gallery tests passed substitution refusals, approval, inventory, protected storage and space accounting. Native Mac smoke passed picker checks for five targets and actual cancel, approval and verification with inert signed fixtures. Runtime installation, interruption matrix, 51 Node tests and workspace tests (458 passed, 41 ignored) passed. Builds, formatting, Clippy, schema regeneration and comparison, policy, language, cargo-deny and diff checks exited 0. Model conversion, live qualification, hosted CI, hardware and gates remain pending.

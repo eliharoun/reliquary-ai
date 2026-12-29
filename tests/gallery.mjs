@@ -577,6 +577,63 @@ test('runtime comparison requires the same signed commit and never treats a conv
 })
 
 import { conversionMatches, installMatches, installTargets } from '../desktop/runtimes.mjs'
+import { shrinkToolMatches, shrinkChoices } from '../desktop/runtimes.mjs'
+
+test('shrink options require stored source, omit pending removals and bind CUDA companions', () => {
+  const version = 'v1.2.3', drive = 'drive', target = 'aarch64-apple-darwin'
+  const row = {version,verified:false,source_present:true,source:null,inventories:[],
+    directories:['linux-x64-cuda','linux-x64-cudart','macos-arm64-metal','windows-arm64-cuda']}
+  const kit = {release:version,target,execution:false,source_present:true,evidence:null}
+  const data = {vault_id:drive,engine_versions:[row],conversion_kits:[kit],checked_online:false,pending_removals:[]}
+  const options = (tool,change = {}) => shrinkChoices({...data,...change},drive,tool)
+  assert.deepEqual(options('conversion'),[{version,target}])
+  assert.deepEqual(options('quantizer'),[{version,target:'linux-x64-cuda'},{version,target:'macos-arm64-metal'}])
+  for (const tool of ['conversion','quantizer']) {
+    assert.deepEqual(options(tool,{pending_removals:[version]}),[])
+    assert.deepEqual(options(tool,{engine_versions:[{...row,source_present:false}]}),[])
+    assert.equal(options(tool,{vault_id:'other'}),null)
+    assert.equal(options(tool,{checked_online:true}),null)
+  }
+  assert.equal(options('conversion',{conversion_kits:[kit,kit]}),null)
+  assert.equal(options('quantizer',{engine_versions:[row,row]}),null)
+})
+
+test('shrink proof is static, bound to the exact parent and scoped to just one tool', () => {
+  const model = '0193a000-1111-7000-8000-1111ccdd1234', content = 'a'.repeat(64)
+  const signer = 'b'.repeat(64), version = 'v1.2.3', target = 'aarch64-apple-darwin'
+  const fields = {tool:'conversion',version,target,signer,model,content,on:'32GB Mac',context:'512'}
+  const proof = {release:version,target,signer_sha256:signer,manifest_sha256:'c'.repeat(64),source_sha256:'d'.repeat(64)}
+  const kit = {...proof,python:'3.12.1',qualified:false}
+  const base = {model_id:model,parent_content_id:content,execution:false,original_bytes:100,weight_bytes:80,
+    tensor_count:1,free_bytes:5000,budget_bytes:0,workspace_bytes:null,output_bytes:null,quantizer_verified:false}
+  const safe = {...base,input_kind:'safetensors',eligible_precision:false,conversion_kit_verified:true,conversion_kit:kit}
+  const quant = {...proof,target:'macos-arm64-metal',imports_matched:true,executable_sha256:'e'.repeat(64),
+    companion_sha256:null,startup_code_bytes:50}
+  const gguf = {...base,input_kind:'gguf',eligible_precision:true,conversion_kit_verified:false,quantizer:quant,
+    target:{context:512,hypothetical:true,kv_bytes:12,memory_ceiling_bytes:0,weight_ceiling_bytes:0,
+      retained_bytes:0,repair_at_ceiling_bytes:0,peak_with_reserve_bytes:0}}
+  const selected = {...fields,tool:'quantizer',target:quant.target}
+  for (const [check,request] of [[safe,fields],[gguf,selected]]) {
+    assert.ok(shrinkToolMatches(check,request))
+    for (const change of [{execution:true},{quantizer_verified:true},{parent_content_id:signer},{model_id:'other'},
+      {output_bytes:1},{workspace_bytes:1},{candidate:{}},{eligible_precision:!check.eligible_precision},
+      {conversion_kit_verified:!check.conversion_kit_verified},{network:true},{history:true}])
+      assert.equal(shrinkToolMatches({...check,...change},request),false)
+    for (const change of [{version:'v1.2.4'},{signer:content},{content:signer},{target:'other'},{tool:'invalid'}])
+      assert.equal(shrinkToolMatches(check,{...request,...change}),false)
+  }
+  for (const change of [{qualified:true},{python:'unknown'},{source_sha256:'bad'},{manifest_sha256:''}])
+    assert.equal(shrinkToolMatches({...safe,conversion_kit:{...kit,...change}},fields),false)
+  for (const change of [{imports_matched:1},{startup_code_bytes:-1},{executable_sha256:'bad'},{companion_sha256:signer}])
+    assert.equal(shrinkToolMatches({...gguf,quantizer:{...quant,...change}},selected),false)
+  assert.equal(shrinkToolMatches({...gguf,conversion_kit:kit},selected),false)
+  assert.equal(shrinkToolMatches({...safe,quantizer:quant},fields),false)
+  assert.equal(shrinkToolMatches(gguf,{...selected,context:1024}),false)
+  assert.equal(shrinkToolMatches(gguf,{...selected,on:undefined}),false)
+  const cuda = {...quant,target:'linux-x64-cuda',imports_matched:false,startup_code_bytes:null,companion_sha256:signer}
+  assert.ok(shrinkToolMatches({...gguf,quantizer:cuda},{...selected,target:cuda.target}))
+  assert.equal(shrinkToolMatches({...gguf,quantizer:{...cuda,companion_sha256:null}},{...selected,target:cuda.target}),false)
+})
 
 test('conversion storage binds a complete signed kit to one runtime release, signer and platform', () => {
   const drive = '0193a000-1111-7000-8000-1111ccdd1234'

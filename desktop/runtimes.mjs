@@ -326,3 +326,72 @@ export function conversionMatches(p, {drive,version,signer,target}) {
     [...packages].every(name => licences.has(name)) && payload <= 32 * 2 ** 30 &&
     total === p.copy_bytes && total < p.peak_bytes
 }
+
+// This list comes from unverified directory names. A selection is only a
+// request to verify that tool, never evidence of its presence or usability.
+export function shrinkChoices(data, drive, tool) {
+  if (!['conversion','quantizer'].includes(tool) || !runtimeMatches(data, drive, false, false)) return null
+  const choices = []
+  const versions = new Set()
+  const stored = new Set()
+  const pending = new Set(data.pending_removals)
+  for (const row of data.engine_versions) {
+    if (versions.has(row.version) || typeof row.source_present !== 'boolean' ||
+      new Set(row.directories).size !== row.directories.length) return null
+    versions.add(row.version)
+    if (!row.source_present || pending.has(row.version)) continue
+    stored.add(row.version)
+    if (tool === 'quantizer') {
+      for (const target of row.directories) {
+        if (target.endsWith('-cudart') || (target.endsWith('-cuda') && !row.directories.includes(target+'rt'))) continue
+        choices.push({version:row.version, target})
+      }
+    }
+  }
+  if (tool === 'conversion') {
+    const seen = new Set()
+    for (const kit of data.conversion_kits) {
+      const id = kit.release + '/' + kit.target
+      if (!conversionTargets.includes(kit.target) || typeof kit.source_present !== 'boolean' || seen.has(id)) return null
+      seen.add(id)
+      if (kit.source_present && stored.has(kit.release)) choices.push({version:kit.release, target:kit.target})
+    }
+  }
+  return choices
+}
+
+export function shrinkToolMatches(check, {model,content,tool,version,target,signer,on,context}) {
+  const count = n => Number.isSafeInteger(n) && n >= 0
+  const kit = tool === 'conversion'
+  const proof = kit ? check?.conversion_kit : check?.quantizer
+  if (!proof || (!kit && tool !== 'quantizer') || !stableRuntime(version) ||
+    proof.release !== version || proof.target !== target || !runtimeDigest(signer) ||
+    proof.signer_sha256 !== signer || !runtimeDigest(proof.manifest_sha256) || !runtimeDigest(proof.source_sha256) ||
+    typeof model !== 'string' || !model || check.model_id !== model ||
+    !runtimeDigest(content) || check.parent_content_id !== content ||
+    check.execution !== false || check.output_bytes !== null || check.workspace_bytes !== null ||
+    check.quantizer_verified !== false || check.conversion_kit_verified !== kit ||
+    check.input_kind !== (kit ? 'safetensors' : 'gguf') || check.eligible_precision !== !kit ||
+    !count(check.original_bytes) || !count(check.weight_bytes) || check.weight_bytes === 0 ||
+    check.original_bytes < check.weight_bytes || !count(check.tensor_count) || !count(check.free_bytes) ||
+    check.budget_bytes !== Math.max(0,check.free_bytes - 2 ** 31) ||
+    Object.keys(check).some(k => !['model_id','parent_content_id','input_kind','original_bytes','weight_bytes',
+      'tensor_count','free_bytes','budget_bytes','eligible_precision','conversion_kit_verified','quantizer_verified',
+      'execution','output_bytes','workspace_bytes',kit ? 'conversion_kit' : 'quantizer','target'].includes(k))) return false
+  if (kit) return conversionTargets.includes(target) && !('target' in check) &&
+    Object.keys(proof).length === 7 && proof.qualified === false &&
+    typeof proof.python === 'string' && /^3\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(proof.python)
+  if ('target' in check) {
+    const t = check.target
+    if (!t || t.hypothetical !== Boolean(on) || !count(t.context) || !t.context ||
+      (context !== undefined && String(t.context) !== String(context)) ||
+      ![t.kv_bytes,t.memory_ceiling_bytes,t.weight_ceiling_bytes,t.retained_bytes,
+        t.repair_at_ceiling_bytes,t.peak_with_reserve_bytes].every(count)) return false
+  }
+  if (!extendedTargets.includes(target) || target.endsWith('-cudart') ||
+    Object.keys(proof).length !== 9 || typeof proof.imports_matched !== 'boolean' ||
+    !runtimeDigest(proof.executable_sha256)) return false
+  return target.endsWith('-cuda') ? runtimeDigest(proof.companion_sha256) && proof.startup_code_bytes === null :
+    proof.companion_sha256 === null && (proof.startup_code_bytes === null ||
+      (count(proof.startup_code_bytes) && proof.startup_code_bytes > 0))
+}

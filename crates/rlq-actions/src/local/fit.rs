@@ -675,13 +675,73 @@ impl Context {
         output: Option<ShrinkCandidate<'_>>,
         kit: Option<ShrinkTool<'_>>,
     ) -> Result<ShrinkCheck> {
+        if (output.is_some() || kit.is_some()) && self.caller != "cli" {
+            return Err(Fault::Invalid);
+        }
+        self.inspect_shrink(selector, Self::shrink_host(on)?, context, output, kit)
+    }
+    fn shrink_host(on: Option<&str>) -> Result<ShrinkHost> {
         let host = match on {
             Some(spec) => ShrinkHost::Hypothetical(
                 Hardware::parse(spec).map_err(|_| Fault::HardwareDescription)?,
             ),
             None => ShrinkHost::Local,
         };
-        self.inspect_shrink(selector, host, context, output, kit)
+        Ok(host)
+    }
+
+    /// A desktop tool check accepts a single installed selection and no
+    /// output path. Verifying the inventory never authorizes execution.
+    pub fn desktop_shrink_tool(
+        &self,
+        model: &str,
+        on: Option<&str>,
+        context: Option<u64>,
+        tool: ShrinkTool<'_>,
+    ) -> Result<ShrinkCheck> {
+        if !self.offline_desktop() {
+            return Err(Fault::Restricted);
+        }
+        if records::id(model).is_err() || context == Some(0) {
+            return Err(Fault::Invalid);
+        }
+        let selection = match &tool {
+            ShrinkTool::Conversion(s) if rlq_vault::kit::TARGETS.contains(&s.target) => s,
+            ShrinkTool::Quantizer(s)
+                if !s.target.ends_with("-cudart")
+                    && rlq_engine::release::STANDARD
+                        .iter()
+                        .chain(rlq_engine::release::EXTRA)
+                        .any(|(id, _)| *id == s.target) =>
+            {
+                s
+            }
+            _ => return Err(Fault::Invalid),
+        };
+        Self::validate_runtime_key(selection.key, Some(selection.release))?;
+        let profile = Profile::capture(self)?;
+        let binding = profile.binding(self)?;
+        let report =
+            self.inspect_shrink(model, Self::shrink_host(on)?, context, None, Some(tool))?;
+        profile.verify(self, &binding)?;
+        if report.model_id != model {
+            return Err(Fault::Changed);
+        }
+        if report.execution
+            || report.candidate.is_some()
+            || report.quantizer_verified
+            || report.output_bytes.is_some()
+            || report.workspace_bytes.is_some()
+            || report.conversion_kit.is_some() == report.quantizer.is_some()
+            || report.conversion_kit_verified != report.conversion_kit.is_some()
+            || report
+                .conversion_kit
+                .as_ref()
+                .is_some_and(|kit| kit.qualified)
+        {
+            return Err(Fault::Restricted);
+        }
+        Ok(report)
     }
     fn inspect_shrink(
         &self,
@@ -691,8 +751,8 @@ impl Context {
         output: Option<ShrinkCandidate<'_>>,
         kit: Option<ShrinkTool<'_>>,
     ) -> Result<ShrinkCheck> {
-        if (output.is_some() || kit.is_some()) && self.caller != "cli"
-            || output.is_some() && kit.is_some()
+        if output.is_some() && (self.caller != "cli" || kit.is_some())
+            || kit.is_some() && self.caller != "cli" && !self.offline_desktop()
         {
             return Err(Fault::Invalid);
         }
