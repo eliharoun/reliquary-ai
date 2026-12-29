@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.6 • Retry only unfinished model download ranges · 29 December 2026
+
+D534 reproduced a single truncated range causing four downloads to repeat. All 15 parallel fault cases, transfer controls and 27 hub scope cases passed locally with TLS fixtures.
+
 ## 1.4 • Recheck Windows directory ancestry during reads · 29 December 2026
 
 D533 passed two portable path tests and Windows MSVC cross-target Clippy for rlq-vault. Native ancestor substitution tests, private ACLs and safe promotion remain pending.

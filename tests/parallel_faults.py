@@ -37,6 +37,30 @@ def run(root, mode):
             assert self.path == f"/{REPO}/resolve/{REV}/model.bin"
             span = self.headers["Range"]
             requests.append(span)
+            if mode.startswith("cut-"):
+                # Allow one genuine wave. A short peer must not trigger fresh
+                # requests for the three complete, still-buffered ranges.
+                start = int(span.split("=")[1].split("-")[0])
+                if start < 4*chunk and requests.count(span) == 1:
+                    wave.wait()
+                    if mode == "cut-expired" and start == 2*chunk:
+                        self.send_response(302)
+                        self.send_header("Location", "https://cdn-lfs.huggingface.co/blob?Expires=1600000000&Signature=test&Key-Pair-Id=test")
+                        self.end_headers()
+                        return
+                    cut = start == chunk
+                elif start < 4*chunk and mode != "cut-denied":
+                    cut = False
+                else:
+                    self.send_response(403)
+                    self.end_headers()
+                    return
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{start+chunk-1}/{size}")
+                self.send_header("Content-Length", str(chunk))
+                self.end_headers()
+                self.wfile.write(bytes([65 + start//chunk]) * (4096 if cut else chunk))
+                return
             if mode.startswith("wave-") and len(requests)>4:
                 retries.append(time.monotonic())
                 self.send_response(403)
@@ -109,7 +133,16 @@ def run(root, mode):
             expected = {"changed":4,"invalid":2,"wave-pause":5}.get(mode,10)
             assert result.returncode == expected, (mode,result.returncode,result.stdout)
             assert not list((vault/"models").iterdir())
-            assert not list(vault.rglob("data.part.json"))
+            if mode in ("cut-success", "cut-expired"):
+                part, = vault.rglob("data.part")
+                with part.open("rb") as stream:
+                    for index in range(4):
+                        assert stream.read(chunk) == bytes([65+index])*chunk
+                    assert not stream.read(1)
+                checkpoints, = vault.rglob("data.part.json")
+                assert [entry["end"] for entry in json.loads(checkpoints.read_bytes())] == [chunk*i for i in range(1,5)]
+            else:
+                assert not list(vault.rglob("data.part.json"))
             if mode == "ignored":
                 assert requests.pop() == f"bytes=0-{size-1}"
                 prior = len(requests)
@@ -123,7 +156,14 @@ def run(root, mode):
             if mode == "conflict":
                 assert metadata.count(True) == 0, metadata
             wave_requests = [f"bytes={n}-{n+chunk-1}" for n in range(0,4*chunk,chunk)]
-            if mode=="wave-delay":
+            if mode.startswith("cut-"):
+                assert sorted(requests[:4]) == sorted(wave_requests)
+                retried = [r for r in requests[4:] if r in wave_requests]
+                expected_retries = wave_requests[1:3] if mode == "cut-expired" else [wave_requests[1]]
+                assert sorted(retried) == sorted(expected_retries), requests
+                if mode == "cut-denied":
+                    assert len(requests) == 5, requests
+            elif mode=="wave-delay":
                 assert retries and min(retries)>=deadlines[0], (retries, deadlines)
                 assert sorted(requests[:4]) == sorted(wave_requests)
                 assert len(requests[4:]) <= 2 and set(requests[4:]) <= set(wave_requests[:2])
@@ -137,6 +177,6 @@ def run(root, mode):
 
 if __name__ == "__main__":
     assert b"RLQ_FIXTURE_PORT" in BIN.read_bytes()
-    for scenario in ("bodygate","wave-body","wave-delay","wave-pause","wave-denied","mixed","ignored","invalid","changed","conflict","expired","expiry-denial"):
+    for scenario in ("cut-success","cut-denied","cut-expired","bodygate","wave-body","wave-delay","wave-pause","wave-denied","mixed","ignored","invalid","changed","conflict","expired","expiry-denial"):
         with tempfile.TemporaryDirectory() as tmp:
             run(Path(tmp).resolve(), scenario)

@@ -876,7 +876,6 @@ impl Hub {
                                 Error::Throttled,
                                 Error::Unavailable,
                                 Error::Restart,
-                                Error::Interrupted,
                             ] {
                                 if jobs.iter().any(
                                     |(_, _, out)| matches!(out,Some(Err(actual)) if *actual==e),
@@ -887,21 +886,33 @@ impl Hub {
                             Poll::Ready(
                                 jobs.iter_mut()
                                     .map(|(r, _, out)| {
-                                        Ok((r.clone(), out.take().ok_or(Error::Invalid)??))
+                                        Ok((r.clone(), out.take().ok_or(Error::Invalid)?))
                                     })
                                     .collect::<Result<VecDeque<_>>>(),
                             )
                         }),
                     )
                 };
+                // Keep complete siblings in this bounded wave only. A short
+                // body retries its own range, without consuming a link refresh.
+                // Never make this data available for commit on a partial wave.
+                let mut expired = false;
+                let mut interrupted = false;
                 for (span, bytes) in result? {
-                    if let Some(data) = bytes {
-                        ready.insert(span.start, (span, data));
+                    match bytes {
+                        Ok(Some(data)) => {
+                            ready.insert(span.start, (span, data));
+                        }
+                        Ok(None) => expired = true,
+                        Err(Error::Interrupted) => interrupted = true,
+                        Err(error) => return Err(error),
                     }
                 }
-                // An expired link never outranks a denial from a sibling range.
-                if ready.len() < ranges.len() {
+                if expired {
                     self.refresh(&path)?;
+                }
+                if interrupted {
+                    self.interrupted_guarded(permitted)?;
                 }
             }
             self.batch = ready.into_values().collect();
