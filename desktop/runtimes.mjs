@@ -90,6 +90,7 @@ function runtimeVersionView(row, d, key, hasKit, unfinished) {
     unfinished ? warning(w.engineRestart) : null,
     !row.directories.length ? el('p', 'muted', w.runtimeNoTargets) :
       actions(button(w.repairEngine, () => engineRepairForm(d, row, key), 'repairEngine'),
+        button(w.exportEngine, () => engineExportForm(d, row.version, key), 'exportEngine'),
         button(w.manageEngineCache, () => engineCacheForm(d, row, key), 'manageEngineCache'),
         button(w.removeEngine, () => engineRemovalForm(d, row.version, key, false, hasKit), 'danger removeEngine')))
 }

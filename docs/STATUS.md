@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.1 • Export verified runtime recovery records from the Mac gallery · 29 December 2026
+
+D609 updates actions, vault publication, gallery, English copy, runtime guides and tests. The marker test initially reached post-publication verification. Both filesystem tests now pass and the staged file is discarded on late marker creation. CLI matrix with interruption, gallery approval and rejection cases, native Mac gallery smoke, 49 Node tests and workspace tests (456 passed, 41 ignored) passed. Builds, formatting, Clippy, schema generation and comparison, language, policy, cargo-deny and diff checks exited 0. External record repair still requires the CLI. Hosted CI, hardware and gates remain pending.
+
 ## 2.1 • Download signed runtime archives from the Mac gallery · 29 December 2026
 
 D608 adds the worker, Mac controls, guides and CI coverage. Signed loopback fixtures passed fresh and resumed acquisition, renderer contract checks, offline refusal, stale approval, replay and separate installation. CLI fetch, gallery inventory, installation, vault picker, 48 Node tests and the focused HTTPS test passed. Native gallery initially hit the storage reserve during removal. After reclaiming generated compiler objects the full native run passed with the same reserve. Workspace passed 455 with 41 ignored. Builds, formatting, Clippy, schema generation and checks, policy, language, cargo-deny and diff checks passed. No production archive was downloaded or launched. Hosted verification, hardware and gates remain pending.

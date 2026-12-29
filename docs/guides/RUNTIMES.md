@@ -374,17 +374,27 @@ Obtain a fresh preview before retrying.
 
 ## Prepare a second computer for offline runtime recovery
 
-On the installation computer, choose a new absolute file path in a private
-directory outside the vault and local profile. Keep the record on separate
-media. The software checks path separation only. It cannot prove that the
-media are physically independent.
+Export the records while the runtime is intact, using the profile that
+installed it. Choose a private folder outside all vaults and the local
+profile, ideally on another physical drive. The app checks the folder
+but cannot confirm that the drives are physically independent.
+
+On macOS, open **Drives → Manage → Local runtimes** and choose **Export
+recovery records** for the installed version. Enter the independently
+verified runtime public key and choose **Choose export folder**. Review
+the destination, signer and information in the file before choosing
+**Export records**. The app creates a new file such as
+`llama-v1.2.3-recovery.json`. Save the displayed SHA-256 separately from
+that file. Keep a backup of the runtime itself as well.
+
+For the CLI, set FILE to a new absolute file path in the private folder.
 
 ```sh
 rlq --offline --json engines export-recovery VERSION --verify-key KEY --to FILE --dry-run > export-plan.json
 rlq --offline --apply-plan export-plan.json --yes engines export-recovery VERSION --verify-key KEY --to FILE
 ```
 
-Save the SHA-256 from `data.files[0].sha256` in the preview through a
+For the CLI, save the SHA-256 from `data.files[0].sha256` in the preview through a
 separate trusted channel. The exported file contains the installing
 computer's public key, signed recovery digests, target names and vault
 identifiers. Keep the private identity key on the installation computer.

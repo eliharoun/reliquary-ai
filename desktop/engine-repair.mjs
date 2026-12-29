@@ -1,3 +1,106 @@
+// Bind the disclosure to the exact file reviewed by the native picker.
+export function engineExportMatches(p, {drive, version, signer, folder}) {
+  const digest = s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s)
+  const id = s => typeof s === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(s)
+  const count = n => Number.isSafeInteger(n) && n >= 0
+  if (!id(drive) || !digest(signer) || typeof version !== 'string' ||
+    !/^v(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$/.test(version) ||
+    version.slice(1).split('.').some(n => Number(n) > 4294967295) ||
+    typeof folder !== 'string' || !folder.startsWith('/') ||
+    (folder !== '/' && folder.slice(1).split('/').some(part => !part || part === '.' || part === '..'))) return false
+  const name = 'llama-' + version + '-recovery.json'
+  const to = (folder === '/' ? '' : folder) + '/' + name
+  const i = p?.input
+  if (i?.action !== 'export_engine_recovery' || i.version !== version || i.signer !== signer ||
+    i.to !== to || Object.keys(i).length !== 4 || p.destination !== to || p.vault_id !== drive ||
+    p.caller !== 'desktop' || p.effect !== 'change' || p.version !== 1 || p.offline !== true ||
+    p.disclosure !== true || p.network !== false || p.execution !== false || p.trust_change !== false ||
+    p.permanent !== false || p.download_bytes !== 0 || !digest(p.plan_hash) || !id(p.plan_id) ||
+    !count(p.created_at) || !count(p.expires_at) || p.expires_at !== p.created_at + 1800 ||
+    !count(p.peak_bytes) || !count(p.free_bytes) || p.free_bytes < p.peak_bytes ||
+    !Array.isArray(p.files) || p.files.length !== 1 ||
+    ['remote','deletions','pack_items','batch','kit','inverse','backup','removal','engine_damage',
+      'adoption','vault_contents','removal_history','evidence_storage','web_retry_bytes'].some(k => k in p)) return false
+  const [file] = p.files
+  return file?.path === name && digest(file.sha256) && count(file.size) && file.size > 0 &&
+    file.size <= 16384 && file.size === p.copy_bytes && file.size <= p.peak_bytes
+}
+
+function engineExportForm(d, version, initialKey) {
+  const field = el('input', 'rename engineExportKey')
+  field.value = initialKey || ''
+  field.autocomplete = 'off'
+  field.spellcheck = false
+  const error = el('p', 'error')
+  error.role = 'alert'
+  field.oninput = () => {
+    field.removeAttribute('aria-invalid')
+    error.textContent = ''
+  }
+  const show = () => sheet(w.exportEngine, fact(w.drive, driveInfo(d)), fact(w.runtimeTag, version),
+    el('p', '', w.engineExportScope), el('label', '', w.runtimeKey, field),
+    el('p', 'muted', w.installKeyHint), error, actions(close(), choose))
+  const choose = primary(w.chooseEngineExport, async () => {
+    if (busy || !choose.isConnected) return
+    const key = kitPublicKey(field.value)
+    if (!key) {
+      error.textContent = w.kitKeyInvalid
+      field.setAttribute('aria-invalid', 'true')
+      field.focus()
+      return
+    }
+    const fields = {drive:d.id, version, key}
+    const pick = await request('engineexportfolder', fields, null)
+    if (!pick) return
+    const plan = await request('engineexport', fields, w.engineAssess, reply => {
+      error.textContent = w.engineExportFailed + ' ' + safe(reply.error)
+      show()
+    })
+    if (plan === undefined) return
+    if (!engineExportMatches(plan, {...fields, signer:pick.signer, folder:pick.folder})) {
+      await request('cancel', {}, null)
+      return problem('PLAN_CHANGED')
+    }
+    engineExportReview(d, plan, key, show)
+  })
+  choose.classList.add('chooseEngineExport')
+  show()
+}
+
+function engineExportReview(d, p, key, edit) {
+  const [file] = p.files
+  const i = p.input
+  reviewing = true
+  const cancel = button(w.cancel, async () => {
+    if (busy || !reviewing) return
+    reviewing = false
+    if (await request('cancel', {}, null) !== undefined) edit()
+  }, 'cancelEngineExport')
+  const approve = primary(w.approveEngineExport, async () => {
+    if (busy || !reviewing || !approve.isConnected || Date.now() >= p.expires_at * 1000) return
+    reviewing = false
+    approve.disabled = true
+    sequence = -1
+    operation = {id:p.plan_id, online:false, summary:fact(w.destination, p.destination)}
+    const out = await request('approve', {hash:p.plan_hash, confirmation:i.signer}, w.engineExporting)
+    operation = null
+    if (out === undefined) return
+    if (out?.operation_id !== p.plan_id || out.vault_id !== d.id || out.model_id !== null ||
+      Object.keys(out).length !== 3) return problem('CHECK_INCOMPLETE')
+    const refresh = button(w.runtimeLocal, () => runtimeInventory(d, key), 'refreshAfterExport')
+    sheet(w.exportEngine, el('div', 'engineExported', success(w.engineExported)),
+      fact(w.destination, p.destination), fact(w.runtimeTag, i.version), fact(w.receipt, out.operation_id),
+      el('div', 'fact', el('span', 'muted', w.engineExportHash), el('bdi', 'engineExportHash', file.sha256)),
+      warning(w.engineExportSafekeeping), actions(close(), refresh))
+  })
+  approve.classList.add('approveEngineExport')
+  sheet(w.engineExportReview, fact(w.drive, driveInfo(d)), fact(w.runtimeTag, i.version),
+    fact(w.installSigner, i.signer), fact(w.destination, p.destination), fact(w.size, bytes(file.size)),
+    fact(w.engineExportHash, file.sha256), warning(w.engineExportDisclosure),
+    fact(w.expiry, new Date(p.expires_at * 1000).toLocaleString('en-GB')), actions(cancel, approve))
+  expireReview(approve, p.expires_at)
+}
+
 // Only local installation receipts are accepted here. Compare the entire
 // target list with the drive view that opened the repair dialog.
 export function engineRepairState(p, {drive, version, signer, directories}) {

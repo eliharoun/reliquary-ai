@@ -196,6 +196,7 @@ impl Directory {
         ensure(paths::component(name))?;
         self.check_alias(name)?;
         verify()?;
+        self.require_restore_location(name)?;
         super::install_guarded(
             &self.file,
             name,
@@ -204,7 +205,8 @@ impl Directory {
             |_| {},
             || {
                 self.require_local_write()?;
-                verify()
+                verify()?;
+                self.require_restore_location(name)
             },
         )?;
         self.require_private_data(name)?;
@@ -215,7 +217,8 @@ impl Directory {
                 && crate::disk::checked_digest(file, stamp)? == crate::records::digest(bytes),
         )?;
         ensure(Stamp::read(&self.read(name)?)? == stamp)?;
-        verify()
+        verify()?;
+        self.require_restore_location(name)
     }
     pub(crate) fn save_run(
         &self,

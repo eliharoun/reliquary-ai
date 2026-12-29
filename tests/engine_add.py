@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 from runtime_inventory import OTHER
 from profile_change import change_host
+from portable_verify import sample
 
 KEY = "ed25519:rpiELS7o7vDCYbcic0caIWZD51vd/p6rpl64r3lPjjc="
 FIX = Path("crates/rlq-engine/src/archive/stored")
@@ -303,18 +304,32 @@ def exercise(root):
     export_dir.mkdir(mode=0o700)
     evidence = export_dir/"engine.json"
     export = ["engines", "export-recovery", version, "--verify-key", KEY, "--to", evidence]
+    # No catalogue entry exists for this independently prepared vault.
+    protected = root/"unregistered"
+    sample(protected)
+    nested = protected/"vault/models/private"
+    nested.mkdir(mode=0o700)
+    before = snapshot()
+    for flag in ("--dry-run", "--yes"):
+        blocked = call(*export[:-1], nested/evidence.name, flag, status=2)
+        assert blocked["code"] == "INVALID_INPUT" and before == snapshot()
     before = snapshot()
     plan = call(*export, "--dry-run")
     assert snapshot() == before and plan["disclosure"] and not plan["network"]
     fingerprint = plan["files"][0]["sha256"]
     saved.write_text(json.dumps(plan))
-    call(*replay, *export)
+    result = call(*replay, *export)
+    assert result["operation_id"] == plan["plan_id"] and result["vault_id"] == vault_id
+    assert (root/"state"/(plan["plan_id"]+".receipt")).read_text() == plan["plan_hash"]
     raw_evidence = evidence.read_bytes()
     assert fingerprint == hashlib.sha256(raw_evidence).hexdigest()
     assert str(root).encode() not in raw_evidence and KEY.encode() not in raw_evidence
     assert evidence.stat().st_mode & 0o777 == 0o600
     assert set(json.loads(raw_evidence)) == {"version", "vault", "descriptor", "release",
                                              "signer", "public_key", "receipts"}
+    assert json.loads(raw_evidence)["receipts"] == json.loads(store.read_bytes())["engine_recovery"][vault_id][version]
+    assert call(*replay, *export, status=4)["code"] == "PLAN_USED"
+    assert evidence.read_bytes() == raw_evidence
     call(*export, "--yes", status=4)
     data.unlink()
     foreign = root/"new-profile"

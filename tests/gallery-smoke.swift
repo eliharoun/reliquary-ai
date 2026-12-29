@@ -1255,6 +1255,12 @@ func smoke(_ host: Host) {
     return
   }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--install-runtime" {
+    let recovery = URL(fileURLWithPath: CommandLine.arguments[3]).deletingLastPathComponent()
+      .appendingPathComponent("recovery-output")
+    do {
+      try FileManager.default.createDirectory(at: recovery, withIntermediateDirectories: false,
+        attributes: [.posixPermissions: 0o700])
+    } catch { exit(10) }
     check(openRuntimes + """
 
       const {key,version,target,commit,signer,assets,manifests}=JSON.parse(installation)
@@ -1264,7 +1270,8 @@ func smoke(_ host: Host) {
       // any network operation, even independently of the offline profile.
       const drive='019246fc-8dd0-7a40-8c0e-b878580cd080'
       const fields={key,version,drive,selection:target,resume:''}
-      const post=(op,extra={})=>window.webkit.messageHandlers.library.postMessage({op,...fields,...extra})
+      const post=(op,extra={})=>window.webkit.messageHandlers.library.postMessage({
+        op,...(op.startsWith('engineexport')?{key,version,drive}:fields),...extra})
       const refused=async(op,extra={})=>{
         const reply=await post(op,extra).catch(error=>{
           if(!String(error).includes('INVALID_INPUT'))throw error
@@ -1327,12 +1334,43 @@ func smoke(_ host: Host) {
         if(!report.includes(item))throw Error('missing installed runtime detail '+item)
       }
       if(report.includes(key))throw Error('runtime key retained in inventory')
+      await refused('engineexportfolder',{version:'../outside'})
+      await refused('engineexportfolder',{folder:recoveryPath})
+      await refused('engineexport')
+      if((await post('engineexportfolder')).result!==false)throw Error('export picker cancellation ignored')
+      await refused('engineexport')
+      const exportFolder=async()=>{
+        const {result}=await post('engineexportfolder')
+        if(result?.folder!==recoveryPath||result.signer!==signer)throw Error('wrong recovery picker result')
+      }
+      for(const extra of [{folder:recoveryPath},{version:'v9.9.9'},{drive:drive.slice(0,-1)+'1'},{key:'wrong'}]){
+        await exportFolder()
+        await refused('engineexport',extra)
+        await refused('engineexport')
+      }
+      await exportFolder()
+      await window.webkit.messageHandlers.library.postMessage({op:'cancel'})
+      await refused('engineexport')
+      click('.exportEngine')
+      await wait(()=>one('.engineExportKey'))
+      if(one('.engineExportKey').value!==key)throw Error('verified key missing from recovery form')
+      click('.chooseEngineExport')
+      await wait(()=>one('.approveEngineExport'))
+      const exportReview=one('dialog').innerText
+      for(const item of [version,signer,recoveryPath]){
+        if(!exportReview.includes(item))throw Error('missing recovery export detail '+item)
+      }
+      await refused('engineexport')
+      click('.cancelEngineExport')
+      await wait(()=>one('.chooseEngineExport'))
       """, arguments: ["installation": CommandLine.arguments[4], "sourcePath": CommandLine.arguments[3],
-        "outputPath": CommandLine.arguments[1]]) {
+        "outputPath": CommandLine.arguments[1], "recoveryPath": recovery.path]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        guard host.process.terminationStatus == 0, picks == 2, fetchMessages.count == 13,
+        guard host.process.terminationStatus == 0, picks == 9, fetchMessages.count == 13,
           observedOperations.filter({ $0 == "fetchengine" }).count == 1,
+          observedOperations.filter({ $0 == "engineexport" }).count == 1,
+          (try? FileManager.default.contentsOfDirectory(atPath: recovery.path)) == [],
           !observedOperations.contains("checkengines")
         else { exit(10) }
         print("Offline runtime installation, cancellation and verification passed")
@@ -2284,6 +2322,9 @@ host.pick = {
   }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--install-runtime" {
     let source = URL(fileURLWithPath: CommandLine.arguments[3])
+    if picks > 2 {
+      return picks == 3 ? nil : source.deletingLastPathComponent().appendingPathComponent("recovery-output").path
+    }
     let engines = source.deletingLastPathComponent().appendingPathComponent("vault/engines")
     guard !FileManager.default.fileExists(atPath: engines.path) else { exit(10) }
     return source.path

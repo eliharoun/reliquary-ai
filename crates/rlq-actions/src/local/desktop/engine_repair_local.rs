@@ -3,6 +3,7 @@
 use super::*;
 
 enum Maintenance {
+    Export(PathBuf),
     Repair,
     Remove {
         release_retention: bool,
@@ -17,6 +18,16 @@ enum Maintenance {
 impl DesktopReview {
     pub fn repair_engine(context: Context, version: String, key: String) -> Result<Self> {
         Self::installed_engine(context, version, key, Maintenance::Repair)
+    }
+
+    /// Export a single verified record. The host chooses only the folder.
+    pub fn export_engine_recovery(
+        context: Context,
+        version: String,
+        key: String,
+        folder: PathBuf,
+    ) -> Result<Self> {
+        Self::installed_engine(context, version, key, Maintenance::Export(folder))
     }
 
     pub fn remove_engine(
@@ -90,6 +101,15 @@ impl DesktopReview {
         );
         context.engine_key = Some(key);
         let input = match action {
+            Maintenance::Export(folder) => Input::ExportEngineRecovery {
+                to: host_path(folder)?
+                    .join(format!("llama-{version}-recovery.json"))
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| Fault::Invalid)?,
+                version,
+                signer,
+            },
             Maintenance::Cache {
                 target,
                 clear,
@@ -121,6 +141,7 @@ impl DesktopReview {
         generation.verify_vault(&vault, &context.vault)?;
         profile.verify(&context, &binding)?;
         match plan.input {
+            Input::ExportEngineRecovery { .. } if plan.is_desktop_engine_export() => {}
             Input::RemoveEngine { .. } | Input::CacheEngine { clear: true, .. } => {
                 plan.confirmation()?;
             }
@@ -133,6 +154,47 @@ impl DesktopReview {
 }
 
 impl Plan {
+    pub(crate) fn is_desktop_engine_export(&self) -> bool {
+        let Input::ExportEngineRecovery {
+            version,
+            signer,
+            to,
+        } = &self.input
+        else {
+            return false;
+        };
+        let [file] = self.files.as_slice() else {
+            return false;
+        };
+        self.caller == "desktop"
+            && self.offline
+            && self.disclosure
+            && !self.trust_change
+            && self.effect == Effect::Change
+            && !self.network
+            && !self.execution
+            && !self.permanent
+            && self.download_bytes == 0
+            && self.copy_bytes == file.size
+            && (1..=16384).contains(&file.size)
+            && self.peak_bytes >= file.size
+            && crate::catalogue::hex(&file.sha256, 64)
+            && self.remote.is_none()
+            && self.kit.is_none()
+            && self.deletions.is_empty()
+            && self.pack_items.is_empty()
+            && self.batch.is_empty()
+            && self.inverse.is_none()
+            && self.vault_id.is_some()
+            && self.engine_damage.is_empty()
+            && rlq_engine::release::stable_tag(version)
+            && crate::catalogue::hex(signer, 64)
+            && self.destination == *to
+            && Path::new(to).is_absolute()
+            && file.path == format!("llama-{version}-recovery.json")
+            && Path::new(to).file_name() == Some(std::ffi::OsStr::new(&file.path))
+    }
+
     pub(crate) fn is_desktop_engine_repair(&self) -> bool {
         let Input::RepairEngine {
             version,

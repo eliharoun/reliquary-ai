@@ -189,8 +189,16 @@ impl Context {
         else {
             return Err(Fault::Invalid);
         };
+        if self.caller != "cli"
+            && (!self.offline_desktop() || self.desktop_engine_action.as_deref() != Some(input))
+        {
+            return Err(Fault::Restricted);
+        }
         let path = host_path(to.into())?;
+        outside_remembered(catalogue, &path)?;
         let (dir, name) = self.evidence_dir(&path)?;
+        dir.require_restore_location(name)
+            .map_err(|_| Fault::Invalid)?;
         dir.require_local_write()?;
         if optional(dir.read(name))?.is_some() {
             return Err(Fault::Changed);
@@ -204,6 +212,8 @@ impl Context {
             }
             self.verify_receipts(&v, &state)?;
             generation.verify()?;
+            dir.require_restore_location(name)
+                .map_err(|_| Fault::Changed)?;
             if self.evidence_dir(&path)?.0.identity() != dir.identity() {
                 return Err(Fault::Changed);
             }

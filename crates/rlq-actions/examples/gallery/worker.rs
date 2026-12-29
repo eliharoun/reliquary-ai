@@ -125,6 +125,12 @@ enum Request {
         key: String,
         selection: String,
     },
+    Engineexport {
+        drive: String,
+        version: String,
+        key: String,
+        folder: String,
+    },
     Repairengine {
         drive: String,
         version: String,
@@ -854,6 +860,20 @@ impl Session {
                 )?;
                 return self.present_for_drive(&drive, review);
             }
+            Request::Engineexport {
+                drive,
+                version,
+                key,
+                folder,
+            } => {
+                let review = DesktopReview::export_engine_recovery(
+                    self.connected_context(&drive)?,
+                    version,
+                    key,
+                    folder.into(),
+                )?;
+                return self.present_for_drive(&drive, review);
+            }
             Request::Repairengine {
                 drive,
                 version,
@@ -1269,6 +1289,7 @@ impl Session {
                     Input::AddKit
                         | Input::AddEngine { .. }
                         | Input::FetchEngine { .. }
+                        | Input::ExportEngineRecovery { .. }
                         | Input::RepairEngine { .. }
                         | Input::RemoveEngine { .. }
                         | Input::CacheEngine { .. }

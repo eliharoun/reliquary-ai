@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 from engine_add import FIX, KEY
+from portable_verify import sample
 from runtime_inventory import OTHER
 
 
@@ -20,6 +21,18 @@ def renderer(plan, drive, version, signer, directories, expected):
         const [plan, fields, expected] = JSON.parse(readFileSync(0))
         strictEqual(engineRepairState(plan, fields), expected)
     """], input=json.dumps([plan, fields, expected]), text=True, check=True, timeout=10)
+
+
+def export_renderer(plan, drive, version, signer, folder):
+    fields = dict(drive=drive, version=version, signer=signer, folder=str(folder))
+    subprocess.run(["node", "--input-type=module", "-e", """
+        import {engineExportMatches} from './desktop/engine-repair.mjs'
+        import {readFileSync} from 'node:fs'
+        import {strictEqual} from 'node:assert'
+        const [plan, fields] = JSON.parse(readFileSync(0))
+        strictEqual(engineExportMatches(plan, fields), true)
+        strictEqual(engineExportMatches(plan, {...fields, folder: fields.folder + '/other'}), false)
+    """], input=json.dumps([plan, fields]), text=True, check=True, timeout=10)
 
 
 def removal_renderer(plan, drive, version, signer, release=False, pending=False):
@@ -76,7 +89,9 @@ def exercise(root):
             while True:
                 line = worker.stdout.readline()
                 assert KEY not in line and OTHER not in line and str(source) not in line
-                if op != "list":
+                if op == "engineexport" and not error:
+                    assert str(root / "state") not in line and str(vault) not in line
+                elif op != "list":
                     assert str(root) not in line
                 reply = json.loads(line)
                 if "event" in reply:
@@ -193,6 +208,93 @@ def exercise(root):
 
         repair = dict(drive=drive, version=version, key=KEY)
         store = root / "state/drives.json"
+        receipts = json.loads(store.read_bytes())["engine_recovery"][drive][version]
+        output = root / "independent"
+        output.mkdir(mode=0o700)
+        evidence = output / ("llama-" + version + "-recovery.json")
+        export = dict(repair, folder=str(output))
+        sample(root / "unregistered")
+        nested = root / "unregistered/vault/models/private"
+        nested.mkdir(mode=0o700)
+
+        def evidence_plan():
+            before = snapshot()
+            plan = send("engineexport", **export)
+            assert snapshot() == before
+            assert plan["caller"] == "desktop" and plan["vault_id"] == drive
+            assert plan["offline"] and plan["disclosure"] and plan["effect"] == "change"
+            assert not any(plan[k] for k in ("execution", "network", "permanent", "trust_change"))
+            assert plan["input"] == dict(action="export_engine_recovery", version=version,
+                                         signer=signer, to=str(evidence))
+            assert plan["destination"] == str(evidence)
+            file, = plan["files"]
+            assert file["path"] == evidence.name and file["size"] == plan["copy_bytes"]
+            assert 0 < file["size"] <= 16384 and plan["peak_bytes"] >= file["size"]
+            assert all(value not in json.dumps(plan) for value in receipts.values())
+            return plan
+
+        before = snapshot()
+        for key in export:
+            send("engineexport", error="INVALID_INPUT", **{k: v for k, v in export.items() if k != key})
+        for change in (dict(version="latest"), dict(folder="relative"), dict(folder=str(nested)),
+                       dict(folder=str(active)), dict(folder=str(root / "state")),
+                       dict(to=str(evidence)), dict(confirmation=signer)):
+            send("engineexport", error="INVALID_INPUT", **dict(export, **change))
+        for key in (OTHER, KEY + " "):
+            send("engineexport", error="IDENTITY_UNCONFIRMED", **dict(export, key=key))
+        plan = evidence_plan()
+        export_renderer(plan, drive, version, signer, output)
+        send("cancel")
+        approve(plan, error="PLAN_USED", confirmation=signer)
+        approve(evidence_plan(), error="SOURCE_RESTRICTED")
+        approve(evidence_plan(), error="SOURCE_RESTRICTED", confirmation=signer[:12])
+        terminal_args = ["engines", "export-recovery", version, "--verify-key", KEY, "--to", evidence]
+        terminal = cli(vault, *terminal_args, "--dry-run")
+        plan = evidence_plan()
+        assert plan["files"] == terminal["files"] and terminal["caller"] == "cli"
+        send("approve", hash=terminal["plan_hash"], confirmation=signer, error="PLAN_CHANGED")
+        approve(plan, error="PLAN_USED", confirmation=signer)
+        assert before == snapshot()
+        saved_plan = root / "export-plan.json"
+        saved_plan.write_text(json.dumps(plan))
+        before = snapshot()
+        cli(vault, "--apply-plan", saved_plan, "--yes", *terminal_args, refuse=True)
+        assert before == snapshot()
+
+        plan = evidence_plan()
+        old = output.rename(root / "original-output")
+        output.mkdir(mode=0o700)
+        before = snapshot()
+        approve(plan, error="PLAN_CHANGED", confirmation=signer)
+        assert before == snapshot() and not list(old.iterdir())
+        plan = evidence_plan()
+        marker = output / ".reliquary"
+        marker.mkdir(mode=0o700)
+        before = snapshot()
+        approve(plan, error="INVALID_INPUT", confirmation=signer)
+        assert before == snapshot() and not evidence.exists()
+        marker.rmdir()
+        plan = evidence_plan()
+        evidence.write_bytes(b"keep")
+        approve(plan, error="PLAN_CHANGED", confirmation=signer)
+        assert evidence.read_bytes() == b"keep"
+        evidence.unlink()
+        plan = evidence_plan()
+        approve(plan, confirmation=signer)
+        receipt = store.parent / (plan["plan_id"] + ".receipt")
+        assert receipt.read_text() == plan["plan_hash"]
+        raw = evidence.read_bytes()
+        assert str(root).encode() not in raw and KEY.encode() not in raw
+        assert evidence.stat().st_mode & 0o777 == 0o600
+        assert plan["files"] == [dict(path=evidence.name, size=len(raw), sha256=sha256(raw).hexdigest())]
+        descriptor = (vault / ".reliquary/vault.json").read_bytes()
+        assert json.loads(raw) == dict(version=1, vault=drive, release=version, signer=signer,
+                                      descriptor=sha256(descriptor).hexdigest(), receipts=receipts,
+                                      public_key=json.loads(descriptor)["public_key"])
+        send("engineexport", error="PLAN_CHANGED", **export)
+        assert evidence.read_bytes() == raw
+        evidence.rename(output / "retained.json")
+        before = snapshot()
         saved = store.read_bytes()
         catalogue = json.loads(saved)
         receipts = catalogue["engine_recovery"][drive][version].copy()
@@ -229,6 +331,7 @@ def exercise(root):
         original_notice = notice.read_bytes()
         notice.write_bytes(bytes(len(original_notice)))
         before = snapshot()
+        send("engineexport", error="DAMAGED", **export)
         blocked = inspect()
         renderer(blocked, drive, version, signer, [target], "blocked")
         assert sum(row["deficit"] for row in blocked["engine_damage"]) == 1
@@ -242,6 +345,7 @@ def exercise(root):
         store.write_text(json.dumps(catalogue))
         before = snapshot()
         send("repairengine", error="IDENTITY_UNCONFIRMED", **repair)
+        send("engineexport", error="IDENTITY_UNCONFIRMED", **export)
         assert before == snapshot()
         store.write_bytes(saved)
         before = snapshot()

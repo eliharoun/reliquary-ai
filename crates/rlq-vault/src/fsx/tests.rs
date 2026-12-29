@@ -522,6 +522,30 @@ fn incoming_stops_when_private_mode_is_lost() -> Result<(), Box<dyn std::error::
 
 #[cfg(unix)]
 #[test]
+fn receipt_export_refuses_new_vault_marker() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::DirBuilderExt;
+    let root = std::env::temp_dir().canonicalize()?.join(temporary()?);
+    fs::DirBuilder::new().mode(0o700).create(&root)?;
+    let parent = Directory::absolute(&root)?;
+    let dir = parent.mkdir("destination")?;
+    let calls = std::cell::Cell::new(0);
+    let result = dir.export_receipts("engine.json", b"receipts", || {
+        calls.set(calls.get() + 1);
+        if calls.get() == 2 {
+            parent.mkdir(".reliquary")?;
+        }
+        Ok(())
+    });
+    let remaining = dir.entries()?.len();
+    fs::remove_dir_all(root)?;
+    assert_eq!(calls.get(), 2);
+    assert!(result.is_err());
+    assert_eq!(remaining, 0);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
 fn receipt_export_rechecks_the_destination_before_rename() -> Result<(), Box<dyn std::error::Error>>
 {
     use std::os::unix::fs::DirBuilderExt;

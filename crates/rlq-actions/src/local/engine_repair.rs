@@ -99,9 +99,14 @@ impl Context {
         else {
             return Err(Fault::Invalid);
         };
-        // A removal may assess this exact version, never apply a repair.
+        // Removal and export can inspect this exact version but never apply a repair.
         let selected = match self.desktop_engine_action.as_deref() {
-            Some(Input::RemoveEngine {
+            Some(Input::ExportEngineRecovery {
+                version: selected,
+                signer: expected,
+                ..
+            })
+            | Some(Input::RemoveEngine {
                 version: selected,
                 signer: expected,
                 ..

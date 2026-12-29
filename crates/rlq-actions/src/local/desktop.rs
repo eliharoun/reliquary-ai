@@ -430,6 +430,7 @@ impl DesktopReview {
                     p.input,
                     Input::AddEngine { .. }
                         | Input::FetchEngine { .. }
+                        | Input::ExportEngineRecovery { .. }
                         | Input::RepairEngine { .. }
                         | Input::CacheEngine { clear: false, .. }
                 ) =>

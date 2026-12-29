@@ -612,7 +612,39 @@ test('offline installation ties review to signer, selection, version, archive se
     assert.ok(!installMatches({...plan,input:{...input,...changes}},selected))
 })
 
-import { engineRepairState } from '../desktop/engine-repair.mjs'
+import { engineRepairState, engineExportMatches } from '../desktop/engine-repair.mjs'
+
+test('runtime evidence export binds one offline record to the selected drive, signer and external folder', () => {
+  const drive = '0193a000-1111-7000-8000-1111ccdd1234'
+  const version = 'v1.2.3', signer = 'b'.repeat(64), folder = '/external/Recovery records'
+  const selection = {drive, version, signer, folder}
+  const file = {path:'llama-v1.2.3-recovery.json', size:1528, sha256:'c'.repeat(64)}
+  const to = folder + '/' + file.path
+  const input = {action:'export_engine_recovery', version, signer, to}
+  const p = {version:1, caller:'desktop', input, vault_id:drive, destination:to,
+    plan_id:'0193a000-2222-7000-8000-1111ccdd1234', plan_hash:'a'.repeat(64),
+    created_at:1800000000, expires_at:1800001800, effect:'change', offline:true, network:false,
+    disclosure:true, trust_change:false, permanent:false, execution:false, download_bytes:0,
+    files:[file], copy_bytes:file.size, peak_bytes:4096, free_bytes:9999999}
+  const valid = (changes, selected = selection) => engineExportMatches({...p, ...changes}, selected)
+  assert.ok(valid({}))
+  const root = '/' + file.path
+  assert.ok(valid({destination:root, input:{...input,to:root}}, {...selection,folder:'/'}))
+  for (const change of [{version:2},{caller:'cli'},{vault_id:p.plan_id},{destination:'/other'},
+    {effect:'costly'},{offline:false},{network:true},{execution:true},{trust_change:true},
+    {disclosure:false},{permanent:true},{copy_bytes:0},{download_bytes:1},{peak_bytes:1},
+    {free_bytes:4095},{files:[]},{files:[file,file]},{plan_hash:'bad'},{plan_id:'malformed'},
+    {expires_at:p.created_at},{remote:{}},{deletions:[]},{engine_damage:[]},{input:null}])
+    assert.equal(valid(change), false)
+  for (const change of [{action:'repair_engine'},{version:'v1.2.4'},{signer:'f'.repeat(64)},
+    {to:root},{recovery_sha256:file.sha256}])
+    assert.equal(valid({input:{...input,...change}}), false)
+  for (const change of [{sha256:'A'.repeat(64)},{path:'../'+file.path},{path:'other'},{size:0},
+    {size:1.5},{size:16385}])
+    assert.equal(valid({files:[{...file,...change}],copy_bytes:change.size ?? file.size,peak_bytes:32768}), false)
+  for (const change of [{drive:p.plan_id},{signer:'bad'},{folder:'/other'},{version:'v1.2.4'}])
+    assert.equal(valid({}, {...selection,...change}), false)
+})
 
 test('local engine repair requires the exact signer, drive and complete recoverable components', () => {
   const version = 'v1.2.3', signer = 'a'.repeat(64), drive = 'vault'

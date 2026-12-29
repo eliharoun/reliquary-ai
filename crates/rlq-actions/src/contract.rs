@@ -1171,6 +1171,8 @@ impl Approval {
             #[cfg(feature = "https")]
             Input::FetchEngine { signer, .. }
                 if typed == Some(signer.as_str()) && plan.is_desktop_fetch() => {}
+            Input::ExportEngineRecovery { signer, .. }
+                if typed == Some(signer.as_str()) && plan.is_desktop_engine_export() => {}
             Input::RepairEngine { signer, .. }
                 if typed == Some(signer.as_str()) && plan.is_desktop_engine_repair() =>
             {
@@ -1206,6 +1208,7 @@ impl Approval {
                     | Input::ImportOllama { .. }
                     | Input::FetchEngine { .. }
                     | Input::AddEngine { .. }
+                    | Input::ExportEngineRecovery { .. }
                     | Input::RepairEngine { .. }
                     | Input::RemoveEngine { .. }
                     | Input::CacheEngine { .. }
