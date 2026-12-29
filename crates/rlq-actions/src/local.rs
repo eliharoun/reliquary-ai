@@ -1,6 +1,8 @@
 mod adoption;
 mod backup_check;
 mod conversion;
+mod desktop;
+pub use desktop::DesktopReview;
 mod engine_add;
 pub use engine_add::EngineRequest;
 mod engine_cache;

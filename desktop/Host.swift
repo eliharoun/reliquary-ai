@@ -1,0 +1,192 @@
+import AppKit
+import WebKit
+
+// Only repository assets enter the document. No file URL access or web server.
+func document() throws -> String {
+  func read(_ path: String) throws -> String { try String(contentsOfFile: path, encoding: .utf8) }
+  var icons = [String: String]()
+  var covers = [String: String]()
+  for name in [
+    "arrow", "check", "chevron", "drive", "layers", "moon", "more", "plus", "search", "sun",
+    "warning",
+  ] {
+    icons[name] = try read("docs/ui/icons/\(name).svg")
+  }
+  for name in ["cedar", "dune", "luna", "estuary"] {
+    if let bytes = try? Data(contentsOf: URL(fileURLWithPath: "docs/ui/covers/\(name).png")) {
+      covers[name] = "data:image/png;base64," + bytes.base64EncodedString()
+    }
+  }
+  let assets = try JSONSerialization.data(
+    withJSONObject: ["icons": icons, "covers": covers], options: .withoutEscapingSlashes)
+  let nonce = UUID().uuidString
+  return """
+    <!doctype html><html lang="en"><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'nonce-\(nonce)'; base-uri 'none'; form-action 'none'">
+    <style>\(try read("desktop/gallery.css"))</style><body>
+    <script nonce="\(nonce)" type="module">
+    const assets=\(String(decoding:assets,as:UTF8.self))
+    const tokens=\(try read("docs/ui/tokens.json"))
+    const words=\(try read("locales/en/gallery.json"))
+    \(try read("desktop/library.mjs"))
+    \(try read("desktop/gallery.mjs"))
+    </script></body></html>
+    """
+}
+
+final class GalleryView: WKWebView {
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
+      switch event.charactersIgnoringModifiers {
+      case "a": selectAll(nil)
+      case "c": NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: self)
+      case "v": NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: self)
+      case "x": NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: self)
+      case "w": window?.performClose(nil)
+      case "q": NSApp.terminate(nil)
+      case "=", "+": pageZoom = min(2, pageZoom + 0.25)
+      case "-": pageZoom = max(0.75, pageZoom - 0.25)
+      case "0": pageZoom = 1
+      default: return super.performKeyEquivalent(with: event)
+      }
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
+  }
+}
+
+final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate, NSWindowDelegate,
+  NSApplicationDelegate
+{
+  let process = Process(), input = Pipe(), output = Pipe()
+  var busy = false
+  var folder: String?
+  var pick: () -> String? = {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = false
+    panel.canChooseDirectories = true
+    panel.canCreateDirectories = false
+    return panel.runModal() == .OK ? panel.url?.path : nil
+  }
+  var web: WKWebView!
+  var window: NSWindow!
+  func start() throws {
+    process.executableURL = URL(fileURLWithPath: "target/debug/examples/gallery")
+    process.standardInput = input
+    process.standardOutput = output
+    try process.run()
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
+    config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "library")
+    web = GalleryView(frame: .zero, configuration: config)
+    web.navigationDelegate = self
+    let size = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1200, height: 800)
+    window = NSWindow(
+      contentRect: NSRect(
+        x: 0, y: 0, width: min(1440, size.width), height: min(820, size.height - 40)),
+      styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false
+    )
+    window.delegate = self
+    window.contentMinSize = NSSize(width: 340, height: 400)
+    window.title = "Reliquary-ai"
+    window.contentView = web
+    window.center()
+    web.loadHTMLString(try document(), baseURL: nil)
+    window.makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+  }
+  func webView(
+    _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+    decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+  ) {
+    decisionHandler(
+      action.request.url?.absoluteString == "about:blank" && action.targetFrame?.isMainFrame == true
+        ? .allow : .cancel)
+  }
+  func windowShouldClose(_ sender: NSWindow) -> Bool { !busy }
+  func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    busy ? .terminateCancel : .terminateNow
+  }
+  func applicationWillTerminate(_ notification: Notification) {
+    try? input.fileHandleForWriting.close()
+  }
+
+  func userContentController(
+    _ controller: WKUserContentController, didReceive message: WKScriptMessage,
+    replyHandler: @escaping (Any?, String?) -> Void
+  ) {
+    guard !busy, message.frameInfo.isMainFrame, var request = message.body as? [String: String],
+      let op = request["op"], request["folder"] == nil
+    else {
+      replyHandler(nil, "INVALID_INPUT")
+      return
+    }
+    if op == "choose" {
+      folder = pick()
+      replyHandler(["result": folder ?? ""], nil)
+      return
+    }
+    if ["register", "save", "create"].contains(op) {
+      guard let chosen = folder else {
+        replyHandler(nil, "INVALID_INPUT")
+        return
+      }
+      request["folder"] = chosen
+    }
+    if ["cancel", "approve", "list"].contains(op) { folder = nil }
+    guard var data = try? JSONSerialization.data(withJSONObject: request), data.count < 65535 else {
+      replyHandler(nil, "INVALID_INPUT")
+      return
+    }
+    data.append(10)
+    busy = true
+    let packet = data
+    DispatchQueue.global(qos: .userInitiated).async { [self] in
+      do {
+        try input.fileHandleForWriting.write(contentsOf: packet)
+        var buffer = Data()
+        while buffer.count < 64 * 1024 * 1024 {
+          let chunk = output.fileHandleForReading.availableData
+          if chunk.isEmpty { break }
+          buffer.append(chunk)
+          while let end = buffer.firstIndex(of: 10) {
+            let line = buffer.prefix(upTo: end)
+            let decoded = try JSONSerialization.jsonObject(with: line)
+            buffer.removeSubrange(...end)
+            guard let response = decoded as? [String: Any] else {
+              throw CocoaError(.fileReadCorruptFile)
+            }
+            if let event = response["event"] {
+              DispatchQueue.main.async {
+                self.web.callAsyncJavaScript(
+                  "window.progress(event,message)",
+                  arguments: ["event": event, "message": response["message"] ?? ""], in: nil,
+                  in: .page, completionHandler: nil)
+              }
+            } else {
+              DispatchQueue.main.async {
+                self.busy = false
+                replyHandler(response, nil)
+              }
+              return
+            }
+          }
+        }
+      } catch {}
+      try? input.fileHandleForWriting.close()
+      DispatchQueue.main.async {
+        self.busy = false
+        replyHandler(nil, "CHECK_INCOMPLETE")
+      }
+    }
+  }
+}
+
+let app = NSApplication.shared
+let host = Host()
+app.delegate = host
+app.setActivationPolicy(.regular)
+try host.start()
+app.run()

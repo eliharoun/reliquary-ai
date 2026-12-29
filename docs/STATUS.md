@@ -1,5 +1,14 @@
 # Implementation status
 
+## 3.8 • macOS preservation preview · 28 December 2026
+
+The [gallery and launch guide](../desktop/README.md) implement the [approved Slate Blue design](ui/HANDOFF.md) in light, dark and system modes. AppKit hosts an offline WebKit view with bundled covers, tokens, icons and English strings. A private rlq-actions worker handles drive selection, inventory, folder saves, checks, backup verification, recovery and repair. D518 records the desktop approval boundary. The terminal remains available.
+
+- On Apple Silicon, the Swift build with warnings as errors, shell syntax, JavaScript syntax, three Node tests, gallery link checks, Python worker integration and native WebKit smoke tests exited 0. The UI test used a fixture picker, temporary profile and temporary vaults. It covered four widths from 360 to 1440 px in both themes, search, menu focus return, read-only inspection, cancel and approve save, drive creation, explicit backup selection, same-volume warning, copy, verification, final refresh and clean worker shutdown.
+- The protocol test checked no profile creation on first read, cancellation, hash mismatch, changed input, replay, rejected deletion, same-volume risk and read-only damage detection. Recovery to a spare left the damaged original unchanged. An initial repeat recovery returned a plan for an existing copy. The new guard rejected it on rerun. A separate approved in-place repair restored the fixture bytes.
+- Cargo fmt, workspace Clippy with warnings denied, policy, schema regeneration and comparison, cargo deny and locked workspace tests exited 0. **376 passed, 39 ignored.** Earlier runs hit the free-space reserve, a noncanonical temporary path in a new test and an interrupted CLI alias subprocess. After clearing stale build artifacts and correcting the fixture, the final suite passed with native process controls. An early UI test exited before the refresh completed. It now awaits the refreshed inventory and checks the worker exit status.
+- Next, perform the consented five-person exercise and manual accessibility checks, including VoiceOver, zoom and the native picker. Physical device faults, independent drives, other platforms, F43 and all stage gates remain pending. No release or Stage 5 work.
+
 ## UI design handoff · 28 December 2026
 
 The [approved Slate Blue gallery](ui/HANDOFF.md) is a design reference for the optional preservation preview. A disposable checkout of the staged files passed the relative-link check. All 22 non-Markdown files matched the approved package and all 44 contrast ratios matched the theme tokens. The README and decision log point to the handoff.

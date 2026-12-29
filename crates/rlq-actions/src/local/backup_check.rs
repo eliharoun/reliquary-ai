@@ -137,7 +137,7 @@ impl Context {
         selector: Option<&str>,
         targets: &[String],
     ) -> Result<BackupReport> {
-        if self.caller != "cli" || !(1..=8).contains(&targets.len()) {
+        if !matches!(self.caller.as_str(), "cli" | "desktop") || !(1..=8).contains(&targets.len()) {
             return Err(Fault::Invalid);
         }
         let source = Side::open(self)?;

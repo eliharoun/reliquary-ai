@@ -14,7 +14,7 @@ Design handoff · 28 December 2026 · repository reference cf1611d · design onl
 
 Follow [the repository instructions](../../AGENTS.md) and [reading order](../../README.md#reading-order). Recheck [current status](../STATUS.md) and [task order](../BUILD.md) before implementation. The reference revision above dates the design review. Use [the current action schema](../schema/actions.json) and [interface contract](../INTERFACES.md) for behaviour. Source paths below are relative to the repository root.
 
-Approval covers the visual design. The [optional preservation preview](../EXTENSIONS.md) still needs explicit prioritisation. Start with a disposable read-only inventory fixture and the first verification case below when authorised. Keep Stage 5 and release gates separate.
+The owner prioritised the [optional preservation preview](../EXTENSIONS.md) after approving this design. See the [macOS implementation and local test instructions](../../desktop/README.md). Keep Stage 5 and release gates separate.
 
 ## What the user should see first
 
@@ -96,7 +96,7 @@ Use the matching [light sheets](light-sheets.png). Each panel shows an independe
 
 Read docs/SPEC.md first, then all README-linked project contracts before coding. Follow docs/STATUS.md and docs/BUILD.md. Stage gates 1–4 remain pending. This design targets only the optional, explicitly prioritised preview in docs/EXTENSIONS.md §3.7–3.8. It does not start Stage 5, replace the terminal or fulfil F43.
 
-Front ends call only rlq-actions. Inspect crates/rlq-actions/src/contract.rs, local.rs, local/backup_check.rs and docs/schema/actions.json against the implementation revision. At cf1611d Context::apply explicitly rejects a caller other than cli. A desktop principal, trusted approval path and cancellation support must be designed and tested in actions before enabling these controls. Never impersonate the CLI, shell out, bypass policy, expose a general file bridge or invent unavailable data. Current native Windows writes remain unavailable. Respect metadata-only restrictions.
+Front ends call only rlq-actions. Inspect crates/rlq-actions/src/contract.rs, local.rs, local/backup_check.rs and docs/schema/actions.json against the implementation revision. At cf1611d Context::apply explicitly rejects a caller other than cli. The preview now uses a dedicated desktop principal, single-use review and cancellation before approval. Keep mid-operation cancellation unavailable until actions supports it. Never impersonate the CLI, shell out, bypass policy, expose a general file bridge or invent unavailable data. Current native Windows writes remain unavailable. Respect metadata-only restrictions.
 
 Carry the exact plan through review. Show place, effect, cost and risks before approval. Confirm required IDs, destination, local versus network effects, free and peak space and material warnings outside disclosures. Use backend budgets including the 2 GiB reserve. Show exact bytes in details, decimal GB in summaries. Unknown final size or a missing estimate must never be inferred from a thumbnail, file count or another plan. If required information is unavailable, block approval until actions supplies it. Keep plan, caller and expiry bound. On edits, expiry, changed drive or mismatched policy, request a fresh plan and a new explicit approval. Use one explicit click for ordinary saves. Reserve typed confirmation for actions that require it. Never retry automatically or delete in the background.
 

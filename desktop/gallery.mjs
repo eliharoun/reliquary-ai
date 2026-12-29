@@ -1,0 +1,771 @@
+// Bundled with library.mjs and the trusted local assets by Host.swift.
+const w = words
+const format = (key, fields) => w[key].replace(/\{(\w+)\}/g, (_, k) => safe(fields[k]))
+function bytes(n) {
+  if (!Number.isSafeInteger(n) || n < 0) return w.unknown
+  const unit = Math.min(4, Math.floor(Math.log10(Math.max(n, 1)) / 3))
+  return (n / 1000 ** unit).toLocaleString('en', { maximumFractionDigits: 1 }) + ' ' + w.units[unit]
+}
+const date = (n) =>
+  n == null
+    ? w.never
+    : new Date(n * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+const label = (d) => safe(d?.label || d?.id || w.choose)
+function el(tag, cls, ...children) {
+  const node = document.createElement(tag)
+  node.className = cls
+  node.append(...children.filter((x) => x != null))
+  return node
+}
+function icon(key) {
+  const span = el('span', 'icon')
+  span.setAttribute('aria-hidden', 'true')
+  span.innerHTML = assets.icons[key] // Only bundled SVG constants.
+  return span
+}
+function button(text, action, cls = '', glyph) {
+  const b = el('button', cls, glyph ? icon(glyph) : null, text)
+  b.type = 'button'
+  b.onclick = action
+  return b
+}
+function primary(text, action, glyph) {
+  return button(el('span', 'face', glyph ? icon(glyph) : null, text), action, 'primary')
+}
+const fact = (k, v) => el('div', 'fact', el('span', 'muted', k), el('bdi', '', safe(v)))
+const warning = (text) => el('div', 'caution', icon('warning'), text)
+const raw = (title, value) => {
+  const details = el('details', '', el('summary', '', title))
+  details.ontoggle = () => {
+    if (details.open && !details.querySelector('pre'))
+      details.append(el('pre', '', JSON.stringify(value, null, 2).split('\n').map(safe).join('\n')))
+  }
+  return details
+}
+const root = document.documentElement
+const scheme = matchMedia('(prefers-color-scheme: dark)')
+let mode = 'system',
+  page = 'models',
+  order = 'needs',
+  query = '',
+  rows = [],
+  active,
+  drives = [],
+  collection
+let popup,
+  trigger,
+  busy = false,
+  operation,
+  sequence = -1
+const header = el('header', ''),
+  main = el('main', 'wrap'),
+  dialog = el('dialog', '')
+const live = el('div', 'sr')
+live.role = 'status'
+document.title = w.brand
+document.body.append(header, main, live, dialog)
+dialog.setAttribute('aria-labelledby', 'sheetTitle')
+let reviewing = false
+dialog.oncancel = (e) => {
+  e.preventDefault()
+  dismiss()
+}
+document.addEventListener('pointerdown', (e) => {
+  if (!dialog.open) e.target.closest('button')?.focus({ preventScroll: true })
+})
+function dismiss() {
+  if (busy) return
+  if (reviewing) {
+    reviewing = false
+    void request('cancel', {}, null)
+  }
+  dialog.close()
+  if (trigger?.isConnected) trigger.focus({ preventScroll: true })
+  else main.querySelector('h1')?.focus({ preventScroll: true })
+}
+function sheet(title, ...body) {
+  closeMenu()
+  if (!dialog.open) trigger = document.activeElement
+  const h = el('h2', '', title)
+  h.id = 'sheetTitle'
+  h.tabIndex = -1
+  const thumb = body
+    .find((item) => item instanceof Element && item.querySelector('.thumb'))
+    ?.querySelector('.thumb')
+  dialog.replaceChildren(...[thumb, h, ...body].filter(Boolean))
+  if (!dialog.open) dialog.showModal()
+  h.focus({ preventScroll: true })
+  dialog.scrollTop = 0
+}
+const actions = (...buttons) => el('div', 'actions', ...buttons)
+const close = () => button(w.close, dismiss)
+function problem(code) {
+  const msg = el('div', 'error', w[code] || w.wrong)
+  msg.role = 'alert'
+  sheet(
+    w.failed,
+    msg,
+    el('p', '', safe(code)),
+    el('p', '', w.fallback + ' ' + w.again),
+    actions(close()),
+  )
+}
+async function request(op, fields = {}, text = w.working) {
+  if (busy) return
+  busy = true
+  try {
+    if (text) {
+      const status = el('div', 'progress', w.wait)
+      status.role = 'status'
+      sheet(text, operation?.summary, status)
+    }
+    const reply = await window.webkit.messageHandlers.library.postMessage({ op, ...fields })
+    if (reply.error) {
+      problem(reply.error)
+      return
+    }
+    return reply.result
+  } catch {
+    problem('CHECK_INCOMPLETE')
+  } finally {
+    busy = false
+  }
+}
+window.progress = (e, message) => {
+  if (!operation || operation.id !== e.operation_id || e.sequence <= sequence) return
+  sequence = e.sequence
+  const status = dialog.querySelector('.progress')
+  if (!status) return
+  status.replaceChildren(
+    safe(message || w.phase),
+    ' ',
+    e.completed_bytes == null ? '' : bytes(e.completed_bytes),
+  )
+  if (e.total_bytes > 0 && e.completed_bytes != null) {
+    const bar = el('progress', '')
+    bar.max = e.total_bytes
+    bar.value = e.completed_bytes
+    status.append(' / ' + bytes(e.total_bytes), bar)
+  }
+}
+function closeMenu(restore = false) {
+  if (!popup) return
+  popup.anchor.setAttribute('aria-expanded', 'false')
+  popup.menu.remove()
+  if (restore) popup.anchor.focus()
+  popup = null
+}
+function menuButton(text, title, options, selected, cls = '') {
+  const b = button(
+    text,
+    () => {
+      if (popup?.anchor === b) {
+        closeMenu(true)
+        return
+      }
+      closeMenu()
+      const menu = el('div', 'menu')
+      const items = options.map(([key, caption, fn]) => {
+        const item = button(caption, () => {
+          closeMenu(true)
+          fn()
+        })
+        item.role = selected ? 'menuitemradio' : 'menuitem'
+        if (selected) item.setAttribute('aria-checked', String(key === selected))
+        if (key === selected) item.append(icon('check'))
+        return item
+      })
+      menu.role = 'menu'
+      menu.setAttribute('aria-label', title)
+      menu.append(...items)
+      document.body.append(menu)
+      const rect = b.getBoundingClientRect()
+      menu.style.left =
+        Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, rect.right - menu.offsetWidth)) + 'px'
+      menu.style.top =
+        Math.max(
+          8,
+          rect.bottom + menu.offsetHeight > innerHeight ? rect.top - menu.offsetHeight : rect.bottom,
+        ) + 'px'
+      b.setAttribute('aria-expanded', 'true')
+      popup = { menu, anchor: b }
+      menu.onkeydown = (e) => {
+        if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return
+        e.preventDefault()
+        items
+          .at((items.indexOf(document.activeElement) + (e.key === 'ArrowUp' ? -1 : 1)) % items.length)
+          ?.focus()
+      }
+      ;(menu.querySelector('[aria-checked=true]') || items[0]).focus()
+    },
+    cls,
+  )
+  b.setAttribute('aria-label', title)
+  b.setAttribute('aria-haspopup', 'menu')
+  b.setAttribute('aria-expanded', 'false')
+  return b
+}
+for (const type of ['pointerdown', 'focusin'])
+  document.addEventListener(type, (e) => {
+    if (popup && !popup.menu.contains(e.target) && !popup.anchor.contains(e.target)) closeMenu()
+  })
+window.addEventListener('resize', () => closeMenu(true))
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && popup) {
+    e.preventDefault()
+    closeMenu(true)
+  } else if (!dialog.open && (e.metaKey || e.ctrlKey) && e.key === 'f') {
+    e.preventDefault()
+    document.querySelector('input[type=search]')?.select()
+  }
+})
+function theme() {
+  const current = mode === 'system' ? (scheme.matches ? 'dark' : 'light') : mode
+  root.style.colorScheme = current
+  for (const [key, color] of Object.entries(tokens[current]))
+    if (key !== 'name') root.style.setProperty('--' + key, color)
+  const appearance = menuButton(
+    icon(current === 'light' ? 'sun' : 'moon'),
+    w.appearance + ' · ' + w[current],
+    ['system', 'light', 'dark'].map((key) => [
+      key,
+      w[key],
+      () => {
+        mode = key
+        theme()
+        header.querySelector('.theme').focus()
+      },
+    ]),
+    mode,
+    'theme',
+  )
+  header.querySelector('.theme')?.replaceWith(appearance)
+}
+scheme.onchange = () => {
+  if (mode === 'system') theme()
+}
+function go(key) {
+  page = key
+  render()
+  main.querySelector('h1').focus()
+  window.scrollTo(0, 0)
+}
+function render() {
+  const nav = el('nav', '')
+  for (const key of ['models', 'drives', 'checks']) {
+    const tab = button(w[key], () => go(key))
+    if (page === key) tab.setAttribute('aria-current', 'page')
+    nav.append(tab)
+  }
+  const drive = button(label(active), () => go('drives'), 'drive', 'drive')
+  if (active) drive.append(el('span', 'muted', format('free', { size: bytes(active.free) })))
+  drive.title = drive.textContent
+  drive.setAttribute('aria-label', drive.title)
+  header.replaceChildren(
+    el(
+      'div',
+      'wrap bar',
+      el('div', 'brand', icon('layers'), w.brand),
+      nav,
+      el('div', 'tools', drive, el('span', 'theme')),
+    ),
+  )
+  theme()
+  const h = el('h1', '', w[page])
+  h.tabIndex = -1
+  const title = el('div', 'title', h)
+  main.replaceChildren(title)
+  if (page === 'drives' || !active) {
+    title.append(button(w.refresh, () => reload(active?.id)))
+    if (!active) main.append(el('h2', '', drives.length ? w.choose : w.where), el('p', '', w.first))
+    for (const d of drives) {
+      const row = el(
+        'article',
+        'driveRow',
+        el(
+          'div',
+          '',
+          el('h3', '', icon('drive'), label(d)),
+          el('p', 'muted', safe(d.path), ' · ', d.id),
+          d.free == null
+            ? w.unavailable + ' · ' + w.seen + ' ' + date(d.seen)
+            : format('free', { size: bytes(d.free) }),
+        ),
+      )
+      if (d.free != null)
+        row.append(
+          button(d === active ? w.active : w.view, () => reload(d.id, 'models'), 'link', 'arrow'),
+        )
+      main.append(row)
+    }
+    main.append(
+      el('p', 'muted', w.folder),
+      actions(
+        button(w.register, () => choose('register')),
+        primary(w.create, () => choose('create'), 'plus'),
+      ),
+    )
+    return
+  }
+  const field = el('input', '')
+  field.type = 'search'
+  field.autocomplete = 'off'
+  field.value = query
+  field.placeholder = w.search
+  field.setAttribute('aria-label', w.search)
+  field.oninput = () => {
+    query = field.value
+    draw()
+  }
+  field.onkeydown = (e) => {
+    if (e.key === 'Escape') {
+      field.value = ''
+      field.oninput()
+    }
+  }
+  title.append(
+    el(
+      'div',
+      'tools',
+      el('label', 'search', icon('search'), field),
+      page === 'models'
+        ? primary(w.save, () => choose('save'), 'plus')
+        : button(w.refresh, () => reload(active.id)),
+    ),
+  )
+  if (collection.unfinished.length)
+    main.append(warning(w.history), raw(w.unfinished, collection.unfinished))
+  const issue = notice(rows)
+  if (issue && page === 'models') {
+    const { model, action } = issue
+    const risk = action === 'backup'
+    const summary = el(
+      'div',
+      'notice',
+      icon('warning'),
+      el('strong', '', format(risk ? 'needsBackup' : 'attention', model)),
+      el('span', 'muted', risk ? format('consequence', { drive: label(active) }) : w.problem),
+    )
+    const count = rows.filter((m) => notice([m])).length
+    if (count > 1)
+      summary.append(
+        button(
+          format('moreIssues', { count }),
+          () => {
+            query = ''
+            go('checks')
+          },
+          'link',
+        ),
+      )
+    const next = button(w[action], () => (risk ? destinations(model) : details(model)), 'link')
+    next.append(icon('arrow'))
+    summary.append(next)
+    main.append(summary)
+  }
+  const top = el('div', 'subhead'),
+    grid = el('ul', page === 'models' ? 'grid' : 'checks')
+  main.append(top, grid)
+  function draw() {
+    const list = search(rows, query, order)
+    live.textContent = w.saved + ' ' + list.length
+    const sort = menuButton(
+      el('span', 'sort', w[order], icon('chevron')),
+      w.sort + ' · ' + w[order],
+      ['needs', 'checked', 'name', 'size'].map((key) => [
+        key,
+        w[key],
+        () => {
+          order = key
+          draw()
+          top.querySelector('button').focus()
+        },
+      ]),
+      order,
+    )
+    top.replaceChildren(el('h2', '', w.saved, el('span', 'muted', String(list.length))), sort)
+    grid.replaceChildren(...list.map(tile))
+    if (!list.length)
+      grid.append(
+        el(
+          'li',
+          'empty',
+          query ? w.none : w.empty,
+          query
+            ? button(
+                w.clear,
+                () => {
+                  field.value = ''
+                  field.oninput()
+                  field.focus()
+                },
+                'link',
+              )
+            : null,
+        ),
+      )
+  }
+  draw()
+  main.append(el('footer', '', w.offline, el('span', '', w.dates)))
+}
+function cover(m) {
+  const img = el('img', '')
+  img.alt = ''
+  img.loading = 'lazy'
+  const names = ['cedar', 'dune', 'luna', 'estuary']
+  const key = names.includes(m.name.toLowerCase())
+    ? m.name.toLowerCase()
+    : names[parseInt(m.content_id.slice(-4), 16) % 4]
+  if (assets.covers[key]) img.src = assets.covers[key]
+  return img
+}
+function tile(m) {
+  const open = button(safe(m.name), () => details(m), 'model')
+  if (rows.some((other) => other.id !== m.id && other.name === m.name)) {
+    open.append(el('span', 'muted', m.id.slice(0, 8)))
+    open.setAttribute('aria-label', safe(m.name) + ' · ' + m.id)
+  }
+  open.onpointerdown = () => open.focus({ preventScroll: true })
+  const more = menuButton(
+    icon('more'),
+    w.more + ' · ' + safe(m.name),
+    [
+      ['inspect', w.inspect, () => details(m)],
+      ['backup', w.backup, () => destinations(m)],
+      ['details', w.details, () => details(m)],
+    ],
+    null,
+    'more',
+  )
+  const li = el('li', 'tile')
+  if (page === 'models') {
+    const art = button(cover(m), () => details(m), 'cover')
+    art.setAttribute('aria-label', safe(m.name))
+    li.append(art)
+  }
+  const risk = notice([m])?.action === 'inspect'
+  const other = drives.find((d) => m.remembered_vaults?.includes(d.id))
+  const action = risk
+    ? button(w[m.status] || w.issue, () => details(m), 'risk', 'warning')
+    : other?.free != null
+      ? button(w.verify + ' · ' + label(other), () => verifyReview(m, other), 'link')
+      : other
+        ? button(label(other) + ' · ' + w.unavailable, () => go('drives'), 'risk')
+        : button(w.risk, () => destinations(m), 'risk', 'warning')
+  li.append(
+    el('div', 'name', el('h3', '', open), more),
+    el(
+      'div',
+      'muted',
+      bytes(m.total_bytes),
+      '　·　',
+      m.last_full ? w.checked + ' ' + date(m.last_full) : w.never,
+    ),
+    action,
+  )
+  if (page === 'checks') li.append(button(w.inspect, () => details(m), 'link'))
+  return li
+}
+async function reload(drive, next = page) {
+  const data = await request('list', drive ? { drive } : {}, w.loading)
+  if (!data) {
+    if (!main.children.length) {
+      render()
+      main.replaceChildren(
+        el('h1', '', w.models),
+        button(w.refresh, () => reload(), 'link'),
+      )
+    }
+    return
+  }
+  drives = data.drives
+  collection = data.collection
+  active = drives.find((d) => d.id === collection?.id)
+  rows = collection ? inventory(collection) : []
+  page = next
+  render()
+  if (data.issue) problem(data.issue)
+  else dismiss()
+}
+const driveInfo = (d) => [label(d), d.id, safe(d.path)].join(' · ')
+const modelInfo = (m) =>
+  el(
+    'div',
+    '',
+    el('div', 'thumb', cover(m), safe(m.name), ' · ', bytes(m.total_bytes)),
+    fact(w.identity, m.id),
+    fact(w.source, driveInfo(active) + ' / ' + safe(m.location)),
+  )
+function details(m) {
+  const alternatives = m.copies?.filter((c) => c.id !== m.id) ?? []
+  sheet(
+    safe(m.name),
+    modelInfo(m),
+    fact(w.content, m.content_id),
+    fact(w.status, w[m.status] || w.unknown),
+    fact(w.checked, date(m.last_full)),
+    fact(w.origin, w.unknown),
+    fact(w.runs, w.untested),
+    alternatives.length
+      ? el(
+          'div',
+          '',
+          w.copies,
+          ...alternatives.map((c) =>
+            button(safe(c.name) + ' · ' + c.id, () => details({ ...m, ...c }), 'link'),
+          ),
+        )
+      : null,
+    m.remembered_vaults?.length
+      ? fact(
+          w.other,
+          drives
+            .filter((d) => m.remembered_vaults.includes(d.id))
+            .map((d) => label(d) + ' · ' + date(d.seen))
+            .join(', '),
+        )
+      : null,
+    warning(w.risk),
+    button(w.backup, () => destinations(m), 'link'),
+    button(w.verify, () => destinations(m, 'verify'), 'link'),
+    el('p', 'muted', w.checkRead),
+    actions(
+      close(),
+      primary(w.inspect, () => inspect(m)),
+    ),
+  )
+}
+async function inspect(m) {
+  const result = await request('inspect', { model: m.id }, w.ready)
+  if (!result) return
+  const { issue, scan } = result
+  sheet(
+    w.report,
+    modelInfo(m),
+    issue ? warning(w[issue] || w.damaged) : el('strong', '', w.intact),
+    raw(w.technical, scan),
+    issue ? el('p', '', w.repairRisk) : null,
+    button(w.verify, () => destinations(m, 'verify'), 'link'),
+    issue ? button(w.restore, () => destinations(m, 'donor'), 'link') : null,
+    actions(close(), issue ? primary(w.reviewRepair, () => plan('repair', { model: m.id }, m)) : null),
+  )
+}
+function destinations(m, kind = 'backup', donor) {
+  const options = drives.filter((d) => d.free != null && d !== active && d !== donor)
+  let choice
+  const selected = primary(
+    kind === 'verify' ? w.verify : kind === 'donor' ? w.spare : w.reviewCopy,
+    () => {
+      if (choice) proceed(choice)
+    },
+  )
+  selected.disabled = true
+  const group = el('div', '')
+  group.role = 'radiogroup'
+  group.setAttribute('aria-label', w.destination)
+  for (const d of options) {
+    const radio = el('input', '')
+    radio.type = 'radio'
+    radio.name = 'destination'
+    radio.onchange = () => {
+      choice = d
+      selected.disabled = false
+    }
+    group.append(
+      el(
+        'label',
+        'option',
+        radio,
+        el(
+          'div',
+          '',
+          el('strong', '', label(d) + ' · ' + format('free', { size: bytes(d.free) })),
+          el('div', 'muted', safe(d.path) + ' · ' + d.id),
+        ),
+      ),
+    )
+  }
+  const proceed = (d) => {
+    if (kind === 'verify') return verifyReview(m, d)
+    if (kind === 'donor') return destinations(m, 'spare', d)
+    plan('copy', { model: m.id, target: d.id, ...(donor ? { donor: donor.id } : {}) }, m, d, donor)
+  }
+  sheet(
+    w[kind],
+    modelInfo(m),
+    donor ? fact(w.donor, driveInfo(donor)) : null,
+    el('p', '', options.length ? w.pick : w.connect),
+    el('p', 'muted', w.reviewRead),
+    group,
+    actions(
+      close(),
+      options.length
+        ? selected
+        : button(
+            w.drives,
+            () => {
+              dismiss()
+              go('drives')
+            },
+            'link',
+          ),
+    ),
+  )
+}
+function verifyReview(m, d) {
+  sheet(
+    w.verify,
+    modelInfo(m),
+    fact(w.destination, driveInfo(d)),
+    el('p', '', w.readBoth),
+    actions(
+      close(),
+      primary(w.verify, async () => {
+        const r = await request('verify', { model: m.id, target: d.id }, w.ready)
+        if (!r) return
+        const row = r.backup_checks.find((c) => c.model_id === m.id)
+        const count = r.copy_counts.find((c) => c.content_id === m.content_id)
+        sheet(
+          w.report,
+          modelInfo(m),
+          fact(w.destination, driveInfo(d)),
+          fact(w.source, w[row?.source] || w.unknown),
+          fact(w.target, w[row?.backup] || w.unknown),
+          fact(w.count, count?.verified_vaults ?? w.unknown),
+          fact(w.separate, count?.independent_copies ?? w.unknown),
+          r.same_volume || r.shared_backing_detected
+            ? warning(w.same)
+            : r.independence_confirmed
+              ? el('p', '', w.independent)
+              : warning(w.uncertain),
+          count?.at_risk ? warning(w.risk) : null,
+          raw(w.technical, r),
+          actions(close()),
+        )
+      }),
+    ),
+  )
+}
+async function choose(op) {
+  const path = await request('choose', {}, null)
+  if (!path) return
+  if (op === 'register') return plan(op, {})
+  const field = el('input', 'rename')
+  field.autocomplete = 'off'
+  const show = () =>
+    sheet(
+      w[op],
+      fact(w.source, path),
+      el('label', '', op === 'save' ? w.name : w.newName, field),
+      op === 'save' ? warning(w.personal) : el('p', '', w.folder),
+      actions(
+        close(),
+        primary(w.review, () => plan(op, { name: field.value }, null, null, null, show)),
+      ),
+    )
+  if (op === 'save')
+    return plan(op, {}, null, null, null, (name) => {
+      field.value = name
+      show()
+    })
+  show()
+}
+async function plan(op, fields, m, d, donor, edit) {
+  const p = await request(op, fields, w.pending)
+  if (!p) return
+  reviewing = true
+  if (op === 'save') fields.name = p.input.name
+  const b = p.backup
+  const title = b ? w['copy_' + b.mode] : w[op + 'Review'] || w[op]
+  const caption =
+    op === 'save'
+      ? format('start', { drive: label(active) })
+      : b?.mode === 'create'
+        ? format('to', { drive: label(d) })
+        : b
+          ? title
+          : w[op]
+  const approve = primary(caption, async () => {
+    if (busy || !approve.isConnected) return
+    reviewing = false
+    approve.disabled = true
+    sequence = -1
+    operation = {
+      id: p.plan_id,
+      summary: el('p', '', title, ' · ', safe(fields.name || m?.name), ' · ', safe(p.destination)),
+    }
+    const out = await request('approve', { hash: p.plan_hash })
+    operation = null
+    if (!out) return
+    const target = ['create', 'register'].includes(op) ? out.vault_id : active.id
+    const finish = () => {
+      query = ''
+      reload(target, 'models')
+    }
+    sheet(
+      w.passed,
+      el('strong', '', title, ' · ', safe(fields.name || m?.name)),
+      fact(w.destination, p.destination),
+      fact(w.id, out.vault_id),
+      out.model_id ? fact(w.identity, out.model_id) : null,
+      fact(w.receipt, out.operation_id),
+      b ? el('p', '', w.copyDone) : null,
+      raw(w.technical, out),
+      actions(button(w.done, dismiss), b ? primary(w.verify, () => verifyReview(m, d)) : null),
+    )
+    afterReceipt = finish
+  })
+  sheet(
+    title,
+    m ? modelInfo(m) : null,
+    fields.name ? fact(w.name, fields.name) : null,
+    op === 'save' ? el('p', 'muted', w.saveInfo) : null,
+    op === 'save' ? fact(w.source, p.input.source) : null,
+    d ? fact(w.drive, label(d)) : op === 'save' ? fact(w.drive, label(active)) : null,
+    donor ? fact(w.donor, driveInfo(donor)) : null,
+    fact(w.destination, p.destination),
+    p.vault_id ? fact(w.id, p.vault_id) : null,
+    fact(w.bytes, bytes(p.copy_bytes)),
+    fact(w.peak, bytes(p.peak_bytes)),
+    fact(w.available, bytes(p.free_bytes)),
+    el('p', 'muted', w.reserve + ' ' + w.local),
+    b ? warning(b.same_volume || b.shared_backing_detected ? w.same : w.uncertain) : null,
+    op === 'repair' || ['repair', 'reconcile'].includes(b?.mode) ? warning(w.repairRisk) : null,
+    op === 'save' ? warning(w.personal + ' ' + w.archive) : null,
+    ['create', 'register'].includes(op) ? el('p', '', w[op + 'Info']) : null,
+    fact(w.expiry, new Date(p.expires_at * 1000).toLocaleString('en-GB')),
+    el(
+      'details',
+      '',
+      el('summary', '', w.files),
+      fact(w.bytes, p.copy_bytes),
+      fact(w.peak, p.peak_bytes),
+      fact(w.available, p.free_bytes),
+      ...p.files.slice(0, 100).map((f) => fact(safe(f.path), bytes(f.size))),
+      p.files.length > 100 ? el('p', 'muted', w.allFiles) : null,
+      raw(w.technical, p),
+    ),
+    actions(button(w.cancel, dismiss), edit ? button(w.edit, () => edit(fields.name)) : null, approve),
+  )
+  const timer = setInterval(() => {
+    if (!approve.isConnected) {
+      clearInterval(timer)
+      return
+    }
+    if (Date.now() >= p.expires_at * 1000) {
+      clearInterval(timer)
+      approve.disabled = true
+      approve.before(warning(w.PLAN_EXPIRED))
+    }
+  }, 500)
+}
+let afterReceipt
+dialog.addEventListener('close', () => {
+  if (afterReceipt) {
+    const refresh = afterReceipt
+    afterReceipt = null
+    refresh()
+  }
+})
+theme()
+await reload()

@@ -727,6 +727,16 @@ impl Approval {
             hash: plan.plan_hash.clone(),
         })
     }
+    #[cfg(unix)]
+    pub(crate) fn desktop(plan: &Plan) -> Result<Self> {
+        if plan.caller != "desktop" || !plan.offline || plan.permanent || plan.network {
+            return Err(Fault::Restricted);
+        }
+        Ok(Self {
+            permanent: false,
+            hash: plan.plan_hash.clone(),
+        })
+    }
     /// Only the trusted script front end may call this after an explicit --yes.
     pub fn script(plan: &Plan) -> Self {
         Self {

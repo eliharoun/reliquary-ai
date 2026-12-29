@@ -1,0 +1,50 @@
+export function safe(value) {
+  return String(value ?? '').replace(
+    /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069]/gu,
+    (c) => '⟨U+' + c.codePointAt(0).toString(16).padStart(4, '0') + '⟩',
+  )
+}
+
+export function inventory({ models, groups }) {
+  const byContent = new Map(groups.map((g) => [g.content_id, { ...g, copies: [] }]))
+  for (const m of models) {
+    if (!byContent.has(m.content_id)) byContent.set(m.content_id, { copies: [], at_risk: true })
+    const group = byContent.get(m.content_id)
+    group.copies.push({ ...m, ...group.current_models?.find((c) => c.model_id === m.id) })
+  }
+  return Array.from(byContent.values())
+    .filter((g) => g.copies.length)
+    .map((g) => {
+      const primary = g.copies.find((m) => m.id === g.current_models?.[0]?.model_id) ?? g.copies[0]
+      return { ...g, ...primary }
+    })
+}
+
+export function notice(rows) {
+  const issue = rows.find(
+    (m) => ['unresolved_fault', 'changed', 'unconfirmed'].includes(m.status) || m.incomplete_scan,
+  )
+  if (issue) return { model: issue, action: 'inspect' }
+  const model = rows.find((m) => m.at_risk)
+  if (model) return { model, action: 'backup' }
+}
+
+export function search(rows, query, order) {
+  const q = query.trim().toLowerCase()
+  const matches = []
+  for (const group of rows) {
+    if (!q || group.content_id === q) {
+      matches.push(group)
+      continue
+    }
+    const exact = group.copies.find((m) => m.id === q)
+    const found = exact ?? group.copies.find((m) => safe(m.name).toLowerCase().includes(q))
+    if (found) matches.push({ ...group, ...found })
+  }
+  const sort = {
+    name: (a, b) => a.name.localeCompare(b.name),
+    size: (a, b) => (b.total_bytes ?? -1) - (a.total_bytes ?? -1),
+    checked: (a, b) => (b.last_full ?? -1) - (a.last_full ?? -1),
+  }[order]
+  return sort ? matches.sort((a, b) => sort(a, b) || a.id.localeCompare(b.id)) : matches
+}

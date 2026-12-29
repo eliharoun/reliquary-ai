@@ -1,0 +1,72 @@
+"""Compile and drive the actual macOS window against four local test archives."""
+
+from pathlib import Path
+import os
+import subprocess
+import sys
+import tempfile
+
+output = Path(sys.argv[1]).resolve()
+output.mkdir(exist_ok=False)
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp).resolve()
+    env = {**os.environ, "RELIQUARY_HOME": str(root / "home")}
+    # Reuse the same protocol, keeping the UI fixture entirely separate.
+    import json
+
+    worker = subprocess.Popen(
+        ["target/debug/examples/gallery"],
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+
+    def send(op, **fields):
+        print(json.dumps(dict(op=op, **fields)), file=worker.stdin, flush=True)
+        while True:
+            reply = json.loads(worker.stdout.readline())
+            if "event" not in reply:
+                return reply["result"]
+
+    def apply(op, **fields):
+        plan = send(op, **fields)
+        send("approve", hash=plan["plan_hash"])
+
+    apply("create", folder=str(root), name="Travel")
+    send("list")
+    for name in ("cedar", "dune", "luna", "estuary"):
+        source = root / name
+        source.mkdir()
+        (source / "weights.bin").write_bytes(name.encode() * 1024)
+        apply("save", folder=str(source), name=name)
+    worker.stdin.close()
+    assert worker.wait() == 0
+    chosen = root / "Silver Pine"
+    chosen.mkdir()
+    (chosen / "weights.bin").write_bytes(b"local smoke test")
+    test = root / "main.swift"
+    test.write_text(
+        Path("desktop/Host.swift")
+        .read_text()
+        .replace(
+            "app.run()", Path("tests/gallery-smoke.swift").read_text() + "\napp.run()"
+        )
+    )
+    subprocess.run(
+        [
+            "swiftc",
+            "-module-cache-path",
+            "target/swift-cache",
+            str(test),
+            "-o",
+            str(root / "preview"),
+        ],
+        check=True,
+    )
+    subprocess.run(
+        [str(root / "preview"), str(output), str(chosen)],
+        env=env,
+        timeout=50,
+        check=True,
+    )
