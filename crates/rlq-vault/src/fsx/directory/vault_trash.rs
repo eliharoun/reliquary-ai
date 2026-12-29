@@ -3,6 +3,62 @@
 use super::*;
 use std::collections::BTreeMap;
 
+// The archive layout adds three directory names above files/. A path
+// which exceeds the ordinary traversal budget must fit that exact layout
+// and the original payload bounds. Never relax the general path API.
+fn member_path(path: &str, folder: bool) -> bool {
+    let count = path.split('/').count();
+    let max = paths::PAYLOAD_DEPTH - usize::from(folder);
+    if count <= max && paths::valid(path) {
+        return true;
+    }
+    let mut parts = path.splitn(4, '/');
+    let (Some(root), Some(group), Some(leaf), Some(inner)) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    matches!(
+        (root, group),
+        ("models", _) | (".reliquary", "trash" | "staging")
+    ) && paths::component(group)
+        && paths::component(leaf)
+        && inner.starts_with("files/")
+        && paths::valid(inner)
+        && count <= max + 4
+}
+
+#[test]
+fn only_payloads_receive_the_archive_prefix_allowance() {
+    let deep = "d/".repeat(63) + "data";
+    for prefix in [
+        "models/group/leaf",
+        ".reliquary/trash/item",
+        ".reliquary/staging/job",
+    ] {
+        let file = format!("{prefix}/files/{deep}");
+        assert!(member_path(&file, false));
+        assert!(!member_path(&file, true));
+        assert!(!member_path(&format!("{file}/more"), false));
+        assert!(!member_path(&format!("{prefix}/repair/{deep}"), false));
+    }
+    for prefix in [
+        "other/a/b",
+        "models/../leaf",
+        ".reliquary/state/job",
+        "models/g/CON",
+    ] {
+        assert!(!member_path(&format!("{prefix}/files/{deep}"), false));
+    }
+    let long = format!(
+        "models/a/b/files/{}{}",
+        ("d".repeat(255) + "/").repeat(15),
+        "x".repeat(250)
+    );
+    assert!(member_path(&long, false));
+    assert!(!member_path(&(long + "x"), false));
+}
+
 #[derive(Default, serde::Serialize)]
 pub struct VaultTree {
     files: BTreeMap<String, Stamp>,
@@ -10,11 +66,11 @@ pub struct VaultTree {
 }
 impl VaultTree {
     fn visit(&mut self, root: &Directory, prefix: &str, depth: u8) -> Result<()> {
-        ensure(depth < 64)?;
+        ensure(usize::from(depth) < paths::PAYLOAD_DEPTH + 4)?;
         root.controlled()?;
         for (name, folder) in root.entries()? {
             let path = format!("{prefix}{name}");
-            ensure(self.files.len() + self.dirs.len() < 100_000 && paths::valid(&path))?;
+            ensure(self.files.len() + self.dirs.len() < 100_000 && member_path(&path, folder))?;
             if folder {
                 ensure(depth == 0 || name != ".reliquary")?;
                 let child = root.child(&name)?;
@@ -134,7 +190,16 @@ impl Directory {
             fs::unlinkat(&control.file, "vault.json", AtFlags::empty())?;
             control.file.sync_all()?;
         }
-        self.unlink_members(&reviewed.files, &reviewed.dirs, |_| verify())?;
+        self.unlink_members(
+            &reviewed.files,
+            &reviewed.dirs,
+            |_| verify(),
+            |path| {
+                ensure(member_path(path, true))?;
+                path.split('/')
+                    .try_fold(self.copy_handle()?, |dir, name| dir.child(name))
+            },
+        )?;
         // Like vault creation, the containing directory can be a volume root.
         verify()?;
         self.controlled()?;

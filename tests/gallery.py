@@ -433,6 +433,16 @@ tasks:
         assert send("list", drive=drive)["collection"]["trash"][0]["id"] == model
         approve(send("restore", model=model))
         assert payload.read_bytes() == b"two"
+        # Keep a maximum-depth archive in the vault through both moves and
+        # the permanent approval checks. The original stays outside the vault.
+        deep = root / "deep"
+        leaf = Path(*(["d"] * 63), "last.bin")
+        original = deep / leaf
+        original.parent.mkdir(parents=True)
+        original.write_bytes(b"deep fixture")
+        send("list", drive=spare)
+        approve(send("save", folder=str(deep), name="deep"))
+        send("list", drive=drive)
         approve(send("trashvault", drive=spare))
         assert not (root / "Spare").exists()
         approve(send("restorevault", drive=spare))
@@ -440,6 +450,9 @@ tasks:
         approve(send("trashvault", drive=spare))
         p = send("purgevault", drive=spare)
         folder = Path(p["destination"])
+        entry, = [path for path in p["vault_contents"] if path.endswith("/files/" + leaf.as_posix())]
+        assert (folder / entry).read_bytes() == original.read_bytes()
+        assert p["vault_contents"][entry] == original.stat().st_size
         send("approve", hash=p["plan_hash"], confirmation=drive, error="INVALID_INPUT")
         assert folder.is_dir()
         send("approve", hash=p["plan_hash"], confirmation=spare, error="PLAN_USED")
@@ -451,6 +464,7 @@ tasks:
         p = send("purgevault", drive=spare)
         send("approve", hash=p["plan_hash"], confirmation=spare)
         assert not folder.exists() and payload.read_bytes() == b"two"
+        assert original.read_bytes() == b"deep fixture"
         assert all(d["id"] != spare for d in send("list")["drives"])
         send("list", drive=drive)
         approve(send("remove", model=model))

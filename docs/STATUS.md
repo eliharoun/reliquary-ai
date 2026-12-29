@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.8 • Preserve maximum-depth model paths through whole-vault Trash and purge · 29 December 2026
+
+D572 reproduced CHECK_INCOMPLETE on whole-vault Trash with a valid 64-component model path. CLI tests under a 256 descriptor ceiling passed both live and trashed model round trips, permanent removal and purge with the original intact. Gallery worker covered deep save, Trash, restore, exact review, wrong ID, replay, changed contents and successful purge. Management, removal, interrupted restore, gallery undo and history passed. Native smoke initially hit the reserve. Removing stale compiler objects restored space and the unchanged bundled tests passed. Locked workspace exited 0 with 401 passed and 40 ignored. Formatting, Clippy, policy, schema, language, cargo-deny and diff checks passed. Windows writes, hosted CI, physical drive qualification and gates remain pending.
+
 ## 1.8 • Keep archive records outside the model deletion payload limit · 29 December 2026
 
 D571 reproduced InvalidData for a deletion inventory seeded with 65535 payload stamps and one real payload. The boundary and overflow tests passed with all nine real metadata files, rejection of an unexpected repair file and a separate cleanup capacity check. No full 65536-file deletion was attempted. Deep path, removal history, management, interrupted restore and interrupted engine removal tests passed. Locked workspace exited 0 with 400 passed and 40 ignored. Formatting, Clippy, schema, policy, language, cargo-deny and diff checks passed. Whole-vault Trash still fails a separate deep path trial. Physical interruption and gates remain pending.

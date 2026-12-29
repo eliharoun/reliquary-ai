@@ -1579,7 +1579,8 @@ impl Directory {
         dirs: &std::collections::BTreeMap<String, Object>,
         verify: impl Fn(Option<&str>) -> Result<()>,
     ) -> Result<()> {
-        self.unlink_members(files, dirs, &verify)?;
+        ensure(files.keys().all(|path| paths::valid(path)))?;
+        self.unlink_members(files, dirs, &verify, |path| self.relative(path, false))?;
         verify(None)?;
         self.unlink_empty()
     }
@@ -1588,9 +1589,13 @@ impl Directory {
         files: &std::collections::BTreeMap<String, Stamp>,
         dirs: &std::collections::BTreeMap<String, Object>,
         verify: impl Fn(Option<&str>) -> Result<()>,
+        open_dir: impl Fn(&str) -> Result<Directory>,
     ) -> Result<()> {
         for (path, stamp) in files {
-            let (parent, name) = self.parent_of(path, false)?;
+            let (parent, name) = match path.rsplit_once('/') {
+                Some((prefix, name)) => (open_dir(prefix)?, name),
+                None => (self.copy_handle()?, path.as_str()),
+            };
             let file = parent.read(name)?;
             parent.controlled()?;
             verify(Some(path))?;
@@ -1601,7 +1606,7 @@ impl Directory {
         }
         for (path, identity) in dirs.iter().rev() {
             verify(None)?;
-            let dir = self.relative(path, false)?;
+            let dir = open_dir(path)?;
             ensure(dir.identity() == *identity)?;
             dir.unlink_empty()?;
         }
