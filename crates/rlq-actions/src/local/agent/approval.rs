@@ -409,7 +409,10 @@ impl Review {
         local.verify()?;
         Ok(())
     }
-    fn job_summary(home: &Path, local: &Directory, id: Uuid) -> Result<Value> {
+    // A claim authenticates a worker, but only the signed request binds it
+    // to the original profile and vault. Do not rebuild the plan here:
+    // inspecting a detached job must remain offline after approval expires.
+    fn owner_job(home: &Path, local: &Directory, id: Uuid) -> Result<(Self, Claim)> {
         let claim = Claim::read(local, id)?;
         records::id(&claim.job_id).map_err(|_| Fault::Damage)?;
         let review = Self::read_request_at(home.to_owned(), local, id)?;
@@ -418,13 +421,25 @@ impl Review {
             return Err(Fault::Changed);
         }
         review.verify_job_scope(local)?;
+        Ok((review, claim))
+    }
+    fn job_status(home: &Path, local: &Directory, id: Uuid) -> Result<(Self, Value)> {
+        let (review, claim) = Self::owner_job(home, local, id)?;
         let status = claim.snapshot(local, id, false)?;
         review.verify_job_scope(local)?;
+        Ok((review, status))
+    }
+    fn job_summary(home: &Path, local: &Directory, id: Uuid) -> Result<Value> {
+        let (review, status) = Self::job_status(home, local, id)?;
+        let job_id = status
+            .get("job_id")
+            .and_then(Value::as_str)
+            .ok_or(Fault::Damage)?;
         let state = status
             .get("state")
             .and_then(Value::as_str)
             .ok_or(Fault::Damage)?;
-        Ok(json!({"plan_id":id.to_string(),"job_id":claim.job_id,
+        Ok(json!({"plan_id":id.to_string(),"job_id":job_id,
             "action":review.plan().input.id(),"state":state}))
     }
     /// Owner-only discovery. Never pass file names or unverified IDs to the
@@ -460,10 +475,26 @@ impl Review {
         local.verify()?;
         Ok(json!({"jobs":jobs,"unavailable":unavailable,"next_offset":next}))
     }
-    pub fn inspect_job(home: PathBuf, id: &str) -> Result<Value> {
+    fn read_status(home: PathBuf, id: &str) -> Result<(Self, Value)> {
         let id = records::id(id).map_err(|_| Fault::Invalid)?;
-        let local = Directory::absolute(&host_path(home)?)?;
-        Claim::read(&local, id)?.snapshot(&local, id, false)
+        let home = host_path(home)?;
+        let local = Directory::absolute(&home)?;
+        local.require_local_write()?;
+        Self::job_status(&home, &local, id)
+    }
+    pub fn inspect_job(home: PathBuf, id: &str) -> Result<Value> {
+        Self::read_status(home, id).map(|(_, status)| status)
+    }
+    /// Only the owner's explicit detail view needs the caller to confirm a
+    /// stop. Do not include it in summaries, protocol replies or helper data.
+    pub fn desktop_job(home: PathBuf, id: &str) -> Result<Value> {
+        let (review, mut status) = Self::read_status(home, id)?;
+        let fields = status.as_object_mut().ok_or(Fault::Damage)?;
+        let plan = review.plan();
+        fields.insert("plan_id".into(), json!(plan.plan_id));
+        fields.insert("caller".into(), json!(plan.caller));
+        fields.insert("action".into(), json!(plan.input.id()));
+        Ok(status)
     }
     /// A detached job may outlive its plan. Stopping it requires no new
     /// network probe or approval and must never renew the original grant.
@@ -472,12 +503,11 @@ impl Review {
         id: &str,
         confirm: impl FnOnce(&str, &str) -> Result<String>,
     ) -> Result<Value> {
-        let review = Self::read_request(home, id)?;
-        let local = review.context.local(false)?.ok_or(Fault::Missing)?;
-        let claim = Claim::read(&local, review.id)?;
-        claim.check(&review)?;
-        records::id(&claim.job_id).map_err(|_| Fault::Damage)?;
-        review.verify_job_scope(&local)?;
+        let id = records::id(id).map_err(|_| Fault::Invalid)?;
+        let home = host_path(home)?;
+        let local = Directory::absolute(&home)?;
+        local.require_local_write()?;
+        let (review, claim) = Self::owner_job(&home, &local, id)?;
         let read = |kind| optional(local.agent_read(review.id, kind));
         match read(AgentRecord::Decision)?.as_deref() {
             None if Timestamp::now().as_second() <= claim.launch_by
@@ -492,7 +522,9 @@ impl Review {
         if confirm(&claim.caller, &claim.job_id)? != claim.job_id {
             return Err(Fault::Cancelled);
         }
-        review.verify_job_scope(&local)?;
+        if Self::owner_job(&home, &local, id)?.1 != claim {
+            return Err(Fault::Changed);
+        }
         claim.snapshot(&local, review.id, true)
     }
     pub fn worker(home: PathBuf, input: impl Read) -> Result<()> {
@@ -912,6 +944,84 @@ impl Look {
             "missing_count":remote.missing.len(),"warnings":["cached_estimate","untrusted_source"]}),
         )
     }
+}
+
+#[test]
+fn owner_job_detail_and_stop_require_the_original_ticket() -> Result<()> {
+    let tmp = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|_| Fault::Storage)?;
+    let name = format!("rlq-owner-{}", Uuid::now_v7());
+    let root = Directory::absolute(&tmp)?.mkdir(&name)?;
+    root.mkdir("source")?.put_new("private.bin", b"inert")?;
+    let path = tmp.join(name);
+    let home = path.join("home");
+    let vault = path.join("vault");
+    let cx = Context::new(home.clone(), vault.clone(), true)?;
+    let create = cx.plan(Input::Create {
+        name: "demo".into(),
+    })?;
+    cx.apply(&create.input, &create, Approval::script(&create), |_| {})?;
+    let look = Look::new(home.clone(), vault, true)?
+        .with_previews(
+            false,
+            None,
+            Some(path.join("source").to_str().ok_or(Fault::Invalid)?),
+        )?
+        .delegated(false)?;
+    let preview = look.call("plan_add", json!({}))?;
+    let id = preview
+        .get("plan_id")
+        .and_then(Value::as_str)
+        .ok_or(Fault::Invalid)?;
+    look.call("request_approval", json!({"plan_id":id}))?;
+    Review::load(home.clone(), id, true)?.approve(id, None, None, None)?;
+    // Hold the fixture at preflight without spawning a separate worker.
+    let local = Directory::absolute(&home)?;
+    let review = Review::read_request(home.clone(), id)?;
+    review.authorised(&local)?;
+    let claim = Claim {
+        job_id: Uuid::now_v7().to_string(),
+        caller: review.plan().caller.clone(),
+        hash: review.plan().plan_hash.clone(),
+        total: allowance(review.plan())?,
+        launch_by: review.plan().expires_at,
+    };
+    local.agent_put(
+        review.id,
+        AgentRecord::Claimed,
+        &serde_json::to_vec(&claim).map_err(|_| Fault::Invalid)?,
+    )?;
+    let cli = Review::inspect_job(home.clone(), id)?;
+    assert!(cli.get("caller").is_none());
+    assert!(
+        Review::list_jobs(home.clone(), 0)?
+            .pointer("/jobs/0/caller")
+            .is_none()
+    );
+    let mut detail = Review::desktop_job(home.clone(), id)?;
+    let fields = detail.as_object_mut().ok_or(Fault::Invalid)?;
+    assert_eq!(fields.remove("caller"), Some(json!(claim.caller)));
+    assert_eq!(fields.remove("action"), Some(json!("add")));
+    assert_eq!(fields.remove("plan_id"), Some(json!(id)));
+    assert_eq!(detail, cli);
+    let ticket = home.join(format!("agent-{id}.request"));
+    let held = path.join("held");
+    let stop = Review::cancel_job(home.clone(), id, |caller, job| {
+        assert_eq!(caller, claim.caller);
+        assert_eq!(job, claim.job_id);
+        std::fs::rename(&ticket, &held).map_err(|_| Fault::Storage)?;
+        Ok(job.into())
+    });
+    assert!(stop.is_err() && Review::desktop_job(home.clone(), id).is_err());
+    assert!(optional(local.agent_read(review.id, AgentRecord::Decision))?.is_none());
+    std::fs::rename(held, ticket).map_err(|_| Fault::Storage)?;
+    Review::cancel_job(home.clone(), id, |_, job| Ok(job.into()))?;
+    assert_eq!(
+        Review::desktop_job(home, id)?.get("state"),
+        Some(&json!("cancelled"))
+    );
+    std::fs::remove_dir_all(path).map_err(|_| Fault::Storage)
 }
 
 #[test]

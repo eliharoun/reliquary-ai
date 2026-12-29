@@ -574,3 +574,4 @@ Append one row per material implementation choice with date, task, decision, alt
 | D559 2026-12-29 | 3.5 | Only the queue head may start or evict a runtime. Allow tickets to use reserved capacity on a compatible resident model when all earlier tickets wait on other compatible residents. Preserve per-model order, parallelism and queue limits. |
 | D560 2026-12-29 | 3.6 | Hold the original file and directory handles during read-only output inspection and reopen the selected path to reject replacement even when bytes match. |
 | D561 2026-12-29 | 3.6 | Reuse the fit controls and shrink_on for a read-only GGUF estimate of memory and staging limits including repair, retained files and reserve. Keep candidate inspection and kit operations separate from this preview. |
+| D562 2026-12-29 | 4.1 | Bind owner job detail, listing and cancellation to the signed request, plan digest, original owner scope and vault. Verify again after typed cancellation confirmation. |

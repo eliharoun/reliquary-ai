@@ -338,15 +338,36 @@ def trial(root):
     plain=jobs(plain=True)
     assert pid.encode() in plain and job["job_id"].encode() in plain
     assert before==files()
+    def unavailable_status(profile=home):
+        p=subprocess.run([BIN,"job",pid,"--json"],env=dict(env,RELIQUARY_HOME=str(profile)),
+                         capture_output=True,timeout=5)
+        assert p.returncode!=0 and not json.loads(p.stdout)["ok"]
+        for private in (str(root).encode(),job["job_id"].encode(),b"sentinel",b"mcp.save."):
+            assert private not in p.stdout+p.stderr
+
+    # Knowing a plan ID must not bypass the signed ticket and scope checks
+    # used by the owner-only list, even after the worker has finished.
     unavailable_drive=drive.rename(root/"disconnected")
     try:
         hidden=jobs()
         assert not hidden["jobs"] and hidden["unavailable"]>0
+        unavailable_status()
     finally:
         unavailable_drive.rename(drive)
     clone=shutil.copytree(home,root/"copied-profile")
     hidden=jobs(profile=clone)
     assert not hidden["jobs"] and hidden["unavailable"]>0
+    unavailable_status(clone)
+    request=home/f"agent-{pid}.request"
+    held=request.rename(root/"held-request")
+    try:
+        unavailable_status()
+        shutil.copyfile(home/f"agent-{pid}.claimed",request)
+        request.chmod(0o600)
+        unavailable_status()
+    finally:
+        held.replace(request)
+    assert inspect()=="succeeded" and jobs()==report
     # Unsigned names can occupy a page. Never return their IDs or lose access to older jobs.
     fake=[]
     for n in range(32):

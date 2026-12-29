@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.1 • Verify the signed request before reporting or stopping agent jobs · 29 December 2026
+
+D562 fixes single-job status for disconnected drives and adds verified owner detail for the gallery. Two delegation runs covered disconnection, reconnection, copied profiles, missing or incorrect requests, quotas, replay and cancellation. Four focused tests including removal during confirmation, CLI Clippy and D559 workspace checks passed.
+
 ## 3.6 • Plan a smaller model in the macOS gallery · 29 December 2026
 
 D561 adds Plan a smaller model to model details. Native loopback HTTPS and gallery protocol tests covered a synthetic GGUF, a 32 GB Mac at 2048 tokens, an excessive 8192 token request, no room at 3 GB, rejected output and quantizer fields and an unchanged profile. Nine Node tests and the D559 checks passed. No real model or converter ran.
