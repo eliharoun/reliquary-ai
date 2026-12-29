@@ -624,15 +624,27 @@ async function inspect(m) {
   const result = await request('inspect', { model: m.id }, w.ready)
   if (!result) return
   const { issue, scan } = result
+  const files = scan.affected_files.map((file) => fact(w['file_' + file.reason], file.path))
+  const more = files.slice(3)
   sheet(
     w.report,
     modelInfo(m),
     issue ? warning(w[issue] || w.damaged) : success(w.checkedHere),
+    ...files.slice(0, 3),
+    more.length
+      ? el('details', '', el('summary', '', format('otherFiles', { count: more.length })), ...more)
+      : null,
+    scan.omitted_files ? el('p', '', format('omittedFiles', { count: scan.omitted_files })) : null,
+    scan.unexpected_files ? warning(w.unexpectedFiles) : null,
     raw(w.technical, scan),
-    issue ? el('p', '', w.repairRisk) : null,
+    issue ? el('p', '', w.readOnlyCheck) : null,
+    issue ? el('p', '', scan.repair_candidate ? w.repairRisk : w.noRepair) : null,
     button(w.verify, () => destinations(m, 'verify'), 'link'),
     issue ? button(w.restore, () => destinations(m, 'donor'), 'link') : null,
-    actions(close(), issue ? primary(w.reviewRepair, () => plan('repair', { model: m.id }, m)) : null),
+    actions(
+      close(),
+      scan.repair_candidate ? primary(w.reviewRepair, () => plan('repair', { model: m.id }, m)) : null,
+    ),
   )
 }
 function destinations(m, kind = 'backup', donor) {

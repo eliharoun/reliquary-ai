@@ -842,6 +842,30 @@ pub(super) fn render(data: &Value, details: bool) -> String {
                 }
             }
         }
+        if let Some(files) = data.get("affected_files").and_then(Value::as_array) {
+            for file in files {
+                let key = match file.get("reason").and_then(Value::as_str) {
+                    Some("missing") => "file-missing",
+                    Some("short") => "file-short",
+                    Some("long") => "file-long",
+                    Some("changed") => "file-changed",
+                    _ => continue,
+                };
+                if let Some(path) = file.get("path").and_then(Value::as_str) {
+                    field(&mut rows, key, path);
+                }
+            }
+            if let Some(n) = data
+                .get("omitted_files")
+                .and_then(Value::as_u64)
+                .filter(|n| *n > 0)
+            {
+                field(&mut rows, "file-omitted", &n.to_string());
+            }
+            if data.get("unexpected_files") == Some(&Value::Bool(true)) {
+                rows.push(t("file-unexpected"));
+            }
+        }
         if data.get("external_index") == Some(&Value::Bool(true)) {
             rows.push(t("kit-external-index"));
         } else if data.get("damaged_blocks") == Some(&Value::Null)
@@ -924,6 +948,20 @@ pub(super) fn render(data: &Value, details: bool) -> String {
         out.push_str(&safe_json(data));
     }
     out
+}
+
+#[test]
+fn damaged_files_are_displayed_as_data() {
+    let text = render(
+        &serde_json::json!({
+            "intact":false, "affected_files":[{"reason":"short","path":"files/a\nb"}],
+            "omitted_files":7, "unexpected_files":true
+        }),
+        false,
+    );
+    assert!(text.contains(r"Truncated file  files/a\u000ab"));
+    assert!(text.contains("Additional affected files  7"));
+    assert!(text.contains("Unlisted files are present."));
 }
 
 #[test]

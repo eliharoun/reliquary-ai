@@ -197,6 +197,21 @@ fn f12_v07_last_window_refusal() -> Result<()> {
     Ok(())
 }
 #[test]
+fn bounded_damage_list() -> Result<()> {
+    let _guard = SERIAL.lock().map_err(|_| Error::Conflict)?;
+    let mut sample = fixture(131072)?;
+    sample.bad.extend([0, 1]);
+    let mut report = sample.scan()?;
+    assert_eq!(report.damaged_blocks, 2);
+    assert_eq!(report.affected_files.len(), 1);
+    for i in 0..40 {
+        report.note_file(&format!("files/{i}"), 0, None);
+    }
+    assert_eq!(report.affected_files.len(), 32);
+    assert_eq!(report.omitted_files, 9);
+    Ok(())
+}
+#[test]
 fn f12_v09_v10_v13() -> Result<()> {
     let _guard = SERIAL.lock().map_err(|_| Error::Conflict)?;
     let mut sample = fixture(65536)?;
@@ -214,6 +229,7 @@ fn f12_v09_v10_v13() -> Result<()> {
     sample.length = Some(65536);
     sample.extra = true;
     assert!(sample.scan()?.extra);
+    assert!(sample.scan()?.affected_files.is_empty());
     sample.fault = true;
     assert_eq!(
         sample.scan(),
@@ -231,6 +247,7 @@ fn f12_v09_v10_v13() -> Result<()> {
     let mut empty = fixture(0)?;
     empty.length = None;
     assert_eq!(empty.scan()?.lengths_changed, 1);
+    assert_eq!(empty.scan()?.affected_files.len(), 1);
     Ok(())
 }
 

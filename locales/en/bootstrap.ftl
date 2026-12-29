@@ -964,3 +964,10 @@ backup-numbers = Enter backup numbers separated by commas (up to 8). Leave blank
 backup-pick = Choose the registered backup to check.
 backup-no-peer = No other vault is registered. Connect and register a backup first.
 shrink-derived = Matched derived model ID (tool and quality unverified)
+
+file-missing = Missing file
+file-short = Truncated file
+file-long = File with extra bytes
+file-changed = Changed content
+file-omitted = Additional affected files
+file-unexpected = Unlisted files are present.

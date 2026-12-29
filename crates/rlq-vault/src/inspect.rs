@@ -63,6 +63,8 @@ fn note_deficit(rows: &mut Vec<WindowDeficit>, window: u64, blocks: usize) -> Re
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Assessment {
+    pub affected_files: Vec<FileDifference>,
+    pub omitted_files: u64,
     pub identity_confirmed: bool,
     pub index_valid: [bool; 2],
     pub sums_match: bool,
@@ -76,6 +78,27 @@ pub struct Assessment {
     pub deficit: u64,
     pub deficit_windows: Vec<WindowDeficit>,
     pub windows: u64,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub struct FileDifference {
+    pub path: String,
+    pub expected_bytes: u64,
+    pub actual_bytes: Option<u64>,
+}
+impl Assessment {
+    // Retain bounded signed paths only. Length changes take precedence over
+    // hash failures so a file is counted once, including empty files.
+    fn note_file(&mut self, path: &str, expected_bytes: u64, actual_bytes: Option<u64>) {
+        if self.affected_files.len() < 32 {
+            self.affected_files.push(FileDifference {
+                path: path.to_owned(),
+                expected_bytes,
+                actual_bytes,
+            });
+        } else {
+            self.omitted_files += 1;
+        }
+    }
 }
 #[derive(Debug)]
 pub struct Damage {
@@ -253,6 +276,7 @@ impl Integrity<'_> {
             }
             if length != Some(entry.length) {
                 result.lengths_changed += 1;
+                result.note_file(&entry.path, entry.length, length);
             }
             if length.is_some_and(|size| size > entry.length) {
                 result.long_files += 1;
@@ -270,6 +294,9 @@ impl Integrity<'_> {
                 if len != Some(entry.length) || whole(source, entry, &mut |_| Ok(()))? != entry.hash
                 {
                     result.differing_files += 1;
+                    if len == Some(entry.length) {
+                        result.note_file(&entry.path, entry.length, len);
+                    }
                 }
             }
             // Without authenticated block hashes even intact-looking parity is untrusted.
@@ -316,6 +343,9 @@ impl Integrity<'_> {
                             }
                             if file_bad {
                                 result.differing_files += 1;
+                                if len == Some(entry.length) {
+                                    result.note_file(&entry.path, entry.length, len);
+                                }
                             }
                             file_bad = false;
                         }

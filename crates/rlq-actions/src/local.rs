@@ -4266,22 +4266,7 @@ impl Context {
 }
 
 fn repair_cost(v: &Vault, dir: &Directory, c: &Check) -> Result<u64> {
-    if c.replicas.contains(&rlq_vault::inspect::Replica::Altered) {
-        return Err(Fault::Damage);
-    }
-    if !c.report.identity_confirmed {
-        return Err(Fault::UnknownIdentity);
-    }
-    if c.report.long_files != 0 {
-        return Err(Fault::LongFiles);
-    }
-    if c.report.deficit != 0
-        || c.report.extra
-        || (!c.report.index_valid.contains(&true)
-            && (c.report.differing_files > 0 || c.report.lengths_changed > 0))
-    {
-        return Err(Fault::Damage);
-    }
+    crate::check_repair_inputs(c)?;
     let (reference, _) = disk::metadata(v, dir)?;
     let manifest = reference.manifest();
     if !c.intact() && v.staging.fat_file_limit()? {

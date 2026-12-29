@@ -109,8 +109,25 @@ with tempfile.TemporaryDirectory() as tmp:
             not report["independence_confirmed"] and report["copy_counts"][0]["at_risk"]
         )
         payload = next((root / "Travel").rglob("weights.bin"))
-        payload.write_bytes(b"bad")
-        assert send("inspect", model=model)["issue"] == "DAMAGED"
+        for value, reason in (
+            (None, "missing"), (b"x", "short"), (b"two!", "long"), (b"bad", "changed")
+        ):
+            if value is None:
+                payload.unlink()
+            else:
+                payload.write_bytes(value)
+                payload.chmod(0o600)
+            result = send("inspect", model=model)
+            assert result["issue"] == "DAMAGED", result
+            assert result["scan"]["affected_files"] == [dict(
+                path="files/weights.bin", reason=reason, expected_bytes=3,
+                actual_bytes=None if value is None else len(value),
+            )]
+            assert result["scan"]["omitted_files"] == 0
+            assert result["scan"]["repair_candidate"] == (reason != "long")
+            if reason == "long":
+                send("repair", model=model, error="DAMAGED")
+                assert payload.read_bytes() == value
         assert payload.read_bytes() == b"bad"
         approve(send("create", folder=str(root), name="Spare"))
         spare = next(

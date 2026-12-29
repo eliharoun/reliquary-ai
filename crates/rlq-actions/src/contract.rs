@@ -804,7 +804,28 @@ pub struct Model {
     pub confirmed: bool,
 }
 #[derive(Debug, Serialize, JsonSchema)]
+pub struct AffectedFile {
+    pub path: String,
+    pub expected_bytes: u64,
+    pub actual_bytes: Option<u64>,
+    pub reason: FileReason,
+}
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FileReason {
+    Missing,
+    Short,
+    Long,
+    Changed,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
 pub struct Inspection {
+    /// The scan permits a repair preview. Space, permissions and approval still apply.
+    pub repair_candidate: bool,
+    pub affected_files: Vec<AffectedFile>,
+    pub omitted_files: u64,
+    pub unexpected_files: bool,
     pub vault_id: String,
     pub fingerprint: String,
     pub record_sha256: String,

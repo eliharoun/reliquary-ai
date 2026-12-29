@@ -258,6 +258,9 @@ pub fn independent_check(
         "pin":c.pin,"identity_sha256":identity_sha256,"intact":c.intact(),
         "altered":c.replicas.contains(&rlq_vault::inspect::Replica::Altered),
         "index_valid":c.report.index_valid,"external_index":external,
+        "affected_files":affected_files(&c),
+        "omitted_files":c.report.omitted_files,
+        "unexpected_files":c.report.extra,
         "differing_files":c.report.differing_files,
         "damaged_blocks":indexed.then_some(c.report.damaged_blocks),
         "deficit":indexed.then_some(c.report.deficit)
@@ -279,6 +282,9 @@ pub fn inspect_unconfirmed_model(model: &str) -> Result<serde_json::Value> {
         "integrity_matches":c.integrity_matches(),
         "altered":c.replicas.contains(&rlq_vault::inspect::Replica::Altered),
         "index_valid":c.report.index_valid,"external_index":false,
+        "affected_files":affected_files(&c),
+        "omitted_files":c.report.omitted_files,
+        "unexpected_files":c.report.extra,
         "differing_files":c.report.differing_files,
         "damaged_blocks":indexed.then_some(c.report.damaged_blocks),
         "deficit":indexed.then_some(c.report.deficit)
@@ -461,8 +467,52 @@ pub fn portable_inspect(path: &std::path::Path, selector: &str) -> Result<Inspec
 }
 
 #[cfg(any(unix, windows))]
+fn affected_files(c: &rlq_vault::Check) -> Vec<AffectedFile> {
+    c.report
+        .affected_files
+        .iter()
+        .map(|f| AffectedFile {
+            path: f.path.clone(),
+            expected_bytes: f.expected_bytes,
+            actual_bytes: f.actual_bytes,
+            reason: match f.actual_bytes {
+                None => FileReason::Missing,
+                Some(n) if n < f.expected_bytes => FileReason::Short,
+                Some(n) if n > f.expected_bytes => FileReason::Long,
+                Some(_) => FileReason::Changed,
+            },
+        })
+        .collect()
+}
+
+#[cfg(any(unix, windows))]
+fn check_repair_inputs(c: &rlq_vault::Check) -> Result<()> {
+    if c.replicas.contains(&rlq_vault::inspect::Replica::Altered) {
+        return Err(Fault::Damage);
+    }
+    if !c.report.identity_confirmed {
+        return Err(Fault::UnknownIdentity);
+    }
+    if c.report.long_files != 0 {
+        return Err(Fault::LongFiles);
+    }
+    if c.report.deficit != 0
+        || c.report.extra
+        || (!c.report.index_valid.contains(&true)
+            && (c.report.differing_files > 0 || c.report.lengths_changed > 0))
+    {
+        return Err(Fault::Damage);
+    }
+    Ok(())
+}
+
+#[cfg(any(unix, windows))]
 fn inspection(model: Model, c: &rlq_vault::Check) -> Inspection {
     Inspection {
+        repair_candidate: cfg!(unix) && !c.intact() && check_repair_inputs(c).is_ok(),
+        affected_files: affected_files(c),
+        omitted_files: c.report.omitted_files,
+        unexpected_files: c.report.extra,
         vault_id: c.pin.vault.to_string(),
         fingerprint: c.pin.fingerprint.clone(),
         record_sha256: c.pin.record.clone(),

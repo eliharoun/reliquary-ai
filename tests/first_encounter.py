@@ -60,6 +60,12 @@ def exercise(root):
     before=snapshot()
     damaged=call(*cli,code=6)["inspection"]
     assert not damaged["integrity_matches"] and damaged["damaged_blocks"]>0
+    assert not damaged["repair_candidate"]
+    assert damaged["affected_files"] == [
+        dict(path="files/weights", reason="changed", expected_bytes=len(original),
+             actual_bytes=len(original))
+    ]
+    assert "Changed content  files/weights" in call(*cli,code=6,plain=True)
     drill("failed_verification")
     assert snapshot()==before and not home.exists()
     payload.write_bytes(original)

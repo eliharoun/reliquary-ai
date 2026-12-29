@@ -37,6 +37,7 @@ with tempfile.TemporaryDirectory() as tmp:
             while True:
                 reply = json.loads(worker.stdout.readline())
                 if "event" not in reply:
+                    assert "result" in reply, (op, reply.get("error"))
                     return reply["result"]
 
         def apply(op, **fields):
@@ -52,6 +53,9 @@ with tempfile.TemporaryDirectory() as tmp:
             apply("save", folder=str(source), name=name)
         worker.stdin.close()
         assert worker.wait() == 0
+        luna, = (file for file in (root / "Travel").rglob("weights.bin")
+                 if file.read_bytes() == b"luna" * 1024)
+        luna.write_bytes(b"luna" * 1023)
         chosen = root / "Silver Pine"
         chosen.mkdir()
         (chosen / "weights.bin").write_bytes(b"local smoke test")
@@ -81,3 +85,6 @@ with tempfile.TemporaryDirectory() as tmp:
         timeout=120,
         check=True,
     )
+
+    if picker:
+        assert luna.read_bytes() == b"luna" * 1024

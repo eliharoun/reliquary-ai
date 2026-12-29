@@ -3319,6 +3319,44 @@
   },
   "inspection": {
     "$defs": {
+      "AffectedFile": {
+        "properties": {
+          "actual_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "expected_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/$defs/FileReason"
+          }
+        },
+        "required": [
+          "path",
+          "expected_bytes",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "FileReason": {
+        "enum": [
+          "missing",
+          "short",
+          "long",
+          "changed"
+        ],
+        "type": "string"
+      },
       "Model": {
         "properties": {
           "confirmed": {
@@ -3355,6 +3393,12 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "properties": {
+      "affected_files": {
+        "items": {
+          "$ref": "#/$defs/AffectedFile"
+        },
+        "type": "array"
+      },
       "altered": {
         "type": "boolean"
       },
@@ -3390,6 +3434,11 @@
       "model": {
         "$ref": "#/$defs/Model"
       },
+      "omitted_files": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
       "record_sha256": {
         "type": "string"
       },
@@ -3398,11 +3447,22 @@
         "minimum": 0,
         "type": "integer"
       },
+      "repair_candidate": {
+        "description": "The scan permits a repair preview. Space, permissions and approval still apply.",
+        "type": "boolean"
+      },
+      "unexpected_files": {
+        "type": "boolean"
+      },
       "vault_id": {
         "type": "string"
       }
     },
     "required": [
+      "repair_candidate",
+      "affected_files",
+      "omitted_files",
+      "unexpected_files",
       "vault_id",
       "fingerprint",
       "record_sha256",
