@@ -16,8 +16,23 @@ impl ArchiveBudget {
         free: u64,
         prior: Option<(Uuid, &publish::Resume)>,
     ) -> Result<Self> {
-        let mut total = cost(plan, unit, u64::MAX)?;
-        let mut copy_bytes = plan.total()?;
+        Self::remaining(
+            cost(plan, unit, u64::MAX)?,
+            plan.total()?,
+            unit,
+            free,
+            prior,
+        )
+    }
+
+    pub(super) fn remaining(
+        mut total: u64,
+        mut copy_bytes: u64,
+        unit: u64,
+        free: u64,
+        prior: Option<(Uuid, &publish::Resume)>,
+    ) -> Result<Self> {
+        ensure(unit > 0)?;
         let mut evidence = None;
         if let Some((job, verified)) = prior {
             ensure(verified.sparse.is_empty())?;
@@ -103,4 +118,35 @@ pub fn archive_budget(
         return ArchiveBudget::calculate(plan, unit, remaining, resume.as_ref().map(|r| (job, r)));
     }
     full()
+}
+
+#[test]
+fn retry_credits_complete_allocations_and_only_whole_prefix_units() -> Result<()> {
+    let mut prior = publish::Resume::default();
+    let stamp = Stamp {
+        device: 1,
+        inode: 1,
+        len: 4097,
+        modified: (0, 0),
+        changed: (0, 0),
+    };
+    prior.complete.insert("files/LICENSE".into(), stamp);
+    prior
+        .prefixes
+        .insert("files/model.gguf".into(), Stamp { inode: 2, ..stamp });
+    let reserve = 2u64 << 30;
+    let retry = |free| {
+        ArchiveBudget::remaining(
+            reserve + 5 * 4096,
+            8195,
+            4096,
+            free,
+            Some((Uuid::now_v7(), &prior)),
+        )
+    };
+    let remaining = retry(reserve + 8192)?;
+    assert_eq!(remaining.copy_bytes, 1);
+    assert_eq!(remaining.peak_bytes, 8192);
+    assert!(retry(reserve + 8191).is_err());
+    Ok(())
 }

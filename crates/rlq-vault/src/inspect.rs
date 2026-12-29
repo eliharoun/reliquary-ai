@@ -143,7 +143,7 @@ pub struct Reference {
     index: Hash,
     recovery: Hash,
 }
-fn hash(hex: &str) -> Result<Hash> {
+pub(crate) fn hash(hex: &str) -> Result<Hash> {
     let mut out = [0; 32];
     if hex.len() != 64 {
         return Err(Error::Conflict);

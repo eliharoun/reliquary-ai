@@ -82,6 +82,8 @@ impl<'a> Stream<'a> {
 /// Held, disposable candidate only. This object never authorizes publication.
 pub struct CalibratedOutput {
     output: QuantizerOutput,
+    parent: Directory,
+    input: SizingInput,
     stamp: Stamp,
     facts: rlq_model::Facts,
     tensor_bytes: u64,
@@ -90,7 +92,38 @@ pub struct CalibratedOutput {
 
 impl CalibratedOutput {
     pub fn verify(&self) -> Result<()> {
+        self.parent.verify()?;
+        ensure(Stamp::read(&self.parent.read_path(&self.input.path)?)? == self.input.stamp)?;
         self.output.verify()
+    }
+    /// Reopen only for the same reviewed source, private profile and target.
+    /// The caller still checks the vault generation and rehashes the copy.
+    pub(in crate::disk) fn sealed_input(
+        &self,
+        home: &Directory,
+        parent: &Directory,
+        input: &SizingInput,
+        target: u64,
+    ) -> Result<File> {
+        ensure(
+            parent.identity() == self.parent.identity()
+                && target == self.output.limit()
+                && input.path == self.input.path
+                && input.digest == self.input.digest
+                && input.stamp == self.input.stamp
+                && input.size == self.input.size
+                && input.minimum_layout_bytes == self.input.minimum_layout_bytes
+                && input.requantize == self.input.requantize,
+        )?;
+        let check_parent = || {
+            parent.verify()?;
+            ensure(Stamp::read(&parent.read_path(&input.path)?)? == input.stamp)?;
+            self.verify()
+        };
+        check_parent()?;
+        let reader = self.output.reopen_frozen(home, self.stamp)?;
+        check_parent()?;
+        Ok(reader)
     }
     pub fn bytes(&self) -> u64 {
         self.stamp.len
@@ -119,7 +152,12 @@ impl SizingMatrix {
         mut output: QuantizerOutput,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<CalibratedOutput> {
-        ensure(!cancelled() && input.digest == self.model && output.limit() < input.size)?;
+        ensure(
+            !cancelled()
+                && input.digest == self.model
+                && input.size == input.stamp.len
+                && output.limit() < input.size,
+        )?;
         self.verify()?;
         let (file, stamp) = output.finish()?;
         ensure(
@@ -150,14 +188,86 @@ impl SizingMatrix {
         let digest = candidate.finish()?;
         ensure(role("model.gguf", Some(&facts)) == Role::Weights && digest != input.digest)?;
         self.verify()?;
-        Ok(CalibratedOutput {
+        let checked = CalibratedOutput {
             output,
+            parent: dir.copy_handle()?,
+            input: SizingInput {
+                path: input.path.clone(),
+                size: input.size,
+                digest: input.digest.clone(),
+                stamp: input.stamp,
+                minimum_layout_bytes: input.minimum_layout_bytes,
+                requantize: input.requantize,
+            },
             stamp,
             facts,
             tensor_bytes,
             digest,
-        })
+        };
+        checked.verify()?;
+        Ok(checked)
     }
+}
+
+#[test]
+fn sealed_input_requires_original_parent_and_review() -> Result<()> {
+    use crate::fsx::DiagnosticSession;
+    let mut session = DiagnosticSession::create()?;
+    let base = session.path().join("work");
+    let home = Directory::absolute(&base)?;
+    let root = session.path().join("keys");
+    let parent = Directory::absolute(&root)?;
+    parent.put_new("original", b"original")?;
+    let stamp = Stamp::read(&parent.read("original")?)?;
+    let original = || SizingInput {
+        path: "original".to_owned(),
+        size: stamp.len,
+        digest: records::digest(b"original"),
+        stamp,
+        minimum_layout_bytes: Some(3),
+        requantize: false,
+    };
+    // Exercise the handoff independently of GGUF parsing using inert bytes.
+    let mut output = QuantizerOutput::new(&home, &base, 5)?;
+    std::fs::write(output.path(), b"test")?;
+    let (_, frozen) = output.finish()?;
+    let checked = CalibratedOutput {
+        output,
+        parent: parent.copy_handle()?,
+        input: original(),
+        stamp: frozen,
+        facts: rlq_model::Facts::default(),
+        tensor_bytes: 1,
+        digest: records::digest(b"test"),
+    };
+    let reopen = |input: &SizingInput| checked.sealed_input(&home, &parent, input, 5);
+    assert!(
+        checked
+            .sealed_input(&home, &parent, &original(), 4)
+            .is_err()
+    );
+    assert!(checked.sealed_input(&home, &home, &original(), 5).is_err());
+    assert!(
+        checked
+            .sealed_input(&parent, &parent, &original(), 5)
+            .is_err()
+    );
+    let mut altered = original();
+    altered.digest = "0".repeat(64);
+    assert!(reopen(&altered).is_err());
+    let mut altered = original();
+    altered.stamp.modified.0 = altered.stamp.modified.0.saturating_sub(1);
+    assert!(reopen(&altered).is_err());
+    let mut bytes = Vec::new();
+    reopen(&original())?.read_to_end(&mut bytes)?;
+    assert_eq!(bytes, b"test");
+    std::fs::rename(root.join("original"), root.join("old"))?;
+    parent.put_new("original", b"original")?;
+    assert!(reopen(&original()).is_err());
+    checked.remove()?;
+    std::fs::remove_file(root.join("old"))?;
+    std::fs::remove_file(root.join("original"))?;
+    session.remove()
 }
 
 #[test]

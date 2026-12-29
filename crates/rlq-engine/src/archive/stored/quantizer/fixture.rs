@@ -149,7 +149,10 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
         assert_eq!(home.entries()?, before);
         return Ok(());
     }
-    if let Ok(mode) = std::env::var("RLQ_STAGE_CHANGE") {
+    let change = std::env::var("RLQ_STAGE_CHANGE");
+    if let Ok(mode) = &change
+        && mode != "derive"
+    {
         use std::io::Write;
         let changed = || -> Result<(), crate::archive::stored::Failure> {
             let mut out = std::io::stderr().lock();
@@ -214,6 +217,136 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
     assert_eq!(checked.tensor_bytes(), 64 * 18);
     assert_eq!(checked.facts().quantization_version, Some(2));
     assert_eq!(checked.facts().architecture.as_deref(), Some("llama"));
+    if change.as_deref() == Ok("derive") {
+        use disk::TransferStep;
+        use rlq_vault::fsx::Failure;
+        use std::{cell::Cell, io::ErrorKind};
+        // Only the separately copied disposable tree may receive a synthetic
+        // seal. No production writer is qualified by this fixture.
+        let clone = base.parent().ok_or(Payload)?;
+        assert!(clone.ends_with("derived-fixture"));
+        assert_eq!(clone.join("profile"), base);
+        assert_eq!(clone.join("drive"), vault_path);
+        assert_eq!(clone.join("matrix"), folder);
+        let host = home.local_id(false)?;
+        let save = |target, transfer: disk::Transfer<'_>| {
+            let tx = vault.writer(host)?;
+            disk::archive_derived(
+                &tx,
+                &home,
+                &dir,
+                &check,
+                disk::DerivedSeal {
+                    output: &checked,
+                    build: "b1234",
+                    executable: program,
+                    target,
+                },
+                transfer,
+            )
+        };
+        let idle = vault.staging.entries()?;
+        {
+            // A matching inode alone does not prove live vault ancestry.
+            let detached = Directory::absolute(&model_path)?;
+            assert_eq!(dir.identity(), detached.identity());
+            let tx = vault.writer(host)?;
+            assert!(
+                disk::archive_derived(
+                    &tx,
+                    &home,
+                    &detached,
+                    &check,
+                    disk::DerivedSeal {
+                        output: &checked,
+                        build: "b1234",
+                        executable: program,
+                        target: limit - 1
+                    },
+                    &|_| panic!("detached parent reached transfer")
+                )
+                .is_err()
+            );
+        }
+        let cap = limit - 1;
+        assert!(save(cap - 1, &|_| panic!("wrong limit reached transfer")).is_err());
+        assert_eq!(vault.staging.entries()?, idle);
+        let sent = Cell::new(0u64);
+        let interrupted = save(cap, &|step| {
+            match step {
+                TransferStep::Payload(n) => sent.set(sent.get() + n),
+                TransferStep::Publish => return Err(Failure::io(ErrorKind::Interrupted)),
+            }
+            Ok(())
+        });
+        assert!(matches!(interrupted, Err(e) if e.0 == ErrorKind::Interrupted));
+        let evidence = ["LICENSE", "README.md"];
+        let originals = dir.child("files")?;
+        let mut expected = checked.bytes();
+        for name in evidence {
+            expected += rlq_vault::fsx::Stamp::read(&originals.read(name)?)?.len;
+        }
+        assert_eq!(sent.get(), expected);
+        assert_ne!(vault.staging.entries()?, idle);
+        assert_eq!(group.entries()?, entries);
+        check.verify_snapshot(&vault, &home, &dir)?;
+        let resumed = |step| {
+            assert!(matches!(step, TransferStep::Publish));
+            Ok(())
+        };
+        let sealed = save(cap, &resumed)?;
+        assert!(sealed.created);
+        assert_eq!(vault.staging.entries()?, idle);
+        assert_ne!(sealed.pin.model, check.pin.model);
+        let child = group.child(&sealed.leaf)?;
+        let inspected = disk::inspect(&vault, &home, &child)?;
+        assert!(inspected.intact() && inspected.pin == sealed.pin);
+        assert_eq!(
+            home.pin(vault.id, sealed.pin.model)?.as_ref(),
+            Some(&sealed.pin)
+        );
+        let (record, _) = disk::metadata(&vault, &child)?;
+        disk::metadata(&vault, &dir)?
+            .0
+            .manifest()
+            .verify_quantized_child(record.manifest())
+            .map_err(|_| Payload)?;
+        let data = &record.manifest().data;
+        for (field, value) in [
+            ("/slug", "parent"),
+            ("/variant/label", "quantized"),
+            ("/source/tool/version", "b1234"),
+            ("/source/tool/sha256", program.as_str()),
+        ] {
+            assert_eq!(data.pointer(field).and_then(|v| v.as_str()), Some(value));
+        }
+        assert_eq!(
+            data.pointer("/source/settings/target_size_bytes")
+                .and_then(|v| v.as_u64()),
+            Some(cap)
+        );
+        let files = child.child("files")?;
+        assert_eq!(files.entries()?.len(), 3);
+        for name in evidence {
+            assert_eq!(digest(files.read(name)?)?, digest(originals.read(name)?)?);
+        }
+        let weight = files.read("model.gguf")?;
+        let stamp = rlq_vault::fsx::Stamp::read(&weight)?;
+        assert_eq!(disk::checked_digest(weight, stamp)?, checked.sha256());
+        let again = save(cap, &resumed)?;
+        assert!(!again.created);
+        assert_eq!(again.pin, sealed.pin);
+        assert_eq!(again.leaf, sealed.leaf);
+        // Simulate a lost payload without overwriting the original bytes.
+        child.promote("files", files.identity(), &home, "held-files")?;
+        child.mkdir("files")?;
+        assert!(save(cap, &resumed).is_err());
+        assert_eq!(group.entries()?.len(), 2);
+        assert_eq!(vault.staging.entries()?, idle);
+        check.verify_snapshot(&vault, &home, &dir)?;
+        checked.remove()?;
+        return Ok(());
+    }
     checked.remove()?;
     assert_eq!(home.entries()?, before);
     let mut changed = bytes.clone();

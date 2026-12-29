@@ -232,6 +232,24 @@ parent pin, tool build, executable hash and ceiling with the private
 candidate. Fit validation and a separate derived seal are still required
 before it can enter the library.
 
+### Sealing calibrated output on macOS
+
+The vault can store a checked private output as a separate signed sibling.
+Only a held file from the same profile, parent input and byte ceiling is
+eligible. Derive the inventory from the confirmed parent and the checked
+output. Keep licence, notice and card evidence intact, disable sharing,
+and give the new entry its own identity, checksums, repair data and local
+pin. Publish only after reading the staged tree back and rechecking the
+parent. Never update the original entry.
+
+Bind retries to the parent pin, tool build, executable digest, target and
+output content. Verify staged prefixes against their sources before
+resuming. A matching visible entry must still be intact and locally
+confirmed. Credit only verified complete files and whole allocation units of
+verified prefixes against the space required for a retry. The seal authenticates a description and its bytes.
+The calling worker must establish tool provenance, user consent and fit
+independently. No CLI or gallery command can request this seal directly.
+
 ### Conversion kit storage
 
 The Mac gallery offers offline storage for missing targets on releases with a stored source. Bind a single native directory selection to the drive, version, target and independently confirmed signer. Require explicit review of the destination, space and signed file list. The worker accepts only its own plan with matching signer confirmation. Both interfaces bind the installed source archive, manifest and signature to their reviewed file identities. A separate inventory check after storage compares the manifest digest with the approved kit. No storage approval authorizes conversion.

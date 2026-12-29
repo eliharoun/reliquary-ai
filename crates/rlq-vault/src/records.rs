@@ -2,6 +2,8 @@
 mod derived;
 use crate::paths;
 use base64::prelude::*;
+#[cfg(any(target_os = "macos", test))]
+pub(crate) use derived::DerivedRecord;
 pub use derived::QuantizationEvidence;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{

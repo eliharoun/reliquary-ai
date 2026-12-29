@@ -5,6 +5,7 @@ from runtime_inventory import sha, OTHER
 import io
 import json
 import os
+import shutil
 import stat
 import struct
 import subprocess
@@ -438,6 +439,9 @@ tasks:
     parent.mkdir()
     shape = (32, 64)
     (parent/"model.gguf").write_bytes(gguf("example", attention=True, shape=shape))
+    (parent/"LICENSE").write_bytes(b"fixture licence\n")
+    (parent/"README.md").write_bytes(b"fixture model card\n")
+    (parent/"notes.txt").write_bytes(b"parent only\n")
     parent_id = run("add",parent,"--yes")["model_id"]
     opts = ["--dry-run","--quantizer","v1.9.0","--target",target,"--verify-key",public]
     def unqualified(preview):
@@ -586,13 +590,13 @@ tasks:
                    and item["target"]["name"]=="rlq_engine")
         stage = [binary,"--exact","archive::stored::quantizer::fixture::signed_quantizer_stage",
                  "--ignored","--nocapture"]
-        def stage_inputs(release):
+        def stage_inputs(release, drive=vault, profile=root/"state", matrix_folder=matrix_dir):
             origin = root/release
-            return json.dumps([str(vault.resolve(strict=True)), str((root/"state").resolve(strict=True)),
+            return json.dumps([str(drive.resolve(strict=True)), str(profile.resolve(strict=True)),
                                release, target, public, sha(b64decode(public.split(":")[1])),
                                sha((origin/"source.json").read_bytes()),
                                sha((origin/target/"engine.json").read_bytes()),
-                               sha(data["llama-quantize"]), parent_id, str(matrix_dir.resolve(strict=True)),
+                               sha(data["llama-quantize"]), parent_id, str(matrix_folder.resolve(strict=True)),
                                sha((parent/"model.gguf").read_bytes()),sha(calibration.read_bytes()),
                                sha(sanitized),b64encode(sanitized).decode(),b64encode(candidate).decode()])
         env = dict(os.environ,RLQ_STAGE_INPUT=stage_inputs(proof["release"]))
@@ -600,6 +604,26 @@ tasks:
         assert b"1 passed" in subprocess.check_output(stage,env=env,timeout=60,close_fds=True)
         assert inventory() == before_stage
         assert list(matrix_dir.iterdir()) == [calibration] and calibration.read_bytes() == original_matrix
+        # Only the separate disposable copy is allowed to publish a synthetic
+        # child. Never register the clone or continue using its signing state.
+        clone = root/"derived-fixture"
+        clone.mkdir(mode=0o700)
+        copied = shutil.copytree(vault, clone/"drive")
+        profile = shutil.copytree(root/"state", clone/"profile")
+        copied_matrix = shutil.copytree(matrix_dir, clone/"matrix")
+        parent_copy, = (copied/"models/parent").iterdir()
+        def parent_snapshot():
+            return {path.relative_to(parent_copy): (path.stat().st_ino, path.stat().st_mtime_ns,
+                    sha(path.read_bytes()) if path.is_file() else None)
+                    for path in parent_copy.rglob("*")}
+        original_parent = parent_snapshot()
+        derive = dict(env, HOME=str(clone), RELIQUARY_HOME=str(profile), RLQ_STAGE_CHANGE="derive",
+                      RLQ_STAGE_INPUT=stage_inputs(proof["release"], copied, profile, copied_matrix))
+        assert b"1 passed" in subprocess.check_output(stage, env=derive, timeout=60, close_fds=True)
+        assert original_parent == parent_snapshot()
+        assert not list(profile.glob("session-*"))
+        assert (copied_matrix/"imatrix.gguf").read_bytes() == original_matrix
+        assert inventory() == before_stage
         # Replace an input with identical bytes under a new inode. A fresh
         # check succeeds, but the original reviewed identity must not survive.
         import select

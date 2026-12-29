@@ -15,7 +15,7 @@ pub(super) struct Target<'a> {
 #[serde(deny_unknown_fields)]
 pub(super) struct Prepared {
     slot: String,
-    job: Uuid,
+    pub(super) job: Uuid,
     inode: u64,
     parent: u64,
     pub pin: Pin,

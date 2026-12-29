@@ -19,7 +19,11 @@ use uuid::Uuid;
 pub mod assets;
 mod chat;
 pub use chat::ChatInputs;
+#[cfg(target_os = "macos")]
+mod derived;
 mod sizing;
+#[cfg(target_os = "macos")]
+pub use derived::{DerivedSeal, archive_derived};
 #[cfg(target_os = "macos")]
 pub use sizing::CalibratedOutput;
 pub use sizing::{SizingInput, SizingMatrix};
@@ -943,6 +947,97 @@ fn archive_locations<'a>(
     Ok((sums, content, variant, candidates))
 }
 
+struct ArchiveCopy<'a> {
+    tx: &'a crate::layout::Transaction<'a>,
+    payload: &'a Directory,
+    verified: &'a publish::Resume,
+    transfer: Transfer<'a>,
+}
+impl ArchiveCopy<'_> {
+    fn member(
+        &self,
+        full: &str,
+        f: File,
+        physical: Stamp,
+        length: u64,
+        hash: [u8; 32],
+    ) -> Result<()> {
+        let (tx, payload, verified, transfer) =
+            (self.tx, self.payload, self.verified, self.transfer);
+        let path = full.strip_prefix("files/").ok_or(BAD)?;
+        let hex = hex_digest(hash);
+        if let Some(mut prefix) = verified.prefixes.get(full).copied() {
+            let mut f = f;
+            f.seek(SeekFrom::Start(prefix.len))?;
+            let mut buf = Vec::new();
+            buf.try_reserve_exact(8 << 20)
+                .map_err(|_| Failure::io(io::ErrorKind::OutOfMemory))?;
+            while prefix.len < length {
+                tx.verify()?;
+                let n = (length - prefix.len).min(8 << 20);
+                buf.resize(n as usize, 0);
+                f.read_exact(&mut buf)?;
+                transfer(TransferStep::Payload(n))?;
+                prefix = payload.append_payload(path, prefix, &buf, || tx.verify())?;
+            }
+            ensure(Stamp::read(&f)? == physical && sha(payload.read_path(path)?)? == hash)?;
+        } else if !verified.complete.contains_key(full) {
+            let mut remaining = 0u64;
+            payload.copy_payload(path, f, physical, length, &hex, |n| {
+                transfer(TransferStep::Payload(n))?;
+                // Bound repeated profile and vault reads during large private copies.
+                if remaining < n {
+                    tx.verify()?;
+                    remaining = 8 << 20;
+                }
+                remaining = remaining.checked_sub(n).ok_or(BAD)?;
+                Ok(())
+            })?;
+            #[cfg(test)]
+            publish::crash("save", "file");
+        }
+
+        Ok(())
+    }
+}
+
+fn seal_archive(
+    tx: &crate::layout::Transaction<'_>,
+    local: &Directory,
+    signer: &records::Identity,
+    stage: &Directory,
+    repair: &Directory,
+    raw: &[u8],
+    sums: &str,
+) -> Result<Check> {
+    tx.verify()?;
+    let vault = tx.vault();
+    ensure(local.identity_key(false)?.public_key() == vault.public_key)?;
+    let signature = signer.sign(raw).map_err(|_| BAD)?;
+    for (dir, record_name, sig_name) in [
+        (stage, "model.json", "model.json.sig"),
+        (repair, "model.json.copy", "model.json.sig.copy"),
+    ] {
+        dir.put_new_guarded(record_name, raw, || tx.verify())?;
+        dir.put_new_guarded(sig_name, signature.as_bytes(), || tx.verify())?;
+    }
+    stage.put_new_guarded("SHA256SUMS", sums.as_bytes(), || tx.verify())?;
+    let text = archive_text()?;
+    stage.put_new_guarded("README.txt", text.as_bytes(), || tx.verify())?;
+    ensure(limited(stage, "README.txt", 65536)?.as_deref() == Some(text.as_bytes()))?;
+    let pin = records::authenticate(
+        vault.id,
+        &records::public(&vault.public_key).map_err(|_| BAD)?,
+        raw,
+        &signature,
+    )
+    .map_err(|_| BAD)?;
+    let checked = examine(vault, stage, Some(&pin))?;
+    ensure(checked.intact() && checked.pin == pin)?;
+
+    Ok(checked)
+}
+
 pub fn archive_locked(
     tx: &crate::layout::Transaction<'_>,
     local: &Directory,
@@ -1071,37 +1166,13 @@ pub fn archive_reviewed(
         ensure(Stamp::read(&f)? == physical)?;
         let hex = hex_digest(*hash);
         let full = format!("files/{path}");
-        if let Some(mut prefix) = verified.prefixes.get(&full).copied() {
-            let mut f = f;
-            f.seek(SeekFrom::Start(prefix.len))?;
-            let mut buf = Vec::new();
-            buf.try_reserve_exact(8 << 20)
-                .map_err(|_| Failure::io(io::ErrorKind::OutOfMemory))?;
-            while prefix.len < stamp.len {
-                tx.verify()?;
-                let n = (stamp.len - prefix.len).min(8 << 20);
-                buf.resize(n as usize, 0);
-                f.read_exact(&mut buf)?;
-                transfer(TransferStep::Payload(n))?;
-                prefix = payload.append_payload(path, prefix, &buf, || tx.verify())?;
-            }
-            ensure(Stamp::read(&f)? == physical && sha(payload.read_path(path)?)? == *hash)?;
-        } else if !verified.complete.contains_key(&full) {
-            let mut remaining = 0u64;
-            payload.copy_payload(path, f, physical, stamp.len, &hex, |n| {
-                transfer(TransferStep::Payload(n))?;
-                // Bound repeated profile and vault reads during large private copies.
-                if remaining < n {
-                    tx.verify()?;
-                    remaining = 8 << 20;
-                }
-                remaining = remaining.checked_sub(n).ok_or(BAD)?;
-                Ok(())
-            })?;
-            #[cfg(test)]
-            publish::crash("save", "file");
+        ArchiveCopy {
+            tx,
+            payload: &payload,
+            verified: &verified,
+            transfer,
         }
-
+        .member(&full, f, physical, stamp.len, *hash)?;
         let evidence = plan
             .origin
             .as_ref()
@@ -1220,29 +1291,8 @@ pub fn archive_reviewed(
     "content_id":content,"made_by":concat!("Reliquary AI ",env!("CARGO_PKG_VERSION"))
     });
     let raw = serde_json::to_vec(&record).map_err(|_| BAD)?;
-    tx.verify()?;
-    ensure(local.identity_key(false)?.public_key() == vault.public_key)?;
-    let signature = signer.sign(&raw).map_err(|_| BAD)?;
-    for (dir, record_name, sig_name) in [
-        (&stage, "model.json", "model.json.sig"),
-        (&repair, "model.json.copy", "model.json.sig.copy"),
-    ] {
-        dir.put_new_guarded(record_name, &raw, || tx.verify())?;
-        dir.put_new_guarded(sig_name, signature.as_bytes(), || tx.verify())?;
-    }
-    stage.put_new_guarded("SHA256SUMS", sums.as_bytes(), || tx.verify())?;
-    let text = archive_text()?;
-    stage.put_new_guarded("README.txt", text.as_bytes(), || tx.verify())?;
-    ensure(limited(&stage, "README.txt", 65536)?.as_deref() == Some(text.as_bytes()))?;
-    let pin = records::authenticate(
-        vault.id,
-        &records::public(&vault.public_key).map_err(|_| BAD)?,
-        &raw,
-        &signature,
-    )
-    .map_err(|_| BAD)?;
-    let checked = examine(vault, &stage, Some(&pin))?;
-    ensure(checked.intact() && checked.pin == pin)?;
+    let checked = seal_archive(tx, local, &signer, &stage, &repair, &raw, &sums)?;
+    let pin = checked.pin.clone();
     ensure(plan.refresh(source)? == *plan)?;
     tx.verify()?;
     let destination = match maybe(vault.models.child(name))? {

@@ -148,6 +148,18 @@ impl QuantizerOutput {
         Ok((reader, before))
     }
 
+    /// Start at offset zero without sharing the original reader's cursor.
+    /// Both the retained descriptor and the fresh one must still match.
+    pub(crate) fn reopen_frozen(&self, home: &Directory, expected: Stamp) -> Result<File> {
+        ensure(self.frozen == Some(expected))?;
+        self.verify_home(home)?;
+        let reader = self.root.read(NAME)?;
+        self.root.check_private_file(NAME, &reader)?;
+        ensure(Stamp::read(&reader)? == expected)?;
+        self.verify_home(home)?;
+        Ok(reader)
+    }
+
     /// Interrupted, empty and oversize outputs must be removable even if
     /// the volume is now full. Never delete a replacement or extra entry.
     pub fn remove(&mut self) -> Result<()> {
@@ -203,16 +215,33 @@ mod tests {
         std::fs::write(&file, b"abc")?;
         assert!(output.empty_stamp().is_err());
         output.verify()?;
+        assert!(
+            output
+                .reopen_frozen(&home, output.written_stamp()?)
+                .is_err()
+        );
         let (mut reader, stamp) = output.finish()?;
         assert!(reader.write_all(b"x").is_err());
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes)?;
         assert_eq!(bytes, b"abc");
         assert_eq!(Stamp::read(&reader)?, stamp);
+        assert!(output.reopen_frozen(&home, output.initial).is_err());
+        assert!(
+            output
+                .reopen_frozen(&Directory::absolute(session.path())?, stamp)
+                .is_err()
+        );
+        let mut fresh = output.reopen_frozen(&home, stamp)?;
+        assert!(fresh.write_all(b"x").is_err());
+        let mut again = Vec::new();
+        fresh.read_to_end(&mut again)?;
+        assert_eq!(again, bytes);
         assert!(output.finish().is_err());
         output.verify()?;
         output.remove()?;
         output.remove()?;
+        assert!(output.reopen_frozen(&home, stamp).is_err());
         assert!(output.verify().is_err());
         assert!(!file.parent().ok_or(INVALID)?.exists());
         session.remove()
@@ -285,8 +314,9 @@ mod tests {
         assert_eq!(std::fs::read(&file)?, b"original");
         std::fs::remove_file(&file)?;
         std::fs::rename(&alternate, &file)?;
-        output.finish()?;
+        let (_, stamp) = output.finish()?;
         std::fs::write(&file, b"changed")?;
+        assert!(output.reopen_frozen(&home, stamp).is_err());
         refused(&mut output);
         drop(output);
         assert_eq!(std::fs::read(&file)?, b"changed");

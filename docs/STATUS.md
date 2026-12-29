@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.6 • Seal a calibrated Mac output as an independent vault entry · 29 December 2026
+
+D638 updates vault storage, records and space accounting, the engine fixture, runtime selection tests and extension notes. On a disposable copy the inert fixture refused a detached parent and wrong limit, resumed after cancellation without recopying, preserved the original, verified a new signed child, reused its pin and rejected a damaged replay. An overlapping rebuild removed the actions library during the first documentation test run. The fresh locked workspace run passed 506 with 51 ignored including successful documentation checks. Formatting, Clippy, dependency checks, schema, policy, language, diff and signed fixture checks exited zero. No real quantizer ran. Calibrated child review, worker consent, producer and fit checks, remote CI, hardware trials and gates remain open.
+
 ## 3.6 • Supervise the Mac quantizer writer and check measured tensor bytes · 29 December 2026
 
 D637 updates engine supervision and release checks, model and vault measurement, signed fixture and tests. The synthetic C++ writer exercised the real command builder, owner pipe, isolated process and kernel limit for ordinary and Q8 requests. Missing or mismatched limits, malformed diagnostics and mid-write cancellation were refused. The signed inert installation remained blocked. The calibrated comparison measured the expected tensor bytes. Locked workspace passed 502 with 51 ignored. All 24 explicit socket tests, builds, formatting, Clippy, dependency checks, schema, policy, language and diff checks passed. The complete signed production path remains untested because no writer is qualified. Separate user approval, worker dispatch, fit verification, derived sealing, remote CI, hardware trials and gates remain open.
@@ -1281,7 +1285,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-### Engineering review through D637
+### Engineering review through D638
 
 All four acceptance gates remain open. The following describes the local development branch. See [ordered tasks](BUILD.md) and [qualification cases](ACCEPTANCE.md) for the full requirements.
 
@@ -1289,7 +1293,7 @@ All four acceptance gates remain open. The following describes the local develop
 | --- | --- | --- |
 | 1 • Safe vault | Browse, download, resume, verify, back up and recover models. The Mac gallery handles interrupted changes and recovery records. | Rehearse a clean install and independent recovery on separate drives, including interrupted writes and fault trials on the supported systems. |
 | 2 • Run offline | Check memory, inspect signed runtimes and review offline readiness. The Mac gallery supports verified Ollama imports, load, chat and unload. A matching inventory check can lead to a separate confirmation without repeating folder selection. | Verify a representative open-weight chat model. Obtain independently approved runtime material for bundled generation, then verify offline operation and recovery on each target. |
-| 3 • Simpler use | Plan storage, rule out impossible GGUF sizes, manage packs and transfer settings, inspect conversion tools, [review offline sizing](guides/PLANNING.md#review-offline-sizing) and check candidate outputs. | Verify the Mac sizing process with an independently approved release. Connect the [supervised writer](EXTENSIONS.md#supervised-quantizer-writer-on-macos) to a separately confirmed worker and verify actual fit before sealing. Verify live approval, conversion and sealing. Exercise live switching, sustained transfers, sleep and clock changes, accessibility and five independent usability sessions. |
+| 3 • Simpler use | Plan storage, rule out impossible GGUF sizes, manage packs and transfer settings, inspect conversion tools, [review offline sizing](guides/PLANNING.md#review-offline-sizing) and check candidate outputs. A disposable Mac fixture exercises independent derived storage. | Verify the Mac sizing process with an independently approved release. Connect the [supervised writer](EXTENSIONS.md#supervised-quantizer-writer-on-macos) to a separately confirmed worker and verify actual fit before sealing. Verify live approval, conversion and sealing. Exercise live switching, sustained transfers, sleep and clock changes, accessibility and five independent usability sessions. |
 | 4 • Agents | Inspect and stop jobs, review provider metadata, ask a loaded local model, save pinned helper candidates and [review signed helper evaluations](guides/INTEGRATIONS.md#review-signed-helper-evaluations) and preview comparisons. | Finish live routing and approved helper and comparison runs. Demonstrate both clients with loaded providers and pass the 100-case CPU evaluation three consecutive times. |
 
 The [live Ollama trial](RUNTIME.md#live-ollama-smoke-test-on-apple-silicon) passed with a generated two-layer model, the installed signed provider, the CLI and the native Mac gallery. It used a disposable vault and no external downloads. Chrome also used the same loaded tag with history disabled and with an explicitly approved local save. The CLI and gallery each returned a structured answer with inventory disabled and retained the 512-token context. The native window also showed the read-only inspection list with a scripted service. Next run the provider workflow on representative open weights. Real-world language quality and bundled offline generation require separate evidence.

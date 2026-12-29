@@ -1093,6 +1093,14 @@ impl Directory {
 }
 
 impl Directory {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn direct_child_of(&self, root: &Directory) -> Result<()> {
+        let (parent, _) = self.parent.as_ref().ok_or(INVALID)?;
+        ensure(parent.identity() == root.identity())?;
+        root.verify()?;
+        self.controlled()
+    }
+
     pub(crate) fn belongs_to(&self, root: &Directory) -> Result<()> {
         self.controlled()?;
         if self.identity == root.identity {
