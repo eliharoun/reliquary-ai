@@ -1398,6 +1398,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             },
             to,
             resume_from,
+            stored.as_ref().map(|plan| &plan.input),
         )?,
         Some(Cmd::Engines {
             action:

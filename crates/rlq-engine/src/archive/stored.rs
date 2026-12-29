@@ -5,7 +5,7 @@ mod cache;
 mod conversion;
 pub use conversion::{ConversionEvidence, ConversionPlan, verify_conversion};
 mod fetch;
-pub use fetch::FetchSet;
+pub use fetch::{FetchSet, FetchSnapshot};
 mod code;
 pub(crate) use code::{Asset, SelectedCode};
 pub(crate) mod selection;

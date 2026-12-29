@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.1 • Revalidate saved runtime download plans before contacting the publisher · 29 December 2026
+
+D536 passed the engine fetch fixture including changed partial refusal. Combined D533–D536 checks passed locally including formatting, policy, schemas, Clippy, build, packaging checks, language checks, cargo deny and workspace tests (382 passed, 39 ignored). No runtime was executed or release gate closed.
+
 ## 1.8 • Export and verify recovery records in the macOS gallery · 29 December 2026
 
 D535 passed nine Node tests, gallery and management integration tests, a desktop build and a native smoke test including the same-drive warning and SHA-256 check. Added macOS CI coverage. Physical drive trials remain pending.

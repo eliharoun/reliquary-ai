@@ -29,6 +29,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith(API):
             s.metadata.append(self.path)
         if self.path == API+"releases/latest":
+            if s.mode=="resume-metadata":
+                (s.resume/TARGET/ASSET).write_bytes(ARCHIVE[:13])
             if s.mode=="metadata-host":
                 (s.profile/"host.id").write_text("018f7c60-2222-7777-9999-111111111111")
             asset = dict(name=ASSET, size=len(ARCHIVE), browser_download_url="https://github.com"+PATH,
@@ -55,6 +57,8 @@ class Handler(BaseHTTPRequestHandler):
                 (s.records/"source.json.sig").rename(s.records/"withdrawn")
         elif self.path == PATH:
             s.requests.append("github")
+            if s.mode=="resume-redirect":
+                (s.resume/"unlisted").write_bytes(b"extra")
             if s.mode=="redirect-stage":
                 stage,=set(s.output.iterdir())-s.prior
                 stage.rename(stage.with_name("displaced.partial"))
@@ -71,6 +75,8 @@ class Handler(BaseHTTPRequestHandler):
             assert self.path == CDN+"?sig=private-sentinel", self.path
             s.requests.append("delivery")
             data, kind = ARCHIVE, "application/octet-stream"
+            if s.mode=="resume-delivery":
+                (s.resume/"source.json.sig").rename(s.resume/"withdrawn")
             if s.mode=="lock-change":
                 lock=s.profile/"lock"
                 lock.rename(s.profile/"held")
@@ -225,6 +231,37 @@ def exercise(root,s):
     extra.unlink()
     stale=root/"stale.json"
     stale.write_text(json.dumps(preview))
+    # A resume plan covers all observed members, including the short
+    # archive that cannot be reused. Any change requires a fresh review.
+    s.resume=original
+    for file in [part, original/"source.json.sig", original/TARGET/"engine.json"]:
+        stale.write_text(json.dumps(call(*resume,"--dry-run")["data"]))
+        s.metadata=[]
+        previous=file.with_name("previous")
+        file.rename(previous)
+        file.write_bytes(previous.read_bytes())
+        file.chmod(0o600)
+        previous.unlink()
+        error=call("--apply-plan",stale,"--yes",*resume,fail=True)["error"]
+        assert error["code"]=="PLAN_CHANGED" and not s.metadata,error
+        assert not retry.exists() and not s.requests
+    for s.mode in ["resume-metadata","resume-redirect","resume-delivery"]:
+        s.requests=[]
+        s.metadata=[]
+        error=call(*resume,"--yes",fail=True)["error"]
+        assert error["code"]=="PLAN_CHANGED" and not retry.exists(),error
+        if s.mode=="resume-metadata":
+            assert s.metadata==[API+"releases/latest"] and not s.requests
+            part.write_bytes(b"")
+        elif s.mode=="resume-redirect":
+            assert s.requests==["github"]
+            (original/"unlisted").unlink()
+        else:
+            assert s.requests==["github","delivery"]
+            (original/"withdrawn").rename(original/"source.json.sig")
+    s.mode="ok"
+    s.requests=[]
+    stale.write_text(json.dumps(call(*resume,"--dry-run")["data"]))
     first=original/"source.tar.gz"
     first.write_bytes(bytes(len(SOURCE)))
     call(*resume,"--dry-run",fail=True)

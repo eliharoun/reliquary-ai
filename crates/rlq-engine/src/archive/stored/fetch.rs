@@ -1,6 +1,15 @@
 //! Signed archive requirements before the first network request.
 use super::*;
 
+/// Private metadata bound to the approval, including signed records and
+/// short files. Only fully audited archives may supply bytes for reuse.
+#[derive(Serialize, PartialEq, Eq)]
+pub struct FetchSnapshot {
+    root: rlq_vault::fsx::Object,
+    targets: BTreeMap<String, rlq_vault::fsx::Object>,
+    files: BTreeMap<String, Stamp>,
+}
+
 pub struct FetchSet {
     pub commit: String,
     pub archives: Vec<Requirement>,
@@ -77,6 +86,66 @@ impl FetchSet {
         Ok(())
     }
 
+    // Enumerate only the two expected levels, without following an
+    // unexpected directory. Keep rechecks independent of archive sizes.
+    fn snapshot(&self, root: &Directory) -> Result<FetchSnapshot, Failure> {
+        root.require_local_write()?;
+        let mut result = FetchSnapshot {
+            root: root.identity(),
+            targets: BTreeMap::new(),
+            files: BTreeMap::new(),
+        };
+        let entries = root.entries()?;
+        if entries.len() > self.archives.len() + 2 {
+            return Err(Payload);
+        }
+        for (name, directory) in entries {
+            if directory {
+                if !self
+                    .archives
+                    .iter()
+                    .any(|a| a.target.as_ref() == Some(&name))
+                {
+                    return Err(Payload);
+                }
+                let child = root.child(&name)?;
+                child.require_local_write()?;
+                result.targets.insert(name.clone(), child.identity());
+                let members = child.entries()?;
+                if members.len() > 3 {
+                    return Err(Payload);
+                }
+                for (member, nested) in members {
+                    if nested {
+                        return Err(Payload);
+                    }
+                    child.require_private_data(&member)?;
+                    let stamp = Stamp::read(&child.read(&member)?)?;
+                    result.files.insert(format!("{name}/{member}"), stamp);
+                }
+                child.verify()?;
+            } else {
+                root.require_private_data(&name)?;
+                result
+                    .files
+                    .insert(name.clone(), Stamp::read(&root.read(&name)?)?);
+            }
+        }
+        root.verify()?;
+        Ok(result)
+    }
+
+    pub fn verify_snapshot(
+        &self,
+        root: &Directory,
+        expected: &FetchSnapshot,
+    ) -> Result<(), Failure> {
+        if &self.snapshot(root)? != expected {
+            return Err(Payload);
+        }
+        Ok(())
+    }
+
     /// Reopen every completed archive through the same signed, bounded
     /// parsers used by the offline installer. No extracted file is written.
     pub fn audit(
@@ -93,8 +162,6 @@ impl FetchSet {
         Ok(())
     }
 
-    /// Accept only the prefix a sequential download may have produced.
-    /// The final archive can be missing or short. It never earns reuse.
     pub fn completed(
         &self,
         root: &Directory,
@@ -102,7 +169,20 @@ impl FetchSet {
         version: &str,
         key: &str,
     ) -> Result<BTreeMap<String, Stamp>, Failure> {
-        root.require_local_write()?;
+        self.review_partial(root, parent, version, key)
+            .map(|(complete, _)| complete)
+    }
+
+    /// Accept only the prefix a sequential download may have produced.
+    /// The final archive can be missing or short. It never earns reuse.
+    pub fn review_partial(
+        &self,
+        root: &Directory,
+        parent: &Directory,
+        version: &str,
+        key: &str,
+    ) -> Result<(BTreeMap<String, Stamp>, FetchSnapshot), Failure> {
+        let snapshot = self.snapshot(root)?;
         let entries = root.entries()?;
         let mut expected = Vec::new();
         let mut complete = BTreeMap::new();
@@ -168,8 +248,10 @@ impl FetchSet {
         if entries != expected || root.entries()? != entries {
             return Err(Payload);
         }
-        root.verify()?;
-        Ok(complete)
+        // Later archive scans may take minutes. Recheck every earlier
+        // member and its directory before returning the reviewed prefix.
+        self.verify_snapshot(root, &snapshot)?;
+        Ok((complete, snapshot))
     }
 }
 impl Requirement {

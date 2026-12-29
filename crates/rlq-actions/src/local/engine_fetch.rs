@@ -2,7 +2,7 @@
 use super::*;
 use engine_cache::fault;
 use rlq_engine::{
-    archive::stored::FetchSet,
+    archive::stored::{FetchSet, FetchSnapshot},
     release::{Comparison, Release},
 };
 use rlq_source::hub;
@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 #[derive(Default)]
 struct Prior {
-    root: Option<Directory>,
+    staging: Option<(Directory, FetchSnapshot)>,
     complete: BTreeMap<String, Stamp>,
 }
 impl Prior {
@@ -37,14 +37,23 @@ impl Prior {
         if root.identity().device != parent.identity().device {
             return Err(Fault::Invalid);
         }
-        let complete = set.completed(&root, parent, version, key).map_err(fault)?;
+        let (complete, snapshot) = set
+            .review_partial(&root, parent, version, key)
+            .map_err(fault)?;
         if complete.is_empty() {
             return Err(Fault::Missing);
         }
         Ok(Self {
-            root: Some(root),
+            staging: Some((root, snapshot)),
             complete,
         })
+    }
+    fn verify(&self, set: &FetchSet) -> Result<()> {
+        if let Some((root, snapshot)) = &self.staging {
+            set.verify_snapshot(root, snapshot)
+                .map_err(|_| Fault::Changed)?;
+        }
+        Ok(())
     }
     fn names(&self) -> Vec<String> {
         self.complete.keys().cloned().collect()
@@ -53,7 +62,7 @@ impl Prior {
         let Some(stamp) = self.complete.get(path) else {
             return Ok(false);
         };
-        let root = self.root.as_ref().ok_or(Fault::Changed)?;
+        let (root, _) = self.staging.as_ref().ok_or(Fault::Changed)?;
         root.verify()?;
         let source = root.read_path(path)?;
         if Stamp::read(&source)? != *stamp {
@@ -132,6 +141,7 @@ impl Context {
         request: EngineRequest,
         to: String,
         resume_from: Option<String>,
+        saved: Option<&Input>,
     ) -> Result<Input> {
         self.fetch_allowed()?;
         let EngineRequest {
@@ -157,17 +167,27 @@ impl Context {
         );
         let dir = Directory::absolute(&path)?;
         let set = FetchSet::review(&dir, &version, &key, all, target.as_deref()).map_err(fault)?;
-        let reused_archives =
-            Prior::review(&parent, resume_from.as_deref(), &set, &version, &key)?.names();
-        let (missing_digests, annotation) = publisher(&version, &set, || {
-            parent.verify()?;
-            set.verify_records(&dir, &key).map_err(|_| Fault::Changed)?;
-            generation.verify()?;
-            profile.verify(self, &binding)
-        })?;
-        self.engine_source = Some(path);
-        self.engine_key = Some(key);
-        Ok(Input::FetchEngine {
+        let prior = Prior::review(&parent, resume_from.as_deref(), &set, &version, &key)?;
+        let reused_archives = prior.names();
+        // A saved comparison is only an expectation. Recreate the input
+        // locally so no request precedes validation of its approval. The
+        // review below still resolves and compares the publisher afresh.
+        let (missing_digests, annotation) = match saved {
+            Some(Input::FetchEngine {
+                missing_digests,
+                annotation,
+                ..
+            }) => (missing_digests.clone(), annotation.clone()),
+            Some(_) => return Err(Fault::Changed),
+            None => publisher(&version, &set, || {
+                parent.verify()?;
+                prior.verify(&set)?;
+                set.verify_records(&dir, &key).map_err(|_| Fault::Changed)?;
+                generation.verify()?;
+                profile.verify(self, &binding)
+            })?,
+        };
+        let input = Input::FetchEngine {
             resume_from,
             reused_archives,
             version,
@@ -178,7 +198,13 @@ impl Context {
             to,
             missing_digests,
             annotation,
-        })
+        };
+        if saved.is_some_and(|expected| expected != &input) {
+            return Err(Fault::Changed);
+        }
+        self.engine_source = Some(path);
+        self.engine_key = Some(key);
+        Ok(input)
     }
 
     fn fetch_dirs(&self, path: &Path, to: &str) -> Result<(Directory, String)> {
@@ -205,6 +231,7 @@ impl Context {
         &self,
         input: &Input,
         catalogue: &Catalogue,
+        recheck: Option<&Plan>,
         apply: Option<EngineApproval<'_>>,
     ) -> Result<Fetch> {
         self.fetch_allowed()?;
@@ -243,28 +270,29 @@ impl Context {
             return Err(Fault::Changed);
         }
         let generation = v.generation(&self.vault)?;
+        let prior = Prior::review(&root, resume_from.as_deref(), &set, version, key)?;
+        if prior.names() != *reused_archives {
+            return Err(Fault::Changed);
+        }
+        let expected = apply.as_ref().map(|approval| approval.plan).or(recheck);
         let current = || {
             hub::poll().map_err(crate::remote::fault)?;
+            prior.verify(&set)?;
             set.verify_records(&dir, key).map_err(|_| Fault::Changed)?;
             generation.verify()?;
             root.verify()?;
             profile.verify(self, &binding)?;
             if let Some(approval) = &apply {
                 (approval.verify_profile)()?;
-                if Timestamp::now().as_second() >= approval.plan.expires_at {
+            }
+            if let Some(p) = expected {
+                let now = Timestamp::now().as_second();
+                if now < p.created_at || now >= p.expires_at {
                     return Err(Fault::Expired);
                 }
             }
             hub::poll().map_err(crate::remote::fault)
         };
-        let prior = Prior::review(&root, resume_from.as_deref(), &set, version, key)?;
-        if prior.names() != *reused_archives {
-            return Err(Fault::Changed);
-        }
-        let prior_id = prior
-            .root
-            .as_ref()
-            .map(|d| (d.identity().device, d.identity().inode));
         let (unit, free) = root.available()?;
         let mut sizes = vec![];
         let mut files = vec![];
@@ -311,13 +339,13 @@ impl Context {
             dir.identity().inode,
             v.descriptor_digest(),
             &files,
-            prior_id,
+            prior.staging.as_ref().map(|(_, snapshot)| snapshot),
             &prior.complete,
         ))?;
         dir.verify()?;
         root.verify()?;
         v.unchanged()?;
-        if let Some(EngineApproval { plan: p, .. }) = &apply
+        if let Some(p) = expected
             && (p.baseline != digest(&(&baseline, catalogue))?
                 || p.device != root.identity().device
                 || p.directory != root.identity().inode

@@ -1212,7 +1212,8 @@ impl Context {
             Input::FetchEngine { .. } => return Err(Fault::Offline),
             #[cfg(feature = "https")]
             Input::FetchEngine { .. } => {
-                let fetch = self.fetch_review(&input, &catalogue, None)?;
+                let fetch =
+                    self.fetch_review(&input, &catalogue, approval.map(|(plan, _)| plan), None)?;
                 files = fetch.files;
                 copy_bytes = fetch.copies;
                 fetch_bytes = fetch.download;
@@ -2282,6 +2283,7 @@ impl Context {
                 let fetch = self.fetch_review(
                     effective,
                     &catalogue,
+                    None,
                     Some(EngineApproval {
                         plan: p,
                         verify_profile: &verify_profile,
