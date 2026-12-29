@@ -923,6 +923,31 @@ pub(super) fn render(data: &Value, details: bool) -> String {
         if let Some(count) = data.get("damaged_blocks").and_then(Value::as_u64) {
             field(&mut rows, "bad-blocks", &count.to_string());
         }
+        if let Some(count) = data.get("repair_blocks_damaged").and_then(Value::as_u64) {
+            field(&mut rows, "engine-parity", &count.to_string());
+        }
+        if let Some(count) = data
+            .get("deficit")
+            .and_then(Value::as_u64)
+            .filter(|n| *n > 0)
+        {
+            field(&mut rows, "repair-deficit", &count.to_string());
+            let label = t("repair-window");
+            let missing = t("repair-window-blocks");
+            for row in data
+                .get("deficit_windows")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if let (Some(window), Some(blocks)) = (
+                    row.get("window").and_then(Value::as_u64),
+                    row.get("blocks").and_then(Value::as_u64),
+                ) {
+                    rows.push(format!("{label} {window}  {missing} {blocks}"));
+                }
+            }
+        }
         rows.join("\n")
     } else if data.get("signature_valid") == Some(&Value::Bool(true))
         && data.get("identity_sha256").is_some()

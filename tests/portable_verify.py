@@ -125,12 +125,14 @@ def exercise(root, build):
     def snapshot():
         return {p: (p.stat().st_mtime_ns, p.stat().st_size) for p in root.rglob("*")}
 
-    def run(*args, code=0):
+    def run(*args, code=0, plain=False):
         before = snapshot()
-        result = subprocess.run([kit, "--json", *args], cwd=root, env=env,
+        result = subprocess.run([kit, "--plain" if plain else "--json", *args], cwd=root, env=env,
                                 capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
         assert snapshot() == before, "verification changed the sample or created local state"
         assert result.returncode == code, (result.returncode, result.stdout[:500], result.stderr[:200])
+        if plain:
+            return result.stderr if code else result.stdout
         return json.loads(result.stdout)["error" if code else "data"]
 
     unknown = run("verify", model, code=4)["inspection"]
@@ -138,6 +140,9 @@ def exercise(root, build):
     args = [model, "--evidence", proof, "--identity-sha256", IDENTITY]
     clean = run("verify", *args)
     assert clean["intact"] and clean["identity_sha256"] == IDENTITY and clean["pin"] == unknown["pin"]
+    for report in (clean, unknown):
+        assert report["repair_blocks_damaged"] == report["deficit"] == 0
+        assert report["deficit_windows"] == []
     run("verify", *args[:-1], "0"*64, code=6)
     if os.name == "nt":
         windows_fit(root, build, env, snapshot)
@@ -222,8 +227,28 @@ def exercise(root, build):
     link.unlink()
     assert run("verify", *args)["intact"]
     payload.write_bytes(bytes(65536) + b"x")
+    recovery = model / "repair/recovery.bin"
+    recovery.write_bytes(bytes([1]) * 131072)
+
+    def shortage(*selection):
+        row = run("verify", *selection, code=6)["inspection"]
+        assert row["damaged_blocks"] == row["deficit"] == 1
+        assert row["repair_blocks_damaged"] == 2
+        assert row["deficit_windows"] == [dict(window=0, blocks=1)]
+        plain = run("verify", *selection, code=6, plain=True)
+        assert b"Damaged recovery blocks  2" in plain
+        assert b"Additional distinct blocks needed  1" in plain
+        assert b"Window 0  Missing blocks 1" in plain
+
+    shortage(model)
     for name in ["index.bin", "index.copy.bin"]:
         (model / "repair" / name).write_bytes(b"broken")
+    shortage(*args)
+    unindexed = run("verify", model, code=6)["inspection"]
+    assert all(unindexed[k] is None for k in
+               ("deficit", "deficit_windows", "damaged_blocks", "repair_blocks_damaged"))
+    assert b"Damaged recovery blocks" not in run("verify", model, code=6, plain=True)
+    recovery.write_bytes(bytes(131072))
     if os.name == "nt":
         before = snapshot()
         for alias in ("rlq.exe", "reliquary.exe"):

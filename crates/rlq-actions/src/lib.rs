@@ -253,19 +253,11 @@ pub fn independent_check(
     }
     let (c, external, identity_sha256) =
         rlq_vault::verify_model(model, evidence, expected).map_err(evidence_error)?;
-    let indexed = external || c.report.index_valid.contains(&true);
-    Ok(serde_json::json!({
-        "pin":c.pin,"identity_sha256":identity_sha256,"intact":c.intact(),
-        "altered":c.replicas.contains(&rlq_vault::inspect::Replica::Altered),
-        "index_valid":c.report.index_valid,"external_index":external,
-        "seal_issues":seal_issues(&c, indexed),
-        "affected_files":affected_files(&c),
-        "omitted_files":c.report.omitted_files,
-        "unexpected_files":c.report.extra,
-        "differing_files":c.report.differing_files,
-        "damaged_blocks":indexed.then_some(c.report.damaged_blocks),
-        "deficit":indexed.then_some(c.report.deficit)
-    }))
+    let mut report = standalone_report(&c, external);
+    let fields = report.as_object_mut().ok_or(Fault::Invalid)?;
+    fields.insert("identity_sha256".into(), identity_sha256.into());
+    fields.insert("intact".into(), c.intact().into());
+    Ok(report)
 }
 
 #[cfg(any(unix, windows))]
@@ -277,20 +269,31 @@ pub fn inspect_unconfirmed_model(model: &str) -> Result<serde_json::Value> {
             evidence_error(e)
         }
     })?;
-    let indexed = c.report.index_valid.contains(&true);
-    Ok(serde_json::json!({
-        "pin":c.pin,"intact":false,"identity_confirmed":false,
-        "integrity_matches":c.integrity_matches(),
+    let mut report = standalone_report(&c, false);
+    let fields = report.as_object_mut().ok_or(Fault::Invalid)?;
+    fields.insert("identity_confirmed".into(), false.into());
+    fields.insert("intact".into(), false.into());
+    fields.insert("integrity_matches".into(), c.integrity_matches().into());
+    Ok(report)
+}
+
+#[cfg(any(unix, windows))]
+fn standalone_report(c: &rlq_vault::Check, external: bool) -> serde_json::Value {
+    let indexed = external || c.report.index_valid.contains(&true);
+    serde_json::json!({
+        "pin":c.pin,
         "altered":c.replicas.contains(&rlq_vault::inspect::Replica::Altered),
-        "index_valid":c.report.index_valid,"external_index":false,
-        "seal_issues":seal_issues(&c, indexed),
-        "affected_files":affected_files(&c),
+        "index_valid":c.report.index_valid,"external_index":external,
+        "seal_issues":seal_issues(c, indexed),
+        "affected_files":affected_files(c),
         "omitted_files":c.report.omitted_files,
         "unexpected_files":c.report.extra,
         "differing_files":c.report.differing_files,
         "damaged_blocks":indexed.then_some(c.report.damaged_blocks),
+        "repair_blocks_damaged":indexed.then_some(c.report.damaged_recovery),
+        "deficit_windows":indexed.then_some(&c.report.deficit_windows),
         "deficit":indexed.then_some(c.report.deficit)
-    }))
+    })
 }
 
 /// A UUID selector must never fall back to an unrelated display name,

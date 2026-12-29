@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.8 • Show recovery block damage and window shortages in standalone verification · 29 December 2026
+
+D548 reproduced missing standalone recovery counts. Static and portable checks, independent verification and the 288-block donor trial passed on macOS. No-default-feature Windows MSVC Clippy passed. Default-feature cross compilation stopped at aws-lc-sys native C compilation. Native Windows remains pending.
+
 ## 3.4 • Review download speed and hours in the macOS gallery · 29 December 2026
 
 D547 reproduced unsupported settings with the prior worker. TLS fixtures passed both scheduled downloads, invalid setting refusal before contact and cancellation outside hours without payload requests. Native tests exposed an ambiguous error field and a closed dialog selector. After correcting both, offline and online native windows passed, including overnight review, invalid hours and direct checksum guidance. Nine Node tests, formatting, schema, policy, Clippy, locked build, cargo deny, packaging checks, language, diff and workspace tests (383 passed, 39 ignored) exited 0. Real sleep and clock transition qualification remains pending.
