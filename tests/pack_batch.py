@@ -135,6 +135,49 @@ def trial(root,server):
     exported = root/"export.toml"
     export = ["pack","export",exported,"--offline"]
     apply = ["--offline","--apply-plan",plan,"--yes"]
+
+    def refuse(parent):
+        path = parent/"protected.toml"
+        for mode in ("--dry-run", "--yes"):
+            before = parent.stat().st_mtime_ns
+            error = run("pack","export",path,"--offline",mode,fail=True)["error"]
+            assert error["code"] == "INVALID_INPUT", error
+            assert not path.exists() and parent.stat().st_mtime_ns == before
+
+    # A disconnected drive's remembered location is protected even after a
+    # blank, writable directory appears at the old mount point.
+    drive = root/"remembered"
+    run("vault","create","--offline","--yes")
+    remembered = drive
+    drive = root/"vault"
+    remembered.rename(root/"disconnected")
+    remembered.mkdir(mode=0o700)
+    refuse(remembered)
+
+    # A second profile's vault cannot be identified from our private records.
+    other = root/"other"
+    subprocess.run([BIN,"--json","--vault",other,"vault","create","--offline","--yes"],
+                   env=dict(env, RELIQUARY_HOME=str(root/"other-state")),
+                   check=True, capture_output=True, timeout=45)
+    refuse(other/"models")
+
+    # Preview in an ordinary directory. Add a surviving backup seal above
+    # that same directory without replacing the reviewed destination inode.
+    detached = root/"detached"
+    folder = detached/"files"
+    folder.mkdir(parents=True, mode=0o700)
+    output = folder/"protected.toml"
+    clean = run("pack","export",output,"--offline","--dry-run")["data"]
+    assert not clean["network"] and not output.exists()
+    plan.write_text(json.dumps(clean))
+    marker = "repair/model.json.sig.copy"
+    (detached/"repair").mkdir()
+    (detached/marker).write_bytes(next((drive/"models").glob("*/*/"+marker)).read_bytes())
+    before = folder.stat().st_mtime_ns
+    assert run(*apply,fail=True)["error"]["code"] == "PLAN_CHANGED"
+    assert not output.exists() and folder.stat().st_mtime_ns == before
+    refuse(folder)
+
     reviewed = run(*export,"--dry-run")["data"]
     assert not reviewed["network"] and not exported.exists()
     plan.write_text(json.dumps(reviewed))

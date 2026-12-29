@@ -53,7 +53,9 @@ Each model is verified separately. If a later download fails, check your library
 
 ### Export a pack
 
-Choose **Browse → Starter packs → Export pack**. Select a writable folder outside the vault and profile. Review the destination and confirm to create **reliquary-pack.toml**. Existing files will not be overwritten.
+Choose **Browse → Starter packs → Export pack**. Select a private folder outside all vaults, sealed models, recovery exports and the Reliquary AI profile. Review the destination and confirm to create **reliquary-pack.toml**. Existing files will not be overwritten.
+
+Both the app and CLI protect remembered vault locations even when a drive is disconnected. If the destination changes after preview, choose a separate folder and review the export again.
 
 Export includes the whole vault. It requires 1–128 verified, reproducible Hugging Face selections. A local-only model or a direct download prevents export. Check the repository names and filenames before sharing, especially if they reveal a private project.
 

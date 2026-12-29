@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.3 • Protect starter pack export destinations through publication · 29 December 2026
+
+D605 updates actions, planning guidance and local TLS fixtures. The CLI accepted a disconnected vault path and the gallery accepted an unregistered vault before the fix. Both fixtures passed after rebuilding. The first gallery run required reclaiming regenerable Cargo files to meet the free space check. A unit test introduced a vault marker after staging and verified removal of the temporary file. Workspace passed 452 with 41 ignored. Workspace and fixture builds, Clippy, format, schema regeneration and comparison, policy, language, dependency and diff checks exited 0. Hardware and gates remain pending.
+
 ## 1.8 • Keep recovery records and extra bytes outside protected folders · 29 December 2026
 
 D604 updates actions, vault, guides and CLI and Mac regression tests. Old binaries accepted unregistered vault destinations. New checks rejected damaged and detached folders, remembered paths and late markers before and during export. Workspace passed 451 with 41 ignored on Apple silicon. Evidence verification, tail export, gallery, desktop tails, emergency, portable verification and 288-block donor restore passed. Format, workspace and feature Clippy, builds, policy, schema regeneration and comparison, language, dependency and diff checks exited 0. Offline actions compile checks passed on both Linux targets and Intel macOS. HTTPS compiled for Intel macOS. The Linux HTTPS cross-check stopped at aws-lc-sys with missing x86_64-linux-gnu-gcc, before ARM64. Native matrix, hardware and gates remain pending.

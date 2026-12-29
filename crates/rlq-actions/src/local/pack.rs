@@ -277,8 +277,13 @@ pub(super) fn publish(
     dest: &Directory,
     leaf: &str,
     bytes: &[u8],
-    mut verify: impl FnMut() -> Result<()>,
+    mut authority: impl FnMut() -> Result<()>,
 ) -> Result<()> {
+    let mut verify = || {
+        authority()?;
+        dest.require_restore_location(leaf)
+            .map_err(|_| Fault::Changed)
+    };
     verify()?;
     let mut rejected = None;
     let result = dest.put_new_guarded(leaf, bytes, || {
@@ -325,6 +330,29 @@ fn f09_pack_validation() -> Result<()> {
         .files
         .push(file);
     assert!(parsed.validate().is_err());
+    Ok(())
+}
+
+#[test]
+fn pack_rechecks_parent_after_staging() -> Result<()> {
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|_| Fault::Storage)?;
+    let name = format!("rlq-pack-{}", Uuid::now_v7());
+    let ancestor = Directory::absolute(&root)?.mkdir(&name)?;
+    let dir = ancestor.mkdir("output")?;
+    let mut calls = 0;
+    let result = publish(&dir, "pack.toml", b"reviewed", || {
+        calls += 1;
+        if calls == 2 {
+            ancestor.mkdir(".reliquary")?;
+        }
+        Ok(())
+    });
+    assert!(matches!(result, Err(Fault::Changed)));
+    assert_eq!(calls, 2);
+    assert!(dir.entries()?.is_empty());
+    std::fs::remove_dir_all(root.join(name)).map_err(|_| Fault::Storage)?;
     Ok(())
 }
 

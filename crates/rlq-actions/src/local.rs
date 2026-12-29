@@ -1114,7 +1114,9 @@ impl Context {
         #[cfg(not(feature = "https"))]
         let remote: Option<RemotePlan> = None;
         let mut catalogue = self.catalogue()?;
-        if let Input::Export { to, .. } | Input::ExportTails { to, .. } = &input {
+        if let Input::Export { to, .. } | Input::ExportTails { to, .. } | Input::PackExport { to } =
+            &input
+        {
             let path = host_path(to.into())?;
             outside_remembered(&catalogue, &path)
                 .and_then(|()| {

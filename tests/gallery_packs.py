@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import shutil
 import tomllib
 
 
@@ -32,6 +33,26 @@ def exercise(send, approve, requests, payloads, server, repo, revision):
         return plan
 
     send("packexport", folder=str(folder), to=str(root / "other"), error="INVALID_INPUT")
+    # The empty Archive copy is outside every registered path. Its nested
+    # models directory is still part of a vault, not a sharing destination.
+    unregistered = shutil.copytree(root / "Archive", root / "unregistered-pack")
+    nested = unregistered / "models"
+    assert not list(nested.iterdir())
+    send("packexport", folder=str(nested), error="INVALID_INPUT")
+    assert not list(nested.iterdir())
+
+    # The selected directory keeps its identity as a vault marker appears
+    # above it. Confirmation cannot authorize writing into that new vault.
+    picked = root / "incoming-pack" / "exports"
+    picked.mkdir(mode=0o700, parents=True)
+    pending = send("packexport", folder=str(picked))
+    assert pending["destination"] == str(picked / path.name)
+    (picked.parent / ".reliquary").mkdir(mode=0o700)
+    approve(pending, confirmation=pending["destination"], error="PLAN_CHANGED")
+    approve(pending, confirmation=pending["destination"], error="PLAN_USED")
+    assert not list(picked.iterdir())
+    assert len(requests) == before and payloads == original
+
     pending = export()
     send("cancel")
     approve(pending, confirmation=str(path), error="PLAN_USED")
