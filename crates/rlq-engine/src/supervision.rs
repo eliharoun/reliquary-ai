@@ -913,3 +913,8 @@ impl GalleryOwner {
             )
     }
 }
+
+#[cfg(all(feature = "gateway-http", target_os = "macos", target_arch = "aarch64"))]
+mod client;
+#[cfg(all(feature = "gateway-http", target_os = "macos", target_arch = "aarch64"))]
+pub use client::ClientTurn;

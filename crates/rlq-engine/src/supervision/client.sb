@@ -1,0 +1,10 @@
+(version 1)
+(deny default)
+(allow process-exec (literal (param "BIN")))
+(allow sysctl-read file-read-metadata)
+(allow file-read-data file-map-executable
+    (literal (param "BIN")) (subpath "/System/Library") (subpath "/usr/lib"))
+(allow file-read-data (literal "/") (literal "/dev/null") (literal "/dev/urandom"))
+(allow file-read-data file-write* (subpath (param "WORK")))
+(allow network-outbound (remote ip "localhost:PORT_NUMBER"))
+(allow file-read-data (subpath "/usr/share/icu") (subpath "/usr/share/zoneinfo") (subpath "/private/var/db/timezone"))

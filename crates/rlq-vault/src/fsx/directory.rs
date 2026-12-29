@@ -8,6 +8,10 @@ mod diagnostic;
 pub use cache_removal::CacheRemoval;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub use diagnostic::ConsentProgram;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod client_workspace;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub use client_workspace::ClientWorkspace;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use diagnostic::DiagnosticSession;
 #[cfg(any(target_os = "linux", test))]

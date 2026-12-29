@@ -12,3 +12,7 @@ pub mod release;
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod supervision;
+
+#[cfg(all(feature = "gateway-http", target_os = "macos", target_arch = "aarch64"))]
+mod client_process;
+mod client_route;

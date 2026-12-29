@@ -2,7 +2,6 @@
 //! routing preview is authority to execute an engine or receive a credential.
 use super::*;
 use rlq_engine::{
-    gateway::TextClient,
     release::{Candidate, Qualification},
     supervision::{End, ReviewedClient, SessionEnd},
 };
@@ -64,6 +63,19 @@ impl Scope {
         let local = cx.local(false)?.ok_or(Fault::Changed)?;
         let generation = vault.generation(&cx.vault)?;
         let (temporary, workspace_bytes, free) = DiagnosticSession::storage()?;
+        // Reserve a separate client session, including the larger pinned executable.
+        let workspace_bytes = workspace_bytes
+            .checked_mul(2)
+            .and_then(|n| {
+                n.checked_add(
+                    Client::ClaudeCode
+                        .protocol()
+                        .apple_image()
+                        .bytes
+                        .max(Client::Codex.protocol().apple_image().bytes),
+                )
+            })
+            .ok_or(Fault::Invalid)?;
         let (unit, available) = local.available()?;
         let profile_bytes = runtime_bytes.checked_add(unit).ok_or(Fault::Invalid)?;
         combined_space([
@@ -233,10 +245,7 @@ impl Context {
         if inputs.context != request.context {
             return Err(Fault::Changed);
         }
-        let protocol = match client {
-            Client::Codex => TextClient::Codex,
-            Client::ClaudeCode => TextClient::ClaudeCode,
-        };
+        let protocol = client.protocol();
         let review = ReviewedClient::review(
             selected.ok_or(Fault::Unsupported)?,
             &self.home,
@@ -295,6 +304,7 @@ fn presentation(
         "action":"serve.text-v1", "version":1, "caller":cx.caller, "vault_id":vault,
         "model_id":scope.model.id,"model":scope.model.name,"content_id":scope.model.content_id,
         "inputs":inputs, "runtime":runtime, "port":scope.port,"address":"127.0.0.1",
+        "client_image":client.protocol().apple_image(),"turns":1,"timeout_seconds":120,
         "routing":client.routing(&scope.model.name,scope.port,inputs.context.into())?,
         "execution":true, "loopback_only":true, "history":false, "tools":false, "record_measurement":false,
         "profile_budget_bytes":scope.profile_bytes,"workspace_budget_bytes":scope.workspace_bytes,"reserve_bytes":RESERVE
@@ -349,17 +359,41 @@ impl ServingReview {
         &self.approval.view
     }
 
-    /// The trusted native launcher must present this exact plan first. Supply
-    /// the temporary key only in the reviewed child's private environment.
-    /// Stop the child if the supplied liveness check fails. Returning closes
-    /// the watcher pipe and waits for revocation and child cleanup.
-    pub fn approve_while(
+    /// One text turn. A response is returned only after revocation and cleanup.
+    pub fn approve_prompt(
         self,
         displayed: &str,
         allow: bool,
         live: &(dyn Fn() -> bool + Sync),
-        run: impl FnOnce(&str, &dyn Fn() -> bool) -> Result<()>,
-    ) -> Result<()> {
+        prompt: &str,
+    ) -> Result<String> {
+        self.approval
+            .confirm(displayed, allow, Timestamp::now().as_second())?;
+        if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            return Err(Fault::Unsupported);
+        }
+        if prompt.trim().is_empty()
+            || prompt.len() > 65536
+            || prompt
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+        {
+            return Err(Fault::Invalid);
+        }
+        let client = Client::parse(&self.request.client)?;
+        let mut answer = None;
+        let run = |key: &str, current: &dyn Fn() -> bool| {
+            answer = Some(launch(
+                client,
+                &self.scope.model.name,
+                self.scope.port,
+                self.request.context,
+                prompt,
+                key,
+                current,
+            )?);
+            Ok(())
+        };
         let confirm = || {
             self.approval
                 .confirm(displayed, allow, Timestamp::now().as_second())?;
@@ -379,7 +413,8 @@ impl ServingReview {
                     .confirm(displayed, allow, Timestamp::now().as_second())?;
                 ready.use_client(&self.cx, &self.scope, displayed, current, run)
             },
-        )
+        )?;
+        answer.ok_or(Fault::Changed)
     }
 
     fn execute(self, watcher: Watcher) -> Result<()> {
@@ -462,4 +497,49 @@ pub fn serving_worker(desktop: bool) -> u8 {
         Ok(()) => 0,
         Err(f) => f.status().0,
     }
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn launch(
+    client: Client,
+    model: &str,
+    port: u16,
+    context: u32,
+    prompt: &str,
+    key: &str,
+    current: &dyn Fn() -> bool,
+) -> Result<String> {
+    let source = match client {
+        Client::Codex => PathBuf::from("/opt/homebrew/bin/codex"),
+        Client::ClaudeCode => directories::BaseDirs::new()
+            .ok_or(Fault::Missing)?
+            .home_dir()
+            .join(".local/bin/claude"),
+    };
+    let turn = rlq_engine::supervision::ClientTurn {
+        model,
+        port,
+        context,
+        prompt,
+    };
+    client
+        .protocol()
+        .ask_local(&source, turn, key, current)
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::Interrupted => Fault::Cancelled,
+            std::io::ErrorKind::NotFound => Fault::Missing,
+            _ => Fault::Restricted,
+        })
+}
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+fn launch(
+    _: Client,
+    _: &str,
+    _: u16,
+    _: u32,
+    _: &str,
+    _: &str,
+    _: &dyn Fn() -> bool,
+) -> Result<String> {
+    Err(Fault::Unsupported)
 }

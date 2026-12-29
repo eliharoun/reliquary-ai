@@ -130,3 +130,35 @@ pub(in crate::local::diagnostic) fn signed_scope(
     assert_eq!(original, local.entries()?);
     Ok(())
 }
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+#[ignore = "tests/contracts/serving.py supplies an ephemeral synthetic gateway"]
+fn signed_client_launch() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use std::{io::Read, os::unix::net::UnixStream};
+    let stream = UnixStream::connect(std::env::var_os("RLQ_CLIENT_CHANNEL").ok_or("channel")?)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut data = String::new();
+    stream.take(96).read_to_string(&mut data)?;
+    let mut words = data.split_ascii_whitespace();
+    let client = match words.next() {
+        Some("codex") => Client::Codex,
+        Some("claude") => Client::ClaudeCode,
+        _ => return Err("unknown fixture".into()),
+    };
+    let port = words.next().ok_or("port")?.parse()?;
+    let key = words.next().ok_or("key")?;
+    assert!(words.next().is_none());
+    let answer = launch(
+        client,
+        "sample",
+        port,
+        4096,
+        "Return the fixture marker.",
+        key,
+        &|| true,
+    )
+    .map_err(|_| "launch failed")?;
+    assert!(answer == "synthetic-route-ok");
+    Ok(())
+}

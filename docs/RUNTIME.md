@@ -561,12 +561,41 @@ and fingerprint before passing a borrowed key to the trusted launcher.
 A replacement file with identical bytes fails subsequent identity checks.
 The parent also checks that the original watcher process is still running
 in case an abrupt exit left the access file behind.
-The launcher must poll the supplied liveness check and stop the client on
+The launcher polls the supplied liveness check and stops the client on
 revocation. Returning from the launcher closes the owner pipe before the
 parent waits for the watcher to stop and remove its private files.
 
+On Apple silicon, `approve_prompt` consumes one review for one text turn.
+The consent hash covers the client identifier, team, version, length and
+SHA-256 of the entire signed executable. The launcher resolves only
+`/opt/homebrew/bin/codex` or `~/.local/bin/claude`, copies the file to a
+private directory and verifies the pinned digest during copying and again
+before enabling owner-only execution. An update requires fresh qualification.
+The offline check establishes byte identity with the qualified build. It
+does not check current certificate revocation. The runtime and protocol
+approval checks remain independent and mandatory.
+
+The fixed sandbox permits only the reviewed loopback port, the staged
+executable, required system data and a separate writable scratch directory.
+The prompt travels on stdin and the one-use credential in the child
+environment. The client receives no inherited environment or personal
+profile. The runner limits input to 64 KiB and output to 1 MiB, discards
+stderr, rejects replies containing the credential and allows 120 seconds
+for the client process. It stops the process group and removes the private
+tree before returning. Forced termination of the parent can leave temporary
+files. The client may write session data there during a turn.
+
+Run `python3 -B tests/contracts/serving.py` on a qualification Mac with both
+pinned builds. This separate trial uses system Developer ID trust services
+for each private copy, then tests the offline launcher against a synthetic
+gateway for each protocol. The trial does not authorize a release or exercise
+bundled inference. The runtime verifier still forbids Mach service lookup.
+On the development Mac that restriction prevented codesign from validating
+the signed clients. Qualify the runtime verifier with actual distribution
+images before relying on it for release.
+
 The public CLI and Mac gallery still offer previews only. Production use
-requires the trusted client launcher, front-end consent controls and
+requires front-end consent controls and
 independently qualified releases. Multi-model switching also needs a parent
 that coordinates the individual watchers.
 
