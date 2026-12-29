@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.1 • Stop runtime archive reuse when approval lapses · 29 December 2026
+
+D540 passed deterministic mid-copy cancellation, expiry and changed-authority checks, 62 actions tests (one ignored) and the engine fetch TLS fixture with inert archives. Combined D537–D540 checks exited 0 for formatting, policy, schema comparison, workspace and feature Clippy, build, cargo deny, portable archive, Homebrew syntax, language, diff and workspace tests (383 passed, 39 ignored). All acceptance gates remain pending.
+
 ## 1.11 • Invalidate direct download reviews on weak ETag changes · 29 December 2026
 
 D539 reproduced the stale weak validator issue. Direct HTTPS and range resume TLS tests passed with changed metadata and GET headers, stable weak tags with and without an independent hash and strong range resumes.

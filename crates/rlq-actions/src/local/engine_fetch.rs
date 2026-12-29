@@ -58,7 +58,14 @@ impl Prior {
     fn names(&self) -> Vec<String> {
         self.complete.keys().cloned().collect()
     }
-    fn copy(&self, path: &str, to: &Directory, name: &str, sha: &str) -> Result<bool> {
+    fn copy(
+        &self,
+        path: &str,
+        to: &Directory,
+        name: &str,
+        sha: &str,
+        current: &dyn Fn() -> Result<()>,
+    ) -> Result<bool> {
         let Some(stamp) = self.complete.get(path) else {
             return Ok(false);
         };
@@ -68,13 +75,60 @@ impl Prior {
         if Stamp::read(&source)? != *stamp {
             return Err(Fault::Changed);
         }
-        to.copy_private_data(name, source, stamp.len, sha)?;
+        guarded_reuse(to, name, source, stamp.len, sha, current)?;
         root.verify()?;
         if Stamp::read(&root.read_path(path)?)? != *stamp {
             return Err(Fault::Changed);
         }
         Ok(true)
     }
+}
+
+fn guarded_reuse(
+    to: &Directory,
+    name: &str,
+    source: std::fs::File,
+    size: u64,
+    sha: &str,
+    current: &dyn Fn() -> Result<()>,
+) -> Result<()> {
+    let refusal = std::cell::Cell::new(None);
+    to.copy_private_data_guarded(name, source, size, sha, &|| {
+        current().map_err(|reason| {
+            refusal.set(Some(reason));
+            Failure::io(ErrorKind::Interrupted)
+        })
+    })
+    .map_err(|error| refusal.take().unwrap_or_else(|| error.into()))
+}
+
+#[test]
+fn runtime_reuse_stops_during_copy() -> Result<()> {
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|_| Fault::Storage)?;
+    let name = format!("rlq-reuse-{}", Uuid::now_v7());
+    let dir = Directory::absolute(&root)?.mkdir(&name)?;
+    let bytes = vec![42; (8 << 20) + 1];
+    let sha = records::digest(&bytes);
+    dir.put_new("archive", &bytes)?;
+    let source = dir.read("archive")?;
+    let size = Stamp::read(&source)?.len;
+    for reason in [Fault::Expired, Fault::Cancelled, Fault::Changed] {
+        let stage = dir.mkdir(&Uuid::now_v7().to_string())?;
+        let result = guarded_reuse(&stage, "copy", dir.read("archive")?, size, &sha, &|| {
+            if let Some(file) = optional(stage.read("copy"))?
+                && Stamp::read(&file)?.len > 0
+            {
+                return Err(reason.clone());
+            }
+            Ok(())
+        });
+        assert_eq!(result, Err(reason));
+        let copied = Stamp::read(&stage.read("copy")?)?.len;
+        assert!(copied > 0 && copied < size);
+    }
+    std::fs::remove_dir_all(root.join(name)).map_err(|_| Fault::Storage)
 }
 
 pub(super) struct Fetch {
@@ -391,12 +445,6 @@ impl Context {
                 for (file, data) in entry.records() {
                     dest.put_new(file, data)?;
                 }
-                if prior.copy(&entry.path(), dest, &entry.name, &entry.sha256)? {
-                    continue;
-                }
-                let mut sink = dest.private_member(&entry.name, entry.bytes)?;
-                let mut failed = None;
-                let mut next_check = 0;
                 let transfer = || -> Result<()> {
                     current()?;
                     stage.verify().map_err(|_| Fault::Changed)?;
@@ -405,6 +453,12 @@ impl Context {
                     dest.require_local_write()?;
                     Ok(())
                 };
+                if prior.copy(&entry.path(), dest, &entry.name, &entry.sha256, &transfer)? {
+                    continue;
+                }
+                let mut sink = dest.private_member(&entry.name, entry.bytes)?;
+                let mut failed = None;
+                let mut next_check = 0;
                 let check_failure = std::cell::Cell::new(None);
                 let result = hub::llama_archive_guarded(
                     self.offline,
