@@ -451,18 +451,18 @@ pub fn portable_drill(path: &std::path::Path) -> Result<Drill> {
     export_path(path.to_str().ok_or(Fault::Invalid)?)?;
     let drive = rlq_vault::inventory_unconfirmed(path).map_err(evidence_error)?;
     let before = drive.recovery_ids();
-    let mut outcomes = Vec::new();
-    drive
-        .visit_checks(|entry, result| {
+    let matches = drive.visit_checks(|_, _| {}).map_err(evidence_error)?;
+    let outcomes = drive
+        .records()
+        .iter()
+        .map(|entry| {
             let mut row = RunCheck::failed(entry.pin.model.to_string());
-            if !entry.altered
-                && result.is_ok_and(|c| !c.report.identity_confirmed && c.integrity_matches())
-            {
+            if matches.contains(&row.model_id) {
                 row.status = RunStatus::IdentityUnconfirmed;
             }
-            outcomes.push(row);
+            row
         })
-        .map_err(evidence_error)?;
+        .collect();
     let after = drive.recovery_ids();
     drive.verify().map_err(evidence_error)?;
     Ok(Drill::offline_report(outcomes, before, after))

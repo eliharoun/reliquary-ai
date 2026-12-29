@@ -298,15 +298,43 @@ impl Connected {
         ensure(check.pin == entry.pin)?;
         Ok(check)
     }
-    /// The callback receives provisional results. Discard them all if the
-    /// inventory, control records or named vault change during the visit.
-    pub fn visit_checks(&self, mut visit: impl FnMut(&ListedRecord, Result<Check>)) -> Result<()> {
+    /// Callbacks are provisional. Only the returned IDs passed integrity and
+    /// the final file stamp check. Individual read errors exclude one ID.
+    /// An inventory or vault generation change invalidates the entire visit.
+    pub fn visit_checks(
+        &self,
+        mut visit: impl FnMut(&ListedRecord, Result<Check>),
+    ) -> Result<BTreeSet<String>> {
         self.verify()?;
+        let mut candidates = Vec::new();
         for entry in &self.records {
-            let result = self.read_entry(entry, |entry, _, path| Self::read_check(entry, path));
+            let result = self.fingerprint(entry).and_then(|expected| {
+                let check = self.bound_check(entry, expected)?;
+                if !entry.altered && check.integrity_matches() {
+                    candidates.push((entry, expected));
+                }
+                Ok(check)
+            });
             visit(entry, result);
         }
-        self.verify()
+        let mut matches = BTreeSet::new();
+        for (entry, expected) in candidates {
+            if self
+                .fingerprint(entry)
+                .is_ok_and(|current| current == expected)
+            {
+                matches.insert(entry.pin.model.to_string());
+            }
+        }
+        self.verify()?;
+        Ok(matches)
+    }
+    fn bound_check(&self, entry: &ListedRecord, expected: blake3::Hash) -> Result<Check> {
+        let check = self.read_entry(entry, |_, _, path| {
+            inspect_model_inner(path, Some(expected))
+        })?;
+        ensure(check.pin == entry.pin && !check.report.identity_confirmed)?;
+        Ok(check)
     }
     fn fingerprint(&self, entry: &ListedRecord) -> Result<blake3::Hash> {
         self.read_entry(entry, |entry, dir, _| {
@@ -329,11 +357,7 @@ impl Connected {
             .collect::<Result<Vec<_>>>()?;
         self.verify()?;
         for (entry, &expected) in self.records.iter().zip(&snapshots) {
-            let check = self.read_entry(entry, |_, _, path| {
-                inspect_model_inner(path, Some(expected))
-            })?;
-            ensure(check.pin == entry.pin && !check.report.identity_confirmed)?;
-            visit(entry, check);
+            visit(entry, self.bound_check(entry, expected)?);
         }
         for (entry, expected) in self.records.iter().zip(snapshots) {
             ensure(self.fingerprint(entry)? == expected)?;

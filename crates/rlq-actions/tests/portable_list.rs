@@ -137,6 +137,16 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     assert_eq!(q.status, Health::Unconfirmed);
     assert_eq!((q.unchanged, q.last_full), (None, None));
     let drill = |status: &str, kits: &str| -> Result<(), Box<dyn std::error::Error>> {
+        let mut visited = Vec::new();
+        let matches = rlq_vault::inventory_unconfirmed(&root)?.visit_checks(|entry, _| {
+            visited.push(entry.pin.model.to_string());
+        })?;
+        assert_eq!(visited, [id]);
+        if status == "identity_unconfirmed" {
+            assert_eq!(matches, std::collections::BTreeSet::from([id.to_owned()]));
+        } else {
+            assert!(matches.is_empty());
+        }
         let report = rlq_actions::portable_drill(&root).map_err(|_| "drill")?;
         assert!(report.offline && !report.isolation_verified && report.capability_passes == 0);
         assert_eq!(serde_json::json!(report.recovery_kit), kits);
@@ -157,6 +167,9 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     drill("identity_unconfirmed", "unverified")?;
     fs::rename(&kit, recovery.join("kit-private"))?;
     drill("identity_unconfirmed", "unreadable")?;
+    fs::remove_file(&payload)?;
+    drill("failed_verification", "unreadable")?;
+    assert!(!payload.exists());
     fs::write(&payload, vec![1; 65537])?;
     // Save-time facts do not depend on payload health.
     assert_eq!(
@@ -193,6 +206,22 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     assert!(observed.is_err());
     assert!(before.inspect(id)?.integrity_matches());
     drop(before);
+    // The drill keeps a row but must withdraw its provisional match even if
+    // a fresh read of the replacement would pass.
+    let before = rlq_vault::inventory_unconfirmed(&root)?;
+    let mut replaced = None;
+    let matches = before.visit_checks(|entry, check| {
+        assert_eq!(entry.pin.model.to_string(), id);
+        assert!(check.is_ok_and(|c| c.integrity_matches()));
+        replaced = Some(
+            fs::rename(&payload, root.join("drill-payload"))
+                .and_then(|()| fs::write(&payload, vec![0; 65537])),
+        );
+    })?;
+    replaced.ok_or("no provisional drill match")??;
+    assert!(matches.is_empty());
+    drop(before);
+    drill("identity_unconfirmed", "unreadable")?;
     let before = rlq_vault::inventory_unconfirmed(&root)?;
     fs::write(&copy, b"changed")?;
     drill("failed_verification", "unreadable")?;

@@ -341,7 +341,10 @@ The experimental Windows command `rlq --vault DRIVE check --drill` uses
 the connected inventory without a local trust profile. It rejects ambiguous
 IDs and unusable signed inventories before scanning. A changed inventory,
 descriptor, writer marker or journal invalidates the report. Read errors on
-individual payloads fail those rows. Windows accepts no runtime key or
+individual payloads fail those rows. Recheck payload and recovery file
+stamps after all full reads. If a file was replaced, even with identical
+bytes, mark its model `failed_verification` and retain unaffected rows.
+Windows accepts no runtime key or
 engine version for this check. An incomplete drill returns exit 6 even when
 all bytes match and the drive has no models eligible for execution.
 

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.9 • Recheck portable drill files after the last model read · 29 December 2026
+
+D664 Both portable tests passed on Apple silicon, including identical-byte replacement, missing and damaged files and a writer interruption. Workspace exited 0 with 582 passed and 65 ignored. Formatting, Clippy, dependency, policy, schema, language and diff checks passed. Full Windows cross-check exited 101 because aws-lc-sys could not find Windows C headers. Offline Windows all-target type checks for vault, actions and CLI with no default features exited 0. Native Windows execution, hardware and gates remain pending.
+
 ## 3.1 • Include signed runtime storage in Mac gallery plans · 29 December 2026
 
 D663 The initial worker rejected the new parity request. After implementation, standard, extended and CUDA fixture matrix, CLI planner, gallery and engine tests passed. Both native runtime modes and the final walkthrough reported success in the smoke log. The wrapper exit was not collected. Workspace exited 0 with 582 passed and 65 ignored. All 77 JS tests, builds, bundle tamper test, formatting, Clippy, dependency, schema, policy, language and diff checks passed. Hardware, remote CI and gates remain pending.
