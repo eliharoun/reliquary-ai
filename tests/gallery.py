@@ -164,6 +164,20 @@ with tempfile.TemporaryDirectory() as tmp:
             not report["independence_confirmed"] and report["copy_counts"][0]["at_risk"]
         )
         payload = next((root / "Travel").rglob("weights.bin"))
+        file.write_bytes(b"another model")
+        approve(send("save", folder=str(source), name="willow"))
+        send("copyall", target=other, model=model, error="INVALID_INPUT")
+        send("verifyall", target=drive, error="INVALID_INPUT")
+        batch = send("copyall", target=other)
+        assert sorted(i["backup"]["mode"] for i in batch["batch"]) == ["create", "verified"]
+        assert all(i["backup"]["same_volume"] for i in batch["batch"])
+        send("cancel")
+        send("approve", hash=batch["plan_hash"], error="PLAN_USED")
+        def states():
+            return sorted(i["backup"] for i in send("verifyall", target=other)["backup_checks"])
+        assert states() == ["missing", "verified"]
+        approve(send("copyall", target=other))
+        assert states() == ["verified", "verified"]
         folder = payload.parent.parent
         indexes = [folder / "repair" / name for name in ("index.bin", "index.copy.bin")]
         saved = [path.read_bytes() for path in indexes]

@@ -118,6 +118,12 @@ enum Request {
     Repair {
         model: String,
     },
+    Copyall {
+        target: String,
+    },
+    Verifyall {
+        target: String,
+    },
     Copy {
         model: String,
         target: String,
@@ -395,6 +401,20 @@ impl Session {
                 return self.present(review);
             }
             Request::Repair { model } => (self.current()?, Input::Check { model }),
+            Request::Copyall { target } => (
+                self.current()?,
+                Input::CopyAll {
+                    to: self
+                        .path(&target)?
+                        .into_os_string()
+                        .into_string()
+                        .map_err(|_| Fault::Invalid)?,
+                },
+            ),
+            Request::Verifyall { target } => {
+                self.path(&target)?;
+                return Ok(json!(self.current()?.verify_backup(None, &target)?));
+            }
             Request::Copy {
                 model,
                 target,

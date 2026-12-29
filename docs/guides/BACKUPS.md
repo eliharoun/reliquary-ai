@@ -52,7 +52,11 @@ entries cannot confirm that a separate backup is healthy.
 
 In the gallery, choose **Make a backup**, select the vault on your second drive and review the plan. After copying, choose **Check both copies**. For CLI commands to create the destination and copy one model, see [Verify and back up](../MODEL-DOWNLOADS.md#verify-and-back-up).
 
+To copy every saved model, open your source vault and go to **Drives → Manage → Back up all models**. Choose a different vault. Review each proposed action and the space required. Filters do not limit the list. Trash and local preferences stay behind. If the plan includes repairs, keep an untouched copy before approving. An interruption can leave some models copied. Review a fresh plan to continue.
+
 ## Verify both copies
+
+Choose **Check all backups** after copying or from **Drives → Manage** on the source vault. Select the backup vault. The report lists the result for each pair and whether both vaults share storage.
 
 To check a backup now, find the destination ID with `rlq vault list`. Run
 `rlq list MODEL --verify-backup VAULT_ID` from the source vault. Omit MODEL

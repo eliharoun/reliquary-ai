@@ -30,6 +30,7 @@ impl DesktopReview {
             | Input::Create { .. }
             | Input::Register
             | Input::Check { .. }
+            | Input::CopyAll { .. }
             | Input::Copy { .. } => true,
             Input::Add {
                 kind, item: None, ..

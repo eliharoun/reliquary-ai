@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.8 • Review and verify all model backups in the gallery · 29 December 2026
+
+D538 passed nine Node tests and the worker protocol including a canceled batch and an existing copy. The native macOS gallery copied and verified five disposable models and reported shared storage. Independent media trials remain pending. See [Backups](guides/BACKUPS.md).
+
 ## 1.4 • Exercise Windows exclusive files and lock lifetime · 29 December 2026
 
 D537 passed cross-target Windows MSVC Clippy for all rlq-vault targets, format and policy. Native Windows tests are pending. Product writes remain disabled pending safe ACL and promotion support.

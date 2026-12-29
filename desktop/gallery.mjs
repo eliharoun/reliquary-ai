@@ -736,11 +736,14 @@ async function inspect(m) {
     ),
   )
 }
+function backupSource(m) {
+  return m ? modelInfo(m) : el('div', '', fact(w.source, driveInfo(active)), el('p', '', w.batchScope))
+}
 function destinations(m, kind = 'backup', donor) {
   const options = drives.filter((d) => d.free != null && d !== active && d !== donor)
   let choice
   const selected = primary(
-    kind === 'verify' ? w.verify : kind === 'donor' ? w.spare : w.reviewCopy,
+    kind === 'verify' ? (m ? w.verify : w.verifyAll) : kind === 'donor' ? w.spare : w.reviewCopy,
     () => {
       if (choice) proceed(choice)
     },
@@ -774,11 +777,12 @@ function destinations(m, kind = 'backup', donor) {
   const proceed = (d) => {
     if (kind === 'verify') return verifyReview(m, d)
     if (kind === 'donor') return destinations(m, 'spare', d)
+    if (!m) return plan('copyall', { target: d.id }, null, d)
     plan('copy', { model: m.id, target: d.id, ...(donor ? { donor: donor.id } : {}) }, m, d, donor)
   }
   sheet(
-    w[kind],
-    modelInfo(m),
+    m ? w[kind] : kind === 'verify' ? w.verifyAll : w.backupAll,
+    backupSource(m),
     donor ? fact(w.donor, driveInfo(donor)) : null,
     options.length
       ? el('p', '', kind === 'backup' ? w.pickHint : w.pick)
@@ -802,13 +806,14 @@ function destinations(m, kind = 'backup', donor) {
 }
 function verifyReview(m, d) {
   sheet(
-    w.verify,
-    modelInfo(m),
+    m ? w.verify : w.verifyAll,
+    backupSource(m),
     fact(w.destination, driveInfo(d)),
-    el('p', '', w.readBoth),
+    el('p', '', m ? w.readBoth : w.batchRead),
     actions(
       close(),
-      primary(w.verify, async () => {
+      primary(m ? w.verify : w.verifyAll, async () => {
+        if (!m) return verifyAll(d)
         const r = await request('verify', { model: m.id, target: d.id }, w.backupWorking)
         if (!r) return
         const row = r.backup_checks.find((c) => c.model_id === m.id)
@@ -835,6 +840,32 @@ function verifyReview(m, d) {
         )
       }),
     ),
+  )
+}
+async function verifyAll(d) {
+  const r = await request('verifyall', { target: d.id }, w.backupWorking)
+  if (!r) return
+  const names = new Map(collection.models.map((m) => [m.id, m.name]))
+  const rows = r.backup_checks
+  const passed = rows.filter((c) => c.source === 'verified' && c.backup === 'verified').length
+  const result = format('batchResult', { passed, total: rows.length })
+  sheet(
+    w.report,
+    fact(w.source, driveInfo(active)),
+    fact(w.destination, driveInfo(d)),
+    passed && passed === rows.length ? success(result) : warning(result),
+    r.same_volume || r.shared_backing_detected
+      ? warning(w.same)
+      : r.independence_confirmed ? el('p', '', w.independent) : warning(w.uncertain),
+    ...rows.map((c) => el(
+      'section', 'backupRow',
+      el('h3', '', safe(names.get(c.model_id) || c.model_id)),
+      fact(w.identity, c.model_id),
+      fact(w.source, w[c.source] || w.unknown),
+      fact(w.target, w[c.backup] || w.unknown),
+    )),
+    raw(w.technical, r),
+    actions(close()),
   )
 }
 function exportRecords(m) {
@@ -948,13 +979,14 @@ async function plan(op, fields, m, d, donor, edit) {
     plannedFiles.some((f) => f.path === 'tokenizer_config.json' && f.size <= 1048576)
   const missing = remote?.missing.filter((key) => key !== 'template' || !pendingTemplate)
   const b = p.backup
-  const title =
+  const batch = p.batch
+  const title = batch ? format('batchReview', { count: batch.length }) :
     b?.mode === 'create'
       ? format('whereCopy', { name: m.name, drive: label(d) })
       : b
         ? w['copy_' + b.mode]
         : w[op + 'Review'] || w[op]
-  const caption = p.network
+  const caption = batch ? w.batchApply : p.network
     ? format(remote?.reuse ? 'reuseOn' : 'downloadTo', { drive: label(active) })
     : saving
       ? format('start', { drive: label(active) })
@@ -980,7 +1012,7 @@ async function plan(op, fields, m, d, donor, edit) {
         ? w.downloading
         : saving
           ? w.saveWorking
-          : b?.mode === 'create'
+          : batch || b?.mode === 'create'
             ? w.copyWorking
             : w.working,
     )
@@ -989,19 +1021,19 @@ async function plan(op, fields, m, d, donor, edit) {
     if (!out) return
     const target = ['create', 'register'].includes(op) ? out.vault_id : active.id
     const finish = async () => {
-      const keep = m && target === active?.id
+      const keep = (m || batch) && target === active?.id
       if (!keep) {
         query = ''
         filters = {}
       }
       await reload(target, keep ? page : 'models')
-      if (keep)
+      if (keep && m)
         main.querySelectorAll('.tile').forEach((node) => {
           if (node.dataset.id === m.id) node.querySelector('.model')?.focus({ preventScroll: true })
         })
     }
     sheet(
-      saving
+      batch ? w.batchDone : saving
         ? format('savedOk', { drive: label(active) })
         : b?.mode === 'create'
           ? format('copiedOk', { drive: label(d) })
@@ -1014,15 +1046,25 @@ async function plan(op, fields, m, d, donor, edit) {
       exporting ? fact(w.identityDigest, out.identity_sha256) : null,
       exporting ? el('p', 'recordReminder', w.keepReference) : null,
       retained ? warning(retained) : null,
-      b ? el('p', '', w.copyDone) : null,
+      b || batch ? el('p', '', w.copyDone) : null,
       raw(w.technical, out),
-      actions(button(w.done, dismiss), b ? primary(w.verify, () => verifyReview(m, d)) : null),
+      actions(button(w.done, dismiss), b || batch ? primary(batch ? w.verifyAll : w.verify, () => verifyReview(m, d)) : null),
     )
     afterReceipt = finish
   })
   sheet(
     title,
-    m ? modelInfo(m) : null,
+    m || batch ? backupSource(m) : null,
+    batch ? warning(batch.some(({ backup }) => backup.same_volume || backup.shared_backing_detected)
+      ? w.same : w.uncertain) : null,
+    batch?.some(({ backup }) => ['repair', 'reconcile'].includes(backup.mode))
+      ? warning(w.repairRisk) : null,
+    ...(batch || []).map(({ model, backup, copy_bytes }) => el(
+      'section', 'backupRow',
+      el('h3', '', safe(model.name)),
+      fact(w.identity, model.id),
+      fact(w['copy_' + backup.mode], bytes(copy_bytes)),
+    )),
     fields.name ? fact(w.name, fields.name) : null,
     exporting ? el('p', '', w.recordScope) : null,
     exporting ? warning(p.evidence_storage === 'unconfirmed' ? w.uncertain : w.same) : null,

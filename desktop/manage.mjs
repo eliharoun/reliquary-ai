@@ -22,6 +22,12 @@ function manageDrive(d) {
             'drive',
           )
         : null,
+      current && connected && collection.models.length
+        ? button(w.backupAll, () => destinations(null), 'backupAll', 'layers')
+        : null,
+      current && connected && collection.models.length
+        ? button(w.verifyAll, () => destinations(null, 'verify'), 'verifyAll', 'check')
+        : null,
       current && collection.organizer
         ? button(w.rename, () => editLabel(), 'renameDrive', 'edit')
         : null,
