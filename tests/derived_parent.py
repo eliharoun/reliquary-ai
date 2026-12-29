@@ -5,9 +5,11 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
-from shrink import gguf
+from fit import text
+from shrink import calibrated_candidate, gguf
 
 
 def exercise(root):
@@ -27,19 +29,25 @@ def exercise(root):
     key.touch(mode=0o600)
     key.write_bytes(seed)
 
-    def call(*args, code=0, plain=False):
+    def call(*args, code=0, plain=False, error=None):
         result = subprocess.run(["target/debug/rlq", "--plain" if plain else "--json", "--vault",drive,*args],
             env=dict(RELIQUARY_HOME=str(state),RELIQUARY_OFFLINE="1"),capture_output=True,timeout=30)
         assert result.returncode == code, (args,result.returncode,result.stdout[:400],result.stderr[:200])
         if plain:
             return result.stdout
-        return json.loads(result.stdout).get("data")
+        reply = json.loads(result.stdout)
+        if error:
+            assert reply["error"]["code"] == error and "data" not in reply
+        return reply.get("data")
 
     drive_id = call("vault","create","--yes")["vault_id"]
-    def archive(name, tag, token="one", card=b"card"):
+    shape = (64, 32)
+    def archive(name, tag, token="one", card=b"card", *, weights=None):
         source = root/name
         source.mkdir()
-        (source/"model.gguf").write_bytes(gguf("weights",tag,attention=True,shape=(64,1),token=token))
+        if weights is None:
+            weights = gguf("weights",tag,attention=True,shape=shape,token=token)
+        (source/"model.gguf").write_bytes(weights)
         (source/"README.md").write_bytes(card)
         (source/"LICENSE").write_bytes(b"licence")
         call("add",source,"--yes")
@@ -158,6 +166,61 @@ def exercise(root):
                 send("UNSUPPORTED", child=record["id"])
             send("DAMAGED")
         print("Gallery derived candidate selection, parent binding and damage checks passed")
+
+    # A signed relationship permits only the exact writer annotations.
+    # Sign otherwise intact children independently so bad metadata cannot be
+    # mistaken for a failed digest, stale pin or damaged repair record.
+    sample = gguf("weights", 2, attention=True, shape=shape, token="one")
+    calibrated = calibrated_candidate(sample, 3, name="weights")
+    def changed(key, old, new):
+        prefix = text("quantize.imatrix." + key)
+        assert calibrated.count(prefix + old) == 1
+        return calibrated.replace(prefix + old, prefix + new)
+    def count(n, tag=4):
+        return struct.pack("<II", tag, n)
+    cases = {
+        "calibrated": calibrated,
+        "zeroentries": changed("entries_count", count(1), count(0)),
+        "extraentries": changed("entries_count", count(1), count(2)),
+        "zerochunks": changed("chunks_count", count(3), count(0)),
+        "hugechunks": changed("chunks_count", count(3), count(1 << 31)),
+        "signedchunks": changed("chunks_count", count(3), count(3, 5)),
+        "dataset": changed("dataset", struct.pack("<I", 8) + text("x"), struct.pack("<I", 8) + text("y")),
+    }
+    signed = {}
+    for name, data in cases.items():
+        directory, record = archive(name, 2, weights=data)
+        seal(directory, record)
+        signed[name] = record
+    valid = signed["calibrated"]
+    standalone = root/"standalone"
+    standalone.mkdir()
+    (standalone/"model.gguf").write_bytes(calibrated)
+    before = {p:p.stat().st_mtime_ns for p in root.rglob("*")}
+    call(*args[:-2], "--check-output", standalone, "--dry-run", code=2, error="UNSUPPORTED")
+    report = call(*args[:-1], valid["id"], "--dry-run")
+    candidate = report["candidate"]
+    assert report["parent_content_id"] == parent["content_id"]
+    assert report["output_bytes"] == len(calibrated)
+    assert candidate["sha256"] == sha256(calibrated).hexdigest()
+    assert candidate["derived_model_id"] == valid["id"]
+    assert candidate["projected_content_id"] == valid["content_id"]
+    assert not any([report["execution"], report["quantizer_verified"], report["conversion_kit_verified"],
+                    candidate["measured"], candidate["estimate"]["qualified"]])
+    for name, record in signed.items():
+        if name != "calibrated":
+            call(*args[:-1], record["id"], "--dry-run", code=2, error="UNSUPPORTED")
+    assert before == {p:p.stat().st_mtime_ns for p in root.rglob("*")}
+    if desktop:
+        calibrated_request = dict(request, child=valid["id"])
+        with gallery(root, calibrated_request) as (send, worker):
+            assert dict(id=valid["id"], content_id=valid["content_id"]) in worker(query)["children"]
+            matches(send(), report, calibrated_request, valid)
+            send("UNSUPPORTED", op="shrinkfolder", omit="child", folder=str(standalone))
+            for name, record in signed.items():
+                if name != "calibrated":
+                    send("UNSUPPORTED", child=record["id"])
+    print("Calibrated child comparison, typed counts, dataset and standalone refusals passed")
     print("Derived parent, retained evidence, metadata, damage and read-only checks passed")
 
 

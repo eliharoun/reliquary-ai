@@ -52,6 +52,11 @@ struct Tensor {
     tag: u32,
     bytes: u64,
 }
+enum Comparison<'a> {
+    Ordinary,
+    Calibrated(&'a MatrixSummary),
+    Saved,
+}
 #[derive(Default)]
 pub struct QuantizationLayout {
     parts: std::collections::BTreeSet<u64>,
@@ -68,6 +73,8 @@ pub struct QuantizationLayout {
 pub struct ShrinkHeaders {
     fields: BTreeMap<String, [u8; 32]>,
     file_type: Option<[u8; 32]>,
+    matrix_entries: Option<u32>,
+    matrix_chunks: Option<u32>,
     key_bytes: usize,
     header_bytes: u64,
     standard: Packing,
@@ -127,7 +134,28 @@ impl ShrinkHeaders {
         self.explicit.add(minimum, 8)
     }
 
-    pub(super) fn metadata(&mut self, key: &str, hash: [u8; 32], bytes: u64) -> Result<()> {
+    fn has_matrix(&self) -> bool {
+        self.fields
+            .keys()
+            .any(|k| k.starts_with("quantize.imatrix."))
+    }
+
+    pub(super) fn metadata(
+        &mut self,
+        key: &str,
+        hash: [u8; 32],
+        bytes: u64,
+        value: &Value,
+    ) -> Result<()> {
+        // Retain the numeric candidates without changing the ordinary GGUF
+        // reader. Only the raw type-and-value digest authenticates their type.
+        if let Value::Number(n) = value {
+            match key {
+                "quantize.imatrix.entries_count" => self.matrix_entries = u32::try_from(*n).ok(),
+                "quantize.imatrix.chunks_count" => self.matrix_chunks = u32::try_from(*n).ok(),
+                _ => {}
+            }
+        }
         if key == "general.file_type" {
             self.file_type = Some(hash);
             return Ok(());
@@ -238,7 +266,17 @@ impl QuantizationLayout {
     }
 
     pub fn check_output(&self, reader: impl Read + Seek) -> Result<Facts> {
-        self.compare_output(reader, None).map(|(facts, _)| facts)
+        self.compare_output(reader, Comparison::Ordinary)
+            .map(|(facts, _)| facts)
+    }
+
+    /// Compare a signed derived file whose original matrix is not available.
+    /// Its declared counts are checked for consistency only. They establish
+    /// neither a matrix identity nor evidence of a particular conversion.
+    pub fn check_saved_output(&self, reader: impl Read + Seek) -> Result<Facts> {
+        check(!self.headers.has_matrix())?;
+        self.compare_output(reader, Comparison::Saved)
+            .map(|(facts, _)| facts)
     }
 
     /// For a supervised run using the private matrix projection only.
@@ -266,19 +304,15 @@ impl QuantizationLayout {
                 && summary.entries == summary.matched_tensors
                 && summary.chunk_size > 0
                 && (1..=i32::MAX as u32).contains(&summary.chunk_count)
-                && !self
-                    .headers
-                    .fields
-                    .keys()
-                    .any(|key| key.starts_with("quantize.imatrix.")),
+                && !self.headers.has_matrix(),
         )?;
-        self.compare_output(reader, Some(summary))
+        self.compare_output(reader, Comparison::Calibrated(summary))
     }
 
     fn compare_output(
         &self,
         reader: impl Read + Seek,
-        calibration: Option<&MatrixSummary>,
+        comparison: Comparison<'_>,
     ) -> Result<(Facts, u64)> {
         check(
             self.expected_parts == Some(self.parts.len() as u64)
@@ -288,7 +322,25 @@ impl QuantizationLayout {
         )?;
         let mut result = Self::default();
         let (facts, _) = parse_gguf(reader, |_| {}, Some(&mut result), None)?;
-        if let Some(summary) = calibration {
+        let counts = match comparison {
+            Comparison::Calibrated(summary) => Some((
+                u32::try_from(summary.entries).map_err(|_| Error::Limit)?,
+                summary.chunk_count,
+            )),
+            Comparison::Saved if result.headers.has_matrix() => {
+                let entries = result.headers.matrix_entries.ok_or(Error::Invalid)?;
+                let chunks = result.headers.matrix_chunks.ok_or(Error::Invalid)?;
+                check(
+                    !self.split_metadata
+                        && self.expected_parts == Some(1)
+                        && (1..=self.count()).contains(&(entries as usize))
+                        && (1..=i32::MAX as u32).contains(&chunks),
+                )?;
+                Some((entries, chunks))
+            }
+            _ => None,
+        };
+        if let Some((entries, chunks)) = counts {
             check(facts.quantization_version == Some(2))?;
             // Match Header's digest over the raw GGUF type and value. Only
             // remove these four fields before the ordinary exact comparison.
@@ -310,15 +362,11 @@ impl QuantizationLayout {
             // The pinned writer forces the F16 file-type marker for target
             // size, independent of the per-tensor encodings checked below.
             check(result.headers.file_type == Some(integer(1)))?;
-            let entries = u32::try_from(summary.entries).map_err(|_| Error::Limit)?;
             for (key, expected) in [
                 ("quantize.imatrix.file", string("imatrix.gguf")),
                 ("quantize.imatrix.dataset", string("x")),
                 ("quantize.imatrix.entries_count", integer(entries)),
-                (
-                    "quantize.imatrix.chunks_count",
-                    integer(summary.chunk_count),
-                ),
+                ("quantize.imatrix.chunks_count", integer(chunks)),
             ] {
                 check(result.headers.fields.remove(key) == Some(expected))?;
             }
@@ -473,6 +521,63 @@ mod tests {
     }
 
     #[test]
+    fn saved_output_preserves_ordinary_and_checked_matrix_paths() -> Result<()> {
+        let (summary, mut fields) = calibration();
+        let source = [("a", 1), ("b", 1)];
+        let (parent, _) = QuantizationLayout::default().add_parent(mixed(&source, None, 2))?;
+        let output =
+            |extra: &[(&str, Vec<u8>)]| with_metadata(&[("a", 2), ("b", 1)], None, 2, None, extra);
+        parent.check_saved_output(output(&[]))?;
+        parent.check_saved_output(output(&fields))?;
+        assert!(parent.check_output(output(&fields)).is_err());
+        for (key, value) in &fields {
+            let mut partial = fields.clone();
+            partial.retain(|(k, _)| k != key);
+            assert!(parent.check_saved_output(output(&partial)).is_err());
+            for replacement in [
+                tagged_int(4, 0),
+                tagged_int(5, 1),
+                tagged_int(4, u32::MAX),
+                tagged_text("unsafe"),
+                [2, 0, 0, 0, 1, 0].to_vec(),
+            ] {
+                partial.push((key, replacement));
+                assert!(parent.check_saved_output(output(&partial)).is_err());
+                partial.pop();
+            }
+            if key.starts_with("quantize.imatrix.") {
+                let (dirty, _) = QuantizationLayout::default().add_parent(with_metadata(
+                    &source,
+                    None,
+                    2,
+                    None,
+                    &[(key, value.clone())],
+                ))?;
+                assert!(dirty.check_saved_output(output(&fields)).is_err());
+            }
+        }
+        let mut corrupted = output(&fields);
+        *corrupted.get_mut().last_mut().ok_or(Error::Invalid)? = 1;
+        assert!(parent.check_saved_output(corrupted).is_err());
+        fields.retain(|(k, _)| !k.ends_with("_count"));
+        fields.push((
+            "quantize.imatrix.chunks_count",
+            tagged_int(4, i32::MAX as u32),
+        ));
+        fields.push(("quantize.imatrix.entries_count", tagged_int(4, 2)));
+        parent.check_saved_output(output(&fields))?;
+        assert!(
+            parent
+                .check_calibrated_output(output(&fields), &summary)
+                .is_err()
+        );
+        fields.pop();
+        fields.push(("quantize.imatrix.entries_count", tagged_int(4, 3)));
+        assert!(parent.check_saved_output(output(&fields)).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn calibrated_output_requires_exact_typed_annotations() -> Result<()> {
         let (summary, mut fields) = calibration();
         let source = [("model", 1), ("unchanged", 1)];
@@ -534,6 +639,7 @@ mod tests {
         ] {
             let mut extra = fields.clone();
             extra.push((key, tagged_text("imatrix.gguf")));
+            assert!(parent.check_saved_output(output(&extra)).is_err());
             assert!(
                 parent
                     .check_calibrated_output(output(&extra), &summary)
@@ -549,6 +655,7 @@ mod tests {
             std::slice::from_ref(&annotation),
         ))?;
         fields.push(annotation);
+        assert!(marked.check_saved_output(output(&fields)).is_err());
         assert!(
             marked
                 .check_calibrated_output(output(&fields), &summary)
@@ -570,6 +677,7 @@ mod tests {
             with_metadata(&[("a", 1), ("b", 1)], None, 2, None, &fields),
             with_metadata(&[("a", 2), ("other", 1)], None, 2, None, &fields),
         ] {
+            assert!(parent.check_saved_output(bad.clone()).is_err());
             assert!(parent.check_calibrated_output(bad, &summary).is_err());
         }
         let mut altered = make(2);
@@ -577,6 +685,8 @@ mod tests {
         assert!(parent.check_calibrated_output(altered, &summary).is_err());
         let (first, _) = QuantizationLayout::default().add_parent(file(&["a"], Some(0), 1, 2))?;
         let (merged, _) = first.add_parent(file(&["b"], Some(1), 1, 2))?;
+        merged.check_saved_output(mixed(&[("a", 2), ("b", 1)], None, 2))?;
+        assert!(merged.check_saved_output(make(2)).is_err());
         assert!(merged.check_calibrated_output(make(2), &summary).is_err());
         let split = |n: u16| {
             let mut value = 2u32.to_le_bytes().to_vec();
@@ -591,6 +701,7 @@ mod tests {
             &[("split.no", split(0)), ("split.count", split(1))],
         ))?;
         single.check_output(mixed(&[("a", 2), ("b", 1)], None, 2))?;
+        assert!(single.check_saved_output(make(2)).is_err());
         assert!(single.check_calibrated_output(make(2), &summary).is_err());
         for (entries, matched_tensors, chunk_count) in [
             (0, 0, 3),

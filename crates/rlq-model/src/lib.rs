@@ -440,7 +440,7 @@ fn parse_gguf_shapes(
         let value = h.value(&key, fields.iter().any(|f| key.ends_with(f)))?;
         if let Some(headers) = tracked {
             let hash = h.capture.take().ok_or(Error::Invalid)?.finalize().into();
-            headers.metadata(&key, hash, h.position - pair_start)?;
+            headers.metadata(&key, hash, h.position - pair_start, &value)?;
         }
         meta.insert(key, value);
     }

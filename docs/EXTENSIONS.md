@@ -341,6 +341,16 @@ Require one ready GGUF entry files/model.gguf with a positive length within that
 
 The CLI `shrink PARENT --check-derived CHILD --dry-run` and the offline Mac gallery’s saved version check compare two locally confirmed, intact models under the same vault generation. Require distinct model IDs, the exact signed parent content ID and the parent's licence metadata with automated sharing disabled. Retain every licence and card entry including its size, role and publisher evidence. Compare the candidate bytes with the original GGUF tensor layout and the projected content ID with the signed child. Recheck both pinned snapshots before returning candidate.derived_model_id. Use the same hypothetical fresh-seal budget and context limits as --check-output. The two input options are mutually exclusive and cannot be combined with tool selection. This is a consistency check only. It cannot attest the reported tool, target invocation, quality or execution.
 
+When the signed child carries calibration annotations, require the same
+four typed fields as the supervised writer, including the fixed file and
+dataset markers, the F16 file type and quantization version 2. Only a
+single unsplit parent without calibration annotations is eligible. Require
+a positive entry count within the parent tensor count and a positive chunk
+count within the signed 32-bit range. These bounded counts describe the
+saved output only. The original matrix is unavailable during this check.
+The supervised writer still compares both counts with the independently
+checked matrix. Never use the saved-child rule for a standalone folder.
+
 ### 3.7–3.8 Language and usability
 
 The owner removed the second-language requirement in D98. English is the only supported language. Keep catalogue changes separate from product behaviour. Test fallback, plurals, dates, compact widths, safe substitution and screen readers. Use a pseudo-locale before human review. Run the five-person acceptance exercise and revise every confusing message. An optional Stage 3 desktop preview may show My models, Save, Drives and Check using the same actions if explicitly prioritised. It cannot replace the keyboard flow, delay the gate or claim F43. Full desktop delivery remains Stage 5.

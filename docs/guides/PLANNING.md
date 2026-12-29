@@ -420,3 +420,10 @@ the signed parent reference, retained licence and card evidence, and the
 same tensor and budget constraints as a candidate folder. The space
 estimate assumes a fresh seal. A match cannot establish which tool ran
 or whether the result works well. Nothing is launched or written.
+
+If both entries share a name, use their model IDs. The saved version
+check can also read the calibration details in a signed model without
+opening the original calibration data. It checks the recorded counts
+and file markers. It cannot confirm which data the tool used. Keep the
+model in the vault for this check. Using `--check-output` on a copy in
+a folder loses the signed link to the parent.

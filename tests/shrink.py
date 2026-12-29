@@ -36,6 +36,23 @@ def gguf(name, tag=1, shard=None, attention=False, unusual=False, shape=(32,1), 
         data+=text("aux")+struct.pack("<IQIQ",1,1,0,size)
     return data+bytes(-len(data)%32+size)+(struct.pack("<f",aux) if aux is not None else b"")
 
+def calibrated_candidate(sample, chunks, *, name="example"):
+    """Add the five typed fields emitted for a single target-size output."""
+    descriptor = sample.index(text(name))
+    header = bytearray(sample[:descriptor])
+    pairs, = struct.unpack_from("<Q", header, 16)
+    struct.pack_into("<Q", header, 16, pairs + 5)
+    # Target-size chooses individual tensor encodings while reporting F16.
+    header += text("general.file_type") + struct.pack("<II", 4, 1)
+    for key, value in (("file", "imatrix.gguf"), ("dataset", "x")):
+        header += text("quantize.imatrix." + key) + struct.pack("<I", 8) + text(value)
+    for key, value in (("entries_count", 1), ("chunks_count", chunks)):
+        header += text("quantize.imatrix." + key) + struct.pack("<II", 4, value)
+    end = descriptor + len(text(name)) + struct.calcsize("<IQQIQ")
+    header += sample[descriptor:end]
+    return bytes(header) + bytes(-len(header) % 32) + sample[end + (-end % 32):]
+
+
 def merged(names, token, alignment=32):
     # A real single-file candidate for the complete set of 32-wide F16
     # shards. Keep one copy of shared metadata and no split keys.

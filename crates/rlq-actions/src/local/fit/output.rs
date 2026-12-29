@@ -199,9 +199,14 @@ pub(super) fn review(
     if stamp.len < minimum || stamp.len > ceiling {
         return Err(Fault::Unsupported);
     }
-    let facts = layout
-        .check_output(&mut *file)
-        .map_err(|_| Fault::Unsupported)?;
+    // Only the authenticated parent/child path may compare the saved
+    // writer annotations. Never retry a failed folder check as a seal.
+    let facts = if derived.is_some() {
+        layout.check_saved_output(&mut *file)
+    } else {
+        layout.check_output(&mut *file)
+    }
+    .map_err(|_| Fault::Unsupported)?;
     if rlq_model::role(NAME, Some(&facts)) != Role::Weights || Stamp::read(file)? != stamp {
         return Err(Fault::Changed);
     }

@@ -7,28 +7,9 @@ import json
 import os
 import shutil
 import stat
-import struct
 import subprocess
 import tarfile
 from uuid import UUID
-
-
-def calibrated_candidate(sample, chunks):
-    """Add the five typed fields emitted for a single target-size output."""
-    from fit import text
-    descriptor = sample.index(text("example"))
-    header = bytearray(sample[:descriptor])
-    pairs, = struct.unpack_from("<Q", header, 16)
-    struct.pack_into("<Q", header, 16, pairs + 5)
-    # Target-size chooses individual tensor encodings while reporting F16.
-    header += text("general.file_type") + struct.pack("<II", 4, 1)
-    for key, value in (("file", "imatrix.gguf"), ("dataset", "x")):
-        header += text("quantize.imatrix." + key) + struct.pack("<I", 8) + text(value)
-    for key, value in (("entries_count", 1), ("chunks_count", chunks)):
-        header += text("quantize.imatrix." + key) + struct.pack("<II", 4, value)
-    end = descriptor + len(text("example")) + struct.calcsize("<IQQIQ")
-    header += sample[descriptor:end]
-    return bytes(header) + bytes(-len(header) % 32) + sample[end + (-end % 32):]
 
 
 def sizing_reviews(root, vault, public, proof, parent_id, folder, sanitized, candidate, gallery, plain):
@@ -434,7 +415,7 @@ tasks:
     mixed = run("check","--drill","--verify-key",public,"--engine-version","v1.9.0",code=6)
     assert sorted(row["status"] for row in mixed["outcomes"])==["archive_only","runtime_checks_pending"]
     assert [row["runtime"] for row in mixed["outcomes"] if "runtime" in row]==[pin]
-    from shrink import gguf
+    from shrink import calibrated_candidate, gguf
     parent = root/"parent"
     parent.mkdir()
     shape = (32, 64)
@@ -620,6 +601,27 @@ tasks:
         derive = dict(env, HOME=str(clone), RELIQUARY_HOME=str(profile), RLQ_STAGE_CHANGE="derive",
                       RLQ_STAGE_INPUT=stage_inputs(proof["release"], copied, profile, copied_matrix))
         assert b"1 passed" in subprocess.check_output(stage, env=derive, timeout=60, close_fds=True)
+        child_copy, = (entry for entry in parent_copy.parent.iterdir() if entry != parent_copy)
+        child = json.loads((child_copy/"model.json").read_bytes())
+        # The copied catalogue is correctly bound to the original path.
+        # Use a separate read-only reviewer with only the two actual pins.
+        reviewer = clone/"reader"
+        reviewer.mkdir(mode=0o700)
+        for model in (parent_id, child["id"]):
+            pin, = profile.glob("*-" + model + ".pin")
+            shutil.copy2(pin, reviewer/pin.name)
+        # Select by ID because both versions share the same parent slug.
+        review = subprocess.run([
+            "target/debug/rlq", "--json", "--vault", copied, "shrink", parent_id,
+            "--check-derived", child["id"], "--context", "512", "--on", "4GB", "--dry-run",
+        ], env=dict(HOME=str(clone), RELIQUARY_HOME=str(reviewer), RELIQUARY_OFFLINE="1"),
+            timeout=30, capture_output=True)
+        assert review.returncode == 0, (review.stdout[:400], review.stderr[:200])
+        reviewed = json.loads(review.stdout)["data"]
+        assert reviewed["candidate"]["derived_model_id"] == child["id"]
+        assert reviewed["candidate"]["projected_content_id"] == child["content_id"]
+        assert reviewed["candidate"]["sha256"] == sha(candidate)
+        assert not reviewed["execution"] and not reviewed["candidate"]["measured"]
         assert original_parent == parent_snapshot()
         assert not list(profile.glob("session-*"))
         assert (copied_matrix/"imatrix.gguf").read_bytes() == original_matrix

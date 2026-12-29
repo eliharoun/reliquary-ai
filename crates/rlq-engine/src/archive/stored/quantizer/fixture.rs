@@ -339,8 +339,11 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
         assert_eq!(again.leaf, sealed.leaf);
         // Simulate a lost payload without overwriting the original bytes.
         child.promote("files", files.identity(), &home, "held-files")?;
-        child.mkdir("files")?;
+        let empty = child.mkdir("files")?;
         assert!(save(cap, &resumed).is_err());
+        // Return the exact sealed tree so the independent CLI can inspect it.
+        child.promote("files", empty.identity(), &home, "empty-files")?;
+        home.promote("held-files", files.identity(), &child, "files")?;
         assert_eq!(group.entries()?.len(), 2);
         assert_eq!(vault.staging.entries()?, idle);
         check.verify_snapshot(&vault, &home, &dir)?;
