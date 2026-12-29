@@ -1531,6 +1531,81 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--runtime-plan" {
+    check("""
+      const {key,version,target,commit,signer,drive}=JSON.parse(runtime)
+      const refuse=async fields=>{
+        const reply=await window.webkit.messageHandlers.library.postMessage(fields).catch(error=>{
+          if(!String(error).includes('INVALID_INPUT'))throw error
+          return {error:'INVALID_INPUT'}
+        })
+        if(reply.error!=='INVALID_INPUT')throw Error('unexpected runtime grant for '+fields.op)
+      }
+      for(const extra of [{folder:sourcePath},{path:sourcePath},{selection:'../outside'}])
+        await refuse({op:'runtimeplan',drive,mode,version,key,selection:target,size:'1GB',uses:'coding',priority:'backups',...extra})
+      click('[data-page=sources]')
+      click('.spacePlan')
+      if(one('.spaceRuntimeMode').value!==''||one('.spaceTarget').value!=='')
+        throw Error('unexpected runtime or destination by default')
+      const fill=(selector,value)=>{
+        const field=one(selector)
+        field.value=value
+        field.dispatchEvent(new Event('input'))
+        field.dispatchEvent(new Event('change'))
+        if(field.value!==value)throw Error('missing planner choice '+selector)
+      }
+      fill('.spaceRuntimeMode',mode)
+      fill('.spaceSize','1')
+      if(one('.spaceRuntimeSelection').value!=='standard')throw Error('wrong default bundle')
+      fill('.spaceRuntimeSelection','extended')
+      fill('.spaceRuntimeSelection',target)
+      fill('.spaceRuntimeVersion','v1.2.3/invalid')
+      fill('.spaceRuntimeKey',key)
+      const calculate=()=>click('dialog .actions .primary')
+      calculate()
+      if(!one('.spaceRuntimeError')?.textContent)throw Error('invalid runtime version accepted')
+      fill('.spaceRuntimeVersion',version)
+      fill('.spaceRuntimeKey','incomplete')
+      calculate()
+      if(!one('.spaceRuntimeError')?.textContent)throw Error('invalid public key accepted')
+      fill('.spaceRuntimeKey',key)
+      const checkValues=()=>{
+        if(one('.spaceRuntimeMode').value!==mode||one('.spaceSize').value!=='1'||
+           one('.spaceRuntimeVersion').value!==version||one('.spaceRuntimeKey').value!==key||
+           one('.spaceRuntimeSelection').value!==target)throw Error('changed planner settings')
+      }
+      if(mode==='folder'){
+        const original=one('.spaceRuntimeMode')
+        calculate()
+        await wait(()=>one('.spaceRuntimeMode')&&one('.spaceRuntimeMode')!==original)
+        checkValues()
+      }
+      calculate()
+      await wait(()=>one('.spaceResult .spaceRuntimeResult'))
+      const details=one('.spaceRuntimeResult').textContent
+      for(const item of [version,target,commit,signer])
+        if(!details.includes(item))throw Error('runtime plan missing '+item)
+      if(details.includes(sourcePath))throw Error('planner media path disclosed')
+      if(details.includes(key)||one('.confirmAction'))
+        throw Error('unexpected disclosure or approval in read-only plan')
+      if(!!one('.spaceRuntimeShortfall')!==(mode==='folder'))throw Error('wrong runtime shortfall')
+      await refuse({op:'addengine',drive,version,key,selection:target})
+      click('.editSpace')
+      await wait(()=>one('.spaceRuntimeMode'))
+      checkValues()
+      """, arguments: ["runtime": CommandLine.arguments[4], "sourcePath": CommandLine.arguments[3],
+                        "mode": CommandLine.arguments[5]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        let folder = CommandLine.arguments[5] == "folder"
+        guard host.process.terminationStatus == 0, picks == (folder ? 2 : 0),
+          observedOperations == (folder ? ["list", "runtimeplan", "runtimeplan"] : ["list", "runtimeplan"])
+        else { print(observedOperations, picks); exit(10) }
+        print("Offline runtime storage forecast and native selection checks passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--install-runtime" {
     let recovery = URL(fileURLWithPath: CommandLine.arguments[3]).deletingLastPathComponent()
       .appendingPathComponent("recovery-output")
@@ -3116,6 +3191,10 @@ host.pickPack = {
 }
 host.pick = {
   picks += 1
+  if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--runtime-plan" {
+    guard CommandLine.arguments[5] == "folder", picks <= 2 else { exit(10) }
+    return picks == 1 ? nil : CommandLine.arguments[3]
+  }
   if let path = ProcessInfo.processInfo.environment["RLQ_TEST_MATRIX"] {
     return (picks == 2 || picks == 4) ? path : nil
   }

@@ -18,8 +18,25 @@ Use these previews before downloading another copy or choosing a smaller file. M
 Open a vault, then choose **Browse → Plan storage**. To compare drive sizes before buying one, leave **Hypothetical separate drive** selected. Enter the capacity in decimal GB, choose which uses matter to you and select **Calculate plan**. The check reads local files and a dated catalog. It works offline.
 
 - Choose a connected second vault to cap the budget by its current free space. If the drives might share physical storage, the planner leaves backups out of that budget.
-- Use **Adjust plan** to compare prioritizing backups with covering more uses. The budget leaves 2 GiB free and excludes runtime files. A proposed backup still needs a separate review and verification.
+- Use **Adjust plan** to compare prioritizing backups with covering more uses. The budget leaves 2 GiB free and excludes runtime files by default. A proposed backup still needs a separate review and verification.
 - Expand **Files and space** for the exact revision and files. **Save for later** stores the repository name only after review. The repository can change, so reopen the plan to use the exact catalog revision.
+
+### Include a runtime
+
+Under **Local runtime**, choose how to account for the software that runs your model. Enter the exact version, select the platforms you need and supply a public key you verified independently. Never enter a private key.
+
+- **Estimate from a signed folder** opens a folder picker when you calculate. Choose the bundle containing the signed inventory and archives. The planner reserves peak installation space before allocating the rest to models and backups. If the runtime alone exceeds the budget, check the shortfall and try fewer platforms or a larger drive.
+- **Check an installed runtime** verifies files already on the destination and charges no additional space. With a hypothetical drive, this checks the current vault and excludes the cost of copying the runtime. Use a signed folder to budget for a fresh installation.
+
+For the same folder estimate in Terminal, replace the example paths and version and set `PUBLIC_KEY` to the verified public key.
+
+```sh
+rlq --offline --vault /path/source save --plan 250GB --for coding --to /path/target \
+  --engine-version v1.2.3 --engine-target macos-arm64-metal \
+  --verify-key "$PUBLIC_KEY" --engine-from /path/to/bundle
+```
+
+Omit `--engine-from` to check an installed version. The plan neither installs nor starts a runtime. Review [runtime installation](RUNTIMES.md#store-an-independently-signed-runtime-set-offline) separately.
 
 ### Download a recommendation
 

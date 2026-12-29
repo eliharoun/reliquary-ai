@@ -126,7 +126,7 @@ function sheet(title, ...body) {
 }
 const actions = (...buttons) => el('div', 'actions', ...buttons)
 const close = () => button(w.close, dismiss)
-function problem(code, edit, detail, online = false) {
+function problem(code, edit, detail, online = false, adjustPlan = false) {
   const advice =
     {
       NOT_ENOUGH_SPACE: w.spaceHint,
@@ -164,7 +164,7 @@ function problem(code, edit, detail, online = false) {
     ...space,
     el('p', '', advice),
     el('p', 'muted', safe(code)),
-    actions(close(), recover),
+    actions(close(), adjustPlan && edit ? button(w.adjustPlan, edit, 'editSpace') : recover),
   )
 }
 async function request(op, fields = {}, text = w.working, edit) {
@@ -269,7 +269,7 @@ async function request(op, fields = {}, text = w.working, edit) {
         edit(reply.context_exceeded)
         return
       }
-      problem(reply.error, edit, reply, online)
+      problem(reply.error, edit, reply, online, op === 'runtimeplan')
       return
     }
     if (edit && op === 'approve' && operation?.ollama && !reply.result)
@@ -277,6 +277,7 @@ async function request(op, fields = {}, text = w.working, edit) {
     return reply.result
   } catch {
     if (edit && op === 'approve' && operation?.ollama) return edit({error:'CHECK_INCOMPLETE'})
+    if (op === 'runtimeplan') return problem('CHECK_INCOMPLETE', edit, null, false, true)
     problem('CHECK_INCOMPLETE')
   } finally {
     busy = false

@@ -10,6 +10,45 @@ pub(super) fn valid_selection(target: Option<&str>, all: bool) -> bool {
     })
 }
 
+impl Context {
+    /// Explicit, read-only storage estimate. The selected signer is used for
+    /// this inspection only and never becomes an installation approval.
+    pub fn desktop_space_plan(
+        &self,
+        size: &str,
+        uses: &str,
+        broad: bool,
+        to: Option<&str>,
+        engine: EngineRequest,
+    ) -> Result<SpacePlan> {
+        if !self.offline_desktop() || self.engine_source.is_some() || self.engine_key.is_some() {
+            return Err(Fault::Restricted);
+        }
+        if !valid_selection(engine.target.as_deref(), engine.all) {
+            return Err(Fault::Invalid);
+        }
+        let profile = Profile::capture(self)?;
+        let binding = profile.binding(self)?;
+        let drive = ConnectedVault::inspect(&self.raw_catalogue()?, &self.open()?.id.to_string())?;
+        if drive.path != self.vault {
+            return Err(Fault::Changed);
+        }
+        let report = self.plan_from_guide(
+            size,
+            uses,
+            broad,
+            to,
+            Some(engine),
+            crate::catalogue::Guide::load()?,
+        )?;
+        if drive.confirm(&self.home)? != self.vault {
+            return Err(Fault::Changed);
+        }
+        profile.verify(self, &binding)?;
+        Ok(report)
+    }
+}
+
 impl DesktopReview {
     pub fn add_engine(
         mut context: Context,
@@ -123,6 +162,97 @@ mod tests {
         target.put_new("engine.json.sig", fixture!("source/tar.sig"))?;
         target.put_new(ASSET, fixture!("stage/tar.bin"))?;
         Ok(root)
+    }
+
+    fn estimate_request(from: Option<PathBuf>) -> EngineRequest {
+        EngineRequest {
+            version: VERSION.into(),
+            key: KEY.into(),
+            target: Some(TARGET.into()),
+            all: false,
+            from,
+        }
+    }
+
+    #[test]
+    fn desktop_space_plan_requires_an_explicit_offline_runtime() -> Result<()> {
+        let root = engine_fixture()?;
+        let source = root.join("bundle");
+        let request = || estimate_request(Some(source.clone()));
+        let cx = Context::desktop(root.join("private"), root.join("vault"))?;
+        let cli = Context::new(root.join("private"), root.join("vault"), true)?;
+        let plan = |cx: &Context, input| cx.desktop_space_plan("5GB", "coding", false, None, input);
+        assert!(matches!(plan(&cli, request()), Err(Fault::Restricted)));
+        let mut online = Context::desktop(root.join("private"), root.join("vault"))?;
+        online.offline = false;
+        assert!(matches!(plan(&online, request()), Err(Fault::Restricted)));
+        assert!(matches!(
+            cx.space_plan_for("5GB", "coding", false, None, Some(request())),
+            Err(Fault::Invalid)
+        ));
+        let mut invalid = request();
+        invalid.target = Some("linux-x64-cudart".into());
+        assert!(matches!(plan(&cx, invalid), Err(Fault::Invalid)));
+        let mut conflict = request();
+        conflict.all = true;
+        assert!(matches!(plan(&cx, conflict), Err(Fault::Invalid)));
+        let mut bad_key = request();
+        bad_key.key = "invalid".into();
+        assert!(matches!(plan(&cx, bad_key), Err(Fault::UnknownIdentity)));
+        let vault = cx.open()?;
+        let generation = vault.generation(&cx.vault)?;
+        let desktop = plan(&cx, request())?;
+        let terminal = cli.space_plan_for("5GB", "coding", false, None, Some(request()))?;
+        let raw = serde_json::to_string(&desktop).map_err(|_| Fault::Invalid)?;
+        assert_eq!(
+            raw,
+            serde_json::to_string(&terminal).map_err(|_| Fault::Invalid)?
+        );
+        assert!(!raw.contains(KEY) && !raw.contains(root.to_str().ok_or(Fault::Invalid)?));
+        assert!(desktop.engine_bytes.is_some_and(|bytes| bytes > 0));
+        let budget = desktop.engine.ok_or(Fault::Missing)?;
+        assert_eq!(budget.targets, [TARGET]);
+        assert!(!budget.installed);
+        assert!(!root.join("vault/engines").exists());
+        generation.verify()?;
+
+        let selection = cx.engine_budget(&cx.vault, request())?;
+        let reviewed = selection.review(&vault)?;
+        std::fs::rename(source.join(TARGET).join(ASSET), root.join("old"))
+            .map_err(|_| Fault::Storage)?;
+        Directory::absolute(&source)?
+            .child(TARGET)?
+            .put_new(ASSET, fixture!("stage/tar.bin"))?;
+        assert!(matches!(reviewed.finish(), Err(Fault::Changed)));
+        std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
+    }
+
+    #[test]
+    fn desktop_space_plan_rechecks_installed_runtime_after_model_scans() -> Result<()> {
+        let (root, _) = installed_engine()?;
+        let cx = Context::desktop(root.join("private"), root.join("vault"))?;
+        let report = cx.desktop_space_plan("5GB", "coding", true, None, estimate_request(None))?;
+        assert_eq!(report.engine_bytes, Some(0));
+        assert!(report.engine.is_some_and(|entry| entry.installed));
+        assert!(matches!(
+            cx.desktop_space_plan(
+                "5GB",
+                "coding",
+                true,
+                None,
+                estimate_request(Some(root.join("bundle")))
+            ),
+            Err(Fault::Changed)
+        ));
+        let vault = cx.open()?;
+        let selection = cx.engine_budget(&cx.vault, estimate_request(None))?;
+        let reviewed = selection.review(&vault)?;
+        let version = root.join("vault/engines/llama.cpp").join(VERSION);
+        std::fs::rename(version.join("source.json"), root.join("old"))
+            .map_err(|_| Fault::Storage)?;
+        Directory::absolute(&version)?.put_new("source.json", fixture!("source/source.json"))?;
+        assert!(matches!(reviewed.finish(), Err(Fault::Changed)));
+        std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
     }
 
     #[test]

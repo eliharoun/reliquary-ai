@@ -1363,11 +1363,13 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       }
     }
     let runtimeSigner: String?
+    var budgetCancelled = false
+    let budgetPicker = op == "runtimeplan" && request["mode"] == "folder"
     let folderAction = [
       "enginefolder": "addengine", "engineexportfolder": "engineexport", "conversionfolder": "addconversion"
     ][op]
     let enginePicker = folderAction != nil || op == "enginerecordpicker" || op == "fetchfolders"
-    if enginePicker || ["repairengine", "removekit", "removeengine", "cacheengine", "shrinktool"].contains(op) || (op == "runcheck" && request["key"] != nil) {
+    if enginePicker || ["runtimeplan", "repairengine", "removekit", "removeengine", "cacheengine", "shrinktool"].contains(op) || (op == "runcheck" && request["key"] != nil) {
       var fields: Set<String> = ["op", "drive", "key", "version"]
       if op == "runcheck" {
         fields = ["op", "drive", "model", "key"]
@@ -1378,6 +1380,10 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         fields.formUnion(["model", "target", "tool"])
         if request["on"] != nil { fields.insert("on") }
         if request["context"] != nil { fields.insert("context") }
+      }
+      if op == "runtimeplan" {
+        fields.formUnion(["size", "uses", "priority", "selection", "mode"])
+        if request["target"] != nil { fields.insert("target") }
       }
       if op == "enginefolder" { fields.insert("selection") }
       if op == "conversionfolder" { fields.insert("target") }
@@ -1402,7 +1408,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       }
       let fingerprint = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
       runtimeSigner = enginePicker ? nil : fingerprint
-      if (enginePicker && op != "enginefolder") || op == "shrinktool" {
+      if (enginePicker && op != "enginefolder") || op == "shrinktool" || op == "runtimeplan" {
         guard valid("drive", id),
           let version = request["version"], version.hasPrefix("v"), version.utf8.count <= 33
         else {
@@ -1418,6 +1424,30 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
           return
         }
         let runtimeTarget = "macos-arm64-metal|(?:linux|windows)-(?:x64|arm64)-(?:cpu|vulkan|cuda)"
+        if op == "runtimeplan" {
+          guard valid("mode", "installed|folder"), valid("priority", "models|backups"),
+            valid("selection", "standard|extended|" + runtimeTarget),
+            valid("size", "[1-9][0-9]{0,3}GB"), let size = request["size"],
+            let limit = Int(size.dropLast(2)), limit <= 4096,
+            valid("uses", "[a-z,-]+"),
+            request["target"] == nil || (valid("target", id) && request["target"] != request["drive"])
+          else {
+            replyHandler(["error": "INVALID_INPUT"], nil)
+            return
+          }
+          // This picker is a one-use read grant. Never retain it for installation.
+          folder = nil
+          if budgetPicker {
+            busy = true
+            let chosen = pick()
+            busy = false
+            if let chosen, chosen.hasPrefix("/") {
+              request["folder"] = chosen
+            } else {
+              budgetCancelled = true
+            }
+          }
+        }
         if op == "shrinktool" {
           guard valid("model", id), valid("tool", "conversion|quantizer"),
             request["tool"] != "quantizer" || valid("target", runtimeTarget)
@@ -1569,7 +1599,8 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     default: break
     }
     // Editing a selection also retires any previous worker approval.
-    let edited = enginePicker || ["kitfolder", "ollamafolder", "emergencyPick", "emergencyRemove", "emergencyReset"].contains(op)
+    let cancelledRuntimePlan = budgetCancelled
+    let edited = cancelledRuntimePlan || enginePicker || ["kitfolder", "ollamafolder", "emergencyPick", "emergencyRemove", "emergencyReset"].contains(op)
     if edited { request = ["op": "cancel"] }
     let chosenPath = pickedPath
     let chosenEngine = selectedEngine
@@ -1780,6 +1811,8 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
                     self.sizingReview = consent
                   }
                   replyHandler(response, nil)
+                } else if cancelledRuntimePlan && response["error"] == nil {
+                  replyHandler(["result": false], nil)
                 } else if let runtimeSigner, let plan = response["result"], response["error"] == nil {
                   let kind = op == "runcheck" || op == "shrinktool" ? "check" : "plan"
                   replyHandler(["result": [kind: plan, "signer": runtimeSigner]], nil)

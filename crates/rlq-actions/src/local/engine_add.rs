@@ -374,42 +374,133 @@ pub struct EngineRequest {
     pub target: Option<String>,
     pub all: bool,
 }
+// Keep signed observations alive until the model and backup scans finish.
+// A storage estimate never provides permission to install or execute anything.
+pub(super) struct BudgetInput {
+    request: EngineRequest,
+    source: Option<Directory>,
+}
+
+pub(super) struct BudgetReview<'a> {
+    bytes: u64,
+    budget: EngineBudget,
+    verify: Box<dyn FnOnce() -> Result<()> + 'a>,
+}
+impl BudgetReview<'_> {
+    pub(super) fn finish(self) -> Result<(u64, EngineBudget)> {
+        (self.verify)().map_err(|_| Fault::Changed)?;
+        Ok((self.bytes, self.budget))
+    }
+}
+
+// Bind the source, repair data and selected payload trees, including empty
+// directories. Unrequested targets are not opened or counted as verified.
+fn observation(root: &Directory, request: &EngineRequest) -> Result<String> {
+    fn visit(
+        dir: &Directory,
+        request: &EngineRequest,
+        depth: u8,
+        left: &mut usize,
+    ) -> Result<String> {
+        if depth > 64 {
+            return Err(Fault::Unsupported);
+        }
+        dir.require_local_write()?;
+        let mut entries = Vec::new();
+        for (name, folder) in dir.entries()? {
+            *left = left.checked_sub(1).ok_or(Fault::Unsupported)?;
+            let item = if folder {
+                let selected = depth > 0
+                    || name == "repair"
+                    || request.target.as_deref().map_or_else(
+                        || {
+                            rlq_engine::release::STANDARD
+                                .iter()
+                                .any(|(id, _)| *id == name)
+                                || (request.all
+                                    && rlq_engine::release::EXTRA.iter().any(|(id, _)| *id == name))
+                        },
+                        |id| {
+                            name == id
+                                || (id.ends_with("-cuda") && name.strip_suffix("rt") == Some(id))
+                        },
+                    );
+                selected
+                    .then(|| visit(&dir.child(&name)?, request, depth + 1, left))
+                    .transpose()?
+            } else {
+                Some(digest(&rlq_vault::fsx::Stamp::read(&dir.read(&name)?)?)?)
+            };
+            entries.push((name, folder, item));
+        }
+        dir.verify()?;
+        digest(&(identity(dir), entries))
+    }
+    visit(root, request, 0, &mut 131_072)
+}
+
 impl Context {
     pub(super) fn engine_budget(
         &self,
-        v: &Vault,
         destination: &Path,
         request: EngineRequest,
-    ) -> Result<(u64, EngineBudget)> {
+    ) -> Result<BudgetInput> {
+        if (self.caller != "cli" && !self.offline_desktop())
+            || self.kit.is_some()
+            || !rlq_engine::release::stable_tag(&request.version)
+            || (request.all && request.target.is_some())
+        {
+            return Err(Fault::Invalid);
+        }
+        records::public(&request.key).map_err(|_| Fault::UnknownIdentity)?;
+        let source = request
+            .from
+            .as_ref()
+            .map(|path| -> Result<_> {
+                let source = host_path(path.clone())?;
+                for root in [&self.vault, &self.home, destination] {
+                    separate(root, &source)?;
+                }
+                Ok(Directory::absolute(&source)?)
+            })
+            .transpose()?;
+        Ok(BudgetInput { request, source })
+    }
+}
+
+impl BudgetInput {
+    pub(super) fn review<'a>(&'a self, v: &'a Vault) -> Result<BudgetReview<'a>> {
         let EngineRequest {
             version,
             key,
             from,
             target,
             all,
-        } = request;
-        if self.caller != "cli"
-            || self.kit.is_some()
-            || !rlq_engine::release::stable_tag(&version)
-            || (all && target.is_some())
-        {
-            return Err(Fault::Invalid);
-        }
-        records::public(&key).map_err(|_| Fault::UnknownIdentity)?;
-        if let Some(source) = from {
-            let source = host_path(source)?;
-            for root in [&self.vault, &self.home, destination] {
-                separate(root, &source)?;
-            }
-            Destination::review(v, &version)?;
-            let dir = Directory::absolute(&source)?;
-            let plan = BundlePlan::review(&dir, &v.staging, &version, &key, all, target.as_deref())
+        } = &self.request;
+        if let Some(dir) = &self.source {
+            let source = from.as_ref().ok_or(Fault::Invalid)?;
+            let destination = Destination::review(v, version)?.binding();
+            let unit = v.staging.available()?.0;
+            let plan = BundlePlan::review(dir, &v.staging, version, key, *all, target.as_deref())
                 .map_err(fault)?;
-            dir.verify()?;
+            let staged = if let Some(held) = optional(v.staging.child(plan.ready_name()))? {
+                if !plan.reusing() {
+                    return Err(Fault::Changed);
+                }
+                let initial = observation(&held, &self.request)?;
+                plan.verify(&held).map_err(fault)?;
+                Some(initial)
+            } else {
+                if plan.reusing() {
+                    return Err(Fault::Changed);
+                }
+                None
+            };
+            plan.verify_input().map_err(|_| Fault::Changed)?;
             v.unchanged()?;
-            Ok((
-                plan.peak_bytes,
-                EngineBudget {
+            Ok(BudgetReview {
+                bytes: plan.peak_bytes,
+                budget: EngineBudget {
                     version: version.clone(),
                     commit: plan.source().commit.clone(),
                     targets: plan.targets().iter().map(|t| t.target.clone()).collect(),
@@ -417,32 +508,55 @@ impl Context {
                     installed: false,
                     reuse_staged: plan.reusing(),
                 },
-            ))
+                verify: Box::new(move || {
+                    let ready = optional(v.staging.child(plan.ready_name()))?;
+                    if ready.is_some() != staged.is_some() {
+                        return Err(Fault::Changed);
+                    }
+                    let current = ready.map(|d| observation(&d, &self.request)).transpose()?;
+                    let (actual, free) = v.staging.available()?;
+                    if staged != current
+                        || Destination::review(v, version)?.binding() != destination
+                        || Directory::absolute(source)?.identity() != dir.identity()
+                        || actual != unit
+                        || rlq_vault::fsx::space([plan.peak_bytes], unit, free, false).is_err()
+                    {
+                        return Err(Fault::Changed);
+                    }
+                    plan.verify_input().map_err(|_| Fault::Changed)
+                }),
+            })
         } else {
             let root = existing(&v.root, "engines")?.ok_or(Fault::Damage)?;
             let releases = existing(&root, "llama.cpp")?.ok_or(Fault::Damage)?;
-            let dir = existing(&releases, &version)?.ok_or(Fault::Damage)?;
+            let dir = existing(&releases, version)?.ok_or(Fault::Damage)?;
+            let initial = observation(&dir, &self.request)?;
             let set = rlq_engine::archive::stored::review_installed(
                 &dir,
-                &version,
-                &key,
-                all,
+                version,
+                key,
+                *all,
                 target.as_deref(),
             )
             .map_err(fault)?;
-            dir.verify()?;
             v.unchanged()?;
-            Ok((
-                0,
-                EngineBudget {
-                    version,
+            Ok(BudgetReview {
+                bytes: 0,
+                budget: EngineBudget {
+                    version: version.clone(),
                     commit: set.commit,
                     targets: set.targets,
                     missing_digests: set.missing_digests,
                     installed: true,
                     reuse_staged: false,
                 },
-            ))
+                verify: Box::new(move || {
+                    if initial != observation(&dir, &self.request)? {
+                        return Err(Fault::Changed);
+                    }
+                    Ok(())
+                }),
+            })
         }
     }
 }

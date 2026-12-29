@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.1 • Include signed runtime storage in Mac gallery plans · 29 December 2026
+
+D663 The initial worker rejected the new parity request. After implementation, standard, extended and CUDA fixture matrix, CLI planner, gallery and engine tests passed. Both native runtime modes and the final walkthrough reported success in the smoke log. The wrapper exit was not collected. Workspace exited 0 with 582 passed and 65 ignored. All 77 JS tests, builds, bundle tamper test, formatting, Clippy, dependency, schema, policy, language and diff checks passed. Hardware, remote CI and gates remain pending.
+
 ## 1.12 • Remove a verified recovery kit with explicit approval and resumable cleanup · 29 December 2026
 
 D662 adds vault, actions, contracts, Unix CLI and Mac gallery controls, signed cleanup, English warnings and recovery guidance. Workspace exited 0 with 580 passed and 65 ignored. Native gallery including cancellation and removal passed, as did 76 JS tests, independent recovery, CLI and gallery fixtures, offline builds, bundle tamper, dependency policy, schema, language, policy and diff checks. After Clippy flagged an unchecked JSON write and a redundant condition, fixed both and tightened member validation. Final Clippy, builds, all nine focused Rust kit tests, CLI and worker kit fixtures passed. Hardware, remote CI and acceptance remain pending.

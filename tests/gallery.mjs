@@ -771,7 +771,55 @@ test('runtime comparison requires the same signed commit and never treats a conv
   assert.ok(!matches(row,{...evidence,target:'other'}))
 })
 
-import { conversionMatches, installMatches, installTargets } from '../desktop/runtimes.mjs'
+import { conversionMatches, installMatches, installTargets, runtimePlanMatches } from '../desktop/runtimes.mjs'
+
+test('space budgets bind signed runtime scope and deduct peak costs before models and backups', () => {
+  const selection = 'macos-arm64-metal', version = 'v1.2.3'
+  const fields = {drive:'current',mode:'folder',version,selection,size:'6GB',uses:'writing,coding'}
+  const engine = {version,commit:'a'.repeat(40),targets:[selection],installed:false,reuse_staged:false,
+    missing_digests:['source.tar.gz','llama-v1.2.3-bin-macos-arm64.tar.gz']}
+  const copies = [{peak_bytes:500000000,proposed:true}]
+  const recommendations = [{covers:['coding'],additional:false,present:true,peak_bytes:8e9},
+    {covers:['writing'],additional:false,present:false,peak_bytes:1e9}]
+  const plan = {engine,engine_bytes:2e9,engine_shortfall_bytes:0,volume:null,refresh_required:true,
+    destination_verified:false,capacity_bytes:6e9,reserve_bytes:2**31,new_peak_bytes:1e9,
+    observed_utc:'2026-12-01',extra_device_bytes:0,uses:['coding','writing'],uncovered:[],copies,recommendations}
+  const reply = {plan,signer:'f'.repeat(64)}
+  const valid = (change,request = fields) => runtimePlanMatches({...reply,plan:{...plan,...change}},request)
+  assert.ok(valid({}))
+  assert.ok(valid({engine:{...engine,reuse_staged:true}}))
+  const installed = {engine:{...engine,installed:true},engine_bytes:0}
+  assert.ok(valid(installed,{...fields,mode:'installed'}))
+  assert.ok(!valid(installed))
+  assert.ok(!valid({...installed,engine_bytes:1},{...fields,mode:'installed'}))
+  const volume = {vault_id:'second',available_bytes:8e9,budget_bytes:6e9-2**31,proposed_bytes:500000000,
+    same_volume:false,shared_backing_detected:false,independence_confirmed:true,allocation_unit:4096}
+  const second = {...fields,target:'second'}
+  assert.ok(valid({volume},second))
+  assert.ok(!valid({volume}))
+  assert.ok(!valid({},second))
+  for (const change of [{vault_id:'wrong'},{budget_bytes:6e9},{available_bytes:5e9},{proposed_bytes:0},
+    {same_volume:true},{independence_confirmed:false},{shared_backing_detected:true}])
+    assert.ok(!valid({volume:{...volume,...change}},second))
+  const tight = {capacity_bytes:1e9,engine_shortfall_bytes:2e9,new_peak_bytes:0,copies:[],recommendations:[]}
+  assert.ok(valid(tight,{...fields,size:'1GB'}))
+  assert.ok(!valid({...tight,engine_shortfall_bytes:0},{...fields,size:'1GB'}))
+  assert.ok(!valid({...tight,copies},{...fields,size:'1GB'}))
+  for (const change of [{version:'v1.2.4'},{commit:null},{installed:true},{targets:[]},
+    {targets:[selection,selection]},{missing_digests:['other.zip']},{execution:true}])
+    assert.ok(!valid({engine:{...engine,...change}}))
+  for (const change of [{folder:'/private/path'},{engine_bytes:0},{engine_bytes:3e9},{engine_bytes:NaN},{new_peak_bytes:0},
+    {reserve_bytes:0},{destination_verified:true},{uses:['vision']},{refresh_required:false}])
+    assert.ok(!valid(change))
+  for (const change of [{signer:'invalid'},{folder:'/private/path'},{key:'public'}])
+    assert.ok(!runtimePlanMatches({...reply,...change},fields))
+  for (const option of ['standard','extended','linux-x64-cuda']) {
+    const targets = installTargets(option)
+    const bundle = {...engine,targets,missing_digests:[]}
+    assert.ok(valid({engine:bundle},{...fields,selection:option}))
+    assert.ok(!valid({engine:{...bundle,targets:targets.slice(0,-1)}},{...fields,selection:option}))
+  }
+})
 import { shrinkToolMatches, shrinkChoices } from '../desktop/runtimes.mjs'
 import { shrinkOutputMatches, shrinkChildren, shrinkMatrixMatches, shrinkLayout } from '../desktop/readiness.mjs'
 

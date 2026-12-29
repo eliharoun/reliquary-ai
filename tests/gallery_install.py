@@ -269,6 +269,43 @@ def exercise(root):
         approve(plan, error="PLAN_USED", confirmation=signer)
         assert snapshot() == before
 
+        # Planning uses the same signed selection as the CLI without creating
+        # an installation grant, a staging directory or any local records.
+        estimate = dict(request, drive=selected, mode="folder", target=drive,
+                        size="1GB", uses="coding", priority="backups")
+        budget = ["save", "--plan", "1GB", "--for", "coding", "--engine-version", version,
+                  "--engine-target", target, "--verify-key", KEY, "--to", vault]
+
+        def parity(fields, flags):
+            expected = cli(active, *flags)
+            result = send("runtimeplan", **fields)
+            # Scratch space can change between processes.
+            for value in (expected, result):
+                assert value["volume"]["vault_id"] == drive
+                value["volume"].pop("available_bytes")
+                assert value["volume"]["budget_bytes"] == 0
+            assert result == expected
+            return result
+
+        pending = preview()
+        report = parity(estimate, [*budget, "--engine-from", source])
+        approve(pending, error="PLAN_USED", confirmation=signer)
+        assert report["engine_bytes"] == pending["peak_bytes"] and not report["engine"]["installed"]
+        assert report["engine"]["missing_digests"] == pending["input"]["missing_digests"]
+        tight = report
+        assert tight["engine_shortfall_bytes"] == report["engine_bytes"] and not tight["new_peak_bytes"]
+        for change in (dict(drive=drive),dict(target=selected),dict(mode="installed"),
+                       dict(mode="online"),dict(folder=None),dict(target=None),dict(selection=""),
+                       dict(approve="yes"),dict(folder="relative"),dict(version="latest")):
+            send("runtimeplan", error="PLAN_CHANGED" if change==dict(drive=drive) else "INVALID_INPUT",
+                 **dict(estimate, **change))
+        send("runtimeplan", error="IDENTITY_UNCONFIRMED", **dict(estimate, key=OTHER))
+        for group in ("standard","extended"):
+            send("runtimeplan", error="DAMAGED", **dict(estimate, selection=group))
+        no_folder = {k:v for k,v in estimate.items() if k != "folder"}
+        send("runtimeplan", error="INVALID_INPUT", **no_folder)
+        assert snapshot() == before
+
         # Neither surface can adopt an approval from the other.
         args = ["engines", "add", version, "--from", source, "--verify-key", KEY, "--target", target]
         terminal = cli(vault, *args, "--dry-run")
@@ -290,6 +327,7 @@ def exercise(root):
         original = archive.read_bytes()
         archive.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
         send("addengine", error="DAMAGED", **request)
+        send("runtimeplan", error="DAMAGED", **estimate)
         archive.write_bytes(original)
         plan = preview()
         vault.rename(root / "original")
@@ -301,6 +339,10 @@ def exercise(root):
         previous = snapshot(active)
         approve(preview(), confirmation=signer)
         assert previous == snapshot(active)
+        before = snapshot()
+        report = parity(dict(no_folder, mode="installed"), budget)
+        assert report["engine"]["installed"] and report["engine_bytes"] == 0
+        assert not report["engine_shortfall_bytes"] and before == snapshot()
         assert (installed / "source.tar.gz").read_bytes() == (source / "source.tar.gz").read_bytes()
         server = installed / target / "payload/bin/llama-server"
         assert not server.stat().st_mode & 0o111
@@ -654,7 +696,25 @@ def matrix(root, interrupt):
                         return reply["result"]
 
             send("list", drive=drive)
+            def runtime_budget(mode):
+                fields_plan = dict(fields, mode=mode, size="250GB", uses="vision", priority="models")
+                folder = dict(folder=str(source)) if mode == "folder" else {}
+                forecast = send("runtimeplan", **fields_plan, key=public, **folder)
+                assert len(forecast["engine"]["targets"]) == count
+                assert forecast["engine"]["installed"] == (mode == "installed")
+                assert (forecast["engine_bytes"] == 0) == (mode == "installed")
+                envelope = dict(plan=forecast, signer=signer)
+                subprocess.run(["node", "--input-type=module", "-e", """
+                    import {runtimePlanMatches} from './desktop/runtimes.mjs'
+                    import {readFileSync} from 'node:fs'
+                    const [result, fields] = JSON.parse(readFileSync(0))
+                    if (!runtimePlanMatches(result, fields)) throw Error(fields.selection + ' ' + fields.mode)
+                """], input=json.dumps([envelope,fields_plan]), text=True, check=True, timeout=10)
+                return forecast
+
+            forecast = runtime_budget("folder")
             plan = send("addengine", **fields, key=public, folder=str(source))
+            assert forecast["engine_bytes"] == plan["peak_bytes"]
             assert len(plan["files"]) == count + 1
             subprocess.run(["node", "--input-type=module", "-e", """
                 import {installMatches} from './desktop/runtimes.mjs'
@@ -665,6 +725,7 @@ def matrix(root, interrupt):
             assert send("approve", hash=plan["plan_hash"], confirmation=signer)["vault_id"] == drive
             entry, = send("engines", drive=drive, key=public)["engine_versions"]
             assert len(entry["inventories"]) == count
+            runtime_budget("installed")
             assert all(i["recovery_verified"] and not i["execution"] for i in entry["inventories"])
             version = fields["version"]
             installed = vault / "engines/llama.cpp" / version

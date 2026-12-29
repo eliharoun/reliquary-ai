@@ -337,6 +337,20 @@ enum Request {
     },
     #[cfg(feature = "https")]
     Checksources {},
+    Runtimeplan {
+        drive: String,
+        size: String,
+        uses: String,
+        priority: String,
+        #[serde(default, deserialize_with = "selected_value")]
+        target: Option<String>,
+        mode: String,
+        version: String,
+        key: String,
+        selection: String,
+        #[serde(default, deserialize_with = "selected_value")]
+        folder: Option<String>,
+    },
     Spaceplan {
         size: String,
         uses: String,
@@ -1567,6 +1581,81 @@ impl Session {
             #[cfg(feature = "https")]
             Request::Checksources {} => {
                 return self.present(DesktopReview::sources(self.current()?)?);
+            }
+            Request::Runtimeplan {
+                drive,
+                size,
+                uses,
+                priority,
+                target,
+                mode,
+                version,
+                key,
+                selection,
+                folder,
+            } => {
+                let broad = match priority.as_str() {
+                    "backups" => false,
+                    "models" => true,
+                    _ => return Err(Fault::Invalid),
+                };
+                let from = match (mode.as_str(), folder) {
+                    ("installed", None) => None,
+                    ("folder", Some(path)) if std::path::Path::new(&path).is_absolute() => {
+                        Some(path.into())
+                    }
+                    _ => return Err(Fault::Invalid),
+                };
+                if !picker_id(&drive) {
+                    return Err(Fault::Invalid);
+                }
+                if self.selected.as_ref() != Some(&drive) {
+                    return Err(Fault::Changed);
+                }
+                if target.as_ref() == Some(&drive) {
+                    return Err(Fault::Invalid);
+                }
+                let context = self.connected_context(&drive)?;
+                let destination = target
+                    .as_deref()
+                    .map(|id| {
+                        self.connected_context(id)?;
+                        self.path(id)
+                    })
+                    .transpose()?;
+                let to = destination
+                    .as_deref()
+                    .map(|path| path.to_str().ok_or(Fault::Invalid))
+                    .transpose()?;
+                let (platform, all) = match selection.as_str() {
+                    "standard" => (None, false),
+                    "extended" => (None, true),
+                    _ => (Some(selection), false),
+                };
+                let report = context.desktop_space_plan(
+                    &size,
+                    &uses,
+                    broad,
+                    to,
+                    EngineRequest {
+                        version,
+                        key,
+                        from,
+                        target: platform,
+                        all,
+                    },
+                )?;
+                self.connected_context(&drive)?;
+                if let Some(id) = target.as_deref() {
+                    self.connected_context(id)?;
+                }
+                if report.volume.as_ref().map(|v| &v.vault_id) != target.as_ref()
+                    || report.engine.is_none()
+                    || report.engine_bytes.is_none()
+                {
+                    return Err(Fault::Changed);
+                }
+                return Ok(json!(report));
             }
             Request::Spaceplan {
                 size,

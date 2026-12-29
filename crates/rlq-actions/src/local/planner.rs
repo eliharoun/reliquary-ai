@@ -145,10 +145,13 @@ impl Context {
         to: Option<&str>,
         request: Option<EngineRequest>,
     ) -> Result<SpacePlan> {
+        if request.is_some() && self.caller != "cli" {
+            return Err(Fault::Invalid);
+        }
         self.plan_from_guide(size, uses, broad, to, request, ratings::Guide::load()?)
     }
 
-    fn plan_from_guide(
+    pub(super) fn plan_from_guide(
         &self,
         size: &str,
         uses: &str,
@@ -203,17 +206,18 @@ impl Context {
                 ))
             })
             .transpose()?;
-        let engine_review = request
-            .map(|req| {
-                let (v, path) = destination
-                    .as_ref()
-                    .map_or((&source, self.vault.as_path()), |(v, _, _, p)| {
-                        (v, Path::new(p))
-                    });
-                self.engine_budget(v, path, req)
-            })
+        let (engine_vault, path) = destination
+            .as_ref()
+            .map_or((&source, self.vault.as_path()), |(v, _, _, p)| {
+                (v, Path::new(p))
+            });
+        let engine_input = request
+            .map(|req| self.engine_budget(path, req))
             .transpose()?;
-        let (engine_bytes, engine) = engine_review.unzip();
+        let engine_review = engine_input
+            .as_ref()
+            .map(|input| input.review(engine_vault))
+            .transpose()?;
         let shared = match &destination {
             Some((dst, ..)) => shared_backing(&source.root, &dst.root)?,
             None => false,
@@ -348,6 +352,10 @@ impl Context {
         if let Some((dst, matches)) = target_matches {
             matches.verify(dst, &local)?;
         }
+        let (engine_bytes, engine) = engine_review
+            .map(|review| review.finish())
+            .transpose()?
+            .unzip();
         let mut volume = if let Some((dst, unit, free, _)) = destination {
             let (generation, before) = observation.ok_or(Fault::Changed)?;
             let same_volume = source.root.identity().device == dst.root.identity().device;

@@ -644,7 +644,7 @@ tasks:
 
         fixture = root / "runtime-install"
         fixture.mkdir()
-        cli(fixture, "vault", "create", "--yes")
+        runtime_drive = cli(fixture, "vault", "create", "--yes")["vault_id"]
         media = fixture / "external"
         manifest = (FIX / "stage/tar.json").read_bytes()
         record = json.loads(manifest)
@@ -662,6 +662,18 @@ tasks:
                     assets=[record["asset"], record["asset_sha256"], "source.tar.gz",
                             sha256((media / "source.tar.gz").read_bytes()).hexdigest()],
                     manifests=[sha256(manifest).hexdigest(), sha256((media / "source.json").read_bytes()).hexdigest()])
+        # A hypothetical 1 GB budget has no space after the reserve. Signed media
+        # still needs storage, while an already installed copy has zero new cost.
+        def preview_runtime_space(mode):
+            before = originals_snapshot(fixture / "vault", fixture / "local", media)
+            request = dict(info, drive=runtime_drive)
+            subprocess.run(
+                [str(root / "preview"), str(output), "--runtime-plan", str(media), json.dumps(request), mode],
+                env={**env, **environment(fixture)}, timeout=60, check=True,
+            )
+            assert originals_snapshot(fixture / "vault", fixture / "local", media) == before
+
+        preview_runtime_space("folder")
         before_install = originals_snapshot(media)
         subprocess.run(
             [str(root / "preview"), str(output), "--install-runtime", str(media), json.dumps(info)],
@@ -680,7 +692,8 @@ tasks:
         generated = {prefix / name for prefix in (Path(), Path(target))
                      for name in ("SHA256SUMS", "repair/recovery.bin", "repair/index.bin", "repair/index.copy.bin")}
         assert {p.relative_to(installed) for p in installed.rglob("*") if p.is_file()} == set(expected_files) | generated
-        media.rename(fixture / "disconnected-runtime")
+        media = media.rename(fixture / "disconnected-runtime")
+        preview_runtime_space("installed")
         entry, = cli(fixture, "engines", "list", "--verify-key", install_key)["engine_versions"]
         inventory, = entry["inventories"]
         assert entry["version"] == version and inventory["target"] == target

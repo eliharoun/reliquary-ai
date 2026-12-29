@@ -444,6 +444,7 @@ function librarySource(kind) {
 }
 
 function spacePlan(previous = {}) {
+  const drive = active
   const size = el('input', 'rename spaceSize')
   size.type = 'number'
   size.required = true
@@ -467,9 +468,49 @@ function spacePlan(previous = {}) {
     uses.append(el('label', 'option', input, title))
     return input
   })
-  const error = el('p', 'error')
+  const mode = el('select', 'spaceRuntimeMode', new Option(w.spaceRuntimeNone, ''),
+    new Option(w.spaceRuntimeInstalled, 'installed'), new Option(w.spaceRuntimeFolder, 'folder'))
+  mode.value = previous.mode ?? ''
+  const version = el('input', 'rename spaceRuntimeVersion')
+  const key = el('input', 'rename spaceRuntimeKey')
+  version.value = previous.version ?? ''
+  version.placeholder = w.installExample
+  key.value = previous.key ?? ''
+  for (const field of [version,key]) {
+    field.autocomplete = 'off'
+    field.spellcheck = false
+  }
+  const selection = el('select', 'spaceRuntimeSelection')
+  for (const id of ['standard','extended',...extendedTargets.filter(t => !t.endsWith('-cudart'))])
+    selection.add(new Option(w.installTargets[id],id))
+  selection.value = previous.selection ?? 'standard'
+  const scope = el('p', 'muted')
+  const platforms = el('p', 'muted')
+  const runtime = el('div', '', scope, el('label', '', w.installRelease, version),
+    el('label', 'filterField', w.spaceRuntimePlatforms, selection), platforms,
+    el('label', '', w.runtimeKey, key), el('p', 'muted', w.spaceRuntimeKeyHint))
+  const error = el('p', 'error spaceRuntimeError')
   error.role = 'alert'
+  const update = () => {
+    runtime.hidden = !mode.value
+    scope.textContent = mode.value === 'folder' ? w.spaceRuntimeChoose :
+      (target.value ? w.spaceRuntimeAtTarget : w.spaceRuntimeAtSource)
+    platforms.textContent = installTargets(selection.value).join(' · ')
+    error.textContent = ''
+  }
+  mode.onchange = target.onchange = selection.onchange = update
+  update()
+  for (const field of [version,key]) field.oninput = () => {
+    field.removeAttribute('aria-invalid')
+    error.textContent = ''
+  }
+  const invalid = (field,message) => {
+    field.setAttribute('aria-invalid','true')
+    error.textContent = message
+    field.focus()
+  }
   const calculate = primary(w.calculateSpace, async () => {
+    if (busy || !calculate.isConnected || active !== drive) return
     if (!size.reportValidity()) return
     const goals = choices.filter((c) => c.checked).map((c) => c.value)
     if (!goals.length) {
@@ -481,20 +522,54 @@ function spacePlan(previous = {}) {
       size: size.valueAsNumber + 'GB', uses: goals.join(','), priority: priority.value,
       ...(target.value ? { target: target.value } : {}),
     }
+    const destination = options.find(d => d.id === fields.target)
     const edit = () => spacePlan(fields)
+    if (mode.value) {
+      const tag = version.value.trim(), publicKey = kitPublicKey(key.value)
+      if (!stableRuntime(tag) || tag.slice(1).split('.').some(n => Number(n) > 4294967295))
+        return invalid(version,w.installVersionInvalid)
+      if (!publicKey) return invalid(key,w.kitKeyInvalid)
+      Object.assign(fields, {drive:drive.id, mode:mode.value, version:tag, key:publicKey, selection:selection.value})
+      const result = await request('runtimeplan', fields, w.spaceRuntimeChecking, edit)
+      if (result === undefined) return
+      if (result === false && fields.mode === 'folder') return edit()
+      if (active !== drive || !runtimePlanMatches(result, fields))
+        return problem('PLAN_CHANGED', edit, null, false, true)
+      return spaceResult(result.plan, destination, edit, result)
+    }
     const result = await request('spaceplan', fields, w.ready, edit)
-    if (result) spaceResult(result, options.find((d) => d.id === fields.target), edit)
+    if (result) spaceResult(result, destination, edit)
   })
   sheet(w.planSpace,
     el('p', 'muted', format('plannerHint', { drive: label(active) })),
     el('label', 'filterField', w.spaceTarget, target),
     el('label', '', w.spaceLimit, size),
     el('label', 'filterField', w.spacePriority, priority),
-    uses, error, actions(close(), calculate),
+    uses, el('label', 'filterField', w.spaceRuntime, mode), runtime, error, actions(close(), calculate),
   )
 }
 
-function spaceResult(p, destination, edit) {
+function spaceRuntimeResult({plan:p, signer}, destination, budget) {
+  const r = p.engine
+  const amount = n => format('spaceRuntimeBytes', { size:bytes(n), exact:n.toLocaleString() })
+  return el('section', 'workItem spaceRuntimeResult',
+    el('strong', '', w.spaceRuntime + ' · ' + r.version),
+    fact(w.drive, label(destination ?? active)),
+    r.installed ? el('p', '', destination ? w.spaceRuntimeAtTarget : w.spaceRuntimeAtSource) :
+      fact(w.source, w.spaceRuntimeFolder),
+    r.reuse_staged ? el('p', '', w.spaceRuntimeReuse) : null,
+    fact(w.spaceRuntimeCost, amount(p.engine_bytes)),
+    p.engine_shortfall_bytes ? el('div', 'spaceRuntimeShortfall',
+      warning(format('spaceRuntimeShort', {size:amount(p.engine_shortfall_bytes)}))) : null,
+    fact(w.spaceRuntimeLeft, bytes(Math.max(0,budget - p.engine_bytes))),
+    fact(w.spaceRuntimePlatforms, r.targets.join(' · ')),
+    fact(w.installSigner, signer), fact(w.runtimeCommit, r.commit),
+    r.missing_digests.length ? warning(w.installDigestWarning) : null,
+    ...r.missing_digests.map(name => fact(w.runtimeNoDigest, name)),
+    el('p', 'muted', w.spaceRuntimeLimits))
+}
+
+function spaceResult(p, destination, edit, runtime = null) {
   const names = (ids) => ids.map((id) => w.useNames[id]).join(', ')
   const v = p.volume
   const budget = v?.budget_bytes ?? Math.max(0, p.capacity_bytes - p.reserve_bytes)
@@ -509,9 +584,10 @@ function spaceResult(p, destination, edit) {
       fact(w.spaceLimitLabel, bytes(p.capacity_bytes)),
       v ? fact(w.available, bytes(v.available_bytes)) : null,
       fact(w.afterReserve, bytes(budget)),
+      runtime ? spaceRuntimeResult(runtime, destination, budget) : null,
       fact(w.modelPeak, bytes(p.new_peak_bytes)),
       fact(w.copyPeak, bytes(copyCost)),
-      el('p', 'muted', format('catalogDate', { date: p.observed_utc })),
+      el('p', 'muted', format(runtime ? 'spaceRuntimeDate' : 'catalogDate', { date: p.observed_utc })),
       v && (v.same_volume || v.shared_backing_detected || !v.independence_confirmed)
         ? warning(w.noIndependentSpace) : null,
       p.uncovered.length

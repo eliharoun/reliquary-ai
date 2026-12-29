@@ -200,6 +200,50 @@ function fetchAsset(target, version) {
     prefix + 'ubuntu-' + kind + arch + '.tar.gz'
 }
 
+// The worker checks signatures against the supplied key. Bind its estimate to
+// the selected platform set and recompute the budget before showing a result.
+export function runtimePlanMatches(result, {mode, version, selection, size, uses, target, drive}) {
+  const p = result?.plan, engine = p?.engine, v = p?.volume
+  const installed = mode === 'installed', targets = installTargets(selection)
+  const count = n => Number.isSafeInteger(n) && n >= 0
+  const sameSet = (actual, expected) => Array.isArray(actual) && actual.length === expected.length &&
+    new Set(actual).size === actual.length && expected.every(x => actual.includes(x))
+  if (!engine || !targets.length || !drive || target === drive || !runtimeDigest(result.signer) ||
+    Object.keys(result).length !== 2 || (!installed && mode !== 'folder') ||
+    !stableRuntime(version) || version.slice(1).split('.').some(n => Number(n) > 4294967295) ||
+    engine.version !== version || !runtimeCommit(engine.commit) || engine.installed !== installed ||
+    !sameSet(engine.targets,targets) || typeof engine.reuse_staged !== 'boolean' ||
+    !count(p.engine_bytes) || (installed ? engine.reuse_staged || p.engine_bytes !== 0 : !p.engine_bytes) ||
+    !Array.isArray(engine.missing_digests) || Object.keys(engine).length !== 6) return false
+  const assets = new Set(['source.tar.gz', ...targets.map(t => fetchAsset(t,version))])
+  if (!engine.missing_digests.every(name => assets.delete(name))) return false
+  if (Object.keys(p).length !== 15 || !count(p.extra_device_bytes) ||
+    typeof p.observed_utc !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(p.observed_utc) ||
+    p.refresh_required !== true || p.destination_verified !== false || p.reserve_bytes !== 2 ** 31 ||
+    !count(p.capacity_bytes) || size !== p.capacity_bytes / 1e9 + 'GB' ||
+    typeof uses !== 'string' || !sameSet(p.uses,uses.split(',')) || !Array.isArray(p.uncovered) ||
+    !count(p.new_peak_bytes) || !Array.isArray(p.copies) || !Array.isArray(p.recommendations)) return false
+  if (target ? v?.vault_id !== target || !count(v.available_bytes) ||
+    !count(v.allocation_unit) || !v.allocation_unit ||
+    [v.same_volume,v.shared_backing_detected,v.independence_confirmed].some(flag => typeof flag !== 'boolean')
+    : v !== null) return false
+  const budget = Math.max(0, Math.min(p.capacity_bytes, v?.available_bytes ?? Infinity) - p.reserve_bytes)
+  let copies = 0, models = 0
+  for (const row of p.copies) {
+    if (!count(row?.peak_bytes) || typeof row.proposed !== 'boolean') return false
+    if (row.proposed) copies += row.peak_bytes
+  }
+  for (const row of p.recommendations) {
+    if (!count(row?.peak_bytes) || !Array.isArray(row.covers) ||
+      typeof row.present !== 'boolean' || typeof row.additional !== 'boolean') return false
+    if (!row.present && (row.covers.length || row.additional)) models += row.peak_bytes
+  }
+  return (!v || (v.budget_bytes === budget && v.proposed_bytes === copies &&
+      (!copies || (v.independence_confirmed && !v.same_volume && !v.shared_backing_detected)))) &&
+    p.engine_shortfall_bytes === Math.max(0,p.engine_bytes-budget) &&
+    p.new_peak_bytes === models && copies + models <= Math.max(0,budget-p.engine_bytes)
+}
+
 export function fetchMatches(p, {drive, version, selection, signer, output, resume}) {
   const i = p?.input
   const targets = installTargets(selection)
