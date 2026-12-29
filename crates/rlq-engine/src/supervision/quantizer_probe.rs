@@ -1,6 +1,13 @@
-//! Exercise the read-only sizing boundary with the application worker alone.
+//! Exercise sizing or a single precreated conversion output with the
+//! application worker alone. The probe never writes model data.
+#[path = "quantizer_limit.rs"]
+mod limit;
+#[cfg(test)]
+#[path = "quantizer_output_test.rs"]
+mod output_test;
 use super::*;
 use rlq_vault::fsx::DiagnosticSession;
+use rlq_vault::fsx::QuantizerOutput;
 use std::os::unix::fs::MetadataExt;
 
 pub(super) struct Controls {
@@ -53,7 +60,7 @@ pub fn quantizer_probe_exit() -> u8 {
         Some(request)
             if request
                 .to_str()
-                .is_some_and(|data| verify_reads(data).is_ok()) =>
+                .is_some_and(|data| verify_grants(data).is_ok()) =>
         {
             BOUND
         }
@@ -65,7 +72,7 @@ pub(crate) fn check_quantizer(check: impl FnMut() -> io::Result<()>) -> io::Resu
     run(include_str!("quantizer.sb"), None, check)
 }
 
-fn add_permissions(cmd: &mut Command, profile: &mut String, files: &[ReadGrant]) {
+fn add_permissions(cmd: &mut Command, profile: &mut String, files: &[FileGrant]) {
     for (index, file) in files.iter().enumerate() {
         let name = format!("RLQ_ASSET_{index}");
         let mut assignment = OsString::from(format!("{name}="));
@@ -80,7 +87,7 @@ fn add_permissions(cmd: &mut Command, profile: &mut String, files: &[ReadGrant])
 
 fn run(
     policy: &str,
-    assets: Option<&[ReadGrant]>,
+    assets: Option<&[FileGrant]>,
     mut check: impl FnMut() -> io::Result<()>,
 ) -> io::Result<()> {
     check()?;
@@ -168,6 +175,7 @@ enum Asset {
     Model,
     Matrix,
     Library,
+    Output(u64),
 }
 
 impl Asset {
@@ -175,23 +183,24 @@ impl Asset {
         match self {
             Self::Model | Self::Matrix => "file-read-data",
             Self::Library => "file-read-data file-map-executable",
+            Self::Output(_) => "file-write-data",
         }
     }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ReadGrant {
+struct FileGrant {
     path: PathBuf,
     stamp_sha256: String,
     kind: Asset,
 }
 
-impl ReadGrant {
+impl FileGrant {
     fn from(path: &Path, stamp: Stamp, kind: Asset) -> io::Result<Self> {
         if !path.is_absolute()
             || path.canonicalize()?.as_os_str() != path.as_os_str()
-            || stamp.len == 0
+            || (stamp.len == 0) != matches!(kind, Asset::Output(_))
             || path.starts_with("/System/Library")
             || path.starts_with("/usr/lib")
         {
@@ -215,16 +224,18 @@ impl ReadGrant {
 }
 
 // Called only after sentinel, channel and network denials. No model parsing,
-// mapping, content disclosure, write opens or library loading in this worker.
-fn verify_reads(data: &str) -> io::Result<()> {
+// mapping, content disclosure or library loading. Open the output without
+// truncation, creation or any write, and require denial of read access.
+fn verify_grants(data: &str) -> io::Result<()> {
     use rustix::fs::{Mode, OFlags, open};
     if data.len() > MAX_REQUEST {
         return refuse();
     }
-    let files: Vec<ReadGrant> = serde_json::from_str(data)?;
+    let files: Vec<FileGrant> = serde_json::from_str(data)?;
     if files.is_empty() {
         return refuse();
     }
+    let mut saw_output = false;
     for grant in files {
         if !grant.path.is_absolute()
             || !blocked(std::fs::read_dir(
@@ -233,18 +244,40 @@ fn verify_reads(data: &str) -> io::Result<()> {
         {
             return refuse();
         }
-        let mut file = std::fs::File::from(open(
-            &grant.path,
-            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
-            Mode::empty(),
-        )?);
+        let flags = OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+        let open_as =
+            |mode| open(&grant.path, flags | mode, Mode::empty()).map_err(io::Error::from);
+        let writing = if let Asset::Output(bytes) = grant.kind {
+            if saw_output
+                || grant.path.file_name() != Some(std::ffi::OsStr::new("model.gguf"))
+                || !blocked(open_as(OFlags::RDONLY))
+            {
+                return refuse();
+            }
+            limit::restrict(bytes)?;
+            saw_output = true;
+            true
+        } else {
+            false
+        };
+        let mut file = std::fs::File::from(open_as(if writing {
+            OFlags::WRONLY
+        } else {
+            OFlags::RDONLY
+        })?);
         let stamp = Stamp::read(&file).map_err(|e| e.0)?;
         if file.metadata()?.mode() & 0o111 != 0
             || rlq_vault::records::digest(&serde_json::to_vec(&stamp)?) != grant.stamp_sha256
         {
             return refuse();
         }
-        file.read_exact(&mut [0; 1])?;
+        if writing {
+            if stamp.len != 0 || file.metadata()?.mode() & 0o7777 != 0o600 {
+                return refuse();
+            }
+        } else {
+            file.read_exact(&mut [0; 1])?;
+        }
         if Stamp::read(&file).map_err(|e| e.0)? != stamp {
             return refuse();
         }
@@ -257,7 +290,7 @@ fn grants(
     stamp: Stamp,
     matrix: Option<(&Path, Stamp)>,
     libraries: &[(PathBuf, Stamp)],
-) -> io::Result<Vec<ReadGrant>> {
+) -> io::Result<Vec<FileGrant>> {
     let worker = rlq_vault::fsx::trusted_worker_path()
         .map_err(|e| e.0)?
         .symlink_metadata()?;
@@ -268,7 +301,7 @@ fn grants(
         if !seen.insert((stamp.device, stamp.inode)) || !paths.insert(path.to_owned()) {
             return refuse();
         }
-        assets.push(ReadGrant::from(path, stamp, kind)?);
+        assets.push(FileGrant::from(path, stamp, kind)?);
         Ok(())
     };
     add(model, stamp, Asset::Model)?;
@@ -279,6 +312,40 @@ fn grants(
         add(path, *stamp, Asset::Library)?;
     }
     Ok(assets)
+}
+
+fn add_output(assets: &mut Vec<FileGrant>, output: &QuantizerOutput) -> io::Result<()> {
+    let path = output.path();
+    let stamp = output.empty_stamp().map_err(|e| e.0)?;
+    if stamp.len != 0
+        || output.limit() == 0
+        || !assets.iter().any(|a| matches!(a.kind, Asset::Matrix))
+        || !assets.iter().any(|a| matches!(a.kind, Asset::Model))
+        || assets
+            .iter()
+            .any(|a| matches!(a.kind, Asset::Output(_)) || a.path == path)
+    {
+        return refuse();
+    }
+    assets.push(FileGrant::from(path, stamp, Asset::Output(output.limit()))?);
+    output.empty_stamp().map_err(|e| e.0)?;
+    Ok(())
+}
+
+pub(crate) fn check_quantizer_output(
+    model: (&Path, Stamp),
+    matrix: (&Path, Stamp),
+    libraries: &[(PathBuf, Stamp)],
+    output: &QuantizerOutput,
+    mut check: impl FnMut() -> io::Result<()>,
+) -> io::Result<()> {
+    let mut assets = grants(model.0, model.1, Some(matrix), libraries)?;
+    add_output(&mut assets, output)?;
+    run(include_str!("quantizer.sb"), Some(&assets), || {
+        check()?;
+        output.empty_stamp().map_err(|e| e.0)?;
+        Ok(())
+    })
 }
 
 pub(crate) fn check_quantizer_parent(
@@ -322,6 +389,21 @@ fn socket_policy_sizing_files() -> Result<(), Box<dyn std::error::Error>> {
     let input = Some((file.as_path(), measured));
     check_quantizer_parent(&path, stamp, input, libs, || Ok(()))?;
     check_quantizer_parent(&path, stamp, input, &[], || Ok(()))?;
+    let mut output = QuantizerOutput::new(&dir, &root, 1 << 20)?;
+    check_quantizer_output((&path, stamp), (&file, measured), libs, &output, || Ok(()))?;
+    let mut missing = grants(&path, stamp, None, libs)?;
+    assert!(add_output(&mut missing, &output).is_err());
+    let mut assets = grants(&path, stamp, input, libs)?;
+    add_output(&mut assets, &output)?;
+    assert!(add_output(&mut assets, &output).is_err());
+    // A broader read allowance must fail even when all ordinary assets work.
+    let leaky = format!(
+        "{}\n(allow file-read-data (literal (param \"RLQ_ASSET_3\")))",
+        include_str!("quantizer.sb")
+    );
+    assert!(run(&leaky, Some(&assets), || Ok(())).is_err());
+    assert!(output.finish().is_err());
+    output.remove()?;
     let mut old = measured;
     old.modified.0 = old.modified.0.saturating_sub(1);
     for bad in [
@@ -336,7 +418,7 @@ fn socket_policy_sizing_files() -> Result<(), Box<dyn std::error::Error>> {
     }
     let worker = rlq_vault::fsx::trusted_worker_path()?;
     let self_stamp = Stamp::read(&std::fs::File::open(&worker)?)?;
-    assert!(ReadGrant::from(&worker, self_stamp, Asset::Matrix).is_err());
+    assert!(FileGrant::from(&worker, self_stamp, Asset::Matrix).is_err());
     assert!(
         check_quantizer_parent(&path, stamp, Some((&worker, self_stamp)), libs, || Ok(())).is_err()
     );
@@ -344,8 +426,8 @@ fn socket_policy_sizing_files() -> Result<(), Box<dyn std::error::Error>> {
     let mut stale = lib.1;
     stale.modified.0 = stale.modified.0.saturating_sub(1);
     assert!(check_quantizer_parent(&path, stamp, None, &[(lib.0, stale)], || Ok(())).is_err());
-    assert!(verify_reads("[]").is_err());
-    assert!(verify_reads(&" ".repeat(MAX_REQUEST + 1)).is_err());
+    assert!(verify_grants("[]").is_err());
+    assert!(verify_grants(&" ".repeat(MAX_REQUEST + 1)).is_err());
     model.remove()?;
     library.remove()?;
     session.remove()?;

@@ -13,6 +13,10 @@ pub use diagnostic::DiagnosticSession;
 #[cfg(any(target_os = "linux", test))]
 mod exfat;
 mod ollama;
+#[cfg(target_os = "macos")]
+mod quantizer_output;
+#[cfg(target_os = "macos")]
+pub use quantizer_output::QuantizerOutput;
 mod repair_output;
 mod restore_location;
 pub(crate) use repair_output::RepairOutput;

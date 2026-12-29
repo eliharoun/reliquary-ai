@@ -9,7 +9,9 @@ use crate::isolation::{Coverage, Evidence, Method};
 #[cfg(target_os = "macos")]
 pub use quantizer::quantizer_probe_exit;
 #[cfg(target_os = "macos")]
-pub(crate) use quantizer::{QuantizerSizing, check_quantizer, check_quantizer_parent};
+pub(crate) use quantizer::{
+    QuantizerSizing, check_quantizer, check_quantizer_output, check_quantizer_parent,
+};
 use rlq_vault::fsx::ProbeSocket;
 
 #[cfg(any(test, target_os = "linux"))]

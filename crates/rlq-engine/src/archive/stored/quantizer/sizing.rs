@@ -2,6 +2,7 @@
 use super::*;
 use rlq_vault::{
     disk::{Check, SizingInput, SizingMatrix},
+    fsx::QuantizerOutput,
     layout::{Generation, Vault},
 };
 use std::fs::File;
@@ -142,6 +143,18 @@ impl<'a> SizingParent<'a> {
         pair.verify()?;
         Ok(pair)
     }
+    fn target(&self, target: u64) -> Result<(), Failure> {
+        if target > (1 << 53)
+            || target >= self.input.size
+            || self
+                .input
+                .minimum_layout_bytes
+                .is_none_or(|minimum| target < minimum)
+        {
+            return Err(Payload);
+        }
+        Ok(())
+    }
     fn held(&self) -> Result<(), Failure> {
         let stamp = self.input.stamp;
         if self.input.size != stamp.len
@@ -190,6 +203,55 @@ impl QuantizerSession<'_> {
         pair.verify()
     }
 
+    /// Confirm that the worker can open one empty private output for writing.
+    /// This never arms the quantizer, writes any model bytes or grants a launch.
+    pub fn check_output_isolation(
+        &self,
+        pair: &SizingPair<'_, '_>,
+        target: u64,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<(), Failure> {
+        self.verify_while(&mut cancelled)?;
+        self.probe_output(pair, target, &mut cancelled)?;
+        self.verify_while(cancelled)?;
+        pair.verify()
+    }
+
+    pub(super) fn probe_output(
+        &self,
+        pair: &SizingPair<'_, '_>,
+        target: u64,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<(), Failure> {
+        let parent = pair.parent;
+        parent.target(target)?;
+        self.require_profile(parent)?;
+        if cancelled() {
+            return Err(Payload);
+        }
+        pair.verify()?;
+        let base = self.path.parent().ok_or(Payload)?;
+        let libraries = self.libraries()?;
+        let private = pair.stage_private(base, &mut cancelled)?;
+        let result = (|| {
+            let mut output = QuantizerOutput::new(parent.local, base, target)?;
+            let probe = self.check_inputs(
+                parent,
+                Some(&private),
+                &libraries,
+                Some(&output),
+                &mut cancelled,
+            );
+            output.remove()?;
+            probe
+        })();
+        let verified = private.verify();
+        private.remove()?;
+        verified?;
+        result?;
+        pair.verify()
+    }
+
     pub(super) fn probe_parent(
         &self,
         parent: &SizingParent<'_>,
@@ -207,7 +269,7 @@ impl QuantizerSession<'_> {
             None
         };
         let libraries = self.libraries()?;
-        let probe = self.check_inputs(parent, private.as_ref(), &libraries, &mut cancelled);
+        let probe = self.check_inputs(parent, private.as_ref(), &libraries, None, &mut cancelled);
         if let Some(copy) = private {
             let verified = copy.verify();
             copy.remove()?;
@@ -239,31 +301,43 @@ impl QuantizerSession<'_> {
         parent: &SizingParent<'_>,
         private: Option<&PrivateMatrix<'_, '_, '_>>,
         libraries: &[(PathBuf, Stamp)],
+        output: Option<&QuantizerOutput>,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<(), Failure> {
         self.require_profile(parent)?;
         let asset = private.map(PrivateMatrix::asset).transpose()?;
-        crate::supervision::check_quantizer_parent(
-            &parent.path,
-            parent.input.stamp,
-            asset.as_ref().map(|(path, stamp)| (path.as_path(), *stamp)),
-            libraries,
-            || {
-                if cancelled() {
-                    return Err(std::io::ErrorKind::Interrupted.into());
-                }
-                parent
-                    .held()
-                    .map_err(|_| std::io::ErrorKind::PermissionDenied)?;
-                if let Some(copy) = private {
-                    copy.pair.matrix.verify_held().map_err(|e| e.0)?;
-                    copy.tree.verify(&copy.path).map_err(|e| e.0)?;
-                }
-                self.tree
-                    .verify(&self.path)
-                    .map_err(|e| std::io::Error::from(e.0))
-            },
-        )
+        let matrix = asset.as_ref().map(|(path, stamp)| (path.as_path(), *stamp));
+        let check = || -> std::io::Result<()> {
+            if cancelled() {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            parent
+                .held()
+                .map_err(|_| std::io::ErrorKind::PermissionDenied)?;
+            if let Some(copy) = private {
+                copy.pair.matrix.verify_held().map_err(|e| e.0)?;
+                copy.tree.verify(&copy.path).map_err(|e| e.0)?;
+            }
+            self.tree
+                .verify(&self.path)
+                .map_err(|e| std::io::Error::from(e.0))
+        };
+        match output {
+            Some(out) => crate::supervision::check_quantizer_output(
+                (&parent.path, parent.input.stamp),
+                matrix.ok_or(Payload)?,
+                libraries,
+                out,
+                check,
+            ),
+            None => crate::supervision::check_quantizer_parent(
+                &parent.path,
+                parent.input.stamp,
+                matrix,
+                libraries,
+                check,
+            ),
+        }
         .map_err(|_| Payload)
     }
 
@@ -311,14 +385,8 @@ impl QuantizerSession<'_> {
             return Err(Authentication);
         }
         let parent = pair.parent;
-        if target > (1 << 53)
-            || target >= parent.input.size
-            || parent
-                .input
-                .minimum_layout_bytes
-                .is_none_or(|minimum| target < minimum)
-            || cancelled()
-        {
+        parent.target(target)?;
+        if cancelled() {
             return Err(Payload);
         }
         self.require_profile(parent)?;
@@ -349,7 +417,7 @@ impl QuantizerSession<'_> {
         let pair = private.pair;
         let parent = pair.parent;
         let libraries = self.libraries()?;
-        self.check_inputs(parent, Some(private), &libraries, &mut cancelled)?;
+        self.check_inputs(parent, Some(private), &libraries, None, &mut cancelled)?;
         self.verify_while(&mut cancelled)?;
         let (matrix, stamp) = private.asset()?;
         let name = self

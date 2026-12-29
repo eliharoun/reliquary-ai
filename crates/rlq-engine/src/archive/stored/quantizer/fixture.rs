@@ -83,6 +83,7 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
         super::SizingParent::review(&vault, &home, &dir, &unconfirmed, vault_path, &model_path)
             .is_err()
     );
+    let limit = check.sizing_input(&vault, &home, &dir)?.size;
     let parent = super::SizingParent::review(&vault, &home, &dir, &check, vault_path, &model_path)?;
     parent.verify()?;
     let folder = Path::new(folder);
@@ -305,6 +306,16 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
         if explicit {
             session.probe_parent(&parent, None, || false)?;
             session.probe_parent(&parent, Some(&pair), || false)?;
+            let inventory = home.entries()?;
+            assert!(session.probe_output(&pair, 0, || false).is_err());
+            assert!(session.probe_output(&pair, limit, || false).is_err());
+            assert!(session.probe_output(&pair, limit - 1, || true).is_err());
+            session.probe_output(&pair, limit - 1, || false)?;
+            assert!(matches!(
+                session.check_output_isolation(&pair, limit - 1, || false),
+                Err(super::Authentication)
+            ));
+            assert_eq!(home.entries()?, inventory);
             assert!(session.probe_parent(&parent, Some(&pair), || true).is_err());
             assert!(matches!(
                 session.check_pair_isolation(&pair, || false),

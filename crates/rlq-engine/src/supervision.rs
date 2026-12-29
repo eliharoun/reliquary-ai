@@ -97,7 +97,7 @@ pub use probe::network_probe_exit;
 #[cfg(target_os = "macos")]
 pub use probe::quantizer_probe_exit;
 #[cfg(target_os = "macos")]
-pub(crate) use probe::{check_quantizer, check_quantizer_parent};
+pub(crate) use probe::{check_quantizer, check_quantizer_output, check_quantizer_parent};
 #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
 pub(crate) use signature::verify_fixture_images;
 #[cfg(target_os = "macos")]

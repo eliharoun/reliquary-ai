@@ -150,6 +150,32 @@ The [dry run](https://github.com/ggml-org/llama.cpp/blob/7b923e60af99239b876f33c
 
 Keep the static `--check-imatrix` check separate. For [offline sizing](guides/PLANNING.md#review-offline-sizing), bind the model, original matrix and manifest hashes to one live review in the CLI or Mac gallery. Require an independently matched Apple silicon release, a verified private cache, an interrupt-capable build, a feasible budget and rounded staging space plus a 2 GiB reserve. Display blocked results without granting authority. Require the full review ID in the terminal or native confirmation dialog within five minutes. Consume the review on the next request and reject saved approvals. Check elapsed and wall time, stop on clock rollback and limit work to 30 minutes. Recheck the profile, vault, inputs, budget and tool before use.
 
+### Isolated output check on macOS
+
+The engine can test one write destination separately from read-only sizing.
+Require the same confirmed parent, private matrix projection and verified
+tool session. Reject a target below the structural minimum or at least as
+large as the original. Reserve the rounded output ceiling, its directory
+and 2 GiB of free space on the private volume. Create an empty owner-only
+`model.gguf` inside a fresh private directory. Keep its original handle.
+Verify the complete directory, single link, file identity and unchanged
+empty stamp throughout the check.
+
+Grant data writes only to that literal path. The probe worker sets and
+checks both kernel file-size limits in its disposable process. It verifies
+that it can open the output write-only without creating or truncating it
+and cannot open it for reading. It runs the existing network and file
+controls. The probe removes the empty file and private matrix. It never
+runs the quantizer or confers future permission.
+
+A conversion writer must separately enforce those limits for its own
+process, recheck space and identity while writing and finish only after the
+writer exits. Sync the nonempty result, retain a read-only handle and
+reject later changes. Cleanup can remove an incomplete or oversized file
+only when it still belongs to this session. Preserve replacements and
+unexpected entries. File identity and size alone cannot establish valid
+GGUF contents, fit, quality or permission to seal a derived model.
+
 ### Conversion kit storage
 
 The Mac gallery offers offline storage for missing targets on releases with a stored source. Bind a single native directory selection to the drive, version, target and independently confirmed signer. Require explicit review of the destination, space and signed file list. The worker accepts only its own plan with matching signer confirmation. Both interfaces bind the installed source archive, manifest and signature to their reviewed file identities. A separate inventory check after storage compares the manifest digest with the approved kit. No storage approval authorizes conversion.
