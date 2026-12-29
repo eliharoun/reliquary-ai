@@ -263,12 +263,9 @@ print(key,cache)
     // must still refuse it even though the supplied signature verifies.
     let short = Path::new("/tmp").canonicalize()?;
     let session_name = crate::gateway::secret().map_err(|_| "session")?;
-    let session_dir = Directory::absolute(&short)?.mkdir(&session_name)?;
-    let session = short.join(session_name);
-    session_dir.mkdir("work")?;
-    session_dir.mkdir("keys")?;
+    let session = short.join(&session_name);
     let version = "v1.10.0";
-    assert!(OfflineDiagnostic::prepare(select()?.0, &state, &session, version, key).is_err());
+    assert!(ReviewedDiagnostic::review(select()?.0, &state, version, key).is_err());
     let approve = |digest: String| {
         owner_release::Approved::fixture_metal(
             signer.clone(),
@@ -279,11 +276,10 @@ print(key,cache)
         )
     };
     let server = rlq_vault::records::digest(&fs::read(root.join("llama-server"))?);
-    let request = |release| -> Result<Launch, Box<dyn std::error::Error>> {
-        Ok(Launch::prepare_chat(
+    let request = |release| -> Result<ReviewedDiagnostic, Box<dyn std::error::Error>> {
+        Ok(ReviewedDiagnostic::review_with(
             select()?.0,
             &state,
-            &session,
             version,
             key,
             "macos-arm64-metal",
@@ -291,7 +287,16 @@ print(key,cache)
         )?)
     };
     assert!(request(approve("0".repeat(64))).is_err());
-    let mut spec = request(approve(server.clone()))?;
+    let decision = request(approve(server.clone()))?;
+    decision.verify()?;
+    let candidate = decision.candidate();
+    assert!(candidate.cache_verified && candidate.local_space_sufficient && candidate.pinned);
+    assert_eq!(candidate.version, version);
+    assert!(!session.try_exists()?);
+    let session_dir = Directory::absolute(&short)?.mkdir(&session_name)?;
+    session_dir.mkdir("work")?;
+    session_dir.mkdir("keys")?;
+    let mut spec = decision.bind(&session)?.into_launch();
     assert!(spec.application_offline && spec.routes == [ROUTE]);
     assert_eq!(spec.payload, payload);
     assert!(spec.code.program().path.is_relative());
@@ -337,6 +342,8 @@ print(key,cache)
     assert!(super::super::before_staging(&selected, code, &payload, |_| false).is_err());
     // The approval must not outlive even a byte-identical replacement of
     // the model pin while the owner is reviewing the verified candidate.
+    let stale_review = request(approve(server.clone()))?;
+    stale_review.verify()?;
     let replacement = root.join("replacement");
     fs::copy(&pin, &replacement)?;
     let mut swapped = None;
@@ -348,6 +355,10 @@ print(key,cache)
     assert!(rejected.is_err());
     assert!(trust.verify().is_err());
     assert!(binding.verify(&spec).is_err());
+    assert!(stale_review.verify().is_err());
+    assert!(stale_review.bind(&session).is_err());
+    assert!(session_dir.child("work")?.entries()?.is_empty());
+    assert!(session_dir.child("keys")?.entries()?.is_empty());
     fs::remove_dir_all(&session)?;
     fs::rename(&revoked, &pin)?;
     selected.recheck(&home)?;
@@ -408,10 +419,31 @@ print(key,cache)
     assert!(stale_pin.save(&vault, &path, &home, 16 << 30).is_err());
     before_cancel.verify()?;
     fs::rename(&revoked, &pin)?;
+    // A changed destination after writer acquisition must prevent intent.
+    let attempts = std::cell::Cell::new(0);
+    let before_journal = vault.journal.entries()?;
+    let baseline = || {
+        attempts.set(attempts.get() + 1);
+        if attempts.get() == 1 {
+            Ok(())
+        } else {
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
+    };
+    assert!(
+        prepare()?
+            .save_guarded(&vault, &path, &home, 16 << 30, || Ok(()), baseline)
+            .is_err()
+    );
+    assert_eq!(attempts.get(), 2);
+    assert_eq!(before_journal, vault.journal.entries()?);
     let cache_change = prepare()?;
+    let stale_cache = request(approve(server.clone()))?;
+    stale_cache.verify()?;
     let lib = payload.join("leaf.dylib");
     let bytes = fs::read(&lib)?;
     fs::write(&lib, &bytes)?;
+    assert!(stale_cache.verify().is_err());
     assert!(cache_change.save(&vault, &path, &home, 16 << 30).is_err());
     assert!(disk::generations(&vault, &home, checked.pin.model)?.is_empty());
     assert!(prepare()?.save(&vault, &path, &home, 16 << 30)?.passed());

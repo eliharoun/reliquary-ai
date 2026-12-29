@@ -1,0 +1,237 @@
+//! The watcher must start with stdio alone. Retain observations, never handles.
+use super::*;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+// Inodes can be recycled between calls. Refuse a filesystem without birth times.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct IdentityStamp(Object, SystemTime);
+
+fn identity(dir: &Directory) -> Result<IdentityStamp> {
+    dir.verify()?;
+    Ok(IdentityStamp(
+        dir.identity(),
+        dir.file.metadata()?.created()?,
+    ))
+}
+
+fn private(dir: &Directory) -> Result<IdentityStamp> {
+    dir.writer_folder()?;
+    ensure(dir.file.metadata()?.mode() & 0o7777 == 0o700)?;
+    identity(dir)
+}
+
+fn temporary_parent() -> Result<(PathBuf, Directory)> {
+    let path = Path::new("/tmp").canonicalize()?;
+    #[cfg(target_os = "macos")]
+    ensure(path == Path::new("/private/tmp"))?;
+    #[cfg(target_os = "linux")]
+    ensure(path == Path::new("/tmp"))?;
+    let parent = Directory::absolute(&path)?;
+    parent.supported_filesystem()?;
+    let meta = parent.file.metadata()?;
+    ensure(meta.uid() == 0 && meta.mode() & 0o7000 == 0o1000)?;
+    Ok((path, parent))
+}
+
+/// A single-use diagnostic workspace. No caller-selected path is accepted.
+pub struct DiagnosticSession {
+    path: PathBuf,
+    name: String,
+    parent: IdentityStamp,
+    root: IdentityStamp,
+    members: Vec<(&'static str, IdentityStamp)>,
+    removed: bool,
+}
+
+impl DiagnosticSession {
+    /// Parent identity, allocation for the session, current available bytes.
+    /// Planning never creates a workspace.
+    pub fn storage() -> Result<(Object, u64, u64)> {
+        let (_, parent) = temporary_parent()?;
+        let (unit, free) = parent.available()?;
+        let bytes = unit.checked_mul(8).ok_or(INVALID)?;
+        Ok((parent.identity(), bytes, free))
+    }
+
+    pub fn create() -> Result<Self> {
+        Self::create_with(|_| Ok(()))
+    }
+
+    fn create_with(mut after_create: impl FnMut(&Path) -> Result<()>) -> Result<Self> {
+        let (base, parent) = temporary_parent()?;
+        let name = crate::fsx::temporary()?;
+        let path = base.join(&name);
+        std::os::unix::net::SocketAddr::from_pathname(path.join("work/engine.sock"))?;
+        let (unit, free) = parent.available()?;
+        // Root, two directories, socket, credential, probe controls and scratch.
+        crate::fsx::space([1; 8], unit, free, false)
+            .map_err(|_| Failure::io(io::ErrorKind::StorageFull))?;
+        let original = identity(&parent)?;
+        // Never enumerate unrelated names under the shared temporary directory.
+        fs::mkdirat(&parent.file, name.as_str(), Mode::RWXU)?;
+        let root = Directory::absolute(&path)?;
+        parent.same(&name, &root.file)?;
+        let mut session = Self {
+            path,
+            name,
+            parent: original,
+            root: private(&root)?,
+            members: Vec::with_capacity(2),
+            removed: false,
+        };
+        parent.file.sync_all()?;
+        for leaf in ["keys", "work"] {
+            session.reopen()?;
+            fs::mkdirat(&root.file, leaf, Mode::RWXU)?;
+            let child = root.child(leaf)?;
+            session.members.push((leaf, private(&child)?));
+            root.file.sync_all()?;
+            after_create(&session.path)?;
+        }
+        session.verify()?;
+        Ok(session)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    // During creation and removal only the already authenticated subset may exist.
+    fn reopen(&self) -> Result<(Directory, Directory)> {
+        ensure(!self.removed)?;
+        let (base, parent) = temporary_parent()?;
+        ensure(identity(&parent)? == self.parent && base.join(&self.name) == self.path)?;
+        let root = Directory::absolute(&self.path)?;
+        parent.same(&self.name, &root.file)?;
+        ensure(private(&root)? == self.root)?;
+        let entries = root.entries()?;
+        ensure(entries.len() == self.members.len())?;
+        for ((name, folder), (leaf, expected)) in entries.iter().zip(&self.members) {
+            ensure(*folder && name.as_str() == *leaf)?;
+            let child = root.child(leaf)?;
+            ensure(private(&child)? == *expected && child.entries()?.is_empty())?;
+            child.verify()?;
+        }
+        ensure(entries == root.entries()?)?;
+        parent.same(&self.name, &root.file)?;
+        Ok((parent, root))
+    }
+
+    pub fn verify(&self) -> Result<()> {
+        ensure(self.members.len() == 2)?;
+        self.reopen().map(drop)
+    }
+
+    pub fn remove(&mut self) -> Result<()> {
+        if self.removed {
+            return Ok(());
+        }
+        // Verify all remaining members before touching any of them. Never
+        // recurse into a directory or remove a leftover credential or socket.
+        while let Some(&(leaf, expected)) = self.members.last() {
+            let (parent, root) = self.reopen()?;
+            let child = root.child(leaf)?;
+            ensure(private(&child)? == expected && child.entries()?.is_empty())?;
+            parent.same(&self.name, &root.file)?;
+            root.same(leaf, &child.file)?;
+            fs::unlinkat(&root.file, leaf, AtFlags::REMOVEDIR)?;
+            self.members.pop();
+            root.file.sync_all()?;
+        }
+        let (parent, root) = self.reopen()?;
+        parent.same(&self.name, &root.file)?;
+        fs::unlinkat(&parent.file, self.name.as_str(), AtFlags::REMOVEDIR)?;
+        self.removed = true;
+        parent.file.sync_all()?;
+        Ok(())
+    }
+}
+
+impl Drop for DiagnosticSession {
+    fn drop(&mut self) {
+        let _ = self.remove();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn create_remove_and_interrupted_setup() -> Result<()> {
+        let mut first = DiagnosticSession::create()?;
+        let second = DiagnosticSession::create()?;
+        let path = second.path().to_owned();
+        assert_ne!(first.path(), path);
+        second.verify()?;
+        drop(second);
+        assert!(!path.try_exists()?);
+        first.verify()?;
+        first.remove()?;
+        first.remove()?;
+        assert!(first.verify().is_err() && !first.path().try_exists()?);
+        let mut partial = None;
+        let result = DiagnosticSession::create_with(|root| {
+            assert!(root.join("keys").is_dir() && !root.join("work").try_exists()?);
+            partial = Some(root.to_owned());
+            Err(INVALID)
+        });
+        assert!(result.is_err() && !partial.ok_or(INVALID)?.try_exists()?);
+        Ok(())
+    }
+
+    #[test]
+    fn cleanup_refuses_unexpected_files_permissions_and_replacements() -> Result<()> {
+        let mut session = DiagnosticSession::create()?;
+        let root = session.path().to_owned();
+        let keys = root.join("keys");
+        let work = root.join("work");
+        for path in [
+            root.join("extra"),
+            keys.join("unexpected"),
+            work.join("engine.sock"),
+        ] {
+            fs::write(&path, b"preserve")?;
+            assert!(session.verify().is_err() && session.remove().is_err());
+            assert!(work.is_dir() && keys.is_dir());
+            assert_eq!(fs::read(&path)?, b"preserve");
+            fs::remove_file(path)?;
+        }
+        for dir in [&keys, &work, &root] {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o750))?;
+            assert!(session.verify().is_err() && session.remove().is_err());
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+            session.verify()?;
+        }
+        fs::rename(&keys, root.join("holding"))?;
+        fs::rename(&work, &keys)?;
+        fs::rename(root.join("holding"), &work)?;
+        assert!(session.verify().is_err() && session.remove().is_err());
+        fs::rename(&work, root.join("holding"))?;
+        fs::rename(&keys, &work)?;
+        fs::rename(root.join("holding"), &keys)?;
+        session.verify()?;
+        let mut other = DiagnosticSession::create()?;
+        let saved = other.path().join("saved");
+        fs::rename(&root, &saved)?;
+        symlink(&saved, &root)?;
+        assert!(session.verify().is_err() && session.remove().is_err());
+        fs::remove_file(&root)?;
+        let (_, base) = temporary_parent()?;
+        rustix::fs::mkdirat(&base.file, session.name.as_str(), Mode::RWXU)?;
+        let replacement = Directory::absolute(&root)?;
+        replacement.mkdir("keys")?;
+        replacement.mkdir("work")?;
+        assert!(session.verify().is_err() && session.remove().is_err());
+        assert!(work.is_dir() && keys.is_dir());
+        fs::remove_dir(&work)?;
+        fs::remove_dir(&keys)?;
+        fs::remove_dir(&root)?;
+        fs::rename(saved, &root)?;
+        other.remove()?;
+        session.remove()
+    }
+}

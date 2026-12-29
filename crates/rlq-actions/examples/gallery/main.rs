@@ -12,6 +12,15 @@ fn main() -> std::io::Result<std::process::ExitCode> {
             rlq_actions::import_probe_exit(),
         ));
     }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from("--runtime-network-probe")])
+    {
+        return Ok(std::process::ExitCode::from(
+            rlq_actions::network_probe_exit(),
+        ));
+    }
     worker::run()?;
     Ok(std::process::ExitCode::SUCCESS)
 }

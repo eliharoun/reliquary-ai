@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Bind offline diagnostic consent to the reviewed model and runtime · 29 December 2026
+
+D600 updates actions, engine supervision, vault, gallery worker, schemas, documentation, CI and fixtures. Workspace passed 440 with 41 ignored. Engine passed 106 with 28 ignored. The opt-in Apple silicon signed handoff, 19 socket tests, signed diagnostic consent, gallery preview and signed runtime checks passed. CLI and desktop contexts rejected an unqualified runtime. Format, workspace and feature Clippy, build, policy, schema, language, cargo-deny and diff checks exited 0. Gateway tests compiled for Intel Mac and Linux x64 and arm64. No real inference ran. Authenticated caller handoff, release qualification, hosted CI, hardware trials and all gates remain pending.
+
 ## 2.3 • Restrict the offline diagnostic to one supervised measurement · 29 December 2026
 
 D599 updates engine supervision, isolation, vault recording, tests and runtime documentation. Apple silicon signed fixtures refused owner cancellation and identical model pin replacement after measurement. The vault test stopped before intent, after intent and after state replacement without adding a witness. Workspace passed 436 with 40 ignored. Engine passed 106 with 28 ignored, then the opt-in signed handoff and 19 socket tests passed. Build, formatting, workspace and gateway Clippy, policy, schema, language, cargo-deny and diff checks exited 0. Intel Mac and Linux x64 and arm64 gateway tests compiled. No real inference or live release approval was tested. The user approval flow, caller handoff, platform trials, hosted CI and all gates remain pending.

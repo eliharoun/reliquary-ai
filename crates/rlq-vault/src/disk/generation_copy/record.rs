@@ -119,7 +119,7 @@ impl GenerationBinding {
         dir: &Directory,
         run: MeasuredRun<'_>,
     ) -> Result<()> {
-        self.record_guarded(tx, local, dir, run, || Ok(()))
+        self.record_guarded(tx, local, dir, run, || Ok(()), || Ok(()))
     }
 
     /// Keep the watcher's external authority live through publication. Once
@@ -131,6 +131,7 @@ impl GenerationBinding {
         dir: &Directory,
         run: MeasuredRun<'_>,
         guard: impl Fn() -> Result<()>,
+        baseline: impl Fn() -> Result<()>,
     ) -> Result<()> {
         let v = tx.vault();
         let verify = || -> Result<()> {
@@ -206,6 +207,9 @@ impl GenerationBinding {
         ensure(bytes.len() as u64 <= LIMIT && records::parse(&bytes).map_err(|_| BAD)? == state)?;
         let operation = Uuid::now_v7();
         verify()?;
+        // The original state and witness must still match after reading
+        // both under the writer. Publication itself changes their stamps.
+        baseline()?;
         tx.record(operation, Phase::Intent, "generated_text")?;
         guard()?;
         v.state.save_run(self.pin.model, old, &bytes, verify)?;
@@ -287,7 +291,7 @@ fn recording_stops_at_revocation_without_publishing_a_witness() -> Result<()> {
             speed: 1234,
             correct: false,
         };
-        binding.record_guarded(&tx, &local, &model, run, guard)
+        binding.record_guarded(&tx, &local, &model, run, guard, || Ok(()))
     };
     let cancelled = || Err(Failure::io(io::ErrorKind::Interrupted));
     assert!(attempt(&cancelled).is_err_and(|e| e.0 == io::ErrorKind::Interrupted));

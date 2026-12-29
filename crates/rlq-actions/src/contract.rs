@@ -1464,8 +1464,48 @@ impl From<rlq_vault::fsx::JournalHealth> for JournalReport {
         }
     }
 }
+/// Presentation only. The watcher keeps the reviewed resources in memory.
+#[derive(Serialize, JsonSchema)]
+pub struct DiagnosticPlan {
+    pub version: u32,
+    pub plan_id: String,
+    pub plan_hash: String,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub caller: String,
+    pub action: String,
+    pub effect: Effect,
+    pub vault_id: String,
+    pub model_id: String,
+    pub content_id: String,
+    pub inputs: rlq_engine::inputs::InputSummary,
+    pub runtime: rlq_engine::release::Candidate,
+    pub isolation: String,
+    pub offline: bool,
+    pub network: bool,
+    pub execution: bool,
+    pub record_measurement: bool,
+    pub history: bool,
+    pub max_tokens: u32,
+    pub reserve_bytes: u64,
+    pub state_budget_bytes: u64,
+    pub profile_budget_bytes: u64,
+    pub workspace_budget_bytes: u64,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct DiagnosticReceipt {
+    pub plan_id: String,
+    pub plan_hash: String,
+    pub vault_id: String,
+    pub model_id: String,
+    pub visible_tokens: u32,
+    pub measured_millitokens_per_second: u64,
+    pub chat_passed: bool,
+}
+
 pub fn schemas() -> serde_json::Value {
-    serde_json::json!({"backup_report":schemars::schema_for!(BackupReport),"journal":schemars::schema_for!(JournalReport),"evidence":schemars::schema_for!(BTreeMap<String,FileEvidence>),"ask_reply":crate::reply_schema(),"shrink":schemars::schema_for!(ShrinkCheck),"space_plan":schemars::schema_for!(SpacePlan),"drill":schemars::schema_for!(Drill),"provider_review":schemars::schema_for!(ProviderReview),"run":schemars::schema_for!(RunCheck),"device_inventory":schemars::schema_for!(DeviceInventory),"fit":schemars::schema_for!(FitReport),"checks":schemars::schema_for!(Vec<HistoricalCheck>),"unfinished":schemars::schema_for!(Vec<Unfinished>),"discovery":schemars::schema_for!(Discovery),"protection":schemars::schema_for!(Vec<Protection>),"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection_report":schemars::schema_for!(InspectionReport),"inspection":schemars::schema_for!(Inspection)})
+    serde_json::json!({"backup_report":schemars::schema_for!(BackupReport),"journal":schemars::schema_for!(JournalReport),"evidence":schemars::schema_for!(BTreeMap<String,FileEvidence>),"ask_reply":crate::reply_schema(),"shrink":schemars::schema_for!(ShrinkCheck),"space_plan":schemars::schema_for!(SpacePlan),"drill":schemars::schema_for!(Drill),"provider_review":schemars::schema_for!(ProviderReview),"diagnostic_plan":schemars::schema_for!(DiagnosticPlan),"diagnostic_receipt":schemars::schema_for!(DiagnosticReceipt),"run":schemars::schema_for!(RunCheck),"device_inventory":schemars::schema_for!(DeviceInventory),"fit":schemars::schema_for!(FitReport),"checks":schemars::schema_for!(Vec<HistoricalCheck>),"unfinished":schemars::schema_for!(Vec<Unfinished>),"discovery":schemars::schema_for!(Discovery),"protection":schemars::schema_for!(Vec<Protection>),"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection_report":schemars::schema_for!(InspectionReport),"inspection":schemars::schema_for!(Inspection)})
 }
 
 use std::collections::BTreeMap;

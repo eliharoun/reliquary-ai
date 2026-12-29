@@ -435,9 +435,11 @@ model inputs, backend, isolation and process lifetime.
 
 ### Watcher readiness on Unix
 
-The dedicated Unix watcher can prepare an offline chat diagnostic with
-`OfflineDiagnostic::prepare`. The caller supplies the reviewed model inputs, private
-profile, fresh session directory, exact stable release tag and verification key.
+The dedicated Unix watcher reviews an offline chat diagnostic with
+`ReviewedDiagnostic::review`. The caller supplies the reviewed model inputs, private
+profile, exact stable release tag and verification key. This step creates no session.
+The review keeps its original model pin and cache observations in memory.
+After approval, `bind` consumes it and checks a fresh private workspace.
 The watcher derives the target and OS version on this host. Apple Silicon uses
 Metal with the Mac sandbox. Ubuntu x64 and arm64 use CPU with a network
 namespace. This path never falls back to limited isolation.
@@ -451,11 +453,33 @@ The watcher derives the payload directory from the verified cache snapshot,
 retains the original local model pin and limits requests to the chat route.
 The production CLI and gallery still stop at review.
 
+The shared `Context::review_diagnostic` action accepts only offline CLI and
+desktop contexts with an exact vault, confirmed model ID, context and version.
+Its in-memory review binds the release, input and template digests, caller,
+profile, signing identity, settings, state and witness observations. The
+displayed plan describes a fixed 64-token chat check and a signed measurement.
+It grants no network access and stores no conversation. Space checks combine
+the state, profile and workspace costs on each shared device before applying
+the reserve. Approval expires in 30 minutes by wall or monotonic clock.
+A changed hash, a clock rollback before issue or withheld recording consent
+stops the action. The watcher consumes the review once and checks the state
+and witness again under the writer before journal intent.
+
+There is no public execution entry point for this action. An authenticated
+handoff from the trusted interface to the dedicated process is still required.
+The parent PID and control pipe establish liveness only. Neither a copied plan
+nor an IPC request from a renderer can grant execution permission.
+
 The session root must be canonical, private and short enough for the Unix
 socket. It must contain only empty private `work` and `keys` directories.
-The watcher compares all three directory identities during preparation,
-before staging and before writing the temporary key. The owner must provide
-a fresh session for every attempt and clean it up after shutdown.
+The shared action creates the session in the system temporary directory after
+approval. It retains the directory identities and creation times without keeping
+file descriptors open. The watcher checks the directories during binding,
+before staging and before writing the temporary key. After shutdown the action
+removes only the matching empty directories before saving any result. A changed
+directory or unexpected leftover stops cleanup and requires review. Identity
+checks and removal are separate system calls, so this assumes exclusive use of
+the private directories.
 The Apple Silicon `signed_generation_handoff` test uses disposable signed
 fixtures to exercise this path with a test-only approval. It never executes
 the fixture server.

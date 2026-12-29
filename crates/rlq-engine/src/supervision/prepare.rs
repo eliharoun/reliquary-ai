@@ -72,24 +72,9 @@ impl SessionDirs {
 pub struct OfflineDiagnostic(Launch);
 
 impl OfflineDiagnostic {
-    /// Prepare a strict, offline chat diagnostic in the dedicated watcher.
-    /// The caller provides a fresh private session with empty work and keys
-    /// directories. No approved releases are shipped yet.
-    pub fn prepare(
-        inputs: SelectedInputs,
-        profile: &Path,
-        session: &Path,
-        version: &str,
-        key: &str,
-    ) -> io::Result<Self> {
-        if cfg!(target_os = "linux") && sysinfo::System::distribution_id() != "ubuntu" {
-            return Err(DENY.into());
-        }
-        let (target, method) =
-            owner_release::strict_target((std::env::consts::OS, std::env::consts::ARCH))
-                .ok_or(DENY)?;
-        let release = Approved::for_host(version, target, &method, false)?;
-        Launch::prepare_chat(inputs, profile, session, version, key, target, release).map(Self)
+    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+    pub(super) fn into_launch(self) -> Launch {
+        self.0
     }
 
     /// Run only on the dedicated blocking watcher. Create the async runtime
@@ -109,17 +94,44 @@ impl OfflineDiagnostic {
     }
 }
 
-impl Launch {
-    pub(super) fn prepare_chat(
+/// Descriptor-free evidence held during approval. Only binding a fresh
+/// private session can turn this review into a one-use watcher request.
+pub struct ReviewedDiagnostic {
+    release: Approved,
+    inputs: SelectedInputs,
+    trust: rlq_vault::disk::ModelTrust,
+    code: SelectedCode,
+    payload: PathBuf,
+    candidate: crate::release::Candidate,
+}
+
+impl ReviewedDiagnostic {
+    /// Check the host policy, signed runtime, private cache and pinned model
+    /// without creating a session. No approved releases are shipped yet.
+    pub fn review(
         inputs: SelectedInputs,
         profile: &Path,
-        session: &Path,
+        version: &str,
+        key: &str,
+    ) -> io::Result<Self> {
+        if cfg!(target_os = "linux") && sysinfo::System::distribution_id() != "ubuntu" {
+            return Err(DENY.into());
+        }
+        let (target, method) =
+            owner_release::strict_target((std::env::consts::OS, std::env::consts::ARCH))
+                .ok_or(DENY)?;
+        let release = Approved::for_host(version, target, &method, false)?;
+        Self::review_with(inputs, profile, version, key, target, release)
+    }
+
+    pub(super) fn review_with(
+        inputs: SelectedInputs,
+        profile: &Path,
         version: &str,
         key: &str,
         target: &str,
         release: Approved,
     ) -> io::Result<Self> {
-        let dirs = SessionDirs::capture(session)?;
         let os = sysinfo::System::os_version().map_err(|_| DENY)?;
         let home = Directory::absolute(profile).map_err(|_| DENY)?;
         home.require_local_write().map_err(|_| DENY)?;
@@ -140,27 +152,66 @@ impl Launch {
         inputs.recheck(&home).map_err(|_| DENY)?;
         versions.verify().map_err(|_| DENY)?;
         home.verify().map_err(|_| DENY)?;
-        let spec = Self {
+        trust.verify().map_err(|_| DENY)?;
+        Ok(Self {
             release,
+            inputs,
+            trust,
+            code,
+            payload,
+            candidate,
+        })
+    }
+
+    pub fn candidate(&self) -> &crate::release::Candidate {
+        &self.candidate
+    }
+
+    /// Revalidate the original pin and selected files. Replacing either
+    /// with an otherwise valid copy must not refresh an outstanding review.
+    pub fn verify(&self) -> io::Result<()> {
+        self.trust.verify().map_err(|_| DENY)?;
+        self.code
+            .recheck_launch(&self.inputs.generation, &self.payload, |candidate, home| {
+                home.require_local_write().map_err(|_| DENY)?;
+                if !self.release.preflight(
+                    candidate,
+                    (std::env::consts::OS, std::env::consts::ARCH),
+                    false,
+                ) {
+                    return Err(DENY.into());
+                }
+                self.inputs.recheck(home).map_err(|_| DENY.into())
+            })?;
+        self.trust.verify().map_err(|_| DENY.into())
+    }
+
+    /// Consume this review after approval. Require a fresh private session
+    /// with empty work and keys directories on both sides of verification.
+    pub fn bind(self, session: &Path) -> io::Result<OfflineDiagnostic> {
+        let dirs = SessionDirs::capture(session)?;
+        self.verify()?;
+        let spec = Launch {
+            release: self.release,
             #[cfg(target_os = "linux")]
             accepted_landlock: false,
             #[cfg(all(test, target_os = "linux"))]
             lifecycle_only: false,
             application_offline: true,
             routes: vec![generation::ROUTE.into()],
-            inputs,
-            code,
-            payload,
+            inputs: self.inputs,
+            code: self.code,
+            payload: self.payload,
             cwd: session.join("work"),
             expected: dirs.work,
             keys: dirs.keys,
             prepared: Some(Binding {
                 session: dirs,
-                trust,
+                trust: self.trust,
             }),
         };
         spec.prepared.as_ref().ok_or(DENY)?.verify(&spec)?;
-        Ok(spec)
+        Ok(OfflineDiagnostic(spec))
     }
 }
 

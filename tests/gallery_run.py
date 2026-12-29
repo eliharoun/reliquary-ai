@@ -25,6 +25,16 @@ def exercise(root, runtime=False):
     def snapshot():
         return {p: (p.lstat().st_ino, p.lstat().st_mtime_ns) for p in root.rglob("*")}
 
+    # A re-exec for the watcher probe must never enter the gallery protocol.
+    # Empty, non-pipe stdin fails before any control ports can be supplied.
+    before = snapshot()
+    refused = subprocess.run(
+        [Path("target/debug/examples/gallery").resolve(), "--runtime-network-probe"],
+        cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
+    )
+    assert refused.returncode == 1 and not refused.stdout, (refused.returncode, refused.stdout[:120])
+    assert snapshot() == before
+
     if runtime:
         from provider_review import gguf, trial
         key, _ = trial(root, generation=True)

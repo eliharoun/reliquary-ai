@@ -254,20 +254,35 @@ impl Job {
 impl PendingChat {
     /// Blocking finalization for a previously approved run. Repeat the
     /// signed runtime and private cache review under the vault writer.
-    pub fn save(
+    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+    fn save(
         self,
         v: &rlq_vault::layout::Vault,
         path: &std::path::Path,
         local: &Directory,
         total_memory: u64,
     ) -> io::Result<ChatMeasurement> {
+        self.save_guarded(v, path, local, total_memory, || Ok(()), || Ok(()))
+    }
+
+    pub fn save_guarded(
+        self,
+        v: &rlq_vault::layout::Vault,
+        path: &std::path::Path,
+        local: &Directory,
+        total_memory: u64,
+        policy: impl Fn() -> io::Result<()>,
+        baseline: impl Fn() -> io::Result<()>,
+    ) -> io::Result<ChatMeasurement> {
         use io::ErrorKind::PermissionDenied as Deny;
         let check = || -> io::Result<()> {
             (self.owner)()?;
+            policy()?;
             self.trust.verify().map_err(|_| Deny)?;
             (self.owner)()
         };
         check()?;
+        baseline()?;
         let r = self.recording;
         let relative = r
             .review
@@ -315,6 +330,7 @@ impl PendingChat {
                     correct: self.measured.correct,
                 },
                 || check().map_err(|e| rlq_vault::fsx::Failure::io(e.kind())),
+                || baseline().map_err(|e| rlq_vault::fsx::Failure::io(e.kind())),
             )
             .map_err(|e| e.0)?;
         Ok(self.measured)

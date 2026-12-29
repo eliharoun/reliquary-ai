@@ -196,24 +196,6 @@ impl DriveRead {
 }
 
 impl Context {
-    /// This inspection cannot authorise a subsequent launch.
-    /// Finalize only the private watcher's one-shot result. Never accept
-    /// client JSON, a dry-run summary or a supplied hardware estimate.
-    #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
-    pub fn save_chat_measurement(
-        &self,
-        pending: rlq_engine::supervision::PendingChat,
-    ) -> Result<rlq_engine::supervision::ChatMeasurement> {
-        if self.caller != "cli" {
-            return Err(Fault::Invalid);
-        }
-        let vault = self.open()?;
-        let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
-        let host = Hardware::detect().map_err(|_| Fault::Unsupported)?;
-        pending
-            .save(&vault, &self.vault, &local, host.total_bytes)
-            .map_err(|_| Fault::Changed)
-    }
     pub fn run_check(&self, selector: &str, context: Option<u64>) -> Result<RunCheck> {
         if context == Some(0) {
             return Err(Fault::Invalid);
@@ -405,6 +387,20 @@ impl Context {
         check: Check,
         context: Option<u64>,
     ) -> Result<(RunCheck, Option<rlq_engine::inputs::InputReview>)> {
+        let (report, selected) = self.assess_selection(vault, dir, model, check, context)?;
+        let review = selected
+            .map(|s| s.into_review().ok_or(Fault::Changed))
+            .transpose()?;
+        Ok((report, review))
+    }
+    pub(super) fn assess_selection(
+        &self,
+        vault: &Vault,
+        dir: &Directory,
+        model: Model,
+        check: Check,
+        context: Option<u64>,
+    ) -> Result<(RunCheck, Option<rlq_engine::inputs::SelectedInputs>)> {
         if !model.confirmed {
             return Err(Fault::UnknownIdentity);
         }
@@ -463,7 +459,7 @@ impl Context {
                             row.context,
                             &self.vault,
                         )?;
-                        selection = Some(selected.into_review().ok_or(Fault::Changed)?);
+                        selection = Some(selected);
                         inputs = Some(summary);
                         RunStatus::MissingRuntime
                     }

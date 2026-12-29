@@ -1109,6 +1109,367 @@
     "title": "DeviceInventory",
     "type": "object"
   },
+  "diagnostic_plan": {
+    "$defs": {
+      "Candidate": {
+        "description": "Static evidence for the requested host only. This is never a launch token.",
+        "properties": {
+          "cache_copy_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cache_peak_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cache_space_sufficient": {
+            "type": "boolean"
+          },
+          "cache_verified": {
+            "type": "boolean"
+          },
+          "code_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "generated_text": {
+            "type": "boolean"
+          },
+          "launch_authorized": {
+            "type": "boolean"
+          },
+          "library_count": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "loader_verified": {
+            "type": "boolean"
+          },
+          "local_space_sufficient": {
+            "type": "boolean"
+          },
+          "manifest_sha256": {
+            "type": "string"
+          },
+          "minimum_os": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "previous_generation": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PreviousGeneration"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "qualification": {
+            "$ref": "#/$defs/Qualification"
+          },
+          "required_library_count": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "server_sha256": {
+            "type": "string"
+          },
+          "session_peak_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "signer": {
+            "type": "string"
+          },
+          "source_manifest_sha256": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "qualification",
+          "server_sha256",
+          "library_count",
+          "required_library_count",
+          "code_bytes",
+          "session_peak_bytes",
+          "local_space_sufficient",
+          "version",
+          "commit",
+          "target",
+          "minimum_os",
+          "signer",
+          "manifest_sha256",
+          "source_manifest_sha256",
+          "pinned",
+          "generated_text",
+          "cache_verified",
+          "cache_copy_bytes",
+          "cache_peak_bytes",
+          "cache_space_sufficient",
+          "loader_verified",
+          "launch_authorized"
+        ],
+        "type": "object"
+      },
+      "Effect": {
+        "enum": [
+          "change",
+          "costly",
+          "permanent"
+        ],
+        "type": "string"
+      },
+      "InputSummary": {
+        "properties": {
+          "context": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "inputs_sha256": {
+            "type": "string"
+          },
+          "template_sha256": {
+            "type": "string"
+          },
+          "weight_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "weight_files": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "context",
+          "weight_files",
+          "weight_bytes",
+          "inputs_sha256",
+          "template_sha256"
+        ],
+        "type": "object"
+      },
+      "PreviousGeneration": {
+        "description": "Historical observation only. Never counts toward the current drill.",
+        "properties": {
+          "chat_passed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "date": {
+            "type": "string"
+          },
+          "measured_millitokens_per_second": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "visible_tokens": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "visible_tokens",
+          "measured_millitokens_per_second"
+        ],
+        "type": "object"
+      },
+      "Qualification": {
+        "description": "Comparison with the application release pins, independent of local setup.",
+        "enum": [
+          "unqualified",
+          "mismatch",
+          "matched"
+        ],
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "Presentation only. The watcher keeps the reviewed resources in memory.",
+    "properties": {
+      "action": {
+        "type": "string"
+      },
+      "caller": {
+        "type": "string"
+      },
+      "content_id": {
+        "type": "string"
+      },
+      "created_at": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "effect": {
+        "$ref": "#/$defs/Effect"
+      },
+      "execution": {
+        "type": "boolean"
+      },
+      "expires_at": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "history": {
+        "type": "boolean"
+      },
+      "inputs": {
+        "$ref": "#/$defs/InputSummary"
+      },
+      "isolation": {
+        "type": "string"
+      },
+      "max_tokens": {
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "model_id": {
+        "type": "string"
+      },
+      "network": {
+        "type": "boolean"
+      },
+      "offline": {
+        "type": "boolean"
+      },
+      "plan_hash": {
+        "type": "string"
+      },
+      "plan_id": {
+        "type": "string"
+      },
+      "profile_budget_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "record_measurement": {
+        "type": "boolean"
+      },
+      "reserve_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "runtime": {
+        "$ref": "#/$defs/Candidate"
+      },
+      "state_budget_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "vault_id": {
+        "type": "string"
+      },
+      "version": {
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "workspace_budget_bytes": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "version",
+      "plan_id",
+      "plan_hash",
+      "created_at",
+      "expires_at",
+      "caller",
+      "action",
+      "effect",
+      "vault_id",
+      "model_id",
+      "content_id",
+      "inputs",
+      "runtime",
+      "isolation",
+      "offline",
+      "network",
+      "execution",
+      "record_measurement",
+      "history",
+      "max_tokens",
+      "reserve_bytes",
+      "state_budget_bytes",
+      "profile_budget_bytes",
+      "workspace_budget_bytes"
+    ],
+    "title": "DiagnosticPlan",
+    "type": "object"
+  },
+  "diagnostic_receipt": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "properties": {
+      "chat_passed": {
+        "type": "boolean"
+      },
+      "measured_millitokens_per_second": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "model_id": {
+        "type": "string"
+      },
+      "plan_hash": {
+        "type": "string"
+      },
+      "plan_id": {
+        "type": "string"
+      },
+      "vault_id": {
+        "type": "string"
+      },
+      "visible_tokens": {
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "plan_id",
+      "plan_hash",
+      "vault_id",
+      "model_id",
+      "visible_tokens",
+      "measured_millitokens_per_second",
+      "chat_passed"
+    ],
+    "title": "DiagnosticReceipt",
+    "type": "object"
+  },
   "discovery": {
     "$defs": {
       "LocalCandidate": {

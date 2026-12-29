@@ -19,6 +19,14 @@ pub enum Effect { Look, Change, Costly, Permanent }
 
 Context contains authenticated caller, policy, selected vault handles, clock, filesystem and network capabilities, settings snapshot, cancellation and bounded event delivery. EFFECT is the maximum mutation/cost class. Each invocation derives its actual effect and independent flags for source network, local listener, program execution, sending private context, changing trust and permanent loss. A read label cannot grant these capabilities. Make network-free local inspection the default. Do not let clients provide their own principal, level, approval or byte counts.
 
+The internal `diagnostic.chat-v1` review uses the `diagnostic_plan` and
+`diagnostic_receipt` output schemas. The trusted watcher retains the selected
+files and identity observations. It accepts an exact displayed hash and
+explicit recording consent only for its live review. Generic plan replay,
+agent calls and raw renderer requests cannot start this diagnostic. The
+[watcher contract](RUNTIME.md#watcher-readiness-on-unix) describes remaining
+launch prerequisites.
+
 ## Plans and approval
 
 1. Resolve only requested resources without mutation. Planning never creates a key, lock, vault, settings, catalogue or staged job. A Look action returns its result directly. For a new vault bind to the verified volume, existing parent and intended new directory. Under a parent-scoped creation lock, create exclusively and establish its vault ID. An explicit remote search is a network-capable read. An inspection that discovers a needed repair may offer a separate change plan.

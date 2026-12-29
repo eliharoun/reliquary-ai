@@ -2,7 +2,11 @@ mod adoption;
 mod backup_check;
 mod conversion;
 mod desktop;
+#[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+mod diagnostic;
 mod inspect_all;
+#[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+pub use diagnostic::DiagnosticReview;
 mod organizer;
 mod vault_trash;
 pub use desktop::{DesktopEmergency, DesktopPack, DesktopReview, desktop_history};

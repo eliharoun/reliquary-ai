@@ -102,7 +102,7 @@ mod prepare;
 #[cfg(target_os = "linux")]
 use namespace::native::Boundary;
 #[cfg(feature = "gateway-http")]
-pub use prepare::OfflineDiagnostic;
+pub use prepare::{OfflineDiagnostic, ReviewedDiagnostic};
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "gateway-http"))]
 mod ollama;
@@ -437,6 +437,11 @@ impl Watcher {
             return Err(io::ErrorKind::Interrupted.into());
         }
         Ok(())
+    }
+    /// Check the original parent and cancellation pipe before allocating a session.
+    #[cfg(feature = "gateway-http")]
+    pub fn ensure_owner(&self) -> io::Result<()> {
+        self.check()
     }
     pub fn spawn(mut self, mut spec: Launch) -> io::Result<Job> {
         self.check()?;

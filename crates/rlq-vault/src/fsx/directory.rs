@@ -3,7 +3,11 @@
 mod access;
 mod cache_removal;
 mod contention;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod diagnostic;
 pub use cache_removal::CacheRemoval;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use diagnostic::DiagnosticSession;
 #[cfg(any(target_os = "linux", test))]
 mod exfat;
 mod ollama;
