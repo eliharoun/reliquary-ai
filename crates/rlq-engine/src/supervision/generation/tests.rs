@@ -214,11 +214,14 @@ print(key,cache)
         assert!(!candidate.pinned);
         code.bind(&payload)?;
         let generation = inputs.generation.clone();
+        let trust = inputs.profile_trust(&root.join("state"))?;
         let recording = Recording::take(inputs, code, payload.clone()).ok_or("binding")?;
         let mut reply = fixture();
         set(&mut reply, "", "model", json!("sample"));
         let measured = assess(&reply, "sample", Duration::from_secs(2)).ok_or("measurement")?;
         Ok(PendingChat {
+            trust,
+            owner: Box::new(|| Ok(())),
             recording,
             generation,
             measured,
@@ -265,7 +268,7 @@ print(key,cache)
     session_dir.mkdir("work")?;
     session_dir.mkdir("keys")?;
     let version = "v1.10.0";
-    assert!(Launch::offline_chat(select()?.0, &state, &session, version, key).is_err());
+    assert!(OfflineDiagnostic::prepare(select()?.0, &state, &session, version, key).is_err());
     let approve = |digest: String| {
         owner_release::Approved::fixture_metal(
             signer.clone(),
@@ -389,6 +392,22 @@ print(key,cache)
     let stale = prepare()?;
     drop(vault.writer(home.local_id(false)?)?);
     assert!(stale.save(&vault, &path, &home, 16 << 30).is_err());
+    let mut cancelled = prepare()?;
+    cancelled.owner = Box::new(|| Err(io::ErrorKind::Interrupted.into()));
+    let before_cancel = vault.generation(&path)?;
+    assert!(
+        cancelled
+            .save(&vault, &path, &home, 16 << 30)
+            .is_err_and(|e| e.kind() == io::ErrorKind::Interrupted)
+    );
+    before_cancel.verify()?;
+    let stale_pin = prepare()?;
+    fs::copy(&pin, &replacement)?;
+    fs::rename(&pin, &revoked)?;
+    fs::rename(&replacement, &pin)?;
+    assert!(stale_pin.save(&vault, &path, &home, 16 << 30).is_err());
+    before_cancel.verify()?;
+    fs::rename(&revoked, &pin)?;
     let cache_change = prepare()?;
     let lib = payload.join("leaf.dylib");
     let bytes = fs::read(&lib)?;

@@ -47,6 +47,14 @@ pub struct Evidence {
     pub unrelated_ipc: Coverage,
 }
 impl Evidence {
+    /// Probe evidence before the server exists. This never claims private IPC.
+    #[cfg(all(
+        feature = "gateway-http",
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    pub(crate) fn offline_boundary(&self) -> bool {
+        self.application_offline && self.boundary() == Protection::Enforced
+    }
     /// Application mode alone says nothing about IPC or network access.
     pub fn untested(application_offline: bool) -> Self {
         Self {
@@ -64,6 +72,12 @@ impl Evidence {
         }
     }
     pub fn protection(&self) -> Protection {
+        if !self.private_ipc {
+            return Protection::Missing;
+        }
+        self.boundary()
+    }
+    fn boundary(&self) -> Protection {
         let tests = [
             self.tcp4,
             self.tcp6,
@@ -73,7 +87,7 @@ impl Evidence {
             self.inherited,
             self.unrelated_ipc,
         ];
-        if self.method == Method::None || !self.private_ipc || !tests.contains(&Coverage::Blocked) {
+        if self.method == Method::None || !tests.contains(&Coverage::Blocked) {
             return Protection::Missing;
         }
         if self.resolver_socket == Coverage::Blocked
@@ -134,4 +148,45 @@ fn f18_disconnected_is_not_isolated() {
     assert_eq!(e.protection(), Protection::Partial);
     e.private_ipc = false;
     assert_eq!(e.protection(), Protection::Missing);
+}
+
+#[cfg(all(
+    feature = "gateway-http",
+    any(target_os = "linux", target_os = "macos")
+))]
+#[test]
+fn offline_diagnostic_requires_all_probes_before_spawn_and_authenticated_ipc_after() {
+    use Coverage::*;
+    let mut evidence = Evidence {
+        application_offline: true,
+        method: Method::MacSandbox,
+        private_ipc: false,
+        tcp4: Blocked,
+        tcp6: Blocked,
+        udp4: Blocked,
+        udp6: Blocked,
+        inherited: Blocked,
+        dns: Blocked,
+        resolver_socket: Blocked,
+        unrelated_ipc: Blocked,
+    };
+    assert!(evidence.offline_boundary());
+    assert_eq!(evidence.protection(), Protection::Missing);
+    evidence.private_ipc = true;
+    assert_eq!(evidence.protection(), Protection::Enforced);
+    evidence.application_offline = false;
+    assert!(!evidence.offline_boundary());
+    evidence.application_offline = true;
+    evidence.method = Method::LandlockTcpUdp;
+    assert!(!evidence.offline_boundary());
+    evidence.method = Method::Namespace;
+    assert!(evidence.offline_boundary());
+    for bad in [Untested, Reachable] {
+        evidence.resolver_socket = bad;
+        assert!(!evidence.offline_boundary());
+        evidence.resolver_socket = Blocked;
+        evidence.udp6 = bad;
+        assert!(!evidence.offline_boundary());
+        evidence.udp6 = Blocked;
+    }
 }

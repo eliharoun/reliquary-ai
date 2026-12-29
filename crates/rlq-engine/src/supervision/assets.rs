@@ -286,6 +286,15 @@ impl Assets {
         }
         Ok(())
     }
+    #[cfg(feature = "gateway-http")]
+    pub(super) fn take_stopped_trust(&mut self) -> io::Result<rlq_vault::disk::ModelTrust> {
+        if self.stage.is_some() {
+            return Err(DENY.into());
+        }
+        let trust = self.trust.take().ok_or(DENY)?;
+        trust.verify().map_err(|_| DENY)?;
+        Ok(trust)
+    }
     pub(super) fn cleanup(&mut self) -> io::Result<()> {
         if let Some((stage, _)) = &mut self.stage {
             stage.remove().map_err(|_| DENY)?;

@@ -111,18 +111,34 @@ impl GenerationBinding {
         verify()
     }
 
-    pub fn record(
+    #[cfg(test)]
+    pub(super) fn record(
         self,
         tx: &Transaction<'_>,
         local: &Directory,
         dir: &Directory,
         run: MeasuredRun<'_>,
     ) -> Result<()> {
+        self.record_guarded(tx, local, dir, run, || Ok(()))
+    }
+
+    /// Keep the watcher's external authority live through publication. Once
+    /// intent is durable, a refusal leaves the journal open for reconciliation.
+    pub fn record_guarded(
+        self,
+        tx: &Transaction<'_>,
+        local: &Directory,
+        dir: &Directory,
+        run: MeasuredRun<'_>,
+        guard: impl Fn() -> Result<()>,
+    ) -> Result<()> {
         let v = tx.vault();
         let verify = || -> Result<()> {
+            guard()?;
             tx.verify()?;
             self.verify_selection(v, local, dir)?;
-            v.state.verify()
+            v.state.verify()?;
+            guard()
         };
         verify()?;
         let key = local.identity_key(false)?;
@@ -155,6 +171,7 @@ impl GenerationBinding {
         ensure(proof.portable())?;
         let record = serde_json::to_string(&proof).map_err(|_| BAD)?;
         ensure(record.len() <= 4096)?;
+        guard()?;
         let signature = BASE64_STANDARD.encode(
             key.0
                 .sign(&[records::GENERATION_DOMAIN, record.as_bytes()].concat())
@@ -188,7 +205,9 @@ impl GenerationBinding {
         let bytes = serde_json::to_vec(&state).map_err(|_| BAD)?;
         ensure(bytes.len() as u64 <= LIMIT && records::parse(&bytes).map_err(|_| BAD)? == state)?;
         let operation = Uuid::now_v7();
+        verify()?;
         tx.record(operation, Phase::Intent, "generated_text")?;
+        guard()?;
         v.state.save_run(self.pin.model, old, &bytes, verify)?;
         verify()?;
         ensure(limited(&v.state, &name, LIMIT)?.as_ref() == Some(&bytes))?;
@@ -199,6 +218,7 @@ impl GenerationBinding {
         )?;
         // Never bless an existing unwitnessed prefix on append.
         if old.is_none() || anchor.is_some() {
+            guard()?;
             local.save_witness(
                 v.id,
                 self.pin.model,
@@ -206,11 +226,93 @@ impl GenerationBinding {
                 records::digest(&bytes).as_bytes(),
                 || {
                     verify()?;
-                    ensure(limited(&v.state, &name, LIMIT)?.as_ref() == Some(&bytes))
+                    ensure(limited(&v.state, &name, LIMIT)?.as_ref() == Some(&bytes))?;
+                    guard()
                 },
             )?;
             ensure(witness(v, local, self.pin.model, Some(&bytes))?.is_some())?;
         }
+        verify()?;
+        ensure(limited(&v.state, &name, LIMIT)?.as_ref() == Some(&bytes))?;
+        guard()?;
         tx.record(operation, Phase::Completed, "generated_text")
     }
+}
+
+#[test]
+fn recording_stops_at_revocation_without_publishing_a_witness() -> Result<()> {
+    let tmp = std::env::temp_dir().canonicalize()?;
+    let name = Uuid::now_v7().to_string();
+    let base = Directory::absolute(&tmp)?.mkdir(&name)?;
+    let local = base.mkdir("host")?;
+    let v = Vault::create(
+        &base,
+        "vault",
+        "test",
+        &local.identity_key(true)?,
+        b"fixture",
+    )?;
+    let host = local.local_id(true)?;
+    let source = base.mkdir("input")?;
+    source.put_new("data", b"inert")?;
+    let seal = archive(
+        &v,
+        &local,
+        host,
+        &source,
+        &Inventory::scan(&source)?,
+        "demo",
+    )?;
+    let model = v.models.child("demo")?.child(&seal.leaf)?;
+    let check = inspect(&v, &local, &model)?;
+    let tx = v.writer(host)?;
+    let state = format!("{}.json", check.pin.model);
+    let anchor = format!("{}-{}.runs", v.id, check.pin.model);
+    let journal = v.journal.journal_stamps()?;
+    // Simulate revocation at filesystem boundaries, independent of the number
+    // of times the watcher polls its owner while validating the selection.
+    let attempt = |guard: &dyn Fn() -> Result<()>| -> Result<()> {
+        let binding =
+            GenerationBinding::new(&check, &local, &[], &records::digest(b"template"), None)?;
+        let run = MeasuredRun {
+            version: "v1.2.3",
+            target: "linux-x64-cpu",
+            signer: &check.pin.fingerprint,
+            server: &check.pin.record,
+            manifest: &check.pin.record,
+            source: &check.pin.record,
+            context: 2048,
+            total_memory: 8 << 30,
+            visible: 8,
+            speed: 1234,
+            correct: false,
+        };
+        binding.record_guarded(&tx, &local, &model, run, guard)
+    };
+    let cancelled = || Err(Failure::io(io::ErrorKind::Interrupted));
+    assert!(attempt(&cancelled).is_err_and(|e| e.0 == io::ErrorKind::Interrupted));
+    assert_eq!(v.journal.journal_stamps()?, journal);
+    let after_intent = || {
+        if v.journal.journal_stamps()? == journal {
+            Ok(())
+        } else {
+            cancelled()
+        }
+    };
+    assert!(attempt(&after_intent).is_err_and(|e| e.0 == io::ErrorKind::Interrupted));
+    assert!(maybe(v.state.read(&state))?.is_none());
+    assert!(maybe(local.read(&anchor))?.is_none());
+    let after_state = || {
+        if maybe(v.state.read(&state))?.is_none() {
+            Ok(())
+        } else {
+            cancelled()
+        }
+    };
+    assert!(attempt(&after_state).is_err_and(|e| e.0 == io::ErrorKind::Interrupted));
+    assert!(maybe(v.state.read(&state))?.is_some());
+    assert!(maybe(local.read(&anchor))?.is_none());
+    drop(tx);
+    std::fs::remove_dir_all(tmp.join(name))?;
+    Ok(())
 }

@@ -101,6 +101,8 @@ pub(crate) use owner_release::qualification;
 mod prepare;
 #[cfg(target_os = "linux")]
 use namespace::native::Boundary;
+#[cfg(feature = "gateway-http")]
+pub use prepare::OfflineDiagnostic;
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "gateway-http"))]
 mod ollama;
@@ -480,7 +482,7 @@ impl Watcher {
         let stage = spec.code.stage(&spec.payload, || self.check().is_err())?;
         let assets = Assets::verify(&self, &spec, stage, trust)?;
         #[cfg(feature = "gateway-http")]
-        if let Some(dirs) = session {
+        if let Some(dirs) = &session {
             dirs.verify(&spec)?;
         }
         let directory = spec.cwd.with_file_name("keys");
@@ -502,6 +504,10 @@ impl Watcher {
         let evidence = probe::check(&self, &spec, &path)?;
         credential.verify()?;
         self.check()?;
+        #[cfg(feature = "gateway-http")]
+        if session.is_some() && !evidence.offline_boundary() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         let assets = assets.authorize_server(&self, &spec, &evidence.method)?;
         credential.verify()?;
         #[cfg(target_os = "macos")]
@@ -559,7 +565,7 @@ impl Watcher {
             socket: std::sync::OnceLock::new(),
             workspace: cwd,
             endpoint: (spec.cwd.clone(), spec.expected, Instant::now()),
-            watch: self,
+            watch: std::sync::Arc::new(self),
             group,
             child: Some(child),
             credential: Some(credential),
@@ -624,7 +630,7 @@ pub struct Job {
     #[cfg(feature = "gateway-http")]
     socket: std::sync::OnceLock<rlq_vault::fsx::EngineSocket>,
     credential: Option<Credential>,
-    watch: Watcher,
+    watch: std::sync::Arc<Watcher>,
     group: Pid,
     child: Option<Child>,
 }

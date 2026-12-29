@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Restrict the offline diagnostic to one supervised measurement · 29 December 2026
+
+D599 updates engine supervision, isolation, vault recording, tests and runtime documentation. Apple silicon signed fixtures refused owner cancellation and identical model pin replacement after measurement. The vault test stopped before intent, after intent and after state replacement without adding a witness. Workspace passed 436 with 40 ignored. Engine passed 106 with 28 ignored, then the opt-in signed handoff and 19 socket tests passed. Build, formatting, workspace and gateway Clippy, policy, schema, language, cargo-deny and diff checks exited 0. Intel Mac and Linux x64 and arm64 gateway tests compiled. No real inference or live release approval was tested. The user approval flow, caller handoff, platform trials, hosted CI and all gates remain pending.
+
 ## 2.3 • Explain independent release approval in offline runtime checks · 29 December 2026
 
 D598 updates the engine, CLI and gallery reports, locales, schemas, guides and tests. Native Apple silicon gallery, signed worker and CLI fixtures passed unqualified release reporting, exact pin and automatic selection, missing pin, cache reuse and tamper refusal. Seven owner policy and 46 Node tests passed. Workspace passed 434 with 40 ignored. Build, formatting, Clippy for workspace and gateway, policy, schema, language, cargo-deny and diff checks exited 0. The application has no qualified release. No real model ran. Hosted CI, hardware trials and gates remain pending.

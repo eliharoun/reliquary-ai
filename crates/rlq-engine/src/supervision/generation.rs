@@ -103,7 +103,7 @@ fn assess(reply: &Value, model: &str, elapsed: Duration) -> Option<ChatMeasureme
 impl Job {
     /// Requires exclusive access to an authenticated ready job. The probe
     /// cannot run concurrently with public forwarding or accept a user prompt.
-    pub async fn measure_chat(&mut self) -> Result<ChatMeasurement, Denied> {
+    pub(super) async fn measure_chat(&mut self) -> Result<ChatMeasurement, Denied> {
         use Denied::{Unavailable, Unsupported};
         if !self.ready || !self.evidence.private_ipc {
             return Err(Unavailable);
@@ -205,13 +205,22 @@ impl Recording {
 /// One-shot proof handoff, issued only after stopping the measured child.
 /// No prompt, generated text, credential or caller-supplied reply is retained.
 pub struct PendingChat {
+    trust: rlq_vault::disk::ModelTrust,
+    owner: Box<dyn Fn() -> io::Result<()> + Send + Sync>,
     recording: Recording,
     generation: rlq_vault::layout::Generation,
     measured: ChatMeasurement,
 }
 
 impl Job {
-    pub async fn finish_chat(mut self) -> Result<PendingChat, Denied> {
+    pub(super) async fn finish_chat(mut self) -> Result<PendingChat, Denied> {
+        if !self.ready
+            || !self.evidence.application_offline
+            || self.evidence.protection() != crate::isolation::Protection::Enforced
+            || self.scope.routes.as_slice() != [ROUTE]
+        {
+            return Err(Denied::Unavailable);
+        }
         let recording = self.scope.recording.take().ok_or(Denied::Unavailable)?;
         recording
             .code
@@ -227,7 +236,14 @@ impl Job {
         self.watch.check().map_err(|_| Denied::Unavailable)?;
         let generation = self.assets.generation.clone();
         generation.verify().map_err(|_| Denied::Unavailable)?;
+        let trust = self
+            .assets
+            .take_stopped_trust()
+            .map_err(|_| Denied::Unavailable)?;
+        let watch = self.watch.clone();
         Ok(PendingChat {
+            trust,
+            owner: Box::new(move || watch.check()),
             recording,
             generation,
             measured,
@@ -246,6 +262,12 @@ impl PendingChat {
         total_memory: u64,
     ) -> io::Result<ChatMeasurement> {
         use io::ErrorKind::PermissionDenied as Deny;
+        let check = || -> io::Result<()> {
+            (self.owner)()?;
+            self.trust.verify().map_err(|_| Deny)?;
+            (self.owner)()
+        };
+        check()?;
         let r = self.recording;
         let relative = r
             .review
@@ -260,19 +282,22 @@ impl PendingChat {
             .child(group)
             .and_then(|d| d.child(leaf))
             .map_err(|_| Deny)?;
+        check()?;
         let tx = self
             .generation
             .claim(v, path, local.local_id(false).map_err(|_| Deny)?)
             .map_err(|_| Deny)?;
+        check()?;
         let versions = v
             .root
             .child("engines")
             .and_then(|d| d.child("llama.cpp"))
             .map_err(|_| Deny)?;
         let current = r.code.recheck_selection(&versions, local, &r.payload)?;
+        check()?;
         r.review
             .binding
-            .record(
+            .record_guarded(
                 &tx,
                 local,
                 &model,
@@ -289,6 +314,7 @@ impl PendingChat {
                     speed: self.measured.speed,
                     correct: self.measured.correct,
                 },
+                || check().map_err(|e| rlq_vault::fsx::Failure::io(e.kind())),
             )
             .map_err(|e| e.0)?;
         Ok(self.measured)

@@ -68,11 +68,14 @@ impl SessionDirs {
     }
 }
 
-impl Launch {
+/// One-use request. The caller can never extract a job or supply a prompt.
+pub struct OfflineDiagnostic(Launch);
+
+impl OfflineDiagnostic {
     /// Prepare a strict, offline chat diagnostic in the dedicated watcher.
     /// The caller provides a fresh private session with empty work and keys
     /// directories. No approved releases are shipped yet.
-    pub fn offline_chat(
+    pub fn prepare(
         inputs: SelectedInputs,
         profile: &Path,
         session: &Path,
@@ -86,9 +89,27 @@ impl Launch {
             owner_release::strict_target((std::env::consts::OS, std::env::consts::ARCH))
                 .ok_or(DENY)?;
         let release = Approved::for_host(version, target, &method, false)?;
-        Self::prepare_chat(inputs, profile, session, version, key, target, release)
+        Launch::prepare_chat(inputs, profile, session, version, key, target, release).map(Self)
     }
 
+    /// Run only on the dedicated blocking watcher. Create the async runtime
+    /// after the strict descriptor check. Consume the job before returning.
+    pub fn run(self, watcher: Watcher) -> io::Result<PendingChat> {
+        if tokio::runtime::Handle::try_current().is_ok() {
+            return Err(DENY.into());
+        }
+        let job = watcher.spawn(self.0)?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(async move {
+            let ready = job.wait_ready().await.map_err(|_| DENY)?;
+            ready.finish_chat().await.map_err(|_| DENY.into())
+        })
+    }
+}
+
+impl Launch {
     pub(super) fn prepare_chat(
         inputs: SelectedInputs,
         profile: &Path,
