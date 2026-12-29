@@ -356,6 +356,7 @@ enum Request {
     Approvals {
         offset: Option<String>,
     },
+    Transferusage {},
     Jobs {
         offset: Option<String>,
     },
@@ -1666,6 +1667,7 @@ impl Session {
                     .ok_or(Fault::Invalid)?;
                 return Review::list_approvals(self.home.clone(), offset);
             }
+            Request::Transferusage {} => return Review::transfer_usage(self.home.clone()),
             Request::Jobs { offset } => {
                 let offset = offset
                     .as_deref()

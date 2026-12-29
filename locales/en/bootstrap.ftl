@@ -61,6 +61,7 @@ help = Reliquary AI · Local model archives
                                Use codex or claude-code. Live use requires
                                a qualified release and interactive approval.
                                No bundled release is qualified yet.
+    usage                      Check the daily agent transfer allowance.
     jobs [--offset N]          Find recent agent jobs and their plan IDs.
     job PLAN_ID                Check a private agent job after disconnecting.
     job PLAN_ID --cancel       Stop an agent job in a separate terminal.
@@ -800,6 +801,16 @@ agent-request-costly = Resource-intensive change
 agent-request-permanent = Permanent deletion
 agent-request-network = Requires network access
 agent-request-local = Offline
+agent-usage-day = Agent transfers for UTC day
+agent-usage-limit = Daily allowance
+agent-usage-charged = Charged today
+agent-usage-reserved = Reserved
+agent-usage-remaining = Remaining before approval
+agent-usage-unit = bytes
+agent-usage-unavailable = Could not verify agent transfer usage.
+agent-usage-scope = All agent clients in this profile share the allowance.
+    Reservations can carry over past midnight UTC.
+    Going over the allowance requires your approval for that request.
 agent-jobs-empty = No agent jobs found.
 agent-jobs-next = Next page
 agent-jobs-unavailable = Jobs hidden because the vault or records could not be verified

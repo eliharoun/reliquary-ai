@@ -4,7 +4,7 @@ import { folderSaveMatches, inventory, search, notice, safe, savedReceiptMatches
 import { inspectAllScope, inspectAllResults, inspectAllCurrent, backupSummary } from '../desktop/library.mjs'
 import { adoptionMatches, adoptionReceiptMatches } from '../desktop/library.mjs'
 import { approvalPageMatches, clientInstallMatches, clientInstallPhrase, clientInstallReceipt } from '../desktop/jobs.mjs'
-import { clientChangeMatches, clientChangePhrase, clientChangeReceipt } from '../desktop/jobs.mjs'
+import { clientChangeMatches, clientChangePhrase, clientChangeReceipt, transferUsageMatches } from '../desktop/jobs.mjs'
 import { sourceAlertState, alertPlanMatches, alertReceiptMatches } from '../desktop/sources.mjs'
 import { validAlternative, webPlanMatches } from '../desktop/library.mjs'
 
@@ -176,6 +176,32 @@ test('client setup binds one client, user profile, look-only arguments and expli
   }
   for (const client of ['',null,'claude','codex INVENTORY']) assert.equal(clientInstallPhrase(client,'false'),null)
   for (const permission of [true,false,null,'1','']) assert.equal(clientInstallPhrase('codex',permission),null)
+})
+
+test('transfer allowance binds one UTC day and accounts for shared reservations even above the limit', () => {
+  const day = '2028-02-29'
+  const limit = 50_000_000_000
+  const base = {utc_day:day,limit_bytes:limit,charged_bytes:0,reserved_bytes:0,remaining_bytes:limit}
+  const matches = changes => transferUsageMatches({...base,...changes},day)
+  assert.ok(matches({}))
+  assert.ok(matches({charged_bytes:100,reserved_bytes:200,remaining_bytes:limit-300}))
+  assert.ok(matches({charged_bytes:limit,remaining_bytes:0}))
+  assert.ok(matches({reserved_bytes:limit+1,remaining_bytes:0}))
+  assert.ok(matches({charged_bytes:limit+1,reserved_bytes:3,remaining_bytes:0}))
+  for (const change of [{utc_day:'2028-02-28'},{limit_bytes:limit+1},{remaining_bytes:limit-1},
+    {reserved_bytes:1},{charged_bytes:1},{plan_id:'private'},{charged_bytes:limit,remaining_bytes:-1},
+    {charged_bytes:Number.MAX_SAFE_INTEGER,reserved_bytes:1,remaining_bytes:0}])
+    assert.ok(!matches(change))
+  for (const key of Object.keys(base)) {
+    const partial = {...base}
+    delete partial[key]
+    assert.ok(!transferUsageMatches(partial,day))
+    for (const n of [null,'0',true,{},-1,0.5,Infinity,NaN,Number.MAX_SAFE_INTEGER+1])
+      assert.ok(!matches({[key]:n}))
+  }
+  for (const bad of ['2027-02-29','2028-02-30','2028-2-29','2028-13-01','2028-02-29T00:00:00Z'])
+    assert.ok(!transferUsageMatches({...base,utc_day:bad},bad))
+  assert.ok(!transferUsageMatches(null,day))
 })
 
 test('pending approvals expose only bounded read-only summaries with exact scoped effects', () => {

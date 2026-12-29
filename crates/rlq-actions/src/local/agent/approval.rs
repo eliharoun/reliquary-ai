@@ -1238,6 +1238,17 @@ fn late_cancellation_cannot_erase_unmeasured_bytes() -> Result<()> {
     let id = Uuid::now_v7();
     let name = format!("rlq-charge-{id}");
     let dir = Directory::absolute(&root)?.mkdir(&name)?;
+    let home = root.join(&name);
+    let cx = Context::new(home.clone(), root.join("unused-vault"), true)?;
+    let _reservation = cx.reserve_with_id(id, 75, None, None)?;
+    let initial = Stamp::read(&dir.read("usage.json")?)?;
+    let usage = |charged, reserved| -> Result<()> {
+        let state = Review::transfer_usage(home.clone())?;
+        assert_eq!(state.get("charged_bytes"), Some(&json!(charged)));
+        assert_eq!(state.get("reserved_bytes"), Some(&json!(reserved)));
+        assert_eq!(Stamp::read(&dir.read("usage.json")?)?, initial);
+        Ok(())
+    };
     dir.agent_put(id, Request, b"fixture")?;
     let claim = Claim {
         job_id: Uuid::now_v7().to_string(),
@@ -1253,14 +1264,17 @@ fn late_cancellation_cannot_erase_unmeasured_bytes() -> Result<()> {
     )?;
     let lease = dir.worker_lease(id, dir.launch_proof(id)?)?;
     lease.begin_apply(&dir)?;
+    usage(0, 75)?;
     std::fs::remove_file(root.join(&name).join(format!("agent-{id}.decision")))
         .map_err(|_| Fault::Storage)?;
     dir.agent_put(id, Decision, b"cancelled")?;
     assert!(lease.verify(&dir).is_err());
     drop(lease);
     assert_eq!(interrupted_charge(&dir, id, 75)?, 75);
+    usage(75, 0)?;
     dir.agent_put(id, Measured, &13u64.to_be_bytes())?;
     assert_eq!(interrupted_charge(&dir, id, 75)?, 13);
+    usage(13, 0)?;
     std::fs::remove_dir_all(root.join(name)).map_err(|_| Fault::Storage)?;
     Ok(())
 }

@@ -429,6 +429,8 @@ Agents cannot change their own level, quota, trust, client identity, approval so
 
 Hold the original private profile directory for each transfer reservation. Before taking the accounting lock, before replacing usage data and after saving, verify that the path still selects that directory and the same host ID. Only update the private usage file read for this operation under the lock. If a profile change prevents settlement, retain the outstanding charge in the original profile for recovery.
 
+The owner can inspect aggregate daily transfer accounting offline with `rlq usage` or **Drives → Agent jobs → Transfer allowance**. Recheck the profile and ledger under the accounting lock and project recovery without settling reservations. Omit all job and caller identifiers. Keep this view outside MCP.
+
 `reliquary mcp` uses rmcp over stdio. Generate schemas and read-only/destructive hints from action definitions. Expose only permitted tools. Mark operations that disclose data and distinguish planning from mutation.
 
 | Tools | Result |

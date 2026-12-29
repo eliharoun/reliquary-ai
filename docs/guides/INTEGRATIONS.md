@@ -390,6 +390,8 @@ In a save session, use `apply_plan` with the approved plan ID to start a pinned 
 
 On macOS, open **Drives → Agent jobs** to view verified jobs across connected vaults in this profile. Choose **View job** to see the caller, plan, phase and available progress. **Refresh** reads the latest status without restarting anything. If a job needs review, check the destination vault and any unfinished work before trying again.
 
+Choose **Transfer allowance** or run `rlq usage` on Unix to check how many bytes agents can still transfer before they need extra approval. All agent clients in this profile share 50 GB (50,000,000,000 bytes) per UTC day for downloads and copies. The remaining amount accounts for both charges and reservations. Unfinished jobs can keep bytes reserved across midnight UTC. Interrupted work may count at its full reservation if the app cannot verify how much was transferred. **Refresh** checks again offline. This view does not approve work or change the limit.
+
 For a job that can still be stopped, choose **Stop job**, check the caller and plan, and type the displayed job ID. Refresh to confirm the final state. Work that already finished stays in place. A stop request can arrive too late once sealing begins. The gallery cannot approve new agent plans.
 
 If you lose the plan ID after a job starts, run `rlq jobs` in the original profile. It reads up to 32 recent claims per page, newest plan IDs first. Each verified row shows the action, state, plan ID and job ID. If another page is available, use the displayed command, such as `rlq jobs --offset 32`. A disconnected vault or an unverifiable record can hide a job. Reconnect the original drive and try again. Listing does not retry jobs or grant the client access to other sessions.

@@ -693,6 +693,15 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         return Ok((0, success(action, receipt, &[])));
     }
     #[cfg(feature = "mcp")]
+    if matches!(o.command, Some(Cmd::Usage)) {
+        *action = "usage";
+        if o.yes || o.permanently || o.dry_run || o.apply_plan.is_some() || o.vault.is_some() {
+            return Err(Fault::Invalid);
+        }
+        let data = Review::transfer_usage(home_path()?)?;
+        return Ok((0, success(action, data, &[])));
+    }
+    #[cfg(feature = "mcp")]
     if let Some(Cmd::Jobs { offset } | Cmd::Approvals { offset }) = &o.command {
         let approvals = matches!(o.command, Some(Cmd::Approvals { .. }));
         *action = if approvals { "approvals" } else { "jobs" };
@@ -1090,6 +1099,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Some(
             Cmd::Mcp { .. }
             | Cmd::Client { .. }
+            | Cmd::Usage
             | Cmd::Jobs { .. }
             | Cmd::Approvals { .. }
             | Cmd::Job { .. }

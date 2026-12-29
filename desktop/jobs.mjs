@@ -207,6 +207,7 @@ async function agentJobs(offset = 0) {
   sheet(w.agentJobs,
     el('p', 'muted', w.jobsScope),
     button(w.pendingApprovals, () => pendingApprovals(offset), 'link pendingApprovals', 'arrow'),
+    button(w.transferUsage, () => transferUsage(offset), 'link transferUsage', 'arrow'),
     el('div', 'jobsPage',
       page.unavailable ? warning(format('jobsHidden', { count: page.unavailable })) : null,
       !page.jobs.length ? el('p', '', w.jobsEmpty) : null,
@@ -223,6 +224,48 @@ async function agentJobs(offset = 0) {
       page.next_offset == null ? null : button(w.jobEarlier, () => agentJobs(page.next_offset)),
     ),
   )
+}
+
+export function transferUsageMatches(report, today = new Date().toISOString().slice(0,10)) {
+  const day = report?.utc_day
+  if (typeof day !== 'string' || day !== today || !/^\d{4}-\d{2}-\d{2}$/.test(day) ||
+      Object.keys(report).length !== 5 || report.limit_bytes !== 50_000_000_000) return false
+  const date = new Date(day + 'T00:00:00Z')
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0,10) !== day) return false
+  const {charged_bytes, reserved_bytes, remaining_bytes} = report
+  if (![charged_bytes,reserved_bytes,remaining_bytes].every(n => Number.isSafeInteger(n) && n >= 0)) return false
+  const total = charged_bytes + reserved_bytes
+  return Number.isSafeInteger(total) && remaining_bytes === Math.max(0, report.limit_bytes - total)
+}
+
+async function transferUsage(offset) {
+  if (busy) return
+  const report = await request('transferusage')
+  const controls = actions(close(),
+    button(w.agentJobs, () => agentJobs(offset), 'usageBack'),
+    button(w.refresh, () => transferUsage(offset), 'usageRefresh'))
+  if (!transferUsageMatches(report)) {
+    const error = el('p', 'error usageUnavailable', w.usageUnavailable)
+    error.role = 'alert'
+    return sheet(w.transferUsage, error, controls)
+  }
+  const row = (key, count) => {
+    const exact = count === 1 ? w.usageByte : format('sizeBytes', {count})
+    const item = fact(w[key], count < 1000 ? exact : format('usageAmount', {size:bytes(count),exact}))
+    item.classList.add(key)
+    return item
+  }
+  sheet(w.transferUsage,
+    el('strong', 'usageDay', format('usageDay', {day:report.utc_day})),
+    el('p', 'muted', w.usageScope),
+    el('section', 'workItem',
+      row('usageLimit', report.limit_bytes),
+      row('usageCharged', report.charged_bytes),
+      row('usageReserved', report.reserved_bytes),
+      row('usageRemaining', report.remaining_bytes)),
+    el('p', '', w.usageApproval),
+    el('p', 'muted', w.usageRollover),
+    controls)
 }
 
 // Build terminal instructions only for the six scoped agent actions. Never

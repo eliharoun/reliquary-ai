@@ -69,6 +69,8 @@ enum Cmd {
         offset: usize,
     },
     #[cfg(all(unix, feature = "mcp"))]
+    Usage,
+    #[cfg(all(unix, feature = "mcp"))]
     Jobs {
         #[arg(long, default_value_t = 0)]
         offset: usize,
@@ -1228,6 +1230,22 @@ fn selected_storage_explains_why_a_copy_was_skipped() {
 }
 
 fn text(data: &Value) -> String {
+    if let Some(day) = data.get("utc_day").and_then(Value::as_str) {
+        let mut lines = vec![format!("{}  {}", t("agent-usage-day"), safe(day))];
+        for (field, label) in [
+            ("limit_bytes", "agent-usage-limit"),
+            ("charged_bytes", "agent-usage-charged"),
+            ("reserved_bytes", "agent-usage-reserved"),
+            ("remaining_bytes", "agent-usage-remaining"),
+        ] {
+            let Some(value) = data.get(field).and_then(Value::as_u64) else {
+                return t("agent-usage-unavailable");
+            };
+            lines.push(format!("{}  {value} {}", t(label), t("agent-usage-unit")));
+        }
+        lines.push(t("agent-usage-scope"));
+        return lines.join("\n");
+    }
     if let Some(approvals) = data.get("approvals").and_then(Value::as_array) {
         let mut rows = Vec::new();
         for request in approvals {

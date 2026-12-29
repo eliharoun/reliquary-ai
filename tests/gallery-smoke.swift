@@ -77,6 +77,49 @@ func smoke(_ host: Host) {
       }
     }
   }
+  if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--transfer-usage" {
+    check("""
+      const expected = JSON.parse(summary)
+      click('[data-page=drives]')
+      await wait(()=>one('.agentJobs'))
+      click('.agentJobs')
+      await wait(()=>one('.transferUsage'))
+      click('.transferUsage')
+      for(const refresh of [true,false]){
+        await wait(()=>one('.usageRefresh'))
+        const sheet=one('dialog')
+        if(sheet.querySelector('input,.primary,.confirmAction')||
+           ['private-sentinel','019246fc-','usage.json'].some(value=>sheet.textContent.includes(value)))
+          throw Error('private accounting details or unexpected controls')
+        if(expected){
+          if(one('.usageDay')?.textContent!==expected.utc_day+' UTC'||one('.usageUnavailable'))
+            throw Error('expected UTC day')
+          for(const [selector,count] of [['.usageLimit',expected.limit_bytes],
+            ['.usageCharged',expected.charged_bytes],['.usageReserved',expected.reserved_bytes],
+            ['.usageRemaining',expected.remaining_bytes]])
+            if(!one(selector)?.textContent.includes(String(count)))throw Error('wrong allowance '+selector)
+        }else if(!one('.usageUnavailable[role=alert]')||
+          one('.usageDay,.usageLimit,.usageCharged,.usageReserved,.usageRemaining'))
+          throw Error('unverified allowance presented')
+        if(refresh){
+          const previous=one('.usageRefresh')
+          previous.click()
+          await wait(()=>!previous.isConnected)
+        }
+      }
+      click('.usageBack')
+      await wait(()=>one('.jobsPage'))
+      """, arguments: ["summary": CommandLine.arguments[3]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0,
+          observedOperations == ["list", "jobs", "transferusage", "transferusage", "jobs"]
+        else { print(observedOperations); exit(10) }
+        print("Native transfer allowance and refresh passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 3, CommandLine.arguments[2] == "--client-change" {
     check("""
       click('[data-page=drives]')

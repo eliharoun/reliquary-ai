@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.1 • Show daily agent transfer usage in the CLI and Mac gallery · 29 December 2026
+
+D672 The old CLI and worker rejected usage inspection. Both CLI names, worker and native Mac window now pass disposable offline checks for UTC rollover, reservations, malformed records and refresh. Job controls, delegation, MCP scope and local TLS agent save passed including interruption and retry charges. Workspace passed 601 tests with 65 ignored. All 84 JS tests, formatting, Clippy, dependency, policy, schema, language and diff checks passed. No qualification gate attempted.
+
 ## 1.11 • Verify an alternative for a missing public Hub file in the Mac gallery · 29 December 2026
 
 D671 The old worker did not recognize the new request. Added dedicated actions, worker protocol, native binding, UI, guide and CI. Corrected an initial private approval constructor build error. The Mac window, worker and CLI passed disposable TLS checks including direct review, cancellation, changed gates on retries, absent reference, mismatch and exact separate archive recovery. Focused gallery source checks and 83 JS tests passed. Workspace exited 0 with 598 passed and 65 ignored. Formatting, Clippy, dependencies, schema, policy, language and diff passed. No live model, large preview or gate attempted.

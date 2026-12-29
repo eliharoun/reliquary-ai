@@ -2,6 +2,7 @@
 //! credentials, caller identity, policy flags or commands.
 mod approval;
 mod online;
+mod usage;
 use super::*;
 pub use approval::Review;
 pub(super) use online::allowance;
@@ -877,7 +878,7 @@ impl Context {
 }
 
 const DAILY: u64 = 50_000_000_000;
-#[derive(Default, serde::Serialize, Deserialize)]
+#[derive(Default, PartialEq, serde::Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Ledger {
     day: i64,
@@ -904,6 +905,20 @@ impl Excess {
     }
 }
 impl Ledger {
+    fn totals(&self) -> Result<(u64, u64)> {
+        if self.day < 0 || self.outstanding.len() > 4096 {
+            return Err(Fault::Damage);
+        }
+        let reserved = self.outstanding.values().try_fold(0u64, |sum, &amount| {
+            if amount == 0 {
+                return Err(Fault::Damage);
+            }
+            sum.checked_add(amount).ok_or(Fault::Damage)
+        })?;
+        let total = self.spent.checked_add(reserved).ok_or(Fault::Damage)?;
+        Ok((reserved, total))
+    }
+
     fn advance(&mut self, day: i64) -> Result<()> {
         if day < self.day {
             return Err(Fault::Changed);
@@ -977,6 +992,9 @@ fn read_ledger(local: &Directory) -> Result<(Ledger, bool, Option<Stamp>)> {
     } else {
         Ledger::default()
     };
+    // Reject impossible persisted accounting before a rollover or recovery
+    // could hide a zero charge or an overflow.
+    ledger.totals()?;
     ledger.advance(Timestamp::now().as_second().div_euclid(86400))?;
     // Only job reservations use the plan ID. A process holding the
     // authenticated claim lease still owns its charge across UTC days.
