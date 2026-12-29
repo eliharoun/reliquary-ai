@@ -11,6 +11,31 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+#[cfg(test)]
+mod tests;
+
+// Only these two responses are understood by the watcher. In particular, a
+// proxy error, a partial document or a successful HTTP status alone cannot
+// advance the launch. Never pass raw server diagnostics to the caller.
+async fn health_status(reply: hyper::Response<Body>) -> Result<u16, Reason> {
+    let status = reply.status().as_u16();
+    let expected = match status {
+        200 => serde_json::json!({"status":"ok"}),
+        503 => serde_json::json!({"error":{
+            "code":503,"message":"Loading model","type":"unavailable_error"
+        }}),
+        _ => return Err(Reason::Protocol),
+    };
+    forward::check_media(reply.headers(), false).map_err(|_| Reason::Protocol)?;
+    let bytes = to_bytes(reply.into_body(), 16384)
+        .await
+        .map_err(|_| Reason::Protocol)?;
+    if rlq_vault::records::parse(&bytes).map_err(|_| Reason::Protocol)? != expected {
+        return Err(Reason::Protocol);
+    }
+    Ok(status)
+}
+
 impl Job {
     pub(super) fn alive(&self) -> Result<(), Reason> {
         self.live_directory().map(drop)
@@ -143,11 +168,10 @@ impl Job {
         else {
             return Ok(None);
         };
-        let status = reply.status().as_u16();
-        to_bytes(reply.into_body(), 16384)
-            .await
-            .map_err(|_| Reason::Protocol)?;
-        Ok(Some(status))
+        self.alive()?;
+        let status = health_status(reply).await;
+        self.alive()?;
+        status.map(Some)
     }
 
     /// Takes ownership so cancelling the readiness future also tears down
@@ -179,6 +203,7 @@ impl Job {
                     State::Stop(reason) => return Err(reason),
                     State::Ready => {
                         self.check_mappings().await?;
+                        self.alive()?;
                         self.evidence.private_ipc = true;
                         self.ready = true;
                         return Ok(self);

@@ -152,6 +152,13 @@ pub(super) fn check_response(
     headers: &hyper::HeaderMap,
     events: bool,
 ) -> Result<(), Denied> {
+    if status != hyper::StatusCode::OK {
+        return Err(Denied::Unavailable);
+    }
+    check_media(headers, events)
+}
+
+pub(super) fn check_media(headers: &hyper::HeaderMap, events: bool) -> Result<(), Denied> {
     use Denied::Unavailable;
     let mut types = headers.get_all("content-type").iter();
     let expected = if events {
@@ -163,8 +170,7 @@ pub(super) fn check_response(
         .next()
         .and_then(|v| v.to_str().ok())
         .ok_or(Unavailable)?;
-    if status != 200
-        || types.next().is_some()
+    if types.next().is_some()
         || headers.contains_key("content-encoding")
         || !(mime.eq_ignore_ascii_case(expected)
             || mime.eq_ignore_ascii_case(&format!("{expected}; charset=utf-8")))

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Verify the private runtime health response before accepting traffic · 29 December 2026
+
+D595 updates the watcher, HTTP media checks, tests and runtime guide. On Apple silicon, synthetic child tests passed exact success and loading, contradictory 200, incorrect 503, interrupted partial body and cleanup. Engine gateway tests passed 101 with 28 ignored, then all 19 opt-in socket policy tests passed. Locked workspace passed 427 with 40 ignored. Formatting, build, both Clippy configurations, policy, language, schema, cargo-deny and diff checks exited 0. Gateway tests compiled for Intel Mac and Linux x64 and arm64. The anonymous tests/runtime_release.py check exited 0 with v1.2.0 at 7b923e60af99239b876f33c192b736623ab573cf, missing 5 of 5 standard and 17 of 17 extended assets. No runtime was downloaded. Production startup, real generation, hosted CI and all gates remain pending.
+
 ## 1.9 • Open the exact saved model from a gallery receipt and check readiness · 29 December 2026
 
 D594 updates the gallery, English strings, README, download guide and tests. Initial isolated download testing hit the storage reserve. Cleared generated compiler files and reran with the reserve unchanged. Native Apple silicon tests passed receipt to inspection and readiness for a chat folder, simulated Hub and direct HTTPS downloads. Worker checks covered interruption, same-name revisions, a synthetic GGUF, seal reuse, wrong IDs and no extra network requests during inspection. Full Mac gallery, provider, local import, 44 Node tests, formatting, Clippy, schema, policy, language, cargo-deny and diff checks exited 0. Locked workspace passed 424 with 40 ignored. No public downloads or real inference ran. Hosted CI, hardware trials and all gates remain pending.

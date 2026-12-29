@@ -131,10 +131,13 @@ fn leader() -> Test {
     #[cfg(feature = "gateway-http")]
     if Path::new("../session").exists()
         || Path::new("../health").exists()
+        || Path::new("../bad200").exists()
+        || Path::new("../bad503").exists()
         || Path::new("../redirect").exists()
         || Path::new("../rekey").exists()
         || Path::new("../rebind").exists()
         || Path::new("../stalled").exists()
+        || Path::new("../partial_body").exists()
     {
         serve_fixture(&key)?;
     }
@@ -311,7 +314,16 @@ fn watcher() -> Test {
     // credential handoff. Hosts with complete evidence run the normal cases.
     #[cfg(all(feature = "gateway-http", target_os = "macos", target_arch = "x86_64"))]
     if [
-        "mapping", "health", "redirect", "stalled", "session", "rebind", "rekey",
+        "mapping",
+        "health",
+        "bad200",
+        "bad503",
+        "redirect",
+        "stalled",
+        "partial_body",
+        "session",
+        "rebind",
+        "rekey",
     ]
     .iter()
     .any(|mode| Path::new(mode).exists())
@@ -346,7 +358,16 @@ fn watcher() -> Test {
     }
     #[cfg(feature = "gateway-http")]
     for mode in [
-        "health", "redirect", "impostor", "stalled", "session", "rebind", "rekey",
+        "health",
+        "bad200",
+        "bad503",
+        "redirect",
+        "impostor",
+        "stalled",
+        "partial_body",
+        "session",
+        "rebind",
+        "rekey",
     ] {
         if Path::new(mode).exists() {
             until(|| Path::new("private/descendant").exists())?;
@@ -531,11 +552,17 @@ fn f25_orphan_prevention() -> Test {
         #[cfg(feature = "gateway-http")]
         ("health", "health"),
         #[cfg(feature = "gateway-http")]
+        ("bad200", "bad200"),
+        #[cfg(feature = "gateway-http")]
+        ("bad503", "bad503"),
+        #[cfg(feature = "gateway-http")]
         ("redirect", "redirect"),
         #[cfg(feature = "gateway-http")]
         ("impostor", "impostor"),
         #[cfg(feature = "gateway-http")]
         ("stalled", "stalled"),
+        #[cfg(feature = "gateway-http")]
+        ("partial_body", "partial_body"),
         #[cfg(feature = "gateway-http")]
         ("rebind", "rebind"),
     ])
@@ -637,14 +664,14 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
                 keys.put_new(name, b"preserve")?;
                 dir.put_new("swapped", b"flag")?;
             }
-            if matches!(mode, "cancel" | "stalled" | "namespace" | "landlock") {
-                let ready = if mode == "stalled" {
+            let waiting = matches!(mode, "stalled" | "partial_body");
+            if waiting || matches!(mode, "cancel" | "namespace" | "landlock") {
+                let ready = if waiting {
                     "private/loading"
                 } else {
                     "private/descendant"
                 };
-                let intel_stall =
-                    mode == "stalled" && cfg!(all(target_os = "macos", target_arch = "x86_64"));
+                let intel_stall = waiting && cfg!(all(target_os = "macos", target_arch = "x86_64"));
                 if intel_stall {
                     until(|| path.join(ready).exists() || path.join("stopped").exists())?;
                 }
@@ -701,8 +728,11 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
                 mode,
                 "mapping"
                     | "health"
+                    | "bad200"
+                    | "bad503"
                     | "redirect"
                     | "stalled"
+                    | "partial_body"
                     | "rebind"
                     | "rekey"
                     | "foreign"
@@ -712,14 +742,14 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
             ));
             assert!(!socket.try_exists()?);
             io::stderr().write_all(b"INTEL_PRESERVATION_LOADER_REFUSED\n")?;
-            for marker in ["loading", "ready", "redirected"] {
+            for marker in ["loading", "ready", "redirected", "rejected"] {
                 assert!(!path.join("private").join(marker).try_exists()?);
             }
         } else {
             assert_eq!(stopped, expected);
             match mode {
                 "health" | "session" | "foreign" | "unmapped" | "unlisted" | "stalled"
-                | "redirect" => {
+                | "partial_body" | "redirect" | "bad200" | "bad503" => {
                     assert!(!socket.try_exists()?, "left socket for {mode}")
                 }
                 "impostor" | "rebind" => {
@@ -743,12 +773,28 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
 fn serve_fixture(key: &str) -> Test {
     use std::{io::Read, os::unix::net::UnixListener};
     let socket = UnixListener::bind("engine.sock")?;
-    let redirect = Path::new("../redirect").exists();
-    for code in if redirect {
-        &["302 Found"][..]
+    const READY: (&str, &str, &str) = ("200 OK", "ready", r#"{"status":"ok"}"#);
+    const LOADING: &str =
+        r#"{"error":{"code":503,"message":"Loading model","type":"unavailable_error"}}"#;
+    let replies: &[(&str, &str, &str)] = if Path::new("../redirect").exists() {
+        &[("302 Found", "redirected", "{}")]
+    } else if Path::new("../bad200").exists() {
+        &[("200 OK", "rejected", LOADING)]
+    } else if Path::new("../bad503").exists() {
+        // A retry would reach a valid response. Refusal must be due to the
+        // wrong reason, not a later timeout or a disconnected socket.
+        &[
+            (
+                "503 Loading",
+                "rejected",
+                r#"{"error":{"code":503,"message":"Model unavailable","type":"unavailable_error"}}"#,
+            ),
+            READY,
+        ]
     } else {
-        &["503 Loading", "200 OK"][..]
-    } {
+        &[("503 Loading", "loading", LOADING), READY]
+    };
+    for &(code, marker, body) in replies {
         let (mut client, _) = socket.accept()?;
         client.set_read_timeout(Some(Duration::from_secs(2)))?;
         let mut bytes = Vec::new();
@@ -763,19 +809,25 @@ fn serve_fixture(key: &str) -> Test {
             req.lines()
                 .any(|v| v == format!("authorization: Bearer {key}"))
         );
-        let marker = match *code {
-            "503 Loading" => "loading",
-            "200 OK" => "ready",
-            _ => "redirected",
-        };
+        let partial = Path::new("../partial_body").exists();
+        if partial {
+            write!(
+                client,
+                "HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{{",
+                body.len()
+            )?;
+        }
         Directory::trusted(fs::File::open(".")?)?.put_new(marker, b"seen")?;
-        if Path::new("../stalled").exists() {
+        if partial || Path::new("../stalled").exists() {
             std::thread::sleep(Duration::from_secs(6));
             return Ok(());
         }
         client.write_all(
-            format!("HTTP/1.1 {code}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}")
-                .as_bytes(),
+            format!(
+                "HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .as_bytes(),
         )?;
     }
     if Path::new("../session").exists() || Path::new("../health").exists() {
@@ -859,7 +911,12 @@ fn check_health(job: Job, mode: &str) -> Test {
             assert!(job.stop().is_err());
             assert!(job.stop().is_err());
         }
-        ("stalled", Err(Reason::Cancelled)) => (),
+        ("stalled" | "partial_body", Err(Reason::Cancelled)) => (),
+        ("bad200" | "bad503", Err(Reason::Protocol)) => {
+            assert!(Path::new("private/rejected").exists());
+            assert!(!Path::new("private/ready").try_exists()?);
+            assert!(!Path::new("private/engine.sock").try_exists()?);
+        }
         ("redirect", Err(Reason::Protocol)) => assert!(Path::new("private/redirected").exists()),
         ("impostor", Err(Reason::Identity)) => {
             let reader = other.ok_or("missing listener")?;
