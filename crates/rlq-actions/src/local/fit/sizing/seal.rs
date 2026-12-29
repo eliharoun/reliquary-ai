@@ -63,15 +63,60 @@ pub(super) fn publish(
     candidate: &QuantizedCandidate,
     active: &dyn Fn() -> Result<()>,
 ) -> Result<ConversionReceipt> {
+    publish_checked(
+        live,
+        plan,
+        build,
+        candidate.parent(),
+        disk::DerivedSeal {
+            output: candidate.output(),
+            build: candidate.build(),
+            executable: candidate.executable_sha256(),
+            target: candidate.target_bytes(),
+        },
+        active,
+    )
+}
+
+#[cfg(test)]
+pub(super) fn publish_fixture(
+    live: &Live,
+    plan: &SizingPlan,
+    output: &disk::CalibratedOutput,
+    active: &dyn Fn() -> Result<()>,
+) -> Result<ConversionReceipt> {
+    publish_checked(
+        live,
+        plan,
+        "b1234",
+        &live.observed.check.pin,
+        disk::DerivedSeal {
+            output,
+            build: "b1234",
+            executable: &plan.executable_sha256,
+            target: plan.target_bytes,
+        },
+        active,
+    )
+}
+
+fn publish_checked(
+    live: &Live,
+    plan: &SizingPlan,
+    build: &str,
+    parent: &records::Pin,
+    candidate: disk::DerivedSeal<'_>,
+    active: &dyn Fn() -> Result<()>,
+) -> Result<ConversionReceipt> {
     active()?;
     live.verify()?;
     let obs = &live.observed;
     let matrix = obs.matrix.as_ref().ok_or(Fault::Changed)?;
     let pin = &obs.check.pin;
-    let output = candidate.output();
+    let output = candidate.output;
     if plan.status != "ready"
         || plan.target != "macos-arm64-metal"
-        || candidate.parent() != pin
+        || parent != pin
         || pin.vault != obs.v.id
         || pin.vault.to_string() != plan.drive
         || pin.model.to_string() != plan.model
@@ -79,9 +124,9 @@ pub(super) fn publish(
         || !matrix.matches(&plan.model_sha256, &plan.imatrix_sha256)
         || matrix.private_sha256() != plan.private_sha256
         || matrix.private_bytes() != plan.private_bytes
-        || candidate.build() != build
-        || candidate.executable_sha256() != plan.executable_sha256
-        || candidate.target_bytes() != plan.target_bytes
+        || candidate.build != build
+        || candidate.executable != plan.executable_sha256
+        || candidate.target != plan.target_bytes
     {
         return Err(Fault::Changed);
     }
@@ -145,19 +190,9 @@ pub(super) fn publish(
         .generation
         .claim_guarded(&obs.v, &live.cx.vault, host, &authority)
         .map_err(&checked)?;
-    let sealed = disk::archive_derived(
-        &tx,
-        &obs.local,
-        &obs.dir,
-        &obs.check,
-        disk::DerivedSeal {
-            output,
-            build,
-            executable: candidate.executable_sha256(),
-            target: plan.target_bytes,
-        },
-        &|_| active().map_err(denied),
-    )
+    let sealed = disk::archive_derived(&tx, &obs.local, &obs.dir, &obs.check, candidate, &|_| {
+        active().map_err(denied)
+    })
     .map_err(&checked)?;
     tx.verify().map_err(&checked)?;
     if sealed.pin.content != content

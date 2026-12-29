@@ -258,6 +258,7 @@ impl DiagnosticReview {
             hash: displayed.into(),
         };
         exchange(
+            Launch::Standard,
             Grant {
                 purpose: Purpose::Diagnostic,
                 cx: &self.cx,
@@ -289,7 +290,15 @@ struct Grant<'a> {
     hash: &'a str,
 }
 
+#[derive(Clone, Copy)]
+enum Launch {
+    Standard,
+    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+    Fixture,
+}
+
 fn exchange<R: serde::de::DeserializeOwned>(
+    launch: Launch,
     grant: Grant<'_>,
     request: &impl serde::Serialize,
     live: &(dyn Fn() -> bool + Sync),
@@ -307,9 +316,20 @@ fn exchange<R: serde::de::DeserializeOwned>(
     let executable = PathBuf::from("/proc/self/exe");
     #[cfg(target_os = "macos")]
     let executable = rlq_vault::fsx::trusted_worker_path()?;
+    let switch = [grant.purpose.switch()];
+    let arguments: &[&str] = match launch {
+        Launch::Standard => &switch,
+        #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+        Launch::Fixture => &[
+            "--ignored",
+            "--exact",
+            "local::fit::sizing::convert::native::fixture::worker",
+            "--nocapture",
+        ],
+    };
     confirm()?;
     let mut child = Command::new(executable)
-        .arg(grant.purpose.switch())
+        .args(arguments)
         .env_clear()
         .env("RELIQUARY_OFFLINE", "1")
         .current_dir("/")
@@ -322,6 +342,11 @@ fn exchange<R: serde::de::DeserializeOwned>(
     let pid = child.id();
     supervise(&mut child, &socket, live, |owner| {
         let mut socket = &socket;
+        #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+        if matches!(launch, Launch::Fixture) {
+            read_fixture_marker(&mut socket)?;
+            owner.check()?;
+        }
         send(&mut socket, request)?;
         let mut nonce = [0; 64];
         socket.read_exact(&mut nonce).map_err(channel)?;
@@ -377,6 +402,67 @@ pub(in crate::local) fn convert<R: serde::de::DeserializeOwned>(
     live: &(dyn Fn() -> bool + Sync),
     confirm: impl Fn() -> Result<()>,
 ) -> Result<R> {
+    conversion_exchange(Launch::Standard, cx, signer, request, hash, live, confirm)
+}
+
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+pub(in crate::local) fn fixture_convert<R: serde::de::DeserializeOwned>(
+    cx: &Context,
+    signer: &str,
+    request: &impl serde::Serialize,
+    hash: &str,
+    live: &(dyn Fn() -> bool + Sync),
+    confirm: impl Fn() -> Result<()>,
+) -> Result<R> {
+    conversion_exchange(Launch::Fixture, cx, signer, request, hash, live, confirm)
+}
+
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+pub(in crate::local) fn fixture_marker() -> Result<()> {
+    control()?.write_all(&[255]).map_err(channel)
+}
+
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+fn read_fixture_marker(input: &mut impl Read) -> Result<()> {
+    // Only libtest emits a banner. Leave all subsequent bytes to the normal
+    // exchange, including its strict end-of-stream check after the receipt.
+    let mut byte = [0];
+    for _ in 0..1024 {
+        input.read_exact(&mut byte).map_err(channel)?;
+        if byte == [255] {
+            return Ok(());
+        }
+    }
+    Err(Fault::Invalid)
+}
+
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn conversion_fixture_banner_is_bounded() -> Result<()> {
+    let mut bytes = vec![b' '; 1023];
+    bytes.extend([255, 1, 2]);
+    let mut input = bytes.as_slice();
+    read_fixture_marker(&mut input)?;
+    assert_eq!(input, [1, 2]);
+    bytes.insert(0, b' ');
+    assert_eq!(
+        read_fixture_marker(&mut bytes.as_slice()),
+        Err(Fault::Invalid)
+    );
+    assert!(read_fixture_marker(&mut b"missing".as_slice()).is_err());
+    Ok(())
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn conversion_exchange<R: serde::de::DeserializeOwned>(
+    launch: Launch,
+    cx: &Context,
+    signer: &str,
+    request: &impl serde::Serialize,
+    hash: &str,
+    live: &(dyn Fn() -> bool + Sync),
+    confirm: impl Fn() -> Result<()>,
+) -> Result<R> {
     conversion_policy(cx, hash)?;
     let check = || {
         if !live() {
@@ -389,6 +475,7 @@ pub(in crate::local) fn convert<R: serde::de::DeserializeOwned>(
         Ok(())
     };
     exchange(
+        launch,
         Grant {
             purpose: Purpose::Conversion,
             cx,

@@ -77,6 +77,106 @@ fn hash_plan(plan: &QuantizePlan, created: i64, observations: &str) -> Result<St
     digest(&("quantize-and-seal-v1", created, plan, observations))
 }
 
+impl Request {
+    fn from_plan(live: &Live, plan: &QuantizePlan, created: i64) -> Self {
+        let p = &plan.sizing;
+        let cx = &live.cx;
+        Self {
+            parent: std::process::id(),
+            home: cx.home.clone(),
+            vault: cx.vault.clone(),
+            folder: live.folder.clone(),
+            on: live.on.clone(),
+            model: p.model.clone(),
+            context: p.context,
+            release: p.release.clone(),
+            target: p.target.clone(),
+            key: live.key.clone(),
+            manifest: p.manifest_sha256.clone(),
+            weights: p.model_sha256.clone(),
+            matrix: p.imatrix_sha256.clone(),
+            id: p.id.clone(),
+            created,
+            target_bytes: p.target_bytes,
+            hash: plan.hash.clone(),
+        }
+    }
+}
+
+// Rebuild the exact space, identity and input observations independently
+// in both processes. A scope alone cannot construct a tool binding.
+fn review_scope(
+    live: &Live,
+    plan: &mut QuantizePlan,
+    original: Option<(&str, i64, u64)>,
+    tool_digest: String,
+) -> Result<Option<(String, i64, Instant)>> {
+    let p = &mut plan.sizing;
+    let obs = &live.observed;
+    let (target, space) = space::select(obs, p, original.map(|(_, _, target)| target))?;
+    p.target_bytes = target;
+    plan.temporary_bytes = Some(space.temporary);
+    plan.vault_bytes = Some(space.vault);
+    plan.shared_volume = Some(space.shared);
+    if !space.sufficient || p.target_bytes < seal::MIN_TARGET {
+        plan.status = if space.sufficient {
+            "no_budget"
+        } else {
+            "no_space"
+        }
+        .into();
+        return Ok(None);
+    }
+    obs.v.preflight_writer()?;
+    let (reference, _) = disk::metadata(&obs.v, &obs.dir)?;
+    if reference.pin() != &obs.check.pin {
+        return Err(Fault::Changed);
+    }
+    let evidence = reference
+        .manifest()
+        .quantization_evidence()
+        .map_err(|_| Fault::Damage)?;
+    seal::file_limit(p.target_bytes, p.target_bytes, evidence.sizes())?;
+    let signer = obs.local.identity_key(false)?.public_key();
+    if signer != obs.v.public_key {
+        return Err(Fault::UnknownIdentity);
+    }
+    obs.local.local_id(false)?;
+    let observations = digest(&(
+        &live.binding,
+        &live.folder,
+        &live.on,
+        &live.cx.caller,
+        &signer,
+        obs.generation.handoff_digest()?,
+        obs.dir.identity(),
+        &obs.location,
+        &obs.check.pin,
+        &obs.check.observation,
+        obs.matrix
+            .as_ref()
+            .ok_or(Fault::Changed)?
+            .handoff_digest()?,
+        tool_digest,
+        obs.v.staging.identity(),
+        obs.local.available()?.0,
+        obs.v.staging.available()?.0,
+    ))?;
+    live.verify()?;
+    let started = Instant::now();
+    let mut created = Timestamp::now().as_second();
+    if let Some((id, time, _)) = original {
+        records::id(id).map_err(|_| Fault::Invalid)?;
+        p.id = id.to_owned();
+        created = time;
+    }
+    if expired(created, started, APPROVAL) {
+        return Err(Fault::Expired);
+    }
+    plan.hash = hash_plan(plan, created, &observations)?;
+    Ok(Some((signer, created, started)))
+}
+
 impl Ready {
     pub(super) fn review(
         live: Live,
@@ -96,68 +196,13 @@ impl Ready {
             plan.status = "writer_unqualified".into();
             return Ok(ConversionReview { plan, ready: None });
         }
-        let (target, space) = space::select(obs, p, original.map(|(_, _, target)| target))?;
-        p.target_bytes = target;
-        plan.temporary_bytes = Some(space.temporary);
-        plan.vault_bytes = Some(space.vault);
-        plan.shared_volume = Some(space.shared);
-        if !space.sufficient || p.target_bytes < seal::MIN_TARGET {
-            plan.status = if space.sufficient {
-                "no_budget"
-            } else {
-                "no_space"
-            }
-            .into();
-            return Ok(ConversionReview { plan, ready: None });
-        }
-        obs.v.preflight_writer()?;
-        let (reference, _) = disk::metadata(&obs.v, &obs.dir)?;
-        if reference.pin() != &obs.check.pin {
-            return Err(Fault::Changed);
-        }
-        let evidence = reference
-            .manifest()
-            .quantization_evidence()
-            .map_err(|_| Fault::Damage)?;
-        seal::file_limit(p.target_bytes, p.target_bytes, evidence.sizes())?;
-        let signer = obs.local.identity_key(false)?.public_key();
-        if signer != obs.v.public_key {
-            return Err(Fault::UnknownIdentity);
-        }
-        obs.local.local_id(false)?;
-        let observations = digest(&(
-            &live.binding,
-            &live.folder,
-            &live.on,
-            &live.cx.caller,
-            &signer,
-            obs.generation.handoff_digest()?,
-            obs.dir.identity(),
-            &obs.location,
-            &obs.check.pin,
-            &obs.check.observation,
-            obs.matrix
-                .as_ref()
-                .ok_or(Fault::Changed)?
-                .handoff_digest()?,
-            tool.handoff_digest().map_err(engine_cache::fault)?,
-            obs.v.staging.identity(),
-            obs.local.available()?.0,
-            obs.v.staging.available()?.0,
-        ))?;
+        let tool_digest = tool.handoff_digest().map_err(engine_cache::fault)?;
         let bound = tool.sizing_binding().map_err(engine_cache::fault)?;
-        live.verify()?;
-        let started = Instant::now();
-        let mut created = Timestamp::now().as_second();
-        if let Some((id, time, _)) = original {
-            records::id(id).map_err(|_| Fault::Invalid)?;
-            p.id = id.to_owned();
-            created = time;
-        }
-        if expired(created, started, APPROVAL) {
-            return Err(Fault::Expired);
-        }
-        plan.hash = hash_plan(&plan, created, &observations)?;
+        let Some((signer, created, started)) =
+            review_scope(&live, &mut plan, original, tool_digest)?
+        else {
+            return Ok(ConversionReview { plan, ready: None });
+        };
         Ok(ConversionReview {
             plan,
             ready: Some(Self {
@@ -187,27 +232,8 @@ impl Ready {
         live: &(dyn Fn() -> bool + Sync),
     ) -> Result<ConversionReceipt> {
         self.confirm()?;
-        let p = &plan.sizing;
         let cx = &self.live.cx;
-        let request = Request {
-            parent: std::process::id(),
-            home: cx.home.clone(),
-            vault: cx.vault.clone(),
-            folder: self.live.folder.clone(),
-            on: self.live.on.clone(),
-            model: p.model.clone(),
-            context: p.context,
-            release: p.release.clone(),
-            target: p.target.clone(),
-            key: self.live.key.clone(),
-            manifest: p.manifest_sha256.clone(),
-            weights: p.model_sha256.clone(),
-            matrix: p.imatrix_sha256.clone(),
-            id: p.id.clone(),
-            created: self.created,
-            target_bytes: p.target_bytes,
-            hash: plan.hash.clone(),
-        };
+        let request = Request::from_plan(&self.live, plan, self.created);
         let receipt: ConversionReceipt =
             handoff::convert(cx, &self.signer, &request, &plan.hash, live, || {
                 self.confirm()
@@ -443,3 +469,6 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod fixture;

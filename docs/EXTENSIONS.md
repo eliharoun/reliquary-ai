@@ -287,6 +287,17 @@ An estimate confers no execution or quality qualification. Claim the
 reviewed vault generation under the owner guard and recheck authority
 through the final save. No conversion release is approved in this build.
 
+#### Disposable publication trial
+
+On Apple silicon, run `python3 -B tests/conversion_worker.py` after the
+locked workspace build. This trial uses a temporary vault, an inert signed
+tool inventory and precomputed GGUF bytes. Only the unit-test executable
+can supply those bytes. The inventory must remain unqualified. The two
+processes independently review the inputs and authenticate the handoff.
+The trial checks changed approvals, cancellation, creation, exact reuse,
+a blind comparison preview, Undo and restore. It cannot qualify a writer,
+establish generation quality or demonstrate a live conversion.
+
 ### Conversion kit storage
 
 The Mac gallery offers offline storage for missing targets on releases with a stored source. Bind a single native directory selection to the drive, version, target and independently confirmed signer. Require explicit review of the destination, space and signed file list. The worker accepts only its own plan with matching signer confirmation. Both interfaces bind the installed source archive, manifest and signature to their reviewed file identities. A separate inventory check after storage compares the manifest digest with the approved kit. No storage approval authorizes conversion.
