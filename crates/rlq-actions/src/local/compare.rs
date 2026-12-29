@@ -1,6 +1,9 @@
 //! Comparison input is data. The host supplies a separately qualified runner.
 use super::*;
 pub(super) mod delivery;
+mod management;
+mod receipt;
+pub use management::ReportChange;
 #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
 mod execution;
 #[cfg(test)]

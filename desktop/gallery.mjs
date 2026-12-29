@@ -180,6 +180,7 @@ async function request(op, fields = {}, text = w.working, edit) {
     const reply = await window.webkit.messageHandlers.library.postMessage({ op, ...fields })
     if (reply.error) {
       if (op === 'transferusage') return null
+      if (['reports','reportreview','reportapply'].includes(op)) return null
       if ((op === 'installclient' && edit === clientSetupFailure) ||
           (op === 'changeclient' && edit === clientChangeFailure) ||
           (op === 'approve' && edit === clientWriteFailure)) return edit(reply)
@@ -283,6 +284,7 @@ async function request(op, fields = {}, text = w.working, edit) {
     return reply.result
   } catch {
     if (op === 'transferusage') return null
+    if (['reports','reportreview','reportapply'].includes(op)) return null
     if ((op === 'installclient' && edit === clientSetupFailure) ||
         (op === 'changeclient' && edit === clientChangeFailure) ||
         (op === 'approve' && edit === clientWriteFailure)) return edit({error:'CHECK_INCOMPLETE'})
@@ -461,6 +463,7 @@ function render() {
       active ? button(w.profileSettings, profileSettings, 'link profileSettings') : null,
       button(w.localData, localData, 'link localData'),
       button(w.agentJobs, () => agentJobs(), 'link agentJobs'),
+      button(w.comparisonReports, () => comparisonReports(), 'link comparisonReports'),
     ))
     if (!active) main.append(el('h2', '', drives.length ? w.choose : w.where), el('p', '', w.first))
     for (const d of drives) {

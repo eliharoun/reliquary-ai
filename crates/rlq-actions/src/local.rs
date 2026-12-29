@@ -61,7 +61,7 @@ mod preferences;
 pub use compare::comparison_worker;
 pub use preferences::settings;
 mod compare;
-pub use compare::{Comparison, Measurement, Reports, Runner, Settings, Tasks};
+pub use compare::{Comparison, Measurement, ReportChange, Reports, Runner, Settings, Tasks};
 #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
 pub use compare::{DesktopComparison, desktop_comparison_worker};
 mod clients;
@@ -2593,6 +2593,7 @@ impl Context {
                     return Err(Fault::Changed);
                 }
                 self.report_bundle(effective)?.publish(&local, id, p, &|| {
+                    verify_profile()?;
                     named(&self.vault, &vault).map_err(|_| Fault::Changed)?;
                     if Timestamp::now().as_second() >= p.expires_at {
                         return Err(Fault::Expired);

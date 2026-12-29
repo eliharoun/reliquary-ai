@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.7 • Manage signed private comparison reports in the CLI and Mac gallery · 29 December 2026
+
+D675 Added signed receipts, action and filesystem checks, CLI and Mac controls, documentation and CI. A focused test exposed failure to retire an empty pending folder after the final unlink. Fixed this only for verified empty comparison purge folders. Passed 20 focused comparison tests and 88 JS tests. Workspace with four test threads exited 0 with 612 passed and 66 ignored. Ran the ignored report interface test separately with disposable signed fixtures including native Mac, worker and both CLI aliases. Passed tamper, replay, interruption, restoration, permanent deletion, comparison privacy, MCP and delegation checks. Formatting, Clippy, policy, dependency, schema, language and diff checks passed. No real model execution or gate attempted.
+
 ## 4.4 • Preview external AI data sharing offline in the Mac gallery · 29 December 2026
 
 D674 The original worker rejected the disclosure request. Added actions, worker and Mac controls, guidance and CI. Native Mac, gallery worker and CLI previews matched for Codex and Claude Code with inventory on and off. Disposable checks covered no client launch or profile changes, stale approvals, unexpected grants, disconnected drives and isolated local and cached helper flows. Workspace with four test threads exited 0 with 605 passed and 65 ignored. Passed 86 JS tests, gallery build check without default features, formatting, Clippy, dependency, schema, policy, language and diff checks. No live disclosure or gate attempted.

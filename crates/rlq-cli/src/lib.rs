@@ -60,9 +60,25 @@ enum PackCommand {
         index: Option<usize>,
     },
 }
+#[cfg(unix)]
+#[derive(Subcommand)]
+enum ReportCommand {
+    Locate { id: String },
+    Trash { id: String },
+    Restore { id: String },
+    Purge { id: String },
+}
+
 #[derive(Subcommand)]
 enum Cmd {
     ClearHistory,
+    #[cfg(unix)]
+    Reports {
+        #[arg(long)]
+        offset: Option<usize>,
+        #[command(subcommand)]
+        change: Option<ReportCommand>,
+    },
     #[cfg(all(unix, feature = "mcp"))]
     Approvals {
         #[arg(long, default_value_t = 0)]
@@ -2715,6 +2731,18 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
         } else {
             msg
         };
+    if action == "reports" || action.starts_with("reports.") {
+        let message = match f {
+            Fault::Restricted => t("reports-terminal"),
+            Fault::Missing => t("reports-missing"),
+            Fault::Damage | Fault::Changed => t("reports-changed"),
+            _ => msg,
+        };
+        return (
+            status,
+            json!({"schema":1,"action":action,"ok":false,"error":{"code":code,"message":message,"safe":t("reports-safe"),"next":["rlq reports"]},"warnings":[]}),
+        );
+    }
     let next = match (action, f) {
         ("vault.remove-kit", _) => "rlq vault kits",
         ("vault.kits", _) => "rlq --help",

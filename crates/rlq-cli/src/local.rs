@@ -3,6 +3,7 @@ mod comparison;
 #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
 mod diagnostic;
 mod drill;
+mod reports;
 mod resume;
 #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
 mod serving;
@@ -577,6 +578,10 @@ fn comparison_unavailable() -> (u8, Value) {
 
 pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8, Value)> {
     let interactive = !o.json && io::stdin().is_terminal() && io::stderr().is_terminal();
+    if matches!(o.command, Some(Cmd::Reports { .. })) {
+        *action = "reports";
+        return reports::run(o, interactive && io::stdout().is_terminal(), action);
+    }
     // Reject saved plans and piped input before loading any approval.
     if let Some(Cmd::Check {
         save_report,
@@ -1037,7 +1042,9 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     let annotations = || Context::new(home_path()?, vault.clone(), true);
     let mut resume_check = None;
     let input = match o.command {
-        Some(Cmd::ClearHistory | Cmd::VerifyPrograms { .. }) => return Err(Fault::Invalid),
+        Some(Cmd::ClearHistory | Cmd::VerifyPrograms { .. } | Cmd::Reports { .. }) => {
+            return Err(Fault::Invalid);
+        }
         Some(Cmd::Library {
             action: Library::Wish { repo, replacement },
         }) => Input::UpdateWish { repo, replacement },

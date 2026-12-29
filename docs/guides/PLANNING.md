@@ -132,6 +132,24 @@ After the comparison, you’ll see a **separate approval** for sharing the task 
 
 The judge suggests an order for each task, best first. It can be wrong. Its suggestions never lock your ranking or save a report. If you approve saving, the report includes any suggestions. A blind report omits the judge’s identity.
 
+### Manage saved comparison reports
+
+Open **Drives → Comparison reports** on Mac. Reports live in [your local profile](CLI.md#find-your-profile) and remain available when the vault is disconnected. The list shows an ID, the original combined size and the status of each verified report. It keeps prompts, replies, rankings and file paths private.
+
+- Choose **Move to trash** to set a report aside. Choose **Restore report** to bring both files back.
+- To remove a trashed report, select **Delete permanently** and enter the exact confirmation shown. This removes the HTML and JSON files. A small local verification receipt remains. Your models, original tasks and any separate backups are unaffected.
+- If deletion stops midway, choose **Finish permanent deletion** and review the request again. A report in this state may already be missing a file and cannot be restored.
+
+On Unix, use `rlq reports` to list reports and replace `ID` with the full ID. Run `rlq reports locate ID` in a terminal to see the saved or trashed folder without opening it. Choose the command for the change you want.
+
+| Action | Command |
+| --- | --- |
+| Move a saved report to trash | `rlq reports trash ID` |
+| Restore a trashed report | `rlq reports restore ID` |
+| Permanently remove a trashed report | `rlq reports purge ID --permanently` |
+
+Check the location and type the requested confirmation within five minutes. Press Enter without typing to cancel. Reports saved before verification receipts were added, modified files and incomplete report folders are unavailable for these actions. Keep the originals and inspect their origin before handling them manually.
+
 ## Planning commands
 
 | Command | Current behaviour |

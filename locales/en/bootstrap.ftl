@@ -50,6 +50,14 @@ help = Reliquary AI · Local model archives
                                when running on supported Mac or Linux builds.
                                Choose a different model by its full ID. Review
                                sharing prompts and responses separately.
+    reports [--offset N]       List private comparison reports without --vault.
+    reports locate ID          Show a report folder in a terminal.
+    reports trash ID           Move a saved report to recoverable trash.
+    reports restore ID         Return a trashed report to saved reports.
+    reports purge ID --permanently
+                               Permanently delete a trashed report or finish
+                               an interrupted deletion. Changes require a
+                               terminal and the full confirmation.
     ask REQUEST --dry-run      Check helper availability without sending text.
     serve MODEL --for CLIENT --dry-run   Review local routing.
     serve MODEL_ID --for CLIENT --offline --vault PATH --context N
@@ -698,6 +706,31 @@ compare-open-review = Results will include model identities and measurements.
 compare-operation = Comparison ID
 compare-created = Created at Unix time
 compare-batch = Parsed task batch SHA-256
+reports-empty = No private comparison reports found on this page.
+reports-hidden = Reports unavailable for verification
+reports-locate = To find a saved or trashed report without opening or changing it, run rlq reports locate ID with its full report ID.
+reports-location = Current location
+reports-id = Report ID
+reports-amount = Original report size in bytes
+reports-hash = Report plan hash
+reports-saved = Saved
+reports-trashed = In trash
+reports-purging = Permanent deletion unfinished
+reports-trash-review = Move this comparison report to private trash? You can restore it later.
+reports-restore-review = Return this comparison report to your saved reports?
+reports-purge-review = Permanently delete this comparison report? You cannot undo this.
+    A small verification receipt stays in your profile.
+reports-finish-review = Finish permanently deleting this comparison report? You cannot undo this.
+    A small verification receipt stays in your profile.
+reports-confirm = Required confirmation
+reports-type = Type the full confirmation shown above. Enter cancels.
+reports-trash-done = Moved the comparison report to trash.
+reports-restore-done = Restored the comparison report.
+reports-purge-done = Permanently deleted the comparison report.
+reports-terminal = Showing locations or changing reports requires a trusted terminal.
+reports-missing = No matching private comparison report was found.
+reports-changed = The report changed or could not be verified.
+reports-safe = Check the current report list before trying again.
 compare-bytes = Parsed task batch size in bytes
 compare-temperature = Temperature
 compare-seed = Random seed

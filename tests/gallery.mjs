@@ -37,6 +37,47 @@ test('drill export binds the displayed result and a fresh folder in the selected
 })
 import { validAlternative, webPlanMatches } from '../desktop/library.mjs'
 import { disclosureMatches } from '../desktop/jobs.mjs'
+import { reportPageMatches, reportPhrase, reportReviewMatches, reportReceiptMatches } from '../desktop/jobs.mjs'
+
+test('comparison report lists allow only bounded ordered references, sizes and lifecycle states', () => {
+  const entry = (n,state='saved') => ({id:n.toString(16).padStart(64,'0'),state,bytes:67108864})
+  const reports = Array.from({length:16},(_,i) => entry(i))
+  const page = {offset:0,next_offset:16,reports,unavailable:0}
+  assert.ok(reportPageMatches(page,0))
+  assert.ok(reportPageMatches({offset:16,next_offset:null,reports:[],unavailable:0},16))
+  assert.ok(reportPageMatches({...page,reports:[],unavailable:16},0))
+  assert.ok(reportPageMatches({...page,reports:[entry(0,'trashed'),entry(1,'purging')],unavailable:14},0))
+  for (const offset of [-16,1,'0',null,100016,NaN])
+    assert.ok(!reportPageMatches({...page,offset,next_offset:null},offset))
+  for (const patch of [{offset:16},{next_offset:32},{next_offset:'16'},{unavailable:-1},
+    {unavailable:1},{unavailable:0.5},{reports:null},{reports:[...reports,entry(16)]},
+    {reports:[...reports].reverse()},{reports:[...reports.slice(0,15),entry(14)]},{path:'/private'}])
+    assert.ok(!reportPageMatches({...page,...patch},0))
+  for (const patch of [{id:'A'.repeat(64)},{id:'opaque'},{state:'other'},{state:'__proto__'},
+    {bytes:0},{bytes:67108865},{bytes:0.1},{bytes:'32'},{path:'/private'},{timestamp:0},{report:{}}])
+    assert.ok(!reportPageMatches({...page,reports:[{...entry(0),...patch},...reports.slice(1)]},0))
+})
+
+test('comparison reports consume only a matching transition, never purge a saved report', () => {
+  const id = 'a'.repeat(64)
+  for (const state of ['saved','trashed','purging']) {
+    const row = {id,state,bytes:10}
+    for (const action of ['trash','restore','purge','delete','PURGE','constructor']) {
+      const permitted = state === 'saved' ? action === 'trash' :
+        action === 'purge' || (state === 'trashed' && action === 'restore')
+      const p = {...row,action,hash:'b'.repeat(64)}
+      assert.equal(reportPhrase(row,action),permitted ? action.toUpperCase()+' '+id : null)
+      assert.equal(reportReviewMatches(p,row,action),permitted)
+      assert.equal(reportReceiptMatches({id,action,done:true},p),permitted)
+      if (!permitted) continue
+      for (const patch of [{id:'c'.repeat(64)},{action:'other'},{bytes:11},{state:'other'},
+        {hash:'g'.repeat(64)},{prompt:'secret'},{title:'secret'}])
+        assert.ok(!reportReviewMatches({...p,...patch},row,action))
+      for (const patch of [{id:'c'.repeat(64)},{action:'other'},{done:false},{done:1},{path:'secret'}])
+        assert.ok(!reportReceiptMatches({id,action,done:true,...patch},p))
+    }
+  }
+})
 
 test('external helper previews stay offline, unqualified, and limited to the exact selected inspection scope', () => {
   const drive = '0193a000-1111-7000-8000-1111ccdd1234'

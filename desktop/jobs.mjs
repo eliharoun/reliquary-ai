@@ -258,6 +258,132 @@ function clientDisclosure(d) {
     actions(button(w.back, () => manageDrive(d)),review))
 }
 
+// Never ask for report contents, titles, paths, scores or timestamps here.
+const reportToken = id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id)
+function reportFields(row) {
+  return reportToken(row?.id) && ['saved','trashed','purging'].includes(row.state) &&
+    Number.isSafeInteger(row.bytes) && row.bytes > 0 && row.bytes <= 67108864
+}
+
+export function reportPageMatches(page, offset) {
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000 || offset % 16 ||
+      page?.offset !== offset || Object.keys(page).length !== 4 || !Array.isArray(page.reports) ||
+      !Number.isSafeInteger(page.unavailable) || page.unavailable < 0 || page.unavailable > 16) return false
+  const total = page.reports.length + page.unavailable
+  if (total > 16 || (page.next_offset !== null &&
+      (total !== 16 || page.next_offset !== offset + 16 || page.next_offset > 100000))) return false
+  let previous = ''
+  for (const row of page.reports) {
+    if (!reportFields(row) || Object.keys(row).length !== 3 || previous >= row.id) return false
+    previous = row.id
+  }
+  return true
+}
+
+export function reportPhrase(row, action) {
+  if (!reportFields(row)) return null
+  if (row.state === 'saved' && action === 'trash') return 'TRASH ' + row.id
+  if (row.state === 'trashed' && action === 'restore') return 'RESTORE ' + row.id
+  if (row.state !== 'saved' && action === 'purge') return 'PURGE ' + row.id
+  return null
+}
+
+export function reportReviewMatches(p, row, action) {
+  return !!reportPhrase(row,action) && p?.id === row.id && Object.keys(p).length === 5 &&
+    p.bytes === row.bytes && p.state === row.state && p.action === action && reportToken(p.hash)
+}
+
+export function reportReceiptMatches(receipt, p) {
+  return reportReviewMatches(p,p,p?.action) && receipt?.id === p.id && receipt.done === true &&
+    receipt.action === p.action && Object.keys(receipt).length === 3
+}
+
+function reportProblem(uncertain = false) {
+  const message = el('p', 'error reportError', uncertain ? w.reportUncertain : w.reportUnavailable)
+  message.role = 'alert'
+  sheet(w.comparisonReports,message,actions(close(),button(w.refresh, () => comparisonReports(),'reportRefresh')))
+}
+
+function reportFacts(row) {
+  const exact = row.bytes === 1 ? w.usageByte : format('sizeBytes',{count:row.bytes})
+  return el('div','reportFacts',
+    el('strong','reportState',w.reportStates[row.state]),
+    fact(w.reportID,row.id),
+    fact(w.reportSize,row.bytes < 1000 ? exact : format('usageAmount',{size:bytes(row.bytes),exact})))
+}
+
+async function comparisonReports(offset = 0) {
+  if (busy) return
+  reviewing = false
+  const page = await request('reports',{offset:String(offset)})
+  if (!reportPageMatches(page,offset)) return reportProblem()
+  const list = el('div','reportPage',
+    page.unavailable ? warning(format('reportHidden',{count:page.unavailable})) : null,
+    !page.reports.length ? el('p','reportEmpty',w.reportEmpty) : null)
+  for (const row of page.reports) {
+    const review = action => () => reviewReport(row,action,offset)
+    list.append(el('section','workItem reportRow',reportFacts(row),
+      row.state === 'purging' ? warning(w.reportInterrupted) :
+        el('details','reportLocate',el('summary','',w.reportLocate),el('p','muted',w.reportLocateHelp),
+          el('pre','approvalCommand','rlq reports locate '+row.id)),
+      el('div','driveChoices',
+        row.state === 'saved' ? button(w.reportTrash,review('trash'),'reportTrash') : null,
+        row.state === 'trashed' ? button(w.reportRestore,review('restore'),'reportRestore') : null,
+        row.state !== 'saved' ? button(row.state === 'purging' ? w.reportFinish : w.reportPurge,
+          review('purge'),'danger reportPurge') : null)))
+  }
+  sheet(w.comparisonReports,el('p','',w.reportScope),el('p','muted',w.reportLegacy),list,
+    actions(close(),button(w.refresh, () => comparisonReports(offset),'reportRefresh'),
+      offset ? button(w.reportPrevious, () => comparisonReports(offset-16),'reportPrevious') : null,
+      page.next_offset === null ? null : button(w.reportNext, () => comparisonReports(page.next_offset),'reportNext')))
+}
+
+async function reviewReport(row, action, offset) {
+  const phrase = reportPhrase(row,action)
+  if (busy || !phrase) return
+  const p = await request('reportreview',{id:row.id,action},w.pending)
+  const matches = () => reportReviewMatches(p,row,action) && reportPhrase(row,action) === phrase
+  async function discard(back) {
+    reviewing = false
+    await request('cancel',{},null)
+    if (back) return comparisonReports(offset)
+    reportProblem()
+  }
+  if (!matches()) return discard(false)
+  reviewing = true
+  const purge = action === 'purge'
+  const caption = action === 'trash' ? w.reportTrash : action === 'restore' ? w.reportRestore :
+    row.state === 'purging' ? w.reportFinish : w.reportPurge
+  const cancel = button(w.cancel, () => {
+    if (!busy && reviewing && cancel.isConnected) return discard(true)
+  },'cancelReport')
+  const typed = el('input','rename confirmation reportConfirmation')
+  typed.autocomplete = 'off'
+  typed.spellcheck = false
+  async function apply() {
+    if (busy || !reviewing || !approve.isConnected || approve.disabled || (purge && typed.value !== phrase)) return
+    if (!matches()) return discard(false)
+    reviewing = false
+    approve.disabled = true
+    const receipt = await request('reportapply',{hash:p.hash,confirmation:purge ? typed.value : phrase})
+    if (!reportReceiptMatches(receipt,p)) return reportProblem(true)
+    const done = success(w.reportOutcomes[action])
+    done.classList.add('reportDone')
+    sheet(w.comparisonReports,done,fact(w.reportID,row.id),
+      actions(button(w.done,dismiss),button(w.comparisonReports, () => comparisonReports(),'reportList')))
+  }
+  const approve = purge ? button(caption,apply,'danger confirmAction') : primary(caption,apply)
+  approve.classList.add('approveReport')
+  approve.disabled = purge
+  typed.oninput = () => { approve.disabled = typed.value !== phrase }
+  sheet(w.reportReview,el('section','reportReview',reportFacts(row),
+    purge ? warning(w.reportPermanent) : el('p','',action === 'trash' ? w.reportTrashHint : w.reportRestoreHint),
+    el('p','muted',w.reportOnly),
+    purge ? el('label','',format('reportConfirm',{phrase}),typed) : null),
+    actions(cancel,approve))
+  cancel.focus({preventScroll:true})
+}
+
 // Only signed job summaries reach this list. Read detailed status on demand.
 async function agentJobs(offset = 0) {
   reviewing = false

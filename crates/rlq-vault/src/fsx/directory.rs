@@ -654,13 +654,16 @@ impl Stamp {
     pub fn read(file: &File) -> Result<Self> {
         let m = file.metadata()?;
         ensure(m.is_file() && m.nlink() == 1)?;
-        Ok(Self {
+        Ok(Self::from_metadata(&m))
+    }
+    fn from_metadata(m: &std::fs::Metadata) -> Self {
+        Self {
             device: m.dev(),
             inode: m.ino(),
             len: m.len(),
             modified: (m.mtime(), m.mtime_nsec()),
             changed: (m.ctime(), m.ctime_nsec()),
-        })
+        }
     }
 }
 
@@ -1764,8 +1767,15 @@ pub enum AgentRecord {
     TransferGate,
     Measured,
     Progress,
+    Comparison,
 }
 impl AgentRecord {
+    fn domain(self) -> &'static [u8] {
+        match self {
+            Self::Comparison => b"rlq-comparison-receipt-v1\0",
+            _ => b"rlq-agent-v1\0",
+        }
+    }
     fn name(self, id: uuid::Uuid) -> String {
         let kind = match self {
             Self::Request => "request",
@@ -1779,11 +1789,53 @@ impl AgentRecord {
             Self::TransferGate => "transfer-gate",
             Self::Measured => "measured",
             Self::Progress => "progress",
+            Self::Comparison => return format!("comparison-{id}.receipt"),
         };
         format!("agent-{id}.{kind}")
     }
 }
 impl Directory {
+    /// Directory stamps are transient approval evidence. Moving the same
+    /// report through trash must invalidate an outstanding review.
+    pub fn comparison_stamp(&self) -> Result<Stamp> {
+        self.private()?;
+        let stamp = Stamp::from_metadata(&self.file.metadata()?);
+        self.verify()?;
+        Ok(stamp)
+    }
+    /// Only a previously retired comparison can be purged. The caller
+    /// refreshes its authority before each unlink and final directory removal.
+    pub fn purge_comparison(
+        &self,
+        files: &std::collections::BTreeMap<String, Stamp>,
+        verify: impl Fn() -> Result<()>,
+    ) -> Result<()> {
+        let (parent, name) = self.parent.as_ref().ok_or(INVALID)?;
+        let id = name.strip_prefix(".purging-comparison-").ok_or(INVALID)?;
+        crate::records::id(id).map_err(|_| INVALID)?;
+        ensure(
+            files
+                .keys()
+                .all(|n| matches!(n.as_str(), "report.json" | "report.html")),
+        )?;
+        parent.private()?;
+        self.private()?;
+        // An interruption can leave only the authenticated empty folder.
+        // Never relax the nonempty invariant for other checked trees.
+        if files.is_empty() {
+            ensure(self.entries()?.is_empty())?;
+            verify()?;
+            parent.private()?;
+            self.private()?;
+            return self.unlink_empty();
+        }
+        self.checked_data_tree(files)?;
+        self.unlink_checked(files, || {
+            verify()?;
+            parent.private()?;
+            self.private()
+        })
+    }
     fn with_agent_key<T>(
         &self,
         create: bool,
@@ -1811,10 +1863,11 @@ impl Directory {
         use ed25519_dalek::Signer;
         ensure(!body.is_empty() && body.len() <= 16 << 20)?;
         let name = kind.name(id);
-        let signed = [b"rlq-agent-v1\0".as_slice(), name.as_bytes(), b"\0", body].concat();
-        let signature = self.with_agent_key(kind == AgentRecord::Request, |key| {
-            Ok(key.sign(&signed).to_bytes())
-        })?;
+        let signed = [kind.domain(), name.as_bytes(), b"\0", body].concat();
+        let signature = self.with_agent_key(
+            matches!(kind, AgentRecord::Request | AgentRecord::Comparison),
+            |key| Ok(key.sign(&signed).to_bytes()),
+        )?;
         let data = [signature.as_slice(), body].concat();
         if kind == AgentRecord::Progress {
             self.verify()?;
@@ -1843,8 +1896,7 @@ impl Directory {
                     let mut body = vec![];
                     file.take(len - 64).read_to_end(&mut body)?;
                     ensure(body.len() as u64 + 64 == len)?;
-                    let signed =
-                        [b"rlq-agent-v1\0".as_slice(), name.as_bytes(), b"\0", &body].concat();
+                    let signed = [kind.domain(), name.as_bytes(), b"\0", &body].concat();
                     key.verifying_key()
                         .verify_strict(&signed, &ed25519_dalek::Signature::from_bytes(&signature))
                         .map_err(|_| INVALID)?;

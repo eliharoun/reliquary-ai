@@ -369,6 +369,17 @@ enum Request {
     Approvals {
         offset: Option<String>,
     },
+    Reports {
+        offset: String,
+    },
+    Reportreview {
+        id: String,
+        action: String,
+    },
+    Reportapply {
+        hash: String,
+        confirmation: String,
+    },
     Transferusage {},
     Jobs {
         offset: Option<String>,
@@ -636,6 +647,7 @@ struct Session {
     review: Option<DesktopReview>,
     #[cfg(target_os = "macos")]
     client_change: Option<(String, ClientChange)>,
+    report_change: Option<ReportChange>,
     drill: Option<DrillSnapshot>,
     export: Option<DrillExport>,
     sizing: Option<SizingReview>,
@@ -844,6 +856,7 @@ impl Session {
         self.present(DesktopReview::preference(context, input, &expected)?)
     }
     fn handle(&mut self, req: Request) -> Result<Value> {
+        let report_change = self.report_change.take();
         let drill = self.drill.take();
         let export = self.export.take();
         let pending = self.review.take();
@@ -1721,6 +1734,25 @@ impl Session {
                     .ok_or(Fault::Invalid)?;
                 return Review::list_approvals(self.home.clone(), offset);
             }
+            Request::Reports { offset } => {
+                let page = offset
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| n.to_string() == offset)
+                    .ok_or(Fault::Invalid)?;
+                return ReportChange::list(self.home.clone(), page);
+            }
+            Request::Reportreview { id, action } => {
+                let change = ReportChange::review(self.home.clone(), &id, &action)?;
+                let plan = change.preview().clone();
+                self.report_change = Some(change);
+                return Ok(plan);
+            }
+            Request::Reportapply { hash, confirmation } => {
+                return report_change
+                    .ok_or(Fault::Replay)?
+                    .approve(&hash, &confirmation);
+            }
             Request::Transferusage {} => return Review::transfer_usage(self.home.clone()),
             Request::Jobs { offset } => {
                 let offset = offset
@@ -2518,6 +2550,7 @@ pub fn run() -> io::Result<()> {
         review: None,
         #[cfg(target_os = "macos")]
         client_change: None,
+        report_change: None,
         drill: None,
         export: None,
         sizing: None,
@@ -2560,6 +2593,7 @@ pub fn run() -> io::Result<()> {
                 {
                     session.client_change = None;
                 }
+                session.report_change = None;
                 session.drill = None;
                 session.export = None;
                 session.sizing = None;

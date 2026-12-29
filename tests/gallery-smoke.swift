@@ -77,6 +77,74 @@ func smoke(_ host: Host) {
       }
     }
   }
+  if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--reports" {
+    let environment = ProcessInfo.processInfo.environment
+    let root = dir.resolvingSymlinksInPath().path
+    guard environment["RELIQUARY_OFFLINE"] == "1", let home = environment["RELIQUARY_HOME"],
+      root != "/", URL(fileURLWithPath: home).resolvingSymlinksInPath().path.hasPrefix(root + "/"),
+      CommandLine.arguments[3].range(of: "\\A[a-f0-9]{64}\\z", options: .regularExpression) != nil
+    else { exit(10) }
+    check("""
+      click('[data-page=drives]')
+      if(one('.manageDrive'))throw Error('expected a disposable profile without a vault')
+      const privateView=()=>{
+        const text=one('dialog').textContent
+        if(!text.includes(reportID)||[rootPath,'private-sentinel','answer-sentinel','comparison-',
+          'report.html','report.json'].some(value=>text.includes(value)))
+          throw Error('report identity or privacy mismatch')
+      }
+      click('.comparisonReports')
+      for(const step of ['cancel','trash','restore','trash','purge']){
+        await wait(()=>one('.reportRow'))
+        privateView()
+        const saved=step==='trash'||step==='cancel'
+        if(document.querySelectorAll('.reportRow').length!==1||
+          one('.reportState').textContent!==(saved?'Saved':'In trash')||
+          !!one('.reportTrash')!==saved||!!one('.reportRestore')===saved||!!one('.reportPurge')===saved)
+          throw Error('invalid report actions')
+        click('.reportLocate summary')
+        if(one('.reportLocate pre').textContent!=='rlq reports locate '+reportID)
+          throw Error('incorrect terminal instruction')
+        click(saved?'.reportTrash':step==='restore'?'.reportRestore':'.reportPurge')
+        await wait(()=>one('.reportReview'))
+        privateView()
+        if(document.activeElement!==one('.cancelReport'))throw Error('unsafe default report action')
+        if(step==='cancel'){
+          click('.cancelReport')
+          continue
+        }
+        const approve=one('.approveReport')
+        if(step==='purge'){
+          const typed=one('.reportConfirmation')
+          const expected='PURGE '+reportID
+          if(!approve.disabled||typed.value||!approve.classList.contains('danger')||
+            !one('.reportReview').textContent.includes('cannot be undone')||
+            !one('.reportReview').textContent.includes(expected))throw Error('unsafe purge review')
+          for(const phrase of [reportID,'TRASH '+reportID,expected+' ',expected]){
+            typed.value=phrase
+            typed.dispatchEvent(new Event('input'))
+            if(approve.disabled===(phrase===expected))throw Error('incorrect report confirmation check')
+          }
+        }else if(approve.disabled||one('.reportConfirmation'))throw Error('wrong reversible action')
+        approve.click()
+        await wait(()=>one('.reportDone'))
+        privateView()
+        click('.reportList')
+      }
+      await wait(()=>one('.reportEmpty'))
+      if(one('.reportRow')||one('dialog').textContent.includes(reportID))throw Error('report still listed')
+      """, arguments: ["reportID": CommandLine.arguments[3], "rootPath": root]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        var expected = ["list", "reports", "reportreview", "cancel", "reports"]
+        for _ in 0..<4 { expected += ["reportreview", "reportapply", "reports"] }
+        guard host.process.terminationStatus == 0, observedOperations == expected
+        else { print(observedOperations); exit(10) }
+        print("Native comparison report privacy, trash, restore and permanent deletion passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--drill-export" {
     check("""
       await wait(()=>one('.tile'))

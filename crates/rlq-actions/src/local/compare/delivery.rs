@@ -235,6 +235,9 @@ impl Bundle {
             return Err(Fault::Changed);
         }
         verify()?;
+        self.verify_files(&saved, stamps)?;
+        receipt::issue(local, id, &saved, stamps, &self.data)?;
+        verify()?;
         self.verify_files(&saved, stamps)
     }
 }
