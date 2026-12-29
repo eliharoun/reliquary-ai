@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod drill_tests;
 mod generation;
 mod matrix;
 mod sizing;
@@ -488,7 +490,7 @@ impl Context {
 
 impl Context {
     pub fn drill(&self) -> Result<Drill> {
-        self.inspect_drill(None)
+        self.inspect_drill_with(None, || Ok(()))
     }
 
     pub fn drill_with_runtime(&self, key: &str, pin: Option<&str>) -> Result<Drill> {
@@ -497,16 +499,27 @@ impl Context {
             return Err(Fault::Invalid);
         }
         Self::validate_runtime_key(key, pin)?;
-        self.inspect_drill(Some((key, pin)))
+        self.inspect_drill_with(Some((key, pin)), || Ok(()))
     }
 
-    fn inspect_drill(&self, review: Option<(&str, Option<&str>)>) -> Result<Drill> {
+    fn inspect_drill_with(
+        &self,
+        review: Option<(&str, Option<&str>)>,
+        before_recheck: impl FnOnce() -> Result<()>,
+    ) -> Result<Drill> {
         if !self.offline {
             return Err(Fault::Invalid);
         }
         let v = self.open()?;
         let local = self.local(false)?;
         let generation = v.generation(&self.vault)?;
+        let markers = || -> Result<_> {
+            Ok((
+                inspect_all::stamp(local.as_ref(), "host.id")?,
+                inspect_all::stamp(local.as_ref(), "drives.json")?,
+            ))
+        };
+        let original = markers()?;
         // The runtime key has no authority over recovery media. Inspect names only.
         let inventory = || rlq_vault::kit::Media::installed_ids(&v.recovery);
         let initial_kits = inventory();
@@ -515,6 +528,12 @@ impl Context {
         let mut copies = Vec::new();
         let failed = RunCheck::failed;
         let models = drill_inventory(&v, local.as_ref())?;
+        let mut observations = Vec::new();
+        let mut stable = true;
+        let observe = |dir: &Directory, id: &str| -> Result<_> {
+            let pin = inspect_all::stamp(local.as_ref(), &format!("{}-{id}.pin", v.id))?;
+            Ok((pin, disk::inspection_snapshot(dir)?))
+        };
         for entry in &models {
             let (name, leaf, record) = match entry {
                 DrillEntry::Group(..) => continue,
@@ -532,14 +551,23 @@ impl Context {
                 if dir.identity() != identity {
                     return Err(Fault::Changed);
                 }
+                let observed = observe(&dir, &id)?;
                 let check = match &local {
                     Some(profile) => reads.inspect(profile, &dir)?,
                     None => disk::inspect_unconfirmed(&v, &dir)?,
                 };
-                if check.pin.model.to_string() != model.id || check.pin.content != model.content_id
+                // Even a model without runnable inputs can contribute to the
+                // shared read sample. Retain stamps, never an open FD per row.
+                if !check.matches_snapshot(&observed.1)
+                    || check.pin.vault != v.id
+                    || check.report.identity_confirmed != model.confirmed
+                    || check.pin.model.to_string() != model.id
+                    || check.pin.content != model.content_id
                 {
+                    stable = false;
                     return Err(Fault::Changed);
                 }
+                observations.push((outcomes.len(), name, leaf, observed));
                 if !model.confirmed {
                     if !check.integrity_matches() || check.report.identity_confirmed {
                         return Err(Fault::Damage);
@@ -569,8 +597,8 @@ impl Context {
         }
         // Reuse verified candidates within this drill only. Each model has
         // its own input binding and may prefer a different release.
+        let mut reviews = generation::Reviews::default();
         if let Some((key, pin)) = review {
-            let mut reviews = generation::Reviews::default();
             for row in outcomes
                 .iter_mut()
                 .filter(|r| matches!(r.status, RunStatus::MissingRuntime))
@@ -588,10 +616,24 @@ impl Context {
                 }
             }
         }
-        let mut stable = true;
+        before_recheck()?;
+        if let Some((key, _)) = review {
+            reviews.recheck(self, &v, key, &mut outcomes)?;
+        }
         for (index, _, selection) in &copies {
             if self.verify_input(&v, selection).is_err() {
                 let row = outcomes.get_mut(*index).ok_or(Fault::Changed)?;
+                *row = failed(row.model_id.clone());
+                stable = false;
+            }
+        }
+        for (index, name, leaf, expected) in observations {
+            let row = outcomes.get_mut(index).ok_or(Fault::Changed)?;
+            let current = || -> Result<_> {
+                let dir = v.models.child(name)?.child(leaf)?;
+                observe(&dir, &row.model_id)
+            };
+            if current().ok().as_ref() != Some(&expected) {
                 *row = failed(row.model_id.clone());
                 stable = false;
             }
@@ -614,6 +656,7 @@ impl Context {
             }
         }
         if drill_inventory(&v, local.as_ref())? != models
+            || markers()? != original
             || self.local(false)?.as_ref().map(Directory::identity)
                 != local.as_ref().map(Directory::identity)
         {

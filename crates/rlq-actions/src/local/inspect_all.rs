@@ -10,7 +10,7 @@ struct Selected {
     files: disk::InspectionSnapshot,
 }
 
-fn stamp(local: Option<&Directory>, name: &str) -> Result<Option<Stamp>> {
+pub(super) fn stamp(local: Option<&Directory>, name: &str) -> Result<Option<Stamp>> {
     let Some(local) = local else {
         return Ok(None);
     };

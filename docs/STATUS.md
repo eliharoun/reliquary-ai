@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.9 • Recheck offline drill files and selected runtimes before reporting · 29 December 2026
+
+D669 All 12 focused tests passed. CLI fit, Mac gallery worker, signed selection, private cache and 256 MiB shared sample passed. The initial sample stopped for low space. Removing obsolete debug build caches allowed a rerun with the full reserve. CI-style workspace exited 0 with 595 passed and 65 ignored. Formatting, Clippy, schema, language, policy, dependency and diff checks passed. No inference or acceptance gate attempted.
+
 ## 4.2 • Change inventory access and disconnect exact client registrations · 29 December 2026
 
 D668 CLI, Mac gallery, disposable native window and worker checks passed with no real client settings changed. Passed 81 JS tests, formatting, Clippy, policy, schema, language, dependency and diff checks. Two workspace runs timed out in different private channels. All four channel tests passed eight isolated runs, then the CI-style workspace with inherited descriptors closed exited 0 with 592 passed and 65 ignored. Cause of timeouts unconfirmed. Installed-client qualification and gates pending.

@@ -337,6 +337,13 @@ summaries and the local profile directory before reporting. Unreadable
 records can still produce individual failure rows without an ID. A damaged
 payload with readable metadata retains its ID for duplicate detection.
 
+On Unix, compare each full scan with the file stamps and local trust pin
+for that copy. Recheck them after reading the remaining models and reviewing
+runtimes, including for archives and first encounters. A replaced file or
+pin invalidates the affected row even if the bytes match. Withhold shared
+read estimates if a sampled copy may have changed. A changed host identity
+file or drive catalogue invalidates the report.
+
 The experimental Windows command `rlq --vault DRIVE check --drill` uses
 the connected inventory without a local trust profile. It rejects ambiguous
 IDs and unusable signed inventories before scanning. A changed inventory,
@@ -358,7 +365,7 @@ archives or reuse the runtime verification key for recovery media.
 
 `check --drill` forces offline operation, checks the collection fully and reports each model as failed verification, archive-only, too large, unsupported, missing runtime, isolation unavailable, opened or capability-tested. For each eligible model enforce isolation, run a bounded test, stop it and record results. A model can have a successful offline launch on a disconnected host without satisfying enforced isolation. Never conflate these outcomes. Generate text and JSON reports in the vault with approval, or provide results on stdout or an approved alternate location for read-only media. No user prompts in reports. Exit 6 if any required check, isolation requirement or eligible capability fails. A skipped model never earns proof.
 
-The current read-only drill accepts an optional independent `--verify-key` and, with that key, an exact `--engine-version`. The CLI checks each model first. Each eligible row can prefer its own previously working version. Rows reuse the same verified candidate for each requested version during this drill. A verified static selection yields `runtime_checks_pending`. A signature or integrity failure yields `runtime_verification_failed` without changing unrelated model outcomes or trying an older version. No key means no runtime inspection. The report carries no launch authority and awards zero capability passes.
+The current read-only drill accepts an optional independent `--verify-key` and, with that key, an exact `--engine-version`. The CLI checks each model first. Each eligible row can prefer its own previously working version. Rows reuse the same verified candidate for each requested version during this drill. Repeat each selected lookup before reporting. Compare the original runtime and private cache evidence before applying history labels. A changed or lost selection fails its rows without switching to a fallback. A verified static selection yields `runtime_checks_pending`. A signature or integrity failure yields `runtime_verification_failed` without changing unrelated model outcomes or trying an older version. No key means no runtime inspection. The report carries no launch authority and awards zero capability passes.
 
 ### Development transport qualification
 
