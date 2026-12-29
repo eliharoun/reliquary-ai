@@ -199,6 +199,39 @@ identity and cancellation at least every 8 MiB. The disposable result
 supplies observed bytes, digest and model facts for further review.
 It cannot establish the writer, execution eligibility or quality.
 
+### Supervised quantizer writer on macOS
+
+Conversion requires an independent writer approval in addition to the
+sizing approval. Both must match the entire reviewed release, including
+build number, isolation method and signing team. The current approval lists
+are empty. Neither a signed installation nor an earlier sizing receipt can
+authorize conversion.
+
+Only call the engine writer in a dedicated worker after separate user
+confirmation. Keep the owner pipe open, observe cancellation throughout and
+obtain a fresh estimate for the approved target. Retire that sizing session.
+Stage a new copy of the same verified program and a new private matrix.
+Before probing the empty output, irreversibly set both file-size limits on
+the worker to the approved byte ceiling. Require that exact limit before
+launch. Never change limits in a long-lived CLI, gallery or gateway process.
+
+Use the same fixed parameters and exclusions as the sizing run. Omit
+`--dry-run` and supply the precreated output explicitly after the original
+file. Permit data writes to that file alone. Never use the tool’s default
+output location. Stop on cancellation, owner loss, a changed input or
+excessive diagnostics. Require a clean exit, process group retirement,
+revoked executable permission and verified cleanup.
+
+Match the [writer banner](https://github.com/ggml-org/llama.cpp/blob/7b923e60af99239b876f33c192b736623ab573cf/tools/quantize/quantize.cpp#L910-L925)
+to both exact paths. Discard stdout and raw diagnostics. Refuse warnings,
+fallbacks, mixed modes and inconsistent totals. Compare the dry and written
+tensor byte ranges. Sum actual tensor lengths during the calibrated
+comparison, excluding header and padding. The sum must fall inside the
+reported interval, and the complete file must fit the target. Retain the
+parent pin, tool build, executable hash and ceiling with the private
+candidate. Fit validation and a separate derived seal are still required
+before it can enter the library.
+
 ### Conversion kit storage
 
 The Mac gallery offers offline storage for missing targets on releases with a stored source. Bind a single native directory selection to the drive, version, target and independently confirmed signer. Require explicit review of the destination, space and signed file list. The worker accepts only its own plan with matching signer confirmation. Both interfaces bind the installed source archive, manifest and signature to their reviewed file identities. A separate inventory check after storage compares the manifest digest with the approved kit. No storage approval authorizes conversion.

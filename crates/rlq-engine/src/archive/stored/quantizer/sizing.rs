@@ -1,4 +1,5 @@
-//! An input for read-only sizing, never a path supplied by the renderer.
+//! Bound inputs for read-only sizing and separately approved conversion.
+mod writer;
 use super::*;
 use rlq_vault::{
     disk::{Check, SizingInput, SizingMatrix},
@@ -6,6 +7,7 @@ use rlq_vault::{
     layout::{Generation, Vault},
 };
 use std::fs::File;
+pub use writer::QuantizedCandidate;
 
 pub struct SizingParent<'a> {
     vault: &'a Vault,
@@ -417,7 +419,7 @@ impl QuantizerSession<'_> {
         pair.verify()?;
         self.verify_while(&mut cancelled)?;
         let private = pair.stage_private(self.path.parent().ok_or(Payload)?, &mut cancelled)?;
-        let result = self.size_private(&private, target, &mut cancelled);
+        let result = self.run_private(&private, target, None, &mut cancelled);
         let verified = private.verify();
         private.remove()?;
         verified?;
@@ -431,17 +433,18 @@ impl QuantizerSession<'_> {
         Ok(estimate)
     }
 
-    fn size_private(
+    fn run_private(
         &mut self,
         private: &PrivateMatrix<'_, '_, '_>,
         target: u64,
+        output: Option<&QuantizerOutput>,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<SizingEstimate, Failure> {
         use std::time::{Duration, Instant};
         let pair = private.pair;
         let parent = pair.parent;
         let libraries = self.libraries()?;
-        self.check_inputs(parent, Some(private), &libraries, None, &mut cancelled)?;
+        self.check_inputs(parent, Some(private), &libraries, output, &mut cancelled)?;
         self.verify_while(&mut cancelled)?;
         let (matrix, stamp) = private.asset()?;
         let name = self
@@ -469,7 +472,7 @@ impl QuantizerSession<'_> {
             requantize: parent.input.requantize,
         };
         let mut last = None::<Instant>;
-        let result = request.estimate(|| {
+        let check = || -> std::io::Result<()> {
             if cancelled() {
                 return Err(std::io::ErrorKind::Interrupted.into());
             }
@@ -483,7 +486,11 @@ impl QuantizerSession<'_> {
                 last = Some(Instant::now());
             }
             Ok(())
-        });
+        };
+        let result = match output {
+            Some(out) => request.write_target(out, check),
+            None => request.estimate(check),
+        };
         self.tree.disarm_session_quantizer()?.ok_or(Payload)?;
         let (minimum_tensor_bytes, maximum_tensor_bytes) = result.map_err(|_| Payload)?;
         Ok(SizingEstimate {

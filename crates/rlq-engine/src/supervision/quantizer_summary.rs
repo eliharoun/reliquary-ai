@@ -1,4 +1,4 @@
-//! Only the pinned dry-run transcript can supply rounded tensor payload
+//! Only pinned sizing and writer transcripts can supply rounded tensor payload
 //! bounds. These numbers exclude GGUF headers and alignment padding.
 use std::io::{ErrorKind::InvalidData, Result};
 
@@ -74,8 +74,24 @@ fn exclusions(list: &str) -> bool {
     remaining.iter().all(|s| s.is_empty())
 }
 
-fn diagnostic(line: &str) -> bool {
+fn diagnostic(line: &str, writer: bool) -> bool {
     let lower = line.to_ascii_lowercase();
+    // Timing goes to stdout, never stderr. The dry-run conversion line
+    // annotates the final size with a type. A writer instead prints
+    // "converting to" before the sizes and ends at the MiB unit.
+    if writer
+        && (lower.contains("main:")
+            || lower.contains("quantize time")
+            || lower.contains("total time")
+            || lower.contains("dry run")
+            || lower.contains("dry-run")
+            || lower.contains("did not find imatrix")
+            || lower.contains("different from tensor size")
+            || (lower.contains("mib ->")
+                && (!lower.contains("converting to ") || !line.ends_with(" MiB"))))
+    {
+        return false;
+    }
     if lower.contains("llama_model_quantize_impl:")
         && !line.starts_with("llama_model_quantize_impl: have importance matrix data with ")
     {
@@ -121,6 +137,29 @@ fn diagnostic(line: &str) -> bool {
 }
 
 pub(super) fn parse(stderr: &[u8], target_bytes: u64) -> Result<(u64, u64)> {
+    transcript(stderr, target_bytes, None)
+}
+
+/// A successful writer summary supplies payload bounds only. The caller
+/// must independently verify the resulting file and enforce its size cap.
+pub(super) fn parse_writer(
+    stderr: &[u8],
+    target_bytes: u64,
+    model: &str,
+    output: &str,
+) -> Result<(u64, u64)> {
+    if model == output
+        || [model, output]
+            .iter()
+            .any(|s| s.is_empty() || s.len() > 16 << 10 || s.chars().any(char::is_control))
+    {
+        return Err(InvalidData.into());
+    }
+    let expected = format!("main: quantizing '{model}' to '{output}' as F16 using 1 threads");
+    transcript(stderr, target_bytes, Some(&expected))
+}
+
+fn transcript(stderr: &[u8], target_bytes: u64, writer: Option<&str>) -> Result<(u64, u64)> {
     if !(1..=MAX_EXACT).contains(&target_bytes)
         || stderr.len() > 16 << 20
         || !stderr.ends_with(b"\n")
@@ -128,7 +167,7 @@ pub(super) fn parse(stderr: &[u8], target_bytes: u64) -> Result<(u64, u64)> {
         return Err(InvalidData.into());
     }
     let text = std::str::from_utf8(stderr).map_err(|_| InvalidData)?;
-    let mut dry = false;
+    let mut started = false;
     let mut target = false;
     let mut excluded = false;
     let mut original = None;
@@ -150,14 +189,18 @@ pub(super) fn parse(stderr: &[u8], target_bytes: u64) -> Result<(u64, u64)> {
                 return Err(InvalidData.into());
             }
             result = Some((low, high));
-        } else if let Some(rest) = line.strip_prefix(DRY) {
-            if dry || !banner(rest) {
+        } else if writer == Some(line) || line.starts_with(DRY) {
+            let valid = match writer {
+                Some(expected) => line == expected,
+                None => line.strip_prefix(DRY).is_some_and(banner),
+            };
+            if started || !valid {
                 return Err(InvalidData.into());
             }
-            dry = true;
+            started = true;
         } else if let Some(rest) = line.strip_prefix(TARGET) {
             let size = rest.strip_suffix(" MiB").ok_or(InvalidData)?;
-            if !dry || target || fixed(size, 0, 2) != Some(requested(target_bytes)) {
+            if !started || target || fixed(size, 0, 2) != Some(requested(target_bytes)) {
                 return Err(InvalidData.into());
             }
             target = true;
@@ -171,7 +214,7 @@ pub(super) fn parse(stderr: &[u8], target_bytes: u64) -> Result<(u64, u64)> {
                 return Err(InvalidData.into());
             }
             original = Some(total(rest).ok_or(InvalidData)?);
-        } else if !diagnostic(line) {
+        } else if !diagnostic(line, writer.is_some()) {
             return Err(InvalidData.into());
         }
     }
@@ -191,6 +234,69 @@ mod tests {
         "llama_model_quantize_impl: model size  =     2.00 MiB (16.0000 BPW)\n",
         "llama_model_quantize_impl: quant size  =     0.50 MiB ( 4.0000 BPW)\n",
     );
+
+    #[test]
+    fn writer_requires_one_exact_banner_and_complete_summary() -> Result<()> {
+        let model = "/owner's folder/weights.gguf";
+        let output = "/session/model.gguf";
+        let writer = INPUT
+            .replace(
+                "calculating quantization size for 'model.gguf'",
+                &format!("quantizing '{model}' to '{output}'"),
+            )
+            .replace(
+                "size = 2.00 MiB -> 0.50 MiB (q4_0)",
+                "converting to    q4_0 size = 2.00 MiB -> 0.50 MiB",
+            );
+        let check = |text: &str| parse_writer(text.as_bytes(), MIB, model, output);
+        assert_eq!(check(&writer)?, (519_046, 529_530));
+        assert!(parse(writer.as_bytes(), MIB).is_err());
+        assert!(check(INPUT).is_err());
+        assert!(parse_writer(writer.as_bytes(), MIB * 2, model, output).is_err());
+        assert!(parse_writer(writer.as_bytes(), MIB, output, model).is_err());
+        for line in writer.lines().filter(|line| {
+            line.starts_with("main:") || line.starts_with("llama_model_quantize_impl:")
+        }) {
+            let entry = format!("{line}\n");
+            for bad in [String::new(), entry.repeat(2), format!("prefix {entry}")] {
+                assert!(check(&writer.replace(&entry, &bad)).is_err());
+            }
+        }
+        for (from, to) in [
+            (model, "/other.gguf"),
+            (output, "/other/model.gguf"),
+            ("F16", "Q4_0"),
+            ("1 threads", "2 threads"),
+            ("iq4_nl", "iq4_xs"),
+            ("0.50 MiB", "1.01 MiB"),
+            (
+                "converting to    q4_0 size = 2.00 MiB -> 0.50 MiB",
+                "size = 2.00 MiB -> 0.50 MiB (q4_0)",
+            ),
+        ] {
+            assert!(check(&writer.replace(from, to)).is_err());
+        }
+        for bad in [
+            "main: calculating quantization size for 'model.gguf' as F16 using 1 threads",
+            "main: quantizing 'other' to 'else' as F16 using 1 threads",
+            "main: quantize time =    10.00 ms",
+            "main:    total time =    11.00 ms",
+            "WARNING: fallback quantization",
+            "clamping to maximum",
+            "target not reachable",
+            "failed to save progress",
+            "interrupted",
+            "====== llama_model_quantize_impl: did not find imatrix data for block.w",
+        ] {
+            assert!(check(&format!("{bad}\n{writer}")).is_err());
+            assert!(check(&format!("{writer}{bad}\n")).is_err());
+        }
+        for bad in ["", output, "/folder\t/name"] {
+            let changed = writer.replace(model, bad);
+            assert!(parse_writer(changed.as_bytes(), MIB, bad, output).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn exact_exclusions_follow_target() -> Result<()> {

@@ -126,13 +126,19 @@ impl QuantizerOutput {
         reserve(&self.root, [remaining])
     }
 
+    /// Check the file through the original descriptor after the writer exits.
+    pub fn written_stamp(&self) -> Result<Stamp> {
+        ensure(self.frozen.is_none())?;
+        self.verify()?;
+        let stamp = self.observed()?;
+        ensure((1..=self.limit).contains(&stamp.len))?;
+        Ok(stamp)
+    }
+
     /// Call only after the supervised writer exits. Return a read-only handle
     /// and freeze the evidence used by subsequent checks and cleanup.
     pub fn finish(&mut self) -> Result<(File, Stamp)> {
-        ensure(self.frozen.is_none())?;
-        self.verify()?;
-        let before = self.observed()?;
-        ensure(before.len > 0)?;
+        let before = self.written_stamp()?;
         self.root.finish(NAME, self.held.try_clone()?)?;
         let reader = self.root.read(NAME)?;
         ensure(Stamp::read(&reader)? == before && self.observed()? == before)?;

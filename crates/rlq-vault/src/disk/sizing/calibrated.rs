@@ -84,6 +84,7 @@ pub struct CalibratedOutput {
     output: QuantizerOutput,
     stamp: Stamp,
     facts: rlq_model::Facts,
+    tensor_bytes: u64,
     digest: String,
 }
 
@@ -93,6 +94,10 @@ impl CalibratedOutput {
     }
     pub fn bytes(&self) -> u64 {
         self.stamp.len
+    }
+    /// Only the tensor payload, excluding the GGUF header and padding.
+    pub fn tensor_bytes(&self) -> u64 {
+        self.tensor_bytes
     }
     pub fn sha256(&self) -> &str {
         &self.digest
@@ -136,8 +141,8 @@ impl SizingMatrix {
             .map_err(model_error)?;
         ensure(source.finish()? == input.digest && original.split.is_none())?;
         let mut candidate = Stream::new(&file, stamp, &mut check)?;
-        let facts = layout
-            .check_calibrated_output(
+        let (facts, tensor_bytes) = layout
+            .check_calibrated_output_bytes(
                 io::BufReader::with_capacity(65536, &mut candidate),
                 self.summary(),
             )
@@ -149,6 +154,7 @@ impl SizingMatrix {
             output,
             stamp,
             facts,
+            tensor_bytes,
             digest,
         })
     }

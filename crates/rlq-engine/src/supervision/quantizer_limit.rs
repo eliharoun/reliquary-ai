@@ -22,7 +22,12 @@ fn checked(bytes: u64, inherited: Rlimit) -> io::Result<Rlimit> {
 pub(super) fn restrict(bytes: u64) -> io::Result<()> {
     let limit = checked(bytes, getrlimit(Resource::Fsize))?;
     setrlimit(Resource::Fsize, limit)?;
-    if getrlimit(Resource::Fsize) != limit {
+    verify(bytes)
+}
+
+pub(super) fn verify(bytes: u64) -> io::Result<()> {
+    let actual = getrlimit(Resource::Fsize);
+    if actual != checked(bytes, actual)? {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     Ok(())
@@ -71,7 +76,10 @@ fn limit_worker() -> io::Result<()> {
     setrlimit(Resource::Fsize, soft)?;
     assert!(restrict(4097).is_err());
     assert_eq!(getrlimit(Resource::Fsize), soft);
+    assert!(verify(4096).is_err());
     restrict(4096)?;
+    verify(4096)?;
+    assert!(verify(4095).is_err());
     restrict(4096)?;
     restrict(1)?;
     assert!(restrict(2).is_err());

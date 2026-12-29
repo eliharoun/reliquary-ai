@@ -129,6 +129,8 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
     let signed = quantizer_inventory(&root, &home, version, key, target)?;
     let plan = review()?;
     assert_eq!(plan.build(), "b1234");
+    assert!(!plan.writer_available());
+    assert!(!plan.writer_available_for(&"0".repeat(64)));
     assert_eq!(plan.manifest_sha256(), signed.manifest_sha256);
     assert_eq!(Some(plan.peak_bytes()), signed.session_peak_bytes);
     if std::env::var("RLQ_STAGE_CHANGE").as_deref() == Ok("invalid-library") {
@@ -209,6 +211,7 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
     checked.verify()?;
     assert_eq!(checked.sha256(), rlq_vault::records::digest(&bytes));
     assert_eq!(checked.bytes(), bytes.len() as u64);
+    assert_eq!(checked.tensor_bytes(), 64 * 18);
     assert_eq!(checked.facts().quantization_version, Some(2));
     assert_eq!(checked.facts().architecture.as_deref(), Some("llama"));
     checked.remove()?;

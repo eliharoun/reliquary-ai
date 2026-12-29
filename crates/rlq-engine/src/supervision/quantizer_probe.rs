@@ -10,6 +10,20 @@ use rlq_vault::fsx::DiagnosticSession;
 use rlq_vault::fsx::QuantizerOutput;
 use std::os::unix::fs::MetadataExt;
 
+impl Watcher {
+    // Irreversible. Only a dedicated worker with a live private control pipe
+    // can set its limit, after staging and before starting the output probe.
+    pub(crate) fn restrict_writer(&self, bytes: u64) -> io::Result<()> {
+        self.check()?;
+        limit::restrict(bytes)?;
+        self.check()
+    }
+
+    pub(crate) fn check_writer(&self) -> io::Result<()> {
+        self.check()
+    }
+}
+
 pub(super) struct Controls {
     dir: Directory,
     read: AccessFile,
@@ -445,7 +459,7 @@ fn quantizer_maps_only_libraries() {
 }
 
 // The caller owns the verified session and holds the only executable
-// lease. No renderer arguments, output path or inherited environment.
+// lease. Never take a renderer path, argument vector or inherited environment.
 pub(crate) struct QuantizerSizing<'a> {
     pub(crate) program: &'a Path,
     pub(crate) executable: Stamp,
@@ -458,12 +472,28 @@ pub(crate) struct QuantizerSizing<'a> {
 
 impl QuantizerSizing<'_> {
     fn command(&self) -> io::Result<Command> {
-        let assets = grants(
+        self.build(None)
+    }
+
+    fn build(&self, output: Option<&QuantizerOutput>) -> io::Result<Command> {
+        let mut assets = grants(
             self.model.0,
             self.model.1,
             Some(self.matrix),
             self.libraries,
         )?;
+        if let Some(out) = output {
+            if out.limit() != self.target
+                || out
+                    .path()
+                    .to_str()
+                    .is_none_or(|p| p.chars().any(char::is_control))
+            {
+                return refuse();
+            }
+            limit::verify(out.limit())?;
+            add_output(&mut assets, out)?;
+        }
         let meta = self.program.symlink_metadata()?;
         if self.program.file_name() != Some(std::ffi::OsStr::new("llama-quantize"))
             || !self.program.is_absolute()
@@ -494,10 +524,11 @@ impl QuantizerSizing<'_> {
         }
         let mut profile = include_str!("quantizer.sb").to_owned();
         add_permissions(&mut cmd, &mut profile, &assets);
-        cmd.arg("-p")
-            .arg(profile)
-            .arg(self.program)
-            .args(["--dry-run", "--target-size"])
+        cmd.arg("-p").arg(profile).arg(self.program);
+        if output.is_none() {
+            cmd.arg("--dry-run");
+        }
+        cmd.arg("--target-size")
             .arg(self.target.to_string())
             .args([
                 "--target-exclude",
@@ -509,8 +540,48 @@ impl QuantizerSizing<'_> {
             cmd.arg("--allow-requantize");
         }
         // Required positional type and a single bounded scoring thread.
-        cmd.arg(self.model.0).args(["F16", "1"]);
+        cmd.arg(self.model.0);
+        if let Some(out) = output {
+            cmd.arg(out.path());
+        }
+        cmd.args(["F16", "1"]);
         Ok(cmd)
+    }
+
+    pub(crate) fn write_target(
+        &self,
+        output: &QuantizerOutput,
+        mut check: impl FnMut() -> io::Result<()>,
+    ) -> io::Result<(u64, u64)> {
+        check()?;
+        let mut cmd = self.build(Some(output))?;
+        let mut first = true;
+        let mut last = None::<Instant>;
+        let stderr = Zeroizing::new(crate::supervision::quantizer_child::capture(
+            &mut cmd,
+            Duration::from_secs(1800),
+            || {
+                check()?;
+                if first {
+                    limit::verify(self.target)?;
+                    output.empty_stamp().map_err(|e| e.0)?;
+                    first = false;
+                    last = Some(Instant::now());
+                } else if last.is_none_or(|t| t.elapsed() >= Duration::from_millis(250)) {
+                    output.verify().map_err(|e| e.0)?;
+                    last = Some(Instant::now());
+                }
+                Ok(())
+            },
+        )?);
+        check()?;
+        output.written_stamp().map_err(|e| e.0)?;
+        crate::supervision::quantizer_summary::parse_writer(
+            &stderr,
+            self.target,
+            self.model.0.to_str().ok_or(io::ErrorKind::InvalidData)?,
+            output.path().to_str().ok_or(io::ErrorKind::InvalidData)?,
+        )
     }
 
     pub(crate) fn estimate(

@@ -238,7 +238,7 @@ impl QuantizationLayout {
     }
 
     pub fn check_output(&self, reader: impl Read + Seek) -> Result<Facts> {
-        self.compare_output(reader, None)
+        self.compare_output(reader, None).map(|(facts, _)| facts)
     }
 
     /// For a supervised run using the private matrix projection only.
@@ -248,6 +248,17 @@ impl QuantizationLayout {
         reader: impl Read + Seek,
         summary: &MatrixSummary,
     ) -> Result<Facts> {
+        self.check_calibrated_output_bytes(reader, summary)
+            .map(|(facts, _)| facts)
+    }
+
+    /// Return the validated tensor payload size in the same units as the
+    /// sizing run. Include unchanged tensors, excluding headers and padding.
+    pub fn check_calibrated_output_bytes(
+        &self,
+        reader: impl Read + Seek,
+        summary: &MatrixSummary,
+    ) -> Result<(Facts, u64)> {
         check(
             !self.split_metadata
                 && self.expected_parts == Some(1)
@@ -268,7 +279,7 @@ impl QuantizationLayout {
         &self,
         reader: impl Read + Seek,
         calibration: Option<&MatrixSummary>,
-    ) -> Result<Facts> {
+    ) -> Result<(Facts, u64)> {
         check(
             self.expected_parts == Some(self.parts.len() as u64)
                 && self
@@ -318,6 +329,7 @@ impl QuantizationLayout {
                 && self.count() == result.count(),
         )?;
         let mut smaller = false;
+        let mut payload = 0u64;
         for (name, after) in result.tensors {
             let before = self.tensors.get(&name).ok_or(Error::Invalid)?;
             check(before.shape == after.shape && after.bytes <= before.bytes)?;
@@ -327,9 +339,10 @@ impl QuantizationLayout {
                 check(OUTPUT_TYPES.contains(&after.tag) && after.bytes < before.bytes)?;
                 smaller = true;
             }
+            payload = payload.checked_add(after.bytes).ok_or(Error::Limit)?;
         }
         check(smaller)?;
-        Ok(facts)
+        Ok((facts, payload))
     }
 }
 
@@ -434,6 +447,31 @@ mod tests {
             ],
         )
     }
+    #[test]
+    fn calibrated_bytes_exclude_header_and_all_alignment() -> Result<()> {
+        let (summary, fields) = calibration();
+        let (parent, _) =
+            QuantizationLayout::default().add_parent(file(&["a", "b", "c"], None, 1, 2))?;
+        // Two Q4_0 blocks (18 bytes each) and one unchanged F16 tensor (64).
+        // Vary order and final padding without changing any tensor bytes.
+        for (names, trim) in [
+            ([("a", 2), ("c", 2), ("b", 1)], 0),
+            ([("b", 1), ("a", 2), ("c", 2)], 0),
+            ([("b", 1), ("c", 2), ("a", 2)], 14),
+        ] {
+            let mut out = with_metadata(&names, None, 2, None, &fields);
+            let len = out.get_ref().len() - trim;
+            out.get_mut().truncate(len);
+            let (facts, bytes) = parent.check_calibrated_output_bytes(out, &summary)?;
+            assert_eq!(facts.tensors, 3);
+            assert_eq!(bytes, 100);
+        }
+        let mut bad = with_metadata(&[("a", 2), ("b", 1), ("c", 2)], None, 2, None, &fields);
+        *bad.get_mut().last_mut().ok_or(Error::Invalid)? = 1;
+        assert!(parent.check_calibrated_output_bytes(bad, &summary).is_err());
+        Ok(())
+    }
+
     #[test]
     fn calibrated_output_requires_exact_typed_annotations() -> Result<()> {
         let (summary, mut fields) = calibration();

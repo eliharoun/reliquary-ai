@@ -39,6 +39,7 @@ impl Identity {
 
 // Only independent application review can populate these fields. Never
 // deserialize a pin or derive a build number from the version string.
+#[derive(PartialEq)]
 pub(super) struct Pin {
     pub(super) identity: Identity,
     pub(super) build: String,
@@ -47,6 +48,12 @@ pub(super) struct Pin {
 }
 
 pub(super) fn approved() -> impl Iterator<Item = Pin> {
+    std::iter::empty()
+}
+
+// Qualification for sizing alone never grants write access.
+#[cfg(target_os = "macos")]
+pub(super) fn writers() -> impl Iterator<Item = Pin> {
     std::iter::empty()
 }
 
@@ -93,6 +100,13 @@ pub(super) enum Decision {
     Absent,
     Different,
     Exact(Box<Pin>),
+}
+
+#[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
+pub(super) fn permits_write(reviewed: &Pin, sizing: Decision, writing: Decision) -> bool {
+    [sizing, writing]
+        .into_iter()
+        .all(|decision| matches!(decision, Decision::Exact(pin) if pin.as_ref() == reviewed))
 }
 
 impl Decision {
@@ -149,6 +163,28 @@ mod tests {
             method: Method::MacSandbox,
         }
     }
+    #[test]
+    fn sizing_and_writer_must_agree_on_complete_pin() {
+        let decide = |p| select(&pin().identity, std::iter::once(p), ("macos", "aarch64"));
+        let exact = || decide(pin());
+        assert!(permits_write(&pin(), exact(), exact()));
+        for other in [
+            Decision::Absent,
+            Decision::Different,
+            decide(Pin {
+                build: "b124".into(),
+                ..pin()
+            }),
+            decide(Pin {
+                team: Some("AB12345679".into()),
+                ..pin()
+            }),
+        ] {
+            assert!(!permits_write(&pin(), exact(), other));
+        }
+        assert!(!permits_write(&pin(), Decision::Absent, exact()));
+    }
+
     #[test]
     fn exact_independent_quantizer_only() {
         let mac = ("macos", "aarch64");
