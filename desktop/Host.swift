@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import WebKit
 
 // The development bundle loads only its own resources. Standalone smoke hosts
@@ -46,6 +47,7 @@ func document() throws -> String {
     \(try read("desktop/organize.mjs"))
     \(try read("desktop/sources.mjs"))
     \(try read("desktop/packs.mjs"))
+    \(try read("desktop/compare.mjs"))
     \(try read("desktop/readiness.mjs"))
     \(try read("desktop/manage.mjs"))
     \(try read("desktop/jobs.mjs"))
@@ -94,6 +96,19 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     panel.canChooseDirectories = false
     panel.allowsMultipleSelection = false
     return panel.runModal() == .OK ? panel.url?.path : nil
+  }
+  var pickComparison: () -> String? = {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = false
+    panel.canCreateDirectories = false
+    panel.allowsMultipleSelection = false
+    panel.resolvesAliases = false
+    panel.allowedContentTypes = ["yaml", "yml"].compactMap { UTType(filenameExtension: $0) }
+    guard panel.runModal() == .OK, let url = panel.url, url.isFileURL,
+      ["yaml", "yml"].contains(url.pathExtension.lowercased())
+    else { return nil }
+    return url.path
   }
   var web: WKWebView!
   var window: NSWindow!
@@ -183,6 +198,19 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     if op == "openpack" {
       guard request.count == 1, let path = pickPack() else {
+        replyHandler(["result": false], nil)
+        return
+      }
+      request["file"] = path
+    }
+    if op == "compare" {
+      let fields: Set<String> = ["op", "models", "repeat", "blind"]
+      let keys = Set(request.keys)
+      guard keys == fields || keys == fields.union(["key", "version"]) else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+      guard let path = pickComparison() else {
         replyHandler(["result": false], nil)
         return
       }

@@ -119,6 +119,7 @@ jobs:
           python3 -B tests/helper_evidence.py --smoke
           python3 -B tests/local_ask.py
           python3 -B tests/runtime_inventory.py
+          python3 -B tests/compare.py
           python3 -B tests/engine_add.py
           python3 -B tests/conversion_kit.py
       - name: Test the supervised gateway and socket policy
@@ -154,6 +155,9 @@ jobs:
           python3 -B tests/https_resume.py
           python3 -B tests/window.py
           python3 -B tests/alternative.py
+          if [[ "$RUNNER_OS" == macOS && "$RUNNER_ARCH" == ARM64 ]]; then
+            cargo test --offline --locked -p rlq-actions --features https --lib comparison_sealed_handoff -- --ignored
+          fi
   dependency-probe:
     runs-on: ubuntu-24.04
     steps:

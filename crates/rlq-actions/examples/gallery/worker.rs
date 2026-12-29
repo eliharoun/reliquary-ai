@@ -60,6 +60,14 @@ enum Request {
         key: Option<String>,
         version: Option<String>,
     },
+    Compare {
+        file: String,
+        models: String,
+        repeat: String,
+        blind: String,
+        key: Option<String>,
+        version: Option<String>,
+    },
     Packexport {
         folder: String,
     },
@@ -385,6 +393,43 @@ impl Session {
                     _ => return Err(Fault::Invalid),
                 };
                 return Ok(json!(report));
+            }
+            Request::Compare {
+                file,
+                models,
+                repeat,
+                blind,
+                key,
+                version,
+            } => {
+                let file = PathBuf::from(file);
+                let models: Vec<String> =
+                    serde_json::from_str(&models).map_err(|_| Fault::Invalid)?;
+                // Only accept stable picker IDs. CLI name selectors are not desktop selections.
+                if !file.is_absolute()
+                    || !models.iter().all(|id| {
+                        uuid::Uuid::parse_str(id).is_ok_and(|value| {
+                            value.get_version_num() == 7
+                                && value.get_variant() == uuid::Variant::RFC4122
+                                && value.to_string() == *id
+                        })
+                    })
+                {
+                    return Err(Fault::Invalid);
+                }
+                let runtime = match (key.as_deref(), version.as_deref()) {
+                    (None, None) => None,
+                    (Some(key), Some(version)) => Some((key, version)),
+                    _ => return Err(Fault::Invalid),
+                };
+                let count = repeat.parse::<u8>().map_err(|_| Fault::Invalid)?;
+                if count.to_string() != repeat {
+                    return Err(Fault::Invalid);
+                }
+                let blind = blind.parse::<bool>().map_err(|_| Fault::Invalid)?;
+                return self
+                    .current()?
+                    .comparison_preview(&file, &models, count, blind, runtime);
             }
             Request::Packexport { folder } => {
                 return self.present(DesktopReview::pack_export(self.current()?, folder.into())?);

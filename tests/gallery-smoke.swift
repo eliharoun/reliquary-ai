@@ -58,6 +58,22 @@ func smoke(_ host: Host) {
         return c.toDataURL()
       }))
       if(drawings.size!==108)throw Error('repeated artwork')
+      click('.compareModels')
+      const picks=Array.from(document.querySelectorAll('dialog .compareChoice'))
+      if(picks.length!==108||!one('.comparePreview').disabled)throw Error('comparison initial state')
+      for(const box of picks.slice(0,8))box.click()
+      if(!picks[8].disabled||one('.comparePreview').disabled)throw Error('comparison limit')
+      const find=one('dialog input[type=search]')
+      find.value='missing-demo-name'
+      find.dispatchEvent(new Event('input'))
+      if(picks.filter(box=>box.getClientRects().length).length!==8)throw Error('comparison filter')
+      picks[0].click()
+      find.value='cedar'
+      find.dispatchEvent(new Event('input'))
+      const cedar=picks.find(box=>box.closest('label').textContent==='cedar')
+      if(!cedar?.getClientRects().length||cedar.disabled)throw Error('comparison search')
+      click('dialog .actions button:first-child')
+      await wait(()=>!one('dialog[open]'))
       for(const width of [1440,1024,768,360]) {
         await window.webkit.messageHandlers.resize.postMessage(width)
         await wait(()=>innerWidth===width)
@@ -326,6 +342,42 @@ func smoke(_ host: Host) {
   }
   let requireJob = ProcessInfo.processInfo.environment["RLQ_JOB_SMOKE"] != nil
   let flows = """
+    let blocked=false
+    try {
+      await window.webkit.messageHandlers.library.postMessage({
+        op:'compare',models:'[]',repeat:'2',blind:'true',file:'private-example.yaml'
+      })
+    } catch { blocked=true }
+    if(!blocked)throw Error('comparison accepted a browser path')
+    click('.compareModels')
+    await wait(()=>one('dialog .compareChoice'))
+    const choices=Array.from(document.querySelectorAll('dialog .compareChoice'))
+    if(choices.length!==4)throw Error('comparison choices')
+    for(const box of choices){
+      const select=/cedar|dune/i.test(box.closest('label').textContent)
+      if(box.checked!==select)box.click()
+    }
+    if(document.querySelectorAll('dialog .compareChoice:checked').length!==2)throw Error('comparison selection')
+    one('.compareRepeat').value='2'
+    one('.compareRepeat').dispatchEvent(new Event('input'))
+    click('.compareBlind')
+    one('.runtimeKey').value='incomplete'
+    click('.comparePreview')
+    if(!one('.runtimeOptions').open||!one('dialog .error').textContent)throw Error('comparison requires version')
+    one('.runtimeKey').value=''
+    const firstPreview=one('#sheetTitle')
+    click('.comparePreview')
+    await wait(()=>!firstPreview.isConnected && one('.comparePreview'))
+    if(!one('.compareBlind').checked||one('.compareRepeat').value!=='2'||
+      document.querySelectorAll('dialog .compareChoice:checked').length!==2)throw Error('comparison cancelled')
+    click('.comparePreview')
+    await wait(()=>one('.compareResult'))
+    const stats=one('.compareResult').textContent
+    if(!stats.includes('3200')||!stats.includes('4'))throw Error('comparison counts')
+    if(/comparison-private-sentinel|private-example|cedar|dune/i.test(one('dialog').textContent))
+      throw Error('comparison disclosure')
+    click('dialog .actions button:first-child')
+    await wait(()=>!one('dialog[open]'))
     for(const width of [1440,1024,768,360]) {
         await window.webkit.messageHandlers.resize.postMessage(width)
         await wait(()=>innerWidth===width)
@@ -688,6 +740,13 @@ final class Resize: NSObject, WKScriptMessageHandlerWithReply {
 host.web.configuration.userContentController.addScriptMessageHandler(
   Resize(), contentWorld: .page, name: "resize")
 var picks = 0
+var comparisonPicks = 0
+host.pickComparison = {
+  comparisonPicks += 1
+  guard comparisonPicks == 2, CommandLine.arguments.count == 3 else { return nil }
+  return URL(fileURLWithPath: CommandLine.arguments[2]).deletingLastPathComponent()
+    .appendingPathComponent("private-example.yaml").path
+}
 host.pickPack = {
   guard CommandLine.arguments.count == 3 else { return nil }
   return URL(fileURLWithPath: CommandLine.arguments[2]).deletingLastPathComponent()

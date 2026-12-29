@@ -238,6 +238,8 @@ impl Context {
         blind: bool,
         runtime: (&str, &str),
     ) -> Result<Comparison> {
+        // Only the CLI may obtain a comparison capable of execution.
+        self.validate_runtime_review(runtime.0, Some(runtime.1))?;
         let (run, found) = self.prepare_comparison(file, models, repeat, blind, Some(runtime))?;
         if found != Some(true) {
             return Err(Fault::Unsupported);
@@ -252,6 +254,12 @@ impl Context {
         blind: bool,
         runtime: Option<(&str, &str)>,
     ) -> Result<Value> {
+        if self.caller != "cli" && !(self.caller == "desktop" && self.offline) {
+            return Err(Fault::Invalid);
+        }
+        if let Some((key, version)) = runtime {
+            Self::validate_runtime_key(key, Some(version))?;
+        }
         self.prepare_comparison(file, models, repeat, blind, runtime)
             .and_then(|(run, inventory)| {
                 let mut view = run.preview();
@@ -271,9 +279,6 @@ impl Context {
         blind: bool,
         runtime: Option<(&str, &str)>,
     ) -> Result<(Comparison, Option<bool>)> {
-        if let Some((key, version)) = runtime {
-            self.validate_runtime_review(key, Some(version))?;
-        }
         if !(1..=10).contains(&repeat) || !(2..=8).contains(&models.len()) {
             return Err(Fault::Invalid);
         }

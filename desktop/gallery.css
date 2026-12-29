@@ -1167,3 +1167,15 @@ dialog .actions {
   margin: 4px 0;
   padding: 8px 12px;
 }
+.compareList {
+  max-height: 30vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.compareList .option[hidden] {
+  display: none;
+}
+.compareList .option:has(:disabled) {
+  color: var(--secondary);
+  cursor: default;
+}

@@ -192,6 +192,10 @@ async function request(op, fields = {}, text = w.working, edit) {
         sheet(w.checkStopped, el('p', '', w.checkStoppedHint), actions(close()))
         return
       }
+      if (op === 'compare' && edit && ['INVALID_INPUT', 'IDENTITY_UNCONFIRMED'].includes(reply.error)) {
+        edit(reply.error)
+        return
+      }
       if (op === 'drill' && edit && ['INVALID_INPUT', 'IDENTITY_UNCONFIRMED'].includes(reply.error)) {
         edit()
         return

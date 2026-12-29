@@ -222,6 +222,8 @@ function filterDialog() {
 }
 function toolbar(sort) {
   const bar = el('div', 'libraryTools')
+  if (page === 'models' && rows.length >= 2)
+    bar.append(button(w.compare, compareModels, 'compareModels'))
   if (collection.organizer) {
     bar.append(
       selectedButton(

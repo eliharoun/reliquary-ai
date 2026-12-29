@@ -250,6 +250,21 @@ print(*fixture.trial(Path(sys.argv[1]),pair=True))
     let tasks = root.join("tasks.yaml");
     fs::write(&tasks, tests::RAW).map_err(|_| Fault::Storage)?;
     let models = ["sample".into(), "small".into()];
+    let mut desktop = Context::desktop(home.clone(), root.join("vault"))?;
+    let pin_review = (key, "v1.10.0");
+    let view = desktop.comparison_preview(&tasks, &models, 2, true, Some(pin_review))?;
+    assert_eq!(view.get("inventory_match"), Some(&json!(true)));
+    assert_eq!(view.get("execution"), Some(&json!(false)));
+    assert_eq!(view.get("runtime_verified"), Some(&json!(false)));
+    assert!(matches!(
+        desktop.comparison(&tasks, &models, 2, true, pin_review),
+        Err(Fault::Invalid)
+    ));
+    desktop.offline = false;
+    assert_eq!(
+        desktop.comparison_preview(&tasks, &models, 2, true, Some(pin_review)),
+        Err(Fault::Invalid)
+    );
     let prepare = || cx.comparison(&tasks, &models, 2, false, (key, "v1.10.0"));
     assert!(matches!(
         cx.comparison(&tasks, &models, 2, false, (key, "v1.11.0")),

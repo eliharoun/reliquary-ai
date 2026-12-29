@@ -156,3 +156,21 @@ test('one option for each GGUF shard set and no separate projectors', async () =
     ],
   )
 })
+
+test('comparison requires distinct selections and bounded whole repeats before the picker', async () => {
+  const { comparisonFields } = await import('../desktop/compare.mjs')
+  const ids = ['first', 'second']
+  assert.deepEqual(comparisonFields(ids, '2', true, '', ''), {
+    models: JSON.stringify(ids), repeat: '2', blind: 'true',
+  })
+  for (const invalid of [[], ['one'], ['same', 'same'], Array.from('123456789')])
+    assert.equal(comparisonFields(invalid, '1', false, '', ''), null)
+  for (const invalid of ['', '0', '1.5', '-2', '11', '1e1'])
+    assert.equal(comparisonFields(ids, invalid, false, '', ''), null)
+  assert.equal(comparisonFields(ids, '1', false, 'key', ' '), null)
+  assert.equal(comparisonFields(ids, '1', false, '', 'version'), null)
+  const eight = Array.from('12345678')
+  assert.deepEqual(comparisonFields(eight, '10', false, ' key ', ' version '), {
+    models: JSON.stringify(eight), repeat: '10', blind: 'false', key: 'key', version: 'version',
+  })
+})

@@ -93,6 +93,15 @@ files = [{{ path = "file.bin", size = {len(payload)}, sha256 = "{sha256(payload)
             repo.mkdir(parents=True)
             (repo / "model.gguf").write_bytes(gguf("sample", attention=True))
         else:
+            tasks = root / "private-example.yaml"
+            content = b"""name: Offline
+settings: {temperature: 0, seed: 42, max_tokens: 800}
+tasks:
+  - id: names
+    prompt: "comparison-private-sentinel"
+    checks: [{valid_json: true}]
+"""
+            tasks.write_bytes(content)
             if "RLQ_JOB_SMOKE" in env:
                 from delegation import client, approve, wait_for_worker_exit
 
@@ -153,6 +162,7 @@ files = [{{ path = "file.bin", size = {len(payload)}, sha256 = "{sha256(payload)
     )
 
     if picker and "RLQ_FIXTURE_PORT" not in env:
+        assert tasks.read_bytes() == content
         assert marker.read_bytes() == b"unverified"
         assert not saved.exists()
         assert luna.read_bytes() == b"luna" * 1024

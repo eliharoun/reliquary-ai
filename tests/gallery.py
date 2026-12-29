@@ -24,6 +24,11 @@ with tempfile.TemporaryDirectory() as tmp:
             print(json.dumps(dict(op=op, **fields)), file=process.stdin, flush=True)
             while True:
                 reply = json.loads(process.stdout.readline())
+                if op == "compare":
+                    assert "event" not in reply
+                    assert all(x not in json.dumps(reply) for x in (
+                        "private-sentinel", "comparison.yaml", model, willow, content, str(root)
+                    ))
                 if "event" not in reply:
                     assert reply.get("error") == error, (op, reply.get("error"), error)
                     return reply.get("result")
@@ -186,7 +191,7 @@ with tempfile.TemporaryDirectory() as tmp:
         )
         payload = next((root / "Travel").rglob("weights.bin"))
         file.write_bytes(b"another model")
-        approve(send("save", folder=str(source), name="willow"))
+        willow = approve(send("save", folder=str(source), name="willow"))["model_id"]
         send("copyall", target=other, model=model, error="INVALID_INPUT")
         send("verifyall", target=drive, error="INVALID_INPUT")
         batch = send("copyall", target=other)
@@ -282,6 +287,16 @@ with tempfile.TemporaryDirectory() as tmp:
         assert len(choices) == 1 and choices[0]["folder"] == str(folder)
         gguf_id = approve(send("import", index="0"))["model_id"]
         assert gguf_id
+        tasks = root / "comparison.yaml"
+        tasks.write_text("""name: Test
+settings: {temperature: 0, seed: 42, max_tokens: 80}
+tasks:
+  - id: names
+    prompt: "private-sentinel"
+    checks: [{valid_json: true}]
+""")
+        malformed = root / "invalid-comparison.yaml"
+        malformed.write_text(tasks.read_text().replace("valid_json", "shell"))
         def saved_state():
             return {f: f.stat().st_mtime_ns for f in root.rglob("*")}
         unchanged = saved_state()
@@ -321,6 +336,28 @@ with tempfile.TemporaryDirectory() as tmp:
         assert not report["capability_passes"] and report["recovery_kit"] == "missing"
         assert len(report["outcomes"]) == 3
         assert all(not r["execution"] and not r["history"] for r in report["outcomes"])
+        comparison = dict(file=str(tasks), models=json.dumps([model, willow]),
+                          repeat="2", blind="true")
+        summary = dict(eligible_count=0, model_count=2, task_count=1, repeat=2,
+                       blind=True, execution=False, runtime_verified=False,
+                       generations=4, max_output_tokens=320)
+        pending = send("priority", model=willow, level="high")
+        assert send("compare", **comparison) == summary
+        send("approve", hash=pending["plan_hash"], error="PLAN_USED")
+        pinned = dict(comparison, key=KEY, version="v1.0.0", blind="false")
+        assert send("compare", **pinned) == dict(summary, blind=False, inventory_match=False)
+        for invalid in (
+            dict(file=str(malformed)), dict(file=tasks.name), dict(key=KEY),
+            dict(version="v1.0.0"), dict(key=KEY, version="nightly"),
+            dict(blind="yes"), dict(blind=True), dict(repeat=2), dict(repeat="+2"),
+            dict(repeat="11"), dict(models=[model, willow]), dict(models="not-json"),
+            dict(models=json.dumps([model])), dict(models=json.dumps([model, model])),
+            dict(models=json.dumps([model, "willow"])), dict(execution=True),
+            dict(models=json.dumps([model, 1])), dict(drive=other),
+            dict(prompt="private-sentinel"), dict(output=str(root / "report")),
+        ):
+            send("compare", **dict(comparison, **invalid), error="INVALID_INPUT")
+        send("compare", **dict(pinned, key="bad"), error="IDENTITY_UNCONFIRMED")
         assert unchanged == saved_state()
         assert (folder / "model.gguf").read_bytes() == example
         send("import", index="0", error="PLAN_CHANGED")

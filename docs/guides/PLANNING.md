@@ -7,6 +7,7 @@ Use these previews before downloading another copy or choosing a smaller file. M
 - [Plan storage in the macOS gallery](#plan-storage-in-the-macos-gallery)
 - [Check public sources](#check-public-sources)
 - [Use a starter pack](#use-a-starter-pack)
+- [Preview a model comparison](#preview-a-model-comparison)
 - [Planning commands](#planning-commands)
 - [Estimate memory without starting a model](#estimate-memory-without-starting-a-model)
 - [Inspect a smaller model or conversion kit](#inspect-a-smaller-model-or-conversion-kit)
@@ -54,6 +55,27 @@ Each model is verified separately. If a later download fails, check your library
 Choose **Browse → Starter packs → Export pack**. Select a writable folder outside the vault and profile. Review the destination and confirm to create **reliquary-pack.toml**. Existing files will not be overwritten.
 
 Export includes the whole vault. It requires 1–128 verified, reproducible Hugging Face selections. A local-only model or a direct download prevents export. Check the repository names and filenames before sharing, especially if they reveal a private project.
+
+## Preview a model comparison
+
+Save this example as `tasks.yaml` in a local folder.
+
+```yaml
+name: City names
+settings: {temperature: 0, seed: 42, max_tokens: 800}
+tasks:
+  - id: cities
+    prompt: "Return three city names as a JSON array."
+    checks: [{valid_json: true}]
+```
+
+1. Open **My models → Compare**. The button appears when the active vault has at least two distinct models.
+2. Pick two models and set repetitions to **2**. Choose a blind comparison to plan for hidden model names. Leave the optional runtime fields blank unless you have an independent public key and an exact stored version.
+3. Select **Choose YAML and preview…** and open your file. The example plans four responses with a combined limit of 3,200 output tokens. **Change selection** lets you adjust the plan.
+
+The preview reads prompts in memory. The gallery receives counts and settings without the prompts or file path. No inference runs and no report is saved. If a model fails the preliminary checks, use **Check offline readiness** to investigate. An inventory match alone cannot confirm that a runtime will start.
+
+Choose 2–8 distinct models, 1–10 repetitions and up to 100 tasks in a file no larger than 256 KiB. Keep the total at or below 1,000 responses. The CLI equivalent is in the table below.
 
 ## Planning commands
 

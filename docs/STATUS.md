@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.7 • Preview private comparisons from the macOS model library · 29 December 2026
+
+D565 adds My models → Compare and a YAML example in the planning guide. The previous worker rejected the new operation and initial pinned preview. Tests now cover selection bounds, stale approvals, privacy, malformed requests, native picker cancellation and retry, runtime field pairing and 108 models in both themes at 360–1440 px. Ten Node tests, gallery protocol, CLI, bundled native smoke and Apple Silicon signed handoff with loopback TLS and a synthetic runner passed. The latter confirmed that a matching inventory cannot enable desktop execution. Final workspace run exited 0 with 394 passed and 40 ignored. Formatting, Clippy, schema, language, policy, cargo-deny and diff checks passed. CI coverage added. Hosted runs, manual picker use, production inference, hardware and gates remain pending.
+
 ## 4.7 • Recheck the private comparison task file through model inspection · 29 December 2026
 
 D564 reproduced acceptance of a replaced task file before the fix. Eleven focused comparison tests and CLI checks for file changes, invalid UTF-8, the exact size limit, links, directories, FIFOs and prompt privacy passed. Workspace tests passed with 394 passed and 40 ignored. Nineteen socket tests, formatting, Clippy, policy, schemas, language, packaging and cargo-deny passed. Hardware and gates remain pending.

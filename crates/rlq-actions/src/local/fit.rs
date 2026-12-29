@@ -317,7 +317,7 @@ impl Context {
         Self::validate_runtime_key(key, pin)
     }
 
-    fn validate_runtime_key(key: &str, pin: Option<&str>) -> Result<()> {
+    pub(super) fn validate_runtime_key(key: &str, pin: Option<&str>) -> Result<()> {
         if pin.is_some_and(|p| !rlq_engine::release::stable_tag(p)) {
             return Err(Fault::Invalid);
         }
@@ -448,7 +448,7 @@ impl Context {
     }
 
     pub fn drill_with_runtime(&self, key: &str, pin: Option<&str>) -> Result<Drill> {
-        // Only the offline drill accepts a one-time desktop verification key.
+        // Offline inspections may use a one-time desktop verification key.
         if !matches!(self.caller.as_str(), "cli" | "desktop") {
             return Err(Fault::Invalid);
         }
