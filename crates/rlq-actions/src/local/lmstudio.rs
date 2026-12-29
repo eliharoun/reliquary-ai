@@ -5,7 +5,7 @@ use serde_json::Value;
 
 const ADDRESS: &str = "127.0.0.1:1234";
 
-fn component(path: &Path) -> Result<&str> {
+pub(super) fn component(path: &Path) -> Result<&str> {
     path.file_name()
         .and_then(|s| s.to_str())
         .filter(|s| {
@@ -18,7 +18,13 @@ fn component(path: &Path) -> Result<&str> {
         .ok_or(Fault::Invalid)
 }
 
-fn loaded(doc: &Value, publisher: &str, key: &str, size: u64, context: u32) -> Result<()> {
+pub(super) fn loaded(
+    doc: &Value,
+    publisher: &str,
+    key: &str,
+    size: u64,
+    context: u32,
+) -> Result<()> {
     let mut rows = doc
         .get("models")
         .and_then(Value::as_array)

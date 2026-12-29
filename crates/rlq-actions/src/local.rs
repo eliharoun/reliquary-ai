@@ -21,6 +21,10 @@ mod engine_repair;
 mod journal;
 #[cfg(feature = "https")]
 mod lmstudio;
+#[cfg(feature = "https")]
+mod loaded;
+#[cfg(feature = "https")]
+pub use loaded::DesktopLoaded;
 mod ollama;
 mod resume;
 #[cfg(feature = "https")]

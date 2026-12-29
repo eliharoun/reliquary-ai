@@ -215,6 +215,24 @@ tasks:
         )
         assert provider_snapshot() == before_providers
 
+        if env.get("RLQ_LOADED_SMOKE") == "1":
+            if env.get("RELIQUARY_OFFLINE") == "1":
+                raise ValueError("Loopback inventory checks conflict with offline mode")
+            from gallery_loaded import inventory_server, lm_row
+
+            (lm_model / "model.gguf").write_bytes(originals["model.gguf"])
+            before_inquiry = provider_snapshot()
+            inquiry_env = {**env, **environment(local_chat)}
+            inquiry_env.pop("RELIQUARY_OFFLINE")
+            # Never launch the client if a real service owns the fixed port.
+            with inventory_server("lmstudio", lm_row(lm_model, context=4096)) as server:
+                subprocess.run(
+                    [str(root / "preview"), str(output), "--provider-loaded", str(lm_root), manifest["id"]],
+                    env=inquiry_env, timeout=90, check=True,
+                )
+            assert server.calls == ["/api/v1/models"], server.calls
+            assert provider_snapshot() == before_inquiry
+
         if "RLQ_RUN_SMOKE" in env:
             from provider_review import trial
 

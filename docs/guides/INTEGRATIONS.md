@@ -5,6 +5,7 @@
 These optional integrations are separate from archiving. A local provider can log or forward a request. Check the service, endpoint and permissions before sharing questions or inventory. Keep model files and responses untrusted.
 
 - [Compare a provider weight without importing it](#compare-a-provider-weight-without-importing-it)
+- [Ask a running app for its model list](#ask-a-running-app-for-its-model-list)
 - [Check what LM Studio reports as loaded](#check-what-lm-studio-reports-as-loaded)
 - [Import into local Ollama](#import-into-local-ollama)
 - [Chat with an already loaded Ollama import](#chat-with-an-already-loaded-ollama-import)
@@ -49,6 +50,23 @@ only. On Apple Silicon an Ollama preview also checks the CLI in
 `/Applications/Ollama.app` against the exact build tested with an isolated
 import. A match shows `tested_cli_version`. This check never starts Ollama,
 connects to a server or authorizes an import. Use the separate command below to request an import.
+
+## Ask a running app for its model list
+
+After [comparing the local weights](#compare-a-provider-weight-without-importing-it), you can check whether an already running service reports a matching model and context length. This is optional. Skip it if you only want to verify the files.
+
+1. Confirm that you trust the service listening on the address below. Reliquary AI cannot authenticate a service by its loopback address. It might log or forward the request.
+2. In the comparison result, choose **Check the running app’s inventory**. Review the model ID, context and request. To stop here, choose **Cancel**.
+3. Type the displayed address exactly and choose **Request inventory**. This allows one request for the model list. No prompt, credential, model name or file goes to the service. The comparison happens in Reliquary AI.
+
+| App | Address to confirm | What must match |
+| --- | --- | --- |
+| LM Studio | `127.0.0.1:1234` | One GGUF in the local `publisher/model` folder and one reported loaded instance with the expected publisher, model key, format, file size and context. |
+| Ollama | `127.0.0.1:11434` | A [Reliquary AI import](#import-into-local-ollama) with the exact `reliquary/ID:latest` tag, manifest digest and context. |
+
+If the option is missing, check that offline mode is off, the weights match and the selected library entry meets the requirements above. The choice expires after five minutes or when you cancel, change the selection or try to use it. Repeat the comparison to try again.
+
+A successful response describes what the service reports. It cannot prove which bytes are loaded, where the model runs or whether chat works. Reliquary AI does not start a provider, load a model or open a chat during this check.
 
 ## Check what LM Studio reports as loaded
 

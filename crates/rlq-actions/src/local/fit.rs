@@ -963,6 +963,12 @@ impl Context {
     }
 }
 
+type ProviderObservation = (
+    ProviderReview,
+    Option<rlq_engine::inputs::InputReview>,
+    Option<rlq_source::import::WeightObservation>,
+);
+
 impl Context {
     /// A one-shot desktop comparison uses only the candidate held by the
     /// worker. A matching weight is never permission to import or run it.
@@ -974,6 +980,18 @@ impl Context {
         connected: bool,
         candidate: Option<&LocalCandidate>,
     ) -> Result<ProviderReview> {
+        self.desktop_observed(model, context, engine, connected, candidate)
+            .map(|(report, _, _)| report)
+    }
+
+    pub(super) fn desktop_observed(
+        &self,
+        model: &str,
+        context: Option<u64>,
+        engine: &str,
+        connected: bool,
+        candidate: Option<&LocalCandidate>,
+    ) -> Result<ProviderObservation> {
         if !self.offline_desktop() {
             return Err(Fault::Restricted);
         }
@@ -1005,8 +1023,8 @@ impl Context {
             .zip(held.as_ref())
             .map(|(choice, dir)| (Path::new(&choice.folder), Some(dir.identity())));
         let item = candidate.and_then(|choice| choice.item.as_deref());
-        let (report, _) =
-            self.provider_selection(model, context, engine, connected, folder, item)?;
+        let (report, selection, observation) =
+            self.observe_provider(model, context, engine, connected, folder, item)?;
         if let Some((choice, dir)) = candidate.zip(held)
             && choice.checked_folder()?.identity() != dir.identity()
         {
@@ -1027,7 +1045,7 @@ impl Context {
         {
             return Err(Fault::Restricted);
         }
-        Ok(report)
+        Ok((report, selection, observation))
     }
 
     /// An explicit provider inspection is read-only. Do not select an
@@ -1061,6 +1079,19 @@ impl Context {
         folder: Option<(&Path, Option<rlq_vault::fsx::Object>)>,
         item: Option<&str>,
     ) -> Result<(ProviderReview, Option<rlq_engine::inputs::InputReview>)> {
+        self.observe_provider(selector, context, engine, connected, folder, item)
+            .map(|(report, selection, _)| (report, selection))
+    }
+
+    fn observe_provider(
+        &self,
+        selector: &str,
+        context: Option<u64>,
+        engine: &str,
+        connected: bool,
+        folder: Option<(&Path, Option<rlq_vault::fsx::Object>)>,
+        item: Option<&str>,
+    ) -> Result<ProviderObservation> {
         use rlq_engine::provider::{Mode, Preview};
         let mode = match (engine, connected) {
             ("ollama", false) if folder.is_some() == item.is_some() => Mode::Ollama,
@@ -1108,6 +1139,7 @@ impl Context {
                     run,
                     provider: None,
                 },
+                None,
                 None,
             ));
         }
@@ -1173,7 +1205,7 @@ impl Context {
         let tested_cli_version = rlq_engine::provider::tested_cli(mode).map(str::to_owned);
         let selection = selection.ok_or(Fault::Changed)?;
         self.verify_input(&v, &selection)?;
-        let weight_match = match (provider, observation) {
+        let weight_match = match (provider, observation.as_ref()) {
             (Some((path, root)), Some(observed)) => {
                 let matched = observed.checked_match(&root).map_err(|_| Fault::Changed)?;
                 if Directory::absolute(&path)?.identity() != root.identity() {
@@ -1200,6 +1232,7 @@ impl Context {
                 }),
             },
             Some(selection),
+            observation,
         ))
     }
 }

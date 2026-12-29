@@ -609,7 +609,41 @@ test('private cache review binds the original, target, signer, action and destin
   assert.equal(engineCacheMatches({...finish,files:[{...files[0],path:'other'}]},pending),false)
 })
 
-import {providerMatches, runMatches} from '../desktop/run-check.mjs'
+import {providerLoadedMatches, providerMatches, runMatches} from '../desktop/run-check.mjs'
+
+test('running app inventory is bound to the matched comparison and exact loopback address', () => {
+  const id = '0193a000-1111-7000-8000-1111ccdd1234'
+  for (const [engine, address] of [['ollama','127.0.0.1:11434'],['lmstudio','127.0.0.1:1234']]) {
+    const fields = {drive:'vault',model:'model',mode:'copy',index:'0',engine}
+    const inputs = {context:512,weight_files:1,weight_bytes:123,inputs_sha256:'a'.repeat(64),template_sha256:'b'.repeat(64)}
+    const provider = {engine,weight_match:true,weight_copy_bytes:0,requires_drive:false,
+      installation_checked:false,import_approved:false}
+    const report = {model_id:fields.model,execution:false,history:false,status:'missing_runtime',inputs,provider}
+    const result = {engine,mode:'copy',index:'0',vault_id:fields.drive,report}
+    const inquiry = {id,address}
+    const match = {...result,inquiry}
+    assert.ok(providerMatches(match,fields))
+    assert.ok(providerMatches(result,{...fields,offline:true}))
+    assert.ok(!providerMatches(match,{...fields,offline:true}))
+    for (const bad of [null,{}, {...inquiry,url:'other'}, {...inquiry,id:id.replace('-7000','-4000')},
+      {...inquiry,id:id.toUpperCase()}, {...inquiry,id:id.replace('-8000','-0000')},
+      {id,address:'localhost:1234'}, {id,address:address+'/'},
+      {id,address:engine==='ollama'?'127.0.0.1:1234':'127.0.0.1:11434'}])
+      assert.ok(!providerMatches({...result,inquiry:bad},fields))
+    const mismatch = {...report,provider:{...provider,weight_match:false,weight_copy_bytes:123}}
+    assert.ok(!providerMatches({...match,report:mismatch},fields))
+    const archive = {model_id:fields.model,execution:false,history:false,status:'archive_only',provider:null}
+    assert.ok(providerMatches({...result,report:archive},fields))
+    assert.ok(!providerMatches({...match,report:archive},fields))
+    const expected = {...fields,id,context:inputs.context}
+    const reply = {id,engine,vault_id:fields.drive,model_id:fields.model,context:512,
+      inventory_match:true,execution:false,history:false}
+    assert.ok(providerLoadedMatches(reply,expected))
+    for (const change of [{id:id.replace('1234','abcd')},{engine:'other'},{model_id:'other'},{vault_id:'other'},
+      {context:513},{context:'512'},{inventory_match:false},{history:true},{execution:true},{loaded:true}])
+      assert.ok(!providerLoadedMatches({...reply,...change},expected))
+  }
+})
 
 test('provider previews bind the selected library entry, mode, copy size and drive requirement', () => {
   const fields = {model:'id', drive:'vault', engine:'ollama', mode:'copy', context:'512'}

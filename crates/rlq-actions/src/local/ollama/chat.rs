@@ -32,43 +32,13 @@ fn event(tag: &str, row: Value) -> std::result::Result<Value, Denied> {
     Ok(json!({"choices":[{"delta":{"content":text},"finish_reason":stop}]}))
 }
 
-fn document(root: &Directory, path: &str) -> Result<(Value, String)> {
-    let mut bytes = Vec::new();
-    root.read_path(path)?
-        .take((4 << 20) + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| Fault::Storage)?;
-    if bytes.len() > 4 << 20 {
-        return Err(Fault::Invalid);
-    }
-    let doc = records::parse(&bytes).map_err(|_| Fault::Damage)?;
-    if helper::remote(&doc) {
-        return Err(Fault::Restricted);
-    }
-    Ok((doc, records::digest(&bytes)))
-}
-
 fn running(id: Uuid, tag: &str, digest: &str, context: u32) -> Result<()> {
     if native::service(id, true)?.as_deref() != Some(digest) {
         return Err(Fault::Changed);
     }
     let bytes = local_chat::ollama_running().map_err(|_| Fault::Offline)?;
     let doc = records::parse(&bytes).map_err(|_| Fault::Damage)?;
-    if helper::loaded("ollama", tag, &doc)? != digest
-        || !doc
-            .get("models")
-            .and_then(Value::as_array)
-            .is_some_and(|rows| {
-                rows.iter().any(|row| {
-                    row.get("model").and_then(Value::as_str) == Some(tag)
-                        && row.get("name").and_then(Value::as_str) == Some(tag)
-                        && row.get("context_length").and_then(Value::as_u64) == Some(context.into())
-                })
-            })
-    {
-        return Err(Fault::Changed);
-    }
-    Ok(())
+    inventory::loaded(&doc, tag, digest, context)
 }
 
 impl Context {
@@ -136,35 +106,10 @@ impl Context {
             .and_then(Value::as_str)
             .ok_or(Fault::Damage)?;
         let stamp = Stamp::read(&dir.read_path(entry)?)?;
-        let (manifest, digest) = document(&root, item)?;
+        let (manifest, digest) = inventory::document(&root, item)?;
         let inv = rlq_source::import::verified_ollama_import(&root, item, weight, &digest)?;
-        let config = manifest
-            .pointer("/config/digest")
-            .and_then(Value::as_str)
-            .and_then(|s| s.strip_prefix("sha256:"))
-            .ok_or(Fault::Damage)?;
-        let path = format!("blobs/sha256-{config}");
-        if !inv.files.contains_key(&path)
-            || document(&root, &path)?.1 != config
-            || !manifest
-                .get("layers")
-                .and_then(Value::as_array)
-                .is_some_and(|rows| {
-                    rows.iter().all(|row| {
-                        !helper::remote(row)
-                            && matches!(
-                                row.get("mediaType").and_then(Value::as_str),
-                                Some(
-                                    "application/vnd.ollama.image.model"
-                                        | "application/vnd.ollama.image.template"
-                                        | "application/vnd.ollama.image.params"
-                                        | "application/vnd.ollama.image.license"
-                                        | "application/vnd.ollama.image.system"
-                                )
-                            )
-                    })
-                })
-        {
+        let config = inventory::checked_config(&root, &manifest)?;
+        if !inv.files.contains_key(&config) {
             return Err(Fault::Restricted);
         }
         self.verify_input(&v, &selection)?;

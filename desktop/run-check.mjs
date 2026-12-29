@@ -44,8 +44,20 @@ export function runMatches(result, {drive, model, context, key, version, signer}
   return true
 }
 
+function isInquiryId(id) {
+  return typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)
+}
+
+export function providerLoadedMatches(reply, {id, drive, model, engine, context}) {
+  return isInquiryId(id) && reply?.id === id && Object.keys(reply).length === 8 &&
+    !!drive && reply.vault_id === drive && !!model && reply.model_id === model &&
+    ['ollama','lmstudio'].includes(engine) && reply.engine === engine &&
+    Number.isSafeInteger(context) && context > 0 && reply.context === context &&
+    reply.inventory_match === true && reply.execution === false && reply.history === false
+}
+
 // A library comparison binds one discovery index. An estimate has no match verdict.
-export function providerMatches(result, {drive, model, engine, mode, context, index}) {
+export function providerMatches(result, {drive, model, engine, mode, context, index, offline}) {
   if (!['ollama','lmstudio'].includes(engine) || (mode !== 'copy' && !(mode === 'connected' && engine === 'lmstudio')) ||
     !drive || !model || result?.engine !== engine || result.mode !== mode ||
     (index !== undefined && (typeof index !== 'string' || !/^(0|[1-9]\d*)$/.test(index) || !Number.isSafeInteger(Number(index)))) ||
@@ -53,6 +65,12 @@ export function providerMatches(result, {drive, model, engine, mode, context, in
   if (typeof context === 'string' && /^[1-9]\d*$/.test(context)) context = Number(context)
   if (!runMatches(result, {drive, model, context}) || context > 4294967295) return false
   const {status, inputs, provider:p} = result.report
+  if ('inquiry' in result) {
+    const offer = result.inquiry
+    const address = engine === 'ollama' ? '127.0.0.1:11434' : '127.0.0.1:1234'
+    if (offline || p?.weight_match !== true || !isInquiryId(offer?.id) ||
+      offer.address !== address || Object.keys(offer).length !== 2) return false
+  }
   if (status !== 'missing_runtime') return p === null
   if (inputs.weight_files !== 1 || p?.engine !== engine || p.import_approved !== false ||
     (index === undefined ? p.weight_match !== null : typeof p.weight_match !== 'boolean')) return false

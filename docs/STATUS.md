@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Check loaded provider metadata once with explicit Mac consent · 29 December 2026
+
+D588 adds a Mac gallery review, shared provider validation, guides and macOS CI coverage. On Apple silicon the native window and synthetic Ollama and LM Studio checks passed, including cancellation, replay, intervening requests, metadata refusals and identical file replacement before and during lookup. CLI fixtures, browser handoff, signed runtime selection and local chat tests passed. Locked workspace exited 0 with 419 passed and 40 ignored. All 35 Node tests, formatting, Clippy, schema, policy, language, cargo-deny and diff checks passed. Intel macOS actions compiled with HTTPS. Linux x64 and arm64 compiled with default features only. Linux HTTPS cross-check stopped at the missing x64 Linux C compiler. No real provider or model ran. Live integration, hosted CI and acceptance gates remain pending.
+
 ## 2.7 • Compare saved weights with Ollama and LM Studio in the Mac gallery · 29 December 2026
 
 D587 adds the offline provider form, action and worker checks, docs and macOS CI coverage. On Apple silicon the native window passed an Ollama match, same-name LM Studio mismatch and connected drive estimate. Worker and CLI results matched, including stale discovery, replay and replaced import folder refusals. Source tests rejected byte-identical manifest and blob replacement. Full native gallery, local chat, signed runtime fixtures, synthetic LM Studio metadata and synthetic Ollama terminal and browser checks passed. Locked workspace exited 0 with 419 passed and 40 ignored. All 34 Node tests, formatting, Clippy, schema, policy, language, cargo-deny and diff checks passed. Actions compiled for Intel macOS, x64 Windows and x64 and arm64 Linux. No real provider or model was launched. Live qualification, hosted CI and all gates remain pending.

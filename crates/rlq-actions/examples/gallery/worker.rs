@@ -48,6 +48,14 @@ enum Request {
         #[serde(default, deserialize_with = "selected_value")]
         index: Option<String>,
     },
+    #[cfg(feature = "https")]
+    Providerloaded {
+        id: String,
+        drive: String,
+        model: String,
+        engine: String,
+        confirmation: String,
+    },
     Engines {
         drive: String,
         key: Option<String>,
@@ -337,6 +345,8 @@ struct Session {
     sealed: Vec<String>,
     chat_clear: Option<Plan>,
     candidates: Vec<LocalCandidate>,
+    #[cfg(feature = "https")]
+    inquiry: Option<DesktopLoaded>,
 }
 impl Session {
     fn path(&self, id: &str) -> Result<PathBuf> {
@@ -516,6 +526,8 @@ impl Session {
         let _opened = self.pack.take();
         let chat = self.chat_clear.take();
         let candidates = std::mem::take(&mut self.candidates);
+        #[cfg(feature = "https")]
+        let inquiry = self.inquiry.take();
         let (cx, input) = match req {
             Request::List { drive } => return self.list(drive),
             Request::Runcheck {
@@ -561,12 +573,41 @@ impl Session {
                             .ok_or(Fault::Changed)
                     })
                     .transpose()?;
+                #[cfg(not(feature = "https"))]
                 let report =
                     cx.desktop_provider_check(&model, context, &engine, connected, candidate)?;
+                #[cfg(feature = "https")]
+                let (report, token) =
+                    cx.desktop_provider_preview(&model, context, &engine, connected, candidate)?;
                 self.active_model_context(&drive, &model)?;
-                return Ok(json!({
+                let response = json!({
                     "vault_id":drive, "engine":engine, "mode":mode, "index":index, "report":report
-                }));
+                });
+                #[cfg(feature = "https")]
+                if let Some(token) = token {
+                    let mut response = response;
+                    response.as_object_mut().ok_or(Fault::Invalid)?.insert(
+                        "inquiry".into(),
+                        json!({"id":token.id(), "address":token.address()}),
+                    );
+                    self.inquiry = Some(token);
+                    return Ok(response);
+                }
+                return Ok(response);
+            }
+            #[cfg(feature = "https")]
+            Request::Providerloaded {
+                id,
+                drive,
+                model,
+                engine,
+                confirmation,
+            } => {
+                let token = inquiry.ok_or(Fault::Replay)?;
+                let cx = self.active_model_context(&drive, &model)?;
+                let result = token.check(&cx, &id, &drive, &model, &engine, &confirmation)?;
+                self.active_model_context(&drive, &model)?;
+                return Ok(result);
             }
             Request::Engines { drive, key } => return self.engines(&drive, false, key.as_deref()),
             Request::Checkengines { drive, key } => {
@@ -1179,6 +1220,8 @@ pub fn run() -> io::Result<()> {
         sealed: vec![],
         chat_clear: None,
         candidates: Vec::new(),
+        #[cfg(feature = "https")]
+        inquiry: None,
     };
     #[cfg(feature = "https")]
     signal_hook::flag::register(signal_hook::consts::SIGUSR1, transfer_cancellation())?;
@@ -1199,6 +1242,10 @@ pub fn run() -> io::Result<()> {
             Err(_) => {
                 session.review = None;
                 session.candidates.clear();
+                #[cfg(feature = "https")]
+                {
+                    session.inquiry = None;
+                }
                 session.emergency = None;
                 session.preferences = None;
                 session.job = None;

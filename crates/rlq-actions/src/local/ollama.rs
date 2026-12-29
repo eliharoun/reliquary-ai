@@ -1,6 +1,8 @@
-//! CLI-only, explicit disclosure to the selected loopback provider.
+//! CLI-only imports and chat. Inventory validation is shared with the gallery.
 //! A provider response alone cannot prove which weights were stored.
 use super::*;
+#[cfg(feature = "https")]
+pub(super) mod inventory;
 use engine_cache::Review;
 use rlq_vault::fsx::Writer;
 type Apply<'a> = (&'a Plan, &'a Catalogue, &'a Directory, &'a Writer<'a>);

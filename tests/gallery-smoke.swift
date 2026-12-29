@@ -388,6 +388,65 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--provider-loaded" {
+    check("""
+      await wait(()=>one('.tile'))
+      click('.cover')
+      click('.providerCheck')
+      await wait(()=>one('.providerEngine'))
+      const setField=(selector,value)=>{
+        const field=one(selector)
+        field.value=value
+        field.dispatchEvent(new Event('input'))
+        field.dispatchEvent(new Event('change'))
+      }
+      const address='127.0.0.1:1234'
+      for(const approve of [false,true]){
+        setField('.providerEngine','lmstudio')
+        setField('.providerMode','copy')
+        setField('.providerTokens','4096')
+        click('.providerFolder')
+        await wait(()=>one('.providerCandidate'))
+        if(document.querySelectorAll('.providerCandidate').length!==1)throw Error('ambiguous provider fixture')
+        click('.providerCandidate')
+        await wait(()=>one('.providerLoaded'))
+        if(!one('.providerMatch'))throw Error('offered inquiry before a weight match')
+        click('.providerLoaded')
+        await wait(()=>one('.providerInquiry')&&one('.providerConfirmation'))
+        const text=one('.providerInquiry').textContent
+        if(!text.includes(modelID)||!text.includes(address)||!text.includes('GET /api/v1/models')||
+          !text.replaceAll(',','').includes('4096'))throw Error('inquiry missing model, context or endpoint')
+        if(document.activeElement!==one('.providerCancel'))throw Error('inquiry must default to cancel')
+        if(!one('.providerConfirm').disabled||one('.providerConfirmation').value)
+          throw Error('confirmation must start empty')
+        if(!approve){
+          click('.providerCancel')
+          await wait(()=>one('.providerSubmit'))
+          continue
+        }
+        setField('.providerConfirmation',address+'0')
+        if(!one('.providerConfirm').disabled)throw Error('accepted incorrect endpoint')
+        click('.providerConfirm')
+        if(!one('.providerInquiry'))throw Error('submitted incorrect endpoint')
+        setField('.providerConfirmation',address)
+        if(one('.providerConfirm').disabled)throw Error('refused exact endpoint')
+        click('.providerConfirm')
+        await wait(()=>one('.providerInventoryMatch'))
+        click('.providerAdjust')
+        await wait(()=>one('.providerSubmit'))
+      }
+      """, arguments: ["modelID": CommandLine.arguments[4]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 2,
+          observedOperations == ["list", "discoverfolder", "providercheck", "cancel",
+            "discoverfolder", "providercheck", "providerloaded"]
+        else { print(observedOperations); exit(10) }
+        print("LM Studio inquiry cancellation, exact address confirmation and inventory match passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--providers" {
     check("""
       await wait(()=>one('.tile'))
@@ -1756,6 +1815,10 @@ host.pickPack = {
 }
 host.pick = {
   picks += 1
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--provider-loaded" {
+    guard picks <= 2 else { return nil }
+    return CommandLine.arguments[3]
+  }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--providers" {
     guard picks <= 2 else { return nil }
     return CommandLine.arguments[2 + picks]

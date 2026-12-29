@@ -1,0 +1,220 @@
+//! A single inventory GET after an exact, still-current local comparison.
+//! Nothing returned by a loopback service gives authority to start a model.
+use super::*;
+use rlq_source::import::WeightObservation;
+use rlq_vault::fsx::Stamp;
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
+
+enum Target {
+    Lm {
+        publisher: String,
+        key: String,
+        size: u64,
+    },
+    Ollama {
+        tag: String,
+        manifest: String,
+    },
+}
+
+impl Target {
+    fn selected(candidate: &LocalCandidate, root: &Directory, size: u64) -> Result<Self> {
+        match (candidate.source.as_str(), candidate.item.as_deref()) {
+            ("lmstudio", None) => {
+                let path = Path::new(&candidate.folder);
+                let publisher = lmstudio::component(path.parent().ok_or(Fault::Invalid)?)?;
+                let key = format!("{publisher}/{}", lmstudio::component(path)?);
+                let entries = root.entries()?;
+                let [(name, false)] = entries.as_slice() else {
+                    return Err(Fault::Unsupported);
+                };
+                if !name.to_ascii_lowercase().ends_with(".gguf")
+                    || Stamp::read(&root.read(name)?)?.len != size
+                {
+                    return Err(Fault::Unsupported);
+                }
+                Ok(Self::Lm {
+                    publisher: publisher.into(),
+                    key,
+                    size,
+                })
+            }
+            ("ollama", Some(item)) => {
+                let id = item
+                    .strip_prefix("manifests/registry.ollama.ai/reliquary/")
+                    .and_then(|s| s.strip_suffix("/latest"))
+                    .ok_or(Fault::Unsupported)?;
+                records::id(id).map_err(|_| Fault::Unsupported)?;
+                let (doc, manifest) = ollama::inventory::document(root, item)?;
+                ollama::inventory::checked_config(root, &doc)?;
+                Ok(Self::Ollama {
+                    tag: format!("reliquary/{id}:latest"),
+                    manifest,
+                })
+            }
+            _ => Err(Fault::Unsupported),
+        }
+    }
+
+    fn validate(&self, doc: &Value, context: u32) -> Result<()> {
+        match self {
+            Self::Lm {
+                publisher,
+                key,
+                size,
+            } => lmstudio::loaded(doc, publisher, key, *size, context),
+            Self::Ollama { tag, manifest } => {
+                ollama::inventory::loaded(doc, tag, manifest, context)
+            }
+        }
+    }
+}
+
+pub struct DesktopLoaded {
+    id: String,
+    created: Instant,
+    drive: String,
+    model: String,
+    context: u32,
+    profile: Profile,
+    binding: String,
+    generation: rlq_vault::layout::Generation,
+    pin: Stamp,
+    input: rlq_engine::inputs::InputReview,
+    root: Directory,
+    path: PathBuf,
+    weights: WeightObservation,
+    target: Target,
+}
+
+fn disabled() -> bool {
+    std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1")
+}
+
+impl Context {
+    pub fn desktop_provider_preview(
+        &self,
+        model: &str,
+        context: Option<u64>,
+        engine: &str,
+        connected: bool,
+        candidate: Option<&LocalCandidate>,
+    ) -> Result<(ProviderReview, Option<DesktopLoaded>)> {
+        let Some(choice) = candidate.filter(|_| !disabled()) else {
+            return self
+                .desktop_provider_check(model, context, engine, connected, candidate)
+                .map(|report| (report, None));
+        };
+        if !self.offline_desktop() {
+            return Err(Fault::Restricted);
+        }
+        let profile = Profile::capture(self)?;
+        let binding = profile.binding(self)?;
+        let vault = self.open()?;
+        let generation = vault.generation(&self.vault)?;
+        let (report, selection, observed) =
+            self.desktop_observed(model, context, engine, connected, Some(choice))?;
+        if report.provider.as_ref().and_then(|p| p.weight_match) != Some(true) {
+            return Ok((report, None));
+        }
+        let inputs = report.run.inputs.as_ref().ok_or(Fault::Changed)?;
+        let root = choice.checked_folder()?;
+        let target = match Target::selected(choice, &root, inputs.weight_bytes) {
+            Ok(target) => target,
+            Err(Fault::Unsupported | Fault::Invalid | Fault::Restricted | Fault::Damage) => {
+                return Ok((report, None));
+            }
+            Err(err) => return Err(err),
+        };
+        let local = self.local(false)?.ok_or(Fault::Changed)?;
+        let pin = Stamp::read(&local.read(&format!("{}-{model}.pin", vault.id))?)?;
+        let token = DesktopLoaded {
+            id: Uuid::now_v7().to_string(),
+            created: Instant::now(),
+            drive: vault.id.to_string(),
+            model: model.into(),
+            context: inputs.context,
+            profile,
+            binding,
+            generation,
+            pin,
+            input: selection.ok_or(Fault::Changed)?,
+            root,
+            path: choice.folder.clone().into(),
+            weights: observed.ok_or(Fault::Changed)?,
+            target,
+        };
+        token.verify(self)?;
+        Ok((report, Some(token)))
+    }
+}
+
+impl DesktopLoaded {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn address(&self) -> &str {
+        match self.target {
+            Target::Lm { .. } => "127.0.0.1:1234",
+            Target::Ollama { .. } => "127.0.0.1:11434",
+        }
+    }
+    fn verify(&self, cx: &Context) -> Result<()> {
+        if disabled() || !cx.offline_desktop() {
+            return Err(Fault::Offline);
+        }
+        if self.created.elapsed() >= Duration::from_secs(300) {
+            return Err(Fault::Expired);
+        }
+        self.profile.verify(cx, &self.binding)?;
+        let vault = cx.open()?;
+        self.generation
+            .verify_vault(&vault, &cx.vault)
+            .map_err(|_| Fault::Changed)?;
+        cx.verify_input(&vault, &self.input)?;
+        let local = cx.local(false)?.ok_or(Fault::Changed)?;
+        if Stamp::read(&local.read(&format!("{}-{}.pin", self.drive, self.model))?)? != self.pin
+            || Directory::absolute(&self.path)?.identity() != self.root.identity()
+            || !self
+                .weights
+                .checked_match(&self.root)
+                .map_err(|_| Fault::Changed)?
+        {
+            return Err(Fault::Changed);
+        }
+        self.generation.verify().map_err(|_| Fault::Changed)?;
+        self.profile.verify(cx, &self.binding)
+    }
+    pub fn check(
+        self,
+        cx: &Context,
+        id: &str,
+        drive: &str,
+        model: &str,
+        engine: &str,
+        confirmation: &str,
+    ) -> Result<Value> {
+        let (expected, endpoint) = match self.target {
+            Target::Lm { .. } => ("lmstudio", "http://127.0.0.1:1234/api/v1/models"),
+            Target::Ollama { .. } => ("ollama", "http://127.0.0.1:11434/api/ps"),
+        };
+        if id != self.id
+            || drive != self.drive
+            || model != self.model
+            || engine != expected
+            || confirmation != self.address()
+        {
+            return Err(Fault::Changed);
+        }
+        self.verify(cx)?;
+        let bytes = rlq_source::local_chat::exchange(endpoint, None).map_err(|_| Fault::Offline)?;
+        let doc = records::parse(&bytes).map_err(|_| Fault::Invalid)?;
+        self.target.validate(&doc, self.context)?;
+        self.verify(cx)?;
+        Ok(
+            json!({"id":id,"vault_id":drive,"model_id":model,"engine":engine,"context":self.context,
+            "inventory_match":true,"execution":false,"history":false}),
+        )
+    }
+}
