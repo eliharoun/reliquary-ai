@@ -30,6 +30,19 @@ impl Approved {
         std::iter::empty()
     }
 
+    // The comparison grant covers timed local prompts only. A diagnostic
+    // release or even a serving approval is insufficient.
+    fn comparisons() -> impl Iterator<Item = Self> {
+        std::iter::empty()
+    }
+
+    pub(super) fn for_comparison(version: &str, target: &str, method: &Method) -> io::Result<Self> {
+        Self::for_host(version, target, method, false)?.require_capability(
+            (std::env::consts::OS, std::env::consts::ARCH),
+            Self::comparisons(),
+        )
+    }
+
     pub(super) fn for_client(
         version: &str,
         target: &str,
@@ -49,19 +62,23 @@ impl Approved {
         client: TextClient,
         approvals: impl Iterator<Item = (TextClient, Self)>,
     ) -> io::Result<Self> {
+        self.require_capability(
+            host,
+            approvals.filter_map(|(mode, pin)| (mode == client).then_some(pin)),
+        )
+    }
+
+    fn require_capability(
+        self,
+        host: (&str, &str),
+        pins: impl Iterator<Item = Self>,
+    ) -> io::Result<Self> {
         if !strict_target(host)
             .is_some_and(|(target, method)| target == self.target && method == self.method)
         {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        let release = Self::select(
-            approvals.filter_map(|(mode, pin)| (mode == client).then_some(pin)),
-            host,
-            &self.version,
-            &self.target,
-            &self.method,
-            false,
-        )?;
+        let release = Self::select(pins, host, &self.version, &self.target, &self.method, false)?;
         if self != release {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
@@ -315,6 +332,46 @@ fn owner_table_requires_one_exact_independent_release() {
     let mut malformed = Approved::fixture();
     malformed.source.clear();
     assert!(select(vec![Approved::fixture(), malformed]).is_err());
+}
+
+#[cfg(feature = "gateway-http")]
+#[test]
+fn comparison_requires_independent_matching_strict_release() {
+    let linux = ("linux", "x86_64");
+    let pin = Approved::fixture;
+    assert!(Approved::comparisons().next().is_none());
+    assert!(Approved::for_comparison("v1.2.3", "linux-x64-cpu", &Method::Namespace).is_err());
+    assert!(
+        pin()
+            .require_capability(linux, Approved::comparisons())
+            .is_err()
+    );
+    assert!(
+        pin()
+            .require_capability(linux, [pin(), pin()].into_iter())
+            .is_err()
+    );
+    let mut changed = pin();
+    changed.manifest = "a".repeat(64);
+    assert!(
+        pin()
+            .require_capability(linux, std::iter::once(changed))
+            .is_err()
+    );
+    let gpu = || Approved {
+        target: "linux-x64-cuda".into(),
+        ..pin()
+    };
+    assert!(
+        gpu()
+            .require_capability(linux, std::iter::once(gpu()))
+            .is_err()
+    );
+    assert!(
+        pin()
+            .require_capability(linux, std::iter::once(pin()))
+            .is_ok_and(|p| p.preflight(&fixture_candidate(), linux, false))
+    );
 }
 
 #[cfg(feature = "gateway-http")]

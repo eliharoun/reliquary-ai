@@ -24,7 +24,7 @@ fn stamp(dir: &Directory, name: &str) -> Result<Option<Stamp>> {
         .transpose()
 }
 
-fn policy(cx: &Context, v: &Vault, local: &Directory, model: &str) -> Result<String> {
+pub(super) fn policy(cx: &Context, v: &Vault, local: &Directory, model: &str) -> Result<String> {
     if !cx.offline || cx.kit.is_some() || !matches!(cx.caller.as_str(), "cli" | "desktop") {
         return Err(Fault::Restricted);
     }
@@ -54,14 +54,14 @@ fn policy(cx: &Context, v: &Vault, local: &Directory, model: &str) -> Result<Str
     Ok(observed)
 }
 
-fn baseline(v: &Vault, local: &Directory, model: &str) -> Result<String> {
+pub(super) fn baseline(v: &Vault, local: &Directory, model: &str) -> Result<String> {
     digest(&(
         stamp(&v.state, &format!("{model}.json"))?,
         stamp(local, &format!("{}-{model}.runs", v.id))?,
     ))
 }
 
-fn combined_space<const N: usize>(volumes: [(u64, u64, u64); N]) -> Result<()> {
+pub(super) fn combined_space<const N: usize>(volumes: [(u64, u64, u64); N]) -> Result<()> {
     for (device, _, free_bytes) in volumes {
         let needed_bytes = volumes
             .iter()

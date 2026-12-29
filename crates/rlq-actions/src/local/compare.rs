@@ -1,8 +1,12 @@
 //! Comparison input is data. The host supplies a separately qualified runner.
 use super::*;
 pub(super) mod delivery;
+#[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+mod execution;
 #[cfg(test)]
 mod handoff;
+#[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+pub use execution::comparison_worker;
 mod judge;
 #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
 mod supervised;

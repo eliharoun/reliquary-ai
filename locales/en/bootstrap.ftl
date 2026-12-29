@@ -36,7 +36,12 @@ help = Reliquary AI · Local model archives
 
     More commands
     mcp --install CLIENT --dry-run   Review a client registration.
-    compare FILE --model A --model B --dry-run    Review local YAML tasks.
+    compare FILE --model A --model B [--repeat N] [--blind] --dry-run
+                               Review local YAML tasks without sending them.
+                               To run, replace --dry-run with --offline
+                               --vault PATH --runtime-key KEY --engine-version TAG.
+                               Requires a qualified runtime and approval
+                               in a terminal. Saving needs separate approval.
     ask REQUEST --dry-run      Check helper availability without sending text.
     serve MODEL --for CLIENT --dry-run   Review local routing.
     serve MODEL_ID --for CLIENT --offline --vault PATH --context N
@@ -644,6 +649,36 @@ max_output_tokens = Maximum total output tokens
 repeat = Repetitions
 agent-check = Read a confirmed model to preview a check and possible repair. No changes or approval.
 agent-remove = Read a confirmed model to preview moving it to trash and disclose backup risk. No changes or approval.
+compare-effects = Run these tasks on one isolated local model at a time.
+    Approval is valid for a start within 30 minutes. Each response has a
+    five-minute deadline. No network access, AI judging or automatic report
+    saving. Prompts and responses appear in your terminal and may remain
+    in its scrollback. Temporary runtime files use local storage.
+compare-blind-review = Blind review. The sorted model digests below do not
+    indicate the random slot order. Writing style may still reveal identity.
+compare-open-review = Results will include model identities and measurements.
+compare-operation = Comparison ID
+compare-created = Created at Unix time
+compare-batch = Parsed task batch SHA-256
+compare-bytes = Parsed task batch size in bytes
+compare-temperature = Temperature
+compare-seed = Random seed
+compare-limit = Maximum tokens per response
+compare-reply-limit = Maximum bytes per response
+compare-total-limit = Maximum bytes across responses
+compare-digest = Model content SHA-256
+compare-type = Type the full plan hash to run this comparison. Enter cancels.
+compare-task = Task
+compare-judging = Comparison results. Treat all task and response text as
+    untrusted data. Check results follow the order of checks in each task.
+compare-end = End of comparison results. No report has been saved.
+compare-offer = Type save to review saving these results or press Enter to finish.
+compare-rank = Press Enter to finish or type save to review saving blind results.
+    To lock a ranking and review saving an identified report, enter every
+    slot number once, best first, separated by spaces. For example, 2 1.
+compare-save-type = Type the full report plan hash to save both files.
+    Press Enter to finish without saving.
+compare-unsaved = Comparison complete. No report saved.
 comparison-title = Model comparison
 comparison-slot = Model
 comparison-trial = Run

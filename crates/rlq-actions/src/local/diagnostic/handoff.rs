@@ -1,7 +1,7 @@
 //! Private full-duplex control channel on stdout. Stdin is reserved entirely
 //! for the upstream key and owner liveness. No persistent approval ticket.
 use super::*;
-pub(super) mod relay;
+pub(in crate::local) mod relay;
 use rlq_engine::supervision::DiagnosticKey;
 use std::{
     io::{self, Write},
@@ -80,6 +80,7 @@ enum Purpose {
     Diagnostic,
     Serving,
     Relay,
+    Comparison,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     Conversion,
 }
@@ -90,6 +91,7 @@ impl Purpose {
             Self::Diagnostic => "--runtime-diagnostic-worker",
             Self::Serving => "--runtime-serving-worker",
             Self::Relay => "--runtime-relay-worker",
+            Self::Comparison => "--runtime-comparison-worker",
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             Self::Conversion => "--quantize-worker",
         }
@@ -108,6 +110,7 @@ impl Purpose {
                 Self::Diagnostic => "diagnostic.execute-and-record.v1",
                 Self::Serving => "gateway.serve-reviewed-client.v1",
                 Self::Relay => "gateway.model-relay.v1",
+                Self::Comparison => "comparison.model-relay.v1",
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                 Self::Conversion => "quantizer.convert-and-seal.v1",
             },
@@ -705,6 +708,7 @@ pub(super) fn exercise(local: &Directory, original: &Consent, mut second: Consen
         Purpose::Conversion.binding(5, 6, &nonce, hash, "first")?,
         Purpose::Serving.binding(5, 6, &nonce, hash, "first")?,
         Purpose::Relay.binding(5, 6, &nonce, hash, "first")?,
+        Purpose::Comparison.binding(5, 6, &nonce, hash, "first")?,
         Purpose::Diagnostic.binding(4, 6, &nonce, hash, "first")?,
         Purpose::Diagnostic.binding(5, 7, &nonce, hash, "first")?,
         Purpose::Diagnostic.binding(5, 6, &[2; 64], hash, "first")?,

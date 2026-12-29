@@ -1,4 +1,6 @@
 #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+mod comparison;
+#[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
 mod diagnostic;
 mod resume;
 #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
@@ -561,8 +563,31 @@ fn conversion_consent(hash: &str, ask: impl FnOnce(&str) -> Result<String>) -> R
     Ok(answer)
 }
 
+fn comparison_unavailable() -> (u8, Value) {
+    (
+        6,
+        json!({"schema":1,"action":"compare","ok":false,"error":{"code":"COMPARISON_UNAVAILABLE","message":t("compare-preview"),"safe":t("safe"),"next":["rlq engines list"]},"warnings":[]}),
+    )
+}
+
 pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8, Value)> {
     let interactive = !o.json && io::stdin().is_terminal() && io::stderr().is_terminal();
+    // Never consume a stored approval or read a prompt from a pipe for execution.
+    if !o.dry_run
+        && matches!(
+            &o.command,
+            Some(Cmd::Compare {
+                runtime_key: Some(_),
+                ..
+            })
+        )
+    {
+        *action = "compare";
+        #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+        return comparison::run(o, interactive);
+        #[cfg(not(all(feature = "https", any(target_os = "macos", target_os = "linux"))))]
+        return Ok(comparison_unavailable());
+    }
     // Both reviews require a live terminal. Reject saved plans before reading stdin.
     if let Some(Cmd::Shrink {
         size_with_matrix,
@@ -1054,10 +1079,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             if o.dry_run {
                 return Ok((0, success("compare", view, &[])));
             }
-            return Ok((
-                6,
-                json!({"schema":1,"action":"compare","ok":false,"error":{"code":"COMPARISON_UNAVAILABLE","message":t("compare-preview"),"safe":t("safe"),"next":["rlq engines list"]},"warnings":[]}),
-            ));
+            return Ok(comparison_unavailable());
         }
         Some(Cmd::Ask {
             prompt,

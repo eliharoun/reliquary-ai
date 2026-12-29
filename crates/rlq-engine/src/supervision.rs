@@ -40,6 +40,7 @@ pub use session::{Session, SessionEnd};
 mod readiness;
 #[cfg(feature = "gateway-http")]
 struct Scope {
+    comparison_only: bool,
     recording: Option<generation::Recording>,
     model: String,
     routes: Vec<String>,
@@ -120,7 +121,10 @@ mod prepare;
 #[cfg(target_os = "linux")]
 use namespace::native::Boundary;
 #[cfg(feature = "gateway-http")]
-pub use prepare::{ClientLaunch, OfflineDiagnostic, ReviewedClient, ReviewedDiagnostic};
+pub use prepare::{
+    ClientLaunch, ComparisonLaunch, OfflineDiagnostic, ReviewedClient, ReviewedComparison,
+    ReviewedDiagnostic,
+};
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "gateway-http"))]
 mod ollama;
@@ -637,6 +641,7 @@ impl Watcher {
             evidence,
             #[cfg(feature = "gateway-http")]
             scope: Scope {
+                comparison_only: false,
                 model: spec.inputs.alias().to_owned(),
                 recording: None,
                 routes: spec.routes,

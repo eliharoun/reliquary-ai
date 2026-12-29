@@ -135,7 +135,22 @@ pub(super) async fn exercise(mut job: Job) -> Test {
     crate::supervision::comparison::tests::exchange(&mut job)
         .await
         .map_err(|_| "comparison exchange")?;
-    let job = Arc::new(job);
+    // Even a matching credential and permitted route cannot turn comparison
+    // authority into client serving traffic.
+    job.scope.comparison_only = true;
+    let mut job = Arc::new(job);
+    let call = Dispatch {
+        route: "/v1/chat/completions",
+        upstream_key: job.credential.as_ref().ok_or("credential")?.key.as_str(),
+        body: Some(
+            serde_json::json!({"model":"demo","messages":[{"role":"user","content":"never forward"}]}),
+        ),
+    };
+    assert!(matches!(job.forward(call).await, Err(Denied::Forbidden)));
+    Arc::get_mut(&mut job)
+        .ok_or("active")?
+        .scope
+        .comparison_only = false;
     let key = &job.credential.as_ref().ok_or("credential")?.key;
     let call = |mode: &str| Dispatch {
         route: "/v1/completions",

@@ -80,6 +80,23 @@ The preview reads prompts in memory. The gallery receives counts and settings wi
 
 Choose 2–8 distinct models, 1–10 repetitions and up to 100 tasks in a file no larger than 256 KiB. Keep the total at or below 1,000 responses. The CLI equivalent is in the table below.
 
+### What happens after preview
+
+**This build can preview a batch. No bundled runtime is approved to execute it yet.** A signed inventory match alone will still give you “No prompts were sent.” You can keep your YAML and reuse it once a compatible runtime is approved.
+
+The offline CLI has a separate review for execution. With an approved runtime in the local cache, replace the example vault path, names, public key and version, then run from an interactive terminal.
+
+```sh
+rlq --offline --vault /path/to/registered-vault compare tasks.yaml \
+  --model first --model second --repeat 2 --blind \
+  --runtime-key ed25519:PUBLIC_KEY --engine-version v1.2.3
+```
+
+1. Check the selected vault, model and runtime digests, task batch, settings and limits. Enter the displayed hash within 30 minutes to start. Press Enter to cancel. The CLI rejects automated confirmation.
+2. Each model receives the same tasks in order. Prompts and responses appear in terminal scrollback. Use a private terminal. Blind mode hides identifying metadata, but an answer may still give away its source.
+3. Press Enter to finish without saving. Type `save` to review saving the displayed results. For a blind run, you can instead rank every slot from best to worst, such as `2 1`. This prepares an **identified** report that includes the ranking.
+4. Review the destination. Saving the private JSON and HTML files requires the second hash. The files include prompts and replies. Press Enter to skip saving.
+
 ## Planning commands
 
 | Command | Current behaviour |

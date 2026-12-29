@@ -2,7 +2,7 @@
 //! the engine relay. The sole pipe writer remains with the owner until stop.
 use super::{channel as fault, *};
 
-pub(in crate::local::diagnostic) struct Handle {
+pub(in crate::local) struct Handle {
     child: Child,
     failed: bool,
     reaped: bool,
@@ -17,7 +17,7 @@ impl Handle {
         }
     }
 
-    pub(in crate::local::diagnostic) fn live(&mut self) -> bool {
+    pub(in crate::local) fn live(&mut self) -> bool {
         if self.failed || self.reaped || self.child.stdin.is_none() {
             return false;
         }
@@ -37,11 +37,11 @@ impl Handle {
         }
     }
 
-    pub(in crate::local::diagnostic) fn cancel(&mut self) {
+    pub(in crate::local) fn cancel(&mut self) {
         drop(self.child.stdin.take());
     }
 
-    pub(in crate::local::diagnostic) fn stop(&mut self) -> Result<()> {
+    pub(in crate::local) fn stop(&mut self) -> Result<()> {
         self.cancel();
         if !self.reaped {
             match self.child.wait() {
@@ -169,7 +169,55 @@ pub(in crate::local::diagnostic) fn open(
     live: &dyn Fn() -> bool,
     confirm: impl Fn() -> Result<()>,
 ) -> Result<(UnixStream, Handle)> {
-    offline_policy(cx, hash)?;
+    open_for(
+        Grant {
+            purpose: Purpose::Relay,
+            cx,
+            signer,
+            hash,
+        },
+        request,
+        live,
+        confirm,
+    )
+}
+
+pub(in crate::local) fn open_comparison(
+    cx: &Context,
+    signer: &str,
+    hash: &str,
+    request: &impl serde::Serialize,
+    live: &dyn Fn() -> bool,
+    confirm: impl Fn() -> Result<()>,
+) -> Result<(UnixStream, Handle)> {
+    open_for(
+        Grant {
+            purpose: Purpose::Comparison,
+            cx,
+            signer,
+            hash,
+        },
+        request,
+        live,
+        confirm,
+    )
+}
+
+fn relay_policy(purpose: Purpose, cx: &Context, hash: &str) -> Result<()> {
+    match purpose {
+        Purpose::Relay => offline_policy(cx, hash),
+        Purpose::Comparison if cx.caller == "cli" => offline_policy(cx, hash),
+        _ => Err(Fault::Restricted),
+    }
+}
+
+fn open_for(
+    grant: Grant<'_>,
+    request: &impl serde::Serialize,
+    live: &dyn Fn() -> bool,
+    confirm: impl Fn() -> Result<()>,
+) -> Result<(UnixStream, Handle)> {
+    relay_policy(grant.purpose, grant.cx, grant.hash)?;
     if !live() {
         return Err(Fault::Cancelled);
     }
@@ -183,7 +231,7 @@ pub(in crate::local::diagnostic) fn open(
         return Err(Fault::Cancelled);
     }
     let child = Command::new(executable)
-        .arg(Purpose::Relay.switch())
+        .arg(grant.purpose.switch())
         .env_clear()
         .env("RELIQUARY_OFFLINE", "1")
         .current_dir("/")
@@ -200,16 +248,7 @@ pub(in crate::local::diagnostic) fn open(
         live,
         started: Instant::now(),
     }
-    .prove(
-        Grant {
-            purpose: Purpose::Relay,
-            cx,
-            signer,
-            hash,
-        },
-        request,
-        confirm,
-    );
+    .prove(grant, request, confirm);
     if let Err(error) = result {
         handle.cancel();
         let _ = socket.shutdown(Shutdown::Both);
@@ -218,19 +257,39 @@ pub(in crate::local::diagnostic) fn open(
     Ok((socket, handle))
 }
 
-pub(in crate::local::diagnostic) fn channel<Q: serde::de::DeserializeOwned>()
--> Result<(UnixStream, Q)> {
+pub(in crate::local) fn channel<Q: serde::de::DeserializeOwned>() -> Result<(UnixStream, Q)> {
     serving_channel()
 }
 
 pub(in crate::local::diagnostic) fn authenticate(
+    socket: UnixStream,
+    cx: &Context,
+    signer: &str,
+    parent: u32,
+    hash: &str,
+) -> Result<Watcher> {
+    authenticate_for(Purpose::Relay, socket, cx, signer, parent, hash)
+}
+
+pub(in crate::local) fn authenticate_comparison(
+    socket: UnixStream,
+    cx: &Context,
+    signer: &str,
+    parent: u32,
+    hash: &str,
+) -> Result<Watcher> {
+    authenticate_for(Purpose::Comparison, socket, cx, signer, parent, hash)
+}
+
+fn authenticate_for(
+    purpose: Purpose,
     mut socket: UnixStream,
     cx: &Context,
     signer: &str,
     parent: u32,
     hash: &str,
 ) -> Result<Watcher> {
-    offline_policy(cx, hash)?;
+    relay_policy(purpose, cx, hash)?;
     socket
         .set_read_timeout(Some(Duration::from_secs(300)))
         .map_err(fault)?;
@@ -248,7 +307,7 @@ pub(in crate::local::diagnostic) fn authenticate(
     socket.set_write_timeout(None).map_err(fault)?;
     drop(socket);
     let watcher = Watcher::arm(parent).map_err(fault)?;
-    let bound = Purpose::Relay.binding(
+    let bound = purpose.binding(
         parent,
         process::id(),
         nonce,
@@ -260,6 +319,57 @@ pub(in crate::local::diagnostic) fn authenticate(
         .verify_diagnostic(signer, &bound, &proof)?;
     watcher.ensure_owner().map_err(fault)?;
     Ok(watcher)
+}
+
+#[test]
+fn comparison_requires_offline_cli_and_separate_purpose() -> Result<()> {
+    let hash = records::digest(b"offline comparison");
+    let mut session = DiagnosticSession::create().map_err(|_| Fault::Storage)?;
+    let mut cx = Context::new(
+        session.path().join("work"),
+        session.path().join("vault"),
+        true,
+    )?;
+    assert_eq!(Purpose::Comparison.switch(), "--runtime-comparison-worker");
+    let binding = |purpose: Purpose| purpose.binding(5, 6, &[2; 64], &hash, "key");
+    for other in [
+        Purpose::Relay,
+        Purpose::Serving,
+        Purpose::Diagnostic,
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        Purpose::Conversion,
+    ] {
+        assert_ne!(other.switch(), Purpose::Comparison.switch());
+        assert_ne!(binding(other)?, binding(Purpose::Comparison)?);
+    }
+    // The owner and worker must reject the same callers before spawning
+    // or sending a challenge. A cancelled owner never starts a child.
+    let refused = |cx: &Context| -> Result<()> {
+        assert!(matches!(
+            open_comparison(cx, "unused", &hash, &(), &|| false, || Ok(())),
+            Err(Fault::Restricted)
+        ));
+        let (a, _b) = UnixStream::pair().map_err(fault)?;
+        assert!(matches!(
+            authenticate_comparison(a, cx, "unused", process::id(), &hash),
+            Err(Fault::Restricted)
+        ));
+        Ok(())
+    };
+    assert!(matches!(
+        open_comparison(&cx, "unused", &hash, &(), &|| false, || Ok(())),
+        Err(Fault::Cancelled)
+    ));
+    cx.caller = "desktop".into();
+    relay_policy(Purpose::Relay, &cx, &hash)?;
+    refused(&cx)?;
+    cx.caller = "cli".into();
+    cx.offline = false;
+    refused(&cx)?;
+    cx.offline = true;
+    cx.kit = Some((session.path().join("kit"), "unused".into()));
+    refused(&cx)?;
+    session.remove().map_err(|_| Fault::Storage)
 }
 
 #[test]
@@ -276,8 +386,15 @@ fn relay_private_channel() -> std::result::Result<(), Box<dyn std::error::Error>
         }
         let cx = Context::new(home.clone(), home.with_file_name("vault"), true)
             .map_err(|f| format!("{f:?}"))?;
-        let authorization = authenticate(socket, &cx, &signer, parent, &hash);
-        if case == "cross-purpose" {
+        let authorization = if matches!(case.as_str(), "comparison" | "relay-to-comparison") {
+            authenticate_comparison(socket, &cx, &signer, parent, &hash)
+        } else {
+            authenticate(socket, &cx, &signer, parent, &hash)
+        };
+        if matches!(
+            case.as_str(),
+            "cross-purpose" | "relay-to-comparison" | "comparison-to-relay"
+        ) {
             assert!(authorization.is_err());
             control()
                 .map_err(|f| format!("{f:?}"))?
@@ -303,7 +420,15 @@ fn relay_private_channel() -> std::result::Result<(), Box<dyn std::error::Error>
     let signer = Directory::absolute(&home)?.identity_key(true)?.public_key();
     let cx = Context::new(home.clone(), home.with_file_name("vault"), true)
         .map_err(|f| format!("{f:?}"))?;
-    for case in ["valid", "stalled", "cross-purpose", "failed"] {
+    for case in [
+        "valid",
+        "stalled",
+        "cross-purpose",
+        "failed",
+        "comparison",
+        "relay-to-comparison",
+        "comparison-to-relay",
+    ] {
         let (mut socket, peer) = UnixStream::pair()?;
         socket.set_read_timeout(Some(Duration::from_secs(10)))?;
         let mut handle = Handle::new(
@@ -324,10 +449,10 @@ fn relay_private_channel() -> std::result::Result<(), Box<dyn std::error::Error>
         let start = Instant::now();
         let live = || case != "stalled" || start.elapsed() < Duration::from_millis(200);
         let checks = std::cell::Cell::new(0);
-        let purpose = if case == "cross-purpose" {
-            Purpose::Serving
-        } else {
-            Purpose::Relay
+        let purpose = match case {
+            "cross-purpose" => Purpose::Serving,
+            "comparison" | "comparison-to-relay" => Purpose::Comparison,
+            _ => Purpose::Relay,
         };
         let result = Handshake {
             socket: &socket,
@@ -355,7 +480,10 @@ fn relay_private_channel() -> std::result::Result<(), Box<dyn std::error::Error>
             assert_eq!(checks.get(), 0);
             assert_eq!(handle.stop(), Ok(()));
             assert!(start.elapsed() < Duration::from_secs(3));
-        } else if case == "cross-purpose" {
+        } else if matches!(
+            case,
+            "cross-purpose" | "relay-to-comparison" | "comparison-to-relay"
+        ) {
             // The child must refuse the otherwise valid signature before
             // accepting any relay bytes.
             assert_eq!(checks.get(), 2);
@@ -375,7 +503,7 @@ fn relay_private_channel() -> std::result::Result<(), Box<dyn std::error::Error>
             handle.cancel();
             assert!(!handle.live());
             for _ in 0..2 {
-                assert_eq!(handle.stop().is_ok(), case == "valid");
+                assert_eq!(handle.stop().is_ok(), case != "failed");
             }
         }
         assert!(!handle.live());

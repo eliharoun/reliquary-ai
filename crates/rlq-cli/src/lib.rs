@@ -3065,6 +3065,13 @@ fn run_cli() -> ExitCode {
     {
         return ExitCode::from(rlq_actions::relay_worker(false));
     }
+    #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from("--runtime-comparison-worker")])
+    {
+        return ExitCode::from(rlq_actions::comparison_worker());
+    }
     let help = if cfg!(windows) {
         "help-windows"
     } else {

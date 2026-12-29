@@ -24,7 +24,8 @@ impl Session {
         path: &Path,
         vault: Vault,
     ) -> io::Result<(Self, PathBuf)> {
-        if !job.ready
+        if job.scope.comparison_only
+            || !job.ready
             || job.scope.routes.is_empty()
             || job.alive().is_err()
             || job.assets.generation.verify_vault(&vault, path).is_err()

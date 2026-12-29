@@ -54,6 +54,8 @@ struct EngineApproval<'a> {
 }
 
 mod preferences;
+#[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+pub use compare::comparison_worker;
 pub use preferences::settings;
 mod compare;
 pub use compare::{Comparison, Measurement, Reports, Runner, Settings, Tasks};

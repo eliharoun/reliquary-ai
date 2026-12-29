@@ -195,7 +195,7 @@ impl ReviewedDiagnostic {
             .map(OfflineDiagnostic)
     }
 
-    // Private to the two sealed review paths. Neither public API accepts routes.
+    // Private to the sealed review paths. Neither public API accepts routes.
     fn prepare(self, session: &Path, route: &'static str) -> io::Result<Launch> {
         let dirs = SessionDirs::capture(session)?;
         self.verify()?;
@@ -220,6 +220,79 @@ impl ReviewedDiagnostic {
         };
         spec.prepared.as_ref().ok_or(DENY)?.verify(&spec)?;
         Ok(spec)
+    }
+}
+
+/// A timed comparison needs a separate owner grant even when the identical
+/// signed build and model are already eligible for the fixed diagnostic.
+pub struct ReviewedComparison(ReviewedDiagnostic);
+pub struct ComparisonLaunch(Launch);
+
+impl ReviewedComparison {
+    pub fn review(
+        inputs: SelectedInputs,
+        profile: &Path,
+        version: &str,
+        key: &str,
+    ) -> io::Result<Self> {
+        if cfg!(target_os = "linux") && sysinfo::System::distribution_id() != "ubuntu" {
+            return Err(DENY.into());
+        }
+        let (target, method) =
+            owner_release::strict_target((std::env::consts::OS, std::env::consts::ARCH))
+                .ok_or(DENY)?;
+        let release = Approved::for_comparison(version, target, &method)?;
+        ReviewedDiagnostic::review_with(inputs, profile, version, key, target, release).map(Self)
+    }
+
+    pub fn candidate(&self) -> &crate::release::Candidate {
+        self.0.candidate()
+    }
+
+    pub fn verify(&self) -> io::Result<()> {
+        self.0.verify()
+    }
+
+    pub fn bind(self, session: &Path) -> io::Result<ComparisonLaunch> {
+        self.0
+            .prepare(session, comparison::ROUTE)
+            .map(ComparisonLaunch)
+    }
+
+    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+    pub(in crate::supervision) fn fixture(verified: ReviewedDiagnostic) -> Self {
+        Self(verified)
+    }
+}
+
+impl ComparisonLaunch {
+    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+    pub(in crate::supervision) fn into_launch(self) -> Launch {
+        self.0
+    }
+
+    /// Blocking watcher entry point. Spawn with standard descriptors only,
+    /// then drive authenticated readiness before accepting comparison prompts.
+    pub fn start(self, watcher: Watcher, content: &str) -> io::Result<Job> {
+        if tokio::runtime::Handle::try_current().is_ok()
+            || !valid_key(content.as_bytes())
+            || !self.0.application_offline
+            || self.0.routes.as_slice() != [comparison::ROUTE]
+        {
+            return Err(DENY.into());
+        }
+        watcher.ensure_owner()?;
+        let mut job = watcher.spawn(self.0)?;
+        job.scope.comparison_only = true;
+        let job = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(job.wait_ready())
+            .map_err(|_| DENY)?;
+        // Rechecks enforced isolation, offline scope, live owner, socket,
+        // model content and the verified runtime cache after readiness.
+        job.comparison_identity(content).map_err(|_| DENY)?;
+        Ok(job)
     }
 }
 

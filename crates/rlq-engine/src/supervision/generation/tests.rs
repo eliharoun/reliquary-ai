@@ -301,6 +301,27 @@ print(key,cache)
     // listener, issue an access file or run any of the fixture programs.
     let before_clients = home.entries()?;
     let session_entries = session_dir.entries()?;
+    // The inert build is signed but has no production comparison grant.
+    assert!(ReviewedComparison::review(select()?.0, &state, version, key).is_err());
+    let comparison = || -> Result<ReviewedComparison, Box<dyn std::error::Error>> {
+        Ok(ReviewedComparison::fixture(request(approve(
+            server.clone(),
+        ))?))
+    };
+    let reviewed_comparison = comparison()?;
+    reviewed_comparison.verify()?;
+    assert_eq!(reviewed_comparison.candidate().manifest_sha256, manifest);
+    let comparison_launch = reviewed_comparison.bind(&session)?.into_launch();
+    assert!(comparison_launch.application_offline);
+    assert_eq!(comparison_launch.routes, ["/v1/chat/completions"]);
+    comparison_launch
+        .prepared
+        .as_ref()
+        .ok_or("comparison preparation")?
+        .verify(&comparison_launch)?;
+    let stale_comparison = comparison()?;
+    assert_eq!(home.entries()?, before_clients);
+    assert_eq!(session_dir.entries()?, session_entries);
     let mut stale_clients = Vec::new();
     for (protocol, route) in [
         (TextClient::Codex, "/v1/responses"),
@@ -410,6 +431,8 @@ print(key,cache)
     assert!(binding.verify(&spec).is_err());
     assert!(stale_review.verify().is_err());
     assert!(stale_review.bind(&session).is_err());
+    assert!(stale_comparison.verify().is_err());
+    assert!(stale_comparison.bind(&session).is_err());
     for client in stale_clients {
         assert!(client.verify().is_err());
         assert!(client.bind(&session).is_err());

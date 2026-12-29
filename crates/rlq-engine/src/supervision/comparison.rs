@@ -12,7 +12,7 @@ use tokio::time::Instant as Clock;
 
 #[cfg(test)]
 pub(super) mod tests;
-const ROUTE: &str = "/v1/chat/completions";
+pub(super) const ROUTE: &str = "/v1/chat/completions";
 const MAX_TEXT: usize = 65536;
 
 pub struct Turn {
@@ -210,10 +210,12 @@ impl Transcript {
 
 impl Job {
     pub fn comparison_identity(&self, content: &str) -> Result<&str, Denied> {
-        if !self.ready
+        if !self.scope.comparison_only
+            || !self.ready
+            || !self.evidence.private_ipc
             || !self.evidence.application_offline
             || self.evidence.protection() != crate::isolation::Protection::Enforced
-            || !self.scope.routes.iter().any(|r| r == ROUTE)
+            || self.scope.routes.as_slice() != [ROUTE]
         {
             return Err(Denied::Forbidden);
         }

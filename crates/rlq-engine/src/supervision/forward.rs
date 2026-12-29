@@ -13,7 +13,10 @@ impl Job {
     pub async fn forward(self: &Arc<Self>, call: Dispatch<'_>) -> Result<Reply, Denied> {
         use Denied::*;
         let key = &self.credential.as_ref().ok_or(Unavailable)?.key;
-        if !self.ready || !bool::from(key.as_bytes().ct_eq(call.upstream_key.as_bytes())) {
+        if self.scope.comparison_only
+            || !self.ready
+            || !bool::from(key.as_bytes().ct_eq(call.upstream_key.as_bytes()))
+        {
             return Err(Forbidden);
         }
         if !self.scope.routes.iter().any(|r| r == call.route) {

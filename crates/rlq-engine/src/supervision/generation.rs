@@ -214,7 +214,8 @@ pub struct PendingChat {
 
 impl Job {
     pub(super) async fn finish_chat(mut self) -> Result<PendingChat, Denied> {
-        if !self.ready
+        if self.scope.comparison_only
+            || !self.ready
             || !self.evidence.application_offline
             || self.evidence.protection() != crate::isolation::Protection::Enforced
             || self.scope.routes.as_slice() != [ROUTE]
