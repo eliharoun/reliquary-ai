@@ -311,7 +311,14 @@ impl Context {
     }
 
     pub(super) fn validate_runtime_review(&self, key: &str, pin: Option<&str>) -> Result<()> {
-        if self.caller != "cli" || pin.is_some_and(|p| !rlq_engine::release::stable_tag(p)) {
+        if self.caller != "cli" {
+            return Err(Fault::Invalid);
+        }
+        Self::validate_runtime_key(key, pin)
+    }
+
+    fn validate_runtime_key(key: &str, pin: Option<&str>) -> Result<()> {
+        if pin.is_some_and(|p| !rlq_engine::release::stable_tag(p)) {
             return Err(Fault::Invalid);
         }
         records::public(key).map_err(|_| Fault::UnknownIdentity)?;
@@ -441,7 +448,11 @@ impl Context {
     }
 
     pub fn drill_with_runtime(&self, key: &str, pin: Option<&str>) -> Result<Drill> {
-        self.validate_runtime_review(key, pin)?;
+        // Only the offline drill accepts a one-time desktop verification key.
+        if !matches!(self.caller.as_str(), "cli" | "desktop") {
+            return Err(Fault::Invalid);
+        }
+        Self::validate_runtime_key(key, pin)?;
         self.inspect_drill(Some((key, pin)))
     }
 

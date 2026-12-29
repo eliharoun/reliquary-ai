@@ -171,6 +171,10 @@ async function request(op, fields = {}, text = w.working, edit) {
     }
     const reply = await window.webkit.messageHandlers.library.postMessage({ op, ...fields })
     if (reply.error) {
+      if (op === 'drill' && edit && ['INVALID_INPUT', 'IDENTITY_UNCONFIRMED'].includes(reply.error)) {
+        edit()
+        return
+      }
       if (op === 'fit' && edit && reply.error === 'INVALID_INPUT') {
         edit(reply.context_exceeded)
         return

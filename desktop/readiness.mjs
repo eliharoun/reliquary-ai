@@ -85,3 +85,70 @@ function fitResult(row, names) {
   if (other) section.append(fact(w.suggestModel, names.get(other.model_id) || other.name))
   return section
 }
+
+function drillReview() {
+  const key = el('input', 'rename runtimeKey')
+  const version = el('input', 'rename runtimeVersion')
+  for (const field of [key, version]) {
+    field.autocomplete = 'off'
+    field.spellcheck = false
+    field.maxLength = 128
+  }
+  const error = el('p', 'error')
+  error.role = 'alert'
+  const options = el(
+    'details', 'runtimeOptions',
+    el('summary', '', w.drillOptional),
+    el('p', 'muted', w.drillTrust),
+    el('label', '', w.runtimeKey, key),
+    el('label', '', w.runtimeVersion, version),
+    error,
+  )
+  function show() {
+    sheet(w.drill, fact(w.drive, driveInfo(active)), el('p', '', w.drillScope),
+      options, actions(close(), primary(w.drillStart, start)))
+  }
+  function invalid() {
+    show()
+    options.open = true
+    error.textContent = w.runtimeInvalid
+    key.focus()
+  }
+  async function start() {
+    const fields = {}
+    if (key.value.trim()) fields.key = key.value.trim()
+    if (version.value.trim()) fields.version = version.value.trim()
+    if (fields.version && !fields.key) return invalid()
+    error.textContent = ''
+    const report = await request('drill', fields, w.drillWorking, invalid)
+    if (!report) return
+    const names = new Map(collection.models.map((m) => [m.id, m.name]))
+    const rows = report.outcomes.map((row) => {
+      const status = w['drill_' + row.status] || w.unknown
+      const failed = ['failed_verification', 'runtime_verification_failed', 'identity_unconfirmed'].includes(row.status)
+      const item = el(
+        'section', 'workItem drillRow',
+        el('h3', '', safe(names.get(row.model_id) || row.model_id || w.unknown)),
+        row.model_id ? fact(w.identity, row.model_id) : null,
+        failed ? warning(status) : el('p', '', status),
+        row.inputs ? fact(w.fitContext, row.inputs.context) : null,
+        row.runtime ? fact(w.runtimeChecked, row.runtime.version) : null,
+      )
+      const read = row.drive_read
+      if (read) {
+        item.append(fact(w.drillSpeed, bytes(read.bytes_per_second)))
+        if (read.below_threshold) {
+          item.append(fact(w.localRequired, bytes(read.required_local_bytes)))
+          if (read.local_shortfall_bytes) item.append(fact(w.shortfall, bytes(read.local_shortfall_bytes)))
+        }
+      }
+      return item
+    })
+    sheet(w.drillResults, fact(w.drive, driveInfo(active)),
+      warning(w.drillPending),
+      fields.key ? null : el('p', 'muted', w.drillSkipped),
+      fact(w.drillKit, w['kit_' + report.recovery_kit] || w.unknown),
+      ...rows, raw(w.technical, report), actions(close(), button(w.adjust, show)))
+  }
+  show()
+}

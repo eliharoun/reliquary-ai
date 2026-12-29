@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.9 • Inspect offline readiness and optional signed runtimes in the gallery · 29 December 2026
+
+D551 passed the native five-model report and protocol checks with mixed damage, missing and invalid keys, version validation, signed selection and unchanged files. No generation or isolation proof. See [Runtime checks](guides/RUNTIMES.md).
+
 ## 2.7 • Check LM Studio loaded metadata with explicit terminal consent · 29 December 2026
 
 D550 passed the synthetic LM Studio loaded-list and provider review tests, including offline refusal, ambiguous listing rejection, changed inputs and no POST. No live provider qualification. See [Integrations](guides/INTEGRATIONS.md).

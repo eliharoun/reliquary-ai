@@ -48,6 +48,10 @@ enum Request {
     Import {
         index: String,
     },
+    Drill {
+        key: Option<String>,
+        version: Option<String>,
+    },
     Fit {
         model: Option<String>,
         on: Option<String>,
@@ -311,6 +315,15 @@ impl Session {
                 let candidate = candidates.get(i).ok_or(Fault::Changed)?;
                 let review = DesktopReview::import_candidate(self.current()?, candidate)?;
                 return self.present(review);
+            }
+            Request::Drill { key, version } => {
+                let cx = self.current()?;
+                let report = match (key, version) {
+                    (None, None) => cx.drill()?,
+                    (Some(key), pin) => cx.drill_with_runtime(&key, pin.as_deref())?,
+                    _ => return Err(Fault::Invalid),
+                };
+                return Ok(json!(report));
             }
             Request::Fit { model, on, context } => {
                 let cx = self.current()?;

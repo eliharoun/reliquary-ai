@@ -465,6 +465,18 @@ func smoke(_ host: Host) {
     visibleButton('.manageDrive')
     const travel=()=>Array.from(document.querySelectorAll('.driveRow')).find(d=>d.innerText.includes('Travel'))
     travel().querySelector('.manageDrive').click()
+    visibleButton('.drill')
+    click('.drill')
+    click('.runtimeOptions summary')
+    one('.runtimeVersion').value='v1.0.0'
+    click('dialog .primary')
+    if(!one('dialog .error').innerText)throw Error('version without key')
+    one('.runtimeVersion').value=''
+    click('dialog .primary')
+    await wait(()=>document.querySelectorAll('.drillRow').length===5)
+    if(!one('dialog').innerText.includes('Runtime verification skipped'))throw Error('drill trust')
+    click('dialog .actions button')
+    travel().querySelector('.manageDrive').click()
     visibleButton('.fitAll')
     click('.fitAll')
     one('.tokens').value='0'

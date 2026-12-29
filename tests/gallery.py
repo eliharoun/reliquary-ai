@@ -192,6 +192,11 @@ with tempfile.TemporaryDirectory() as tmp:
             dict(path="repair/recovery.bin", status="unverified"),
         ]
         payload.write_bytes(b"bad")
+        mixed = send("drill")
+        assert sorted(row["status"] for row in mixed["outcomes"]) == [
+            "archive_only", "failed_verification"
+        ]
+        assert payload.read_bytes() == b"bad"
         scan = send("inspect", model=model)["scan"]
         assert (
             not scan["repair_candidate"]
@@ -271,6 +276,15 @@ with tempfile.TemporaryDirectory() as tmp:
         assert next(r for r in rows if r["model_id"] == gguf_id)["estimate"]["context"] == 4096
         send("fit", model=gguf_id, context=8192, error="INVALID_INPUT")
         send("fit", on="invalid", error="INVALID_INPUT")
+        from runtime_inventory import KEY
+        send("drill", version="v1.0.0", error="INVALID_INPUT")
+        send("drill", key="bad", error="IDENTITY_UNCONFIRMED")
+        send("drill", key=KEY, version="nightly", error="INVALID_INPUT")
+        report = send("drill", key=KEY, version="v1.0.0")
+        assert report["offline"] and not report["isolation_verified"]
+        assert not report["capability_passes"] and report["recovery_kit"] == "missing"
+        assert len(report["outcomes"]) == 3
+        assert all(not r["execution"] and not r["history"] for r in report["outcomes"])
         assert unchanged == saved_state()
         assert (folder / "model.gguf").read_bytes() == example
         send("import", index="0", error="PLAN_CHANGED")

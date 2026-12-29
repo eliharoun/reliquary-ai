@@ -103,6 +103,10 @@ A match grants no permission to launch the runtime.
 
 ## Check the whole collection offline
 
+In the macOS gallery, open your source vault and choose **Drives → Manage → Check offline readiness**. Choose **Check this vault** to inspect all saved models. Keep the drive attached. The report separates damaged files, incomplete chat inputs, hardware limits and runtime checks. It never runs a model, changes files or grants trust.
+
+To include stored runtimes, expand **Check a stored runtime too** and enter an independently confirmed public key. You can also specify a stable version. Leave both fields blank to skip runtime verification.
+
 ```sh
 rlq check --drill --verify-key KEY
 rlq --json check --drill --verify-key KEY --engine-version v1.2.3
