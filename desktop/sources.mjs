@@ -37,9 +37,9 @@ let offline = true,
   browseQuery = '',
   listing = null
 const onlineOps = new Set(['hub', 'recommend', 'direct', 'search', 'repository', 'browse'])
-function interruptButton() {
+function interruptButton(checking = false) {
   const stop = button(
-    w.stopRequest,
+    checking ? w.stopCheck : w.stopRequest,
     async () => {
       stop.disabled = true
       try {
@@ -125,6 +125,7 @@ function sourcePage(title) {
       ? el('div', 'sourceTools',
           button(w.wishes + ' · ' + collection.wishes.length, wishes, 'link wishes'),
           button(w.planSpace, () => spacePlan(), 'link spacePlan'),
+          button(w.sourceChanges, sourceChanges, 'link sourceChanges'),
         )
       : null,
     alert,
@@ -574,4 +575,67 @@ function pinnedDownload({ repo, revision, files }, destination) {
     )
   }
   show()
+}
+
+function sourceTarget(t) {
+  return el('div', 'sourceTarget',
+    el('strong', '', safe(t.repo)),
+    t.pin ? fact(w.savedPin, t.pin) : el('p', 'muted', w.wishes),
+  )
+}
+function sourceObservation(row) {
+  const state = row.uncertain ? w.sourceUncertain
+    : row.restricted ? w.sourceRestricted
+    : row.pin_available === false ? w.pinUnavailable : w.sourceAvailable
+  return el('section', 'workItem sourceObservation',
+    sourceTarget(row.target),
+    row.changed ? el('p', 'muted', w.sourceChanged) : null,
+    row.uncertain || row.restricted || row.pin_available === false
+      ? warning(state) : el('p', '', state),
+    row.revision ? fact(w.latestRevision, row.revision) : null,
+    row.licence ? fact(w.licence, row.licence) : null,
+  )
+}
+async function sourceChanges() {
+  const history = await request('sourcehistory')
+  if (!history) return
+  const review = primary(w.reviewSources, reviewSources)
+  review.classList.add('checkSources')
+  sheet(w.sourceChanges,
+    el('p', '', format('sourceScope', { drive: label(active) })),
+    offline ? el('p', 'muted', w.offlineSources) : null,
+    actions(close(), offline ? null : review),
+    el('h3', '', w.changeHistory),
+    el('p', 'muted', w.changeHistoryHint),
+    history.length ? null : el('p', '', w.noChanges),
+    ...history.reverse().map(sourceObservation),
+  )
+}
+async function reviewSources() {
+  const p = await request('checksources', {}, w.pending)
+  if (!p) return
+  reviewing = true
+  const approve = primary(w.checkNow, async () => {
+    if (busy || !approve.isConnected) return
+    reviewing = false
+    approve.disabled = true
+    operation = { online: true, checking: true }
+    const out = await request('approve', { hash: p.plan_hash }, w.checkingSources)
+    operation = null
+    if (!out) return
+    sheet(w.sourceChecks,
+      el('p', 'muted', w.publicMetadata),
+      ...out.observations.map(sourceObservation),
+      actions(close(), button(w.changeHistory, sourceChanges)),
+    )
+  })
+  approve.classList.add('approveSources')
+  sheet(w.reviewSources,
+    fact(w.drive, driveInfo(active)),
+    warning(w.sourceDisclosure),
+    ...p.input.targets.map((t) => el('section', 'workItem', sourceTarget(t))),
+    fact(w.expiry, new Date(p.expires_at * 1000).toLocaleString('en-GB')),
+    actions(button(w.cancel, dismiss), approve),
+  )
+  expireReview(approve, p.expires_at)
 }

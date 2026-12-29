@@ -167,10 +167,18 @@ async function request(op, fields = {}, text = w.working, edit) {
     if (text) {
       const status = el('div', 'progress', online ? w.contact : w.wait, el('progress', ''))
       status.role = 'status'
-      sheet(text, operation?.summary, status, online ? actions(interruptButton()) : null)
+      sheet(text, operation?.summary, status, online ? actions(interruptButton(operation?.checking)) : null)
     }
     const reply = await window.webkit.messageHandlers.library.postMessage({ op, ...fields })
     if (reply.error) {
+      if (op === 'checksources' && reply.error === 'INVALID_INPUT') {
+        sheet(w.sourceChanges, el('p', '', w.sourceScopeLimit), actions(close()))
+        return
+      }
+      if (operation?.checking && reply.error === 'CANCELLED') {
+        sheet(w.checkStopped, el('p', '', w.checkStoppedHint), actions(close()))
+        return
+      }
       if (op === 'drill' && edit && ['INVALID_INPUT', 'IDENTITY_UNCONFIRMED'].includes(reply.error)) {
         edit()
         return
@@ -1154,12 +1162,15 @@ async function plan(op, fields, m, d, donor, edit) {
       approve,
     ),
   )
+  expireReview(approve, p.expires_at)
+}
+function expireReview(approve, expires) {
   const timer = setInterval(() => {
     if (!approve.isConnected) {
       clearInterval(timer)
       return
     }
-    if (Date.now() >= p.expires_at * 1000) {
+    if (Date.now() >= expires * 1000) {
       clearInterval(timer)
       approve.disabled = true
       approve.before(warning(w.PLAN_EXPIRED))

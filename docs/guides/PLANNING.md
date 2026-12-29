@@ -5,6 +5,7 @@
 Use these previews before downloading another copy or choosing a smaller file. Memory estimates depend on the information in the model files and the hardware assumptions you supply. They cannot establish whether a model will run.
 
 - [Plan storage in the macOS gallery](#plan-storage-in-the-macos-gallery)
+- [Check public sources](#check-public-sources)
 - [Planning commands](#planning-commands)
 - [Estimate memory without starting a model](#estimate-memory-without-starting-a-model)
 - [Inspect a smaller model or conversion kit](#inspect-a-smaller-model-or-conversion-kit)
@@ -23,6 +24,16 @@ Open a vault, then choose **Browse → Plan storage**. To compare drive sizes be
 2. Set a speed limit or download hours if needed. Choose **Review download** to check the selected revision on Hugging Face anonymously. This is the first online step.
 3. Check the current licence, files, destination and peak space. A vision recommendation includes the matching projector. If the selected files or their checksums differ from the catalog, the review stops. No other version is substituted.
 4. Choose **Download to** followed by your vault name to approve the transfer. When it finishes, close the receipt to open the destination library. Open the saved model to check its files or make a separate backup.
+
+## Check public sources
+
+In **Browse → Source changes**, you can read the last 512 changes recorded in this profile across vaults, even offline. Checking public sources does not update or delete a saved model.
+
+1. Choose **Review sources** to see the exact list of Hugging Face repositories and revisions. The list combines verified records in the open vault with repositories saved for later on this computer.
+2. Choose **Check now** only if you want to share those names and revisions with Hugging Face. It checks public metadata without credentials. You can stop a check, though requests already sent cannot be withdrawn.
+3. Compare the saved revision with the current default. The first confirmed observation sets a baseline. Only later changes enter the history. An uncertain result leaves that baseline intact. A restricted source or missing revision is a reason to check your local backups.
+
+The gallery checks sources only when you request it. A check handles up to 128 distinct repository and revision pairs. A positive result does not guarantee you can download the files.
 
 ## Planning commands
 

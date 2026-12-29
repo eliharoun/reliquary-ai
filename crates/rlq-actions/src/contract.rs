@@ -651,6 +651,22 @@ impl Plan {
             && self.destination == "RELIQUARY_HOME/drives.json"
             && self.files.is_empty()
     }
+    #[cfg(all(unix, feature = "https"))]
+    pub(crate) fn is_desktop_source_check(&self) -> bool {
+        matches!(&self.input, Input::Sources { targets } if (1..=128).contains(&targets.len()))
+            && self.caller == "desktop"
+            && self.vault_id.is_some()
+            && self.disclosure
+            && self.network
+            && !self.offline
+            && !self.execution
+            && !self.permanent
+            && !self.trust_change
+            && self.deletions.is_empty()
+            && self.download_bytes == 0
+            && self.copy_bytes == 0
+            && self.remote.is_none()
+    }
     pub fn confirmation(&self) -> Result<&str> {
         if let Input::PurgeVault { vault } = &self.input {
             if !matches!(self.caller.as_str(), "cli" | "desktop")
@@ -787,6 +803,17 @@ impl Approval {
             || plan.evidence_storage.is_none()
             || plan.files.is_empty()
         {
+            return Err(Fault::Restricted);
+        }
+        Ok(Self {
+            permanent: false,
+            hash: plan.plan_hash.clone(),
+        })
+    }
+
+    #[cfg(all(unix, feature = "https"))]
+    pub(crate) fn desktop_sources(plan: &Plan) -> Result<Self> {
+        if !plan.is_desktop_source_check() {
             return Err(Fault::Restricted);
         }
         Ok(Self {

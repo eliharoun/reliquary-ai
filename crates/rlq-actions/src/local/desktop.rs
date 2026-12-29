@@ -162,6 +162,19 @@ impl DesktopReview {
     }
 
     #[cfg(feature = "https")]
+    pub fn sources(context: Context) -> Result<Self> {
+        // Resolve the complete scope locally. The UI may neither supply a
+        // repository nor enable a recurring check with this review.
+        let context = Self::online(context)?;
+        let targets = context.source_targets()?;
+        let plan = context.plan(Input::Sources { targets })?;
+        if !plan.is_desktop_source_check() {
+            return Err(Fault::Restricted);
+        }
+        Ok(Self { context, plan })
+    }
+
+    #[cfg(feature = "https")]
     pub fn recommendation(
         context: Context,
         repo: String,
@@ -260,6 +273,8 @@ impl DesktopReview {
                 Approval::permanent(p, text)?
             }
             Some(_) => return Err(Fault::Invalid),
+            #[cfg(feature = "https")]
+            None if matches!(p.input, Input::Sources { .. }) => Approval::desktop_sources(p)?,
             None => Approval::desktop(p)?,
         };
         self.context
@@ -276,6 +291,11 @@ fn preview_rejects_other_principals_and_effects_before_planning() -> Result<()> 
     let drive = root.join(Uuid::now_v7().to_string());
     #[cfg(feature = "https")]
     {
+        let cli = Context::new(home.clone(), drive.clone(), true)?;
+        assert!(matches!(
+            DesktopReview::sources(cli),
+            Err(Fault::Restricted)
+        ));
         let entry = crate::catalogue::Guide::load()?
             .models
             .pop()
@@ -298,6 +318,7 @@ fn preview_rejects_other_principals_and_effects_before_planning() -> Result<()> 
             index: true,
         },
         Input::ClearHistory,
+        Input::Sources { targets: vec![] },
         Input::Destroy { model: "x".into() },
         Input::Add {
             name: "x".into(),

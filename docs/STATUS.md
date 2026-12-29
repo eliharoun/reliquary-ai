@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.2 • Review and check public sources in the gallery with explicit consent · 29 December 2026
+
+D556 adds Browse → Source changes including private history, reviewed checks and Stop. The disposable TLS and native tests covered exact scope, stale approval, injection refusal, interruption, restoration, deduplication, offline history and review before lookup. CLI alerts and pinned alerts passed. Workspace tests exited 0 with 386 passed and 39 ignored. Native gallery, desktop protocol, Node, formatting, Clippy, policy, schemas, cargo deny, packaging and language passed. No automatic gallery checks. Hosted CI and live public source qualification remain pending.
+
 ## 3.1 • Review pinned catalog downloads from the gallery storage plan · 29 December 2026
 
 D555 adds Download options and a separate live review and approval. Both native gallery flows, nine Node tests, desktop protocol, catalog tests, combined workspace checks recorded in D554 and disposable TLS fixtures passed. Preview, transfer controls, cancellation, unauthorized fields, selected destination, stale approval and changed hashes were checked locally. Added the TLS protocol test to macOS CI. The pinned vision fixture served metadata only. Native transfers used synthetic Hub and direct files. Hosted CI and live pinned transfer remain pending.

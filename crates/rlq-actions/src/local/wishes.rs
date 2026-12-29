@@ -141,7 +141,8 @@ impl<'a> Watch<'a> {
 
     fn target(&self, target: &SourceTarget) -> Result<()> {
         self.verify_models(target)?;
-        self.verify()
+        self.verify()?;
+        rlq_source::hub::poll().map_err(crate::remote::fault)
     }
 
     fn verify_models(&self, target: &SourceTarget) -> Result<()> {
@@ -179,6 +180,11 @@ impl<'a> Watch<'a> {
         let raw = serde_json::to_vec(c).map_err(|_| Fault::Invalid)?;
         records::parse(&raw).map_err(|_| Fault::Storage)?;
         self.verify()?;
+        // Only a manual review has a plan window. An opening check must
+        // durably record its daily attempt even if a stop arrives early.
+        if self.window.is_some() {
+            rlq_source::hub::poll().map_err(crate::remote::fault)?;
+        }
         self.lock.save_catalogue_checked(self.catalogue, &raw, || {
             self.save_scope()
                 .map_err(|_| Failure::io(std::io::ErrorKind::InvalidData))

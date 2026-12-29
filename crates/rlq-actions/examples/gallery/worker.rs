@@ -60,6 +60,9 @@ enum Request {
         key: Option<String>,
         version: Option<String>,
     },
+    Sourcehistory {},
+    #[cfg(feature = "https")]
+    Checksources {},
     Spaceplan {
         size: String,
         uses: String,
@@ -353,6 +356,11 @@ impl Session {
                     _ => return Err(Fault::Invalid),
                 };
                 return Ok(json!(report));
+            }
+            Request::Sourcehistory {} => return Ok(json!(history(&self.home)?.notices)),
+            #[cfg(feature = "https")]
+            Request::Checksources {} => {
+                return self.present(DesktopReview::sources(self.current()?)?);
             }
             Request::Spaceplan {
                 size,

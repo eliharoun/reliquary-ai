@@ -29,6 +29,14 @@ pub fn poll() -> Result<()> {
     Ok(())
 }
 
+fn before_dispatch(permitted: &dyn Fn() -> bool) -> Result<()> {
+    if !permitted() {
+        return Err(Error::Cancelled);
+    }
+    // A stop can arrive while rechecking the signed records after backoff.
+    poll()
+}
+
 fn drive<T>(runtime: &Runtime, task: impl Future<Output = Result<T>>) -> Result<T> {
     drive_payload(runtime, None, &|| true, task)
 }
@@ -602,9 +610,7 @@ impl Hub {
                 request = request.header(h::RANGE, format!("bytes={}-{}", r.start, r.end - 1));
             }
             // The profile or consent can change while waiting for backoff.
-            if !permitted() {
-                return Err(Error::Cancelled);
-            }
+            before_dispatch(permitted)?;
             let mut response = request.send().await;
             poll()?;
             let (code, restricted, retry) = match &mut response {
@@ -979,12 +985,15 @@ impl Hub {
         if r.status().as_u16() != 200 || r.content_length().is_some_and(|n| n > LIMIT) {
             return Err(Error::Invalid);
         }
+        Self::metadata_bytes(self.body(r).guarded(permitted))
+    }
+    fn metadata_bytes(body: impl Read) -> Result<Vec<u8>> {
         let mut bytes = vec![];
-        self.body(r)
-            .guarded(permitted)
-            .take(LIMIT + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| Error::Interrupted)?;
+        let result = body.take(LIMIT + 1).read_to_end(&mut bytes);
+        // The Read adapter maps a stopped response to ConnectionAborted.
+        // Preserve cancellation instead of recording a transient source failure.
+        poll()?;
+        result.map_err(|_| Error::Interrupted)?;
         if bytes.len() as u64 > LIMIT {
             return Err(Error::Invalid);
         }
@@ -1503,6 +1512,31 @@ pub use release::{
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancellation_during_dispatch_guard_or_metadata_body_stops_the_check() {
+        let flag = cancellation();
+        let dispatch = before_dispatch(&|| {
+            flag.store(true, Ordering::SeqCst);
+            true
+        });
+        flag.store(false, Ordering::SeqCst);
+        assert_eq!(dispatch, Err(Error::Cancelled));
+        assert_eq!(before_dispatch(&|| false), Err(Error::Cancelled));
+
+        struct Broken(bool);
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                if self.0 {
+                    cancellation().store(true, Ordering::SeqCst);
+                }
+                Err(io::ErrorKind::ConnectionAborted.into())
+            }
+        }
+        let body = Hub::metadata_bytes(b"{".as_slice().chain(Broken(true)));
+        flag.store(false, Ordering::SeqCst);
+        assert_eq!(body, Err(Error::Cancelled));
+        assert_eq!(Hub::metadata_bytes(Broken(false)), Err(Error::Interrupted));
+    }
     #[test]
     fn token_never_follows_redirects_or_reaches_delivery_hosts() -> Result<()> {
         let header = bearer("synthetic-sentinel")?;

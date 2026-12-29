@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import signal
+import ssl
 import sys
 import subprocess
 import tempfile
@@ -75,7 +76,7 @@ class Source(BaseHTTPRequestHandler):
 
     def do_GET(self):
         requests.append((self.path, self.headers.get("Authorization")))
-        if denied:
+        if denied or self.server.source_restricted:
             self.send_error(403)
             return
         if self.path in (
@@ -134,6 +135,15 @@ class Source(BaseHTTPRequestHandler):
         if stall and self.path.endswith("file.bin"):
             started.set()
             resume.wait(15)
+        if self.server.source_hold.is_set():
+            self.wfile.write(data[:1])
+            self.server.source_started.set()
+            self.server.source_resume.wait(15)
+            try:
+                self.wfile.write(data[1:])
+            except (BrokenPipeError, ConnectionResetError, ssl.SSLEOFError):
+                pass
+            return
         self.wfile.write(data)
 
 
@@ -309,6 +319,9 @@ def trial(root, server):
             and not send("inspect", model=receipt["model_id"])["issue"]
         )
         assert next((root / "Travel").rglob("file.bin")).read_bytes() == body
+        from gallery_source_checks import exercise
+        server.worker = worker
+        exercise(send, approve, requests, payloads, server, REPO, REV)
         link = "https://fixture.invalid/desktop.bin"
         before = len(requests)
         send("direct", url=link, **controls, error="INVALID_INPUT")
@@ -335,6 +348,8 @@ def trial(root, server):
         dict(op="search", term="demo"),
         dict(op="repository", repo=REPO, revision="main"),
         dict(op="recommend", **pin),
+        dict(op="checksources"),
+        dict(op="sourcehistory"),
     ]
     offline = subprocess.run(
         [binary],
@@ -345,9 +360,10 @@ def trial(root, server):
         check=True,
         timeout=15,
     )
-    first, *rest = map(json.loads, offline.stdout.splitlines())
+    first, *rest, history = map(json.loads, offline.stdout.splitlines())
+    assert len(history["result"]) == 2
     assert first["result"]["offline"] and len(requests) == count
-    assert len(rest) == 4 and all("error" in row for row in rest)
+    assert len(rest) == 5 and all("error" in row for row in rest)
     if "--native" in sys.argv:
         requests.clear()
         payloads.clear()
@@ -378,6 +394,11 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(
     root = Path(tmp).resolve()
     server.socket = tls(root).wrap_socket(server.socket, server_side=True)
     server.changed_role = None
+    server.fixture_root = root
+    server.source_restricted = False
+    server.source_hold = threading.Event()
+    server.source_started = threading.Event()
+    server.source_resume = threading.Event()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         trial(root, server)
