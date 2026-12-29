@@ -666,6 +666,8 @@ A separate Mac preflight rechecks the staged session on both sides of a disposab
 
 The model-specific probe adds literal read access for one selected weight and literal read and executable mapping permissions for its tool’s staged startup libraries. Only numbered parameter names enter the policy text. Keep the staged program out of the grants. After all baseline denials the worker checks a bounded private list of paths against the original file stamps, reads one byte from each file and requires denial of parent directory listings. A distinct exit code prevents a baseline result from satisfying this test. The worker does not load libraries or request mappings. A successful probe does not establish actual loader behaviour or authorize sizing.
 
+A paired probe additionally requires matching expected SHA-256 values for the signed weight and the separate matrix. Give the matrix read access only. Reject aliases between roles and recheck both inputs across the sandbox probe. The comparison cannot authenticate calibration or authorize execution.
+
 The tar and ZIP fixtures under archive/stored/stage use an ephemeral test signer whose private key was discarded. Both contain inert text. The ZIP fixture also carries a simulated publisher digest. Neither fixture describes an actual upstream release.
 
 ### Staged target recovery

@@ -1,7 +1,7 @@
 //! An input for read-only sizing, never a path supplied by the renderer.
 use super::*;
 use rlq_vault::{
-    disk::{Check, SizingInput},
+    disk::{Check, SizingInput, SizingMatrix},
     layout::{Generation, Vault},
 };
 use std::fs::File;
@@ -15,6 +15,20 @@ pub struct SizingParent<'a> {
     path: PathBuf,
     file: File,
     input: SizingInput,
+}
+
+/// A single selection bound to the two expected file hashes. It neither
+/// establishes who produced the calibration nor grants a launch.
+pub struct SizingPair<'p, 'a> {
+    parent: &'p SizingParent<'a>,
+    matrix: SizingMatrix,
+}
+impl SizingPair<'_, '_> {
+    pub fn verify(&self) -> Result<(), Failure> {
+        self.parent.verify()?;
+        self.matrix.verify()?;
+        Ok(())
+    }
 }
 
 impl<'a> SizingParent<'a> {
@@ -51,6 +65,30 @@ impl<'a> SizingParent<'a> {
         parent.verify()?;
         Ok(parent)
     }
+    pub fn bind_matrix(
+        &self,
+        folder: &Path,
+        model_sha256: &str,
+        matrix_sha256: &str,
+    ) -> Result<SizingPair<'_, 'a>, Failure> {
+        self.verify()?;
+        if !self.input.digest.eq_ignore_ascii_case(model_sha256)
+            || matrix_sha256.len() != 64
+            || !matrix_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(Authentication);
+        }
+        let matrix = SizingMatrix::review(folder, self.dir, &self.input)?;
+        if !matrix.matches(model_sha256, matrix_sha256) {
+            return Err(Authentication);
+        }
+        let pair = SizingPair {
+            parent: self,
+            matrix,
+        };
+        pair.verify()?;
+        Ok(pair)
+    }
     fn held(&self) -> Result<(), Failure> {
         let stamp = self.input.stamp;
         if self.input.size != stamp.len
@@ -82,14 +120,27 @@ impl QuantizerSession<'_> {
     ) -> Result<(), Failure> {
         parent.verify()?;
         self.verify_while(&mut cancelled)?;
-        self.probe_parent(parent, &mut cancelled)?;
+        self.probe_parent(parent, None, &mut cancelled)?;
         self.verify_while(cancelled)?;
         parent.verify()
+    }
+
+    pub fn check_pair_isolation(
+        &self,
+        pair: &SizingPair<'_, '_>,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<(), Failure> {
+        pair.verify()?;
+        self.verify_while(&mut cancelled)?;
+        self.probe_parent(pair.parent, Some(pair), &mut cancelled)?;
+        self.verify_while(cancelled)?;
+        pair.verify()
     }
 
     pub(super) fn probe_parent(
         &self,
         parent: &SizingParent<'_>,
+        pair: Option<&SizingPair<'_, '_>>,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<(), Failure> {
         if self.plan.home.identity() != parent.local.identity()
@@ -103,6 +154,15 @@ impl QuantizerSession<'_> {
             return Err(Payload);
         }
         parent.verify()?;
+        let matrix = if let Some(pair) = pair {
+            if !std::ptr::eq(parent, pair.parent) {
+                return Err(Payload);
+            }
+            pair.matrix.verify()?;
+            Some((pair.matrix.path(), pair.matrix.stamp()))
+        } else {
+            None
+        };
         let libraries: Vec<_> = self
             .plan
             .selection
@@ -119,6 +179,7 @@ impl QuantizerSession<'_> {
         crate::supervision::check_quantizer_parent(
             &parent.path,
             parent.input.stamp,
+            matrix,
             &libraries,
             || {
                 if cancelled() {
@@ -127,12 +188,18 @@ impl QuantizerSession<'_> {
                 parent
                     .held()
                     .map_err(|_| std::io::ErrorKind::PermissionDenied)?;
+                if let Some(pair) = pair {
+                    pair.matrix.verify_held().map_err(|e| e.0)?;
+                }
                 self.tree
                     .verify(&self.path)
                     .map_err(|e| std::io::Error::from(e.0))
             },
         )
         .map_err(|_| Payload)?;
+        if let Some(pair) = pair {
+            pair.matrix.verify()?;
+        }
         parent.verify()
     }
 }

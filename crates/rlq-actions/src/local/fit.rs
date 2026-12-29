@@ -757,7 +757,7 @@ impl Context {
         context: Option<u64>,
         output: Option<ShrinkCandidate<'_>>,
         kit: Option<ShrinkTool<'_>>,
-        matrix_folder: Option<&Path>,
+        matrix_folder: Option<matrix::Selection<'_>>,
     ) -> Result<ShrinkCheck> {
         let requests = [output.is_some(), kit.is_some(), matrix_folder.is_some()]
             .into_iter()
@@ -974,18 +974,18 @@ impl Context {
         let matrix_check_available = eligible_precision
             && matches!(input_kind, ShrinkInput::Gguf)
             && matches!(candidates.as_slice(),[single] if single.facts.split.is_none());
-        let matrix = if let Some(folder) = matrix_folder {
+        let matrix = if let Some(selection) = matrix_folder {
             if !matrix_check_available {
                 return Err(Fault::Unsupported);
             }
             let input = c
                 .sizing_input(&v, &local, &dir)
                 .map_err(|_| Fault::Unsupported)?;
-            let path = host_path(folder.to_owned())?;
+            let path = host_path(selection.folder.to_owned())?;
             separate(&path, &self.home)?;
             separate(&path, &self.vault)?;
             outside_remembered(&self.raw_catalogue()?, &path)?;
-            Some(matrix::review(path, &dir, &input)?)
+            Some(matrix::review(&path, &dir, &input, selection.expected)?)
         } else {
             None
         };

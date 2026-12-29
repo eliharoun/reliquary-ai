@@ -230,7 +230,16 @@ An importance matrix records which parts of a model were most active during cali
 rlq shrink MODEL --dry-run --check-imatrix "/absolute/path/to/calibration"
 ```
 
-Compare the reported SHA-256 with your trusted copy. Each matrix entry must match a tensor name and its dimensions. A matrix can cover a subset of the model. The check cannot tell whether the matrix was created from these exact weights or whether it will preserve answer quality. The report leaves out calibration dataset names and local paths.
+If you have independent SHA-256 values for both files, open **Compare expected hashes (optional)** before choosing the folder. Enter the hash of the original GGUF file (the vault content ID covers different data) and the hash of `imatrix.gguf`. Each value needs 64 hexadecimal characters. Uppercase and lowercase both work. To do the same in a shell, set `MODEL_SHA256` and `MATRIX_SHA256` to those values and run
+
+```sh
+rlq shrink MODEL --dry-run --check-imatrix "/absolute/path/to/calibration" \
+  --model-sha256 "$MODEL_SHA256" --imatrix-sha256 "$MATRIX_SHA256"
+```
+
+A mismatch stops the check. Verify the exact model revision and both hashes with your source before retrying. A match confirms the files agree with the supplied values. It cannot identify the publisher. Leave both fields blank or omit both hash options for a structural check only.
+
+Each matrix entry must match a tensor name and its dimensions. A matrix can cover a subset of the model. The check cannot tell whether the matrix was created from these exact weights or whether it will preserve answer quality. The report leaves out calibration dataset names and local paths.
 
 If the check fails, confirm that the folder contains no extra files and that the model is intact. Split models, missing counts, invalid values and incompatible shapes are rejected. This check stays offline and does not save the matrix, run a model or produce a smaller file.
 

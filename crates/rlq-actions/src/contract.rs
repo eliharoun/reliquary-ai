@@ -2053,6 +2053,9 @@ pub struct KitSelection<'a> {
 }
 #[derive(Serialize, JsonSchema)]
 pub struct ImportanceMatrixCheck {
+    /// Digest of the signed weight file, distinct from the content ID.
+    pub model_sha256: String,
+    pub hashes_matched: bool,
     pub sha256: String,
     pub bytes: u64,
     pub entries: usize,

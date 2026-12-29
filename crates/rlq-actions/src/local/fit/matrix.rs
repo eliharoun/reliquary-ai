@@ -1,7 +1,22 @@
 //! Check a separate importance matrix as local data. A tensor match
 //! cannot establish the origin or quality of calibration measurements.
 use super::*;
-use rlq_vault::fsx::Stamp;
+pub(super) struct Selection<'a> {
+    pub folder: &'a Path,
+    pub expected: Option<(&'a str, &'a str)>,
+}
+impl<'a> Selection<'a> {
+    fn new(folder: &'a Path, expected: Option<(&'a str, &'a str)>) -> Result<Self> {
+        if let Some((model, matrix)) = expected
+            && [model, matrix]
+                .iter()
+                .any(|s| s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err(Fault::Invalid);
+        }
+        Ok(Self { folder, expected })
+    }
+}
 
 impl Context {
     pub fn shrink_matrix(
@@ -10,6 +25,7 @@ impl Context {
         on: Option<&str>,
         context: Option<u64>,
         folder: &str,
+        expected: Option<(&str, &str)>,
     ) -> Result<ShrinkCheck> {
         if self.caller != "cli" {
             return Err(Fault::Restricted);
@@ -20,7 +36,7 @@ impl Context {
             context,
             None,
             None,
-            Some(Path::new(folder)),
+            Some(Selection::new(Path::new(folder), expected)?),
         )
     }
 
@@ -30,6 +46,7 @@ impl Context {
         on: Option<&str>,
         context: Option<u64>,
         folder: &Path,
+        expected: Option<(&str, &str)>,
     ) -> Result<ShrinkCheck> {
         if !self.offline_desktop() {
             return Err(Fault::Restricted);
@@ -46,7 +63,7 @@ impl Context {
             context,
             None,
             None,
-            Some(folder),
+            Some(Selection::new(folder, expected)?),
         )?;
         profile.verify(self, &binding)?;
         if report.model_id != model {
@@ -70,48 +87,36 @@ impl Context {
 }
 
 pub(super) struct Checked {
-    observed: output::Observation,
+    observed: disk::SizingMatrix,
     pub report: ImportanceMatrixCheck,
 }
 impl Checked {
     pub fn verify(&self) -> Result<()> {
-        self.observed
-            .directory
-            .require_vault_location()
-            .map_err(|_| Fault::Changed)?;
-        self.observed.verify()
+        self.observed.verify().map_err(|_| Fault::Changed)
     }
 }
-
-pub(super) fn review(path: PathBuf, dir: &Directory, input: &disk::SizingInput) -> Result<Checked> {
-    let (observed, _) = output::Input::Folder(path).open_named("imatrix.gguf")?;
-    observed
-        .directory
-        .require_vault_location()
-        .map_err(|_| Fault::Invalid)?;
-    if !(1..=1 << 30).contains(&observed.stamp.len) {
-        return Err(Fault::Unsupported);
-    }
-    let parent = dir.read_path(&input.path)?;
-    if Stamp::read(&parent)? != input.stamp {
-        return Err(Fault::Changed);
-    }
-    let summary = rlq_model::check_imatrix(&parent, &observed.file).map_err(|e| match e {
-        rlq_model::Error::Io(kind) => Fault::from(Failure::io(kind)),
-        _ => Fault::Unsupported,
+pub(super) fn review(
+    path: &Path,
+    dir: &Directory,
+    input: &disk::SizingInput,
+    expected: Option<(&str, &str)>,
+) -> Result<Checked> {
+    let observed = disk::SizingMatrix::review(path, dir, input).map_err(|e| match e.0 {
+        std::io::ErrorKind::InvalidData => Fault::Unsupported,
+        _ => Fault::from(e),
     })?;
-    let sha256 = disk::checked_digest(
-        observed.file.try_clone().map_err(Failure::from)?,
-        observed.stamp,
-    )?;
-    if Stamp::read(&parent)? != input.stamp {
+    if let Some((model, matrix)) = expected
+        && !observed.matches(model, matrix)
+    {
         return Err(Fault::Changed);
     }
-    observed.verify()?;
+    let summary = observed.summary();
     Ok(Checked {
         report: ImportanceMatrixCheck {
-            sha256,
-            bytes: observed.stamp.len,
+            model_sha256: input.digest.clone(),
+            hashes_matched: expected.is_some(),
+            sha256: observed.digest().to_owned(),
+            bytes: observed.stamp().len,
             entries: summary.entries,
             matched_tensors: summary.matched_tensors,
             chunk_count: summary.chunk_count,

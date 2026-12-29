@@ -216,7 +216,12 @@ export function shrinkOutputMatches(r, {model,content,on,context,child,childCont
     c.projected_content_id === childContent && childBytes === r.output_bytes + t.retained_bytes
 }
 
-export function shrinkMatrixMatches(r, {model,content,on,context}) {
+const matrixDigest = value => typeof value === 'string' && /^[0-9a-fA-F]{64}$/.test(value)
+  ? value.toLowerCase() : null
+
+export function shrinkMatrixMatches(r, fields) {
+  const {model,content,on,context} = fields
+  const compare = 'model_sha256' in fields || 'imatrix_sha256' in fields
   const m = r?.importance_matrix
   const count = n => Number.isSafeInteger(n) && n >= 0
   const positive = n => count(n) && n > 0
@@ -226,7 +231,9 @@ export function shrinkMatrixMatches(r, {model,content,on,context}) {
     r.workspace_bytes !== null || r.output_bytes !== null || !count(r.free_bytes) ||
     r.budget_bytes !== Math.max(0,r.free_bytes - 2 ** 31) || !positive(r.tensor_count) ||
     !positive(r.weight_bytes) || !positive(r.original_bytes) || r.original_bytes < r.weight_bytes ||
-    Object.keys(r).length !== ('target' in r ? 17 : 16) || Object.keys(m).length !== 6 ||
+    Object.keys(r).length !== ('target' in r ? 17 : 16) || Object.keys(m).length !== 8 ||
+    !shrinkHash(m.model_sha256) || m.hashes_matched !== compare ||
+    (compare && (matrixDigest(fields.model_sha256) !== m.model_sha256 || matrixDigest(fields.imatrix_sha256) !== m.sha256)) ||
     !shrinkHash(m.sha256) || !positive(m.bytes) || m.bytes > 2 ** 30 ||
     !positive(m.entries) || m.entries !== m.matched_tensors || m.entries > r.tensor_count ||
     !positive(m.chunk_count) || m.chunk_count >= 2 ** 32 || !positive(m.chunk_size) || m.chunk_size >= 2 ** 32)
@@ -239,7 +246,7 @@ export function shrinkMatrixMatches(r, {model,content,on,context}) {
       t.repair_at_ceiling_bytes,t.peak_with_reserve_bytes].every(count))
 }
 
-function shrinkResult(model, report, fields, adjust) {
+function shrinkResult(model, report, fields, adjust, expected = {}) {
   if (model.id !== fields.model || report.model_id !== model.id || report.parent_content_id !== model.content_id ||
     report.original_bytes !== model.total_bytes || report.execution !== false || report.output_bytes !== null ||
     report.workspace_bytes !== null || report.conversion_kit_verified !== false || report.quantizer_verified !== false ||
@@ -274,9 +281,7 @@ function shrinkResult(model, report, fields, adjust) {
     ) : warning(unavailable),
     tool === 'quantizer' && t?.weight_ceiling_bytes > 0
       ? shrinkOutputOptions(active, model, report, fields, adjust) : null,
-    report.matrix_check_available ? el('section', 'workItem', el('h3', '', w.matrixTitle),
-      el('p', '', w.matrixHint), button(w.matrixChoose, () => inspectMatrix(active, model, report, fields, adjust),
-        'link shrinkMatrix', 'arrow')) : null,
+    report.matrix_check_available ? matrixOptions(active, model, report, fields, adjust, expected) : null,
     el('p', 'muted', w.shrinkQuality),
     raw(w.technical, report),
     actions(close(), tool ? button(tool === 'conversion' ? w.shrinkConversion : w.shrinkQuantizer,
@@ -285,25 +290,68 @@ function shrinkResult(model, report, fields, adjust) {
   )
 }
 
-async function inspectMatrix(d, model, report, fields, adjust) {
-  const back = () => shrinkResult(model, report, fields, adjust)
+function matrixOptions(d, model, report, fields, adjust, expected) {
+  const weights = el('input', 'rename matrixModelHash')
+  const matrix = el('input', 'rename matrixFileHash')
+  const error = el('p', 'error matrixHashError')
+  error.role = 'alert'
+  weights.value = expected.model_sha256 || ''
+  matrix.value = expected.imatrix_sha256 || ''
+  const options = el('details', 'runtimeOptions matrixHashes', el('summary', '', w.matrixCompare),
+    el('p', 'muted', w.matrixCompareHint), el('label', '', w.matrixModelHash, weights),
+    el('label', '', w.matrixFileHash, matrix), error)
+  options.open = Boolean(weights.value || matrix.value)
+  for (const field of [weights,matrix]) {
+    field.spellcheck = false
+    field.autocomplete = 'off'
+    field.oninput = () => {
+      error.textContent = ''
+      field.removeAttribute('aria-invalid')
+    }
+  }
+  function choose() {
+    const pair = {}
+    if (weights.value || matrix.value) {
+      for (const field of [weights,matrix]) {
+        if (!matrixDigest(field.value)) {
+          options.open = true
+          error.textContent = w.matrixHashError
+          field.setAttribute('aria-invalid','true')
+          field.focus()
+          return
+        }
+      }
+      pair.model_sha256 = matrixDigest(weights.value)
+      pair.imatrix_sha256 = matrixDigest(matrix.value)
+    }
+    return inspectMatrix(d, model, report, fields, adjust, pair)
+  }
+  return el('section', 'workItem', el('h3', '', w.matrixTitle), el('p', '', w.matrixHint),
+    options, button(w.matrixChoose, choose, 'link shrinkMatrix', 'arrow'))
+}
+
+async function inspectMatrix(d, model, report, fields, adjust, expected) {
+  const back = () => shrinkResult(model, report, fields, adjust, expected)
   const returnButton = () => button(w.back, back, 'backShrink')
   const current = () => active === d && collection?.id === d.id
   const failed = reply => sheet(w.matrixTitle, modelInfo(model),
-    el('div', 'matrixError', warning(w.matrixError)), el('p', 'muted', safe(reply.error)),
+    el('div', 'matrixError', warning(expected.model_sha256 && reply.error === 'PLAN_CHANGED'
+      ? w.matrixChanged : w.matrixError)), el('p', 'muted', safe(reply.error)),
     actions(close(), returnButton(), button(w.adjust, adjust)))
   if (!current()) return failed({error:'PLAN_CHANGED'})
-  const result = await request('shrinkmatrix', {...fields,drive:d.id}, w.matrixInspecting, failed)
+  const result = await request('shrinkmatrix', {...fields,...expected,drive:d.id}, w.matrixInspecting, failed)
   if (result === undefined) return
   if (result === false) return back()
-  if (!current() || !shrinkMatrixMatches(result, {...fields,content:model.content_id}) ||
+  if (!current() || !shrinkMatrixMatches(result, {...fields,...expected,content:model.content_id}) ||
     ['weight_bytes','original_bytes','tensor_count'].some(k => result[k] !== report[k]) ||
     ['context','kv_bytes','retained_bytes'].some(k => result.target?.[k] !== report.target?.[k]))
     return failed({error:'PLAN_CHANGED'})
   const m = result.importance_matrix
   sheet(w.matrixTitle, modelInfo(model), fact(w.content, model.content_id),
     el('section', 'workItem matrixResult', success(w.matrixChecked),
-      fact(w.digest, m.sha256), fact(w.matrixSize, bytes(m.bytes)),
+      m.hashes_matched ? el('p', 'matrixMatchedHashes', w.matrixMatchedHashes)
+        : el('p', 'muted matrixNoHashes', w.matrixNoHashes),
+      fact(w.matrixModelHash, m.model_sha256), fact(w.matrixFileHash, m.sha256), fact(w.matrixSize, bytes(m.bytes)),
       fact(w.matrixEntries, m.entries), fact(w.matrixMatched, m.matched_tensors),
       fact(w.tensors, result.tensor_count), fact(w.matrixChunks, m.chunk_count),
       fact(w.matrixChunkSize, m.chunk_size), warning(w.matrixLimits)),

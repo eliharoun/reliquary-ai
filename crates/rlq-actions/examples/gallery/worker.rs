@@ -274,6 +274,10 @@ enum Request {
         model: String,
     },
     Shrinkmatrix {
+        #[serde(default, deserialize_with = "selected_value")]
+        model_sha256: Option<String>,
+        #[serde(default, deserialize_with = "selected_value")]
+        imatrix_sha256: Option<String>,
         drive: String,
         model: String,
         folder: String,
@@ -1230,15 +1234,32 @@ impl Session {
                 return Ok(children);
             }
             Request::Shrinkmatrix {
+                model_sha256,
+                imatrix_sha256,
                 drive,
                 model,
                 folder,
                 on,
                 context,
             } => {
+                let digest =
+                    |value: &str| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit());
+                let expected = match (model_sha256.as_deref(), imatrix_sha256.as_deref()) {
+                    (None, None) => None,
+                    (Some(weights), Some(matrix)) if digest(weights) && digest(matrix) => {
+                        Some((weights, matrix))
+                    }
+                    _ => return Err(Fault::Invalid),
+                };
                 let check = self
                     .active_model_context(&drive, &model)?
-                    .desktop_shrink_matrix(&model, on.as_deref(), context, folder.as_ref())?;
+                    .desktop_shrink_matrix(
+                        &model,
+                        on.as_deref(),
+                        context,
+                        folder.as_ref(),
+                        expected,
+                    )?;
                 self.active_model_context(&drive, &model)?;
                 return Ok(json!(check));
             }

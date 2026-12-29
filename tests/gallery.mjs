@@ -603,7 +603,7 @@ test('importance matrices require one eligible model, bounded evidence and exact
   const fields = {model,content,on:'4GB',context:'512'}
   const target = {context:512,hypothetical:true,kv_bytes:512,memory_ceiling_bytes:99,weight_ceiling_bytes:99,
     retained_bytes:5,repair_at_ceiling_bytes:256,peak_with_reserve_bytes:2**31+4096}
-  const matrix = {sha256:'b'.repeat(64),bytes:512,entries:1,matched_tensors:1,chunk_count:1,chunk_size:8}
+  const matrix = {sha256:'b'.repeat(64),model_sha256:'c'.repeat(64),hashes_matched:false,bytes:512,entries:1,matched_tensors:1,chunk_count:1,chunk_size:8}
   const report = {model_id:model,parent_content_id:content,input_kind:'gguf',eligible_precision:true,
     matrix_check_available:true,tensor_count:2,original_bytes:105,weight_bytes:100,execution:false,
     quantizer_verified:false,conversion_kit_verified:false,workspace_bytes:null,output_bytes:null,
@@ -611,12 +611,24 @@ test('importance matrices require one eligible model, bounded evidence and exact
   const check = (patch = {}) => shrinkMatrixMatches({...report,target,...patch},fields)
   assert.ok(check())
   assert.ok(shrinkMatrixMatches(report,fields))
+  const expected = {...fields,model_sha256:matrix.model_sha256,imatrix_sha256:matrix.sha256}
+  const matched = {...report,importance_matrix:{...matrix,hashes_matched:true}}
+  assert.ok(shrinkMatrixMatches(matched,expected))
+  assert.ok(shrinkMatrixMatches(matched,{...expected,model_sha256:matrix.model_sha256.toUpperCase()}))
+  assert.equal(shrinkMatrixMatches(report,expected),false)
+  assert.equal(shrinkMatrixMatches(matched,fields),false)
+  for (const bad of [{model_sha256:null},{imatrix_sha256:undefined},{model_sha256:undefined},
+    {imatrix_sha256:content},{model_sha256:content},{model_sha256:matrix.sha256,imatrix_sha256:matrix.model_sha256},
+    {model_sha256:matrix.model_sha256+' '},{imatrix_sha256:'short'}]) {
+    assert.equal(shrinkMatrixMatches(matched,{...expected,...bad}),false)
+    assert.equal(shrinkMatrixMatches(report,{...expected,...bad}),false)
+  }
   for (const patch of [{execution:true},{model_id:content},{parent_content_id:matrix.sha256},{eligible_precision:false},
       {matrix_check_available:false},{input_kind:'safetensors'},{importance_matrix:null},{candidate:{}},
       {output_bytes:1},{quantizer_verified:true},{workspace_bytes:1},{conversion_kit_verified:true},
       {target:{...target,context:128}},{target:{...target,hypothetical:false}},{target:{...target,path:'x'}}])
     assert.equal(check(patch),false)
-  for (const patch of [{sha256:'bad'},{bytes:0},{bytes:2**30+1},{entries:0},{entries:2},
+  for (const patch of [{sha256:'bad'},{model_sha256:'wrong'},{hashes_matched:0},{bytes:0},{bytes:2**30+1},{entries:0},{entries:2},
       {matched_tensors:0},{entries:3,matched_tensors:3},{chunk_count:0},{chunk_size:2**32},
       {chunk_count:1.1},{chunk_size:'8'},{dataset:'private'}])
     assert.equal(check({importance_matrix:{...matrix,...patch}}),false)

@@ -1453,7 +1453,7 @@ func smoke(_ host: Host) {
   }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--shrink-output" {
     check("""
-      const {model,drive,digest,projected,matrixDigest}=JSON.parse(details)
+      const {model,drive,digest,projected,matrixDigest,modelDigest}=JSON.parse(details)
       await wait(()=>one('.tile'))
       if(one('.tile').dataset.id!==model)throw Error('wrong parent model')
       const child='019246fc-8dd0-7a40-8c0e-b878580cd080'
@@ -1472,6 +1472,11 @@ func smoke(_ host: Host) {
         await refused('shrinkmatrix',extra)
       }
       await refused('shrinkmatrix',{matrix:privatePath})
+      const expected={model_sha256:modelDigest,imatrix_sha256:matrixDigest}
+      for(const extra of [{model_sha256:modelDigest},{imatrix_sha256:matrixDigest},
+        {...expected,model_sha256:modelDigest+'a'},{...expected,imatrix_sha256:'g'.repeat(64)}])
+        await refused('shrinkmatrix',extra)
+      await refused('shrinkfolder',expected)
       for(const extra of [{},{child:model},{child:'name'},{child,folder:privatePath},{child,context:'-1'}])
         await refused('shrinkderived',extra)
       if((await post('shrinkderived',{child})).error!=='NOT_FOUND')throw Error('unexpected missing child')
@@ -1510,20 +1515,53 @@ func smoke(_ host: Host) {
       click('.shrinkMatrix')
       await wait(()=>one('.matrixResult'))
       const matrixReport=one('dialog').textContent
-      if(!one('.matrixResult').textContent.includes(matrixDigest)||matrixReport.includes(privatePath)||
-        matrixReport.includes('secret-corpus'))throw Error('wrong matrix evidence or private metadata')
+      if(!one('.matrixNoHashes')||one('.matrixMatchedHashes')||
+        !one('.matrixResult').textContent.includes(matrixDigest)||!one('.matrixResult').textContent.includes(modelDigest)||
+        matrixReport.includes(privatePath)||matrixReport.includes('secret-corpus'))throw Error('wrong matrix evidence or private metadata')
+      click('.backShrink')
+      await wait(()=>one('.matrixHashes'))
+      if(one('.matrixHashes').open)throw Error('expected hashes should be optional')
+      click('.matrixHashes summary')
+      const setHash=(selector,value)=>{
+        one(selector).value=value
+        one(selector).dispatchEvent(new Event('input',{bubbles:true}))
+      }
+      setHash('.matrixModelHash',modelDigest.toUpperCase())
+      click('.shrinkMatrix')
+      if(one('.matrixFileHash').getAttribute('aria-invalid')!=='true'||!one('.matrixHashError').textContent)
+        throw Error('missing expected matrix digest accepted')
+      setHash('.matrixFileHash',matrixDigest+'0')
+      click('.shrinkMatrix')
+      if(one('.matrixFileHash').getAttribute('aria-invalid')!=='true')throw Error('truncated hash accepted')
+      setHash('.matrixFileHash',digest)
+      await one('.shrinkMatrix').onclick()
+      if(!one('.matrixHashes').open||one('.matrixModelHash').value!==modelDigest||one('.matrixFileHash').value!==digest)
+        throw Error('cancelled picker discarded expected hashes')
+      click('.shrinkMatrix')
+      await wait(()=>one('.matrixError'))
+      if(!one('dialog').textContent.includes('PLAN_CHANGED')||one('.matrixMatchedHashes'))
+        throw Error('wrong matrix digest accepted')
+      click('.backShrink')
+      await wait(()=>one('.matrixHashes'))
+      if(!one('.matrixHashes').open||one('.matrixModelHash').value!==modelDigest||one('.matrixFileHash').value!==digest)
+        throw Error('expected hashes lost after mismatch')
+      setHash('.matrixFileHash',matrixDigest.toUpperCase())
+      click('.shrinkMatrix')
+      await wait(()=>one('.matrixMatchedHashes'))
+      if(one('.matrixNoHashes')||!one('.matrixResult').textContent.includes(modelDigest)||
+        !one('.matrixResult').textContent.includes(matrixDigest))throw Error('missing matching digests')
       click('.backShrink')
       await wait(()=>one('.shrinkFolder'))
       """, arguments: ["details": CommandLine.arguments[4], "privatePath": CommandLine.arguments[3]]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        guard host.process.terminationStatus == 0, picks == 6,
-          observedOperations.filter({ $0 == "shrinkmatrix" }).count == 2,
+        guard host.process.terminationStatus == 0, picks == 9,
+          observedOperations.filter({ $0 == "shrinkmatrix" }).count == 4,
           observedOperations.filter({ $0 == "shrinkfolder" }).count == 2,
           observedOperations.filter({ $0 == "shrinkderived" }).count == 1,
           observedOperations.contains("shrinkchildren"), !observedOperations.contains("approve")
         else { print(observedOperations); exit(10) }
-        print("Offline GGUF output and matrix reviews, cancellation and missing folders passed")
+        print("Offline GGUF output and matrix reviews, hash comparison, cancellation and missing folders passed")
         exit(0)
     }
     return
@@ -2612,10 +2650,10 @@ host.pick = {
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--shrink-output" {
     let path = CommandLine.arguments[3]
     switch picks {
-    case 1, 4: return nil
+    case 1, 4, 7: return nil
     case 2: return path + "-disconnected"
     case 3, 5: return path
-    case 6: return path + "-matrix"
+    case 6, 8, 9: return path + "-matrix"
     default: exit(10)
     }
   }

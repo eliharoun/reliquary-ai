@@ -632,6 +632,13 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         if request["on"] != nil { fields.insert("on") }
         if request["context"] != nil { fields.insert("context") }
       }
+      if op == "shrinkmatrix", request["model_sha256"] != nil || request["imatrix_sha256"] != nil {
+        guard valid("model_sha256", "[0-9a-fA-F]{64}"), valid("imatrix_sha256", "[0-9a-fA-F]{64}") else {
+          replyHandler(["error": "INVALID_INPUT"], nil)
+          return
+        }
+        fields.formUnion(["model_sha256", "imatrix_sha256"])
+      }
       if op == "shrinkderived" { fields.insert("child") }
       guard Set(request.keys) == fields, valid("drive", id), valid("model", id),
         op != "shrinkderived" || (valid("child", id) && request["child"] != request["model"])

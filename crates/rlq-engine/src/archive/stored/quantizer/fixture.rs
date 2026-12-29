@@ -37,6 +37,9 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
         manifest,
         program,
         parent_id,
+        folder,
+        expected_model,
+        expected_matrix,
     ] = args.as_slice()
     else {
         return Err(Payload);
@@ -79,6 +82,19 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
     );
     let parent = super::SizingParent::review(&vault, &home, &dir, &check, vault_path, &model_path)?;
     parent.verify()?;
+    let folder = Path::new(folder);
+    assert!(
+        parent
+            .bind_matrix(folder, expected_matrix, expected_model)
+            .is_err()
+    );
+    assert!(
+        parent
+            .bind_matrix(folder, expected_model, &"0".repeat(64))
+            .is_err()
+    );
+    let pair = parent.bind_matrix(folder, expected_model, expected_matrix)?;
+    pair.verify()?;
     // Test-only pins come from the fixture builder, outside the installation.
     let pin = || Pin {
         identity: Identity {
@@ -153,6 +169,15 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
             "parent" => {
                 changed()?;
                 assert!(parent.verify().is_err());
+                assert!(pair.verify().is_err());
+            }
+            "matrix" => {
+                changed()?;
+                parent.verify()?;
+                assert!(pair.verify().is_err());
+                parent
+                    .bind_matrix(folder, expected_model, expected_matrix)?
+                    .verify()?;
             }
             _ => return Err(Payload),
         }
@@ -212,7 +237,13 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
         )
         .map_err(|_| Payload)?;
         if explicit {
-            session.probe_parent(&parent, || false)?;
+            session.probe_parent(&parent, None, || false)?;
+            session.probe_parent(&parent, Some(&pair), || false)?;
+            assert!(session.probe_parent(&parent, Some(&pair), || true).is_err());
+            assert!(matches!(
+                session.check_pair_isolation(&pair, || false),
+                Err(super::Authentication)
+            ));
             parent.verify()?;
         }
         assert!(matches!(session.verify(), Err(super::Authentication)));

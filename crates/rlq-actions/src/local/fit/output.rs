@@ -126,34 +126,29 @@ impl Checked {
     }
 }
 
-pub(super) struct Observation {
-    name: &'static str,
-    pub(super) directory: Directory,
+struct Observation {
+    directory: Directory,
     path: Option<PathBuf>,
-    pub(super) file: std::fs::File,
-    pub(super) stamp: Stamp,
+    file: std::fs::File,
+    stamp: Stamp,
 }
 
 impl Input {
     fn open(self) -> Result<(Observation, Option<Model>)> {
-        self.open_named(NAME)
-    }
-    pub(super) fn open_named(self, name: &'static str) -> Result<(Observation, Option<Model>)> {
         let (directory, path, derived) = match self {
             Self::Folder(path) => {
                 let directory = Directory::absolute(&path)?;
-                if directory.entries()? != [(name.to_owned(), false)] {
+                if directory.entries()? != [(NAME.to_owned(), false)] {
                     return Err(Fault::Unsupported);
                 }
                 (directory, Some(path), None)
             }
             Self::Derived(directory, model) => (directory, None, Some(model)),
         };
-        let file = directory.read(name)?;
+        let file = directory.read(NAME)?;
         let stamp = Stamp::read(&file)?;
         Ok((
             Observation {
-                name,
                 directory,
                 path,
                 file,
@@ -165,12 +160,11 @@ impl Input {
 }
 
 impl Observation {
-    pub(super) fn verify(&self) -> Result<()> {
-        let name = self.name;
+    fn verify(&self) -> Result<()> {
         self.directory.verify()?;
-        if (self.path.is_some() && self.directory.entries()? != [(name.to_owned(), false)])
+        if (self.path.is_some() && self.directory.entries()? != [(NAME.to_owned(), false)])
             || Stamp::read(&self.file)? != self.stamp
-            || Stamp::read(&self.directory.read(name)?)? != self.stamp
+            || Stamp::read(&self.directory.read(NAME)?)? != self.stamp
         {
             return Err(Fault::Changed);
         }

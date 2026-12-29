@@ -825,7 +825,8 @@ tasks:
         assert not checked["execution"] and not candidate["measured"] and not candidate["estimate"]["qualified"]
         assert candidate["sha256"] == sha256((smaller / "model.gguf").read_bytes()).hexdigest()
         expected = dict(model=model, drive=drive, digest=candidate["sha256"],
-                        projected=candidate["projected_content_id"], matrixDigest=sha256(calibration).hexdigest())
+                        projected=candidate["projected_content_id"], matrixDigest=sha256(calibration).hexdigest(),
+                        modelDigest=sha256((parent / "weights.gguf").read_bytes()).hexdigest())
         subprocess.run(
             [str(root / "preview"), str(output), "--shrink-output", str(smaller), json.dumps(expected)],
             env={**env, **environment(fixture)}, timeout=90, check=True,

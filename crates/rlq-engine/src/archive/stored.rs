@@ -10,7 +10,7 @@ mod code;
 pub(crate) use code::{Asset, SelectedCode};
 mod quantizer;
 #[cfg(target_os = "macos")]
-pub use quantizer::SizingParent;
+pub use quantizer::{SizingPair, SizingParent};
 pub(crate) mod selection;
 pub use quantizer::{QuantizerPlan, QuantizerSession};
 mod set;

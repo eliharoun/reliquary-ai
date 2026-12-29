@@ -106,3 +106,78 @@ impl Check {
         Ok(input)
     }
 }
+
+use std::path::{Path, PathBuf};
+
+/// A live observation, not a serializable permission. Only the selected
+/// file can be rechecked. Dataset names never enter the report.
+pub struct SizingMatrix {
+    folder: Directory,
+    path: PathBuf,
+    file: File,
+    stamp: Stamp,
+    digest: String,
+    model: String,
+    summary: rlq_model::MatrixSummary,
+}
+
+impl SizingMatrix {
+    const NAME: &'static str = "imatrix.gguf";
+    pub fn review(path: &Path, dir: &Directory, input: &SizingInput) -> Result<Self> {
+        let folder = Directory::absolute(path)?;
+        folder.require_vault_location()?;
+        ensure(folder.entries()? == [(Self::NAME.to_owned(), false)])?;
+        let file = folder.read(Self::NAME)?;
+        let stamp = Stamp::read(&file)?;
+        ensure((1..=1 << 30).contains(&stamp.len) && stamp != input.stamp)?;
+        let parent = dir.read_path(&input.path)?;
+        ensure(Stamp::read(&parent)? == input.stamp)?;
+        let summary = rlq_model::check_imatrix(&parent, &file).map_err(|e| match e {
+            rlq_model::Error::Io(kind) => Failure::io(kind),
+            _ => BAD,
+        })?;
+        let digest = checked_digest(file.try_clone()?, stamp)?;
+        ensure(Stamp::read(&parent)? == input.stamp)?;
+        let observed = Self {
+            folder,
+            path: path.join(Self::NAME),
+            file,
+            stamp,
+            digest,
+            model: input.digest.clone(),
+            summary,
+        };
+        observed.verify()?;
+        Ok(observed)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+    pub fn stamp(&self) -> Stamp {
+        self.stamp
+    }
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+    pub fn summary(&self) -> &rlq_model::MatrixSummary {
+        &self.summary
+    }
+
+    pub fn matches(&self, model: &str, matrix: &str) -> bool {
+        self.model.eq_ignore_ascii_case(model) && self.digest.eq_ignore_ascii_case(matrix)
+    }
+    pub fn verify(&self) -> Result<()> {
+        self.folder.require_vault_location()?;
+        ensure(self.folder.entries()? == [(Self::NAME.to_owned(), false)])?;
+        self.verify_held()
+    }
+    pub fn verify_held(&self) -> Result<()> {
+        ensure(
+            Stamp::read(&self.file)? == self.stamp
+                && Stamp::read(&self.folder.read(Self::NAME)?)? == self.stamp
+                && Directory::absolute(self.path.parent().ok_or(BAD)?)?.identity()
+                    == self.folder.identity(),
+        )
+    }
+}

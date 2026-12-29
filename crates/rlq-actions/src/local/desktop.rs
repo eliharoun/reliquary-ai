@@ -1004,11 +1004,11 @@ fn matrix_requires_offline_desktop_and_native_selection() -> Result<()> {
     let cli = Context::new(root.join("private"), root.join("vault"), true)?;
     let id = Uuid::now_v7().to_string();
     assert!(matches!(
-        cli.desktop_shrink_matrix(&id, None, None, &root),
+        cli.desktop_shrink_matrix(&id, None, None, &root, None),
         Err(Fault::Restricted)
     ));
     assert!(matches!(
-        desktop.shrink_matrix(&id, None, None, "/tmp"),
+        desktop.shrink_matrix(&id, None, None, "/tmp", None),
         Err(Fault::Restricted)
     ));
     for (model, context, path) in [
@@ -1017,13 +1017,13 @@ fn matrix_requires_offline_desktop_and_native_selection() -> Result<()> {
         (&id, None, "relative"),
     ] {
         assert!(matches!(
-            desktop.desktop_shrink_matrix(model, None, context, std::path::Path::new(path)),
+            desktop.desktop_shrink_matrix(model, None, context, std::path::Path::new(path), None),
             Err(Fault::Invalid)
         ));
     }
     desktop.offline = false;
     assert!(matches!(
-        desktop.desktop_shrink_matrix(&id, None, None, &root),
+        desktop.desktop_shrink_matrix(&id, None, None, &root, None),
         Err(Fault::Restricted)
     ));
     std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)

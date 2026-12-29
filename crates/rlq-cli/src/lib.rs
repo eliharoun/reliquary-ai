@@ -169,6 +169,10 @@ enum Cmd {
             "check_output", "check_derived", "convert_kit", "quantizer", "target", "verify_key"
         ])]
         check_imatrix: Option<String>,
+        #[arg(long, value_name = "HASH", requires = "check_imatrix")]
+        model_sha256: Option<String>,
+        #[arg(long, value_name = "HASH", requires = "check_imatrix")]
+        imatrix_sha256: Option<String>,
         #[arg(long, value_name = "MODEL", conflicts_with = "check_output")]
         check_derived: Option<String>,
         #[arg(long, value_name = "VERSION")]
@@ -1393,9 +1397,21 @@ fn text(data: &Value) -> String {
             "shrink-format"
         })];
         if let Some(proof) = matrix {
-            if let Some(digest) = proof.get("sha256").and_then(Value::as_str) {
-                lines.push(format!("{}  {}", t("shrink-matrix-digest"), safe(digest)));
+            for (key, label) in [
+                ("model_sha256", "shrink-matrix-model-digest"),
+                ("sha256", "shrink-matrix-digest"),
+            ] {
+                if let Some(digest) = proof.get(key).and_then(Value::as_str) {
+                    lines.push(format!("{}  {}", t(label), safe(digest)));
+                }
             }
+            lines.push(t(
+                if proof.get("hashes_matched").and_then(Value::as_bool) == Some(true) {
+                    "shrink-matrix-hashes-match"
+                } else {
+                    "shrink-matrix-hashes-absent"
+                },
+            ));
             if let Some(size) = proof.get("bytes").and_then(Value::as_u64) {
                 lines.push(format!(
                     "{}  {}",

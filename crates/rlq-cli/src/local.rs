@@ -1147,6 +1147,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             context,
             check_output,
             check_imatrix,
+            model_sha256,
+            imatrix_sha256,
             check_derived,
             convert_kit,
             quantizer,
@@ -1161,7 +1163,12 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 if !o.dry_run {
                     return Err(Fault::Invalid);
                 }
-                let report = cx.shrink_matrix(&model, on.as_deref(), context, &folder)?;
+                let expected = match (model_sha256.as_deref(), imatrix_sha256.as_deref()) {
+                    (None, None) => None,
+                    (Some(weights), Some(matrix)) => Some((weights, matrix)),
+                    _ => return Err(Fault::Invalid),
+                };
+                let report = cx.shrink_matrix(&model, on.as_deref(), context, &folder, expected)?;
                 return Ok((0, success("shrink", json!(report), &[])));
             }
             if (check_output.is_some() || check_derived.is_some()) && !o.dry_run {

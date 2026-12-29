@@ -117,15 +117,36 @@ def trial(root):
     good = matrix()
     checked = check_matrix(good,0)
     digest = sha256(good).hexdigest()
+    model_digest = sha256(parent_bytes).hexdigest()
+    pair = ["--model-sha256",model_digest,"--imatrix-sha256",digest]
+    assert model_digest != checked["parent_content_id"]
     assert checked["importance_matrix"] == dict(sha256=digest, bytes=len(good), entries=1,
-        matched_tensors=1, chunk_count=1, chunk_size=8)
+        matched_tensors=1, chunk_count=1, chunk_size=8, model_sha256=model_digest, hashes_matched=False)
     assert checked["matrix_check_available"] and not checked["execution"] and not checked["quantizer_verified"]
     assert checked["output_bytes"] is None and checked["target"]["context"] == 512
     assert "secret-corpus" not in json.dumps(checked) and str(calibration) not in json.dumps(checked)
-    human=subprocess.run(["target/debug/reliquary","--plain","--vault",drive,*opts,"--dry-run"],
-        env=dict(RELIQUARY_HOME=str(state),RELIQUARY_OFFLINE="1"),capture_output=True,check=True,timeout=30)
-    assert digest.encode() in human.stdout and b"Matched tensors" in human.stdout
-    assert b"No model was run or saved" in human.stdout and b"secret-corpus" not in human.stdout
+    snapshot={p:p.stat().st_mtime_ns for p in root.rglob("*")}
+    compared = run(*opts,*pair,"--dry-run")
+    assert compared["importance_matrix"] == dict(checked["importance_matrix"],hashes_matched=True)
+    upper = run(*opts,"--model-sha256",model_digest.upper(),"--imatrix-sha256",digest.upper(),"--dry-run")
+    assert upper["importance_matrix"] == compared["importance_matrix"]
+    assert not compared["execution"] and not compared["quantizer_verified"]
+    run("shrink","parent","--dry-run",*pair,code=2)
+    run(*opts,*pair,code=2)
+    for incomplete in (pair[:2], pair[2:]):
+        run(*opts,*incomplete,"--dry-run",code=2)
+    for model_hash,matrix_hash,code in [(model_digest[:-1],digest,2),(model_digest,"g"*64,2),
+            (checked["parent_content_id"],digest,4),(model_digest,"0"*64,4),(digest,model_digest,4)]:
+        run(*opts,"--model-sha256",model_hash,"--imatrix-sha256",matrix_hash,"--dry-run",code=code)
+    for hashes in ([],pair):
+        human=subprocess.run(["target/debug/reliquary","--plain","--vault",drive,*opts,*hashes,"--dry-run"],
+            env=dict(RELIQUARY_HOME=str(state),RELIQUARY_OFFLINE="1"),capture_output=True,check=True,timeout=30)
+        assert digest.encode() in human.stdout and model_digest.encode() in human.stdout
+        assert b"Matched tensors" in human.stdout and b"secret-corpus" not in human.stdout
+        assert b"No model was run or saved" in human.stdout
+        assert (b"Both supplied hashes match" in human.stdout) == bool(hashes)
+        assert (b"No hashes were supplied" in human.stdout) == (not hashes)
+    assert snapshot=={p:p.stat().st_mtime_ns for p in root.rglob("*")}
     if os.environ.get("RLQ_GALLERY_OUTPUT") == "1":
         from gallery_output import gallery
         request = dict(op="shrinkmatrix", model=checked["model_id"], drive=drive_id,
@@ -135,6 +156,17 @@ def trial(root):
             assert result["importance_matrix"] == checked["importance_matrix"]
             assert result["parent_content_id"] == checked["parent_content_id"]
             assert not result["execution"] and "secret-corpus" not in json.dumps(result)
+            expected = dict(model_sha256=model_digest,imatrix_sha256=digest)
+            assert send(**expected)["importance_matrix"] == compared["importance_matrix"]
+            assert send(**{k:v.upper() for k,v in expected.items()})["importance_matrix"] == compared["importance_matrix"]
+            for field in expected:
+                send("INVALID_INPUT", **{field:expected[field]})
+                send("INVALID_INPUT", **{**expected,field:None})
+                send("INVALID_INPUT", **{**expected,field:"g"*64})
+                send("PLAN_CHANGED", **{**expected,field:"0"*64})
+            assert send()["importance_matrix"]["hashes_matched"] is False
+            imatrix.write_bytes(matrix(value=2))
+            send("PLAN_CHANGED", **expected)
             imatrix.write_bytes(matrix("wrong"))
             send("UNSUPPORTED")
             imatrix.write_bytes(good)

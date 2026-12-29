@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.6 • Compare model and matrix hashes and probe the exact sizing pair · 29 December 2026
+
+D621 updates vault, actions and schema, engine, CLI, Mac gallery, English strings, planning guide, stage overview and tests. On Apple silicon the locked workspace passed 471 with 45 ignored. All 21 explicit socket policy checks and 56 Node tests passed. Native gallery smoke, CLI and gallery comparisons, runtime selection and staging fixtures, formatting, Clippy, dependency policy, schema, language and diff checks exited 0. Tests cover missing or mismatched digests, cancellation, alias refusal and identical-byte replacement. No real quantizer or model was launched. Independent tool approval, actual sizing and conversion, hosted CI, hardware and acceptance remain pending.
+
 ## 3.6 • Check GGUF importance matrices offline in the CLI and Mac gallery · 29 December 2026
 
 D620 updates rlq-model, actions and schema, CLI, gallery and native picker, English, guide and tests. Rechecked upstream public source at 7b923e60af99239b876f33c192b736623ab573cf. SHA-256 for src/llama-quant.cpp 7ca59b21fa26fd301d4e18ed1fc14c83fe235fbb1315dfb12a5c111445b6bd9f and common/imatrix-loader.cpp 17e3cff61c12fe9cd44c60c45dd24c7fc4382e42987ead3c1e13eb2c7a3aa832. Apple silicon synthetic fixtures passed CLI, worker, 56 Node tests, native picker cancellation and verification, signed runtime selection, conversion kit and shrink comparisons. Workspace 470 passed with 45 ignored. Build, formatting, Clippy, cargo-deny, policy, schema, language and diff checks exited zero. Matrix trust, real calibration, approved quantizer sizing and conversion, hosted CI, hardware and gates remain pending.
@@ -1212,6 +1216,21 @@ Actions, CLI, README, locale and PTY tests updated. Initial terminal test reprod
 Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated. Initial inventory lacked cache fields. Verified both aliases, permission refusal, altered library, extra file, bad signature, symlink, changed source, competing plans and changed cache. Format, policy, schema, Clippy, build, 142 default tests, deny, offline CLI Clippy, four target checks, diff, fit, terminal, onboarding, model choice, picker and language exited 0. Ten opt-in tests excluded. Interrupted private staging can remain. No execution authority, real release trust, loader proof or approved launch integration yet.
 
 ## Outstanding work across Stages 1–4
+
+### Engineering review through D621
+
+All four acceptance gates remain open. The following describes the local development branch. See [ordered tasks](BUILD.md) and [qualification cases](ACCEPTANCE.md) for the full requirements.
+
+| Area | Available for local testing | What would demonstrate completion |
+| --- | --- | --- |
+| 1 • Safe vault | Browse, download, resume, verify, back up and recover models. The Mac gallery handles interrupted changes and recovery records. | Rehearse a clean install and independent recovery on separate drives, including interrupted writes and fault trials on the supported systems. |
+| 2 • Run offline | Check memory, inspect signed runtimes and review offline readiness. The Mac gallery supports verified Ollama imports, load, chat and unload. | Exercise a complete live session. Obtain independently approved runtime material for bundled generation, then verify offline operation and recovery on each target. |
+| 3 • Simpler use | Plan storage, manage packs and transfer settings, and inspect conversion tools, matrices and candidate outputs offline. | Finish bounded sizing, conversion and sealing with verified tools. Exercise live switching, sustained transfers, sleep and clock changes, accessibility and five independent usability sessions. |
+| 4 • Agents | Inspect and stop jobs, review provider metadata and preview comparisons. | Finish live routing and approved helper and comparison runs. Demonstrate both clients with loaded providers and pass the 100-case CPU evaluation three consecutive times. |
+
+The next shared dependency is a working, trusted local provider session. Start with one disposable GGUF and the Ollama import path. Verify the model identity, load, exchange a message, unload and confirm cleanup. Record that result separately from bundled runtime qualification. No fixture result establishes real generation quality.
+
+### Earlier detailed review
 
 Updated through the gallery, seal diagnostics and storage previews (D524). See the [model download walkthrough](MODEL-DOWNLOADS.md). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 

@@ -57,6 +57,9 @@ help = Reliquary AI · Local model archives
     shrink MODEL --dry-run     Inspect the precision of the stored weights.
     shrink MODEL --check-imatrix DIR --dry-run
                                Check imatrix.gguf against the stored weights.
+                               To compare both files, add --model-sha256 HASH
+                               and --imatrix-sha256 HASH. Use the original
+                               GGUF file hash for the model.
     import-ollama MODEL --provider-folder PATH --dry-run
                                Review an import to local Ollama.
     run MODEL --dry-run        Verify the model and inspect launch eligibility.
@@ -485,6 +488,9 @@ rate-window = Local download hours
 shrink-rejected = Check the parent and target limits. A candidate folder must contain only a smaller model.gguf with matching tensors and metadata. For an importance matrix, use a separate folder containing only a matching imatrix.gguf.
 shrink-matrix-reviewed = The importance matrix matches the model's tensor names and widths. Its origin and effect on quality remain unverified. No model was run or saved.
 shrink-matrix-digest = Importance matrix SHA-256
+shrink-matrix-model-digest = Original GGUF SHA-256
+shrink-matrix-hashes-match = Both supplied hashes match the files.
+shrink-matrix-hashes-absent = No hashes were supplied for comparison.
 shrink-matrix-size = Matrix file size
 shrink-matrix-entries = Matrix entries
 shrink-matrix-matched = Matched tensors

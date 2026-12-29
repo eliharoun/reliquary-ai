@@ -428,6 +428,11 @@ tasks:
             for name, body in files.items():
                 (source/name).write_bytes(body)
             run("add",source,"--yes")
+        from imatrix import matrix
+        matrix_dir = root/"calibration"
+        matrix_dir.mkdir()
+        calibration = matrix_dir/"imatrix.gguf"
+        calibration.write_bytes(matrix("example",width=32))
         before_stage = inventory()
         # Synthetic pins are compiled only into the engine unit tests.
         output = subprocess.check_output([
@@ -444,7 +449,8 @@ tasks:
                                release, target, public, sha(b64decode(public.split(":")[1])),
                                sha((origin/"source.json").read_bytes()),
                                sha((origin/target/"engine.json").read_bytes()),
-                               sha(data["llama-quantize"]), parent_id])
+                               sha(data["llama-quantize"]), parent_id, str(matrix_dir.resolve(strict=True)),
+                               sha((parent/"model.gguf").read_bytes()),sha(calibration.read_bytes())])
         env = dict(os.environ,RLQ_STAGE_INPUT=stage_inputs(proof["release"]))
         env.pop("RLQ_STAGE_CHANGE",None)
         assert b"1 passed" in subprocess.check_output(stage,env=env,timeout=60,close_fds=True)
@@ -456,7 +462,7 @@ tasks:
         assert sealed.read_bytes() == (parent/"model.gguf").read_bytes()
         for mode, path in [("before", private/"payload/tool.dylib"),
                            ("after", installed/"leaf.dylib"),
-                           ("parent", sealed)]:
+                           ("parent", sealed), ("matrix", calibration)]:
             with subprocess.Popen(stage, stdin=subprocess.PIPE, stderr=subprocess.PIPE,
                                   env=dict(env,RLQ_STAGE_CHANGE=mode),close_fds=True) as child:
                 try:
