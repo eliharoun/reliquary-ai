@@ -753,7 +753,7 @@ fn summary(p: &Plan) -> String {
     rows.push(t("plan-details"));
     rows.join("\n")
 }
-fn runtime_review(data: &Value, serving: bool) -> String {
+fn runtime_review(data: &Value, serving: bool, paired: bool) -> String {
     let mut rows = vec![];
     let fields: &[(&str, &str)] =
         if let Some(passed) = data.get("chat_passed").and_then(Value::as_bool) {
@@ -769,8 +769,10 @@ fn runtime_review(data: &Value, serving: bool) -> String {
             ]
         } else {
             if serving {
-                rows.push(t("serve-review"));
-                rows.push(t("serve-effects"));
+                if !paired {
+                    rows.push(t("serve-review"));
+                    rows.push(t("serve-effects"));
+                }
                 if data.pointer("/routing/context_warning") == Some(&Value::Bool(true)) {
                     rows.push(t("serve-short"));
                 }
@@ -837,8 +839,11 @@ fn runtime_review(data: &Value, serving: bool) -> String {
     ]
     .iter()
     .chain(fields)
-    .chain([("diagnostic-hash", "/plan_hash")].iter())
-    {
+    .chain(
+        [("diagnostic-hash", "/plan_hash")]
+            .iter()
+            .filter(|_| !paired),
+    ) {
         if let Some(value) = data.pointer(path) {
             match value {
                 Value::String(s) => field(&mut rows, key, s),
@@ -850,21 +855,56 @@ fn runtime_review(data: &Value, serving: bool) -> String {
     rows.join("\n")
 }
 
+fn client_reply(reply: &str) -> String {
+    let mut result = t("serve-reply");
+    for line in reply.split('\n') {
+        result.push_str("\n  ");
+        result.push_str(&safe(line));
+    }
+    result
+}
+
+fn pair_text(data: &Value) -> String {
+    let mut rows = vec![];
+    let labels = ["serve-first", "serve-second"];
+    if let (Some(models), Some(replies)) = (
+        data.get("models").and_then(Value::as_array),
+        data.get("replies").and_then(Value::as_array),
+    ) {
+        for ((model, reply), label) in models.iter().zip(replies).zip(labels) {
+            if let (Some(id), Some(text)) = (model.as_str(), reply.as_str()) {
+                field(&mut rows, label, id);
+                rows.push(client_reply(text));
+            }
+        }
+    } else if let Some(targets) = data.get("targets").and_then(Value::as_array) {
+        rows.push(t("serve-pair-review"));
+        rows.push(t("serve-effects"));
+        for (target, label) in targets.iter().zip(labels) {
+            rows.push(t(label));
+            rows.push(runtime_review(target, true, true));
+        }
+        if let Some(hash) = data.get("plan_hash").and_then(Value::as_str) {
+            field(&mut rows, "serve-pair-hash", hash);
+        }
+    }
+    rows.join("\n")
+}
+
 pub(super) fn render(data: &Value, details: bool) -> String {
+    if data.get("action").and_then(Value::as_str) == Some("serve.pair-v1") {
+        // Never append nested single-turn hashes or repeat untrusted answers in details.
+        return pair_text(data);
+    }
     let mut out = if data.get("action").and_then(Value::as_str) == Some("serve.text-v1") {
         if let Some(reply) = data.get("reply").and_then(Value::as_str) {
-            let mut result = t("serve-reply");
-            for line in reply.split('\n') {
-                result.push_str("\n  ");
-                result.push_str(&safe(line));
-            }
-            return result;
+            return client_reply(reply);
         }
-        runtime_review(data, true)
+        runtime_review(data, true, false)
     } else if data.get("action").and_then(Value::as_str) == Some("diagnostic.chat-v1")
         || (data.get("plan_hash").is_some() && data.get("chat_passed").is_some())
     {
-        runtime_review(data, false)
+        runtime_review(data, false, false)
     } else if data.get("default_vault").is_some() {
         settings_text(data)
     } else if data.get("plan_hash").is_some() {

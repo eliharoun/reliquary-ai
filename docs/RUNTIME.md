@@ -609,7 +609,10 @@ files. The client may write session data there during a turn.
 Run `python3 -B tests/contracts/serving.py` on a qualification Mac with both
 pinned builds. This separate trial uses system Developer ID trust services
 for each private copy, then tests the offline launcher against a synthetic
-gateway for each protocol. The trial does not authorize a release or exercise
+gateway for each protocol. It also launches both clients separately through
+the coordinator, verifies distinct replies for two targets and checks that
+the first watcher exits before the second starts under a one-model budget.
+The trial does not authorize a release or exercise
 bundled inference. The runtime verifier still forbids Mach service lookup.
 On the development Mac that restriction prevented codesign from validating
 the signed clients. Qualify the runtime verifier with actual distribution
@@ -623,10 +626,29 @@ Standard input from a script, a saved plan, a diagnostic approval and
 the gallery renderer cannot supply that decision. The CLI accepts an exact
 hash and a question in the same interactive terminal. See the
 [one-turn guide](guides/INTEGRATIONS.md#ask-through-a-local-client).
-No bundled runtime has the required independent approvals yet. The
-[coordinator](#coordinating-runtime-watchers) takes one plan in this flow.
-A session that can switch models needs separate consent covering the full
-set of targets.
+No bundled runtime has the required independent approvals yet.
+
+### Ordered two-model comparisons
+
+A [comparison](guides/INTEGRATIONS.md#compare-two-local-replies) requires two
+fresh reviews in the same vault with the same client, local port, context,
+runtime and signing key. The model IDs, aliases, content IDs and plan IDs
+must differ. Both reviews must still be current. The combined space check
+accounts for two resident watchers and a single client workspace.
+
+The joint hash covers both plan hashes in order. The native helper checks
+the pair hash and requires a separate decision for that effect. The owner
+generates two random turn keys. The parent proof binds their fingerprints
+in order to the joint hash. Only those fingerprints reach the scheduler.
+The private file controls revocation and its contents cannot authorise a
+comparison request. Each turn key authorises one validated request to its
+assigned model. The gateway checks the current turn before accepting a body
+and consumes it atomically after validation. The second launch occurs
+only after the first client exits and its workspace is removed.
+
+The [coordinator](#coordinating-runtime-watchers) can keep the first watcher
+loaded while starting the next if capacity permits. The owner waits for
+both replies and confirmed cleanup before displaying either one.
 
 ### Watcher readiness on Unix
 

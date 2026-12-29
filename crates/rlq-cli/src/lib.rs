@@ -154,6 +154,8 @@ enum Cmd {
     },
     Serve {
         model: String,
+        #[arg(long, value_name = "MODEL_ID", requires_all = ["engine_version", "verify_key", "context"])]
+        compare: Option<String>,
         #[arg(long = "for")]
         client: String,
         #[arg(long)]
@@ -2556,11 +2558,11 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
             t("ask-stop")
         } else if action == "diagnostic.chat-v1" && f == Fault::Restricted {
             t("diagnostic-blocked")
-        } else if action == "serve.text-v1" && f == Fault::Restricted {
+        } else if matches!(action, "serve.text-v1" | "serve.pair-v1") && f == Fault::Restricted {
             t("serve-blocked")
-        } else if action == "serve.text-v1" && f == Fault::Cancelled {
+        } else if matches!(action, "serve.text-v1" | "serve.pair-v1") && f == Fault::Cancelled {
             t("serve-cancelled")
-        } else if action == "serve.text-v1" && f == Fault::Invalid {
+        } else if matches!(action, "serve.text-v1" | "serve.pair-v1") && f == Fault::Invalid {
             t("serve-invalid")
         } else if action == "shrink.sizing" && f == Fault::Restricted {
             t("sizing-blocked")

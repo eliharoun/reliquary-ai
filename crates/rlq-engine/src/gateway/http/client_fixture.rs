@@ -164,7 +164,7 @@ data: {"type":"message_stop"}
 
 "#;
 
-pub(super) const RESPONSES: &str = r#"event: response.created
+pub(crate) const RESPONSES: &str = r#"event: response.created
 data: {"type":"response.created","response":{"id":"resp_fixture","status":"in_progress","output":[]}}
 
 event: response.output_item.added

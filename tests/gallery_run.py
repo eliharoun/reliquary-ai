@@ -214,7 +214,9 @@ def exercise(root, runtime=False):
         for extra in (dict(serve=True), dict(plan_hash="a"*64), dict(port=8642),
                       dict(client="/bin/sh"), dict(challenge="a"*64), dict(prompt=" "),
                       dict(prompt="a\nb"), dict(prompt="é"*2049), dict(prompt="a\u202eb"),
-                      dict(context="512"), dict(command=[]), dict(prompt=None)):
+                      dict(context="512"), dict(command=[]), dict(prompt=None),
+                      dict(second=model), dict(second=drive), dict(second=None),
+                      dict(second=[other]), dict(second=""), dict(serve_pair=True)):
             send("servetext", error="INVALID_INPUT", **dict(serving, **extra))
         send("approveserving", error="INVALID_INPUT", **fields)
         plan = send("rememberfit")
@@ -240,6 +242,7 @@ def exercise(root, runtime=False):
                 ask = dict(diagnostic, client=client, prompt="fixture-private-prompt")
                 prior = send("rememberfit")
                 send("servetext", error="SOURCE_RESTRICTED", **ask)
+                send("servetext", error="SOURCE_RESTRICTED", **ask, second=local_id)
                 send("approve", hash=prior["plan_hash"], error="PLAN_USED")
                 send("servetext", error="PLAN_CHANGED", **dict(ask, drive=other))
             drill = send("drill", key=key, version="v1.10.0")

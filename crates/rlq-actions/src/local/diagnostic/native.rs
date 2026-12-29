@@ -298,12 +298,32 @@ struct ServeDecision {
 }
 
 fn serve_decision(bytes: &[u8], challenge: &str, hash: &str) -> Result<()> {
+    let reply: ServeDecision = serving_reply(bytes)?;
+    if !reply.serve || reply.challenge != challenge || reply.plan_hash != hash {
+        return Err(Fault::Changed);
+    }
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PairDecision {
+    challenge: String,
+    plan_hash: String,
+    serve_pair: bool,
+}
+
+fn serving_reply<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     let line = bytes
         .strip_suffix(b"\n")
         .filter(|s| s.len() < 512 && !s.iter().any(u8::is_ascii_control))
         .ok_or(Fault::Invalid)?;
-    let reply: ServeDecision = serde_json::from_slice(line).map_err(|_| Fault::Invalid)?;
-    if !reply.serve || reply.challenge != challenge || reply.plan_hash != hash {
+    serde_json::from_slice(line).map_err(|_| Fault::Invalid)
+}
+
+fn pair_decision(bytes: &[u8], challenge: &str, hash: &str) -> Result<()> {
+    let reply: PairDecision = serving_reply(bytes)?;
+    if !reply.serve_pair || reply.challenge != challenge || reply.plan_hash != hash {
         return Err(Fault::Changed);
     }
     Ok(())
@@ -359,6 +379,76 @@ impl ServingReview {
         }
         self.run_approved(&hash, true, &live, prompt).map(Some)
     }
+}
+
+impl ServingPair {
+    /// The native decision covers the same borrowed text and both reviews in order.
+    pub fn approve_native(self, prompt: &str) -> Result<Option<[String; 2]>> {
+        let plan = self.plan();
+        if !self.is_desktop_review()
+            || !plan
+                .get("targets")
+                .and_then(|v| v.as_array())
+                .is_some_and(|targets| {
+                    targets.len() == 2
+                        && targets.iter().all(|target| {
+                            target.pointer("/runtime/target").and_then(|v| v.as_str())
+                                == Some("macos-arm64-metal")
+                        })
+                })
+        {
+            return Err(Fault::Restricted);
+        }
+        validate_gallery_prompt(prompt)?;
+        let owner = GalleryOwner::capture().map_err(|_| Fault::Cancelled)?;
+        let stopped = crate::transfer_cancellation();
+        let live = || !stopped.load(Ordering::Acquire) && owner.live();
+        let challenge = DiagnosticKey::generate()
+            .map_err(|_| Fault::Restricted)?
+            .fingerprint();
+        let line = serving_line(plan, prompt, &challenge)?;
+        let hash = plan
+            .get("plan_hash")
+            .and_then(|v| v.as_str())
+            .ok_or(Fault::Changed)?
+            .to_owned();
+        if !sheet(
+            "--serving-pair-consent",
+            line,
+            &live,
+            || self.expired(),
+            |bytes| pair_decision(bytes, &challenge, &hash),
+        )? {
+            return Ok(None);
+        }
+        self.run_approved(&hash, true, &live, prompt).map(Some)
+    }
+}
+
+#[test]
+fn serving_pair_approval_cannot_grant_an_individual_turn() -> Result<()> {
+    let nonce = "a".repeat(64);
+    let hash = "b".repeat(64);
+    let good = format!(
+        "{}\n",
+        serde_json::json!({"challenge":nonce,"plan_hash":hash,"serve_pair":true})
+    );
+    pair_decision(good.as_bytes(), &nonce, &hash)?;
+    assert!(serve_decision(good.as_bytes(), &nonce, &hash).is_err());
+    for bad in [
+        good.repeat(2),
+        good.replace("serve_pair", "serve"),
+        good.replace("true", r#"true,"serve":true"#),
+        good.replace("true", r#"true,"serve_pair":true"#),
+        good.replace("true", "1"),
+        good.replace("true", "false"),
+        good.replace(&nonce, &hash),
+        good.replace(&hash, &nonce),
+        good.replace('\n', "\r\n"),
+    ] {
+        assert!(pair_decision(bad.as_bytes(), &nonce, &hash).is_err());
+    }
+    Ok(())
 }
 
 pub fn validate_gallery_prompt(prompt: &str) -> Result<()> {

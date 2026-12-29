@@ -1407,7 +1407,7 @@ test('offline readiness only displays results for the selected model, context an
 })
 
 import { qualificationNotes, drillRuntimeMatches } from '../desktop/run-check.mjs'
-import { diagnosticFields, diagnosticReceiptMatches, servingFields, servingReceiptMatches } from '../desktop/run-check.mjs'
+import { diagnosticFields, diagnosticReceiptMatches, servingFields, servingReceiptMatches, servingAlternatives } from '../desktop/run-check.mjs'
 
 function clientPreview({model_id, inputs}, port = 8642) {
   const origin = 'http://127.0.0.1:' + port
@@ -1469,6 +1469,11 @@ test('native diagnostic review forwards only the exact matched offline selection
     const prompt = '🌲'.repeat(1024)
     const selected = {...fields,port:4321,history:true,record:true,plan_hash:'1'.repeat(64)}
     assert.deepEqual(launch(client,prompt,result,selected), {...check({}),client,prompt})
+    const second = '0193a000-1111-7000-8000-3333ccdd1234'
+    assert.deepEqual(servingFields(result,selected,client,prompt,second), {...check({}),client,prompt,second})
+    assert.deepEqual(launch(client,prompt,result,{...selected,second}), {...check({}),client,prompt})
+    for (const wrong of [model,drive,null,'',42,'other',second.toUpperCase()])
+      assert.equal(servingFields(result,selected,client,prompt,wrong),null)
     assert.equal(launch(client,prompt + 'x'),null)
     assert.equal(launch(client,prompt,{vault_id:drive,report}),null)
     assert.equal(launch(client,prompt,{...result,client_preview:{...client_preview,proven:true}}),null)
@@ -1513,6 +1518,36 @@ test('one local client reply is bound to the chosen model and contains only boun
     assert.ok(valid({answer:'🌲'.repeat(262144)}))
     assert.equal(servingReceiptMatches({...reply,client:'other'},{...fields,client:'other'}),false)
     for (const malformed of [null,undefined,false,{}]) assert.equal(servingReceiptMatches(malformed,fields),false)
+  }
+})
+
+test('client comparison offers only distinct confirmed models alongside the active primary', () => {
+  const one = {id:'0193a000-1111-7000-8000-1111ccdd1234', name:'one', content_id:'a'.repeat(64),confirmed:true}
+  const two = {id:'0193a000-1111-7000-8000-2222ccdd1234', name:'two', content_id:'b'.repeat(64),confirmed:true}
+  assert.deepEqual(servingAlternatives([one,two],one),[two])
+  for (const change of [{id:one.id},{name:one.name},{content_id:one.content_id},{confirmed:false},{id:null}])
+    assert.deepEqual(servingAlternatives([one,{...two,...change}],one),[])
+  for (const rows of [[two], [one,two,two], [one,two,one], [{...one,confirmed:false},two], null])
+    assert.deepEqual(servingAlternatives(rows,one),[])
+})
+
+test('a comparison requires two ordered answers bound to the exact request and one plan', () => {
+  const drive = '0193a000-1111-7000-8000-1111ccdd1234'
+  const model = '0193a000-1111-7000-8000-2222ccdd1234'
+  const second = '0193a000-1111-7000-8000-3333ccdd1234'
+  for (const client of ['codex','claude-code']) {
+    const fields = {drive,model,client,second}
+    const single = {drive,model,client,plan_hash:'a'.repeat(64),answer:'one'}
+    const pair = {...fields,plan_hash:single.plan_hash,answers:['<div>literal</div>','text\nline']}
+    assert.ok(servingReceiptMatches(pair,fields))
+    assert.equal(servingReceiptMatches(pair,single),false)
+    assert.equal(servingReceiptMatches(single,fields),false)
+    for (const change of [{second:model,model:second},{second:drive},{plan_hash:'x'}, {prompt:'leaked'},
+      {answer:'third'}, {client:'other'}, {drive:second}, {second:null}])
+      assert.equal(servingReceiptMatches({...pair,...change},fields),false)
+    for (const answers of [[],['one'],['one','two','three'],null,{},'ab',['','two'],['one',42],
+      ['bad\u2066','two'],['one','bad\0'],['one','🌲'.repeat(262145)],['one','  ']])
+      assert.equal(servingReceiptMatches({...pair,answers},fields),false)
   }
 })
 

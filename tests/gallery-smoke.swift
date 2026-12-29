@@ -1005,21 +1005,25 @@ func smoke(_ host: Host) {
   }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--signed-run" {
     check("""
-      await wait(()=>one('.tile'))
-      if(one('.tile').dataset.id!==modelID)throw Error('wrong signed run model')
+      await wait(()=>document.querySelectorAll('.tile').length===2)
+      const tiles=Array.from(document.querySelectorAll('.tile'))
+      const primary=tiles.find(row=>row.dataset.id===modelID)
+      const secondID=tiles.find(row=>row.dataset.id!==modelID)?.dataset.id
+      if(!primary||!secondID)throw Error('wrong signed run models')
       for(const extra of [{record:'true'},{hash:'a'.repeat(64)},{challenge:'a'.repeat(64)},{context:'4294967296'}]){
         const denial=await window.webkit.messageHandlers.library.postMessage({
           op:'diagnostic',drive:modelID,model:modelID,key:publicKey,context:'512',version:'v1.10.0',
           inputs:'a'.repeat(64),manifest:'b'.repeat(64),...extra})
         if(denial.error!=='INVALID_INPUT')throw Error('invalid native diagnostic fields forwarded')
       }
-      for(const extra of [{serve:'true'},{port:'9000'},{client:'other'},{prompt:' '},{prompt:'é'.repeat(2049)}]){
+      for(const extra of [{serve:'true'},{port:'9000'},{client:'other'},{prompt:' '},{prompt:'é'.repeat(2049)},
+                          {second:modelID},{second:''},{second:'small'},{second:secondID,hash:'a'.repeat(64)}]){
         const denial=await window.webkit.messageHandlers.library.postMessage({
           op:'servetext',drive:modelID,model:modelID,key:publicKey,context:'512',version:'v1.10.0',
           client:'codex',prompt:'fixture',inputs:'a'.repeat(64),manifest:'b'.repeat(64),...extra})
         if(denial.error!=='INVALID_INPUT')throw Error('invalid native serving fields forwarded')
       }
-      click('.cover')
+      primary.querySelector('.cover').click()
       click('.runCheck')
       await wait(()=>one('.runTokens'))
       for(const [tag,expected] of [['','v1.10.0'],['v1.9.0','v1.9.0'],['v0.0.1',null]]){
@@ -1047,12 +1051,21 @@ func smoke(_ host: Host) {
         }else if(one('.runtimeQualification')||!report.includes('No eligible runtime matched v0.0.1')||report.includes('macos-arm64-metal'))
           throw Error('missing pin substituted')
       }
-      for(const client of ['codex','claude-code']){
+      for(const [client,pair] of [['codex',false],['claude-code',false],['codex',true],['claude-code',true]]){
         await window.smokeServing(modelID, publicKey)
         await wait(()=>one('.reviewServing'))
         click('.reviewServing')
         const submit=one('.servingReview'), prompt=one('.servingPrompt'), picker=one('.servingClient')
-        if(!submit.disabled||prompt.value||picker.value)throw Error('unexpected initial selection')
+        const other=one('.servingSecond')
+        if(!submit.disabled||prompt.value||picker.value||!other||other.value||other.options.length!==2||
+          other.options[1].value!==secondID||!other.options[1].textContent.includes(secondID)||
+          !other.options[1].textContent.includes('small'))throw Error('unexpected initial selection')
+        if(pair){
+          other.value=secondID
+          other.dispatchEvent(new Event('change'))
+          if(!submit.disabled||other.value!==secondID||!one('dialog').textContent.includes('once to each model'))
+            throw Error('missing comparison disclosure')
+        }
         picker.value=client
         picker.dispatchEvent(new Event('change'))
         for(const text of [' ','é'.repeat(2049),'untrusted fixture question']){
@@ -1060,6 +1073,7 @@ func smoke(_ host: Host) {
           prompt.dispatchEvent(new Event('input'))
           if(submit.disabled===text.startsWith('untrusted'))throw Error('prompt validation')
         }
+        if(other.value!==(pair?secondID:''))throw Error('changed model selection')
         submit.click()
         await wait(()=>one('dialog').textContent.includes('SOURCE_RESTRICTED'))
         if(prompt.value || one('.servingAnswer') || one('dialog').textContent.includes('untrusted fixture'))
@@ -1070,9 +1084,10 @@ func smoke(_ host: Host) {
         host.process.waitUntilExit()
         guard host.process.terminationStatus == 0, picks == 0,
           observedOperations == ["list", "runcheck", "runcheck", "runcheck",
+                                 "runcheck", "servetext", "runcheck", "servetext",
                                  "runcheck", "servetext", "runcheck", "servetext"]
         else { print(observedOperations); exit(10) }
-        print("Signed runtime selection and refused client turns in the offline window passed")
+        print("Signed runtime selection and refused single and paired client turns in the offline window passed")
         exit(0)
     }
     return

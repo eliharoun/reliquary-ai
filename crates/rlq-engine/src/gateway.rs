@@ -3,8 +3,10 @@
 mod access;
 mod claude;
 mod codex;
+mod turns;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use subtle::ConstantTimeEq;
+pub use turns::TurnKey;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Denied {
@@ -23,6 +25,7 @@ struct Authorized<'a> {
     route: &'static str,
     length: Option<usize>,
     claude_text: bool,
+    turn: Option<usize>,
 }
 /// Restrict an entire listener to one reviewed text protocol.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +42,7 @@ impl TextClient {
     }
 }
 pub struct Gateway {
+    turns: Option<turns::Turns>,
     text_client: Option<TextClient>,
     #[cfg(unix)]
     access: Option<access::Access>,
@@ -83,6 +87,7 @@ impl Gateway {
             upstream.insert(model.to_owned(), private);
         }
         Ok(Self {
+            turns: None,
             text_client: None,
             #[cfg(unix)]
             access: None,
@@ -158,16 +163,10 @@ impl Gateway {
         if !(host == format!("localhost:{}", self.port)
             || host == format!("127.0.0.1:{}", self.port))
             || origin.is_some_and(|o| o != format!("http://{host}"))
-            || !bool::from(
-                self.key
-                    .as_deref()
-                    .ok_or(Forbidden)?
-                    .as_bytes()
-                    .ct_eq(auth.ok_or(Forbidden)?.as_bytes()),
-            )
         {
             return Err(Forbidden);
         }
+        let turn = self.authenticate(auth.ok_or(Forbidden)?)?;
         self.private_key().ok_or(Forbidden)?;
         let claude_text = path == "/v1/messages?beta=true";
         let path = if claude_text {
@@ -220,6 +219,7 @@ impl Gateway {
         }
         Ok(Authorized {
             gateway: self,
+            turn,
             claude_text,
             route,
             length,
@@ -255,6 +255,17 @@ impl<'a> Authorized<'a> {
                 codex::normalize(&mut data)?;
             } else {
                 validate_plain_text(route, &data)?;
+            }
+            if let Some(index) = self.turn {
+                let selected = data
+                    .get("model")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or(Forbidden)?;
+                self.gateway
+                    .turns
+                    .as_ref()
+                    .ok_or(Forbidden)?
+                    .consume(index, selected)?;
             }
             (Some(data), private.as_str())
         };

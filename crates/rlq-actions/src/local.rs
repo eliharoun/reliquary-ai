@@ -9,8 +9,8 @@ pub use diagnostic::{validate_gallery_prompt, verify_consent_helper};
 mod inspect_all;
 #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
 pub use diagnostic::{
-    DiagnosticReview, ServingReview, ServingSelection, diagnostic_worker, relay_worker,
-    serving_worker,
+    DiagnosticReview, ServingPair, ServingReview, ServingSelection, diagnostic_worker,
+    relay_worker, serving_worker,
 };
 mod organizer;
 mod vault_trash;

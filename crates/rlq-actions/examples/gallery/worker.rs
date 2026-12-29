@@ -62,6 +62,8 @@ enum Request {
         prompt: String,
         drive: String,
         model: String,
+        #[serde(default, deserialize_with = "selected_value")]
+        second: Option<String>,
         context: u32,
         version: String,
         key: String,
@@ -771,6 +773,7 @@ impl Session {
             Request::Servetext {
                 drive,
                 model,
+                second,
                 client,
                 prompt,
                 context,
@@ -787,9 +790,54 @@ impl Session {
                     version,
                     verification_key: key,
                 };
-                let review = self
-                    .active_model_context(&drive, &model)?
-                    .review_serving(&drive, &model, selection)?;
+                let cx = self.active_model_context(&drive, &model)?;
+                if let Some(second) = second {
+                    if !picker_id(&second) || second == model || second == drive {
+                        return Err(Fault::Invalid);
+                    }
+                    let review = cx.review_serving_pair(&drive, &model, &second, selection)?;
+                    self.connected_context(&drive)?;
+                    let plan = review.plan();
+                    let [first, next] = plan
+                        .get("targets")
+                        .and_then(Value::as_array)
+                        .ok_or(Fault::Changed)?
+                        .as_slice()
+                    else {
+                        return Err(Fault::Changed);
+                    };
+                    for (target, id) in [(first, &model), (next, &second)] {
+                        if target.get("model_id").and_then(Value::as_str) != Some(id.as_str())
+                            || target.get("vault_id").and_then(Value::as_str)
+                                != Some(drive.as_str())
+                            || target
+                                .pointer("/runtime/manifest_sha256")
+                                .and_then(Value::as_str)
+                                != Some(manifest.as_str())
+                        {
+                            return Err(Fault::Changed);
+                        }
+                    }
+                    if first
+                        .pointer("/inputs/inputs_sha256")
+                        .and_then(Value::as_str)
+                        != Some(inputs.as_str())
+                    {
+                        return Err(Fault::Changed);
+                    }
+                    let plan_hash = plan
+                        .get("plan_hash")
+                        .and_then(Value::as_str)
+                        .ok_or(Fault::Changed)?
+                        .to_owned();
+                    let Some(answers) = review.approve_native(&prompt)? else {
+                        return Ok(Value::Bool(false));
+                    };
+                    self.active_model_context(&drive, &model)?;
+                    return Ok(json!({"drive":drive,"model":model,"second":second,
+                        "client":client,"plan_hash":plan_hash,"answers":answers}));
+                }
+                let review = cx.review_serving(&drive, &model, selection)?;
                 self.connected_context(&drive)?;
                 let value = |pointer: &str| {
                     review

@@ -57,7 +57,80 @@ def fixture(client="codex"):
     return doc
 
 
+def pair_fixture(client="codex"):
+    doc = fixture(client)
+    first = doc["plan"]
+    second = deepcopy(first)
+    second.update(model="sample-two", content_id="8"*64, plan_hash="c"*64,
+                  model_id="0193a000-1111-7000-8000-4444ccdd1234",
+                  plan_id="0193a000-1111-7000-8000-5555ccdd1234")
+    second["inputs"]["inputs_sha256"] = "9"*64
+    second["routing"] = json.loads(encode(first["routing"]).replace(b'"sample"', b'"sample-two"'))
+    binding = ["offline-client-pair-v1", [first["plan_hash"], second["plan_hash"]]]
+    doc["plan"] = dict(version=1, action="serve.pair-v1", turns=2, targets=[first, second],
+                       plan_hash=sha256(encode(binding)).hexdigest())
+    return doc
+
+
+def pair_cases():
+    for client in ("codex", "claude-code"):
+        doc = pair_fixture(client)
+        plan = doc["plan"]
+        first, second = plan["targets"]
+        wire = encode(doc)
+        yield client, wire, ISSUED, True
+        yield "valid final second", wire, EXPIRES-1, True
+        yield "expired", wire, EXPIRES, False
+        yield "rollback", wire, ISSUED-1, False
+        yield "single mode", encode(fixture(client)), ISSUED, False
+        yield "single typed hash", encode(dict(doc, plan=dict(plan, plan_hash=first["plan_hash"]))), ISSUED, False
+        yield "duplicate pair key", wire.replace(b'"turns":2', b'"turns":1,"turns":2'), ISSUED, False
+        yield "duplicate nested key", wire.replace(b'"tools":false', b'"tools":true,"tools":false'), ISSUED, False
+        yield "escaped key", wire.replace(b'"turns"', br'"t\u0075rns"'), ISSUED, False
+        yield "trailing comma", wire.replace(b'}]', b'},]'), ISSUED, False
+        yield "oversize", wire.ljust(65536), ISSUED, False
+        yield "quoted prompt", encode(dict(doc, prompt='Quoted "text" and \\ backslash. 雪')), ISSUED, True
+        yield "prompt limit", encode(dict(doc, prompt="é"*2048)), ISSUED, True
+        for prompt in [" ", "é"*2049, "x\ny", "\u202eX"]:
+            yield "invalid prompt", encode(dict(doc, prompt=prompt)), ISSUED, False
+        for targets in [[], [first], [second, first], [first, first], [first, second, first]]:
+            yield "quantity or order", encode(dict(doc, plan=dict(plan, targets=targets))), ISSUED, False
+        for obj in [doc, plan, first, second]:
+            for key in list(obj):
+                old = obj.pop(key)
+                yield "missing " + key, encode(doc), ISSUED, False
+                obj[key] = old
+            obj["extra"] = True
+            yield "added field", encode(doc), ISSUED, False
+            del obj["extra"]
+        other_client = "claude-code" if client == "codex" else "codex"
+        other = pair_fixture(other_client)["plan"]["targets"][1]
+        mixed = dict(second, client_image=other["client_image"], routing=other["routing"])
+        yield "mixed client", encode(dict(doc, plan=dict(plan, targets=[first, mixed]))), ISSUED, False
+        renamed = dict(second, model=first["model"], routing=first["routing"])
+        yield "duplicate name", encode(dict(doc, plan=dict(plan, targets=[first, renamed]))), ISSUED, False
+        changed = dict(first, created_at=ISSUED-1, expires_at=EXPIRES-1)
+        staggered = encode(dict(doc, plan=dict(plan, targets=[changed, second])))
+        yield "staggered", staggered, ISSUED, True
+        yield "one expired", staggered, EXPIRES-1, False
+        for obj, changes in [
+            (plan, dict(version=True, turns=2.0, action="serve.text-v1", plan_hash="f"*64)),
+            (first, dict(execution=False, tools=True, caller="cli")),
+            (second, dict(vault_id=first["plan_id"], model_id=first["model_id"],
+                          content_id=first["content_id"], plan_id=first["plan_id"], history=True)),
+            (second["inputs"], dict(context=513)),
+            (second["runtime"], dict(signer="d"*64, manifest_sha256="d"*64, server_sha256="d"*64,
+                                     version="v1.2.3", qualification="unqualified")),
+        ]:
+            for key, new in changes.items():
+                old = obj[key]
+                obj[key] = new
+                yield "changed " + key, encode(doc), ISSUED, False
+                obj[key] = old
+
+
 def cases():
+    yield "pair mode", encode(pair_fixture()), ISSUED, False
     for client in ("codex", "claude-code"):
         d = fixture(client)
         wire = encode(d)
@@ -107,7 +180,7 @@ def cases():
 
 
 HARNESS = r'''
-struct Trial: Decodable { let name: String; let line: Data; let now: Int64; let valid: Bool }
+struct Trial: Decodable { let name: String; let line: Data; let now: Int64; let valid: Bool; let pair: Bool }
 func check(_ ok: Bool, _ name: String) {
   if !ok { FileHandle.standardError.write(Data(("Failed: " + name + "\n").utf8)); exit(1) }
 }
@@ -115,6 +188,34 @@ let labels = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1])
 var count = 0
 while let raw = readLine() {
   let test = try JSONDecoder().decode(Trial.self, from: Data(raw.utf8))
+  if test.pair {
+    let result = ServingPairConsent.validate(test.line, now: test.now)
+    check((result != nil) == test.valid, "pair " + test.name)
+    count += 1
+    guard let c = result else { continue }
+    guard let words = c.labels(labels), let details = c.details(words),
+          let envelope = try JSONSerialization.jsonObject(with: test.line) as? [String:Any],
+          let prompt = envelope["prompt"] as? String, let plan = envelope["plan"] as? [String:Any],
+          let hash = plan["plan_hash"] as? String else { exit(2) }
+    check(c.labels(labels + Data([32])) == nil, "tampered labels")
+    check(words["title"] == words["pair_title"] && words["approve"] == words["pair_approve"], "pair labels")
+    let nonce = String(repeating: "b", count: 64)
+    check(c.hash == hash && !details.contains(nonce), "pair challenge")
+    check(details.contains(prompt) && details.contains("8642") && details.contains("sample-two"), "details")
+    for token in ["a", "c"] {
+      let single = String(repeating: token, count: 64)
+      check(details.contains(single), "missing child hash")
+      check(c.approval(typed: single, record: false, now: test.now) == nil, "child hash")
+    }
+    for bad in ["", " " + hash, hash.uppercased(), nonce] {
+      check(c.approval(typed: bad, record: false, now: test.now) == nil, "pair hash")
+    }
+    check(c.approval(typed: hash, record: true, now: test.now) == nil, "wrong effect")
+    check(c.approval(typed: hash, record: false, now: 1800001800) == nil, "expired approval")
+    let expected = "{\"challenge\":\"\(nonce)\",\"plan_hash\":\"\(hash)\",\"serve_pair\":true}\n"
+    check(c.approval(typed: hash, record: false, now: test.now) == Data(expected.utf8), "pair decision")
+    continue
+  }
   let result = ServingConsent.validate(test.line, now: test.now)
   check((result != nil) == test.valid, test.name)
   count += 1
@@ -145,8 +246,9 @@ def main():
     validator = host[start:host.index("\n@MainActor", start)]
     start = host.index("struct ServingConsent {")
     validator += host[start:host.index("\nextension ServingConsent:", start)]
-    trials = [encode(dict(name=name, line=b64encode(line).decode(), now=now, valid=valid))
-              for name, line, now, valid in cases()]
+    trials = [encode(dict(name=name, line=b64encode(line).decode(), now=now, valid=valid, pair=pair))
+              for pair, group in [(False, cases()), (True, pair_cases())]
+              for name, line, now, valid in group]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         source = root / "main.swift"

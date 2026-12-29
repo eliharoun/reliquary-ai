@@ -424,7 +424,7 @@ private final class DiagnosticDialog: NSObject, NSTextFieldDelegate {
     if !valid() { NSApp.abortModal() }
   }
 
-  static func run(conversion: Bool = false, serving: Bool = false) -> Int32 {
+  static func run(conversion: Bool = false, serving: Bool = false, pair: Bool = false) -> Int32 {
     let parent = getppid()
     var info = stat()
     guard bundled, parent > 1, fstat(STDIN_FILENO, &info) == 0,
@@ -454,10 +454,11 @@ private final class DiagnosticDialog: NSObject, NSTextFieldDelegate {
     }
     guard pollInput(0) == 0, getppid() == parent else { return 130 }
     let consent: (any NativeConsent)?
-    if serving { consent = ServingConsent.validate(line, now: now) }
+    if pair { consent = ServingPairConsent.validate(line, now: now) }
+    else if serving { consent = ServingConsent.validate(line, now: now) }
     else if conversion { consent = QuantizeConsent.validate(line, now: now) }
     else { consent = DiagnosticConsent.validate(line, now: now) }
-    let labels = serving ? "locales/en/serving.json" :
+    let labels = serving || pair ? "locales/en/serving.json" :
       (conversion ? "locales/en/quantize.json" : "locales/en/diagnostic.json")
     guard let consent, let bytes = try? Data(contentsOf: asset(labels)),
       let words = consent.labels(bytes) else { return 2 }
@@ -786,7 +787,7 @@ extension DiagnosticConsent: NativeConsent {}
 extension QuantizeConsent: NativeConsent {}
 
 struct ServingConsent {
-  private typealias Fields = [String: Any]
+  fileprivate typealias Fields = [String: Any]
   private let challenge: String
   private let labelsDigest: String
   private let plan: Fields
@@ -818,7 +819,7 @@ struct ServingConsent {
   // The pinned Rust writer emits UTF-8. Only quotes and backslashes in the
   // argument strings and prompt need escaping. Count every structural key
   // before trusting Foundation's dictionary, which can collapse duplicates.
-  private static func wireKeys(_ line: Data) -> Int? {
+  fileprivate static func wireKeys(_ line: Data) -> Int? {
     guard line.count <= 65_535, String(data: line, encoding: .utf8) != nil else { return nil }
     var quoted = false, escaped = false, keys = 0, previous: UInt8 = 0
     for byte in line {
@@ -889,10 +890,16 @@ struct ServingConsent {
   }
 
   static func validate(_ line: Data, now: Int64) -> ServingConsent? {
+    guard let count = wireKeys(line),
+      let e = try? JSONSerialization.jsonObject(with: line) as? Fields,
+      let (consent, expected) = checked(e, now: now), count == expected else { return nil }
+    return consent
+  }
+
+  fileprivate static func checked(_ e: Fields, now: Int64) -> (ServingConsent, Int)? {
     let number = DiagnosticConsent.number, flag = DiagnosticConsent.flag, matches = DiagnosticConsent.matches
     let digest = "[a-f0-9]{64}"
-    guard let count = wireKeys(line),
-      let e = try? JSONSerialization.jsonObject(with: line) as? Fields, e.count == 4,
+    guard e.count == 4,
       let challenge = e["challenge"] as? String, matches(challenge, digest),
       let labels = e["labels_sha256"] as? String, matches(labels, digest),
       let prompt = e["prompt"] as? String, validPrompt(prompt),
@@ -929,9 +936,9 @@ struct ServingConsent {
     else { return nil }
     let history = (runtime["previous_generation"] as? Fields)?.count ?? 0
     let expected = e.count + p.count + inputs.count + runtime.count + history
-    guard count == expected + route.count + image.count + env.count else { return nil }
-    return ServingConsent(challenge: challenge, labelsDigest: labels, plan: p, prompt: prompt,
-                          issued: issued, expires: expires, hash: hash)
+    let consent = ServingConsent(challenge: challenge, labelsDigest: labels, plan: p, prompt: prompt,
+                                 issued: issued, expires: expires, hash: hash)
+    return (consent, expected + route.count + image.count + env.count)
   }
 
   func fresh(_ now: Int64) -> Bool { issued <= now && now < expires }
@@ -950,6 +957,10 @@ struct ServingConsent {
   }
 
   func details(_ words: [String: String]) -> String? {
+    details(words, includePrompt: true)
+  }
+
+  fileprivate func details(_ words: [String: String], includePrompt: Bool) -> String? {
     let required = ["title", "summary", "details", "cancel", "approve", "hash", "type",
                     "prompt", "effects", "arguments", "environment", "warning", "codex", "claude"]
     guard required.allSatisfy({ words[$0]?.isEmpty == false }),
@@ -970,9 +981,9 @@ struct ServingConsent {
       return true
     }
     guard append(plan, ["model", "address", "port"]), append(inputs, ["context"]) else { return nil }
-    lines += ["", promptLabel, prompt, ""]
+    if includePrompt { lines += ["", promptLabel, prompt, ""] }
     if DiagnosticConsent.flag(route["context_warning"]) == true { lines.append(warning) }
-    lines += [effects, ""]
+    if includePrompt { lines += [effects, ""] }
     guard append(plan, ["turns", "timeout_seconds", "vault_id", "model_id", "content_id"]),
       append(inputs, ["weight_files", "weight_bytes", "inputs_sha256", "template_sha256"]),
       append(image, ["identifier", "team", "bytes", "sha256"]),
@@ -995,7 +1006,83 @@ struct ServingConsent {
   }
 }
 
+struct ServingPairConsent {
+  private typealias Fields = [String: Any]
+  private let first: ServingConsent
+  private let second: ServingConsent
+  private let firstModel: String
+  private let secondModel: String
+  private let challenge: String
+  private let prompt: String
+  let hash: String
+
+  static func validate(_ line: Data, now: Int64) -> ServingPairConsent? {
+    let number = DiagnosticConsent.number
+    guard let count = ServingConsent.wireKeys(line),
+      var envelope = try? JSONSerialization.jsonObject(with: line) as? Fields,
+      let challenge = envelope["challenge"] as? String, let prompt = envelope["prompt"] as? String,
+      let pair = envelope["plan"] as? Fields, pair.count == 5,
+      pair["action"] as? String == "serve.pair-v1", number(pair["version"]) == 1,
+      number(pair["turns"]) == 2, let hash = pair["plan_hash"] as? String,
+      let targets = pair["targets"] as? [Fields], targets.count == 2,
+      let a = targets.first, let b = targets.last
+    else { return nil }
+    envelope["plan"] = a
+    guard let (first, keysA) = ServingConsent.checked(envelope, now: now) else { return nil }
+    envelope["plan"] = b
+    guard let (second, keysB) = ServingConsent.checked(envelope, now: now),
+      count == keysA + keysB - envelope.count + pair.count,
+      let modelA = a["model"] as? String, let modelB = b["model"] as? String, modelA != modelB,
+      ["model_id", "content_id", "plan_id", "plan_hash"].allSatisfy({ a[$0] as? String != b[$0] as? String }),
+      a["vault_id"] as? String == b["vault_id"] as? String, number(a["port"]) == number(b["port"]),
+      let inputsA = a["inputs"] as? Fields, let inputsB = b["inputs"] as? Fields,
+      number(inputsA["context"]) == number(inputsB["context"]),
+      let routeA = a["routing"] as? Fields, let routeB = b["routing"] as? Fields,
+      routeA["client"] as? String == routeB["client"] as? String,
+      let runtimeA = a["runtime"] as? Fields, let runtimeB = b["runtime"] as? Fields,
+      ["version", "commit", "signer", "manifest_sha256", "source_manifest_sha256", "server_sha256"]
+        .allSatisfy({ runtimeA[$0] as? String == runtimeB[$0] as? String })
+    else { return nil }
+    // Both inputs are validated lowercase hexadecimal hashes. Reconstruct the
+    // exact ordered digest computed by the owner, without re-encoding its plans.
+    let binding = "[\"offline-client-pair-v1\",[\"\(first.hash)\",\"\(second.hash)\"]]"
+    let expected = SHA256.hash(data: Data(binding.utf8)).map { String(format: "%02x", $0) }.joined()
+    guard hash.utf8.elementsEqual(expected.utf8) else { return nil }
+    return ServingPairConsent(first: first, second: second, firstModel: modelA, secondModel: modelB,
+                              challenge: challenge, prompt: prompt, hash: hash)
+  }
+
+  func fresh(_ now: Int64) -> Bool { first.fresh(now) && second.fresh(now) }
+
+  func approval(typed: String, record: Bool, now: Int64) -> Data? {
+    guard !record, fresh(now), typed.utf8.elementsEqual(hash.utf8) else { return nil }
+    return Data("{\"challenge\":\"\(challenge)\",\"plan_hash\":\"\(hash)\",\"serve_pair\":true}\n".utf8)
+  }
+
+  func labels(_ bytes: Data) -> [String: String]? {
+    guard var words = first.labels(bytes) else { return nil }
+    for key in ["title", "summary", "details", "approve", "type", "effects", "hash"] {
+      guard let value = words["pair_" + key], !value.isEmpty else { return nil }
+      words[key] = value
+    }
+    return details(words) == nil ? nil : words
+  }
+
+  func details(_ words: [String: String]) -> String? {
+    guard let one = words["pair_first"], !one.isEmpty, let two = words["pair_second"], !two.isEmpty,
+      let promptLabel = words["prompt"], let effects = words["effects"], let hashLabel = words["single_hash"],
+      !hashLabel.isEmpty, let a = first.details(words, includePrompt: false),
+      let b = second.details(words, includePrompt: false)
+    else { return nil }
+    let lines = ["\(one)   \(firstModel)", "\(two)   \(secondModel)", "", promptLabel, prompt, "",
+                 effects, "", one, a, "\(hashLabel)   \(first.hash)", "",
+                 two, b, "\(hashLabel)   \(second.hash)"]
+    return lines.joined(separator: "\n")
+  }
+}
+
 extension ServingConsent: NativeConsent {}
+extension ServingPairConsent: NativeConsent {}
 
 final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate, NSWindowDelegate,
   NSApplicationDelegate
@@ -1238,6 +1325,14 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       var fields: Set<String> = ["op", "drive", "model", "version", "key", "context", "inputs", "manifest"]
       if op == "servetext" {
         fields.formUnion(["client", "prompt"])
+        if request["second"] != nil {
+          guard valid("second", id), request["second"] != request["model"],
+            request["second"] != request["drive"] else {
+              replyHandler(["error": "INVALID_INPUT"], nil)
+              return
+            }
+          fields.insert("second")
+        }
         guard valid("drive", id), valid("model", id),
           valid("client", "codex|claude-code"), let prompt = request["prompt"],
           ServingConsent.validPrompt(prompt), let version = request["version"],
@@ -1691,6 +1786,9 @@ if CommandLine.arguments.dropFirst() == ["--quantize-consent"] {
 }
 if CommandLine.arguments.dropFirst() == ["--serving-consent"] {
   exit(MainActor.assumeIsolated { DiagnosticDialog.run(serving: true) })
+}
+if CommandLine.arguments.dropFirst() == ["--serving-pair-consent"] {
+  exit(MainActor.assumeIsolated { DiagnosticDialog.run(pair: true) })
 }
 if let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String {
   ProcessInfo.processInfo.processName = name

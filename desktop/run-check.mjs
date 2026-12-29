@@ -128,21 +128,48 @@ function servingPromptValid(prompt) {
 
 // Request a fresh native review. The renderer cannot supply an approval,
 // executable, credential, address, port, recording preference or command line.
-export function servingFields(result, selection, client, prompt) {
+export function servingFields(result, selection, client, prompt, second) {
   if (!result?.client_preview || !['codex','claude-code'].includes(client) ||
       !servingPromptValid(prompt)) return null
   const fields = diagnosticFields(result, selection)
-  return fields ? {...fields, client, prompt} : null
+  if (!fields) return null
+  if (second === undefined) return {...fields, client, prompt}
+  if (!isInquiryId(second) || [fields.drive, fields.model].includes(second)) return null
+  return {...fields, client, prompt, second}
 }
 
-export function servingReceiptMatches(result, {drive, model, client}) {
-  return isInquiryId(drive) && isInquiryId(model) && ['codex','claude-code'].includes(client) &&
-    result?.drive === drive && result.model === model && result.client === client &&
-    Object.keys(result).length === 5 && typeof result.plan_hash === 'string' &&
-    /^[a-f0-9]{64}$/.test(result.plan_hash) && typeof result.answer === 'string' &&
-    result.answer.length <= 1048576 && !!result.answer.trim() &&
-    !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\p{Cs}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(result.answer) &&
-    new TextEncoder().encode(result.answer).length <= 1048576
+function servingAnswerValid(answer) {
+  return typeof answer === 'string' && answer.length <= 1048576 && !!answer.trim() &&
+    !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\p{Cs}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(answer) &&
+    new TextEncoder().encode(answer).length <= 1048576
+}
+
+export function servingReceiptMatches(result, {drive, model, client, second}) {
+  if (!isInquiryId(drive) || !isInquiryId(model) || !['codex','claude-code'].includes(client) ||
+    result?.drive !== drive || result.model !== model || result.client !== client ||
+    typeof result.plan_hash !== 'string' || !/^[a-f0-9]{64}$/.test(result.plan_hash)) return false
+  if (second === undefined) return Object.keys(result).length === 5 && servingAnswerValid(result.answer)
+  return isInquiryId(second) && ![model,drive].includes(second) && result.second === second &&
+    Object.keys(result).length === 6 && Array.isArray(result.answers) && result.answers.length === 2 &&
+    servingAnswerValid(result.answers[0]) && servingAnswerValid(result.answers[1])
+}
+
+export function servingAlternatives(models, model) {
+  const valid = m => isInquiryId(m?.id) && typeof m.name === 'string' && !!m.name &&
+    typeof m.content_id === 'string' && /^[a-f0-9]{64}$/.test(m.content_id)
+  if (!Array.isArray(models) || !valid(model) || model.confirmed !== true) return []
+  const seen = new Set()
+  const choices = []
+  for (const m of models) {
+    if (!valid(m) || seen.has(m.id)) return []
+    seen.add(m.id)
+    if (m.id === model.id) {
+      if (m.confirmed !== true || m.content_id !== model.content_id || m.name !== model.name) return []
+    } else if (m.confirmed === true && m.name !== model.name && m.content_id !== model.content_id) {
+      choices.push(m)
+    }
+  }
+  return seen.has(model.id) ? choices : []
 }
 
 export function providerLoadedMatches(reply, {id, drive, model, engine, context, followup}) {
@@ -360,6 +387,18 @@ function servingForm(drive, model, data, selection, back) {
     option.value = id
     client.append(option)
   }
+  const choices = servingAlternatives(collection.models, model)
+  const second = el('select', 'rename servingSecond')
+  const single = el('option', '', w.servingSingle)
+  single.value = ''
+  second.append(single)
+  for (const m of choices) {
+    const option = el('option', '', safe(m.name) + ' · ' + m.id)
+    option.value = m.id
+    second.append(option)
+  }
+  const scope = el('p', '', w.servingScope)
+  scope.role = 'status'
   const prompt = el('textarea', 'servingPrompt')
   prompt.rows = 3
   prompt.autocomplete = 'off'
@@ -378,26 +417,33 @@ function servingForm(drive, model, data, selection, back) {
   }
   const review = primary(w.servingReview, async () => {
     if (busy || !dialog.open || !review.isConnected || review.disabled) return
-    const fields = servingFields(data, selection, client.value, prompt.value)
+    const fields = servingFields(data, selection, client.value, prompt.value, second.value || undefined)
+    const other = choices.find(m => m.id === second.value)
+    const fresh = () => current() && (!fields?.second || (other &&
+      servingAlternatives(collection.models, model).includes(other) && other.id === fields.second))
     clear()
-    if (!current() || !fields) return problem('PLAN_CHANGED')
+    if (!fields || !fresh() || second.selectedIndex < 0) return problem('PLAN_CHANGED')
     const stop = interruptButton(true)
     stop.classList.add('stopServing')
     stop.textContent = w.stopServing
-    const status = el('div', 'progress', w.servingWorking, el('progress', ''))
+    const status = el('div', 'progress', other ? w.servingPairWorking : w.servingWorking, el('progress', ''))
     status.role = 'status'
     sheet(w.reviewServing, status, actions(stop))
     const result = await request('servetext', fields, null)
     if (!dialog.open || !status.isConnected) return
-    if (!current()) return problem('PLAN_CHANGED')
+    if (!fresh()) return problem('PLAN_CHANGED')
     if (result === false) return back()
     if (stop.disabled) return sheet(w.reviewServing, el('p', '', w.servingStopped), actions(close()))
     if (!servingReceiptMatches(result, fields)) return problem('CHECK_INCOMPLETE')
-    const answer = el('div', 'servingAnswer', result.answer)
-    answer.dir = 'auto'
-    dialog.addEventListener('close', () => answer.replaceChildren(), {once:true})
-    sheet(w.servingReply, modelInfo(model),
-      el('section', 'workItem', el('h3', '', fields.client === 'codex' ? w.clientCodex : w.clientClaude), answer),
+    const replies = other ? [model,other] : [model]
+    const answers = replies.map((m,i) => {
+      const answer = el('div', 'servingAnswer', other ? result.answers[i] : result.answer)
+      answer.dir = 'auto'
+      dialog.addEventListener('close', () => answer.replaceChildren(), {once:true})
+      return el('section', 'workItem', el('h3', '', safe(m.name)), fact(w.identity, m.id), answer)
+    })
+    sheet(other ? w.servingPairReply : w.servingReply,
+      fact(w.servingClient, fields.client === 'codex' ? w.clientCodex : w.clientClaude), ...answers,
       fact(w.diagnosticDigest, result.plan_hash), el('p', 'muted', w.servingForget), actions(close()))
   })
   review.classList.add('servingReview')
@@ -406,13 +452,15 @@ function servingForm(drive, model, data, selection, back) {
     const invalid = !!prompt.value && !valid
     prompt.setAttribute('aria-invalid', String(invalid))
     error.textContent = invalid ? w.servingInvalid : ''
-    review.disabled = !valid || !client.value
+    scope.textContent = second.value ? w.servingPairScope : w.servingScope
+    review.disabled = !valid || !client.value || second.selectedIndex < 0
   }
-  client.onchange = prompt.oninput = update
+  client.onchange = second.onchange = prompt.oninput = update
   update()
   dialog.addEventListener('close', clear, {once:true})
-  sheet(w.reviewServing, modelInfo(model), el('p', '', w.servingScope),
-    el('label', '', w.servingClient, client), el('label', '', w.servingPrompt, prompt), hint, error,
+  sheet(w.reviewServing, modelInfo(model), el('label', '', w.servingClient, client),
+    choices.length ? el('label', '', w.servingCompare, second) : null,
+    scope, el('label', '', w.servingPrompt, prompt), hint, error,
     actions(button(w.back, () => { clear(); back() }), review))
   client.focus({preventScroll:true})
 }

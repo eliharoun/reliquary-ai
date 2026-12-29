@@ -1256,6 +1256,7 @@ dialog:has(.ollamaConversation, .ollamaOpening) {
 .ollamaConversation [hidden], .ollamaOpening [hidden] {
   display: none;
 }
+dialog .servingSecond,
 dialog .servingClient,
 dialog .installSelection {
   font: inherit;

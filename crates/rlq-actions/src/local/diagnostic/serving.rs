@@ -8,10 +8,14 @@ use rlq_engine::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+mod pair;
 mod scheduled;
+pub use pair::ServingPair;
+use pair::SessionRequest;
 #[cfg(test)]
 pub(super) mod tests;
 
+#[derive(Clone)]
 pub struct ServingSelection {
     pub client: Client,
     pub port: Option<u16>,
@@ -355,6 +359,21 @@ impl Ready {
     }
 }
 
+fn validate_prompt(prompt: &str) -> Result<()> {
+    if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        return Err(Fault::Unsupported);
+    }
+    if prompt.trim().is_empty()
+        || prompt.len() > 65536
+        || prompt
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+    {
+        return Err(Fault::Invalid);
+    }
+    Ok(())
+}
+
 impl ServingReview {
     pub fn plan(&self) -> &Value {
         &self.approval.view
@@ -395,17 +414,7 @@ impl ServingReview {
     ) -> Result<String> {
         self.approval
             .confirm(displayed, allow, Timestamp::now().as_second())?;
-        if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-            return Err(Fault::Unsupported);
-        }
-        if prompt.trim().is_empty()
-            || prompt.len() > 65536
-            || prompt
-                .chars()
-                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
-        {
-            return Err(Fault::Invalid);
-        }
+        validate_prompt(prompt)?;
         let client = Client::parse(&self.request.client)?;
         let mut answer = None;
         let run = |key: &str, current: &dyn Fn() -> bool| {
@@ -431,7 +440,7 @@ impl ServingReview {
             &self.cx,
             &self.signer,
             displayed,
-            &self.request,
+            &SessionRequest::Single(Box::new(self.request.clone())),
             live,
             confirm,
             |ready: Ready, current| {
@@ -472,20 +481,31 @@ impl ServingReview {
     }
 }
 
+fn review_context(request: &Request, desktop: bool) -> Result<Context> {
+    if desktop {
+        Context::desktop(request.home.clone(), request.vault.clone())
+    } else {
+        Context::new(request.home.clone(), request.vault.clone(), true)
+    }
+}
+
 fn worker(desktop: bool, relay: bool) -> Result<()> {
     let (socket, request) = if relay {
         handoff::relay::channel::<Request>()?
     } else {
-        handoff::serving_channel::<Request>()?
+        let (socket, session) = handoff::serving_channel::<SessionRequest>()?;
+        match session {
+            SessionRequest::Single(request) => (socket, *request),
+            SessionRequest::Pair {
+                targets,
+                fingerprints,
+            } => return pair::worker(socket, *targets, fingerprints, desktop),
+        }
     };
     if request.hash.is_empty() {
         return Err(Fault::Invalid);
     }
-    let cx = if desktop {
-        Context::desktop(request.home.clone(), request.vault.clone())?
-    } else {
-        Context::new(request.home.clone(), request.vault.clone(), true)?
-    };
+    let cx = review_context(&request, desktop)?;
     let owner = request.parent;
     let review = cx.prepare_serving(request)?;
     if relay {

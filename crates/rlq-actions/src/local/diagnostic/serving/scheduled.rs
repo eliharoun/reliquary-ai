@@ -105,13 +105,41 @@ impl Source for ModelSource {
     }
 }
 
-// The outer proof covers exactly one plan. Never use a single approved
-// hash as authority to issue a credential for additional targets.
 pub(super) fn execute(review: ServingReview, owner: Watcher) -> Result<()> {
-    owner.ensure_owner().map_err(|_| Fault::Cancelled)?;
-    let (source, capacity) = ModelSource::prepare(review)?;
-    source.verify()?;
-    let selected = &source.selected;
+    let hash = review.approval.hash.clone();
+    run(vec![review], hash, None, owner)
+}
+
+pub(super) fn execute_pair(
+    pair: ServingPair,
+    fingerprints: pair::Fingerprints,
+    owner: Watcher,
+) -> Result<()> {
+    let [a, b] = &pair.targets;
+    let [first, second] = fingerprints;
+    let grants = [
+        (a.scope.model.name.clone(), first),
+        (b.scope.model.name.clone(), second),
+    ];
+    run(pair.targets.into(), pair.hash, Some(grants), owner)
+}
+
+fn run(
+    reviews: Vec<ServingReview>,
+    hash: String,
+    grants: Option<[(String, [u8; 32]); 2]>,
+    owner: Watcher,
+) -> Result<()> {
+    let mut capacity = u64::MAX;
+    let mut sources = Vec::new();
+    for review in reviews {
+        owner.ensure_owner().map_err(|_| Fault::Cancelled)?;
+        let (source, available) = ModelSource::prepare(review)?;
+        source.verify()?;
+        capacity = capacity.min(available);
+        sources.push(source);
+    }
+    let selected = &sources.first().ok_or(Fault::Invalid)?.selected;
     let client = Client::parse(&selected.request.client)?.protocol();
     let port = selected.scope.port;
     owner.ensure_owner().map_err(|_| Fault::Cancelled)?;
@@ -120,9 +148,12 @@ pub(super) fn execute(review: ServingReview, owner: Watcher) -> Result<()> {
         .build()
         .map_err(|_| Fault::Restricted)?;
     runtime.block_on(async {
-        let mut router = Coordinator::bind(port, client, vec![source.clone()], capacity, 16, None)
+        let mut router = Coordinator::bind(port, client, sources.clone(), capacity, 16, None)
             .await
             .map_err(|_| Fault::Restricted)?;
+        if let Some(grants) = grants {
+            router.limit_pair(grants).map_err(|_| Fault::Restricted)?;
+        }
         let startup = async {
             router
                 .warm(&selected.scope.model.name)
@@ -135,11 +166,15 @@ pub(super) fn execute(review: ServingReview, owner: Watcher) -> Result<()> {
                     &selected.cx.vault,
                     vault,
                     |vault, dir| {
-                        source.verify().map_err(|_| Denied::Forbidden)?;
-                        selected
-                            .review
-                            .verify_delivery(vault, &selected.cx.vault, dir)
-                            .map_err(|_| Denied::Forbidden)
+                        for source in &sources {
+                            source.verify().map_err(|_| Denied::Forbidden)?;
+                            source
+                                .selected
+                                .review
+                                .verify_delivery(vault, &selected.cx.vault, dir)
+                                .map_err(|_| Denied::Forbidden)?;
+                        }
+                        Ok(())
                     },
                 )
                 .map_err(|_| Fault::Restricted)?;
@@ -151,7 +186,7 @@ pub(super) fn execute(review: ServingReview, owner: Watcher) -> Result<()> {
                 return Err(Fault::Changed);
             }
             let ready = Ready {
-                hash: selected.approval.hash.clone(),
+                hash,
                 port,
                 file: file
                     .file_name()

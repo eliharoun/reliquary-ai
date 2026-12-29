@@ -1,4 +1,5 @@
 """Opt-in native modal trial. The disposable app contains no worker or vault."""
+import argparse
 from hashlib import sha256
 import json
 import os
@@ -11,7 +12,7 @@ import time
 
 from diagnostic_native import fixture, encode
 from quantize_native import fixture as conversion_fixture
-from serving_native import fixture as serving_fixture
+from serving_native import fixture as serving_fixture, pair_fixture
 
 # Drive the real AppKit controls in the temporary host only. The parent is
 # this test, and discards the synthetic reply. Never pair with an app worker.
@@ -53,11 +54,17 @@ def trial(app, case, digest, kind):
     envelope = conversion_fixture() if conversion else fixture()
     if kind == "serving":
         envelope = serving_fixture()
+    if kind == "serving-pair":
+        envelope = pair_fixture()
     envelope["labels_sha256"] = digest
     now = int(time.time())
     if conversion:
         envelope["created_at"] = now
         expected = dict(challenge=envelope["challenge"], plan_hash=envelope["plan"]["hash"], convert=True)
+    elif kind == "serving-pair":
+        for target in envelope["plan"]["targets"]:
+            target.update(created_at=now, expires_at=now + 1800)
+        expected = dict(challenge=envelope["challenge"], plan_hash=envelope["plan"]["plan_hash"], serve_pair=True)
     else:
         envelope["plan"].update(created_at=now, expires_at=now + 1800)
         expected = dict(challenge=envelope["challenge"], plan_hash=envelope["plan"]["plan_hash"])
@@ -95,6 +102,9 @@ def trial(app, case, digest, kind):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--serving-pair", action="store_true", help="Only test the two-model approval dialog")
+    kinds = ("serving-pair",) if parser.parse_args().serving_pair else ("diagnostic", "quantize", "serving", "serving-pair")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         app = root / "Diagnostic Trial.app/Contents"
@@ -110,10 +120,10 @@ def main():
         main.write_text(src.replace(before, DRIVER))
         subprocess.run(["swiftc", "-module-cache-path", "target/swift-cache", main, "-o", binary],
                        check=True, timeout=120)
-        for kind in ("diagnostic", "quantize", "serving"):
-            labels = labels.with_name(f"{kind}.json")
+        for kind in kinds:
+            labels = labels.with_name(f"{kind.removesuffix('-pair')}.json")
             text = json.loads((Path("locales/en") / labels.name).read_bytes())
-            text["title"] = "Disposable interface test"
+            text["pair_title" if kind == "serving-pair" else "title"] = "Disposable interface test"
             labels.write_bytes(encode(text))
             for case in ("eof", "extra", "cancel", "approve"):
                 trial(binary, case, sha256(labels.read_bytes()).hexdigest(), kind)

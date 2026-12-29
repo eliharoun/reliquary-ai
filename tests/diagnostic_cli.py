@@ -67,7 +67,12 @@ def exercise(root, binary):
         preview = ["serve", model, "--for", client]
         assert call(*preview, "--dry-run")["data"]["routing"]["execution"] is False
         turn = [*preview, *fields[1:]]
-        turns.append(turn)
+        pair = [*turn, "--compare", "01940000-0000-7000-8000-000000000001"]
+        turns.extend([turn, pair])
+        call(*turn, "--compare", model, "--dry-run", status=2)
+        call(*pair, "--yes", status=2)
+        comparison = call(*pair, "--dry-run", status=10)
+        assert comparison["action"] == "serve.pair-v1" and "plan" not in comparison["error"]
         for extra in (["--yes"], ["--permanently"], ["--port", "0"], ["--apply-plan", "-"]):
             call(*turn, *extra, status=2)
         call(*turn, "--dry-run", offline=False, status=2)
@@ -78,17 +83,19 @@ def exercise(root, binary):
         assert "plan" not in unavailable["error"]
     before = snapshot()
     # Terminal presence cannot turn an ineligible selection into a review.
-    master, slave = pty.openpty()
-    try:
-        for request in [run, *turns]:
+    # Each invocation gets a fresh terminal. Accumulated error text on an
+    # unread pseudo-terminal can otherwise block later writers on macOS.
+    for request in [run, *turns]:
+        master, slave = pty.openpty()
+        try:
             result = subprocess.run(
                 [binary, "--plain", "--offline", "--vault", vault, *request],
                 env=env, stdin=slave, stdout=slave, stderr=slave, timeout=30,
             )
             assert result.returncode == 10
-    finally:
-        os.close(master)
-        os.close(slave)
+        finally:
+            os.close(master)
+            os.close(slave)
     worker = subprocess.run([binary, "--runtime-diagnostic-worker"], env=env,
                             stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
     assert worker.returncode > 0 and not worker.stdout

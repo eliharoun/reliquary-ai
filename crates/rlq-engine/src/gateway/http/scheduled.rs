@@ -145,6 +145,16 @@ impl<S: Supervisor> Router<S> {
         self.listener = Some(listener.for_client(client));
         Ok(self)
     }
+    /// Replace bearer access with two ordered, model-specific turns. The
+    /// file credential still controls revocation but cannot issue requests.
+    pub fn limit_pair(&mut self, grants: [(String, [u8; 32]); 2]) -> Result<(), Denied> {
+        self.listener
+            .as_mut()
+            .ok_or(Denied::Forbidden)?
+            .gateway
+            .limit_pair(grants)
+    }
+
     pub fn address(&self) -> SocketAddrV4 {
         self.address
     }

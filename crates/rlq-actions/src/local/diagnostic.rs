@@ -2,7 +2,7 @@
 //! including a copied plan hash, can never recreate its selected inputs.
 pub(super) mod handoff;
 mod serving;
-pub use serving::{ServingReview, ServingSelection, relay_worker, serving_worker};
+pub use serving::{ServingPair, ServingReview, ServingSelection, relay_worker, serving_worker};
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod native;
 use super::*;

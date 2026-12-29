@@ -369,13 +369,14 @@ tasks:
 
             sample = root / "signed-run"
             sample.mkdir()
-            public_key, _ = trial(sample, generation=True)
+            expected_id, public_key = trial(sample, pair=True)
             offline = {**env, "RELIQUARY_HOME": str(sample / "state"), "RELIQUARY_OFFLINE": "1"}
             report = subprocess.check_output(
                 ["target/debug/rlq", "--json", "--vault", sample / "vault", "run", "sample", "--dry-run"],
                 env=offline, timeout=45,
             )
             model_id = json.loads(report)["data"]["model_id"]
+            assert model_id == expected_id
             subprocess.run(
                 [str(root / "preview"), str(output), "--signed-run", model_id, public_key],
                 env=offline, timeout=60, check=True,

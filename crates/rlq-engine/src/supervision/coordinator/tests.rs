@@ -2,7 +2,7 @@
 //! fixture permission to run a model or use a personal profile.
 use super::*;
 use crate::{
-    gateway::http::client_fixture::EVENTS,
+    gateway::http::client_fixture::{EVENTS, RESPONSES},
     supervision::{DiagnosticKey, Watcher, relay},
 };
 use serde_json::{Value, json};
@@ -41,17 +41,24 @@ fn child() -> io::Result<()> {
         .build()?;
     runtime.block_on(async {
         let hash = binding(&name);
-        let job = relay::serve_fixture(socket, &hash, CLIENT, async |v: Value| {
+        let (protocol, events) = match std::env::var("RLQ_TEST_PROTOCOL").as_deref() {
+            Ok("/v1/responses") => (TextClient::Codex, RESPONSES),
+            Ok("/v1/messages") => (CLIENT, EVENTS),
+            _ => return Err(io::ErrorKind::InvalidInput.into()),
+        };
+        let job = relay::serve_fixture(socket, &hash, protocol, async |v: Value| {
             assert_eq!(v.get("model").and_then(Value::as_str), Some(name.as_str()));
             assert!(v.get("metadata").is_none() && v.get("tools").is_none());
             Ok(Reply::Events(axum::body::Body::from(
-                EVENTS.replace("sample", &name),
+                events
+                    .replace("sample", &name)
+                    .replace("synthetic-route-ok", &format!("synthetic-route-ok-{name}")),
             )))
         });
         let mut job = std::pin::pin!(job);
         let start = std::time::Instant::now();
         while owner.ensure_owner().is_ok() {
-            assert!(start.elapsed() < Duration::from_secs(15));
+            assert!(start.elapsed() < Duration::from_secs(60));
             if let Ok(status) = timeout(Duration::from_millis(10), &mut job).await {
                 return status;
             }
@@ -61,6 +68,7 @@ fn child() -> io::Result<()> {
 }
 
 struct Inert {
+    protocol: TextClient,
     name: String,
     hash: String,
     log: Arc<Mutex<Vec<String>>>,
@@ -84,7 +92,7 @@ impl Source for Inert {
             context: 512,
             parallelism: 1,
             bytes: 1,
-            routes: vec![CLIENT.route().into()],
+            routes: vec![self.protocol.route().into()],
         }
     }
     fn binding(&self) -> &str {
@@ -111,6 +119,7 @@ impl Source for Inert {
         let mut child = Command::new(std::env::current_exe()?)
             .env_clear()
             .env(NAME, &self.name)
+            .env("RLQ_TEST_PROTOCOL", self.protocol.route())
             .args([
                 "--ignored",
                 "--exact",
@@ -188,6 +197,7 @@ fn socket_policy_watchers_switch_and_reuse() -> io::Result<()> {
                 let log = Arc::new(Mutex::new(Vec::new()));
                 let sources = ["alpha", "beta"].map(|name| {
                     Arc::new(Inert {
+                        protocol: CLIENT,
                         name: name.into(),
                         hash: binding(name),
                         log: log.clone(),
@@ -245,6 +255,7 @@ fn socket_policy_watchers_keep_uncertain_stops_charged() -> io::Result<()> {
             for failed_stop in [false, true] {
                 let log = Arc::new(Mutex::new(Vec::new()));
                 let source = Arc::new(Inert {
+                    protocol: CLIENT,
                     name: "a".into(),
                     hash: binding("a"),
                     log: log.clone(),
@@ -267,6 +278,83 @@ fn socket_policy_watchers_keep_uncertain_stops_charged() -> io::Result<()> {
                 assert_eq!(
                     *log.lock().map_err(|_| io::ErrorKind::Other)?,
                     ["start a", "cancel a"]
+                );
+            }
+            Ok(())
+        })
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+#[ignore = "tests/contracts/serving.py qualifies both installed clients first"]
+fn signed_comparison() -> io::Result<()> {
+    use crate::{gateway::TurnKey, supervision::ClientTurn};
+    let denied = io::ErrorKind::PermissionDenied;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            for (protocol, path) in [
+                (
+                    TextClient::ClaudeCode,
+                    std::env::home_dir()
+                        .ok_or(denied)?
+                        .join(".local/bin/claude"),
+                ),
+                (
+                    TextClient::Codex,
+                    std::path::PathBuf::from("/opt/homebrew/bin/codex"),
+                ),
+            ] {
+                let log = Arc::new(Mutex::new(Vec::new()));
+                let sources = ["alpha", "beta"].map(|name| {
+                    Arc::new(Inert {
+                        protocol,
+                        name: name.into(),
+                        hash: binding(name),
+                        log: log.clone(),
+                        stall: false,
+                        failed_stop: false,
+                    })
+                });
+                let mut router = Coordinator::bind(0, protocol, sources.into(), 1, 2, None).await?;
+                let port = router.address().port();
+                let a = TurnKey::generate().map_err(|_| denied)?;
+                let b = TurnKey::generate().map_err(|_| denied)?;
+                router
+                    .limit_pair([
+                        ("alpha".into(), a.fingerprint()),
+                        ("beta".into(), b.fingerprint()),
+                    ])
+                    .map_err(|_| denied)?;
+                router.warm("alpha").await.map_err(|_| denied)?;
+                let clients = tokio::task::spawn_blocking(move || {
+                    for (model, key) in [("alpha", a), ("beta", b)] {
+                        let turn = ClientTurn {
+                            model,
+                            port,
+                            context: 4096,
+                            prompt: "Return the fixture marker.",
+                        };
+                        let reply = protocol.ask_local(&path, turn, key.as_str(), &|| true)?;
+                        assert!(reply == format!("synthetic-route-ok-{model}"));
+                    }
+                    Ok::<_, io::Error>(())
+                });
+                let mut result = None;
+                router
+                    .run_until(
+                        async {
+                            result = Some(clients.await);
+                        },
+                        Duration::from_secs(5),
+                    )
+                    .await?;
+                result.ok_or(denied)???;
+                assert!(router.private_key().is_none());
+                assert_eq!(
+                    *log.lock().map_err(|_| denied)?,
+                    ["start alpha", "exit alpha", "start beta", "exit beta"]
                 );
             }
             Ok(())

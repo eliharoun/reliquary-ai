@@ -300,6 +300,33 @@ Each turn uses a temporary profile and a loopback credential. Tools,
 cloud fallback and chat history are disabled. A client may add its own
 instructions. Check its answer before relying on it.
 
+### Compare two local replies
+
+On a qualified Apple silicon build, open **Ask through a local client** and
+choose **Compare with another model (optional)**. Select a different confirmed
+model in the same vault. Both models must work with the same runtime, client
+and context size. Two copies of the same content cannot form a pair.
+
+Enter one question and choose **Review on Mac**. Check both model names and
+IDs in order. Enter the **Pair SHA-256** and choose **Send to both**. To ask
+just the first model, select **Only this model** before review.
+
+To preview the same comparison in a terminal, replace both IDs and the
+runtime settings in this command.
+
+```sh
+rlq --offline --vault "/Volumes/Travel/Models" serve FIRST_MODEL_ID \
+  --compare SECOND_MODEL_ID --for codex --context 4096 \
+  --engine-version VERSION --verify-key PUBLIC_KEY --dry-run
+```
+
+Remove `--dry-run` for a new interactive review. Type the **Joint plan hash**
+and then your question. Each model receives the same question in a fresh
+client session. The second session receives no part of the first answer.
+Both replies appear together in the selected order after cleanup.
+If you stop partway through, one or both requests may already have run.
+A failed comparison returns no partial answer.
+
 ### Allow a scoped search or save
 
 To authorise one external search, review the exact public term and recipient before starting the server. For example, `rlq mcp --vault /absolute/test/vault --allow-search qwen --disclose-to huggingface.co` allows `search_models` with only the term `qwen`. It grants no inventory access. The server sends the term anonymously, refuses metadata redirects, returns up to three untrusted repository IDs and caches the result for the session. A search term is visible in the launch arguments. Never include secrets. Offline mode disables the tool.

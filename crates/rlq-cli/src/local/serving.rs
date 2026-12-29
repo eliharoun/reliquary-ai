@@ -1,10 +1,16 @@
-//! One approved local client turn. The CLI never accepts the prompt or
+//! Single or paired local client turns. The CLI never accepts the prompt or
 //! approval through arguments, a plan file, piped input or JSON.
 use super::*;
 
 const ACTION: &str = "serve.text-v1";
 
-fn consent(hash: &str, mut ask: impl FnMut(&str) -> Result<String>) -> Result<(String, String)> {
+const PAIR: &str = "serve.pair-v1";
+
+fn consent(
+    hash: &str,
+    pair: bool,
+    mut ask: impl FnMut(&str) -> Result<String>,
+) -> Result<(String, String)> {
     if hash.len() != 64
         || !hash
             .bytes()
@@ -12,7 +18,11 @@ fn consent(hash: &str, mut ask: impl FnMut(&str) -> Result<String>) -> Result<(S
     {
         return Err(Fault::Invalid);
     }
-    let answer = ask("serve-type")?;
+    let answer = ask(if pair {
+        "serve-pair-type"
+    } else {
+        "serve-type"
+    })?;
     if answer != hash {
         return Err(Fault::Cancelled);
     }
@@ -30,6 +40,7 @@ fn consent(hash: &str, mut ask: impl FnMut(&str) -> Result<String>) -> Result<(S
 pub(super) fn run(o: Options, interactive: bool) -> Result<(u8, Value)> {
     let Some(Cmd::Serve {
         model,
+        compare,
         client,
         port,
         context: Some(tokens),
@@ -65,29 +76,50 @@ pub(super) fn run(o: Options, interactive: bool) -> Result<(u8, Value)> {
     let home = home_path()?;
     let cx = Context::new(home.clone(), vault.clone(), true)?;
     let selected = diagnostic::registered(&cx, &home, &vault)?;
+    let approve = |plan: &Value| -> Result<(String, String)> {
+        emit(
+            true,
+            &format!(
+                "{}  {}",
+                t("destination"),
+                safe(vault.to_str().ok_or(Fault::Invalid)?)
+            ),
+        )?;
+        emit(true, &presentation::render(plan, o.details))?;
+        let hash = plan
+            .get("plan_hash")
+            .and_then(Value::as_str)
+            .ok_or(Fault::Invalid)?;
+        let (answer, prompt) = consent(hash, compare.is_some(), exact_line)?;
+        if selected.confirm(&home)? != vault {
+            return Err(Fault::Changed);
+        }
+        install_interrupt()?;
+        Ok((answer, prompt))
+    };
+    if let Some(second) = &compare {
+        let review = cx.review_serving_pair(&selected.id, &model, second, selection)?;
+        if o.dry_run {
+            return Ok((0, success(PAIR, review.plan().clone(), &[])));
+        }
+        let (answer, prompt) = approve(review.plan())?;
+        let stop = transfer_cancellation();
+        let live = || !stop.load(std::sync::atomic::Ordering::Acquire);
+        let replies = review.approve_prompt(&answer, true, &live, &prompt)?;
+        return Ok((
+            0,
+            success(
+                PAIR,
+                json!({"action":PAIR,"models":[model,second],"replies":replies}),
+                &[],
+            ),
+        ));
+    }
     let review = cx.review_serving(&selected.id, &model, selection)?;
-    let plan = review.plan();
     if o.dry_run {
-        return Ok((0, success(ACTION, plan.clone(), &[])));
+        return Ok((0, success(ACTION, review.plan().clone(), &[])));
     }
-    emit(
-        true,
-        &format!(
-            "{}  {}",
-            t("destination"),
-            safe(vault.to_str().ok_or(Fault::Invalid)?)
-        ),
-    )?;
-    emit(true, &presentation::render(plan, o.details))?;
-    let hash = plan
-        .get("plan_hash")
-        .and_then(Value::as_str)
-        .ok_or(Fault::Invalid)?;
-    let (answer, prompt) = consent(hash, exact_line)?;
-    if selected.confirm(&home)? != vault {
-        return Err(Fault::Changed);
-    }
-    install_interrupt()?;
+    let (answer, prompt) = approve(review.plan())?;
     let stop = transfer_cancellation();
     let live = || !stop.load(std::sync::atomic::Ordering::Acquire);
     let reply = review.approve_prompt(&answer, true, &live, &prompt)?;
@@ -111,16 +143,16 @@ mod tests {
             format!("{hash} "),
         ] {
             assert_eq!(
-                consent(&hash, |name| {
+                consent(&hash, false, |name| {
                     assert_eq!(name, "serve-type");
                     Ok(value.clone())
                 }),
                 Err(Fault::Cancelled)
             );
         }
-        assert_eq!(consent("bad", |_| panic!()), Err(Fault::Invalid));
+        assert_eq!(consent("bad", false, |_| panic!()), Err(Fault::Invalid));
         let read = |prompt: &str| {
-            consent(&hash, |name| match name {
+            consent(&hash, false, |name| match name {
                 "serve-type" => Ok(hash.clone()),
                 "serve-prompt" => Ok(prompt.to_owned()),
                 _ => Err(Fault::Invalid),
@@ -163,6 +195,12 @@ mod tests {
             let mut argv = vec!["rlq", "--offline", "--vault", "/unused"];
             argv.extend(flags);
             argv.extend(args);
+            let options =
+                Options::try_parse_from(argv.iter().copied().chain(["--compare", "second"]))
+                    .map_err(|_| Fault::Invalid)?;
+            let mut action = "";
+            assert_eq!(dispatch(options, &mut action), Err(expected.clone()));
+            assert_eq!(action, PAIR);
             let options = Options::try_parse_from(argv).map_err(|_| Fault::Invalid)?;
             let mut action = "";
             assert_eq!(dispatch(options, &mut action), Err(expected));
@@ -210,6 +248,15 @@ mod tests {
                     .copied();
                 assert!(Options::try_parse_from(root.into_iter().chain(incomplete)).is_err());
             }
+            let comparison = root.into_iter().chain(["--compare", "second"]);
+            assert!(Options::try_parse_from(comparison.clone().chain(["--dry-run"])).is_err());
+            let parsed =
+                Options::try_parse_from(comparison.chain(flags).chain(["--dry-run", "--json"]))
+                    .map_err(|_| Fault::Invalid)?;
+            assert!(parsed.dry_run && parsed.json);
+            assert!(
+                matches!(parsed.command, Some(Cmd::Serve { compare: Some(second), .. }) if second == "second")
+            );
             let args = root.into_iter().chain(flags);
             let options = Options::try_parse_from(args.clone().chain(["--json", "--dry-run"]))
                 .map_err(|_| Fault::Invalid)?;
@@ -222,6 +269,60 @@ mod tests {
                 Options::try_parse_from(args.chain(["--port", "0"])).map_err(|_| Fault::Invalid)?;
             assert_eq!(run(options, false), Err(Fault::Invalid));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn comparison_shows_both_targets_and_accepts_only_joint_hash() -> Result<()> {
+        let joint = "a".repeat(64);
+        let first = "b".repeat(64);
+        let second = "c".repeat(64);
+        let plan = json!({"action":PAIR,"version":1,"turns":2,"plan_hash":joint,"targets":[
+            {"action":ACTION,"plan_hash":first,"model_id":"model-a","content_id":"content-one"},
+            {"action":ACTION,"plan_hash":second,"model_id":"model-b","content_id":"content-two"}
+        ]});
+        for details in [true, false] {
+            let preview = presentation::render(&plan, details);
+            assert!(preview.contains(&t("serve-pair-review")));
+            assert!(preview.contains("content-one") && preview.contains("content-two"));
+            assert!(
+                preview.contains("model-a") && preview.find("model-a") < preview.find("model-b")
+            );
+            assert!(!preview.contains(&first) && !preview.contains(&second));
+            assert_eq!(preview.matches(&joint).count(), 1);
+        }
+        for hash in [first, second, joint.to_uppercase(), format!("{joint} ")] {
+            assert_eq!(
+                consent(&joint, true, |name| {
+                    assert_eq!(name, "serve-pair-type");
+                    Ok(hash.clone())
+                }),
+                Err(Fault::Cancelled)
+            );
+        }
+        let mut requested = vec![];
+        let answer = consent(&joint, true, |name| {
+            requested.push(name.to_owned());
+            Ok(if name == "serve-pair-type" {
+                joint.clone()
+            } else {
+                "once".into()
+            })
+        })?;
+        assert_eq!(answer, (joint, "once".into()));
+        assert_eq!(requested, ["serve-pair-type", "serve-prompt"]);
+        let replies = json!({"action":PAIR,"models":["model-a","model-b"],"replies":["first answer\n\u{1b}","second answer\u{202e}"]});
+        let text = presentation::render(&replies, true);
+        let mut rest = text.as_str();
+        for needle in [
+            "model-a",
+            "first answer\n  \\u001b",
+            "model-b",
+            "second answer\\u202e",
+        ] {
+            rest = rest.split_once(needle).ok_or(Fault::Invalid)?.1;
+        }
+        assert_eq!(text.matches(&t("serve-reply")).count(), 2);
         Ok(())
     }
 

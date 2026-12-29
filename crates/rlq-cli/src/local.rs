@@ -583,21 +583,21 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             return Err(Fault::Restricted);
         }
     }
-    // An explicit release selects the one-turn path. It never accepts a
+    // An explicit release selects interactive serving. It never accepts a
     // stored plan, including a plan supplied on the prompt input stream.
-    if matches!(
-        o.command,
-        Some(
-            Cmd::Serve {
-                engine_version: Some(_),
-                ..
-            } | Cmd::Serve {
-                verify_key: Some(_),
-                ..
-            }
-        )
-    ) {
-        *action = "serve.text-v1";
+    if let Some(Cmd::Serve {
+        engine_version,
+        verify_key,
+        compare,
+        ..
+    }) = &o.command
+        && (engine_version.is_some() || verify_key.is_some() || compare.is_some())
+    {
+        *action = if compare.is_some() {
+            "serve.pair-v1"
+        } else {
+            "serve.text-v1"
+        };
         #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
         return serving::run(o, interactive);
         #[cfg(not(all(feature = "https", any(target_os = "macos", target_os = "linux"))))]
