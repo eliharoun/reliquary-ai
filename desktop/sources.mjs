@@ -676,15 +676,118 @@ function sourceObservation(row) {
     row.licence ? fact(w.licence, row.licence) : null,
   )
 }
+const alertUUID = value => typeof value === 'string' &&
+  /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value)
+
+export function sourceAlertState(result, drive) {
+  return alertUUID(drive) && result?.vault_id === drive && Object.keys(result).length === 2 &&
+    ['on','off','changed'].includes(result.state) ? result.state : null
+}
+
+export function alertPlanMatches(p, drive, enable) {
+  if (!alertUUID(drive) || p?.vault_id !== drive || !alertUUID(p.plan_id) || p.plan_id === drive ||
+      p.version !== 1 || p.caller !== 'desktop' || p.destination !== 'RELIQUARY_HOME/drives.json' ||
+      p.effect !== 'change' || p.offline !== true || p.network !== false || p.execution !== false ||
+      p.permanent !== false || p.trust_change !== false || p.disclosure !== enable ||
+      p.copy_bytes !== 0 || p.download_bytes !== 0 || p.peak_bytes !== 0 ||
+      !Array.isArray(p.files) || p.files.length || Object.keys(p).length !== 25 ||
+      !Number.isInteger(p.device) || p.device < 0 || p.device >= 2 ** 64 ||
+      !Number.isInteger(p.directory) || p.directory <= 0 || p.directory >= 2 ** 64 ||
+      !Number.isSafeInteger(p.free_bytes) || p.free_bytes < 0 ||
+      ![p.plan_hash,p.private_context,p.baseline].every(s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s)) ||
+      !Number.isSafeInteger(p.created_at) || p.created_at <= 0 || !Number.isSafeInteger(p.expires_at) ||
+      p.expires_at - p.created_at !== 1800 || p.expires_at > 8640000000000 ||
+      p.input?.action !== 'source_alerts' ||
+      Object.keys(p.input).some(k => !['action','targets'].includes(k))) return false
+  const targets = p.input.targets
+  if (enable === false) return targets === null || !Object.hasOwn(p.input, 'targets')
+  if (enable !== true || !Array.isArray(targets) || targets.length < 1 || targets.length > 128) return false
+  const distinct = new Set()
+  for (const t of targets) {
+    if (typeof t?.repo !== 'string' || Object.keys(t).length !== 2 ||
+        t.repo.split('/').length !== 2 || t.repo.split('/').some(part =>
+          part === '.' || part === '..' || !/^[A-Za-z0-9_.-]{1,128}$/.test(part)) ||
+        !(t.pin === null || (typeof t.pin === 'string' && /^[a-f0-9]{40}$/i.test(t.pin)))) return false
+    distinct.add(t.repo + '/' + (t.pin ?? ''))
+  }
+  return distinct.size === targets.length
+}
+
+export function alertReceiptMatches(out, p) {
+  return alertUUID(p?.plan_id) && out?.operation_id === p.plan_id && alertUUID(p.vault_id) &&
+    out.vault_id === p.vault_id && out.model_id === null && Object.keys(out).length === 3
+}
+
+function dailyAlerts(drive, state) {
+  const status = {off:w.alertsOff, on:w.alertsOn, changed:w.alertsChanged}
+  return el('section', 'workItem',
+    el('h3', '', w.dailyAlerts),
+    el('strong', 'sourceAlertState', status[state] ?? w.alertsUnknown),
+    state === 'changed' ? warning(w.alertsChangedHint) : null,
+    el('p', 'muted', w.alertsScope),
+    el('div', 'driveChoices',
+      state && state !== 'on' ? button(state === 'changed' ? w.alertsRenew : w.alertsReview,
+        () => reviewAlerts(drive, true), 'enableAlerts') : null,
+      state && state !== 'off' ? button(w.alertsDisable, () => reviewAlerts(drive, false), 'disableAlerts') : null))
+}
+
+async function reviewAlerts(drive, enable) {
+  if (busy || active?.id !== drive.id) return
+  const p = await request('reviewalerts', {enabled:enable ? 'on' : 'off'}, w.pending)
+  if (p === undefined) return
+  const matches = () => active?.id === drive.id && alertPlanMatches(p, drive.id, enable) &&
+    p.created_at <= Date.now()/1000 && Date.now()/1000 < p.expires_at
+  async function reject() {
+    reviewing = false
+    await request('cancel', {}, null)
+    problem('PLAN_CHANGED')
+  }
+  if (!matches()) return reject()
+  reviewing = true
+  const cancel = button(w.cancel, async () => {
+    if (busy || !reviewing || !cancel.isConnected) return
+    reviewing = false
+    await request('cancel', {}, null)
+    if (cancel.isConnected) await sourceChanges()
+  }, 'cancelAlerts')
+  const approve = primary(enable ? w.alertsEnable : w.alertsDisable, async () => {
+    if (busy || !reviewing || !approve.isConnected || approve.disabled) return
+    if (!matches()) return reject()
+    reviewing = false
+    approve.disabled = true
+    const out = await request('approve', {hash:p.plan_hash})
+    if (out === undefined) return
+    if (active?.id !== drive.id || !alertReceiptMatches(out, p)) return problem('CHECK_INCOMPLETE')
+    const saved = success(enable ? w.alertsEnabled : w.alertsDisabled)
+    saved.classList.add('alertsSaved')
+    sheet(w.dailyAlerts, saved, fact(w.drive, driveInfo(drive)), fact(w.receipt, out.operation_id),
+      actions(close(), button(w.sourceChanges, sourceChanges, 'backToSources')))
+  })
+  approve.classList.add('approveAlerts')
+  sheet(w.dailyAlerts, fact(w.drive, driveInfo(drive)),
+    fact(w.destination, p.destination),
+    enable ? warning(w.alertsDisclosure) : el('p', '', w.alertsRevoke),
+    enable ? el('p', '', w.alertsScope) : null,
+    ...(p.input.targets ?? []).map(t => el('section', 'workItem alertTarget', sourceTarget(t))),
+    fact(w.expiry, new Date(p.expires_at * 1000).toLocaleString('en-GB')),
+    actions(cancel, approve))
+  expireReview(approve, p.expires_at)
+  cancel.focus({preventScroll:true})
+}
+
 async function sourceChanges() {
+  const drive = active
   const history = await request('sourcehistory')
-  if (!history) return
+  if (!history || !drive || drive.id !== active?.id) return
+  const state = sourceAlertState(await request('sourcealerts', {}, null), drive.id)
+  if (drive.id !== active?.id) return
   const review = primary(w.reviewSources, reviewSources)
   review.classList.add('checkSources')
   sheet(w.sourceChanges,
     el('p', '', format('sourceScope', { drive: label(active) })),
     offline ? el('p', 'muted', w.offlineSources) : null,
     actions(close(), offline ? null : review),
+    dailyAlerts(drive, state),
     el('h3', '', w.changeHistory),
     el('p', 'muted', w.changeHistoryHint),
     history.length ? null : el('p', '', w.noChanges),

@@ -53,7 +53,7 @@ In **Browse → Source changes**, you can read the last 512 changes recorded in 
 2. Choose **Check now** only if you want to share those names and revisions with Hugging Face. It checks public metadata without credentials. You can stop a check, though requests already sent cannot be withdrawn.
 3. Compare the saved revision with the current default. The first confirmed observation sets a baseline. Only later changes enter the history. An uncertain result leaves that baseline intact. A restricted source or missing revision is a reason to check your local backups.
 
-The gallery checks sources only when you request it. A check handles up to 128 distinct repository and revision pairs. A positive result does not guarantee you can download the files.
+The gallery checks sources only when you request it. To allow checks when you open the CLI, [review daily alerts](SOURCES.md#manage-daily-alerts-on-mac) separately. A check handles up to 128 distinct repository and revision pairs. A positive result does not guarantee you can download the files.
 
 ## Use a starter pack
 

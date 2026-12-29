@@ -839,6 +839,29 @@ impl Plan {
 
     #[cfg(unix)]
     fn is_desktop_local_change(&self, opt_in: bool) -> bool {
+        self.is_desktop_profile_change(opt_in, false)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn is_desktop_source_alerts(&self) -> bool {
+        let Input::SourceAlerts { targets } = &self.input else {
+            return false;
+        };
+        self.is_desktop_profile_change(false, targets.is_some())
+            && targets
+                .as_ref()
+                .is_none_or(|items| (1..=128).contains(&items.len()))
+            && self.destination == "RELIQUARY_HOME/drives.json"
+            && self.inverse.is_none()
+            && self.peak_bytes == 0
+            && self
+                .vault_id
+                .as_deref()
+                .is_some_and(|id| records::id(id).is_ok())
+    }
+
+    #[cfg(unix)]
+    fn is_desktop_profile_change(&self, opt_in: bool, disclosure: bool) -> bool {
         self.caller == "desktop"
             && self.vault_id.is_some()
             && self.effect == Effect::Change
@@ -846,7 +869,7 @@ impl Plan {
             && self.offline
             && !self.network
             && !self.execution
-            && !self.disclosure
+            && self.disclosure == disclosure
             && !self.permanent
             && self.deletions.is_empty()
             && self.files.is_empty()
@@ -1284,6 +1307,17 @@ impl Approval {
     }
 
     #[cfg(unix)]
+    pub(crate) fn desktop_source_alerts(plan: &Plan) -> Result<Self> {
+        if !plan.is_desktop_source_alerts() {
+            return Err(Fault::Restricted);
+        }
+        Ok(Self {
+            permanent: false,
+            hash: plan.plan_hash.clone(),
+        })
+    }
+
+    #[cfg(unix)]
     pub(crate) fn desktop_preference(plan: &Plan, typed: Option<&str>) -> Result<Self> {
         if !plan.is_desktop_preference() {
             return Err(Fault::Restricted);
@@ -1406,6 +1440,7 @@ impl Approval {
             || matches!(
                 plan.input,
                 Input::AddKit
+                    | Input::SourceAlerts { .. }
                     | Input::InstallClient { .. }
                     | Input::ImportOllama { .. }
                     | Input::FetchEngine { .. }

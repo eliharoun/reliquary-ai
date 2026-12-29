@@ -106,6 +106,21 @@ impl Context {
 }
 
 impl DesktopReview {
+    pub fn source_alerts(mut context: Context, enabled: bool) -> Result<Self> {
+        let (selection, input) = wishes::Alerts::select(&context, enabled)?;
+        context.desktop_alerts = Some(Box::new(selection));
+        let plan = context.plan(input)?;
+        if !plan.is_desktop_source_alerts() {
+            return Err(Fault::Restricted);
+        }
+        context
+            .desktop_alerts
+            .as_ref()
+            .ok_or(Fault::Restricted)?
+            .verify(&context, &plan.input)?;
+        Ok(Self { context, plan })
+    }
+
     pub fn undo(context: Context) -> Result<(Self, serde_json::Value)> {
         if context.caller != "desktop" || !context.offline || context.kit.is_some() {
             return Err(Fault::Restricted);
@@ -535,6 +550,9 @@ impl DesktopReview {
             return Err(Fault::Changed);
         }
         let approval = match typed {
+            None if matches!(p.input, Input::SourceAlerts { .. }) => {
+                Approval::desktop_source_alerts(p)?
+            }
             #[cfg(target_os = "macos")]
             confirmation if matches!(p.input, Input::InstallClient { .. }) => {
                 Approval::desktop_install(p, confirmation)?
@@ -1587,5 +1605,138 @@ fn desktop_provider_check_binds_discovery_and_rejects_replaced_folders() -> Resu
         Err(Fault::Changed)
     ));
     before.verify()?;
+    std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
+}
+
+#[test]
+fn desktop_source_alerts_revoke_without_current_targets() -> Result<()> {
+    let root = desktop_fixture()?;
+    let desktop = || Context::desktop(root.join("private"), root.join("vault"));
+    let vault = desktop()?.open()?.id.to_string();
+    let view = |state: &str| serde_json::json!({"vault_id": vault, "state":state});
+    let mut online = desktop()?;
+    online.offline = false;
+    assert_eq!(online.desktop_source_alerts(), Err(Fault::Restricted));
+    assert!(matches!(
+        DesktopReview::source_alerts(online, false),
+        Err(Fault::Restricted)
+    ));
+    assert_eq!(desktop()?.desktop_source_alerts()?, view("off"));
+    assert!(matches!(
+        DesktopReview::source_alerts(desktop()?, true),
+        Err(Fault::Invalid)
+    ));
+    assert!(matches!(
+        DesktopReview::source_alerts(desktop()?, false),
+        Err(Fault::Changed)
+    ));
+    let local = Directory::absolute(&root.join("private"))?;
+    let mut records = desktop()?.catalogue()?;
+    records.source_alerts.insert(vault.clone(), "a".repeat(64));
+    persist_catalogue(&local, &records)?;
+    assert_eq!(desktop()?.desktop_source_alerts()?, view("changed"));
+    let off = || DesktopReview::source_alerts(desktop()?, false);
+    let stale = off()?;
+    let hash = stale.plan().plan_hash.clone();
+    persist_catalogue(&local, &records)?;
+    assert!(matches!(stale.approve(&hash, |_| {}), Err(Fault::Changed)));
+    let stale = off()?;
+    let hash = stale.plan().plan_hash.clone();
+    local.put_new("config.toml", b"# settings\n")?;
+    assert!(matches!(stale.approve(&hash, |_| {}), Err(Fault::Changed)));
+    let stale = off()?;
+    let hash = stale.plan().plan_hash.clone();
+    let original = local.local_id(false)?;
+    let host = root.join("private/host.id");
+    std::fs::rename(&host, root.join("old-host")).map_err(|_| Fault::Storage)?;
+    local.put_new("host.id", original.to_string().as_bytes())?;
+    assert!(matches!(stale.approve(&hash, |_| {}), Err(Fault::Changed)));
+    std::fs::rename(&host, root.join("other-host")).map_err(|_| Fault::Storage)?;
+    let review = off()?;
+    assert!(!host.exists());
+    let plan = review.plan().clone();
+    assert!(matches!(Approval::desktop(&plan), Err(Fault::Restricted)));
+    assert!(matches!(
+        desktop()?.plan(plan.input.clone()),
+        Err(Fault::Restricted)
+    ));
+    assert!(matches!(
+        DesktopReview::prepare(desktop()?, plan.input.clone()),
+        Err(Fault::Restricted)
+    ));
+    assert!(!plan.network && !plan.disclosure && plan.offline);
+    assert_eq!(plan.destination, "RELIQUARY_HOME/drives.json");
+    let replay = DesktopReview {
+        context: review.context,
+        plan: plan.clone(),
+    };
+    let approval = Approval::desktop_source_alerts(&plan)?;
+    replay.context.apply_guarded(
+        &plan.input,
+        &plan,
+        approval,
+        |_| {},
+        |_| Ok(()),
+        &|_| Ok(()),
+    )?;
+    assert_ne!(local.local_id(false)?, original);
+    assert_eq!(desktop()?.desktop_source_alerts()?, view("off"));
+    assert!(matches!(
+        replay.approve(&plan.plan_hash, |_| {}),
+        Err(Fault::Replay)
+    ));
+    std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
+}
+
+#[cfg(feature = "https")]
+#[test]
+fn desktop_source_alerts_require_exact_current_scope_and_disclosure() -> Result<()> {
+    let root = desktop_fixture()?;
+    let desktop = || Context::desktop(root.join("private"), root.join("vault"));
+    let vault = desktop()?.open()?.id.to_string();
+    let view = |state: &str| serde_json::json!({"vault_id": vault, "state":state});
+    let wish = |repo: &str| -> Result<()> {
+        let review = DesktopReview::prepare(desktop()?, Input::Wish { repo: repo.into() })?;
+        let hash = review.plan().plan_hash.clone();
+        review.approve(&hash, |_| {})?;
+        Ok(())
+    };
+    wish("maker/demo")?;
+    let enable = || DesktopReview::source_alerts(desktop()?, true);
+    let stale = enable()?;
+    let hash = stale.plan().plan_hash.clone();
+    wish("maker/other")?;
+    assert!(matches!(stale.approve(&hash, |_| {}), Err(Fault::Changed)));
+    assert_eq!(desktop()?.desktop_source_alerts()?, view("off"));
+    let review = enable()?;
+    let mut plan = review.plan().clone();
+    let targets = desktop()?.source_targets()?;
+    assert_eq!(
+        plan.input,
+        Input::SourceAlerts {
+            targets: Some(targets.clone())
+        }
+    );
+    assert!(plan.disclosure && !plan.network && !plan.execution && plan.offline);
+    assert!(matches!(Approval::desktop(&plan), Err(Fault::Restricted)));
+    plan.disclosure = false;
+    assert!(matches!(
+        Approval::desktop_source_alerts(&plan),
+        Err(Fault::Restricted)
+    ));
+    review.approve(&plan.plan_hash, |_| {})?;
+    assert_eq!(desktop()?.desktop_source_alerts()?, view("on"));
+    let cli = Context::new(root.join("private"), root.join("vault"), true)?;
+    let records = cli.catalogue()?;
+    let (_, expected) = cli.alert_scope(&records, Some(&targets))?;
+    assert_eq!(records.source_alerts.get(&vault), Some(&expected));
+    assert!(records.alert_attempts.is_empty() && records.notices.is_empty());
+    assert!(matches!(enable(), Err(Fault::Changed)));
+    wish("maker/added")?;
+    assert_eq!(desktop()?.desktop_source_alerts()?, view("changed"));
+    let update = enable()?;
+    let hash = update.plan().plan_hash.clone();
+    update.approve(&hash, |_| {})?;
+    assert_eq!(desktop()?.desktop_source_alerts()?, view("on"));
     std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
 }

@@ -248,7 +248,8 @@ async function request(op, fields = {}, text = w.working, edit) {
         sheet(w.exportPack, warning(w.packIneligible), actions(close()))
         return
       }
-      if (op === 'checksources' && reply.error === 'INVALID_INPUT') {
+      if ((op === 'checksources' || (op === 'reviewalerts' && fields.enabled === 'on')) &&
+          reply.error === 'INVALID_INPUT') {
         sheet(w.sourceChanges, el('p', '', w.sourceScopeLimit), actions(close()))
         return
       }

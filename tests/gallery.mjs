@@ -5,6 +5,45 @@ import { inspectAllScope, inspectAllResults, inspectAllCurrent, backupSummary } 
 import { adoptionMatches, adoptionReceiptMatches } from '../desktop/library.mjs'
 import { approvalPageMatches, clientInstallMatches, clientInstallPhrase, clientInstallReceipt } from '../desktop/jobs.mjs'
 import { clientChangeMatches, clientChangePhrase, clientChangeReceipt } from '../desktop/jobs.mjs'
+import { sourceAlertState, alertPlanMatches, alertReceiptMatches } from '../desktop/sources.mjs'
+
+test('daily alerts bind a single vault and exact future public disclosures without immediate network use', () => {
+  const drive = '0193a000-1111-7000-8000-1111ccdd1234'
+  const id = drive.replace('1234','abcd')
+  for (const state of ['off','on','changed']) {
+    assert.equal(sourceAlertState({vault_id:drive,state},drive),state)
+    assert.equal(sourceAlertState({vault_id:id,state},drive),null)
+  }
+  for (const invalid of [undefined,null,{vault_id:drive,state:true},{vault_id:drive,state:'stale'}])
+    assert.equal(sourceAlertState(invalid,drive),null)
+  const wish = {repo:'example/one',pin:null}
+  const pin = {...wish,pin:'a'.repeat(40)}
+  const plan = {version:1,plan_id:id,plan_hash:'a'.repeat(64),created_at:1700000000,
+    expires_at:1700001800,caller:'desktop',vault_id:drive,effect:'change',offline:true,
+    destination:'RELIQUARY_HOME/drives.json',network:false,execution:false,permanent:false,
+    trust_change:false,disclosure:true,copy_bytes:0,download_bytes:0,files:[],peak_bytes:0,
+    private_context:'b'.repeat(64),baseline:'c'.repeat(64),device:1,directory:2,free_bytes:2**32,
+    input:{action:'source_alerts',targets:[wish,pin]}}
+  assert.ok(alertPlanMatches(plan,drive,true))
+  assert.ok(!alertPlanMatches(plan,drive,false))
+  for (const patch of [{vault_id:id},{network:true},{offline:false},{trust_change:true},{execution:true},
+    {disclosure:false},{caller:'cli'},{permanent:true},{plan_hash:''},{expires_at:1700001801},
+    {destination:'/tmp'},{files:[{}]},{peak_bytes:32},{remote:{}},{input:{...plan.input,action:'sources'}}])
+    assert.ok(!alertPlanMatches({...plan,...patch},drive,true))
+  for (const targets of [null,[],[wish,wish],[pin,pin],[null],[{...wish,repo:'../one'}],
+    [{...pin,pin:'main'}],[{...pin,url:'x'}],Array.from({length:129},(_,i)=>({...wish,repo:'x/a'+i}))])
+    assert.ok(!alertPlanMatches({...plan,input:{...plan.input,targets}},drive,true))
+  for (const input of [{action:'source_alerts'},{action:'source_alerts',targets:null}]) {
+    const revoke = {...plan,input,disclosure:false}
+    assert.ok(alertPlanMatches(revoke,drive,false))
+    assert.ok(!alertPlanMatches(revoke,drive,true))
+    assert.ok(!alertPlanMatches({...revoke,input:plan.input},drive,false))
+  }
+  const receipt = {operation_id:id,vault_id:drive,model_id:null}
+  assert.ok(alertReceiptMatches(receipt,plan))
+  for (const patch of [{vault_id:id},{operation_id:drive},{model_id:drive},{observations:[]}])
+    assert.ok(!alertReceiptMatches({...receipt,...patch},plan))
+})
 
 test('existing client edits bind one registered vault, explicit transition and exact scoped receipt', () => {
   const drive = '0193a000-1111-7000-8000-1111ccdd1234'

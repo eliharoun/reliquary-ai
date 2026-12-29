@@ -103,6 +103,7 @@ pub struct Context {
     provider_folder: Option<PathBuf>,
     desktop_candidate: Option<String>,
     desktop_adoption: Option<Box<Input>>,
+    desktop_alerts: Option<Box<wishes::Alerts>>,
     #[cfg(target_os = "macos")]
     desktop_install: Option<Box<clients::DesktopInstall>>,
     engine_evidence: Option<PathBuf>,
@@ -597,6 +598,7 @@ impl Context {
             provider_folder: None,
             desktop_candidate: None,
             desktop_adoption: None,
+            desktop_alerts: None,
             #[cfg(target_os = "macos")]
             desktop_install: None,
             engine_evidence: None,
@@ -1087,6 +1089,11 @@ impl Context {
             return Err(Fault::Restricted);
         }
         if self.desktop_engine_selection.is_some() && !matches!(input, Input::AddEngine { .. }) {
+            return Err(Fault::Restricted);
+        }
+        if let Some(alerts) = &self.desktop_alerts {
+            alerts.verify(self, &input)?;
+        } else if matches!(input, Input::SourceAlerts { .. }) && self.caller != "cli" {
             return Err(Fault::Restricted);
         }
         #[cfg(target_os = "macos")]
@@ -2030,6 +2037,9 @@ impl Context {
                 | Input::GatewayPort { .. }
                 | Input::DefaultVault { .. } => "RELIQUARY_HOME/config.toml".into(),
                 Input::InstallClient { .. } => client_destination.ok_or(Fault::Invalid)?.into(),
+                Input::SourceAlerts { .. } if self.desktop_alerts.is_some() => {
+                    "RELIQUARY_HOME/drives.json".into()
+                }
                 Input::SourceAlerts { .. } => self.home.to_str().ok_or(Fault::Invalid)?.into(),
                 Input::FetchEngine { to, .. }
                 | Input::ExportEngineRecovery { to, .. }
@@ -2156,6 +2166,9 @@ impl Context {
             return Err(Fault::Changed);
         }
         let (local, host, active_context) = profile.activate(self, p)?;
+        if let Some(alerts) = &self.desktop_alerts {
+            alerts.activated(&local, host)?;
+        }
         if matches!(
             input,
             Input::Adopt {
@@ -3687,6 +3700,12 @@ impl Context {
             }
         }
         match input {
+            Input::SourceAlerts { .. } if self.desktop_alerts.is_some() => {
+                self.desktop_alerts
+                    .as_ref()
+                    .ok_or(Fault::Restricted)?
+                    .save(self, &_lock, p, &catalogue)?;
+            }
             #[cfg(feature = "https")]
             Input::Sources { .. } => source_watch
                 .as_mut()

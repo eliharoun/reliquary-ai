@@ -39,7 +39,7 @@ Use **Drives → Create a vault** to choose a parent folder and name a new vault
 - **My models → select a model** to rename it locally, edit backup priority or copy goal, or move that copy to Trash. Open **Model Trash** on the same drive to restore or permanently delete the selected copy. A permanent review shows the ID you must enter. Cancel to leave the files alone.
 - **Browse → Plan storage** [estimates space offline](../docs/guides/PLANNING.md#plan-storage-in-the-macos-gallery). Use **Local runtime** to [include a signed bundle or check an installed version](../docs/guides/PLANNING.md#include-a-runtime). Choose **Download options** on a recommendation to review the destination, then **Review download** for a live check of the exact revision and files. A separate approval starts the transfer.
 - **Browse → Starter packs** lets you [open or export a list of model files](../docs/guides/PLANNING.md#use-a-starter-pack). Opening a pack stays offline. Review one entry or the full pack before downloading.
-- **Browse → Source changes** shows private history across vaults. [Review sources](../docs/guides/PLANNING.md#check-public-sources) lists the repositories and revisions before you choose whether to check them online.
+- **Browse → Source changes** shows private history across vaults. [Review sources](../docs/guides/PLANNING.md#check-public-sources) lists the repositories and revisions before you choose whether to check them online. Use [Daily source alerts](../docs/guides/SOURCES.md#manage-daily-alerts-on-mac) to control future CLI checks for the selected vault. You can revoke permission offline.
 - **Browse → Saved for later** adds, changes and removes repository names locally. Choose **Open repository** to look up current files online.
 - **My models** groups copies by content. Search by name or exact ID. Use Command-F to focus search, Escape to clear it or close a sheet and the sun or moon to switch appearance. Theme changes last until the window closes.
 - **Technical specifications** opens the saved manifest and reads the first supported weights header when available. It shows file sizes and recorded SHA-256 hashes, declared capabilities and available Safetensors or GGUF facts. The first 100 file entries are listed. Unknown values stay unknown. Run **Check files** for a full integrity check.
@@ -120,6 +120,8 @@ cargo build --locked -p rlq-actions -p rlq-source --features rlq-actions/https,r
   cargo build --locked -p rlq-actions --features https --example gallery &&
   python3 -B tests/gallery_sources.py --native
 ```
+
+For a focused run on a low-space machine, use `python3 -B tests/gallery_sources.py --source-checks` after building both workers. This covers source permissions, history and small transfers. It omits the large helper and recommendation previews, which still run in the default suite.
 
 The tests use temporary homes and vaults. The worker test deliberately damages one fixture. The UI smoke test exercises layout and workflows against local data. Physical drive independence, manual picker interaction, VoiceOver, human usability and non-macOS delivery remain unqualified.
 

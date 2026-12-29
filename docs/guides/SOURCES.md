@@ -178,7 +178,19 @@ In the CLI, use `--limit 5MB/s` on a Hub or direct HTTPS save. The limit applies
 
 ## Check for source updates
 
-Automatic source checks are off by default. In a registered vault, run
+Daily alerts are off by default. They apply to one vault and the current list of sources. Opening the Mac app or browsing its bundled catalog never starts an automatic check.
+
+### Manage daily alerts on Mac
+
+1. Select your vault and open **Browse → Source changes → Review daily alerts**.
+2. Review the public Hugging Face repositories and saved revisions. The list includes repositories saved for later on this computer, even if you added them while using another vault.
+3. Choose **Enable daily alerts** to allow future checks when you open the CLI dashboard or run `rlq open` online. Saving the setting works offline and makes no request.
+
+If you see **Sources changed**, checks pause for the changed list. Choose **Review new sources** to approve that list, or **Turn off daily alerts** to withdraw permission. You can turn alerts off while offline. To make a single check in the gallery, choose **Review sources** instead.
+
+### Manage the same setting from the CLI
+
+In a registered vault, run
 `rlq settings set source-alerts on --dry-run` to review the exact public
 repositories and pins. Repeat without `--dry-run` to approve. The interactive
 dashboard and `rlq open` can then send those names and revisions to Hugging

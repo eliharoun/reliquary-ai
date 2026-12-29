@@ -2889,9 +2889,13 @@ func smoke(_ host: Host) {
     await window.webkit.messageHandlers.resize.postMessage(1440)
     await wait(()=>innerWidth===1440)
     click('.webSource')
-    one('dialog input').value='http://localhost/a'
-    click('dialog .primary')
-    if(!one('dialog .error').textContent)throw Error('link validation')
+    if(expectedOffline){
+      if(!one('dialog .primary').disabled)throw Error('link review enabled offline')
+    }else{
+      one('dialog input').value='http://localhost/a'
+      click('dialog .primary')
+      if(!one('dialog .error').textContent)throw Error('link validation')
+    }
     click('dialog .actions button')
     click('.folderSource')
     await wait(()=>one('dialog[open] details') && one('dialog .primary'))
@@ -2982,8 +2986,50 @@ func smoke(_ host: Host) {
     one('dialog .rename').value='example/one'
     click('dialog .primary')
     await review()
+    const alertState=async(state,enable,disable)=>{
+      await wait(()=>one('.sourceAlertState')?.textContent.trim()===state)
+      if(!!one('.enableAlerts')!==enable||!!one('.disableAlerts')!==disable)
+        throw Error('incorrect daily alert choices')
+    }
+    const daily=async(enable,targets,approve)=>{
+      click(enable?'.enableAlerts':'.disableAlerts')
+      await wait(()=>one('.approveAlerts'))
+      const rows=Array.from(document.querySelectorAll('.alertTarget'))
+      if(rows.length!==targets.length||targets.some(repo=>!rows.some(row=>row.textContent.includes(repo))))
+        throw Error('daily alert scope')
+      if(!approve){click('.cancelAlerts');return}
+      click('.approveAlerts')
+      await wait(()=>one('.alertsSaved'))
+      click('.backToSources')
+    }
+    click('.sourceChanges')
+    await alertState('Off',true,false)
+    await daily(true,['example/one'],false)
+    await alertState('Off',true,false)
+    await daily(true,['example/one'],true)
+    await alertState('On',false,true)
+    click('dialog .actions button')
+    await wait(()=>!one('dialog[open]'))
+    click('.wishes')
+    click('dialog .primary')
+    one('dialog .rename').value='example/two'
+    click('dialog .primary')
+    await review()
+    click('.sourceChanges')
+    await alertState('Sources changed',true,true)
+    await daily(true,['example/one','example/two'],false)
+    await alertState('Sources changed',true,true)
+    await daily(false,[],false)
+    await alertState('Sources changed',true,true)
+    await daily(false,[],true)
+    await alertState('Off',true,false)
+    click('dialog .actions button')
+    await wait(()=>!one('dialog[open]'))
     click('.wishes')
     if(!one('dialog').innerText.includes('example/one'))throw Error('missing wish')
+    click('dialog .danger')
+    await review()
+    click('.wishes')
     click('dialog .danger')
     await review()
     click('[data-page=models]')
@@ -3296,12 +3342,16 @@ func smoke(_ host: Host) {
                   else { print(observedOperations.dropFirst(start)); exit(10) }
                   let environment = ProcessInfo.processInfo.environment
                   check("click('[data-page=models]');" + flows, arguments: [
+                    "expectedOffline": environment["RELIQUARY_OFFLINE"] == "1",
                     "observerKey": environment["RLQ_TEST_OBSERVER"] ?? "",
                     "historyDigest": environment["RLQ_TEST_DIGEST"] ?? "",
                   ]) {
                     try? host.input.fileHandleForWriting.close()
                     host.process.waitUntilExit()
                     guard host.process.terminationStatus == 0 else { exit(4) }
+                    guard observedOperations.filter({ $0 == "reviewalerts" }).count == 5,
+                      !observedOperations.contains("checksources")
+                    else { print(observedOperations); exit(10) }
                     print("Native gallery checks passed")
                     exit(0)
                   }

@@ -228,6 +228,61 @@ class Source(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
+def large_previews(send, approve, active, other, controls, root, server):
+    # These plans require room for the actual multi-GiB models, even though
+    # the fixture never supplies those payloads.
+    helper_reviews(send, approve, active, other, controls, root, server)
+    before = len(requests)
+    send("recommend", repo=REPO, revision=REV, error="INVALID_INPUT")
+    send("recommend", repo=pin["repo"], revision=REV, error="PLAN_CHANGED")
+    send("recommend", **pin, target=str(root), error="NOT_FOUND")
+    send("recommend", **pin, limit="0MB/s", error="INVALID_INPUT")
+    send("recommend", **pin, between="09:00-09:00", error="INVALID_INPUT")
+    for extra in [
+        dict(use_hf_token=True),
+        dict(include=["*"]),
+        dict(variant="archive"),
+    ]:
+        send("recommend", **pin, **extra, error="INVALID_INPUT")
+    assert len(requests) == before
+    for role in ("weights", "projector", "card"):
+        server.changed_role = role
+        send("recommend", **pin, error="PLAN_CHANGED")
+    server.changed_role = None
+    assert requests[before:] == [(metadata_path, None)] * 3
+    paths = {f["role"]: f["path"] for f in vision["files"]}
+    snapshot = {p: p.stat().st_mtime_ns for p in root.rglob("*")}
+    for destination, flags in [(other, dict(target=other, **controls)), (active, {})]:
+        before = len(requests)
+        review = send("recommend", **pin, **flags)
+        assert requests[before:] == [(metadata_path, None)] and not payloads
+        assert review["vault_id"] == destination and review["caller"] == "desktop"
+        assert review["network"] and not review["offline"]
+        assert not review["execution"] and not review["disclosure"]
+        request, remote = review["input"], review["remote"]
+        assert all(request[k] == v for k, v in pin.items())
+        assert all(request.get(k) == flags.get(k) for k in controls)
+        assert request["variant"] == paths["weights"]
+        assert request["include"] == [paths["projector"]] and not request["exclude"]
+        assert remote["revision"] == pin["revision"] and remote["variant"] == "gguf"
+        assert sorted(remote["selected"], key=lambda f: f["path"]) == sorted(
+            vision["files"], key=lambda f: f["path"]
+        )
+        assert review["download_bytes"] == sum(f["size"] for f in vision["files"])
+        send("cancel")
+        approve(review, error="PLAN_USED")
+    assert snapshot == {p: p.stat().st_mtime_ns for p in root.rglob("*")}
+    # An approval must recheck even the Git card before requesting weights.
+    stale = send("recommend", **pin, target=other)
+    before = len(requests)
+    server.changed_role = "card"
+    approve(stale, error="PLAN_CHANGED")
+    server.changed_role = None
+    assert requests[before:] == [(metadata_path, None)]
+    assert not payloads
+
+
+
 def trial(root, server):
     global denied, changed, stall
     env = dict(
@@ -294,6 +349,8 @@ def trial(root, server):
         assert info["revision"] == REV and info["files"][0]["path"] == "file.bin"
         approve(send("create", folder=str(root), name="Travel"))
         active = send("list")["collection"]["id"]
+        assert send("sourcealerts") == dict(vault_id=active, state="off")
+        send("reviewalerts", enabled="on", error="INVALID_INPUT")
         before = len(requests)
         forecast = send("spaceplan", size="250GB", uses="vision", priority="models")
         assert not forecast["uncovered"] and len(requests) == before
@@ -314,55 +371,8 @@ def trial(root, server):
         (other,) = (
             d["id"] for d in send("list", drive=active)["drives"] if d["id"] != active
         )
-        helper_reviews(send, approve, active, other, controls, root, server)
-        before = len(requests)
-        send("recommend", repo=REPO, revision=REV, error="INVALID_INPUT")
-        send("recommend", repo=pin["repo"], revision=REV, error="PLAN_CHANGED")
-        send("recommend", **pin, target=str(root), error="NOT_FOUND")
-        send("recommend", **pin, limit="0MB/s", error="INVALID_INPUT")
-        send("recommend", **pin, between="09:00-09:00", error="INVALID_INPUT")
-        for extra in [
-            dict(use_hf_token=True),
-            dict(include=["*"]),
-            dict(variant="archive"),
-        ]:
-            send("recommend", **pin, **extra, error="INVALID_INPUT")
-        assert len(requests) == before
-        for role in ("weights", "projector", "card"):
-            server.changed_role = role
-            send("recommend", **pin, error="PLAN_CHANGED")
-        server.changed_role = None
-        assert requests[before:] == [(metadata_path, None)] * 3
-        paths = {f["role"]: f["path"] for f in vision["files"]}
-        snapshot = {p: p.stat().st_mtime_ns for p in root.rglob("*")}
-        for destination, flags in [(other, dict(target=other, **controls)), (active, {})]:
-            before = len(requests)
-            review = send("recommend", **pin, **flags)
-            assert requests[before:] == [(metadata_path, None)] and not payloads
-            assert review["vault_id"] == destination and review["caller"] == "desktop"
-            assert review["network"] and not review["offline"]
-            assert not review["execution"] and not review["disclosure"]
-            request, remote = review["input"], review["remote"]
-            assert all(request[k] == v for k, v in pin.items())
-            assert all(request.get(k) == flags.get(k) for k in controls)
-            assert request["variant"] == paths["weights"]
-            assert request["include"] == [paths["projector"]] and not request["exclude"]
-            assert remote["revision"] == pin["revision"] and remote["variant"] == "gguf"
-            assert sorted(remote["selected"], key=lambda f: f["path"]) == sorted(
-                vision["files"], key=lambda f: f["path"]
-            )
-            assert review["download_bytes"] == sum(f["size"] for f in vision["files"])
-            send("cancel")
-            approve(review, error="PLAN_USED")
-        assert snapshot == {p: p.stat().st_mtime_ns for p in root.rglob("*")}
-        # An approval must recheck even the Git card before requesting weights.
-        stale = send("recommend", **pin, target=other)
-        before = len(requests)
-        server.changed_role = "card"
-        approve(stale, error="PLAN_CHANGED")
-        server.changed_role = None
-        assert requests[before:] == [(metadata_path, None)]
-        assert not payloads
+        if "--source-checks" not in sys.argv:
+            large_previews(send, approve, active, other, controls, root, server)
         before = len(requests)
         send("hub", **choice, limit="0MB/s", error="INVALID_INPUT")
         send("hub", **choice, between="09:00-09:00", error="INVALID_INPUT")
@@ -461,6 +471,32 @@ def trial(root, server):
         worker.stdin.close()
         assert worker.wait(timeout=10) == 0
     count = len(requests)
+    # Closing and reopening the gallery never triggers an automatic check.
+    # Share the CLI's setting and allow a completely offline revocation.
+    local = dict(env, RELIQUARY_OFFLINE="1")
+    def grants():
+        result = subprocess.run(
+            ["target/debug/rlq", "--json", "--vault", root / "Travel", "settings"],
+            env=local, capture_output=True, check=True, timeout=15,
+        )
+        return json.loads(result.stdout)["data"]["source_alerts"]
+
+    assert not grants()
+    for enabled, before, after in [("on", "off", "on"), ("off", "on", "off")]:
+        with subprocess.Popen(
+            [binary], env=local, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        ) as worker:
+            assert send("list", drive=active)["offline"]
+            assert send("sourcealerts") == dict(vault_id=active, state=before)
+            plan = send("reviewalerts", enabled=enabled)
+            assert plan["vault_id"] == active and plan["offline"] and not plan["network"]
+            assert plan["disclosure"] == (enabled == "on")
+            assert approve(plan)["vault_id"] == active
+            assert send("sourcealerts") == dict(vault_id=active, state=after)
+            worker.stdin.close()
+            assert worker.wait(timeout=10) == 0
+        assert grants() == ([active] if enabled == "on" else [])
+        assert len(requests) == count
     sequence = [
         dict(op="list", drive=active),
         dict(op="browse", order="recent"),
@@ -528,4 +564,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(
         trial(root, server)
     finally:
         server.shutdown()
-print("Gallery source search, snapshot, consent, cancellation and seal checks passed")
+if "--source-checks" in sys.argv:
+    print("Gallery source checks and offline daily permissions passed. Large previews excluded.")
+else:
+    print("Gallery source search, snapshot, consent, cancellation and seal checks passed")

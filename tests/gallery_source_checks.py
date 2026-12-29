@@ -47,6 +47,34 @@ def exercise(send, approve, requests, payloads, server, repo, revision):
     approve(plan, error="PLAN_USED")
     assert len(requests) == initial
 
+    def alerts(state):
+        assert send("sourcealerts") == dict(vault_id=drive, state=state)
+        assert len(requests) == initial and payloads == original_payloads
+
+    def review_alerts(enabled, targets=None):
+        plan = send("reviewalerts", enabled="on" if enabled else "off")
+        assert plan["vault_id"] == drive and plan["caller"] == "desktop"
+        assert plan["offline"] and not plan["network"] and not plan["execution"]
+        assert plan["disclosure"] is enabled and plan["input"].get("targets") == targets
+        assert plan["destination"] == "RELIQUARY_HOME/drives.json"
+        assert str(root) not in json.dumps(plan) and len(requests) == initial
+        return plan
+
+    frozen = catalogue.read_bytes()
+    alerts("off")
+    send("sourcealerts", drive=drive, error="INVALID_INPUT")
+    for fields in ({}, {"enabled": True}, {"enabled": "yes"},
+                   {"enabled": "on", "targets": [target]}, {"enabled": "off", "drive": drive}):
+        send("reviewalerts", error="INVALID_INPUT", **fields)
+    daily = review_alerts(True, [target])
+    send("cancel")
+    approve(daily, error="PLAN_USED")
+    daily = review_alerts(True, [target])
+    send("approve", hash="0" * 64, error="PLAN_CHANGED")
+    approve(daily, error="PLAN_USED")
+    alerts("off")
+    assert catalogue.read_bytes() == frozen
+
     # A separate offline window adds a wish after review. A stale approval
     # must disclose neither the old list nor the newly added repository.
     pending = preview()
@@ -69,6 +97,34 @@ def exercise(send, approve, requests, payloads, server, repo, revision):
             local("approve", hash=local("wish", repo=wish)["plan_hash"])
             approve(pending, error="PLAN_CHANGED")
             local("approve", hash=local("updatewish", repo=wish)["plan_hash"])
+
+            # A change in another window cannot broaden a daily grant either
+            # before approval or after it has been stored.
+            daily = review_alerts(True, [target])
+            local("approve", hash=local("wish", repo=wish)["plan_hash"])
+            approve(daily, error="PLAN_CHANGED")
+            approve(daily, error="PLAN_USED")
+            alerts("off")
+            local("approve", hash=local("updatewish", repo=wish)["plan_hash"])
+            daily = review_alerts(True, [target])
+            assert approve(daily)["operation_id"] == daily["plan_id"]
+            approve(daily, error="PLAN_USED")
+            alerts("on")
+            local("approve", hash=local("wish", repo=wish)["plan_hash"])
+            alerts("changed")
+            review_alerts(True, sorted([target, dict(repo=wish, pin=None)], key=lambda t: t["repo"]))
+            send("cancel")
+            alerts("changed")
+            revoke = review_alerts(False)
+            send("cancel")
+            approve(revoke, error="PLAN_USED")
+            alerts("changed")
+            revoke = review_alerts(False)
+            assert approve(revoke)["operation_id"] == revoke["plan_id"]
+            approve(revoke, error="PLAN_USED")
+            alerts("off")
+            local("approve", hash=local("updatewish", repo=wish)["plan_hash"])
+            alerts("off")
         finally:
             second.stdin.close()
             second.wait(timeout=10)

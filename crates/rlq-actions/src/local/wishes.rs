@@ -1,5 +1,7 @@
 use super::*;
 use std::collections::BTreeMap;
+mod alerts;
+pub(super) use alerts::Alerts;
 
 type Sources = BTreeMap<SourceTarget, Vec<(String, rlq_vault::fsx::Object, records::Pin)>>;
 

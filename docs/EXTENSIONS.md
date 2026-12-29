@@ -24,6 +24,16 @@ An engine estimate above the reserve-adjusted budget reports a shortfall and lea
 
 ### 3.2 Source changes
 
+The Mac gallery manages the same per-vault daily consent as the CLI.
+Resolve targets locally from the connected vault and profile. Show every
+repository and pin before enabling or changing the scope. Never accept
+targets from the renderer. Bind the offline approval to the selected vault,
+profile and reviewed catalogue. A revoked or changed grant cannot authorize
+the changed scope. Allow revocation without rebuilding the target list.
+Only the online CLI dashboard and explicit open command perform automatic
+checks. Gallery startup, browsing the bundled catalog, reading alert status
+and editing permission send no requests. Keep one-time checks separate.
+
 Hold the private writer lock through manual and opening checks. Verify the
 named profile, host, vault generation and private catalogue before and after
 each metadata lookup, including the separate pinned revision request. Recheck

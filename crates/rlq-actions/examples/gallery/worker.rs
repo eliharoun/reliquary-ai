@@ -354,6 +354,10 @@ enum Request {
         confirmation: String,
     },
     Sourcehistory {},
+    Sourcealerts {},
+    Reviewalerts {
+        enabled: String,
+    },
     Drivehistory {
         drive: String,
         section: String,
@@ -1658,6 +1662,25 @@ impl Session {
                 });
             }
             Request::Sourcehistory {} => return Ok(json!(history(&self.home)?.notices)),
+            Request::Sourcealerts {} => {
+                let drive = self.selected.as_deref().ok_or(Fault::Missing)?;
+                let state = self.connected_context(drive)?.desktop_source_alerts()?;
+                self.connected_context(drive)?;
+                if state.get("vault_id").and_then(Value::as_str) != Some(drive) {
+                    return Err(Fault::Changed);
+                }
+                return Ok(state);
+            }
+            Request::Reviewalerts { enabled } => {
+                let enable = match enabled.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err(Fault::Invalid),
+                };
+                let drive = self.selected.clone().ok_or(Fault::Missing)?;
+                let review = DesktopReview::source_alerts(self.connected_context(&drive)?, enable)?;
+                return self.present_for_drive(&drive, review);
+            }
             Request::Drivehistory {
                 drive,
                 section,
@@ -2132,6 +2155,7 @@ impl Session {
                 if matches!(
                     review.plan().input,
                     Input::Hub { .. }
+                        | Input::SourceAlerts { .. }
                         | Input::InstallClient { .. }
                         | Input::RemoveKit { .. }
                         | Input::AddKit

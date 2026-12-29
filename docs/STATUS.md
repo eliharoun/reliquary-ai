@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.2 • Manage daily CLI source alerts in the Mac gallery · 29 December 2026
+
+D670 The old worker rejected sourcealerts. Added actions, worker and Mac controls, guides, CI and tests. Passed offline Mac window after correcting an offline-only smoke assertion and clearing regenerated test binaries for the backup step. Gallery and CLI shared consent, preserved the daily limit and stopped checks after revocation against local TLS. Focused gallery_sources.py --source-checks, alerts.py --gallery, pin_alerts, 82 JS tests, no-default and HTTPS regressions passed. Workspace exited 0 with 597 passed and 65 ignored. Formatting, Clippy, policy, schema, language, dependency and diff checks passed. Full gallery_sources stopped at a separate helper preview requiring 7.34 GB free. Large helper and recommendation previews remain unverified locally and included by default in CI.
+
 ## 2.9 • Recheck offline drill files and selected runtimes before reporting · 29 December 2026
 
 D669 All 12 focused tests passed. CLI fit, Mac gallery worker, signed selection, private cache and 256 MiB shared sample passed. The initial sample stopped for low space. Removing obsolete debug build caches allowed a rerun with the full reserve. CI-style workspace exited 0 with 595 passed and 65 ignored. Formatting, Clippy, schema, language, policy, dependency and diff checks passed. No inference or acceptance gate attempted.
