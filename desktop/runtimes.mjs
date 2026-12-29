@@ -79,7 +79,7 @@ function runtimeEvidence(item) {
     raw(w.technical, item))
 }
 
-function runtimeVersionView(row, d, key) {
+function runtimeVersionView(row, d, key, hasKit, unfinished) {
   const commit = row.source?.commit || row.inventories[0]?.commit
   return el('section', 'workItem', el('h3', '', row.version),
     commit ? fact(w.runtimeCommit, commit) : null,
@@ -87,8 +87,10 @@ function runtimeVersionView(row, d, key) {
     row.source ? runtimeEvidence(row.source) : row.source_present ? fact(w.runtimeSource, w.runtimeUnverified) : null,
     ...row.inventories.map(runtimeEvidence),
     ...(row.inventories.length ? [] : row.directories.map((id) => fact(w.runtimeUnverified, id))),
+    unfinished ? warning(w.engineRestart) : null,
     !row.directories.length ? el('p', 'muted', w.runtimeNoTargets) :
-      actions(button(w.repairEngine, () => engineRepairForm(d, row, key), 'repairEngine')))
+      actions(button(w.repairEngine, () => engineRepairForm(d, row, key), 'repairEngine'),
+        button(w.removeEngine, () => engineRemovalForm(d, row.version, key, false, hasKit), 'danger removeEngine')))
 }
 
 async function runtimeInventory(d, key, online = false) {
@@ -109,6 +111,9 @@ async function runtimeInventory(d, key, online = false) {
   if (!runtimeMatches(data, d.id, Boolean(key), online)) return problem('CHECK_INCOMPLETE')
   const count = data.engine_versions.reduce((n, r) => n + r.directories.length + Number(r.source_present), 0)
     + data.conversion_kits.length
+  const hasKit = version => data.conversion_kits.some(k => k.release === version)
+  const pending = new Set(data.pending_removals)
+  const staged = data.pending_removals.filter(v => !data.engine_versions.some(row => row.version === v))
   const check = button(w.runtimeOnline, () => {
     const confirm = primary(w.runtimeConfirm, () => runtimeInventory(d, key, true))
     confirm.classList.add('confirmRuntimeOnline')
@@ -122,8 +127,9 @@ async function runtimeInventory(d, key, online = false) {
     count === 0 ? el('p', '', w.runtimeEmpty) :
       key ? el('div', 'runtimeChecked', success(w.runtimeFilesChecked)) : el('p', '', w.runtimeHint),
     el('p', 'muted', w.runtimeLimits),
-    ...data.pending_removals.map((v) => fact(w.runtimePendingRemoval, v)),
-    ...data.engine_versions.map((row) => runtimeVersionView(row, d, key)),
+    ...staged.map(v => el('section', 'workItem', fact(w.runtimePendingRemoval, v),
+      actions(button(w.finishEngine, () => engineRemovalForm(d, v, key, true, hasKit(v)), 'danger finishEngine')))),
+    ...data.engine_versions.map(row => runtimeVersionView(row, d, key, hasKit(row.version), pending.has(row.version))),
     ...data.conversion_kits.map((k) => el('section', 'workItem', el('h3', '', w.runtimeConversion),
       fact(w.runtimeChecked, k.release), k.evidence ? runtimeEvidence(k.evidence) : fact(w.runtimeUnverified, k.target))),
     offline ? el('p', 'muted', w.offline) : null,

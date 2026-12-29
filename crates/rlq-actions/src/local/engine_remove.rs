@@ -1,4 +1,4 @@
-//! Permanent removal is CLI-only and uses the installation receipts.
+//! Permanent removal uses the installation receipts.
 //! Never infer ownership from the directory name or a detached plan.
 use super::*;
 
@@ -56,13 +56,22 @@ impl Context {
             return Err(Fault::Invalid);
         };
         if self.caller != "cli"
-            || self.kit.is_some()
+            && (!self.offline_desktop()
+                || self.desktop_engine_action.as_deref() != Some(input)
+                || self.engine_source.is_some())
+        {
+            return Err(Fault::Restricted);
+        }
+        if self.kit.is_some()
             || self.engine_evidence.is_some()
             || !rlq_engine::release::stable_tag(version)
         {
             return Err(Fault::Invalid);
         }
         let v = self.open()?;
+        if self.offline_desktop() {
+            file_limits::writer(&v)?;
+        }
         let vault = v.id.to_string();
         let known = catalogue.drives.get(&vault).ok_or(Fault::UnknownIdentity)?;
         if known.key != v.public_key

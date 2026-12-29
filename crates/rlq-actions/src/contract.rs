@@ -828,11 +828,41 @@ impl Plan {
             records::id(model).map_err(|_| Fault::Invalid)?;
             return Ok(model);
         }
-        if let Input::RemoveEngine { version, .. } = &self.input {
-            if self.caller != "cli"
+        if let Input::RemoveEngine {
+            version, signer, ..
+        } = &self.input
+        {
+            // An authenticated ticket can survive the last unlink. Only the
+            // exact staged scope may have an empty selection. Both callers
+            // revalidate the ticket and remaining tree before any writes.
+            let staged = self
+                .destination
+                .strip_prefix("VAULT/.reliquary/staging/remove-engine-")
+                .is_some_and(|id| records::id(id).is_ok());
+            if !matches!(self.caller.as_str(), "cli" | "desktop")
                 || !self.deletions.is_empty()
-                || self.files.is_empty()
+                || !self.permanent
+                || self.effect != Effect::Permanent
+                || (!staged
+                    && (self.files.is_empty()
+                        || self.destination != format!("VAULT/engines/llama.cpp/{version}")))
                 || !rlq_engine::release::stable_tag(version)
+                || crate::validate_identity_digest(signer).is_err()
+                || self.vault_id.is_none()
+                || self.network
+                || self.execution
+                || self.disclosure
+                || self.trust_change
+                || self.inverse.is_some()
+                || self.kit.is_some()
+                || self.copy_bytes != 0
+                || self.download_bytes != 0
+                || self.peak_bytes != 0
+                || !self.engine_damage.is_empty()
+                || !self.pack_items.is_empty()
+                || !self.batch.is_empty()
+                || self.remote.is_some()
+                || (self.caller == "desktop" && !self.offline)
             {
                 return Err(Fault::Invalid);
             }
@@ -1080,6 +1110,7 @@ impl Approval {
                 Input::AddKit
                     | Input::AddEngine { .. }
                     | Input::RepairEngine { .. }
+                    | Input::RemoveEngine { .. }
                     | Input::PackExport { .. }
                     | Input::ExportTails { .. }
                     | Input::DiscardTails { .. }

@@ -48,6 +48,12 @@ enum Request {
         version: String,
         key: String,
     },
+    Removeengine {
+        drive: String,
+        version: String,
+        key: String,
+        retention: String,
+    },
     Kits {
         drive: String,
     },
@@ -509,6 +515,25 @@ impl Session {
                     DesktopReview::repair_engine(self.connected_context(&drive)?, version, key)?;
                 return self.present_for_drive(&drive, review);
             }
+            Request::Removeengine {
+                drive,
+                version,
+                key,
+                retention,
+            } => {
+                let release = match retention.as_str() {
+                    "keep" => false,
+                    "release" => true,
+                    _ => return Err(Fault::Invalid),
+                };
+                let review = DesktopReview::remove_engine(
+                    self.connected_context(&drive)?,
+                    version,
+                    key,
+                    release,
+                )?;
+                return self.present_for_drive(&drive, review);
+            }
             Request::Kits { drive } => return self.kits(&drive, None),
             Request::Verifykit { drive, id, key } => return self.kits(&drive, Some((&id, &key))),
             Request::Addkit { drive, folder, key } => {
@@ -861,7 +886,10 @@ impl Session {
                 let review = pending.ok_or(Fault::Replay)?;
                 if matches!(
                     review.plan().input,
-                    Input::AddKit | Input::AddEngine { .. } | Input::RepairEngine { .. }
+                    Input::AddKit
+                        | Input::AddEngine { .. }
+                        | Input::RepairEngine { .. }
+                        | Input::RemoveEngine { .. }
                 ) {
                     let id = review.plan().vault_id.as_deref().ok_or(Fault::Changed)?;
                     self.connected_context(id)?;

@@ -766,6 +766,68 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--remove-runtime" {
+    check(openRuntimes + """
+
+      const {key,version}=JSON.parse(installation)
+      if(!one('.runtimeOnline').disabled || !one('dialog').innerText.includes(version))
+        throw Error('expected installed offline runtime')
+      click('.removeEngine')
+      await wait(()=>one('.removeEngineKey'))
+      one('.removeEngineKey').value=key
+      one('.removeEngineKey').dispatchEvent(new Event('input'))
+      click('.reviewEngineRemoval')
+      if(choice==='protected'){
+        await wait(()=>one('.releaseEngine'))
+        if(one('.engineRemovalConfirm') || one('.approveEngineRemoval'))
+          throw Error('protected removal allowed before separate review')
+        click('.releaseEngine')
+      }
+      await wait(()=>one('.engineRemovalConfirm'))
+      const confirm=one('.engineRemovalConfirm')
+      const approve=one('.approveEngineRemoval')
+      if(!one('dialog').innerText.includes(version) || !approve.disabled || confirm.value!=='')
+        throw Error('runtime removal missing explicit confirmation')
+      const enter=value=>{
+        confirm.value=value
+        confirm.dispatchEvent(new Event('input'))
+        if(approve.disabled!==(value!==version))throw Error('incorrect runtime removal confirmation state')
+      }
+      enter(version.slice(1))
+      enter(version+'0')
+      enter(version)
+      enter('')
+      enter(version)
+      if(choice==='cancel'||choice==='protected'){
+        click('.cancelEngineRemoval')
+        await wait(()=>one('.removeEngineKey') && !one('.approveEngineRemoval'))
+        if(choice==='protected'){
+          click('.reviewEngineRemoval')
+          await wait(()=>one('.releaseEngine'))
+          if(one('.approveEngineRemoval'))throw Error('release persisted after cancellation')
+        }
+      }else{
+        if(choice!=='approve')throw Error('unexpected removal choice')
+        click('.approveEngineRemoval')
+        await wait(()=>one('.engineRemoved'))
+        click('.refreshAfterRemoval')
+        await wait(()=>one('.runtimeOnline'))
+        if(!one('.runtimeOnline').disabled || one('dialog').innerText.includes(version) ||
+           one('.removeEngine') || one('.verifyRuntime') || one('.repairEngine') || !one('.installRuntime'))
+          throw Error('expected empty local runtime inventory after removal')
+      }
+      """, arguments: ["installation": CommandLine.arguments[4], "choice": CommandLine.arguments[3]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 0,
+          observedOperations.filter({ $0 == "approve" }).count == (CommandLine.arguments[3] == "approve" ? 1 : 0),
+          !observedOperations.contains("checkengines")
+        else { exit(10) }
+        print("Offline runtime removal passed", CommandLine.arguments[3])
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 3, CommandLine.arguments[2] == "--runtime-online" {
     let env = ProcessInfo.processInfo.environment
     guard env["RLQ_RUNTIME_SMOKE"] == "1", env["RELIQUARY_OFFLINE"] != "1" else { exit(10) }

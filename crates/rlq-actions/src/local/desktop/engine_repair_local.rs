@@ -1,9 +1,27 @@
-//! Desktop repair has no external evidence input. Only the profile that
-//! holds the local signed receipts can authorize existing asset repairs.
+//! Repair and removal of installed versions require local receipts. A signed
+//! pending removal ticket can authorize only its own remaining staging tree.
 use super::*;
 
 impl DesktopReview {
-    pub fn repair_engine(mut context: Context, version: String, key: String) -> Result<Self> {
+    pub fn repair_engine(context: Context, version: String, key: String) -> Result<Self> {
+        Self::installed_engine(context, version, key, None)
+    }
+
+    pub fn remove_engine(
+        context: Context,
+        version: String,
+        key: String,
+        release_retention: bool,
+    ) -> Result<Self> {
+        Self::installed_engine(context, version, key, Some(release_retention))
+    }
+
+    fn installed_engine(
+        mut context: Context,
+        version: String,
+        key: String,
+        removal: Option<bool>,
+    ) -> Result<Self> {
         if !context.offline_desktop()
             || context.engine_source.is_some()
             || context.engine_key.is_some()
@@ -24,15 +42,25 @@ impl DesktopReview {
                 .as_bytes(),
         );
         context.engine_key = Some(key);
-        context.desktop_repair_version = Some(version.clone());
-        let plan = context.plan(Input::RepairEngine {
-            version,
-            signer,
-            recovery_sha256: None,
-        })?;
+        let input = match removal {
+            Some(release_retention) => Input::RemoveEngine {
+                version,
+                signer,
+                release_retention,
+            },
+            None => Input::RepairEngine {
+                version,
+                signer,
+                recovery_sha256: None,
+            },
+        };
+        context.desktop_engine_action = Some(Box::new(input.clone()));
+        let plan = context.plan(input)?;
         generation.verify_vault(&vault, &context.vault)?;
         profile.verify(&context, &binding)?;
-        if !plan.is_desktop_engine_repair() {
+        if removal.is_some() {
+            plan.confirmation()?;
+        } else if !plan.is_desktop_engine_repair() {
             return Err(Fault::Restricted);
         }
         Ok(Self { context, plan })

@@ -512,3 +512,36 @@ test('local engine repair requires the exact signer, drive and complete recovera
     {damaged_recovery:-1},{intact:true},{target:'linux-arm64-cpu'}])
     assert.equal(state({engine_damage:[source,{...damaged,...change}]}),null)
 })
+
+import {engineRemovalMatches} from '../desktop/engine-remove.mjs'
+
+test('runtime removal requires a bound permanent review and fresh, explicit retention choice', () => {
+  const version = 'v1.2.3', signer = 'a'.repeat(64), drive = 'drive'
+  const selected = {version, signer, drive, release:false, pending:false}
+  const input = {action:'remove_engine', version, signer, release_retention:false}
+  const file = path => ({path, size:123, sha256:'b'.repeat(64)})
+  const files = ['source.json','source.json.sig','source.tar.gz','linux-x64-cpu/engine.json',
+    'linux-x64-cpu/engine.json.sig','linux-x64-cpu/payload/bin/llama-server'].map(file)
+  const plan = {caller:'desktop', offline:true, network:false, disclosure:false, trust_change:false,
+    permanent:true, execution:false, effect:'permanent', download_bytes:0, copy_bytes:0, peak_bytes:0,
+    vault_id:drive, destination:'VAULT/engines/llama.cpp/'+version, input, files, expires_at:1900000000,
+    plan_hash:'c'.repeat(64),plan_id:'00000000-0000-7000-a000-000000000001'}
+  assert.ok(engineRemovalMatches(plan,selected))
+  for (const change of [{caller:'cli'},{offline:false},{network:true},{execution:true},{trust_change:true},
+    {permanent:false},{disclosure:true},{effect:'costly'},{vault_id:'other'},{destination:'elsewhere'},
+    {download_bytes:1},{files:[]},{files:files.slice(1)},{files:[...files,files[0]]},{deletions:[{}]},
+    {files:[...files,file('a/../b')]},{files:[...files,file('/etc')]},{files:[...files,file('a\\b')]},
+    {files:[...files,{...file('a'),size:-1}]},{files:[...files,{...file('b'),sha256:''}]}])
+    assert.equal(engineRemovalMatches({...plan,...change},selected),false)
+  for (const change of [{action:'repair_engine'},{version:'v1.2.4'},{signer:'f'.repeat(64)},{release_retention:true}])
+    assert.equal(engineRemovalMatches({...plan,input:{...input,...change}},selected),false)
+  const released = {...plan,input:{...input,release_retention:true}}
+  assert.ok(engineRemovalMatches(released,{...selected,release:true}))
+  const pending = {...selected,pending:true}
+  const staged = {...plan, destination:'VAULT/.reliquary/staging/remove-engine-00000000-0000-7000-a000-000000000002'}
+  assert.equal(engineRemovalMatches(staged,selected),false)
+  assert.equal(engineRemovalMatches(plan,pending),false)
+  assert.ok(engineRemovalMatches({...staged,files:[files[0]]},pending))
+  assert.ok(engineRemovalMatches({...staged,files:[]},pending))
+  assert.equal(engineRemovalMatches({...staged,destination:staged.destination+'/extra'},pending),false)
+})

@@ -22,6 +22,17 @@ def renderer(plan, drive, version, signer, directories, expected):
     """], input=json.dumps([plan, fields, expected]), text=True, check=True, timeout=10)
 
 
+def removal_renderer(plan, drive, version, signer, release=False, pending=False):
+    fields = dict(drive=drive, version=version, signer=signer, release=release, pending=pending)
+    subprocess.run(["node", "--input-type=module", "-e", """
+        import {engineRemovalMatches} from './desktop/engine-remove.mjs'
+        import {readFileSync} from 'node:fs'
+        import {strictEqual} from 'node:assert'
+        const [plan, fields] = JSON.parse(readFileSync(0))
+        strictEqual(engineRemovalMatches(plan, fields), true)
+    """], input=json.dumps([plan, fields]), text=True, check=True, timeout=10)
+
+
 def exercise(root):
     env = dict(HOME=str(root), RELIQUARY_HOME=str(root / "state"), RELIQUARY_OFFLINE="1")
     version, target = "v1.2.3", "macos-arm64-metal"
@@ -95,7 +106,8 @@ def exercise(root):
 
         def approve(plan, error=None, **fields):
             result = send("approve", hash=plan["plan_hash"], error=error, **fields)
-            send("approve", hash=plan["plan_hash"], confirmation=signer, error="PLAN_USED")
+            typed = version if plan["input"]["action"] == "remove_engine" else signer
+            send("approve", hash=plan["plan_hash"], confirmation=typed, error="PLAN_USED")
             if error:
                 if plan["input"]["action"] == "add_engine":
                     assert not installed.exists()
@@ -251,11 +263,149 @@ def exercise(root):
         assert all(row["intact"] for row in inspect()["engine_damage"])
         assert send("engines", drive=drive, key=KEY) == report
         assert previous == snapshot(active)
+
+        remove = dict(repair, retention="keep")
+        expected = {str(p.relative_to(installed)): sha256(p.read_bytes()).hexdigest()
+                    for p in installed.rglob("*") if p.is_file()}
+
+        def removal(release=False):
+            before = snapshot()
+            plan = send("removeengine", **dict(remove, retention="release" if release else "keep"))
+            assert before == snapshot()
+            assert plan["caller"] == "desktop" and plan["vault_id"] == drive and plan["offline"]
+            assert plan["effect"] == "permanent" and plan["permanent"]
+            assert not any(plan[k] for k in ("network", "execution", "disclosure", "trust_change"))
+            assert plan["input"] == dict(action="remove_engine", version=version, signer=signer,
+                                         release_retention=release)
+            assert plan["destination"] == "VAULT/engines/llama.cpp/" + version
+            assert {e["path"]: e["sha256"] for e in plan["files"]} == expected
+            return plan
+
+        before = snapshot()
+        send("removeengine", error="INVALID_INPUT", **repair)
+        for change in (dict(version="latest"), dict(retention="RELEASE"), dict(retention=""),
+                       dict(release_retention="true"), dict(target=target), dict(confirmation=version)):
+            send("removeengine", error="INVALID_INPUT", **dict(remove, **change))
+        send("removeengine", error="IDENTITY_UNCONFIRMED", **dict(remove, key=OTHER))
+        plan = removal()
+        removal_renderer(plan, drive, version, signer)
+        send("cancel")
+        approve(plan, error="PLAN_USED", confirmation=version)
+        approve(removal(), error="SOURCE_RESTRICTED")
+        for wrong in (signer, version + " ", "v1.2.4"):
+            approve(removal(), error="INVALID_INPUT", confirmation=wrong)
+        assert snapshot() == before
+        plan = removal()
+        state = vault / ".reliquary/state/00000000-0000-4000-8000-000000000001.json"
+        state.write_text(json.dumps(dict(runtime=version, outcome="generated text")))
+        before = snapshot()
+        approve(plan, error="ENGINE_RETAINED", confirmation=version)
+        send("removeengine", error="ENGINE_RETAINED", **remove)
+        assert snapshot() == before
+        plan = removal(release=True)
+        removal_renderer(plan, drive, version, signer, release=True)
+        # A byte-identical replacement cannot inherit permanent approval.
+        replacement = server.with_name("replacement")
+        shutil.copyfile(server, replacement)
+        replacement.chmod(0o600)
+        replacement.replace(server)
+        before = snapshot()
+        approve(plan, error="PLAN_CHANGED", confirmation=version)
+        assert before == snapshot()
+        sibling = installed.parent / "v1.2.4"
+        sibling.mkdir(mode=0o700)
+        marker = sibling / "marker"
+        marker.write_bytes(b"unrelated")
+        approve(removal(release=True), confirmation=version)
+        assert not installed.exists() and state.exists() and marker.read_bytes() == b"unrelated"
+        assert previous == snapshot(active)
+        assert not {"engine_recovery", "engine_removals"} & json.loads(store.read_bytes()).keys()
         worker.stdin.close()
         assert worker.wait(timeout=10) == 0
 
 
-def matrix(root):
+def interrupt_removal(env, vault, drive, version, public, signer, empty):
+    """Stop the worker after the signed removal ticket and atomic staging rename."""
+    import time
+
+    gallery = ["target/debug/examples/gallery"]
+    fields = dict(drive=drive, version=version, key=public, retention="keep")
+    installed = vault / "engines/llama.cpp" / version
+    store = Path(env["RELIQUARY_HOME"]) / "drives.json"
+
+    def write(op, **options):
+        print(json.dumps(dict(op=op, **options)), file=worker.stdin, flush=True)
+
+    def send(op, error=None, **options):
+        write(op, **options)
+        while True:
+            line = worker.stdout.readline()
+            assert public not in line
+            reply = json.loads(line)
+            if "event" not in reply:
+                assert reply.get("error") == error, (op, reply.get("error"), error)
+                return reply.get("result")
+
+    with subprocess.Popen(gallery, env=env, text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
+        send("list", drive=drive)
+        plan = send("removeengine", **fields)
+        removal_renderer(plan, drive, version, signer)
+        staged = vault / ".reliquary/staging" / ("remove-engine-" + plan["plan_id"])
+        try:
+            write("approve", hash=plan["plan_hash"], confirmation=version)
+            deadline = time.monotonic() + 120
+            while installed.exists() and worker.poll() is None and time.monotonic() < deadline:
+                time.sleep(.001)
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+            worker.wait(timeout=10)
+        assert worker.returncode < 0 and not installed.exists() and staged.is_dir()
+
+    # Simulate interrupted unlink at two points. The ticket must cover every
+    # surviving file, and still be authenticated after the last file is gone.
+    selected = [p for p in staged.rglob("*") if p.is_file()]
+    assert selected
+    for path in selected if empty else selected[:1]:
+        path.unlink()
+    remaining = {str(p.relative_to(staged)) for p in selected if p.exists()}
+    assert bool(remaining) != empty
+    expected = [item for item in plan["files"] if item["path"] in remaining]
+    saved = store.read_bytes()
+    destination = "VAULT/.reliquary/staging/" + staged.name
+    cli = subprocess.check_output(
+        ["target/debug/rlq", "--json", "--vault", vault, "engines", "remove", version,
+         "--verify-key", public, "--dry-run"], env=env, timeout=120)
+    terminal = json.loads(cli)["data"]
+    assert terminal["permanent"] and terminal["destination"] == destination and terminal["files"] == expected
+    with subprocess.Popen(gallery, env=env, text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
+        send("list", drive=drive)
+        assert send("engines", drive=drive)["pending_removals"] == [version]
+        send("approve", hash=plan["plan_hash"], confirmation=version, error="PLAN_USED")
+        send("removeengine", error="CHECK_INCOMPLETE", **dict(fields, key=OTHER))
+        retry = send("removeengine", **fields)
+        assert retry["files"] == expected and retry["destination"] == destination
+        removal_renderer(retry, drive, version, signer, pending=True)
+        send("approve", hash=retry["plan_hash"], confirmation=signer, error="INVALID_INPUT")
+        retry = send("removeengine", **fields)
+        unexpected = staged / "unreviewed"
+        unexpected.mkdir(mode=0o700)
+        send("approve", hash=retry["plan_hash"], confirmation=version, error="CHECK_INCOMPLETE")
+        assert unexpected.is_dir() and store.read_bytes() == saved
+        unexpected.rmdir()
+        retry = send("removeengine", **fields)
+        assert send("approve", hash=retry["plan_hash"], confirmation=version)["vault_id"] == drive
+        send("approve", hash=retry["plan_hash"], confirmation=version, error="PLAN_USED")
+        assert not staged.exists() and not installed.exists()
+        assert send("engines", drive=drive)["pending_removals"] == []
+        assert not {"engine_recovery", "engine_removals"} & json.loads(store.read_bytes()).keys()
+        worker.stdin.close()
+        assert worker.wait(timeout=10) == 0
+
+
+def matrix(root, interrupt):
     from engine_add import signed_matrix
     source, public, _, _ = signed_matrix(root)
     signer = sha256(b64decode(public.split(":")[1])).hexdigest()
@@ -306,17 +456,22 @@ def matrix(root):
             assert send("engines", drive=drive, key=public)["engine_versions"] == [entry]
             worker.stdin.close()
             assert worker.wait(timeout=10) == 0
+        if interrupt and count in (5, 17):
+            interrupt_removal(env, vault, drive, version, public, signer, empty=count == 5)
 
 
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument("--matrix", action="store_true")
+    parser.add_argument("--interrupt", action="store_true", help="also stop disposable workers during matrix removal")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         exercise(Path(tmp).resolve())
-    print("Gallery signed runtime installation, repair, consent, isolation and stale approvals passed")
-    if args.matrix:
+    print("Gallery signed runtime installation, repair, removal, consent and stale approvals passed")
+    if args.matrix or args.interrupt:
         with tempfile.TemporaryDirectory() as tmp:
-            matrix(Path(tmp).resolve())
+            matrix(Path(tmp).resolve(), args.interrupt)
         print("Gallery standard, extended and CUDA companion installations and repairs passed")
+        if args.interrupt:
+            print("Gallery interrupted removal with partial and empty staged sets passed")

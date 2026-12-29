@@ -448,6 +448,7 @@ impl DesktopReview {
                 if matches!(
                     p.input,
                     Input::PurgeVault { .. }
+                        | Input::RemoveEngine { .. }
                         | Input::EmptyTrash { model: Some(_) }
                         | Input::FinishDeletion { .. }
                         | Input::DiscardTails { .. }

@@ -179,7 +179,7 @@ async function request(op, fields = {}, text = w.working, edit) {
         reopenSettings()
         return
       }
-      if (edit && (op === 'engines' || op === 'checkengines' || op === 'emergency' || op === 'inspectsealed' ||
+      if (edit && (op === 'removeengine' || op === 'engines' || op === 'checkengines' || op === 'emergency' || op === 'inspectsealed' ||
         (op === 'copy' && fields.donors && reply.error !== 'NOT_ENOUGH_SPACE'))) {
         edit(reply)
         return

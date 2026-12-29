@@ -58,6 +58,7 @@ func document() throws -> String {
     \(try read("desktop/runtimes.mjs"))
     \(try read("desktop/install.mjs"))
     \(try read("desktop/engine-repair.mjs"))
+    \(try read("desktop/engine-remove.mjs"))
     \(try read("desktop/history.mjs"))
     \(try read("desktop/undo.mjs"))
     \(try read("desktop/preferences.mjs"))
@@ -261,10 +262,11 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     enginePick = nil
     var pickedPath: String?
     var selectedEngine: [String: String]?
-    let repairSigner: String?
-    if op == "enginefolder" || op == "repairengine" {
+    let runtimeSigner: String?
+    if ["enginefolder", "repairengine", "removeengine"].contains(op) {
       var fields: Set<String> = ["op", "drive", "key", "version"]
       if op == "enginefolder" { fields.insert("selection") }
+      if op == "removeengine" { fields.insert("retention") }
       guard Set(request.keys) == fields,
         let key = request["key"], key.hasPrefix("ed25519:"),
         let bytes = Data(base64Encoded: String(key.dropFirst(8))), bytes.count == 32,
@@ -274,7 +276,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         return
       }
       let fingerprint = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-      repairSigner = op == "repairengine" ? fingerprint : nil
+      runtimeSigner = op == "enginefolder" ? nil : fingerprint
       if op == "enginefolder" {
         busy = true
         let path = pick()
@@ -288,7 +290,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         }
       }
     } else {
-      repairSigner = nil
+      runtimeSigner = nil
     }
     switch op {
     case "addengine":
@@ -435,8 +437,8 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
             } else {
               DispatchQueue.main.async {
                 self.busy = false
-                if let repairSigner, let plan = response["result"], response["error"] == nil {
-                  replyHandler(["result": ["plan": plan, "signer": repairSigner]], nil)
+                if let runtimeSigner, let plan = response["result"], response["error"] == nil {
+                  replyHandler(["result": ["plan": plan, "signer": runtimeSigner]], nil)
                 } else if edited && response["error"] == nil {
                   if let chosenEngine {
                     replyHandler(["result": chosenEngine], nil)

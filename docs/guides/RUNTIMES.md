@@ -408,6 +408,36 @@ host compatibility.
 
 ## Remove an installed runtime
 
+**Removal skips Trash and cannot be undone.** It deletes the selected
+version’s source, all its platform files and its recovery data. Saved
+models, history and computer cache copies remain. A conversion kit that
+depends on the source can no longer be verified without it.
+
+### Remove a version on a Mac
+
+1. Use the computer and profile that installed the runtime. Open **Drives →
+   Manage → Local runtimes** on the destination vault. Find the exact
+   version and choose **Remove runtime…**.
+2. Enter the public key you verified independently and choose **Review
+   permanent removal**. If history protects this version, first check that
+   your models can use another offline runtime. Choose **Cancel** to keep
+   it. **Review removal despite protection** requests a new preview for
+   this operation only.
+3. Check the drive, version, signer fingerprint and file list. Type the
+   exact version including the leading `v`, then choose **Permanently
+   remove runtime**. Keep the drive connected until you see the receipt.
+4. Choose **Refresh from drive** to check the remaining versions.
+
+If removal stops, reconnect the same drive and open **Local runtimes**.
+If the version is still installed, review the full removal again. For an
+**Unfinished removal**, choose **Finish permanent removal** and review the
+remaining files. After the last file is gone, the app may still need to
+clear empty folders or a pending record. Every retry requires a fresh
+review and the exact version. Leave the staging folder untouched if
+verification fails.
+
+### Remove a version from the command line
+
 Use the installation profile and independently verified signer. Review the exact version, source, targets and recovery files before permanent deletion.
 
 ```sh

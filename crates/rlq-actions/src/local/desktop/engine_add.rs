@@ -253,21 +253,8 @@ mod tests {
 
     #[test]
     fn desktop_engine_repair_uses_only_local_receipts_and_requires_the_signer() -> Result<()> {
-        let root = engine_fixture()?;
+        let (root, signer) = installed_engine()?;
         let desktop = || Context::desktop(root.join("private"), root.join("vault"));
-        let install = DesktopReview::add_engine(
-            desktop()?,
-            VERSION.into(),
-            root.join("bundle"),
-            KEY.into(),
-            Some(TARGET.into()),
-            false,
-        )?;
-        let hash = install.plan().plan_hash.clone();
-        let Input::AddEngine { signer, .. } = install.plan().input.clone() else {
-            return Err(Fault::Invalid);
-        };
-        install.approve_typed(&hash, Some(&signer), |_| {})?;
         let review = || DesktopReview::repair_engine(desktop()?, VERSION.into(), KEY.into());
         let cli = Context::new(root.join("private"), root.join("vault"), true)?;
         assert!(matches!(
@@ -362,5 +349,162 @@ mod tests {
             Some(Fault::Damage)
         );
         std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
+    }
+
+    fn installed_engine() -> Result<(PathBuf, String)> {
+        let root = engine_fixture()?;
+        let cx = Context::desktop(root.join("private"), root.join("vault"))?;
+        let install = DesktopReview::add_engine(
+            cx,
+            VERSION.into(),
+            root.join("bundle"),
+            KEY.into(),
+            Some(TARGET.into()),
+            false,
+        )?;
+        let hash = install.plan().plan_hash.clone();
+        let Input::AddEngine { signer, .. } = install.plan().input.clone() else {
+            return Err(Fault::Invalid);
+        };
+        install.approve_typed(&hash, Some(&signer), |_| {})?;
+        Ok((root, signer))
+    }
+
+    #[test]
+    fn desktop_engine_removal_binds_ownership_and_retention() -> Result<()> {
+        let (root, signer) = installed_engine()?;
+        let desktop = || Context::desktop(root.join("private"), root.join("vault"));
+        let remove =
+            |release| DesktopReview::remove_engine(desktop()?, VERSION.into(), KEY.into(), release);
+        let mut cli = Context::new(root.join("private"), root.join("vault"), true)?;
+        assert!(
+            desktop()?
+                .select_engine_removal(VERSION.into(), KEY.into(), false)
+                .is_err()
+        );
+        let input = cli.select_engine_removal(VERSION.into(), KEY.into(), false)?;
+        assert!(matches!(
+            DesktopReview::remove_engine(cli, VERSION.into(), KEY.into(), false),
+            Err(Fault::Restricted)
+        ));
+        assert!(matches!(
+            desktop()?.plan(input.clone()),
+            Err(Fault::Restricted)
+        ));
+        assert!(matches!(
+            DesktopReview::prepare(desktop()?, input.clone()),
+            Err(Fault::Restricted)
+        ));
+        let stale = remove(false)?;
+        let plan = stale.plan().clone();
+        assert_eq!(plan.input, input);
+        assert_eq!(plan.confirmation()?, VERSION);
+        assert!(matches!(Approval::desktop(&plan), Err(Fault::Restricted)));
+        let mut forged = plan.clone();
+        forged.files.clear();
+        assert!(forged.confirmation().is_err());
+        forged.destination = "VAULT/.reliquary/staging/remove-engine-../outside".into();
+        assert!(forged.confirmation().is_err());
+        for (typed, error) in [
+            (None, Fault::Restricted),
+            (Some(signer.as_str()), Fault::Invalid),
+            (Some("v1.2.4"), Fault::Invalid),
+        ] {
+            let denied = remove(false)?;
+            let hash = denied.plan().plan_hash.clone();
+            assert_eq!(
+                denied.approve_typed(&hash, typed, |_| {}).err(),
+                Some(error)
+            );
+        }
+        let state = Directory::absolute(&root.join("vault/.reliquary/state"))?;
+        state.put_new(
+            "00000000-0000-4000-8000-000000000001.json",
+            br#"{"runtime":"v1.2.3","outcome":"generated text"}"#,
+        )?;
+        assert_eq!(
+            stale
+                .approve_typed(&plan.plan_hash, Some(VERSION), |_| {})
+                .err(),
+            Some(Fault::EngineRetained)
+        );
+        assert!(matches!(remove(false), Err(Fault::EngineRetained)));
+        let approved = remove(true)?;
+        assert!(matches!(
+            approved.plan().input,
+            Input::RemoveEngine {
+                release_retention: true,
+                ..
+            }
+        ));
+        let hash = approved.plan().plan_hash.clone();
+        approved.approve_typed(&hash, Some(VERSION), |_| {})?;
+        assert!(!root.join("vault/engines/llama.cpp").join(VERSION).exists());
+        assert!(desktop()?.catalogue()?.engine_recovery.is_empty());
+        std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
+    }
+
+    #[test]
+    fn desktop_engine_removal_and_cli_confirm_only_signed_empty_cleanup() -> Result<()> {
+        for desktop_approval in [true, false] {
+            let (root, signer) = installed_engine()?;
+            let desktop = || Context::desktop(root.join("private"), root.join("vault"));
+            let remove =
+                || DesktopReview::remove_engine(desktop()?, VERSION.into(), KEY.into(), false);
+            let mut cli = Context::new(root.join("private"), root.join("vault"), true)?;
+            let input = cli.select_engine_removal(VERSION.into(), KEY.into(), false)?;
+            let v = cli.open()?;
+            let home = cli.local(false)?.ok_or(Fault::Storage)?;
+            let mut c = cli.catalogue()?;
+            let verified = cli.runtime_repair(
+                &Input::RepairEngine {
+                    version: VERSION.into(),
+                    signer: signer.clone(),
+                    recovery_sha256: None,
+                },
+                &c,
+                None,
+            )?;
+            let mut target = disk::RuntimeRemoval::capture(&v, &home, VERSION)?;
+            target.selection(&verified.root, &verified.protected)?;
+            let id = Uuid::now_v7();
+            let ticket = target.ticket(&v, id, &signer, &home.identity_key(false)?)?;
+            c.engine_removals
+                .entry(v.id.to_string())
+                .or_default()
+                .insert(VERSION.into(), ticket);
+            persist_catalogue(&home, &c)?;
+            let original = remove()?;
+            assert!(!original.plan().files.is_empty());
+            let destination = format!(".reliquary/staging/remove-engine-{id}");
+            let staged = root.join("vault").join(&destination);
+            std::fs::rename(root.join("vault/engines/llama.cpp").join(VERSION), &staged)
+                .map_err(|_| Fault::Storage)?;
+            let partial = remove()?;
+            assert_eq!(partial.plan().destination, format!("VAULT/{destination}"));
+            assert_eq!(partial.plan().files, original.plan().files);
+            std::fs::remove_dir_all(staged).map_err(|_| Fault::Storage)?;
+            let hash = partial.plan().plan_hash.clone();
+            assert_eq!(
+                partial.approve_typed(&hash, Some(VERSION), |_| {}).err(),
+                Some(Fault::Changed)
+            );
+            let review = remove()?;
+            let plan = cli.plan(input.clone())?;
+            for p in [review.plan(), &plan] {
+                assert!(p.files.is_empty());
+                assert_eq!(p.confirmation()?, VERSION);
+            }
+            if desktop_approval {
+                let hash = review.plan().plan_hash.clone();
+                review.approve_typed(&hash, Some(VERSION), |_| {})?;
+            } else {
+                cli.apply(&input, &plan, Approval::permanent(&plan, VERSION)?, |_| {})?;
+            }
+            let after = cli.catalogue()?;
+            assert!(after.engine_removals.is_empty() && after.engine_recovery.is_empty());
+            std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)?;
+        }
+        Ok(())
     }
 }

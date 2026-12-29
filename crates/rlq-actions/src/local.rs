@@ -81,7 +81,7 @@ pub struct Context {
     engine_source: Option<PathBuf>,
     engine_key: Option<String>,
     desktop_engine_selection: Option<String>,
-    desktop_repair_version: Option<String>,
+    desktop_engine_action: Option<Box<Input>>,
     report: Option<compare::delivery::Bundle>,
     caller: String,
     kit: Option<(PathBuf, String)>,
@@ -548,7 +548,7 @@ impl Context {
             engine_source: None,
             engine_key: None,
             desktop_engine_selection: None,
-            desktop_repair_version: None,
+            desktop_engine_action: None,
             report: None,
             kit: None,
             desktop_kit_source: None,
@@ -1002,8 +1002,10 @@ impl Context {
         now: i64,
         approval: Option<(&Plan, &str)>,
     ) -> Result<Plan> {
-        if let Some(selected) = &self.desktop_repair_version
-            && !matches!(&input, Input::RepairEngine {version, recovery_sha256:None, ..} if selected == version)
+        if self
+            .desktop_engine_action
+            .as_deref()
+            .is_some_and(|action| action != &input)
         {
             return Err(Fault::Restricted);
         }

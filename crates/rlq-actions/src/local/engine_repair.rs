@@ -99,9 +99,19 @@ impl Context {
         else {
             return Err(Fault::Invalid);
         };
+        // A removal may assess this exact version, never apply a repair.
+        let selected = match self.desktop_engine_action.as_deref() {
+            Some(Input::RemoveEngine {
+                version: selected,
+                signer: expected,
+                ..
+            }) => apply.is_none() && version == selected && signer == expected,
+            Some(action) => action == input,
+            None => false,
+        };
         if self.caller != "cli"
             && (!self.offline_desktop()
-                || self.desktop_repair_version.as_ref() != Some(version)
+                || !selected
                 || self.engine_source.is_some()
                 || self.engine_evidence.is_some()
                 || recovery_sha256.is_some())

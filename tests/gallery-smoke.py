@@ -427,18 +427,45 @@ tasks:
         damage = cli(fixture, *repair)["engine_damage"]
         assert {row["target"]: row["damaged_blocks"] for row in damage} == {target: 2, "source": 1}
         assert all(row["repairable"] for row in damage)
-        damaged = originals_snapshot(fixture / "vault", fixture / "local")
-        for choice in ("cancel", "approve"):
-            subprocess.run(
-                [str(root / "preview"), str(output), "--repair-runtime", choice, json.dumps(info)],
-                env={**env, **environment(fixture)}, timeout=90, check=True,
-            )
-            if choice == "cancel":
-                assert originals_snapshot(fixture / "vault", fixture / "local") == damaged
+
+        def cancel_then_approve(operation):
+            before = originals_snapshot(fixture / "vault", fixture / "local")
+            for choice in ("cancel", "approve"):
+                subprocess.run(
+                    [str(root / "preview"), str(output), operation, choice, json.dumps(info)],
+                    env={**env, **environment(fixture)}, timeout=90, check=True,
+                )
+                if choice == "cancel":
+                    assert originals_snapshot(fixture / "vault", fixture / "local") == before
+
+        cancel_then_approve("--repair-runtime")
         assert installed_hashes() == intact and not server.stat().st_mode & 0o111
         assert all(row["intact"] for row in cli(fixture, *repair)["engine_damage"])
         log = json.loads((fixture / "local/drives.json").read_bytes())["history"]
         assert [row[1] for row in log] == ["vault.create", "engines.add", "engines.repair"]
+
+        disconnected = fixture / "disconnected-runtime"
+        originals = originals_snapshot(disconnected)
+        # Unwitnessed history protects every version. Check the separate
+        # release decision without ever treating that decision as deletion.
+        state = fixture / "vault/.reliquary/state/00000000-0000-4000-8000-000000000001.json"
+        state.write_text(json.dumps(dict(runtime=version, outcome="generated text")))
+        before = originals_snapshot(fixture / "vault", fixture / "local")
+        subprocess.run(
+            [str(root / "preview"), str(output), "--remove-runtime", "protected", json.dumps(info)],
+            env={**env, **environment(fixture)}, timeout=90, check=True,
+        )
+        assert originals_snapshot(fixture / "vault", fixture / "local") == before
+        state.unlink()
+        cancel_then_approve("--remove-runtime")
+        assert originals_snapshot(disconnected) == originals
+        assert not installed.exists() and not installed.is_symlink()
+        remaining = cli(fixture, "engines", "list")
+        assert not remaining["checked_online"]
+        assert remaining["engine_versions"] == remaining["pending_removals"] == []
+        catalogue = json.loads((fixture / "local/drives.json").read_bytes())
+        assert "engine_recovery" not in catalogue and "engine_removals" not in catalogue
+        assert catalogue["history"][:-1] == log and catalogue["history"][-1][1] == "engines.remove"
 
         if env.get("RLQ_RUNTIME_SMOKE") == "1":
             if env.get("RELIQUARY_OFFLINE") == "1":
