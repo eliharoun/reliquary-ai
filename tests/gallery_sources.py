@@ -504,6 +504,8 @@ def trial(root, server):
         dict(op="repository", repo=REPO, revision="main"),
         dict(op="recommend", **pin),
         dict(op="helperdownload", drive=active, digest=helper["sha256"]),
+        dict(op="alternative", url="https://fixture.invalid/file.bin", sha256="a" * 64,
+             repo=REPO, revision=REV, path="file.bin"),
         dict(op="checksources"),
         dict(op="sourcehistory"),
     ]
@@ -519,8 +521,8 @@ def trial(root, server):
     first, *rest, history = map(json.loads, offline.stdout.splitlines())
     assert len(history["result"]) == 2
     assert first["result"]["offline"] and len(requests) == count
-    assert len(rest) == 6 and all("error" in row for row in rest)
-    assert rest[4]["error"] == "SOURCE_RESTRICTED"
+    assert len(rest) == 7 and all("error" in row for row in rest)
+    assert rest[4]["error"] == rest[5]["error"] == "SOURCE_RESTRICTED"
     if "--native" in sys.argv:
         requests.clear()
         payloads.clear()

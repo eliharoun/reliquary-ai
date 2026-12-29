@@ -362,6 +362,32 @@ pub enum Input {
     },
 }
 impl Input {
+    #[cfg(all(unix, feature = "https"))]
+    pub(crate) fn validate_alternative(&self) -> Result<()> {
+        let Input::Web {
+            alternative: Some(original),
+            sha256: Some(hash),
+            source_digest,
+            name,
+            file,
+            ..
+        } = self
+        else {
+            return Err(Fault::Invalid);
+        };
+        if !rlq_source::hub::valid_repo(&original.repo)
+            || !crate::catalogue::hex(&original.revision, 40)
+            || !crate::catalogue::hex(hash, 64)
+            || !crate::catalogue::hex(source_digest, 64)
+            || !rlq_vault::paths::valid(&original.path)
+            || original.path.rsplit('/').next() != Some(file.as_str())
+            || *name != rlq_vault::paths::slug(file)
+        {
+            return Err(Fault::Invalid);
+        }
+        Ok(())
+    }
+
     pub fn id(&self) -> &'static str {
         match self {
             Self::ExportEngineRecovery { .. } => "engines.export-recovery",
@@ -661,6 +687,28 @@ impl RemotePlan {
     }
 }
 impl Plan {
+    #[cfg(all(unix, feature = "https"))]
+    pub(crate) fn is_desktop_alternative(&self) -> bool {
+        self.input.validate_alternative().is_ok()
+            && self.vault_id.is_some()
+            && self.caller == "desktop"
+            && self.effect == Effect::Costly
+            && self.network
+            && !self.offline
+            && !self.execution
+            && !self.trust_change
+            && !self.disclosure
+            && !self.permanent
+            && self.deletions.is_empty()
+            && self.download_bytes > 0
+            && self.copy_bytes == self.download_bytes
+            && self.web_retry_bytes == Some(self.download_bytes)
+            && self.remote.is_none()
+            && self.kit.is_none()
+            && self.batch.is_empty()
+            && self.pack_items.is_empty()
+    }
+
     #[cfg(target_os = "macos")]
     pub(crate) fn desktop_install_phrase(&self) -> Result<&'static str> {
         let Input::InstallClient { registration } = &self.input else {
@@ -1180,6 +1228,17 @@ pub struct Approval {
     pub(crate) hash: String,
 }
 impl Approval {
+    #[cfg(all(unix, feature = "https"))]
+    pub(crate) fn desktop_alternative(plan: &Plan) -> Result<Self> {
+        if !plan.is_desktop_alternative() {
+            return Err(Fault::Restricted);
+        }
+        Ok(Self {
+            permanent: false,
+            hash: plan.plan_hash.clone(),
+        })
+    }
+
     #[cfg(target_os = "macos")]
     pub(crate) fn desktop_install(plan: &Plan, typed: Option<&str>) -> Result<Self> {
         if typed != Some(plan.desktop_install_phrase()?) {
@@ -1440,6 +1499,10 @@ impl Approval {
             || matches!(
                 plan.input,
                 Input::AddKit
+                    | Input::Web {
+                        alternative: Some(_),
+                        ..
+                    }
                     | Input::SourceAlerts { .. }
                     | Input::InstallClient { .. }
                     | Input::ImportOllama { .. }

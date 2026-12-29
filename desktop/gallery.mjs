@@ -278,6 +278,7 @@ async function request(op, fields = {}, text = w.working, edit) {
     }
     if (edit && op === 'approve' && operation?.ollama && !reply.result)
       return edit({error:'CHECK_INCOMPLETE'})
+    if (op === 'direct' || op === 'alternative') return {plan:reply.result,sourceDigest:reply.source_digest}
     return reply.result
   } catch {
     if ((op === 'installclient' && edit === clientSetupFailure) ||
@@ -1226,9 +1227,17 @@ async function choose(op, mode) {
 }
 async function plan(op, fields, m, d, donors, edit, folder, helper) {
   const retry = donors ? (reply) => recoveryProblem(m, donors, reply) : edit ? () => edit(fields.name ?? '') : null
-  const p = await request(op, fields, w.pending, retry)
-  if (!p) return
-  if ((op === 'save' && !folderSaveMatches(p, fields, folder, active?.id)) ||
+  const alternative = op === 'alternative'
+  const web = alternative || op === 'direct'
+  const drive = active
+  const response = await request(op, fields, w.pending, retry)
+  if (!response) return
+  const p = web ? response.plan : response
+  const validWeb = () => !offline && drive && active === drive &&
+    webPlanMatches(p,op,fields,drive,response.sourceDigest) &&
+    p.created_at <= Date.now()/1000 && Date.now()/1000 < p.expires_at
+  if ((web && !validWeb()) ||
+      (op === 'save' && !folderSaveMatches(p, fields, folder, active?.id)) ||
       (op === 'helperdownload' && (offline || !drives.includes(d) || !helperDownloadMatches(p,fields,d,helper))) ||
       (donors && !rescueMatches(p, m, active, d, donors))) {
     await request('cancel', {}, null)
@@ -1237,9 +1246,9 @@ async function plan(op, fields, m, d, donors, edit, folder, helper) {
   reviewing = true
   const exporting = op === 'evidence'
   const chatFolder = op === 'save' && fields.mode === 'chat'
-  const saving = ['save', 'hub', 'recommend', 'helperdownload', 'direct', 'import'].includes(op)
+  const saving = web || ['save', 'hub', 'recommend', 'helperdownload', 'import'].includes(op)
   const saveDrive = op === 'recommend' || op === 'helperdownload' ? d : active
-  if (saving) fields.name = p.input.name
+  if (saving) fields = {...fields, name:p.input.name}
   const remote = p.remote
   const plannedFiles = remote?.selected ?? p.files
   const pendingTemplate =
@@ -1254,7 +1263,7 @@ async function plan(op, fields, m, d, donors, edit, folder, helper) {
       : b
         ? w['copy_' + b.mode]
         : chatFolder ? w.chatFolderTitle : w[op + 'Review'] || w[op]
-  const caption = donors ? format('recoverOn', { drive: label(d) }) : batch ? w.batchApply : p.network
+  const caption = alternative ? w.saveAlternative : donors ? format('recoverOn', { drive: label(d) }) : batch ? w.batchApply : p.network
     ? format(remote?.reuse ? 'reuseOn' : 'downloadTo', { drive: label(saveDrive) })
     : saving
       ? format('start', { drive: label(active) })
@@ -1267,7 +1276,8 @@ async function plan(op, fields, m, d, donors, edit, folder, helper) {
     if (busy || !approve.isConnected) return
     reviewing = false
     approve.disabled = true
-    if (op === 'helperdownload' && (offline || !drives.includes(d) || !helperDownloadMatches(p,fields,d,helper))) {
+    if ((web && !validWeb()) ||
+        (op === 'helperdownload' && (offline || !drives.includes(d) || !helperDownloadMatches(p,fields,d,helper)))) {
       await request('cancel', {}, null)
       return problem('PLAN_CHANGED')
     }
@@ -1296,7 +1306,8 @@ async function plan(op, fields, m, d, donors, edit, folder, helper) {
     operation = null
     if (!out) return
     const target = ['create', 'register'].includes(op) ? out.vault_id : saveDrive.id
-    if (saving && !savedReceiptMatches(out, p, target)) return problem('CHECK_INCOMPLETE')
+    const evidence = alternative ? {fields,drive,sourceDigest:response.sourceDigest} : null
+    if (saving && !savedReceiptMatches(out, p, target, evidence)) return problem('CHECK_INCOMPLETE')
     const finish = async () => {
       const keep = (m || batch) && target === active?.id
       if (!keep) {
@@ -1316,6 +1327,7 @@ async function plan(op, fields, m, d, donors, edit, folder, helper) {
           ? format('copiedOk', { drive: label(d) })
           : { create: w.createdOk, register: w.registeredOk, repair: w.repairOk, evidence: w.evidenceOk }[op] || w.passed,
       success(safe(fields.name || m?.name || title)),
+      alternative ? alternativeEvidence(fields, p, true) : null,
       fact(w.destination, p.destination),
       fact(w.id, out.vault_id),
       out.model_id ? fact(w.identity, out.model_id) : null,
@@ -1333,6 +1345,7 @@ async function plan(op, fields, m, d, donors, edit, folder, helper) {
     )
     afterReceipt = finish
   })
+  if (alternative) approve.classList.add('approveAlternative')
   sheet(
     title,
     m || batch ? backupSource(m) : null,
@@ -1353,7 +1366,8 @@ async function plan(op, fields, m, d, donors, edit, folder, helper) {
     chatFolder ? el('p', 'chatFolderReview', w.chatFolderScope) : null,
     saving && !p.network ? fact(w.source, p.input.source) : null,
     op === 'import' && p.input.item ? fact(w.item, p.input.item) : null,
-    p.network ? fact(w.source, remote?.source_url ?? fields.url) : null,
+    alternative ? alternativeEvidence(fields, p, false) :
+      p.network ? fact(w.source, remote?.source_url ?? fields.url) : null,
     remote?.creator ? fact(w.creator, remote.creator) : null,
     remote ? fact(w.uploader, remote.uploader) : null,
     remote
@@ -1392,7 +1406,7 @@ async function plan(op, fields, m, d, donors, edit, folder, helper) {
     ...donorFacts(donors || []),
     fact(w.destination, p.destination),
     p.vault_id ? fact(w.id, p.vault_id) : null,
-    saving || exporting ? fact(w.fileCount, op === 'direct' ? 1 : plannedFiles.length) : null,
+    saving || exporting ? fact(w.fileCount, web ? 1 : plannedFiles.length) : null,
     fact(w.bytes, bytes(p.copy_bytes)),
     fact(w.peak, bytes(p.peak_bytes)),
     fact(w.available, bytes(p.free_bytes)),
@@ -1410,7 +1424,7 @@ async function plan(op, fields, m, d, donors, edit, folder, helper) {
       fact(w.bytes, p.copy_bytes),
       fact(w.peak, p.peak_bytes),
       fact(w.available, p.free_bytes),
-      op === 'direct' ? fact(w.name, p.input.file) : null,
+      web ? fact(w.name, p.input.file) : null,
       remote ? fact(w.repairBytes, bytes(remote.recovery_bytes + remote.index_bytes)) : null,
       p.network
         ? fact(w.retryBytes, bytes(remote?.retry_allowance_bytes ?? p.web_retry_bytes))
@@ -1421,7 +1435,15 @@ async function plan(op, fields, m, d, donors, edit, folder, helper) {
     ),
     actions(
       button(w.cancel, dismiss),
-      edit ? button(p.network ? w.adjust : w.edit, () => edit(fields.name)) : null,
+      edit ? button(p.network ? w.adjust : w.edit, async () => {
+        if (web) {
+          if (busy || !reviewing || !approve.isConnected) return
+          reviewing = false
+          await request('cancel', {}, null)
+          if (!approve.isConnected) return
+        }
+        edit(fields.name)
+      }) : null,
       approve,
     ),
   )

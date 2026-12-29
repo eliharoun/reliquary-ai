@@ -1730,6 +1730,12 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     data.append(10)
     busy = true
     diagnosticActive = ["diagnostic", "convertapprove", "servetext", "comparerun"].contains(op)
+    // The local page can lack WebCrypto. Bind the exact submitted URL without
+    // persisting it or accepting a digest supplied by the renderer or worker.
+    let sourceDigest: String? = (op == "direct" || op == "alternative")
+      ? request["url"].map { url in
+        SHA256.hash(data: Data(url.utf8)).map { String(format: "%02x", $0) }.joined()
+      } : nil
     let packet = data
     DispatchQueue.global(qos: .userInitiated).async { [self] in
       do {
@@ -1811,6 +1817,8 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
                     self.sizingReview = consent
                   }
                   replyHandler(response, nil)
+                } else if let sourceDigest, let plan = response["result"], response["error"] == nil {
+                  replyHandler(["result": plan, "source_digest": sourceDigest], nil)
                 } else if cancelledRuntimePlan && response["error"] == nil {
                   replyHandler(["result": false], nil)
                 } else if let runtimeSigner, let plan = response["result"], response["error"] == nil {

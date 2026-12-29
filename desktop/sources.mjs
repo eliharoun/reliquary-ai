@@ -36,7 +36,7 @@ const catalog = [
 let offline = true,
   browseQuery = '',
   listing = null
-const onlineOps = new Set(['checkengines', 'fetchengine', 'hub', 'recommend', 'helperdownload', 'reviewpack', 'direct', 'search', 'repository', 'browse'])
+const onlineOps = new Set(['checkengines', 'fetchengine', 'hub', 'recommend', 'helperdownload', 'reviewpack', 'direct', 'alternative', 'search', 'repository', 'browse'])
 function interruptButton(checking = false) {
   const stop = button(
     checking ? w.stopCheck : w.stopRequest,
@@ -369,41 +369,85 @@ async function repository({ repo, revision, file, preferred }) {
 }
 function directForm(url = '') {
   const settings = transferSettings(true)
-  const link = el('input', 'rename')
+  const link = el('input', 'rename directURL')
   link.type = 'url'
   link.autocomplete = 'off'
   link.placeholder = 'https://…'
   link.value = url
-  const digest = el('input', 'rename')
+  const digest = el('input', 'rename directSHA')
   digest.autocomplete = 'off'
   digest.spellcheck = link.spellcheck = false
-  const error = el('p', 'error')
+  const alternative = el('input', 'useAlternative')
+  alternative.type = 'checkbox'
+  const field = (cls, placeholder) => {
+    const input = el('input', 'rename ' + cls)
+    input.placeholder = placeholder
+    input.autocomplete = 'off'
+    input.spellcheck = false
+    return input
+  }
+  const repo = field('alternativeRepo', 'owner/model')
+  const revision = field('alternativeRevision', w.alternativeCommit)
+  const path = field('alternativePath', 'folder/model.gguf')
+  const error = el('p', 'error alternativeError')
   error.role = 'alert'
-  const next = primary(w.reviewDownload, () => {
+  const submit = () => {
     const value = link.value.trim()
     const sha = digest.value.trim().toLowerCase()
     if (!sourceIntent(value)?.url || (sha && !/^[a-f0-9]{64}$/.test(sha))) {
       error.textContent = w.badLink
       return
     }
+    const fields = {url:value, ...(sha ? {sha256:sha} : {})}
+    if (alternative.checked) {
+      Object.assign(fields, {repo:repo.value.trim(), revision:revision.value.trim().toLowerCase(), path:path.value.trim()})
+      if (!validAlternative(fields)) {
+        error.textContent = w.alternativeInvalid
+        return
+      }
+    }
     error.textContent = ''
     const limits = settings.read(sha)
     if (!limits) return
-    plan('direct', { url: value, ...limits, ...(sha ? { sha256: sha } : {}) }, null, null, null, show)
-  })
-  next.disabled = offline
-  const show = () =>
+    plan(alternative.checked ? 'alternative' : 'direct', {...fields,...limits}, null, null, null, show)
+  }
+  const show = () => {
+    const use = alternative.checked
+    const next = primary(use ? w.checkAlternative : w.reviewDownload, submit)
+    if (use) next.classList.add('reviewAlternative')
+    next.disabled = offline
     sheet(
       w.directLink,
-      el('p', 'muted', w.anonymous),
+      el('p', 'muted', use ? w.alternativeDisclosure : w.anonymous),
       el('label', '', w.fileUrl, link),
-      el('label', '', w.optionalHash, digest),
+      el('label', '', use ? w.alternativeSHA : w.optionalHash, digest),
+      el('label', 'check', alternative, w.useAlternative),
+      use ? el('section', 'workItem',
+        el('p', '', w.alternativeHelp),
+        el('label', '', w.repository, repo),
+        el('label', '', w.savedPin, revision),
+        el('label', '', w.alternativeFile, path)) : null,
       error,
       settings.details,
       actions(close(), active ? next : primary(w.drives, pickDestination)),
     )
+  }
+  alternative.onchange = () => {
+    error.textContent = ''
+    show()
+    if (alternative.checked) repo.focus()
+    else alternative.focus()
+  }
   show()
   link.focus()
+}
+function alternativeEvidence(fields, p, saved) {
+  return el('section', 'workItem ' + (saved ? 'alternativeSaved' : 'alternativeReview'),
+    el('h3', '', saved ? w.alternativeSaved : w.alternativeEvidence),
+    fact(w.repository, fields.repo), fact(w.savedPin, fields.revision),
+    fact(w.alternativeFile, fields.path), fact(w.alternativeSHA, fields.sha256),
+    fact(w.bytes, p.download_bytes), fact(w.fileUrl, fields.url),
+    el('p', 'muted', saved ? w.alternativeReceipt : w.alternativeScope))
 }
 function librarySource(kind) {
   async function scan(custom) {

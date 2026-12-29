@@ -25,7 +25,52 @@ function savedID(value) {
   return typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value)
 }
 
-export function savedReceiptMatches(out, plan, driveID) {
+export function validAlternative(fields) {
+  const {url, sha256, repo, revision, path} = fields ?? {}
+  if (![url,sha256,repo,revision,path].every(s => typeof s === 'string' && s.trim() === s && !!s) ||
+      sourceIntent(url)?.url !== url || url.length > 4096 || !/^[a-f0-9]{64}$/.test(sha256) ||
+      sourceIntent(repo)?.repo !== repo || repo.split('/').some(part => part.length > 128) ||
+      !/^[a-f0-9]{40}$/.test(revision) || safe(path) !== path || /[\\:<>"|?*\ufeff]/.test(path) ||
+      /\bhf_[a-z0-9]{20,}/i.test(path)) return false
+  const bytes = new TextEncoder()
+  return bytes.encode(path).length <= 4096 && path.split('/').every(part =>
+    !!part && !/[ .]$/.test(part) && bytes.encode(part).length <= 255) &&
+    path.split('/').at(-1) === url.split('/').at(-1)
+}
+
+export function webPlanMatches(p, op, fields, drive, sourceDigest) {
+  const i = p?.input
+  const alternative = op === 'alternative'
+  if ((!alternative && op !== 'direct') || !savedID(drive?.id) || p?.vault_id !== drive.id ||
+      typeof drive.path !== 'string' || !drive.path.startsWith('/') || p.destination !== drive.path ||
+      !savedID(p.plan_id) || p.plan_id === drive.id || p.version !== 1 || p.caller !== 'desktop' ||
+      p.effect !== 'costly' || p.offline !== false || p.network !== true || p.execution !== false ||
+      p.disclosure !== false || p.trust_change !== false || p.permanent !== false ||
+      !Array.isArray(p.files) || p.files.length || Object.keys(p).length !== 26 ||
+      !Number.isInteger(p.device) || p.device < 0 || p.device >= 2 ** 64 ||
+      !Number.isInteger(p.directory) || p.directory <= 0 || p.directory >= 2 ** 64 ||
+      ![p.private_context,p.baseline,p.plan_hash,sourceDigest].every(s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s)) ||
+      !Number.isSafeInteger(p.created_at) || p.created_at <= 0 || !Number.isSafeInteger(p.expires_at) ||
+      p.expires_at - p.created_at !== 1800 || p.expires_at > 8640000000000 ||
+      !Number.isSafeInteger(p.download_bytes) || p.download_bytes < 1 ||
+      p.download_bytes !== p.copy_bytes || p.web_retry_bytes !== p.download_bytes ||
+      !Number.isSafeInteger(p.peak_bytes) || p.peak_bytes !== p.download_bytes * 4 + 2 ** 26 ||
+      !Number.isSafeInteger(p.free_bytes) || p.free_bytes < p.peak_bytes + 2 ** 31 ||
+      i?.action !== 'web' || i.source_digest !== sourceDigest ||
+      typeof fields?.url !== 'string' || sourceIntent(fields.url)?.url !== fields.url ||
+      i.file !== fields.url.split('/').at(-1) || !i.file || typeof i.name !== 'string' ||
+      !/^[a-z0-9._-]{1,64}$/.test(i.name) || i.sha256 !== (fields.sha256 ?? null) ||
+      (i.sha256 !== null && (typeof i.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(i.sha256))) ||
+      i.limit !== fields.limit || i.between !== fields.between ||
+      Object.keys(i).some(k => !['action','name','file','source_digest','sha256','limit','between','alternative'].includes(k)))
+    return false
+  if (!alternative) return !('alternative' in i) && !['repo','revision','path'].some(k => k in fields)
+  return validAlternative(fields) && i.alternative?.repo === fields.repo &&
+    i.alternative.revision === fields.revision && i.alternative.path === fields.path &&
+    Object.keys(i.alternative).length === 3
+}
+
+export function savedReceiptMatches(out, plan, driveID, alternativeReview) {
   if (!savedID(driveID) || !savedID(plan?.plan_id) || !savedID(out?.model_id) ||
       out.operation_id !== plan.plan_id || plan.vault_id !== driveID || out.vault_id !== driveID ||
       plan.version !== 1 || plan.caller !== 'desktop' || plan.effect !== 'costly' ||
@@ -36,6 +81,10 @@ export function savedReceiptMatches(out, plan, driveID) {
         .some(key => Object.hasOwn(plan, key)) ||
       Object.keys(out).some(key => !['operation_id','vault_id','model_id','reused_bytes'].includes(key))) return false
   const input = plan.input
+  if (alternativeReview) {
+    const {fields,drive,sourceDigest} = alternativeReview
+    if (!webPlanMatches(plan, 'alternative', fields, drive, sourceDigest)) return false
+  }
   if (input?.action === 'add') {
     return plan.network === false && plan.offline === true && !('remote' in plan) &&
       !('web_retry_bytes' in plan) && !('reused_bytes' in out) &&
@@ -44,7 +93,7 @@ export function savedReceiptMatches(out, plan, driveID) {
   }
   if (plan.network !== true || plan.offline !== false || ('reused_bytes' in out &&
       (!Number.isSafeInteger(out.reused_bytes) || out.reused_bytes < 0))) return false
-  if (input?.action === 'web') return !('alternative' in input) && !('remote' in plan) &&
+  if (input?.action === 'web') return !!alternativeReview === ('alternative' in input) && !('remote' in plan) &&
     Number.isSafeInteger(plan.web_retry_bytes) && plan.web_retry_bytes >= 0 &&
     (!('reused_bytes' in out) || out.reused_bytes <= plan.web_retry_bytes)
   // A resume can finish an older seal. Only explicit seal reuse pins the model ID in advance.

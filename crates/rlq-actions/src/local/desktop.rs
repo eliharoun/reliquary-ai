@@ -1,4 +1,8 @@
 use super::*;
+#[cfg(feature = "https")]
+mod alternative;
+#[cfg(feature = "https")]
+pub(super) use alternative::AlternateArchive;
 mod drive_history;
 pub use drive_history::desktop_history;
 mod emergency;
@@ -550,6 +554,17 @@ impl DesktopReview {
             return Err(Fault::Changed);
         }
         let approval = match typed {
+            #[cfg(feature = "https")]
+            None if matches!(
+                p.input,
+                Input::Web {
+                    alternative: Some(_),
+                    ..
+                }
+            ) =>
+            {
+                self.alternative_approval()?
+            }
             None if matches!(p.input, Input::SourceAlerts { .. }) => {
                 Approval::desktop_source_alerts(p)?
             }

@@ -118,6 +118,8 @@ pub struct Context {
     desktop_kit_source: Option<String>,
     #[cfg(feature = "https")]
     web: Option<String>,
+    #[cfg(feature = "https")]
+    desktop_alternative: Option<Box<desktop::AlternateArchive>>,
     pub(crate) home: PathBuf,
     pub(crate) vault: PathBuf,
     offline: bool,
@@ -594,6 +596,8 @@ impl Context {
         Ok(Self {
             #[cfg(feature = "https")]
             web: None,
+            #[cfg(feature = "https")]
+            desktop_alternative: None,
             caller: "cli".into(),
             provider_folder: None,
             desktop_candidate: None,
@@ -1094,6 +1098,20 @@ impl Context {
         if let Some(alerts) = &self.desktop_alerts {
             alerts.verify(self, &input)?;
         } else if matches!(input, Input::SourceAlerts { .. }) && self.caller != "cli" {
+            return Err(Fault::Restricted);
+        }
+        #[cfg(feature = "https")]
+        if let Some(selection) = &self.desktop_alternative {
+            selection.verify(self, &input)?;
+        } else if self.caller != "cli"
+            && matches!(
+                input,
+                Input::Web {
+                    alternative: Some(_),
+                    ..
+                }
+            )
+        {
             return Err(Fault::Restricted);
         }
         #[cfg(target_os = "macos")]
@@ -2699,14 +2717,18 @@ impl Context {
                                 tx.verify().map_err(|_| rlq_source::Error::Storage)?;
                                 v.unchanged().map_err(|_| rlq_source::Error::Replan)?;
                                 if let Some(original) = alternative {
-                                    let size = rlq_source::hub::Hub::new(self.offline)?
-                                        .missing_object_guarded(
-                                            &original.repo,
-                                            &original.revision,
-                                            &original.path,
-                                            reference,
-                                            &permitted,
-                                        )?;
+                                    if let Some(selection) = &self.desktop_alternative {
+                                        selection
+                                            .verify(self, input)
+                                            .map_err(|_| rlq_source::Error::Replan)?;
+                                    }
+                                    let size = self.alternative_hub()?.missing_object_guarded(
+                                        &original.repo,
+                                        &original.revision,
+                                        &original.path,
+                                        reference,
+                                        &permitted,
+                                    )?;
                                     if size != web.size() {
                                         return Err(rlq_source::Error::Replan);
                                     }
@@ -4659,6 +4681,14 @@ impl Context {
         }
     }
     #[cfg(feature = "https")]
+    fn alternative_hub(&self) -> rlq_source::Result<rlq_source::hub::Hub> {
+        if self.desktop_alternative.is_some() {
+            rlq_source::hub::Hub::scoped(self.offline)
+        } else {
+            rlq_source::hub::Hub::new(self.offline)
+        }
+    }
+    #[cfg(feature = "https")]
     fn probe<'a>(
         &self,
         input: &Input,
@@ -4692,7 +4722,14 @@ impl Context {
             if original.path.rsplit('/').next() != Some(file.as_str()) {
                 return Err(Fault::Invalid);
             }
-            let hub = rlq_source::hub::Hub::new(self.offline).map_err(crate::remote::fault)?;
+            let mut hub = self.alternative_hub().map_err(crate::remote::fault)?;
+            if let Some(selection) = &self.desktop_alternative {
+                selection.verify(self, input)?;
+                // Validate the entire transfer policy before disclosing the
+                // original object to the Hub, even for a metadata-only HEAD.
+                hub.set_schedule(limit.as_deref(), between.as_deref())
+                    .map_err(crate::remote::fault)?;
+            }
             Some(
                 hub.missing_object_guarded(
                     &original.repo,
@@ -4706,6 +4743,9 @@ impl Context {
         } else {
             None
         };
+        if let Some(selection) = &self.desktop_alternative {
+            selection.verify(self, input)?;
+        }
         let web = rlq_source::hub::direct::FileSource::scheduled_guarded(
             url,
             self.offline,

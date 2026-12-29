@@ -272,6 +272,18 @@ enum Request {
         between: Option<String>,
     },
     #[cfg(feature = "https")]
+    Alternative {
+        url: String,
+        sha256: String,
+        repo: String,
+        revision: String,
+        path: String,
+        #[serde(default, deserialize_with = "selected_value")]
+        limit: Option<String>,
+        #[serde(default, deserialize_with = "selected_value")]
+        between: Option<String>,
+    },
+    #[cfg(feature = "https")]
     Direct {
         url: String,
         sha256: Option<String>,
@@ -1422,6 +1434,31 @@ impl Session {
                 return self.present(review);
             }
             #[cfg(feature = "https")]
+            Request::Alternative {
+                url,
+                sha256,
+                repo,
+                revision,
+                path,
+                limit,
+                between,
+            } => {
+                let drive = self.selected.clone().ok_or(Fault::Missing)?;
+                let review = DesktopReview::alternative(
+                    self.connected_context(&drive)?,
+                    url,
+                    sha256,
+                    Alternative {
+                        repo,
+                        revision,
+                        path,
+                    },
+                    limit,
+                    between,
+                )?;
+                return self.present_for_drive(&drive, review);
+            }
+            #[cfg(feature = "https")]
             Request::Direct {
                 url,
                 sha256,
@@ -2155,6 +2192,10 @@ impl Session {
                 if matches!(
                     review.plan().input,
                     Input::Hub { .. }
+                        | Input::Web {
+                            alternative: Some(_),
+                            ..
+                        }
                         | Input::SourceAlerts { .. }
                         | Input::InstallClient { .. }
                         | Input::RemoveKit { .. }

@@ -375,6 +375,64 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--alternative" {
+    guard ProcessInfo.processInfo.environment["RLQ_FIXTURE_PORT"] != nil else { exit(10) }
+    check("""
+      const fixture=JSON.parse(fields)
+      await wait(()=>one('[data-page=sources]'))
+      click('[data-page=sources]')
+      const fill=(selector,value)=>{
+        const field=one(selector)
+        field.value=value
+        field.dispatchEvent(new Event('input'))
+      }
+      // Ordinary direct links still have their own review, with no Hub claim.
+      click('.webSource')
+      await wait(()=>one('.directURL'))
+      fill('.directURL',fixture.url)
+      click('dialog .primary')
+      await wait(()=>one('dialog .actions button:nth-child(3)'))
+      if(one('.alternativeReview')||!one('dialog').textContent.includes(fixture.url))
+        throw Error('incorrect direct link review')
+      click('dialog .actions button')
+      await wait(()=>!one('dialog[open]'))
+      for(const cancel of [true,false]){
+        click('.webSource')
+        await wait(()=>one('.useAlternative'))
+        if(one('.useAlternative').checked)throw Error('automatic fallback')
+        click('.useAlternative')
+        fill('.directURL',fixture.url)
+        fill('.alternativeRepo',fixture.repo)
+        fill('.alternativeRevision',fixture.revision)
+        fill('.alternativePath',fixture.path)
+        click('.reviewAlternative')
+        if(!one('.alternativeError')?.textContent||one('.alternativeReview'))throw Error('missing reference allowed')
+        fill('.directSHA',fixture.sha256)
+        click('.reviewAlternative')
+        await wait(()=>one('.alternativeReview')&&one('.approveAlternative'))
+        for(const fact of [fixture.repo,fixture.revision,fixture.path,fixture.sha256,'fixture.invalid'])
+          if(!one('dialog').textContent.includes(fact))throw Error('missing original or alternate evidence')
+        if(cancel){
+          click('dialog .actions button')
+          await wait(()=>!one('dialog[open]'))
+        }else{
+          click('.approveAlternative')
+          await wait(()=>one('.alternativeSaved'))
+          click('dialog .actions button')
+          await wait(()=>!one('dialog[open]')&&document.querySelectorAll('.tile').length===1)
+        }
+      }
+      """, arguments: ["fields": CommandLine.arguments[3]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0,
+          observedOperations == ["list", "direct", "cancel", "alternative", "cancel", "alternative", "approve", "list"]
+        else { print(observedOperations); exit(10) }
+        print("Native separate archive review, cancellation and approval passed")
+        exit(0)
+    }
+    return
+  }
   if ProcessInfo.processInfo.environment["RLQ_FIXTURE_PORT"] != nil {
     check(
       """

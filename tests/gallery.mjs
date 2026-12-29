@@ -6,6 +6,52 @@ import { adoptionMatches, adoptionReceiptMatches } from '../desktop/library.mjs'
 import { approvalPageMatches, clientInstallMatches, clientInstallPhrase, clientInstallReceipt } from '../desktop/jobs.mjs'
 import { clientChangeMatches, clientChangePhrase, clientChangeReceipt } from '../desktop/jobs.mjs'
 import { sourceAlertState, alertPlanMatches, alertReceiptMatches } from '../desktop/sources.mjs'
+import { validAlternative, webPlanMatches } from '../desktop/library.mjs'
+
+test('a missing public file requires its own review, URL binding and web archive receipt', () => {
+  const drive = {id:'0193a000-1111-7000-8000-1111ccdd1234',path:'/vault'}
+  const alternative = {repo:'synthetic/input',revision:'1'.repeat(40),path:'group/model.bin'}
+  const direct = {url:'https://fixture.invalid/separate/model.bin',sha256:'a'.repeat(64),
+    limit:'5MB/s',between:'21:00-05:00'}
+  const fields = {...direct,...alternative}
+  const sourceDigest = 'b'.repeat(64)
+  const input = {action:'web',name:'model.bin',file:'model.bin',source_digest:sourceDigest,
+    sha256:fields.sha256,limit:fields.limit,between:fields.between}
+  const web = {version:1,plan_id:drive.id.replace('1234','abcd'),plan_hash:'c'.repeat(64),
+    created_at:1700000000,expires_at:1700001800,caller:'desktop',vault_id:drive.id,
+    private_context:'d'.repeat(64),baseline:'e'.repeat(64),device:1,directory:2,
+    effect:'costly',offline:false,destination:drive.path,network:true,execution:false,
+    trust_change:false,disclosure:false,permanent:false,copy_bytes:10,download_bytes:10,files:[],
+    web_retry_bytes:10,peak_bytes:2**26+40,free_bytes:2**32,input}
+  const p = {...web,input:{...input,alternative}}
+  const expected = {fields,drive,sourceDigest}
+  const out = {operation_id:p.plan_id,vault_id:drive.id,model_id:drive.id.replace('1234','5678')}
+  assert.ok(validAlternative(fields))
+  assert.ok(webPlanMatches(p,'alternative',fields,drive,sourceDigest))
+  assert.ok(webPlanMatches(web,'direct',direct,drive,sourceDigest))
+  assert.ok(!webPlanMatches(p,'direct',direct,drive,sourceDigest))
+  assert.ok(!webPlanMatches(web,'alternative',fields,drive,sourceDigest))
+  assert.ok(!webPlanMatches(p,'alternative',fields,drive,fields.sha256))
+  assert.ok(!webPlanMatches(p,'alternative',fields,drive,undefined))
+  assert.ok(savedReceiptMatches(out,p,drive.id,expected))
+  assert.ok(!savedReceiptMatches(out,p,drive.id))
+  assert.ok(!savedReceiptMatches(out,web,drive.id,expected))
+  assert.ok(!savedReceiptMatches({...out,operation_id:drive.id},p,drive.id,expected))
+  for (const change of [{repo:'../input'},{revision:'main'},{path:'../model.bin'},
+    {path:'model.gguf'},{path:'group/\u202emodel.bin'},{sha256:undefined},{sha256:'1'},
+    {url:direct.url+'?secret=x'},{url:'https://huggingface.co/synthetic/input/resolve/main/model.bin'}])
+    assert.ok(!validAlternative({...fields,...change}))
+  for (const change of [{repo:'other/input'},{revision:'0'.repeat(40)},{path:'other/model.bin'},
+    {limit:'1MB/s'},{between:undefined},{sha256:'e'.repeat(64)}])
+    assert.ok(!webPlanMatches(p,'alternative',{...fields,...change},drive,sourceDigest))
+  for (const change of [{vault_id:p.plan_id},{destination:'/other'},{download_bytes:11},
+    {execution:true},{network:false},{offline:true},{remote:{}},{peak_bytes:0},{web_retry_bytes:0},
+    {input:{...p.input,source_digest:'e'.repeat(64)}},{input:{...p.input,file:'other.bin'}},
+    {input:{...p.input,alternative:{...alternative,extra:'field'}}}]) {
+    assert.ok(!webPlanMatches({...p,...change},'alternative',fields,drive,sourceDigest))
+    assert.ok(!savedReceiptMatches(out,{...p,...change},drive.id,expected))
+  }
+})
 
 test('daily alerts bind a single vault and exact future public disclosures without immediate network use', () => {
   const drive = '0193a000-1111-7000-8000-1111ccdd1234'

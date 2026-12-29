@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.11 • Verify an alternative for a missing public Hub file in the Mac gallery · 29 December 2026
+
+D671 The old worker did not recognize the new request. Added dedicated actions, worker protocol, native binding, UI, guide and CI. Corrected an initial private approval constructor build error. The Mac window, worker and CLI passed disposable TLS checks including direct review, cancellation, changed gates on retries, absent reference, mismatch and exact separate archive recovery. Focused gallery source checks and 83 JS tests passed. Workspace exited 0 with 598 passed and 65 ignored. Formatting, Clippy, dependencies, schema, policy, language and diff passed. No live model, large preview or gate attempted.
+
 ## 3.2 • Manage daily CLI source alerts in the Mac gallery · 29 December 2026
 
 D670 The old worker rejected sourcealerts. Added actions, worker and Mac controls, guides, CI and tests. Passed offline Mac window after correcting an offline-only smoke assertion and clearing regenerated test binaries for the backup step. Gallery and CLI shared consent, preserved the daily limit and stopped checks after revocation against local TLS. Focused gallery_sources.py --source-checks, alerts.py --gallery, pin_alerts, 82 JS tests, no-default and HTTPS regressions passed. Workspace exited 0 with 597 passed and 65 ignored. Formatting, Clippy, policy, schema, language, dependency and diff checks passed. Full gallery_sources stopped at a separate helper preview requiring 7.34 GB free. Large helper and recommendation previews remain unverified locally and included by default in CI.

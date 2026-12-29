@@ -161,6 +161,15 @@ requires a full Hub commit, one exact Hub path, a matching filename and the
 published SHA-256. Previewing contacts the Hub first. A private repository,
 access challenge or ambiguous absence stops the request.
 
+### Save a verified alternative on Mac
+
+1. Select the destination vault. In **Browse → Direct link**, choose **Verify an alternative for a missing Hugging Face file**.
+2. Paste the public HTTPS link. Enter the original repository (for example, `OWNER/REPO`), its full 40-character commit and the exact path within that revision, such as `folder/weights.bin`. Use the SHA-256 published for the original file. A checksum supplied only by the alternative host is insufficient.
+3. Choose **Check both sources**. Reliquary AI checks the original Hub metadata and file availability before contacting the alternative host. No model bytes are saved by this review.
+4. In **Review alternative download**, check the source, checksum, destination and required space. Choose **Save separate archive** to download. Keep your original files until the saved copy passes verification.
+
+### Preview the same download from the CLI
+
 ```sh
 rlq save https://models.example/weights.bin --alternative-for OWNER/REPO --revision "$COMMIT" --include folder/weights.bin --sha256 "$DIGEST" --dry-run
 ```
