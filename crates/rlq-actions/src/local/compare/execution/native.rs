@@ -27,12 +27,14 @@ pub struct DesktopComparison {
     cx: Context,
     source: Source,
     prepared: Prepared,
+    judge: Option<Selection>,
     key: String,
     version: String,
     id: String,
     started: Instant,
 }
 impl DesktopComparison {
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         cx: Context,
         drive: &str,
@@ -41,6 +43,7 @@ impl DesktopComparison {
         repeat: u8,
         blind: bool,
         runtime: Option<(&str, &str)>,
+        judge: Option<&str>,
     ) -> Result<(Value, Option<Self>)> {
         if !cx.offline_desktop()
             || !file.is_absolute()
@@ -51,6 +54,9 @@ impl DesktopComparison {
         if let Some((key, version)) = runtime {
             Context::validate_runtime_key(key, Some(version))?;
         }
+        if judge.is_some() && runtime.is_none() {
+            return Err(Fault::Invalid);
+        }
         let drive = ConnectedVault::inspect(&history(&cx.home)?, drive)?;
         if drive.path != cx.vault {
             return Err(Fault::Changed);
@@ -58,6 +64,9 @@ impl DesktopComparison {
         let file = host_path(file.into())?;
         let (comparison, inventory, ticket) =
             cx.prepare_comparison(&file, models, repeat, blind, runtime)?;
+        let judge_content = judge
+            .map(|id| cx.judge_content(&comparison, id))
+            .transpose()?;
         let source = Source {
             drive,
             file,
@@ -80,6 +89,21 @@ impl DesktopComparison {
             other => other?,
         };
         source.check(&cx)?;
+        let judge = if let Some(id) = judge {
+            let selection = match select(&cx, id, version, key) {
+                Err(Fault::Unsupported) => return Ok((view, None)),
+                other => other?,
+            };
+            if Some(&selection.pin.content) != judge_content.as_ref()
+                || selection.pin.manifest != (prepared.comparison.runtime)()?
+            {
+                return Err(Fault::Changed);
+            }
+            Some(selection)
+        } else {
+            None
+        };
+        source.check(&cx)?;
         diagnostic::verify_consent_helper()?;
         let id = Uuid::now_v7().to_string();
         view.as_object_mut()
@@ -91,6 +115,7 @@ impl DesktopComparison {
                 cx,
                 source,
                 prepared,
+                judge,
                 key: key.into(),
                 version: version.into(),
                 id,
@@ -104,6 +129,7 @@ impl DesktopComparison {
             mut cx,
             source,
             prepared,
+            judge,
             key,
             version,
             id,
@@ -121,7 +147,10 @@ impl DesktopComparison {
             return Err(Fault::Cancelled);
         }
         source.check(&cx)?;
-        let reports =
+        if let Some(selected) = &judge {
+            selected.recheck(&cx)?;
+        }
+        let mut reports =
             cx.execute_batch(prepared, (&key, &version), &alive, Some(drive), |plan| {
                 source.check(&cx)?;
                 if !diagnostic::ask_comparison(plan, &alive)? {
@@ -134,7 +163,41 @@ impl DesktopComparison {
                     .ok_or(Fault::Invalid)
             })?;
         source.check(&cx)?;
-        let Some(ranking) = diagnostic::view_comparison(reports.judging(), reports.blind, &alive)?
+        let mut unavailable = false;
+        if let Some(selected) = judge {
+            selected.recheck(&cx)?;
+            let mut offered = false;
+            let decision = reports.execute_judge(
+                &cx,
+                &selected.pin.id,
+                (&key, &version),
+                &alive,
+                Some((drive, &selected.pin)),
+                |plan| {
+                    offered = true;
+                    source.check(&cx)?;
+                    if !diagnostic::ask_comparison_judge(plan, &alive)? {
+                        return Ok(None);
+                    }
+                    source.check(&cx)?;
+                    Ok(Some(
+                        plan.get("plan_hash")
+                            .and_then(Value::as_str)
+                            .ok_or(Fault::Invalid)?
+                            .to_owned(),
+                    ))
+                },
+            );
+            match decision {
+                Err(Fault::Unsupported) if !offered => unavailable = true,
+                other => {
+                    other?;
+                }
+            }
+            source.check(&cx)?;
+        }
+        let Some(ranking) =
+            diagnostic::view_comparison(reports.judging(), reports.blind, unavailable, &alive)?
         else {
             return Ok(false);
         };

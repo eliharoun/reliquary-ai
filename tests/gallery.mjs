@@ -302,6 +302,28 @@ test('comparison requires distinct selections and bounded whole repeats before t
   })
 })
 
+test('optional judging requires an independent confirmed model and pinned runtime', async () => {
+  const { comparisonFields, comparisonJudges } = await import('../desktop/compare.mjs')
+  const rows = ['a','b','c','a','c'].map((digest,i) => ({
+    id:'0193a000-1111-7000-8000-1111ccdd123'+i, content_id:digest.repeat(64), confirmed:i !== 4,
+  }))
+  const chosen = rows.slice(0,2)
+  const ids = chosen.map(m => m.id)
+  const judge = rows[2].id
+  assert.deepEqual(comparisonJudges(rows,chosen),[rows[2]])
+  assert.deepEqual(comparisonJudges(rows,[...chosen,rows[2]]),[])
+  assert.deepEqual(comparisonJudges([...rows,rows[2]],chosen),[])
+  for (const blind of [true,false]) {
+    const fields = comparisonFields(ids,'2',blind,' key ',' v1.2.3 ',judge)
+    assert.deepEqual(fields,{models:JSON.stringify(ids),repeat:'2',blind:String(blind),key:'key',version:'v1.2.3',judge})
+    assert.equal('judge' in comparisonFields(ids,'2',blind,'key','v1.2.3'),false)
+  }
+  for (const bad of [...ids, judge.toUpperCase(), 'name', null, false, ''])
+    assert.equal(comparisonFields(ids,'1',false,'key','version',bad),null)
+  for (const [key,version] of [['',''],['key',''],[' ','v1.2.3']])
+    assert.equal(comparisonFields(ids,'1',false,key,version,judge),null)
+})
+
 test('gateway port accepts only a canonical local port number', async () => {
   const { validGatewayPort } = await import('../desktop/preferences.mjs')
   for (const input of ['1', '80', '8642', '65535']) assert.equal(validGatewayPort(input), true)
@@ -1576,6 +1598,12 @@ test('native comparison uses a single opaque ticket from a complete matching pre
   const check = (changes, input = {}, vault = drive) =>
     comparisonRunFields({...plan,...changes}, {...fields,...input}, vault)
   assert.deepEqual(check({}),{drive,review})
+  const judge = '0193a000-1111-7000-8000-5555ccdd1234'
+  assert.deepEqual(check({},{judge}),{drive,review})
+  for (const bad of [null, '', judge.toUpperCase(), drive, review, ...models])
+    assert.equal(check({},{judge:bad}),null)
+  for (const leak of [{judge},{judge_id:judge},{ai_judging:true},{ranking:[1,2]}])
+    assert.equal(comparisonInventoryMatches({...plan,...leak},{...fields,judge}),false)
   assert.deepEqual(check({blind:false},{blind:'false'}),{drive,review})
   assert.deepEqual(check({task_count:100,generations:400,max_output_tokens:400*8192}),{drive,review})
   for (const review_id of [undefined,null,'',review.toUpperCase(),review+' ',drive,...models])

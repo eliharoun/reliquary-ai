@@ -213,6 +213,7 @@ impl Context {
         repeat: u8,
         blind: bool,
         runtime: (&str, &str),
+        judge: Option<&str>,
         live: &dyn Fn() -> bool,
         approve: impl FnOnce(&Value) -> Result<String>,
     ) -> Result<Reports> {
@@ -223,10 +224,24 @@ impl Context {
             return Err(Fault::Cancelled);
         }
         let comparison = self.comparison(file, models, repeat, blind, runtime)?;
+        if let Some(id) = judge {
+            self.judge_content(&comparison, id)?;
+        }
         let prepared = self.qualify_batch(comparison, models, runtime, live)?;
         self.execute_batch(prepared, runtime, live, None, approve)
     }
 
+    fn judge_content(&self, comparison: &Comparison, id: &str) -> Result<String> {
+        records::id(id).map_err(|_| Fault::Invalid)?;
+        let (_, _, model) = self.resolve(id)?;
+        if model.id != id || comparison.identities.contains(&model.content_id) {
+            return Err(Fault::Invalid);
+        }
+        if !model.confirmed {
+            return Err(Fault::UnknownIdentity);
+        }
+        Ok(model.content_id)
+    }
     fn qualify_batch(
         &self,
         comparison: Comparison,
@@ -278,36 +293,125 @@ impl Context {
             active: None,
         };
         comparison.evaluate(&mut runner, |view| {
-            let started = Instant::now();
-            let mut view = view.clone();
-            if let Some(vault) = drive {
-                let fields = view.as_object_mut().ok_or(Fault::Invalid)?;
-                fields.insert("vault_id".into(), json!(vault));
-                fields.insert("version".into(), json!(runtime.1));
-            }
-            let hash = digest(&("comparison-review-v1", &self.caller, &view, &pins))?;
-            view.as_object_mut()
-                .ok_or(Fault::Invalid)?
-                .insert("plan_hash".into(), json!(hash));
-            if !live() || approve(&view)? != hash || !live() {
-                return Err(Fault::Cancelled);
-            }
-            for pin in pins.values() {
-                if !live() {
-                    return Err(Fault::Cancelled);
-                }
-                pin.recheck(self)?;
-            }
-            if started.elapsed() >= Duration::from_secs(1800) {
-                return Err(Fault::Expired);
-            }
-            let issued = view
-                .get("created_at")
-                .and_then(Value::as_i64)
-                .ok_or(Fault::Invalid)?;
+            let signed = authorize(self, &pins, runtime.1, live, drive, view, |v| {
+                approve(v).map(Some)
+            })?;
             approval
-                .set((hash, issued, started))
+                .set(signed.ok_or(Fault::Cancelled)?)
                 .map_err(|_| Fault::Restricted)
+        })
+    }
+}
+
+// An execution review and a judge review have different purposes, model
+// sets, task bytes and operation IDs. Neither authority is reusable.
+fn authorize(
+    cx: &Context,
+    pins: &BTreeMap<String, Selection>,
+    version: &str,
+    live: &dyn Fn() -> bool,
+    drive: Option<&str>,
+    view: &Value,
+    approve: impl FnOnce(&Value) -> Result<Option<String>>,
+) -> Result<Option<(String, i64, Instant)>> {
+    let started = Instant::now();
+    let mut view = view.clone();
+    if let Some(vault) = drive {
+        let fields = view.as_object_mut().ok_or(Fault::Invalid)?;
+        fields.insert("vault_id".into(), json!(vault));
+        fields.insert("version".into(), json!(version));
+    }
+    let hash = digest(&("comparison-review-v1", &cx.caller, &view, &pins))?;
+    view.as_object_mut()
+        .ok_or(Fault::Invalid)?
+        .insert("plan_hash".into(), json!(hash));
+    if !live() {
+        return Err(Fault::Cancelled);
+    }
+    let answer = approve(&view)?;
+    if !live() {
+        return Err(Fault::Cancelled);
+    }
+    let Some(answer) = answer else {
+        return Ok(None);
+    };
+    if answer != hash {
+        return Err(Fault::Cancelled);
+    }
+    for pin in pins.values() {
+        if !live() {
+            return Err(Fault::Cancelled);
+        }
+        pin.recheck(cx)?;
+    }
+    if started.elapsed() >= Duration::from_secs(1800) {
+        return Err(Fault::Expired);
+    }
+    let issued = view
+        .get("created_at")
+        .and_then(Value::as_i64)
+        .ok_or(Fault::Invalid)?;
+    Ok(Some((hash, issued, started)))
+}
+
+impl Reports {
+    /// A separate interactive review covers a single local judge and the
+    /// responses it will receive. Declining leaves the original view intact.
+    pub fn run_judge(
+        &mut self,
+        cx: &Context,
+        model_id: &str,
+        runtime: (&str, &str),
+        live: &dyn Fn() -> bool,
+        approve: impl FnOnce(&Value) -> Result<Option<String>>,
+    ) -> Result<bool> {
+        cx.validate_runtime_review(runtime.0, Some(runtime.1))?;
+        self.execute_judge(cx, model_id, runtime, live, None, approve)
+    }
+    fn execute_judge(
+        &mut self,
+        cx: &Context,
+        model_id: &str,
+        runtime: (&str, &str),
+        live: &dyn Fn() -> bool,
+        desktop: Option<(&str, &Pin)>,
+        approve: impl FnOnce(&Value) -> Result<Option<String>>,
+    ) -> Result<bool> {
+        if !cx.offline
+            || cx.kit.is_some()
+            || tokio::runtime::Handle::try_current().is_ok()
+            || cx.offline_desktop() != desktop.is_some()
+        {
+            return Err(Fault::Restricted);
+        }
+        if !live() {
+            return Err(Fault::Cancelled);
+        }
+        records::id(model_id).map_err(|_| Fault::Invalid)?;
+        let judge = self.prepare_judge(cx, model_id, runtime)?;
+        let Prepared { comparison, pins } =
+            cx.qualify_batch(judge, &[model_id.to_owned()], runtime, live)?;
+        let pin = &pins.values().next().ok_or(Fault::Changed)?.pin;
+        if pin.id != model_id || desktop.is_some_and(|(_, expected)| pin != expected) {
+            return Err(Fault::Changed);
+        }
+        let approval = OnceCell::new();
+        let mut runner = Batch {
+            cx,
+            comparison: &comparison,
+            pins: &pins,
+            runtime,
+            live,
+            approval: &approval,
+            active: None,
+        };
+        let drive = desktop.map(|(drive, _)| drive);
+        self.evaluate_judge(cx, &comparison, &mut runner, |view| {
+            let Some(signed) = authorize(cx, &pins, runtime.1, live, drive, view, approve)? else {
+                return Ok(false);
+            };
+            approval.set(signed).map_err(|_| Fault::Restricted)?;
+            Ok(true)
         })
     }
 }
@@ -554,5 +658,38 @@ fn signed_request_binds_the_exact_order_settings_selection_and_start_window() ->
     assert_eq!(decoded.proof()?, r.proof()?);
     r.temperature_bits = f64::NAN.to_bits();
     assert!(r.proof().is_err());
+    Ok(())
+}
+
+#[test]
+fn approval_cannot_cross_from_comparison_to_judging() -> Result<()> {
+    let base = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|_| Fault::Storage)?;
+    let cx = Context::new(base.join("unused-home"), base.join("unused-vault"), true)?;
+    let pins = BTreeMap::new();
+    let batch = json!({"purpose":"comparison","created_at":1});
+    let judge = json!({"purpose":"ai_judging","created_at":1});
+    let accept = |view: &Value| {
+        Ok(Some(
+            view.get("plan_hash")
+                .and_then(Value::as_str)
+                .ok_or(Fault::Invalid)?
+                .to_owned(),
+        ))
+    };
+    let (hash, _, _) =
+        authorize(&cx, &pins, "v1.0.0", &|| true, None, &batch, accept)?.ok_or(Fault::Invalid)?;
+    assert!(matches!(
+        authorize(&cx, &pins, "v1.0.0", &|| true, None, &judge, |_| Ok(Some(
+            hash
+        ))),
+        Err(Fault::Cancelled)
+    ));
+    assert!(authorize(&cx, &pins, "v1.0.0", &|| true, None, &judge, |_| Ok(None))?.is_none());
+    assert!(matches!(
+        authorize(&cx, &pins, "v1.0.0", &|| false, None, &judge, |_| panic!()),
+        Err(Fault::Cancelled)
+    ));
     Ok(())
 }

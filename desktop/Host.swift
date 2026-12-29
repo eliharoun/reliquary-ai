@@ -33,6 +33,11 @@ func document() throws -> String {
   }
   let assets = try JSONSerialization.data(
     withJSONObject: ["icons": icons, "covers": covers], options: .withoutEscapingSlashes)
+  #if arch(arm64)
+  let nativeComparison = true
+  #else
+  let nativeComparison = false
+  #endif
   let nonce = UUID().uuidString
   return """
     <!doctype html><html lang="en"><meta charset="utf-8">
@@ -40,6 +45,7 @@ func document() throws -> String {
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob:; style-src 'unsafe-inline'; script-src 'nonce-\(nonce)'; base-uri 'none'; form-action 'none'">
     <style>\(try read("desktop/gallery.css"))</style><body>
     <script nonce="\(nonce)" type="module">
+    const nativeComparison=\(nativeComparison)
     const assets=\(String(decoding:assets,as:UTF8.self))
     const tokens=\(try read("docs/ui/tokens.json"))
     const words=\(try read("locales/en/gallery.json"))
@@ -1592,7 +1598,16 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     if op == "compare" {
       let fields: Set<String> = ["op", "models", "repeat", "blind"]
       let keys = Set(request.keys)
-      guard keys == fields || keys == fields.union(["key", "version"]) else {
+      let runtime = fields.union(["key", "version"])
+      if keys == runtime.union(["judge"]) {
+        guard valid("judge", id), let judge = request["judge"],
+          let models = request["models"], models.utf8.count <= 4096,
+          let selected = try? JSONDecoder().decode([String].self, from: Data(models.utf8)),
+          !selected.contains(judge) else {
+          replyHandler(["error": "INVALID_INPUT"], nil)
+          return
+        }
+      } else if keys != fields && keys != runtime {
         replyHandler(["error": "INVALID_INPUT"], nil)
         return
       }

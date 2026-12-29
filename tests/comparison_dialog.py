@@ -22,6 +22,10 @@ RESULTS = r'''
         !body.string.contains("\u{202e}"), !body.string.contains("\u{1b}"),
         alert.buttons.count == (consent.blind ? 3 : 2)
       else { exit(51) }
+      if let suggestion = ProcessInfo.processInfo.environment["TEST_SUGGESTION"] {
+        guard body.string.contains(suggestion), body.string.contains("[1,2]"),
+          field.stringValue.isEmpty else { exit(55) }
+      }
       let action = ProcessInfo.processInfo.environment["TEST_DECISION"]
       if action == "cancel" { close.performClick(nil) }
       else if action == "rank" {
@@ -39,8 +43,8 @@ RESULTS = r'''
 '''
 
 
-def trial(binary, kind, action, blind=True):
-    request = fixture(kind, blind)
+def trial(binary, kind, action, blind=True, judged=False):
+    request = fixture(kind, blind, judged)
     plan = request["plan"]
     if kind != "results":
         now = int(time.time())
@@ -50,7 +54,10 @@ def trial(binary, kind, action, blind=True):
         for model in plan["report"]["models"]:
             model["tasks"][0]["runs"][0]["response"] += "x" * 40000
     command = [binary, f"--comparison-{kind}"]
-    with subprocess.Popen(command, cwd=binary.parent, env={"TEST_DECISION": action},
+    env = {"TEST_DECISION": action}
+    if judged:
+        env["TEST_SUGGESTION"] = json.loads(LABELS.read_bytes())["suggestion"]
+    with subprocess.Popen(command, cwd=binary.parent, env=env,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
         try:
             child.stdin.write(json.dumps(request, separators=(",", ":")).encode() + b"\n")
@@ -78,7 +85,7 @@ def trial(binary, kind, action, blind=True):
                 if kind == "results":
                     decision["ranking"] = [2, 1] if action == "rank" else []
                 else:
-                    decision["execute" if kind == "consent" else "save"] = True
+                    decision["execute" if kind == "consent" else kind] = True
                 assert json.loads(output) == decision
         finally:
             if child.poll() is None:
@@ -107,12 +114,14 @@ def main():
         subprocess.run(["swiftc", "-D", "RLQ_COMPARISON", "-module-cache-path", "target/swift-cache",
                         root / "main.swift", root / "Comparison.swift", "-o", binary],
                        check=True, timeout=120)
-        for kind in ["consent", "results", "save"]:
+        for kind in ["consent", "results", "save", "judge"]:
             for action in ["cancel", "eof", "approve"]:
                 trial(binary, kind, action)
         trial(binary, "results", "rank")
         trial(binary, "results", "approve", False)
         trial(binary, "save", "approve", False)
+        trial(binary, "results", "rank", judged=True)
+        trial(binary, "results", "approve", False, judged=True)
 
 
 if __name__ == "__main__":

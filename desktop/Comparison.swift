@@ -6,6 +6,7 @@ import CryptoKit
 struct ComparisonConsent {
   enum Mode: String {
     case execute = "--comparison-consent"
+    case judge = "--comparison-judge"
     case results = "--comparison-results"
     case save = "--comparison-save"
     var maximum: Int { self == .results ? 48 << 20 : 65_535 }
@@ -86,14 +87,38 @@ struct ComparisonConsent {
     return tokens
   }
 
-  private static func execution(_ p: Fields, blind: Bool) -> Bool {
-    guard p.count == 24, p["purpose"] as? String == "comparison",
+  private static func batch(_ p: Fields) -> Bool {
+    guard
       match(p["operation_id"], uuid), let version = p["version"] as? String,
       match(version, "v[0-9]+\\.[0-9]+\\.[0-9]+"),
       version.dropFirst().split(separator: ".").allSatisfy({
         UInt32($0).map(String.init) == String($0)
       }),
       digest(p["runtime_digest"]), digest(p["batch_sha256"]),
+      let tasks = integer(p["task_count"]), (1...100).contains(tasks),
+      bool(p["network"]) == false
+    else { return false }
+    return true
+  }
+
+  private static func judgeSettings(_ value: Any?) -> Bool {
+    guard settings(value) == 64, let s = value as? Fields,
+      integer(s["seed"]) == 42, let temp = s["temperature"] as? NSNumber
+    else { return false }
+    return temp.doubleValue == 0
+  }
+
+  private static func judge(_ p: Fields) -> Bool {
+    guard p.count == 16, p["purpose"] as? String == "ai_judging", batch(p),
+      digest(p["model_digest"]), judgeSettings(p["settings"]),
+      let bytes = integer(p["batch_bytes"]), bytes > 0, bytes <= 6 << 20,
+      bool(p["includes_prompts"]) == true, bool(p["includes_responses"]) == true
+    else { return false }
+    return true
+  }
+
+  private static func execution(_ p: Fields, blind: Bool) -> Bool {
+    guard p.count == 24, p["purpose"] as? String == "comparison", batch(p),
       let bytes = integer(p["batch_bytes"]), bytes > 0, bytes <= 2 << 20,
       let ids = p["model_digests"] as? [String], (2...8).contains(ids.count),
       ids.allSatisfy({ digest($0) }), Set(ids).count == ids.count, !blind || ids.sorted() == ids,
@@ -104,7 +129,7 @@ struct ComparisonConsent {
       integer(p["max_response_bytes"]) == 65536,
       integer(p["max_total_response_bytes"]) == 4_194_304,
       p["destination"] as? String == "memory", bool(p["execution"]) == true,
-      bool(p["network"]) == false, bool(p["save_report"]) == false, bool(p["ai_judging"]) == false
+      bool(p["save_report"]) == false, bool(p["ai_judging"]) == false
     else { return false }
     return true
   }
@@ -119,12 +144,29 @@ struct ComparisonConsent {
   }
 
   private static func reportCount(_ p: Fields, blind: Bool) -> Int? {
-    guard p.count == 3, let doc = p["report"] as? Fields, doc.count == 4,
+    let unavailable = p["judge_unavailable"] != nil
+    guard p.count == (unavailable ? 4 : 3), !unavailable || bool(p["judge_unavailable"]) == true,
+      let doc = p["report"] as? Fields, doc.count == (doc["ai_judging"] == nil ? 4 : 5),
       let name = doc["name"] as? String, (1...256).contains(name.utf8.count),
       settings(doc["settings"]) != nil, let tasks = doc["tasks"] as? [Fields],
       (1...100).contains(tasks.count), let models = doc["models"] as? [Fields],
       (2...8).contains(models.count)
     else { return nil }
+    if let value = doc["ai_judging"] {
+      guard !unavailable, let verdict = value as? Fields, verdict.count == (blind ? 1 : 4),
+        let orders = verdict["rankings"] as? [[Any]], orders.count == tasks.count,
+        orders.allSatisfy({ row in
+          row.count == models.count
+            && row.compactMap(integer).sorted() == Array(1...UInt64(models.count))
+        })
+      else { return nil }
+      if !blind {
+        guard let id = verdict["model_digest"] as? String, digest(id),
+          digest(verdict["runtime_digest"]), judgeSettings(verdict["settings"]),
+          !models.contains(where: { $0["model_digest"] as? String == id })
+        else { return nil }
+      }
+    }
     var total = 0
     for (index, model) in models.enumerated() {
       guard integer(model["slot"]) == UInt64(index + 1), model.count == (blind ? 2 : 4),
@@ -161,7 +203,8 @@ struct ComparisonConsent {
       let e = decode(data), e.count == 3, let plan = e["plan"] as? Fields,
       let challenge = e["challenge"] as? String, digest(challenge),
       let labels = e["labels_sha256"] as? String, digest(labels),
-      let hash = plan["plan_hash"] as? String, digest(hash), let blind = bool(plan["blind"])
+      let hash = plan["plan_hash"] as? String, digest(hash),
+      let blind = mode == .judge ? false : bool(plan["blind"])
     else { return nil }
     var start = now
     var count = 0
@@ -171,9 +214,14 @@ struct ComparisonConsent {
     } else {
       guard match(plan["vault_id"], uuid), let issued = integer(plan["created_at"]),
         issued <= UInt64(now), UInt64(now) - issued < 1800,
-        integer(plan["expires_at"]) == issued + 1800,
-        mode == .execute ? execution(plan, blind: blind) : save(plan, blind: blind)
+        integer(plan["expires_at"]) == issued + 1800
       else { return nil }
+      switch mode {
+      case .judge: guard judge(plan) else { return nil }
+      case .execute: guard execution(plan, blind: blind) else { return nil }
+      case .save: guard save(plan, blind: blind) else { return nil }
+      case .results: return nil
+      }
       start = Int64(issued)
     }
     return ComparisonConsent(
@@ -190,8 +238,9 @@ struct ComparisonConsent {
       var w = try? JSONSerialization.jsonObject(with: bytes) as? [String: String],
       !w.values.contains(where: { $0.isEmpty })
     else { return nil }
-    if mode == .save {
-      for key in ["title", "summary", "approve"] { w[key] = w["save_" + key] }
+    if mode == .save || mode == .judge {
+      let prefix = mode == .save ? "save_" : "judge_"
+      for key in ["title", "summary", "approve"] { w[key] = w[prefix + key] }
     }
     return w
   }
@@ -200,7 +249,12 @@ struct ComparisonConsent {
     guard !record, mode != .results, typed.utf8.elementsEqual(hash.utf8), fresh(now) else {
       return nil
     }
-    return reply([mode == .execute ? "execute" : "save": true])
+    switch mode {
+    case .judge: return reply(["judge": true])
+    case .save: return reply(["save": true])
+    case .execute: return reply(["execute": true])
+    case .results: return nil
+    }
   }
 
   func decision(_ rank: String?, now: Int64) -> Data? {
@@ -251,10 +305,34 @@ struct ComparisonConsent {
         let models = report["models"] as? [Fields]
       else { return nil }
       lines.append(w[blind ? "blind" : "identified"] ?? "")
+      let verdict = report["ai_judging"] as? Fields
+      if let verdict {
+        lines.append(w["advisory"] ?? "")
+        if !blind {
+          for key in ["model_digest", "runtime_digest"] {
+            guard let digest = verdict[key] as? String else { return nil }
+            field(key, digest)
+          }
+          guard let settings = verdict["settings"] as? Fields else { return nil }
+          for key in ["temperature", "seed", "max_tokens"] {
+            guard let n = settings[key], let text = quoted(n) else { return nil }
+            field(key, text)
+          }
+        }
+      } else if plan["judge_unavailable"] != nil {
+        lines.append(w["judge_unavailable"] ?? "")
+        if blind { lines.append(w["rank_available"] ?? "") }
+      }
       for (index, task) in tasks.enumerated() {
         guard let body = quoted(task) else { return nil }
         lines.append("")
         field("task", body)
+        if let orders = verdict?["rankings"] as? [[Any]] {
+          guard orders.indices.contains(index), let order = quoted(orders[index]) else {
+            return nil
+          }
+          field("suggestion", order)
+        }
         for model in models {
           guard let slot = Self.integer(model["slot"]), let rows = model["tasks"] as? [Fields],
             rows.indices.contains(index), let runs = rows[index]["runs"] as? [Fields],
@@ -287,16 +365,29 @@ struct ComparisonConsent {
         }
       } else {
         lines.append(w["timeout"] ?? "")
-        lines.append(w[blind ? "blind" : "identified"] ?? "")
-        if blind { lines.append(w["ordered"] ?? "") }
+        if mode == .judge {
+          lines.append(w["judge_scope"] ?? "")
+          lines.append(w["advisory"] ?? "")
+        } else {
+          lines.append(w[blind ? "blind" : "identified"] ?? "")
+          if blind { lines.append(w["ordered"] ?? "") }
+        }
         guard let settings = plan["settings"] as? Fields else { return nil }
-        for key in [
-          "operation_id", "version", "runtime_digest", "model_digests", "batch_sha256",
-          "batch_bytes",
-          "task_count", "repeat", "temperature", "seed", "max_tokens", "generations",
-          "max_output_tokens",
-          "max_response_bytes", "max_total_response_bytes",
-        ] {
+        let keys =
+          mode == .judge
+          ? [
+            "operation_id", "version", "runtime_digest", "model_digest", "batch_sha256",
+            "batch_bytes",
+            "task_count", "temperature", "seed", "max_tokens",
+          ]
+          : [
+            "operation_id", "version", "runtime_digest", "model_digests", "batch_sha256",
+            "batch_bytes",
+            "task_count", "repeat", "temperature", "seed", "max_tokens", "generations",
+            "max_output_tokens",
+            "max_response_bytes", "max_total_response_bytes",
+          ]
+        for key in keys {
           guard let v = plan[key] ?? settings[key], let value = quoted(v) else { return nil }
           field(key, value)
         }

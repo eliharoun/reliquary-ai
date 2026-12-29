@@ -104,6 +104,17 @@ rlq --offline --vault /path/to/registered-vault compare tasks.yaml \
 3. Press Enter to finish without saving. Type `save` to review saving the displayed results. For a blind run, you can instead rank every slot from best to worst, such as `2 1`. This prepares an **identified** report that includes the ranking.
 4. Review the destination. Saving the private JSON and HTML files requires the second hash. The files include prompts and replies. Press Enter to skip saving.
 
+### Ask another model to rank the replies
+
+Judging is optional and off by default. It requires the same approved offline runtime as the comparison. Choose a different model with different contents. A second copy of a model in the comparison cannot serve as judge.
+
+- On an Apple silicon Mac, select **Local AI judge (optional)** before choosing the YAML file. If you then add that model to the comparison, the app clears the judge selection.
+- In a terminal, add `--judge MODEL_ID` to the interactive command above. Use the exact ID from `rlq list`. Omit the flag for a dry run.
+
+After the comparison, you’ll see a **separate approval** for sharing the task prompts, checks and numbered replies with that local model. Cancel this step or press Enter in the terminal to read the original replies without judging. If a task and all its replies are too large to send together, the app skips judging and keeps the original results.
+
+The judge suggests an order for each task, best first. It can be wrong. Its suggestions never lock your ranking or save a report. If you approve saving, the report includes any suggestions. A blind report omits the judge’s identity.
+
 ## Planning commands
 
 | Command | Current behaviour |

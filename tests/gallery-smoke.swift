@@ -2413,6 +2413,20 @@ func smoke(_ host: Host) {
       if(box.checked!==select)box.click()
     }
     if(document.querySelectorAll('dialog .compareChoice:checked').length!==2)throw Error('comparison selection')
+    const localJudge=one('.compareJudge')
+    if(localJudge){
+      if(localJudge.value||localJudge.disabled||localJudge.options.length!==3)throw Error('judge default')
+      const otherJudge=Array.from(localJudge.options).find(o=>/estuary/i.test(o.textContent))
+      if(!otherJudge)throw Error('judge choices')
+      localJudge.value=otherJudge.value
+      localJudge.dispatchEvent(new Event('change'))
+      click('.comparePreview')
+      if(!one('.runtimeOptions').open||!one('dialog .error').textContent)throw Error('judge runtime requirement')
+      const addJudge=choices.find(b=>/estuary/i.test(b.closest('label').textContent))
+      addJudge.click()
+      if(localJudge.value||localJudge.options.length!==2)throw Error('judge included in comparison')
+      addJudge.click()
+    }
     one('.compareRepeat').value='2'
     one('.compareRepeat').dispatchEvent(new Event('input'))
     click('.compareBlind')

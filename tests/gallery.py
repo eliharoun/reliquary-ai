@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 if op in ("compare", "comparerun"):
                     assert "event" not in reply
                     assert all(x not in json.dumps(reply) for x in (
-                        "private-sentinel", "comparison.yaml", model, willow, content, str(root)
+                        "private-sentinel", "comparison.yaml", model, willow, gguf_id, content, str(root)
                     ))
                 if "event" not in reply:
                     assert reply.get("error") == error, (op, reply.get("error"), error)
@@ -452,16 +452,31 @@ tasks:
         # An inventory preview cannot grant a run. A made-up or reused ID
         # never invokes the native consent dialog, even with an exact drive.
         fake = dict(drive=drive, review="0193a000-1111-7000-8000-2222ccdd1234")
+        https = not initial_listing["offline"] or os.environ.get("RELIQUARY_OFFLINE") == "1"
+        supported = platform.system() == "Darwin" and platform.machine() == "arm64" and https
         def unavailable():
-            https = not initial_listing["offline"] or os.environ.get("RELIQUARY_OFFLINE") == "1"
-            supported = platform.system() == "Darwin" and platform.machine() == "arm64" and https
             send("comparerun", **fake, error="PLAN_USED" if supported else "INVALID_INPUT")
+        # A separate judge never becomes another compared model or creates
+        # an execution grant for this unqualified runtime.
+        for blind in (True, False):
+            requested = dict(pinned, blind=str(blind).lower(), judge=gguf_id)
+            if supported:
+                assert send("compare", **requested) == dict(summary, blind=blind, inventory_match=False)
+            else:
+                send("compare", **requested, error="INVALID_INPUT")
+            unavailable()
+        for judge in (None, "", "willow", model, willow, drive, fake["review"].upper(), [gguf_id]):
+            send("compare", **pinned, judge=judge, error="INVALID_INPUT")
+        for options in ({}, {"key": KEY}, {"version": "v1.0.0"}, {"key": "", "version": ""}):
+            send("compare", **comparison, judge=gguf_id, **options, error="INVALID_INPUT")
+        if supported:
+            send("compare", **pinned, judge=fake["review"], error="NOT_FOUND")
         unavailable()
         unavailable()
         for extra in (dict(review=None), dict(review=drive), dict(review=fake["review"].upper()),
                       dict(drive="Travel"), dict(file=str(tasks)), dict(models=comparison["models"]),
                       dict(prompt="private-sentinel"), dict(key=KEY), dict(plan_hash="0"*64),
-                      dict(approve=True), dict(save=True), dict(ranking=[1, 2])):
+                      dict(approve=True), dict(save=True), dict(ranking=[1, 2]), dict(judge=gguf_id)):
             send("comparerun", **dict(fake, **extra), error="INVALID_INPUT")
         pending = send("priority", model=willow, level="high")
         send("comparerun", **fake, confirmation="yes", error="INVALID_INPUT")

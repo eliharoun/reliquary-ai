@@ -120,6 +120,11 @@ enum Cmd {
         runtime_key: Option<String>,
         #[arg(long, requires = "runtime_key")]
         engine_version: Option<String>,
+        #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+        #[arg(long, value_name = "MODEL_ID", value_parser = judge_id,
+            requires_all = ["runtime_key", "engine_version"],
+            conflicts_with_all = ["dry_run", "yes", "permanently", "json", "kit"])]
+        judge: Option<String>,
     },
     Ask {
         prompt: String,
@@ -495,6 +500,22 @@ enum Setting {
         model: String,
         value: Option<String>,
     },
+}
+
+#[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+fn judge_id(value: &str) -> std::result::Result<String, String> {
+    let canonical = value.len() == 36
+        && value.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            14 => b == b'7',
+            19 => matches!(b, b'8' | b'9' | b'a' | b'b'),
+            _ => b.is_ascii_hexdigit() && !b.is_ascii_uppercase(),
+        });
+    if canonical {
+        Ok(value.to_owned())
+    } else {
+        Err(t("compare-judge-id-error"))
+    }
 }
 
 fn t(key: &str) -> String {

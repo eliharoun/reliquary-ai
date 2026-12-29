@@ -276,6 +276,20 @@ print(*fixture.trial(Path(sys.argv[1]),pair=True))
         manifest: Some(digest.clone()),
         ..Probe::default()
     };
+    #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+    assert!(matches!(
+        cx.run_comparison(
+            &tasks,
+            &models,
+            2,
+            true,
+            pin_review,
+            Some(model),
+            &|| true,
+            |_| panic!()
+        ),
+        Err(Fault::Invalid)
+    ));
     let run = prepare()?;
     let mut probe = matching();
     let mut original = run.evaluate(&mut probe, |_| Ok(()))?;
@@ -301,6 +315,36 @@ print(*fixture.trial(Path(sys.argv[1]),pair=True))
     }
     .evaluate(&mut tests::Synthetic::default(), |_| Ok(()))?;
     let engine = (key, "v1.10.0");
+    let unchanged = reports.judging().clone();
+    let prepared = reports.prepare_judge(&cx, model, engine)?;
+    assert!(!reports.evaluate_judge(&cx, &prepared, &mut judge, |view| {
+        assert_eq!(view.get("purpose"), Some(&json!("ai_judging")));
+        assert_eq!(view.get("includes_responses"), Some(&json!(true)));
+        assert!(!view.to_string().contains("budget"));
+        Ok(false)
+    })?);
+    assert_eq!(reports.judging(), &unchanged);
+    assert_eq!((judge.starts, judge.calls, judge.stops), (0, 0, 0));
+    #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+    {
+        assert_eq!(
+            original.run_judge(&cx, model, engine, &|| true, |_| panic!()),
+            Err(Fault::Restricted)
+        );
+        assert_eq!(
+            reports.run_judge(&cx, model, engine, &|| true, |_| panic!()),
+            Err(Fault::Unsupported)
+        );
+        assert_eq!(
+            reports.run_judge(&desktop, model, engine, &|| true, |_| panic!()),
+            Err(Fault::Invalid)
+        );
+        assert_eq!(
+            reports.run_judge(&cx, model, engine, &|| false, |_| panic!()),
+            Err(Fault::Cancelled)
+        );
+        assert_eq!(reports.judging(), &unchanged);
+    }
     assert_eq!(
         reports.judge_locally(&cx, "sample", engine, &mut judge, |review| {
             assert_eq!(review.get("task_count"), Some(&json!(2)));

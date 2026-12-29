@@ -1,7 +1,9 @@
 //! Native consent is never parsed from the gallery's command stream.
 use super::*;
 mod comparison;
-pub(in crate::local) use comparison::{ask_comparison, ask_comparison_save, view_comparison};
+pub(in crate::local) use comparison::{
+    ask_comparison, ask_comparison_judge, ask_comparison_save, view_comparison,
+};
 use rlq_engine::supervision::{DiagnosticKey, GalleryOwner};
 use rlq_vault::fsx::ConsentProgram;
 use std::{

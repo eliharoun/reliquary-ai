@@ -46,12 +46,14 @@ fn reply(bytes: &[u8], challenge: &str, hash: &str) -> Result<Value> {
 #[derive(Clone, Copy)]
 enum Effect {
     Execute,
+    Judge,
     Save,
 }
 impl Effect {
     fn approval(self, bytes: &[u8], challenge: &str, hash: &str) -> Result<()> {
         let key = match self {
             Self::Execute => "execute",
+            Self::Judge => "judge",
             Self::Save => "save",
         };
         if reply(bytes, challenge, hash)?
@@ -94,6 +96,7 @@ fn review(plan: &Value, effect: Effect, live: &dyn Fn() -> bool) -> Result<bool>
     let challenge = nonce()?;
     let argument = match effect {
         Effect::Execute => "--comparison-consent",
+        Effect::Judge => "--comparison-judge",
         Effect::Save => "--comparison-save",
     };
     sheet(
@@ -112,6 +115,12 @@ pub(in crate::local) fn ask_comparison(plan: &Value, live: &dyn Fn() -> bool) ->
     review(plan, Effect::Execute, live)
 }
 
+pub(in crate::local) fn ask_comparison_judge(
+    plan: &Value,
+    live: &dyn Fn() -> bool,
+) -> Result<bool> {
+    review(plan, Effect::Judge, live)
+}
 pub(in crate::local) fn ask_comparison_save(plan: &Value, live: &dyn Fn() -> bool) -> Result<bool> {
     review(plan, Effect::Save, live)
 }
@@ -150,6 +159,8 @@ fn ranking(
 struct View<'a> {
     blind: bool,
     report: &'a Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    judge_unavailable: Option<bool>,
 }
 #[derive(serde::Serialize)]
 struct Plan<'a> {
@@ -158,8 +169,15 @@ struct Plan<'a> {
     view: View<'a>,
 }
 impl<'a> Plan<'a> {
-    fn new(report: &'a Value, blind: bool) -> Result<Self> {
-        let view = View { blind, report };
+    fn new(report: &'a Value, blind: bool, unavailable: bool) -> Result<Self> {
+        if unavailable && report.get("ai_judging").is_some() {
+            return Err(Fault::Invalid);
+        }
+        let view = View {
+            blind,
+            report,
+            judge_unavailable: unavailable.then_some(true),
+        };
         Ok(Self {
             plan_hash: digest(&view)?,
             view,
@@ -170,6 +188,7 @@ impl<'a> Plan<'a> {
 pub(in crate::local) fn view_comparison(
     report: &Value,
     blind: bool,
+    unavailable: bool,
     live: &dyn Fn() -> bool,
 ) -> Result<Option<Vec<usize>>> {
     let started = Instant::now();
@@ -189,7 +208,7 @@ pub(in crate::local) fn view_comparison(
         return Err(Fault::Invalid);
     }
     let challenge = nonce()?;
-    let plan = Plan::new(report, blind)?;
+    let plan = Plan::new(report, blind, unavailable)?;
     let mut choice = None;
     let accepted = sheet(
         "--comparison-results",
@@ -225,6 +244,10 @@ mod tests {
         for (effect, other, field) in [
             (Effect::Execute, Effect::Save, "execute"),
             (Effect::Save, Effect::Execute, "save"),
+            (Effect::Judge, Effect::Execute, "judge"),
+            (Effect::Judge, Effect::Save, "judge"),
+            (Effect::Save, Effect::Judge, "save"),
+            (Effect::Execute, Effect::Judge, "execute"),
         ] {
             let line = format!(
                 "{}\n",
@@ -251,6 +274,7 @@ mod tests {
         }
         let stale = json!({"created_at":0,"expires_at":LIFETIME,"plan_hash":hash});
         assert_eq!(ask_comparison(&stale, &|| true), Err(Fault::Expired));
+        assert_eq!(ask_comparison_judge(&stale, &|| true), Err(Fault::Expired));
         assert_eq!(ask_comparison_save(&stale, &|| true), Err(Fault::Expired));
         let invalid = json!({"created_at":i64::MIN,"expires_at":i64::MAX,"plan_hash":hash});
         assert_eq!(ask_comparison(&invalid, &|| true), Err(Fault::Invalid));
@@ -262,8 +286,9 @@ mod tests {
         let challenge = "a".repeat(64);
         let report = json!({"models":[{"slot":1,"tasks":[]},{"slot":2,"tasks":[]}],
             "name":"inert\ncomparison"});
-        let plan = Plan::new(&report, true)?;
+        let plan = Plan::new(&report, true, false)?;
         let hash = &plan.plan_hash;
+        assert_ne!(Plan::new(&report, true, true)?.plan_hash, *hash);
         let line = frame(&challenge, &plan)?;
         assert!(!line.contains(&b'\n'));
         let value = records::parse(&line).map_err(|_| Fault::Invalid)?;
@@ -271,9 +296,9 @@ mod tests {
             value.get("plan"),
             Some(&json!({"plan_hash":hash,"blind":true,"report":report}))
         );
-        assert_ne!(Plan::new(&report, false)?.plan_hash, *hash);
+        assert_ne!(Plan::new(&report, false, false)?.plan_hash, *hash);
         assert_ne!(
-            Plan::new(&json!({"name":"changed"}), true)?.plan_hash,
+            Plan::new(&json!({"name":"changed"}), true, false)?.plan_hash,
             *hash
         );
         let choice = |v: Value| {

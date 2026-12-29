@@ -1064,8 +1064,14 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             blind,
             runtime_key,
             engine_version,
+            #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+            judge,
         }) => {
             *action = "compare";
+            #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+            if judge.is_some() {
+                return Err(Fault::Invalid);
+            }
             if stored.is_some() || o.yes && o.dry_run {
                 return Err(Fault::Invalid);
             }

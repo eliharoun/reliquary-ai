@@ -294,6 +294,8 @@ enum Request {
         repeat: String,
         blind: String,
         #[serde(default, deserialize_with = "selected_value")]
+        judge: Option<String>,
+        #[serde(default, deserialize_with = "selected_value")]
         key: Option<String>,
         #[serde(default, deserialize_with = "selected_value")]
         version: Option<String>,
@@ -1382,6 +1384,7 @@ impl Session {
                 models,
                 repeat,
                 blind,
+                judge,
                 key,
                 version,
             } => {
@@ -1397,6 +1400,18 @@ impl Session {
                     (Some(key), Some(version)) => Some((key, version)),
                     _ => return Err(Fault::Invalid),
                 };
+                if let Some(id) = &judge
+                    && (!cfg!(all(
+                        target_os = "macos",
+                        target_arch = "aarch64",
+                        feature = "https"
+                    )) || !picker_id(id)
+                        || models.contains(id)
+                        || self.selected.as_ref() == Some(id)
+                        || runtime.is_none_or(|(k, v)| k.trim().is_empty() || v.trim().is_empty()))
+                {
+                    return Err(Fault::Invalid);
+                }
                 let count = repeat.parse::<u8>().map_err(|_| Fault::Invalid)?;
                 if count.to_string() != repeat {
                     return Err(Fault::Invalid);
@@ -1413,6 +1428,7 @@ impl Session {
                         count,
                         blind,
                         runtime,
+                        judge.as_deref(),
                     )?;
                     self.connected_context(drive)?;
                     self.comparison = pending;

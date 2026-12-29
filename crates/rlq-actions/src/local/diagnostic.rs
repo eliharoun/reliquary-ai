@@ -8,7 +8,9 @@ mod native;
 use super::*;
 pub use handoff::diagnostic_worker;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-pub(super) use native::{ask_comparison, ask_comparison_save, ask_conversion, view_comparison};
+pub(super) use native::{
+    ask_comparison, ask_comparison_judge, ask_comparison_save, ask_conversion, view_comparison,
+};
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub use native::{validate_gallery_prompt, verify_consent_helper};
 use rlq_engine::supervision::{ReviewedDiagnostic, Watcher};

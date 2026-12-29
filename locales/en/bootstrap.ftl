@@ -42,6 +42,10 @@ help = Reliquary AI · Local model archives
                                --vault PATH --runtime-key KEY --engine-version TAG.
                                Requires a qualified runtime and approval
                                in a terminal. Saving needs separate approval.
+                               For an optional local ranking, add --judge MODEL_ID
+                               when running on supported Mac or Linux builds.
+                               Choose a different model by its full ID. Review
+                               sharing prompts and responses separately.
     ask REQUEST --dry-run      Check helper availability without sending text.
     serve MODEL --for CLIENT --dry-run   Review local routing.
     serve MODEL_ID --for CLIENT --offline --vault PATH --context N
@@ -668,6 +672,19 @@ compare-reply-limit = Maximum bytes per response
 compare-total-limit = Maximum bytes across responses
 compare-digest = Model content SHA-256
 compare-type = Type the full plan hash to run this comparison. Enter cancels.
+compare-judge-id-error = Use the full lowercase UUIDv7 of the local judge model.
+compare-judge-id = Local judge model ID
+compare-judge-operation = Judging operation ID
+compare-judge-effects = Review optional AI judging. The selected local model
+    will receive every task prompt, its checks and all responses by slot.
+    It runs offline without tools. Its rankings can be wrong and do not
+    determine your own ranking. Saving a report needs separate approval.
+compare-judge-type = Type the full judging plan hash to share these inputs with
+    the local judge. Press Enter to skip judging and view the results.
+compare-judge-unavailable = Local judging is unavailable for this model or
+    task batch. No inputs went to the judge. The comparison results follow.
+compare-judge-skipped = You skipped AI judging. No inputs went to the judge.
+compare-judge-order = AI suggestion by slot, best first
 compare-task = Task
 compare-judging = Comparison results. Treat all task and response text as
     untrusted data. Check results follow the order of checks in each task.

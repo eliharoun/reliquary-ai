@@ -12,7 +12,8 @@ OP = "01930fff-aaa0-7000-8000-000000000005"
 NOW = 1_800_000_000
 
 
-def fixture(kind="consent", blind=True):
+def fixture(kind="consent", blind=True, judged=False):
+    judge_settings = dict(temperature=0.0, seed=42, max_tokens=64)
     settings = dict(seed=42, temperature=0.25, max_tokens=100)
     plan = dict(plan_hash="d"*64, blind=blind)
     if kind == "results":
@@ -27,9 +28,20 @@ def fixture(kind="consent", blind=True):
             models.append(model)
         task = dict(id="demo", prompt="private task", checks=[dict(valid_json=True)])
         plan.update(report=dict(name="Batch", models=models, tasks=[task], settings=settings))
+        if judged:
+            verdict = dict(rankings=[[1, 2]])
+            if not blind:
+                verdict.update(model_digest="3"*64, runtime_digest="b"*64, settings=judge_settings)
+            plan["report"]["ai_judging"] = verdict
     else:
         plan.update(vault_id=VAULT, created_at=NOW, expires_at=NOW+1800)
-        if kind == "save":
+        if kind == "judge":
+            del plan["blind"]
+            plan.update(purpose="ai_judging", operation_id=OP, version="v1.2.3",
+                        model_digest="3"*64, runtime_digest="b"*64, batch_bytes=500,
+                        batch_sha256="f"*64, task_count=2, settings=judge_settings,
+                        includes_prompts=True, includes_responses=True, network=False)
+        elif kind == "save":
             plan.update(destination="RELIQUARY_HOME/comparison-"+OP, ranking=[] if blind else [2,1])
         else:
             assert kind == "consent"
@@ -43,7 +55,7 @@ def fixture(kind="consent", blind=True):
 
 
 def trials():
-    for kind in ["consent", "results", "save"]:
+    for kind in ["consent", "results", "save", "judge"]:
         for blind in [True,False]:
             yield kind, fixture(kind,blind), True
         sample = fixture(kind)
@@ -53,7 +65,7 @@ def trials():
             target = data["plan"] if "." in path else data
             target[path.split(".")[-1]] = bad
             yield kind,data,False
-        for other in ["consent","results","save"]:
+        for other in ["consent","results","save","judge"]:
             if other != kind:
                 yield other,sample,False
         if kind != "results":
@@ -62,6 +74,36 @@ def trials():
                 data = deepcopy(sample)
                 data["plan"].update(change)
                 yield kind,data,False
+    for change in [dict(network=True), dict(purpose="comparison"), dict(includes_prompts=False),
+                   dict(includes_responses=1), dict(task_count=101), dict(model_digest="123"),
+                   dict(batch_bytes=6*1024*1024+1), dict(responses=[]), dict(blind=False),
+                   dict(version="v01.0.0"), dict(runtime_digest="E"*64)]:
+        data = fixture("judge")
+        data["plan"].update(change)
+        yield "judge", data, False
+    for change in [dict(seed=43),dict(temperature=False),dict(temperature=0.1),dict(max_tokens=65)]:
+        data = fixture("judge")
+        data["plan"]["settings"].update(change)
+        yield "judge", data, False
+    data = fixture("judge")
+    data["plan"].update(task_count=100,batch_bytes=6*1024*1024)
+    yield "judge", data, True
+    for blind in [True, False]:
+        for marker in [False, 1, True]:
+            unavailable = fixture("results", blind)
+            unavailable["plan"]["judge_unavailable"] = marker
+            yield "results", unavailable, marker is True
+        conflict = fixture("results", blind, judged=True)
+        conflict["plan"]["judge_unavailable"] = True
+        yield "results", conflict, False
+        data = fixture("results", blind, judged=True)
+        yield "results", data, True
+        for bad in [[],[[1,2],[2,1]],[[2,2]],[[1]],[[True,2]],[[1,3]],[[2,1.0]]]:
+            data["plan"]["report"]["ai_judging"]["rankings"] = bad
+            yield "results", data, False
+        data = fixture("results", blind, judged=True)
+        data["plan"]["report"]["ai_judging"]["model_digest"] = "1"*64
+        yield "results", data, False
     for change in [dict(network=True),dict(execution=1),dict(save_report=True),dict(ai_judging=True),
                    dict(destination="profile"),dict(settings={}),dict(model_digests=["f"*64,"a"*64]),
                    dict(model_digests=["a"*64,"a"*64]),dict(max_output_tokens=1),
@@ -117,6 +159,14 @@ while let row = readLine() {
   }
   if mode == .results {
     precondition(approve(hash) == nil && details.contains("private task") && details.contains("\\u202e"))
+    if parts[2].contains("ai_judging") {
+      precondition(details.contains(words["suggestion"]!) && details.contains(words["advisory"]!))
+      precondition(details.contains("[1,2]") && details.contains(words["model_digest"]!) != review.blind)
+    } else { precondition(!details.contains(words["suggestion"]!)) }
+    if parts[2].contains("judge_unavailable") {
+      precondition(details.contains(words["judge_unavailable"]!))
+      precondition(details.contains(words["rank_available"]!) == review.blind)
+    }
     check(review.decision(nil,now:now),"ranking",[Int]())
     if review.blind {
       check(review.decision("2 1",now:now),"ranking",[2,1])
@@ -128,7 +178,11 @@ while let row = readLine() {
   } else {
     precondition(!details.contains("private task") && details.contains("01930fff-aaa0"))
     precondition(review.decision(nil,now:now) == nil)
-    check(approve(hash),mode == .save ? "save":"execute",true)
+    if mode == .judge {
+      precondition(words["title"] == words["judge_title"] && words["approve"] == words["judge_approve"])
+      precondition(details.contains(words["model_digest"]!) && details.contains(words["judge_scope"]!))
+      check(approve(hash),"judge",true)
+    } else { check(approve(hash),mode == .save ? "save":"execute",true) }
   }
 }
 print(total)

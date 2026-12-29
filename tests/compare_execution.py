@@ -10,7 +10,7 @@ from provider_review import trial
 
 
 def exercise(root):
-    _, key = trial(root, pair=True)
+    first_id, key = trial(root, pair=True)
     tasks = root / "batch.yaml"
     tasks.write_text("""name: Trial
 settings: {temperature: 0.2, seed: 5, max_tokens: 10}
@@ -33,16 +33,22 @@ tasks:
                              timeout=60, check=True)
     data = json.loads(preview.stdout)["data"]
     assert data["inventory_match"] and data["eligible_count"] == 2 and not data["execution"]
-    master, slave = pty.openpty()
-    try:
-        result = subprocess.run(args, env=env, stdin=slave, stdout=slave, stderr=slave, timeout=60)
-        os.set_blocking(master, False)
-        text = os.read(master, 8192)
-        assert result.returncode == 6 and b"No prompts were sent" in text, (result.returncode, text[:300])
-        assert b"private-sentinel" not in text and key.encode() not in text and b"plan hash" not in text
-    finally:
-        os.close(slave)
-        os.close(master)
+    # The model is selected by name and nominated as judge by ID. Reject
+    # the alias before presenting a plan or starting even the first model.
+    for suffix, expected in [([], 6), (["--judge", first_id], 2)]:
+        master, slave = pty.openpty()
+        try:
+            result = subprocess.run([*args, *suffix], env=env, stdin=slave, stdout=slave,
+                                    stderr=slave, timeout=60)
+            os.set_blocking(master, False)
+            text = os.read(master, 8192)
+            assert result.returncode == expected, (result.returncode, text[:300])
+            if not suffix:
+                assert b"No prompts were sent" in text
+            assert b"private-sentinel" not in text and key.encode() not in text and b"plan hash" not in text
+        finally:
+            os.close(slave)
+            os.close(master)
     orphan = subprocess.run([binary, "--runtime-comparison-worker"], env=env,
                             input=b"", capture_output=True, timeout=10)
     assert orphan.returncode > 0 and not orphan.stdout and not orphan.stderr

@@ -74,11 +74,25 @@ impl Reports {
         runner: &mut impl Runner,
         approve: impl FnOnce(&Value) -> Result<()>,
     ) -> Result<()> {
+        if cx.caller != "cli" {
+            return Err(Fault::Invalid);
+        }
+        let judge = self.prepare_judge(cx, model, runtime)?;
+        self.evaluate_judge(cx, &judge, runner, |view| approve(view).map(|()| true))
+            .map(drop)
+    }
+
+    pub(super) fn prepare_judge(
+        &self,
+        cx: &Context,
+        model: &str,
+        runtime: (&str, &str),
+    ) -> Result<Comparison> {
         if self.private.get("ai_judging").is_some() {
             return Err(Fault::Replay);
         }
         (self.scope)(cx)?;
-        cx.validate_runtime_review(runtime.0, Some(runtime.1))?;
+        Context::validate_runtime_key(runtime.0, Some(runtime.1))?;
         let tasks = self.questions()?;
         let (judge, found) =
             cx.prepare_selected(tasks, &[model.to_owned()], 1, false, Some(runtime))?;
@@ -93,17 +107,30 @@ impl Reports {
         {
             return Err(Fault::Restricted);
         }
+        Ok(judge)
+    }
+    pub(super) fn evaluate_judge(
+        &mut self,
+        cx: &Context,
+        judge: &Comparison,
+        runner: &mut impl Runner,
+        approve: impl FnOnce(&Value) -> Result<bool>,
+    ) -> Result<bool> {
+        let id = judge.identities.first().ok_or(Fault::Invalid)?;
+        let models = array(&self.private, "models")?;
         let batch = serde_json::to_vec(&judge.tasks).map_err(|_| Fault::Invalid)?;
         let digest = (judge.runtime)()?;
         (self.scope)(cx)?;
         let created = Timestamp::now().as_second();
-        approve(
+        if !approve(
             &json!({"purpose":"ai_judging","model_digest":id,"runtime_digest":digest,
             "operation_id":Uuid::now_v7().to_string(),"created_at":created,"expires_at":created+1800,
             "task_count":judge.tasks.tasks.len(),"settings":judge.tasks.settings,
             "batch_bytes":batch.len(),"batch_sha256":records::digest(&batch),
             "includes_prompts":true,"includes_responses":true,"network":false}),
-        )?;
+        )? {
+            return Ok(false);
+        }
         (self.scope)(cx)?;
         let mut rankings = Vec::new();
         judge.evaluate_checked(runner, &digest, created, |response| {
@@ -129,7 +156,7 @@ impl Reports {
             .insert("ai_judging".into(), full);
         self.judging = view;
         self.html = html;
-        Ok(())
+        Ok(true)
     }
 }
 

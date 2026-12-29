@@ -65,6 +65,50 @@ fn review_text(review: &Value, blind: bool) -> Result<String> {
     Ok(lines.join("\n"))
 }
 
+fn judge_review(review: &Value, model: &str) -> Result<String> {
+    if review.get("purpose").and_then(Value::as_str) != Some("ai_judging")
+        || review.get("includes_prompts").and_then(Value::as_bool) != Some(true)
+        || review.get("includes_responses").and_then(Value::as_bool) != Some(true)
+        || review.get("network").and_then(Value::as_bool) != Some(false)
+    {
+        return Err(Fault::Invalid);
+    }
+    let mut lines = vec![
+        t("compare-judge-effects"),
+        format!("{}  {}", t("compare-judge-id"), safe(model)),
+    ];
+    for (label, path) in [
+        ("compare-judge-operation", "/operation_id"),
+        ("compare-created", "/created_at"),
+        ("agent-expiry", "/expires_at"),
+        ("compare-digest", "/model_digest"),
+        ("diagnostic-runtime", "/runtime_digest"),
+        ("compare-batch", "/batch_sha256"),
+        ("compare-bytes", "/batch_bytes"),
+        ("task_count", "/task_count"),
+        ("compare-temperature", "/settings/temperature"),
+        ("compare-seed", "/settings/seed"),
+        ("compare-limit", "/settings/max_tokens"),
+        ("diagnostic-hash", "/plan_hash"),
+    ] {
+        let field = review.pointer(path).ok_or(Fault::Invalid)?;
+        let text = match field {
+            Value::String(s) => safe(s),
+            Value::Number(n) => n.to_string(),
+            _ => return Err(Fault::Invalid),
+        };
+        lines.push(format!("{}  {text}", t(label)));
+    }
+    Ok(lines.join("\n"))
+}
+
+fn judge_choice(hash: &str, answer: String) -> Result<Option<String>> {
+    if answer.is_empty() {
+        return Ok(None);
+    }
+    consent(hash, answer).map(Some)
+}
+
 fn judging_text(view: &Value) -> Result<String> {
     // Group responses by task. JSON quotes untrusted fields and keeps embedded
     // line breaks escaped, even when a response looks like a terminal prompt.
@@ -90,6 +134,17 @@ fn judging_text(view: &Value) -> Result<String> {
         .get("tasks")
         .and_then(Value::as_array)
         .ok_or(Fault::Invalid)?;
+    let rankings = if let Some(judge) = view.get("ai_judging") {
+        let rows = judge
+            .get("rankings")
+            .and_then(Value::as_array)
+            .filter(|r| r.len() == tasks.len())
+            .ok_or(Fault::Invalid)?;
+        lines.push(t("comparison-ai-judge"));
+        Some(rows)
+    } else {
+        None
+    };
     for (index, task) in tasks.iter().enumerate() {
         lines.push(format!(
             "\n{} {}  {}",
@@ -127,6 +182,29 @@ fn judging_text(view: &Value) -> Result<String> {
                     safe_json(run)
                 ));
             }
+        }
+        if let Some(rows) = rankings {
+            let row = rows
+                .get(index)
+                .and_then(Value::as_array)
+                .ok_or(Fault::Invalid)?;
+            let mut order = row
+                .iter()
+                .map(Value::as_u64)
+                .collect::<Option<Vec<_>>>()
+                .ok_or(Fault::Invalid)?;
+            order.sort_unstable();
+            if order.into_iter().ne(1..=models.len() as u64) {
+                return Err(Fault::Invalid);
+            }
+            lines.push(format!(
+                "{}  {}",
+                t("compare-judge-order"),
+                row.iter()
+                    .map(Value::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ));
         }
     }
     lines.push(t("compare-end"));
@@ -176,6 +254,7 @@ pub(super) fn run(o: Options, interactive: bool) -> Result<(u8, Value)> {
         blind,
         runtime_key: Some(key),
         engine_version: Some(version),
+        judge,
     }) = o.command
     else {
         return Err(Fault::Invalid);
@@ -215,6 +294,7 @@ pub(super) fn run(o: Options, interactive: bool) -> Result<(u8, Value)> {
         repeat,
         blind,
         (&key, &version),
+        judge.as_deref(),
         &live,
         |review: &Value| {
             reviewed = true;
@@ -242,11 +322,33 @@ pub(super) fn run(o: Options, interactive: bool) -> Result<(u8, Value)> {
             Ok(answer)
         },
     );
-    let reports = match result {
+    let mut reports = match result {
         Err(Fault::Unsupported) if !reviewed => return Ok(comparison_unavailable()),
         other => other?,
     };
     recheck()?;
+    if let Some(model) = judge {
+        let mut requested = false;
+        let result = reports.run_judge(&cx, &model, (&key, &version), &live, |review: &Value| {
+            requested = true;
+            recheck()?;
+            let hash = review
+                .get("plan_hash")
+                .and_then(Value::as_str)
+                .ok_or(Fault::Invalid)?;
+            emit(true, &judge_review(review, &model)?)?;
+            let answer = judge_choice(hash, exact_line("compare-judge-type")?)?;
+            recheck()?;
+            Ok(answer)
+        });
+        match result {
+            Err(Fault::Unsupported) if !requested => emit(true, &t("compare-judge-unavailable"))?,
+            Err(error) => return Err(error),
+            Ok(false) => emit(true, &t("compare-judge-skipped"))?,
+            Ok(true) => {}
+        }
+        recheck()?;
+    }
     emit(true, &judging_text(reports.judging())?)?;
     let answer = exact_line(if blind {
         "compare-rank"
@@ -281,6 +383,121 @@ pub(super) fn run(o: Options, interactive: bool) -> Result<(u8, Value)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const JUDGE: &str = "0193a000-1111-7000-8000-4444ccdd1234";
+
+    #[test]
+    fn judge_requires_an_explicit_interactive_runtime_and_canonical_id() -> Result<()> {
+        let args = [
+            "rlq",
+            "--offline",
+            "--vault",
+            "/unused",
+            "compare",
+            "unused.yaml",
+            "--model",
+            "a",
+            "--model",
+            "b",
+            "--judge",
+        ];
+        let pins = ["--runtime-key", "public", "--engine-version", "v1.0.0"];
+        let parse = |id, flags: &[&str]| {
+            Options::try_parse_from(args.into_iter().chain([id]).chain(flags.iter().copied()))
+        };
+        for flags in [&pins[..0], &pins[..2], &pins[2..]] {
+            assert!(parse(JUDGE, flags).is_err());
+        }
+        for id in [
+            "name",
+            "0193a000-1111-4000-8000-4444ccdd1234",
+            "0193a000-1111-7000-c000-4444ccdd1234",
+            "0193A000-1111-7000-8000-4444ccdd1234",
+            "0193a000-1111-7000-8000-4444ccdd1234 ",
+        ] {
+            assert!(parse(id, &pins).is_err());
+        }
+        for flag in ["--dry-run", "--yes", "--json", "--permanently"] {
+            let mut flags = pins.to_vec();
+            flags.push(flag);
+            assert!(parse(JUDGE, &flags).is_err());
+        }
+        let options = parse(JUDGE, &pins).map_err(|_| Fault::Invalid)?;
+        assert!(matches!(&options.command, Some(Cmd::Compare {judge:Some(id),..}) if id == JUDGE));
+        assert_eq!(run(options, false), Err(Fault::Restricted));
+        Ok(())
+    }
+
+    #[test]
+    fn judge_review_is_separate_and_does_not_print_inputs() -> Result<()> {
+        let hash = "b".repeat(64);
+        let review = json!({
+            "purpose":"ai_judging","operation_id":"judge-operation","model_digest":"model-hash",
+            "runtime_digest":"runtime-hash","created_at":100,"expires_at":1900,
+            "task_count":2,"settings":{"temperature":0.0,"seed":42,"max_tokens":64},
+            "batch_bytes":321,"batch_sha256":"batch-hash","plan_hash":hash,
+            "includes_prompts":true,"includes_responses":true,"network":false,
+            "prompt":"private-prompt","response":"private-response"
+        });
+        let text = judge_review(&review, JUDGE)?;
+        for field in [
+            "judge-operation",
+            "model-hash",
+            "runtime-hash",
+            "batch-hash",
+            "1900",
+            "321",
+            JUDGE,
+            &hash,
+        ] {
+            assert!(text.contains(field));
+        }
+        assert!(!text.contains("private-"));
+        assert!(text.contains(&t("compare-judge-effects")));
+        for (key, value) in [
+            ("purpose", json!("comparison")),
+            ("network", json!(true)),
+            ("includes_prompts", json!(false)),
+            ("includes_responses", json!(false)),
+        ] {
+            let mut invalid = review.clone();
+            *invalid.get_mut(key).ok_or(Fault::Invalid)? = value;
+            assert_eq!(judge_review(&invalid, JUDGE), Err(Fault::Invalid));
+        }
+        assert_eq!(judge_choice(&hash, String::new())?, None);
+        for wrong in ["a".repeat(64), "yes".to_owned(), format!("{hash} ")] {
+            assert_eq!(judge_choice(&hash, wrong), Err(Fault::Cancelled));
+        }
+        assert_eq!(judge_choice(&hash, hash.clone())?, Some(hash));
+        Ok(())
+    }
+
+    #[test]
+    fn recommendations_are_labelled_and_do_not_expose_hidden_metadata() -> Result<()> {
+        let mut view = json!({"tasks":[{"id":"apple"},{"id":"pear"}],
+            "models":[{"slot":1,"tasks":[{"distinct_responses":1,"runs":[]},{"distinct_responses":1,"runs":[]}]},
+                      {"slot":2,"tasks":[{"distinct_responses":1,"runs":[]},{"distinct_responses":1,"runs":[]}]}],
+            "ai_judging":{"rankings":[[2,1],[1,2]],"model_digest":"private-judge"}});
+        let result = judging_text(&view)?;
+        assert!(!result.contains("private-judge"));
+        let label = t("compare-judge-order");
+        assert!(result.contains(&t("comparison-ai-judge")));
+        assert_eq!(result.matches(&label).count(), 2);
+        let (_, second) = result.split_once("pear").ok_or(Fault::Invalid)?;
+        assert!(result.contains(&format!("{label}  2 1")));
+        assert!(second.contains(&format!("{label}  1 2")));
+        for invalid in [
+            json!([[2, 1]]),
+            json!([[2, 1], [2, 2]]),
+            json!([[1, 2], [1, "2"]]),
+        ] {
+            *view
+                .pointer_mut("/ai_judging/rankings")
+                .ok_or(Fault::Invalid)? = invalid;
+            assert_eq!(judging_text(&view), Err(Fault::Invalid));
+        }
+        Ok(())
+    }
 
     #[test]
     fn reject_scripted_comparisons_before_accessing_files() -> Result<()> {
