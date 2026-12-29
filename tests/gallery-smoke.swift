@@ -425,7 +425,7 @@ func smoke(_ host: Host) {
     }
     return
   }
-  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--ollama-memory" {
+  if CommandLine.arguments.count == 5, ["--ollama-memory", "--ollama-live"].contains(CommandLine.arguments[2]) {
     check("""
       await wait(()=>one('.tile'))
       click('.cover')
@@ -496,7 +496,7 @@ func smoke(_ host: Host) {
       enter('.ollamaPrompt','synthetic memory test')
       click('.ollamaSend')
       if(!one('.ollamaEndMemory').hidden)throw Error('offered memory management while sending')
-      await wait(()=>one('.ollamaAssistant')?.textContent==='Synthetic reply'&&!one('.ollamaPrompt').disabled)
+      await wait(()=>one('.ollamaAssistant')?.textContent===expectedReply&&!one('.ollamaPrompt').disabled)
       const transcript=one('.ollamaTranscript')
       const draft=one('.ollamaPrompt')
       if(transcript.textContent.includes('hidden-sentinel')||one('.ollamaEndMemory').hidden)
@@ -505,12 +505,14 @@ func smoke(_ host: Host) {
       click('.ollamaEndMemory')
       await checkMemory()
       if(draft.value||transcript.textContent||one('.ollamaPrompt')||one('.ollamaTranscript')||
-        one('dialog').textContent.includes('Synthetic reply'))throw Error('chat leaked into memory review')
+        one('dialog').textContent.includes('synthetic memory test') ||
+        (expectedReply.length>1 && one('dialog').textContent.includes(expectedReply)))throw Error('chat leaked into memory review')
       confirm('UNLOAD')
       await expectResult(false)
       click('dialog .actions button')
       await wait(()=>!one('dialog[open]'))
-      """, arguments: ["storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4]]) {
+      """, arguments: ["storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4],
+        "expectedReply": CommandLine.arguments[2] == "--ollama-live" ? "A" : "Synthetic reply"]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
         guard host.process.terminationStatus == 0, picks == 2,
@@ -2661,7 +2663,7 @@ host.pick = {
     let home = ProcessInfo.processInfo.environment["RELIQUARY_HOME"] {
     return URL(fileURLWithPath: home).deletingLastPathComponent().appendingPathComponent("kit").path
   }
-  if CommandLine.arguments.count == 5, ["--ollama-chat", "--ollama-memory"].contains(CommandLine.arguments[2]) {
+  if CommandLine.arguments.count == 5, ["--ollama-chat", "--ollama-memory", "--ollama-live"].contains(CommandLine.arguments[2]) {
     guard picks <= (CommandLine.arguments[2] == "--ollama-chat" ? 4 : 2) else { return nil }
     return CommandLine.arguments[3]
   }

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Exercise signed Ollama inference through the CLI and native Mac gallery · 29 December 2026
+
+D622 adds a live provider test, deterministic model generator, shared Mac smoke host compiler, native assertions and reproduction guide. The initial listener check missed the lsof file descriptor row and the runner required separate signature verification. A repeat refused a busy port. After the socket cleared the final Apple silicon trial exited 0. The CLI imported verified weights and answered twice. The worker and native window each loaded, streamed A, closed chat and confirmed unload with unchanged store, profile and vault snapshots. Full native gallery with memory and chat regression checks passed. Locked workspace passed 471 with 45 ignored. Formatting, Clippy, cargo-deny, policy, schemas, language and diff checks exited 0. No third-party weights, public download, language quality, bundled runtime qualification, hosted CI or acceptance gates claimed.
+
 ## 3.6 • Compare model and matrix hashes and probe the exact sizing pair · 29 December 2026
 
 D621 updates vault, actions and schema, engine, CLI, Mac gallery, English strings, planning guide, stage overview and tests. On Apple silicon the locked workspace passed 471 with 45 ignored. All 21 explicit socket policy checks and 56 Node tests passed. Native gallery smoke, CLI and gallery comparisons, runtime selection and staging fixtures, formatting, Clippy, dependency policy, schema, language and diff checks exited 0. Tests cover missing or mismatched digests, cancellation, alias refusal and identical-byte replacement. No real quantizer or model was launched. Independent tool approval, actual sizing and conversion, hosted CI, hardware and acceptance remain pending.
@@ -1217,18 +1221,18 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-### Engineering review through D621
+### Engineering review through D622
 
 All four acceptance gates remain open. The following describes the local development branch. See [ordered tasks](BUILD.md) and [qualification cases](ACCEPTANCE.md) for the full requirements.
 
 | Area | Available for local testing | What would demonstrate completion |
 | --- | --- | --- |
 | 1 • Safe vault | Browse, download, resume, verify, back up and recover models. The Mac gallery handles interrupted changes and recovery records. | Rehearse a clean install and independent recovery on separate drives, including interrupted writes and fault trials on the supported systems. |
-| 2 • Run offline | Check memory, inspect signed runtimes and review offline readiness. The Mac gallery supports verified Ollama imports, load, chat and unload. | Exercise a complete live session. Obtain independently approved runtime material for bundled generation, then verify offline operation and recovery on each target. |
+| 2 • Run offline | Check memory, inspect signed runtimes and review offline readiness. The Mac gallery supports verified Ollama imports, load, chat and unload. | Verify a representative open-weight chat model. Obtain independently approved runtime material for bundled generation, then verify offline operation and recovery on each target. |
 | 3 • Simpler use | Plan storage, manage packs and transfer settings, and inspect conversion tools, matrices and candidate outputs offline. | Finish bounded sizing, conversion and sealing with verified tools. Exercise live switching, sustained transfers, sleep and clock changes, accessibility and five independent usability sessions. |
 | 4 • Agents | Inspect and stop jobs, review provider metadata and preview comparisons. | Finish live routing and approved helper and comparison runs. Demonstrate both clients with loaded providers and pass the 100-case CPU evaluation three consecutive times. |
 
-The next shared dependency is a working, trusted local provider session. Start with one disposable GGUF and the Ollama import path. Verify the model identity, load, exchange a message, unload and confirm cleanup. Record that result separately from bundled runtime qualification. No fixture result establishes real generation quality.
+The [live Ollama trial](RUNTIME.md#live-ollama-smoke-test-on-apple-silicon) passed with a generated two-layer model, the installed signed provider, the CLI and the native Mac gallery. It used a disposable vault and no external downloads. Next exercise the browser chat path and provider handoff with the same verified inputs. Real-world language quality and bundled offline generation require separate evidence.
 
 ### Earlier detailed review
 

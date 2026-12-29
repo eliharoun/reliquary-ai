@@ -1,0 +1,129 @@
+"""Opt-in signed Ollama smoke with test-generated weights and a private store."""
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import time
+
+from contracts.ollama_import import BIN, DIGEST, REQUIREMENT
+
+RUNNER = str(Path(BIN).with_name("llama-server"))
+RUNNER_HASH = "3976db37fb4495d2523223e4d67129ddb240473a91c14a8fc0d31b2820cde2d5"
+PORT = 11434
+ADDRESS = f"127.0.0.1:{PORT}"
+
+
+def verify():
+    subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", "/Applications/Ollama.app"],
+                   check=True, timeout=30)
+    for binary, digest in ((BIN, DIGEST), (RUNNER, RUNNER_HASH)):
+        if sha256(Path(binary).read_bytes()).hexdigest() != digest:
+            raise RuntimeError("Unknown Ollama executable")
+        subprocess.run(["/usr/bin/codesign", "--verify", "--strict", "-R=" + REQUIREMENT, binary],
+                       check=True, timeout=15)
+
+
+def own(server):
+    for _ in range(60):
+        if server.poll() is not None:
+            raise RuntimeError("Private provider exited")
+        listener = subprocess.run(
+            ["/usr/sbin/lsof", "-nP", "-iTCP:" + str(PORT), "-sTCP:LISTEN", "-Fpn"],
+            capture_output=True, text=True, timeout=5)
+        if listener.stdout:
+            rows = listener.stdout.splitlines()
+            if (listener.returncode or len(rows) != 3 or rows[0] != f"p{server.pid}"
+                    or not rows[1].startswith("f") or rows[2] != "n" + ADDRESS):
+                raise RuntimeError("Unexpected provider listener")
+            return
+        time.sleep(.1)
+    raise TimeoutError("No private provider listener")
+
+
+def import_copy(root, vault, models, model, data, server):
+    env = dict(HOME=str(root), RELIQUARY_HOME=str(root / "state"))
+    def cli(*flags):
+        result = subprocess.run(["target/debug/rlq", "--json", "--vault", vault, *flags,
+                                 "import-ollama", "sample", "--provider-folder", models],
+                                env=env, capture_output=True, timeout=60)
+        assert result.returncode == 0, (result.returncode, result.stdout[:280])
+        return json.loads(result.stdout)["data"]
+    plan = cli("--dry-run")
+    tag = "reliquary/" + plan["plan_id"]
+    digest = sha256(data).hexdigest()
+    assert plan["input"]["model"] == model and plan["destination"] == ADDRESS + "/" + tag
+    assert plan["files"] == [dict(path="weights.gguf", size=len(data), sha256=digest)]
+    saved = root / "review.json"
+    saved.write_text(json.dumps(plan))
+    own(server)
+    receipt = cli("--apply-plan", saved, "--yes")
+    assert receipt["ollama_tag"] == tag
+    item = "manifests/registry.ollama.ai/" + tag + "/latest"
+    layer, = [row for row in json.loads((models / item).read_bytes())["layers"]
+              if row["mediaType"] == "application/vnd.ollama.image.model"]
+    assert layer["digest"] == "sha256:" + digest and layer["size"] == len(data)
+    assert (models / "blobs" / ("sha256-" + digest)).read_bytes() == data
+    print("Signed provider imported the reviewed GGUF into an isolated store", flush=True)
+    return item
+
+
+def exercise(root, vault, model, name, data):
+    if sha256(data).hexdigest() != "123e1cb0114f7c7487f0864f26a18e35ade42d1b5f073b4788f8e500bb6c3c43":
+        raise RuntimeError("Expected only the deterministic test model")
+    if not __debug__:
+        raise RuntimeError("Smoke checks require assertions")
+    verify()
+    from gallery_host import compile_host
+    compile_host(root, {})
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", PORT))
+    source, = vault.glob("models/*/*/files/" + name)
+    original = source.stat()
+    assert source.read_bytes() == data
+    home = root / "private-provider"
+    home.mkdir(mode=0o700)
+    models = home / "models"
+    models.mkdir(mode=0o700)
+    env = dict(HOME=str(home), TMPDIR=str(home), PATH="/usr/bin:/bin",
+               OLLAMA_NO_CLOUD="1", OLLAMA_NOPRUNE="1", OLLAMA_MODELS=str(models),
+               OLLAMA_HOST=ADDRESS, OLLAMA_NUM_PARALLEL="1", OLLAMA_MAX_LOADED_MODELS="1")
+    # The provider selects an ephemeral loopback port for its child runner.
+    policy = """(version 1)
+(allow default)
+(deny network-outbound network-inbound network-bind)
+(allow network-bind network-inbound (local ip "localhost:*"))
+(allow network-outbound (remote ip "localhost:*"))
+(deny file-write* (subpath "/"))
+(allow file-write* (subpath (param "HOME")) (literal "/dev/null"))
+(deny file-read-data (subpath "/Users") (subpath "/Volumes") (subpath "/private/var/root"))
+(deny mach-lookup (global-name "com.apple.securityd") (global-name "com.apple.secd"))
+(deny process-exec)
+(allow process-exec (literal (param "BIN")) (literal (param "RUNNER")))
+"""
+    cmd = ["/usr/bin/sandbox-exec", "-D", "BIN=" + BIN, "-D", "RUNNER=" + RUNNER, "-D", "HOME=" + str(home),
+           "-p", policy, BIN, "serve"]
+    with subprocess.Popen(cmd, cwd=home, env=env, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True) as server:
+        try:
+            own(server)
+            item = import_copy(root, vault, models, model, data, server)
+            from contracts.live_gallery import exercise as gallery
+            own(server)
+            gallery(root, vault, models, PORT, model, item, server, own)
+        finally:
+            try:
+                if server.poll() is None:
+                    os.killpg(server.pid, signal.SIGTERM)
+                server.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                os.killpg(server.pid, signal.SIGKILL)
+                server.wait(timeout=5)
+            except ProcessLookupError:
+                server.wait(timeout=5)
+    verify()
+    assert source.stat() == original and source.read_bytes() == data
+    assert not list((root / "state").glob("session-*"))
+    print("Original weight and provider executable unchanged, private session closed")

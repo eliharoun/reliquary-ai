@@ -31,6 +31,13 @@ def gguf(elements=1,split=None,layers=2,limit=4096):
 NAME="sample-Q4_K_M.gguf"
 LARGE = sys.argv[1:] == ["--read-sample"]
 DATA=gguf(1 << 26 if LARGE else 1)
+INFERENCE=sys.argv[1:] == ["--ollama-inference"]
+if INFERENCE:
+    if not __debug__:
+        raise RuntimeError("Live provider checks require assertions")
+    from contracts.tiny_llama import gguf as tiny
+    NAME="tiny-F32.gguf"
+    DATA=tiny()
 HASH=sha256(DATA).hexdigest()
 SPLIT=sys.argv[1:]==["--split"]
 FILES=({f"sample-Q4_K_M-0000{i+1}-of-00002.gguf":gguf(split=i) for i in (1,0)}
@@ -102,6 +109,13 @@ def trial(root, *, generation=False, pair=False):
     report=run("run","sample","--dry-run")
     assert report["status"]=="missing_runtime"
     expected=[["files/"+name,len(data),sha256(data).hexdigest()] for name,data in sorted(FILES.items())]
+    if INFERENCE:
+        from contracts.live_ollama import exercise
+        assert report["inputs"]["weight_bytes"] == len(DATA)
+        assert report["inputs"]["inputs_sha256"] == sha256(
+            json.dumps(expected, separators=(",", ":")).encode()).hexdigest()
+        assert before == {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+        return exercise(root, vault, report["model_id"], NAME, DATA)
     assert report["inputs"]==dict(context=4096,weight_files=len(expected),weight_bytes=sum(len(v) for v in FILES.values()),
                                   template_sha256=sha256(b"inert").hexdigest(),
                                   inputs_sha256=sha256(json.dumps(expected,separators=(",",":")).encode()).hexdigest())

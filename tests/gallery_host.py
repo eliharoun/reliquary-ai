@@ -1,0 +1,58 @@
+"""Build the native smoke host against the selected test profile."""
+from pathlib import Path
+import subprocess
+
+
+def compile_host(root, env):
+    test = root / "main.swift"
+    host = Path("desktop/Host.swift").read_text()
+    # Observe operation names at dispatch without retaining request arguments.
+    dispatch = "    let packet = data"
+    assert host.count(dispatch) == 1
+    host = host.replace(dispatch, "    observedOperations.append(op)\n" + dispatch)
+    # Only the test host can substitute this strict, network-free transcript
+    # reader. The receipt test verifies this substitution before clicking Approve.
+    start_worker = "    process.standardInput = input"
+    assert host.count(start_worker) == 1
+    host = host.replace(start_worker, '''
+    if CommandLine.arguments.count == 7, CommandLine.arguments[2] == "--ollama-receipt" {
+      process.executableURL = URL(fileURLWithPath: CommandLine.arguments[5])
+      process.arguments = ["-I", "-S", "-c", """
+        import json, sys
+        with open(sys.argv[1]) as transcript:
+            for request, result in json.load(transcript):
+                if json.loads(input()) != request:
+                    sys.exit(11)
+                print(json.dumps(dict(result=result)), flush=True)
+        if sys.stdin.read():
+            sys.exit(12)
+        """, CommandLine.arguments[6]]
+    }
+''' + start_worker)
+    if env.get("RLQ_CHAT_SMOKE") == "1":
+        interrupt = '      stop == ["op": "interrupt"], process.isRunning\n    {'
+        assert host.count(interrupt) == 1
+        host = host.replace(interrupt, interrupt + '\n      observedOperations.append("interrupt")')
+    if "RLQ_FIXTURE_PORT" in env:
+        host = host.replace("target/debug/examples/gallery", "target/fixture-gallery")
+    elif "RLQ_SMOKE_BUNDLE" in env:
+        host = host.replace(
+            "target/debug/examples/gallery",
+            "target/debug/Reliquary AI.app/Contents/MacOS/gallery",
+        )
+    test.write_text(
+        host.replace(
+            "app.run()", Path("tests/gallery-smoke.swift").read_text() + "\napp.run()"
+        )
+    )
+    subprocess.run(
+        [
+            "swiftc",
+            "-module-cache-path",
+            "target/swift-cache",
+            str(test),
+            "-o",
+            str(root / "preview"),
+        ],
+        check=True,
+    )

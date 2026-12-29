@@ -212,6 +212,24 @@ The approval binds the `blobs` directory identity and `store_probe_bytes` of 32.
 
 During apply, require the expected version and no conflicting tag in local Ollama responses. The fixed service is 127.0.0.1:11434. Only the debug fixture build can use a temporary high port for the isolated contract test. A loopback response cannot authenticate the service or prove its actual storage directory. The operator must independently confirm both. Copy only the reviewed weight under its observed stamp and hash. Generate `FROM ./weights.gguf` in the private session. Check inherited channels through a separate exec probe. Start the pinned application CLI directly through the macOS sandbox with a cleared environment, no standard channels to the user, no write grants, only the two staged data files and system reads, and outbound networking limited to the loopback port. Check session identity while waiting and limit the command to 30 minutes. Recheck the source even on a failed command. Require the exact new tag once in the service list. Match its digest to the complete local manifest and verify all referenced blobs with one matching model layer. Require the same tag digest after verification. Clean up the private session using its exact file observations. Never roll back external files. Check for provider remnants after any failure. This action cannot select a running model or establish inference support.
 
+### Live Ollama smoke test on Apple silicon
+
+Use this opt-in test on a development Mac with Ollama 0.35.1 installed and port 11434 free. Close Ollama first. Run the test separately from the gallery socket tests. A recently closed socket can keep the port unavailable briefly. The test stops if the port is occupied or if it cannot verify the listener belongs to its own child.
+
+From the repository root, build the local HTTPS fixture client, then the ordinary CLI and gallery worker.
+
+```sh
+cargo build --locked --offline --profile test -p rlq-cli -p rlq-source --features rlq-source/fixture-hub --bin rlq
+cp target/debug/rlq target/fixture-rlq
+cargo build --locked --offline --workspace
+cargo build --locked --offline -p rlq-actions --features https --example gallery
+python3 -B tests/provider_review.py --ollama-inference
+```
+
+The test generates a two-layer F32 model with a fixed response, serves it over local HTTPS and saves it in a temporary vault. It checks the bundle signature, developer identity and exact hashes of both Ollama and its llama-server runner. The service uses a temporary home and model store. Its sandbox permits loopback for the API and the dynamically assigned runner port. Cloud features are disabled. Only the two checked executables may run there.
+
+The CLI reviews and imports the file. The gallery worker verifies the tag and context, loads the model, streams one answer and closes the conversation. The terminal checks two replies. The native window repeats the load, chat and unload cycle, including cancellation and separate confirmations. The test checks the empty running-model list, unchanged profile and store snapshots, original file and session cleanup. This demonstrates real inference on generated weights. It cannot establish language quality, large model capacity, public Hub availability or the bundled engine’s offline isolation.
+
 ### Desktop inventory consent
 
 An offline comparison with matching weights may produce one private, five-minute inventory review when HTTPS support is present and offline mode is off. Bind it to the profile, vault generation, model selection and local trust record, library directory and verified files, provider and effective context. Any intervening worker request consumes the review. Require the exact service address as confirmation. Verify all bindings before the GET and again before returning a match. Fail closed on a changed selection or ambiguous response.
