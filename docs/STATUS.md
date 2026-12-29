@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.8 • Recover the exact interrupted model restore · 29 December 2026
+
+D568 reproduced PLAN_CHANGED when projecting an older restored entry. The new real CLI fixture restores an older removal and a trashed import, recreates the pending catalogue after actual promotion, verifies read-only projection, rejects duplicated or altered entries and preserves the remaining undo. Restore, removal history, management, defaults, chat and port tests passed. Combined workspace exited 0 with 397 passed and 40 ignored. Clippy, schema, policy, language, formatting, cargo-deny and diff checks passed. CI added. Physical interruption, hosted CI and gates remain pending.
+
 ## 2.4/2.6 • Review local chat and gateway settings in the macOS gallery · 29 December 2026
 
 D567 adds Drives → Chat & gateway, both overrides and resets, stale review recovery and a guide. The original worker rejected the new requests. Four focused Rust tests, CLI history, port, default vault, clearing, gallery protocol and 11 Node tests passed. Bundled native tests covered withdrawal of consent, cancellation, stale refresh, invalid ports, saving and resetting both settings. They checked the exact config with comments and unchanged transcript bytes and modification time before separate deletion. Locked workspace exited 0 with 395 passed and 40 ignored. Formatting, Clippy, policy, schema, cargo-deny, language and diff checks passed. No server or real model started in the settings tests. Hosted CI, hardware and gates remain pending.

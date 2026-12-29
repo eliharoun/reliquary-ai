@@ -77,6 +77,7 @@ jobs:
           python3 -B tests/first_encounter.py
           python3 -B tests/check_history.py
           python3 -B tests/removal_history.py
+          python3 -B tests/restore_interrupted.py
           python3 -B tests/shrink.py
           python3 -B tests/backup.py
           python3 -B tests/default_vault.py

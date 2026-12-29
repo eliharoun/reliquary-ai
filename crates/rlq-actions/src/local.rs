@@ -1692,7 +1692,10 @@ impl Context {
                 file_limits::writer(&v)?;
                 let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
                 let check = disk::inspect(&v, &local, &d)?;
-                if check.observation != item.observation || !check.intact() {
+                if check.observation != item.observation
+                    || !check.intact()
+                    || info(&d, &v, Some(&local), item.original.location.clone())? != item.original
+                {
                     return Err(Fault::Changed);
                 }
                 (d, Some(v.id.to_string()), digest(item)?, 0)
@@ -3556,20 +3559,28 @@ impl Context {
         if !scan.intact()
             || scan.observation != item.observation
             || scan.pin.model.to_string() != item.original.id
+            || info(&dir, &v, Some(&local), item.original.location.clone())? != item.original
         {
             return Err(Fault::Damage);
         }
+        // A targeted restore may select an older entry or one created by
+        // undoing an import. Match the exact pending entry on either side
+        // of the rename, never the currently newest undo candidate.
+        let selected = if p.undo {
+            let mut candidates = c.trash.iter().enumerate().filter(|(_, t)| {
+                t.vault == key && (t.leaf == item.leaf || t.original.id == item.original.id)
+            });
+            let (idx, entry) = candidates.next().ok_or(Fault::Changed)?;
+            if candidates.next().is_some() || digest(entry)? != digest(&item)? {
+                return Err(Fault::Changed);
+            }
+            Some(idx)
+        } else {
+            None
+        };
         let undo_add = item.from_add;
         if p.undo == restored {
-            if restored {
-                let idx = c
-                    .trash
-                    .iter()
-                    .rposition(|t| !t.from_add && t.vault == key)
-                    .ok_or(Fault::Changed)?;
-                if c.trash.get(idx).is_none_or(|t| t.leaf != item.leaf) {
-                    return Err(Fault::Changed);
-                }
+            if let Some(idx) = selected {
                 c.trash.remove(idx);
                 known.models.push(item.original);
             } else {
