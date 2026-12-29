@@ -585,3 +585,43 @@ test('private cache review binds the original, target, signer, action and destin
   assert.equal(engineCacheMatches({...finish,destination:clear.destination},pending),false)
   assert.equal(engineCacheMatches({...finish,files:[{...files[0],path:'other'}]},pending),false)
 })
+
+import {runMatches} from '../desktop/run-check.mjs'
+
+test('offline readiness only displays results for the selected model, context and runtime', () => {
+  const model = 'id', drive = 'vault', signer = 'a'.repeat(64), version = 'v1.2.3'
+  const selection = {model,drive,context:4096}
+  const report = {model_id:model, status:'archive_only', execution:false, history:false}
+  const valid = (changes, fields = {}) => runMatches({vault_id:drive,report:{...report,...changes}},
+    {...selection,...fields})
+  for (const status of ['archive_only','incomplete','unsupported','too_large']) assert.ok(valid({status}))
+  for (const change of [{execution:true},{history:true},{model_id:'another'},{status:'ready'},
+    {status:'missing_runtime'},{status:'runtime_checks_pending'}]) assert.equal(valid(change),false)
+  assert.equal(valid({}, {drive:'other'}),false)
+  const inputs = {context:4096,weight_files:2,weight_bytes:800,inputs_sha256:signer,template_sha256:signer}
+  const eligible = {inputs,status:'missing_runtime'}
+  assert.ok(valid(eligible))
+  assert.equal(valid(eligible,{context:2048}),false)
+  assert.equal(valid({inputs}),false)
+  const runtime = {version,target:'macos-arm64-metal',signer,commit:'e'.repeat(40),pinned:true,
+    cache_verified:true,cache_copy_bytes:0,cache_peak_bytes:0,cache_space_sufficient:true,session_peak_bytes:4096,
+    local_space_sufficient:true,manifest_sha256:signer,source_manifest_sha256:signer,server_sha256:signer,
+    code_bytes:100,library_count:3,required_library_count:2,generated_text:false,
+    launch_authorized:false,loader_verified:false}
+  const match = {status:'runtime_checks_pending',inputs,runtime}
+  const checked = {key:'independent',version,signer}
+  assert.ok(valid(match,checked))
+  assert.equal(valid(match),false)
+  for (const change of [{signer:'c'.repeat(64)},{version:'v2.0.0'},{pinned:false},{target:'windows-x64-cpu'},
+    {launch_authorized:true},{loader_verified:true},{generated_text:true},{cache_copy_bytes:100},
+    {required_library_count:4},{source_manifest_sha256:'bad'}])
+    assert.equal(valid({...match,runtime:{...runtime,...change}},checked),false)
+  const previous_generation = {date:'2026-12-09',visible_tokens:18,measured_millitokens_per_second:5678,chat_passed:false}
+  assert.ok(valid({...match,runtime:{...runtime,generated_text:true,previous_generation}},checked))
+  const drive_read = {sample_bytes:268435456,bytes_per_second:50000000,below_threshold:true,
+    same_volume:false,copy_bytes:300000000,copy_peak_bytes:400000000,runtime_peak_bytes:4096,
+    required_local_bytes:400000000+4096+2**31,local_shortfall_bytes:0,local_space_sufficient:true}
+  assert.ok(valid({...match,drive_read},checked))
+  for (const change of [{below_threshold:false},{required_local_bytes:1},{runtime_peak_bytes:0},{local_shortfall_bytes:1}])
+    assert.equal(valid({...match,drive_read:{...drive_read,...change}},checked),false)
+})

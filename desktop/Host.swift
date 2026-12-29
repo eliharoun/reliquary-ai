@@ -50,6 +50,7 @@ func document() throws -> String {
     \(try read("desktop/packs.mjs"))
     \(try read("desktop/compare.mjs"))
     \(try read("desktop/readiness.mjs"))
+    \(try read("desktop/run-check.mjs"))
     \(try read("desktop/manage.mjs"))
     \(try read("desktop/tails.mjs"))
     \(try read("desktop/recovery.mjs"))
@@ -264,8 +265,13 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     var pickedPath: String?
     var selectedEngine: [String: String]?
     let runtimeSigner: String?
-    if ["enginefolder", "repairengine", "removeengine", "cacheengine"].contains(op) {
+    if ["enginefolder", "repairengine", "removeengine", "cacheengine"].contains(op) || (op == "runcheck" && request["key"] != nil) {
       var fields: Set<String> = ["op", "drive", "key", "version"]
+      if op == "runcheck" {
+        fields = ["op", "drive", "model", "key"]
+        if request["version"] != nil { fields.insert("version") }
+        if request["context"] != nil { fields.insert("context") }
+      }
       if op == "enginefolder" { fields.insert("selection") }
       if op == "removeengine" { fields.insert("retention") }
       if op == "cacheengine" { fields.formUnion(["target", "mode"]) }
@@ -396,7 +402,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     if ["cancel", "approve", "list"].contains(op) { folder = nil }
     var payload: [String: Any] = request
-    if ["fit", "shrink"].contains(op), let text = request["context"] {
+    if ["fit", "shrink", "runcheck"].contains(op), let text = request["context"] {
       guard let tokens = UInt64(text), tokens > 0, String(tokens) == text else {
         replyHandler(["error": "INVALID_INPUT"], nil)
         return
@@ -440,7 +446,8 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
               DispatchQueue.main.async {
                 self.busy = false
                 if let runtimeSigner, let plan = response["result"], response["error"] == nil {
-                  replyHandler(["result": ["plan": plan, "signer": runtimeSigner]], nil)
+                  let kind = op == "runcheck" ? "check" : "plan"
+                  replyHandler(["result": [kind: plan, "signer": runtimeSigner]], nil)
                 } else if edited && response["error"] == nil {
                   if let chosenEngine {
                     replyHandler(["result": chosenEngine], nil)

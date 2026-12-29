@@ -167,6 +167,23 @@ tasks:
     if picker and "RLQ_FIXTURE_PORT" not in env:
         from gallery_finish import cli, environment
 
+        if "RLQ_RUN_SMOKE" in env:
+            from provider_review import trial
+
+            sample = root / "signed-run"
+            sample.mkdir()
+            public_key, _ = trial(sample, generation=True)
+            offline = {**env, "RELIQUARY_HOME": str(sample / "state"), "RELIQUARY_OFFLINE": "1"}
+            report = subprocess.check_output(
+                ["target/debug/rlq", "--json", "--vault", sample / "vault", "run", "sample", "--dry-run"],
+                env=offline, timeout=45,
+            )
+            model_id = json.loads(report)["data"]["model_id"]
+            subprocess.run(
+                [str(root / "preview"), str(output), "--signed-run", model_id, public_key],
+                env=offline, timeout=60, check=True,
+            )
+
         if "RLQ_FINISH_SMOKE" in env:
             from gallery_finish import interrupted, moves_binary
 
@@ -229,6 +246,24 @@ tasks:
             ("recovery.export-tails", drive), ("recovery.discard-tails", drive),
         ]
 
+        def originals_snapshot(*trees):
+            return {
+                path: (path.stat().st_mtime_ns, path.stat().st_mode,
+                       sha256(path.read_bytes()).digest() if path.is_file() else None)
+                for tree in trees for path in tree.rglob("*")
+            }
+
+        from runtime_inventory import KEY, SIG, fixture as signed_runtime
+
+        before_run = originals_snapshot(fixture)
+        preview = cli(fixture, "run", model, "--dry-run")
+        assert preview["status"] == "archive_only" and not preview["history"] and not preview["execution"]
+        subprocess.run(
+            [str(root / "preview"), str(output), "--run-check", model, KEY],
+            env={**env, **environment(fixture)}, timeout=60, check=True,
+        )
+        assert originals_snapshot(fixture) == before_run
+
         fixture = root / "rescue"
         fixture.mkdir()
         drives = {
@@ -252,13 +287,6 @@ tasks:
                 for index in missing:
                     stream.seek(index * block)
                     stream.write(bytes(block))
-
-        def originals_snapshot(*trees):
-            return {
-                path: (path.stat().st_mtime_ns, path.stat().st_mode,
-                       sha256(path.read_bytes()).digest() if path.is_file() else None)
-                for tree in trees for path in tree.rglob("*")
-            }
 
         damaged_drives = [fixture / name for name in damage]
         before_rescue = originals_snapshot(*damaged_drives)
@@ -340,8 +368,6 @@ tasks:
         media.rename(fixture / "disconnected-media")
         verified = cli(fixture, "vault", "kits", "--verify-key", kit["key"], "--id", kit["id"])
         assert verified["recovery_kits"] == [expected]
-
-        from runtime_inventory import KEY, SIG, fixture as signed_runtime
 
         fixture = root / "runtime"
         fixture.mkdir()

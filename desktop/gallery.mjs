@@ -183,7 +183,7 @@ async function request(op, fields = {}, text = w.working, edit) {
         edit(reply)
         return
       }
-      if (edit && (op === 'removeengine' || op === 'engines' || op === 'checkengines' || op === 'emergency' || op === 'inspectsealed' ||
+      if (edit && (op === 'runcheck' || op === 'removeengine' || op === 'engines' || op === 'checkengines' || op === 'emergency' || op === 'inspectsealed' ||
         (op === 'copy' && fields.donors && reply.error !== 'NOT_ENOUGH_SPACE'))) {
         edit(reply)
         return
@@ -721,6 +721,7 @@ function details(m) {
     fact(w.fileCount, collection.evidence?.[m.id]?.files ?? w.unknown),
     fact(w.purpose, collection.evidence?.[m.id]?.purpose ?? w.unknown),
     fact(w.runs, w.untested),
+    m.confirmed ? button(w.runCheck, () => runCheckForm(m), 'link runCheck', 'arrow') : null,
     button(w.memoryFit, () => memoryReview(m), 'link memoryFit', 'arrow'),
     m.confirmed ? button(w.shrinkCheck, () => memoryReview(m, true), 'link shrinkCheck', 'arrow') : null,
     m.confirmed ? button(w.modelSettings, () => modelSettings(m), 'link') : null,

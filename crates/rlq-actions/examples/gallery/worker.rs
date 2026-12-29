@@ -15,11 +15,11 @@ fn picker_id(id: &str) -> bool {
     })
 }
 
-// Omission means ordinary copy. A malformed selection must never fall back to it.
-fn selected_text<'de, D: serde::Deserializer<'de>>(
+// Only omission may select defaults. Explicit null must not drop a donor or runtime pin.
+fn selected_value<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     input: D,
-) -> std::result::Result<Option<String>, D::Error> {
-    String::deserialize(input).map(Some)
+) -> std::result::Result<Option<T>, D::Error> {
+    T::deserialize(input).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -27,6 +27,16 @@ fn selected_text<'de, D: serde::Deserializer<'de>>(
 enum Request {
     List {
         drive: Option<String>,
+    },
+    Runcheck {
+        drive: String,
+        model: String,
+        #[serde(default, deserialize_with = "selected_value")]
+        context: Option<u64>,
+        #[serde(default, deserialize_with = "selected_value")]
+        key: Option<String>,
+        #[serde(default, deserialize_with = "selected_value")]
+        version: Option<String>,
     },
     Engines {
         drive: String,
@@ -290,9 +300,9 @@ enum Request {
     Copy {
         model: String,
         target: String,
-        #[serde(default, deserialize_with = "selected_text")]
+        #[serde(default, deserialize_with = "selected_value")]
         donor: Option<String>,
-        #[serde(default, deserialize_with = "selected_text")]
+        #[serde(default, deserialize_with = "selected_value")]
         donors: Option<String>,
     },
     Inspect {
@@ -487,6 +497,31 @@ impl Session {
         let candidates = std::mem::take(&mut self.candidates);
         let (cx, input) = match req {
             Request::List { drive } => return self.list(drive),
+            Request::Runcheck {
+                drive,
+                model,
+                context,
+                key,
+                version,
+            } => {
+                if !picker_id(&drive) || !picker_id(&model) {
+                    return Err(Fault::Invalid);
+                }
+                if self.selected.as_ref().ok_or(Fault::Missing)? != &drive {
+                    return Err(Fault::Changed);
+                }
+                let report = self.connected_context(&drive)?.desktop_run_check(
+                    &model,
+                    context,
+                    key.as_deref(),
+                    version.as_deref(),
+                )?;
+                self.connected_context(&drive)?;
+                if report.model_id != model || report.execution || report.history {
+                    return Err(Fault::Changed);
+                }
+                return Ok(json!({"vault_id":drive,"report":report}));
+            }
             Request::Engines { drive, key } => return self.engines(&drive, false, key.as_deref()),
             Request::Checkengines { drive, key } => {
                 return self.engines(&drive, true, key.as_deref());

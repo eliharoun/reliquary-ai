@@ -17,6 +17,7 @@ Use **Drives → Create a vault** to choose a parent folder and name a new vault
 - **Drives → Chat & gateway** lets you [choose whether to allow local chat saves and set the gateway port](../docs/guides/CLI.md#gateway-and-chat-settings) for this profile. Open a registered vault first. Changing either preference leaves saved chats intact.
 - **Drives → Manage** opens a vault’s controls. Open a connected vault to rename it or make it the default. Clear the default before forgetting or trashing it. Forgetting only disconnects the registration. Moving to Trash keeps the entire folder on that drive. Use **Manage** again to restore or permanently delete it. Keep the original profile and drive available.
 - **Drives → Manage → Memory fit settings** lets you [save, update or clear memory fit](../docs/guides/PLANNING.md#remember-or-clear-memory-fit) for the active vault. Each change needs approval and affects only the local profile.
+- **My models → Open a model → Check offline chat readiness** [checks the saved model](../docs/guides/RUNTIMES.md#check-the-runtime-for-a-model) at an optional context length. You can also check a signed runtime. This reads local files without starting the model or recording a chat.
 - **My models → Compare** opens a [private comparison preview](../docs/guides/PLANNING.md#preview-a-model-comparison) when the vault has at least two distinct models. Choose a local YAML file to check the response budget without starting a model.
 - **Drives → Manage → Local runtimes** [lists and verifies runtime files offline](../docs/guides/RUNTIMES.md#inspect-an-engine-inventory). Use [Add signed runtime](../docs/guides/RUNTIMES.md#store-an-independently-signed-runtime-set-offline) to store a bundle from a local folder. Choose [Check and repair runtime](../docs/guides/RUNTIMES.md#repair-a-stored-runtime-version) on a version to inspect damage and repair it with the original installation profile. Use [Manage private cache](../docs/guides/RUNTIMES.md#manage-private-runtime-copies) to prepare, verify or clear a copy on this computer. [Remove runtime…](../docs/guides/RUNTIMES.md#remove-an-installed-runtime) permanently removes one version after typed confirmation. Choose **Check GitHub release → Check online** for an anonymous metadata check. No runtime is downloaded or launched.
 - **Drives → Manage → Recovery kits** lets you [store and verify signed offline media](../docs/guides/RECOVERY.md#store-a-signed-offline-recovery-kit) using a separately obtained public key. No archive is extracted or executed.
@@ -67,6 +68,7 @@ python3 tests/gallery_donors.py
 python3 tests/gallery_emergency.py
 python3 tests/gallery_kits.py
 python3 tests/gallery_engines.py
+python3 tests/gallery_run.py
 python3 tests/gallery_install.py
 python3 tests/gallery_cache.py
 RLQ_FINISH_SMOKE=1 python3 tests/gallery-smoke.py "$(mktemp -d)/screens"
@@ -78,6 +80,16 @@ confirmation and the separate record-only action after the last unlink.
 The recovery tests combine damaged backups into a spare vault and restore a
 detached model into a private folder from a fresh profile. They compare the
 recovered bytes with the source fixture and check that originals stay unchanged.
+
+On Apple silicon, the optional signed model checks use a loopback HTTPS fixture and disposable runtime files. Build the test CLI separately, then check the worker and the window. Neither check launches a model.
+
+```sh
+cargo build --locked --offline --profile test -p rlq-cli -p rlq-source --features rlq-source/fixture-hub --bin rlq
+cp target/debug/rlq target/fixture-rlq
+cargo build --locked --offline -p rlq-cli
+python3 -B tests/gallery_run.py --runtime
+RLQ_RUN_SMOKE=1 RLQ_SMOKE_BUNDLE=1 python3 -B tests/gallery-smoke.py "$(mktemp -d)/screens"
+```
 
 The offline runtime tests use signed fixtures. The cache test uses Apple Clang and Swift to compile and sign temporary files without launching them. With Node and Python’s cryptography package installed, run `python3 -B tests/gallery_install.py --matrix` to test installation and offline repair of the standard and extended sets and two CUDA selections. Add `--interrupt` to stop disposable gallery workers after staging removal and test cleanup with some or no files left. To include an anonymous live check of public llama.cpp metadata, run `python3 -B tests/gallery_engines.py --live` or set `RLQ_RUNTIME_SMOKE=1` for the window test. The latter checks that cancelling the disclosure skips the release request.
 

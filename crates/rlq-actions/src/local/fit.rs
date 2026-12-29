@@ -220,6 +220,43 @@ impl Context {
         }
         self.inspect_run(selector, context, None)
     }
+    /// Offline gallery preview. A release pin selects a candidate only under
+    /// the separately supplied key. Neither input grants execution authority.
+    pub fn desktop_run_check(
+        &self,
+        model: &str,
+        context: Option<u64>,
+        key: Option<&str>,
+        pin: Option<&str>,
+    ) -> Result<RunCheck> {
+        if !self.offline_desktop() {
+            return Err(Fault::Restricted);
+        }
+        if records::id(model).is_err() || context == Some(0) || (key.is_none() && pin.is_some()) {
+            return Err(Fault::Invalid);
+        }
+        if let Some(key) = key {
+            Self::validate_runtime_key(key, pin)?;
+        }
+        let profile = Profile::capture(self)?;
+        let binding = profile.binding(self)?;
+        let report = self.inspect_run(model, context, key.map(|k| (k, pin)))?;
+        profile.verify(self, &binding)?;
+        if report.model_id != model {
+            return Err(Fault::Changed);
+        }
+        if report.execution
+            || report.history
+            || report
+                .runtime
+                .as_ref()
+                .is_some_and(|candidate| candidate.launch_authorized || candidate.loader_verified)
+        {
+            return Err(Fault::Restricted);
+        }
+        Ok(report)
+    }
+
     fn inspect_run(
         &self,
         selector: &str,
@@ -237,6 +274,7 @@ impl Context {
             return Err(Fault::Changed);
         }
         let bytes = model.total_bytes;
+        let expected = self.offline_desktop().then(|| model.clone());
         let (mut report, selection) = self.assess_inputs(&v, &dir, model, check, context)?;
         if let Some(speed) = rate
             && matches!(report.status, RunStatus::MissingRuntime)
@@ -278,6 +316,11 @@ impl Context {
         }
         if let Some(selection) = selection {
             self.verify_input(&v, &selection)?;
+        }
+        if let Some(expected) = expected
+            && info(&dir, &v, Some(&local), expected.location.clone())? != expected
+        {
+            return Err(Fault::Changed);
         }
         verify()?;
         Ok(report)

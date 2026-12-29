@@ -108,6 +108,7 @@ jobs:
           python3 -B tests/gallery_engines.py
           python3 -B tests/gallery_install.py
           python3 -B tests/gallery_cache.py
+          python3 -B tests/gallery_run.py
           RLQ_RETAINED_GALLERY_TEST=1 cargo test --offline --locked -p rlq-vault --lib disk::publish::tests::c01_c06_c07_c08_c16 -- --exact
           python3 -B tests/manage.py
       - name: Check gallery downloads against isolated HTTPS metadata

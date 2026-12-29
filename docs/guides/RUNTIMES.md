@@ -77,6 +77,16 @@ Use an independently verified public key. The first example reserves the additio
 
 ## Check the runtime for a model
 
+In the Mac app, open **My models**, select a model with confirmed identity and choose **Check offline chat readiness**.
+
+1. Leave **Context length in tokens** blank for the default, or enter the length you plan to use.
+2. To check a stored runtime, expand **Check a stored runtime too**. Enter the publisher’s Ed25519 public key from an independent source. Leave the version blank for automatic selection or enter an exact version such as `v1.2.3`. Never enter a private key.
+3. Choose **Check this model** and keep the drive connected. A full read can take a while. Use **Change selection** to try another context length or version.
+
+“Saved for preservation only” means the copy is an archive. A runtime cannot supply missing chat inputs. If the memory estimate is too high, try a shorter context or a smaller model. Without a key the app skips runtime verification. A match confirms the stored files only. The check runs offline, saves no trust or chat history and never starts the model. Any previous generation figures describe an earlier run.
+
+### From the command line
+
 Supply the inventory signer's public key through an independent channel. The second command limits inspection to one version.
 
 ```sh

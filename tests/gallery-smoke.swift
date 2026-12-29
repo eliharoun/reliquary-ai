@@ -388,6 +388,97 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--signed-run" {
+    check("""
+      await wait(()=>one('.tile'))
+      if(one('.tile').dataset.id!==modelID)throw Error('wrong signed run model')
+      click('.cover')
+      click('.runCheck')
+      await wait(()=>one('.runTokens'))
+      for(const [tag,expected] of [['','v1.10.0'],['v1.9.0','v1.9.0'],['v0.0.1',null]]){
+        one('.runTokens').value='512'
+        one('.runRuntimeOptions').open=true
+        one('.runKey').value=publicKey
+        one('.runVersion').value=tag
+        click('.runSubmit')
+        await wait(()=>one('.runResults'))
+        const report=one('.runResults').textContent
+        if(!report.includes(modelID)||one('dialog').textContent.includes(publicKey))
+          throw Error('incorrect signed report identity')
+        if(expected){
+          if(!report.includes(expected+' · macos-arm64-metal')||!report.includes('512')||
+             !report.includes('Startup and isolation checks remain pending')||
+             !report.includes(tag?'Checked the exact version':'Selected automatically'))
+            throw Error('incorrect runtime selection')
+          click('.runAdjust')
+          await wait(()=>one('.runTokens'))
+        }else if(!report.includes('No eligible runtime matched v0.0.1')||report.includes('macos-arm64-metal'))
+          throw Error('missing pin substituted')
+      }
+      """, arguments: ["modelID": CommandLine.arguments[3], "publicKey": CommandLine.arguments[4]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 0,
+          observedOperations == ["list", "runcheck", "runcheck", "runcheck"]
+        else { print(observedOperations); exit(10) }
+        print("Signed runtime selection in the offline window passed")
+        exit(0)
+    }
+    return
+  }
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--run-check" {
+    check("""
+      await wait(()=>one('.tile'))
+      if(one('.tile').dataset.id!==modelID)throw Error('wrong run check model')
+      click('.cover')
+      click('.runCheck')
+      await wait(()=>one('.runTokens'))
+      const set=(selector,value)=>{
+        one(selector).value=value
+        one(selector).dispatchEvent(new Event('input'))
+      }
+      const invalid=selector=>{
+        click('.runSubmit')
+        if(!one('.runError')?.textContent || one(selector).getAttribute('aria-invalid')!=='true' ||
+           one('.runResults'))throw Error('invalid run options accepted')
+      }
+      const review=async()=>{
+        click('.runSubmit')
+        await wait(()=>one('.runResults'))
+        if(one('.runStatus').textContent!=='Saved for preservation only.' ||
+           !one('.runResults').textContent.includes(modelID) || one('dialog').textContent.includes(publicKey))
+          throw Error('incorrect archive run report')
+      }
+      set('.runTokens','0')
+      invalid('.runTokens')
+      set('.runTokens','4294967296')
+      invalid('.runTokens')
+      set('.runTokens','')
+      await review()
+      click('.runAdjust')
+      await wait(()=>one('.runTokens'))
+      set('.runTokens','512')
+      one('.runRuntimeOptions').open=true
+      set('.runVersion','v1.2.3')
+      invalid('.runKey')
+      set('.runKey','incomplete')
+      invalid('.runKey')
+      set('.runKey',publicKey)
+      set('.runVersion','latest')
+      invalid('.runVersion')
+      set('.runVersion','v1.2.3')
+      await review()
+      """, arguments: ["modelID": CommandLine.arguments[3], "publicKey": CommandLine.arguments[4]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 0,
+          observedOperations == ["list", "runcheck", "runcheck"]
+        else { print(observedOperations); exit(10) }
+        print("Read-only offline run checks passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--tails" {
     check("""
       const expected=JSON.parse(expectedFiles)

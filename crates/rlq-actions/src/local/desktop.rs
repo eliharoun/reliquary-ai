@@ -940,3 +940,94 @@ pub fn desktop_repository(repo: &str, revision: &str) -> Result<serde_json::Valu
         "creator":crate::catalogue::Guide::load()?.creator(repo, commit), "files":files}),
     )
 }
+
+#[test]
+fn desktop_run_check_requires_exact_offline_selection_and_is_read_only() -> Result<()> {
+    let root = desktop_fixture()?;
+    let desktop = || Context::desktop(root.join("private"), root.join("vault"));
+    let home = Directory::absolute(&root.join("private"))?;
+    Directory::absolute(&root)?
+        .mkdir("sample")?
+        .put_new("file.bin", b"abc")?;
+    let add = DesktopReview::prepare(
+        desktop()?,
+        Input::Add {
+            name: "sample".into(),
+            source: root
+                .join("sample")
+                .into_os_string()
+                .into_string()
+                .map_err(|_| Fault::Invalid)?,
+            kind: "folder".into(),
+            item: None,
+        },
+    )?;
+    let hash = add.plan().plan_hash.clone();
+    let id = add.approve(&hash, |_| {})?.model_id.ok_or(Fault::Missing)?;
+    let cx = desktop()?;
+    let cli = Context::new(root.join("private"), root.join("vault"), true)?;
+    let before = home.entries()?;
+    let generation = cx.open()?.generation(&cx.vault)?;
+    let mut online = desktop()?;
+    online.offline = false;
+    for invalid in [&cli, &online] {
+        assert!(matches!(
+            invalid.desktop_run_check(&id, None, None, None),
+            Err(Fault::Restricted)
+        ));
+    }
+    for invalid in [
+        "sample",
+        "",
+        "018f7c60-2222-7777-9999-11111111111A",
+        "../other",
+    ] {
+        assert!(matches!(
+            cx.desktop_run_check(invalid, None, None, None),
+            Err(Fault::Invalid)
+        ));
+    }
+    let key = "ed25519:rpiELS7o7vDCYbcic0caIWZD51vd/p6rpl64r3lPjjc=";
+    let pin = "v1.2.3";
+    assert!(matches!(
+        cx.desktop_run_check(&id, Some(0), Some(key), None),
+        Err(Fault::Invalid)
+    ));
+    assert!(matches!(
+        cx.desktop_run_check(&id, None, None, Some(pin)),
+        Err(Fault::Invalid)
+    ));
+    assert!(matches!(
+        cx.desktop_run_check(&id, None, Some(key), Some("latest")),
+        Err(Fault::Invalid)
+    ));
+    assert!(matches!(
+        cx.desktop_run_check(&id, None, Some("bad"), None),
+        Err(Fault::UnknownIdentity)
+    ));
+    assert!(matches!(
+        cx.desktop_run_check(&Uuid::now_v7().to_string(), None, None, None),
+        Err(Fault::Missing)
+    ));
+    let expected =
+        serde_json::to_value(cli.run_check("sample", None)?).map_err(|_| Fault::Invalid)?;
+    for (key, version) in [(None, None), (Some(key), None), (Some(key), Some(pin))] {
+        let row = cx.desktop_run_check(&id, Some(2048), key, version)?;
+        assert_eq!(row.model_id, id);
+        assert!(matches!(row.status, RunStatus::ArchiveOnly));
+        assert!(!row.execution && !row.history && row.runtime.is_none());
+        assert_eq!(
+            serde_json::to_value(&row).map_err(|_| Fault::Invalid)?,
+            expected
+        );
+    }
+    generation.verify()?;
+    assert_eq!(home.entries()?, before);
+    let (_, dir, _) = cx.resolve(&id)?;
+    dir.child("files")?.put_new("unexpected", b"changed")?;
+    assert!(matches!(
+        cx.desktop_run_check(&id, None, None, None),
+        Err(Fault::Damage)
+    ));
+    std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
+}

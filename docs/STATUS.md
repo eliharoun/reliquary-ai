@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Check a saved model for offline chat readiness in the Mac gallery · 29 December 2026
+
+D585 adds the gallery action, guide and macOS worker CI check. On Apple silicon the archive and signed fixtures matched CLI previews. Wrong keys, replaced vaults, damage, stale approvals and invalid options failed closed. Native window tests passed both the archive flow and signed automatic, pinned and unavailable selections. No model ran. Gallery and runtime inventory checks and 32 Node tests passed. Locked workspace exited 0 with 417 passed and 40 ignored. Formatting, Clippy, schema, policy, language, cargo-deny and diff checks passed. Hosted CI, production runtime trust, real generation, native qualification and all gates remain pending.
+
 ## 2.3 • Check independent runtime approval and model trust before staging · 29 December 2026
 
 D584 updates the private Unix watcher, signed runtime selection, tests and runtime guide. On Apple silicon four approval tests and the signed generation handoff passed including denial propagation, changed signatures, byte-identical model pin replacement and no execution of the selected payload. Offline signature contract, process supervision, all 19 socket policy tests and provider runtime selection passed. The isolation harness reported partial protection with full DNS coverage untested. Gateway engine checks compiled for Intel macOS, x64 Linux and arm64 Linux. Locked workspace exited 0 with 416 passed and 40 ignored. Formatting, Clippy including gateway, schema, policy, language, cargo-deny and diff checks passed. Production release trust, positive publisher control, native loader and isolation qualification, live generation, hosted CI and acceptance gates remain pending.
