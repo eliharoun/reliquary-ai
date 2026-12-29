@@ -96,6 +96,29 @@ They cannot establish the descriptor for this command.
 
 ## Preserve extra bytes before recovery
 
+### In the Mac app
+
+1. Open **My models**, select the affected model and choose **Check files**.
+   If the signed record confirms that files are longer than expected, choose
+   **Choose a folder to save extra bytes**.
+2. Pick a private folder outside the vault and the Reliquary AI profile.
+   Check the destination, filenames, extra byte counts and SHA-256 values.
+   Select the consent checkbox and choose **Save extra bytes**. The app
+   creates a new `extra-MODEL_ID` folder. It leaves the model unchanged.
+3. Keep the exported files private. The numbered files contain unverified
+   data. Never run them. Use `tails.json` to match each file to its original
+   path, byte offset and checksum.
+4. If you want to remove those bytes, run **Check files** again and choose
+   **Review removal of extra bytes**. Compare the review with your export.
+   Only proceed if they match. Enter the full model ID and choose
+   **Permanently remove extra bytes**.
+
+Reliquary AI verifies the data it will keep before shortening any file.
+If verification fails, keep the originals and recover from a separate copy.
+If removal is interrupted, check the model again before retrying.
+
+### In the terminal
+
 If a full check reports extra bytes, keep the originals. Preview a private
 export outside the vault and Reliquary AI home. Choose a new folder under a
 private directory you control.

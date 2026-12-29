@@ -137,6 +137,13 @@ enum Request {
     Discardrepair {
         job: String,
     },
+    Exporttails {
+        model: String,
+        folder: String,
+    },
+    Discardtails {
+        model: String,
+    },
     Finishdeletion {
         model: String,
     },
@@ -635,6 +642,19 @@ impl Session {
                 return self.present(DesktopReview::purge(
                     self.current()?,
                     Input::DiscardRepair { job },
+                )?);
+            }
+            Request::Exporttails { model, folder } => {
+                return self.present(DesktopReview::export_tails(
+                    self.current()?,
+                    model,
+                    folder.into(),
+                )?);
+            }
+            Request::Discardtails { model } => {
+                return self.present(DesktopReview::purge(
+                    self.current()?,
+                    Input::DiscardTails { model },
                 )?);
             }
             Request::Finishdeletion { model } => {

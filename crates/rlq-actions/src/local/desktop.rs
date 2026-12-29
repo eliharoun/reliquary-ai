@@ -210,6 +210,23 @@ impl DesktopReview {
         Ok(Self { context, plan })
     }
 
+    pub fn export_tails(context: Context, model: String, folder: PathBuf) -> Result<Self> {
+        if !context.offline_desktop() {
+            return Err(Fault::Restricted);
+        }
+        let id = records::id(&model).map_err(|_| Fault::Invalid)?;
+        let to = folder
+            .join(format!("extra-{id}"))
+            .into_os_string()
+            .into_string()
+            .map_err(|_| Fault::Invalid)?;
+        let plan = context.plan(Input::ExportTails { model, to })?;
+        if !plan.is_desktop_tails() {
+            return Err(Fault::Restricted);
+        }
+        Ok(Self { context, plan })
+    }
+
     pub fn purge(context: Context, input: Input) -> Result<Self> {
         if context.caller != "desktop"
             || !context.offline
@@ -219,6 +236,7 @@ impl DesktopReview {
                 Input::PurgeVault { .. }
                     | Input::EmptyTrash { model: Some(_) }
                     | Input::FinishDeletion { .. }
+                    | Input::DiscardTails { .. }
                     | Input::DiscardRepair { .. }
             )
         {
@@ -230,6 +248,7 @@ impl DesktopReview {
             || plan.execution
             || plan.disclosure
             || plan.trust_change
+            || matches!(&plan.input, Input::DiscardTails {model} if plan.confirmation()? != model)
             || matches!(&plan.input, Input::DiscardRepair {job} | Input::FinishDeletion { model: job } if plan.confirmation()? != job)
             || matches!(&plan.input,Input::EmptyTrash{model:Some(m)} if plan.deletions.len()!=1 || plan.confirmation()?!=m)
         {
@@ -403,12 +422,16 @@ impl DesktopReview {
             Some(destination) if matches!(p.input, Input::Export { .. }) => {
                 Approval::desktop_export(p, destination)?
             }
+            Some(destination) if matches!(p.input, Input::ExportTails { .. }) => {
+                Approval::desktop_tails(p, destination)?
+            }
             Some(text)
                 if matches!(
                     p.input,
                     Input::PurgeVault { .. }
                         | Input::EmptyTrash { model: Some(_) }
                         | Input::FinishDeletion { .. }
+                        | Input::DiscardTails { .. }
                         | Input::DiscardRepair { .. }
                 ) =>
             {
@@ -477,6 +500,13 @@ fn preview_rejects_other_principals_and_effects_before_planning() -> Result<()> 
             index: true,
         },
         Input::ClearHistory,
+        Input::ExportTails {
+            model: Uuid::now_v7().to_string(),
+            to: "forged".into(),
+        },
+        Input::DiscardTails {
+            model: Uuid::now_v7().to_string(),
+        },
         Input::FinishDeletion {
             model: Uuid::now_v7().to_string(),
         },
@@ -522,6 +552,77 @@ fn desktop_fixture() -> Result<PathBuf> {
     let hash = create.plan().plan_hash.clone();
     create.approve(&hash, |_| {})?;
     Ok(root)
+}
+
+#[test]
+fn extra_bytes_require_distinct_exact_approvals() -> Result<()> {
+    let root = desktop_fixture()?;
+    let desktop = || Context::desktop(root.join("private"), root.join("vault"));
+    let model = Uuid::now_v7().to_string();
+    let mut online = desktop()?;
+    online.offline = false;
+    assert!(matches!(
+        DesktopReview::export_tails(online, model.clone(), root.clone()),
+        Err(Fault::Restricted)
+    ));
+    assert!(matches!(
+        DesktopReview::export_tails(desktop()?, "sample".into(), root.clone()),
+        Err(Fault::Invalid)
+    ));
+    let mut plan = desktop()?.plan(Input::Register)?;
+    let to = root
+        .join(format!("extra-{model}"))
+        .into_os_string()
+        .into_string()
+        .map_err(|_| Fault::Invalid)?;
+    plan.input = Input::ExportTails {
+        model: model.clone(),
+        to: to.clone(),
+    };
+    plan.destination.clone_from(&to);
+    plan.files.push(Selection {
+        path: "files/data".into(),
+        size: 3,
+        sha256: records::digest(b"abc"),
+    });
+    plan.effect = Effect::Costly;
+    plan.copy_bytes = 256;
+    plan.disclosure = true;
+    assert!(matches!(Approval::desktop(&plan), Err(Fault::Restricted)));
+    assert!(matches!(
+        Approval::desktop_tails(&plan, &model),
+        Err(Fault::Restricted)
+    ));
+    Approval::desktop_tails(&plan, &to)?;
+    plan.execution = true;
+    assert!(matches!(
+        Approval::desktop_tails(&plan, &to),
+        Err(Fault::Restricted)
+    ));
+    plan.execution = false;
+    plan.input = Input::DiscardTails {
+        model: model.clone(),
+    };
+    plan.destination = "VAULT".into();
+    plan.effect = Effect::Permanent;
+    plan.permanent = true;
+    plan.copy_bytes = 0;
+    assert!(matches!(
+        Approval::permanent(&plan, &model),
+        Err(Fault::Invalid)
+    ));
+    plan.disclosure = false;
+    assert!(matches!(
+        Approval::permanent(&plan, &to),
+        Err(Fault::Invalid)
+    ));
+    Approval::permanent(&plan, &model)?;
+    plan.files.clear();
+    assert!(matches!(
+        Approval::permanent(&plan, &model),
+        Err(Fault::Invalid)
+    ));
+    std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
 }
 
 #[test]

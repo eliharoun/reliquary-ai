@@ -756,6 +756,7 @@ async function inspect(m) {
   const result = await request('inspect', { model: m.id }, w.ready)
   if (!result) return
   const { issue, scan } = result
+  const extra = canReviewTails(scan, active.id, m)
   const files = scan.affected_files.map((file) => fact(w['file_' + file.reason], file.path))
   const more = files.slice(3)
   sheet(
@@ -772,13 +773,13 @@ async function inspect(m) {
     scan.unexpected_files ? warning(w.unexpectedFiles) : null,
     raw(w.technical, scan),
     issue ? el('p', '', w.readOnlyCheck) : null,
-    issue ? el('p', '', scan.repair_candidate ? w.repairRisk : w.noRepair) : null,
+    extra ? tailOptions(m) : issue ? el('p', '', scan.repair_candidate ? w.repairRisk : w.noRepair) : null,
     button(w.verify, () => destinations(m, 'verify'), 'link'),
     m.confirmed ? button(w.evidence, () => exportRecords(m), 'link exportRecords') : null,
     issue ? button(w.restore, () => destinations(m, 'donor'), 'link') : null,
     actions(
       close(),
-      scan.repair_candidate
+      !extra && scan.repair_candidate
         ? primary(w.reviewRepair, () => plan('repair', { model: m.id }, m))
         : null,
     ),

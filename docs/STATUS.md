@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.5 • Save and remove extra file bytes from the Mac recovery report · 29 December 2026
+
+D574 adds Check files actions, a recovery guide and CI. The previous worker rejected exporttails. Initial fixture tests hit the 2 GiB reserve. After cleaning generated debug outputs all nine desktop Rust tests passed. The CLI and worker tested six files, hashes, changed bytes and output parents, approval reuse, locking, bad retained data and final integrity. Native Mac tests exported and removed two suffixes, checked cancellation, consent withdrawal, wrong ID, exact manifest and exported bytes, original preservation and a full check. Gallery, interrupted deletion and 16 Node tests passed. Locked workspace exited 0 with 404 passed and 40 ignored. Formatting, Clippy including a no-default-feature MSVC actions cross-check, policy, language, schema, cargo-deny and diff checks passed. Native Windows, hosted CI, physical failures and gates remain pending.
+
 ## 1.8 • Review and finish interrupted model deletions in the Mac gallery · 29 December 2026
 
 D573 adds My models → Unfinished operations → Review interrupted deletion, library instructions and CI coverage. Before enablement desktop review returned Restricted. Five move tests and eight desktop tests passed. Real disposable child exits before and after retirement and after final unlink verified CLI and desktop interoperability. Worker tests covered empty staging, wrong vault, replay, cancellation, stale inventory, replacement, signed ticket and source preservation. Both native window cases passed, including record-only cleanup. Gallery protocol, history, undo, management, removal, 15 Node tests and locked workspace exited 0 with 403 workspace tests passed and 40 ignored. Clippy, formatting, schema, language, policy, cargo-deny and diff checks passed. Hosted CI, physical interruption, Windows writes and acceptance gates remain pending.

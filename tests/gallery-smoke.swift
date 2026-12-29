@@ -7,7 +7,7 @@ func smoke(_ host: Host) {
   else { exit(6) }
   let web = host.web!
   let dir = URL(fileURLWithPath: CommandLine.arguments[1])
-  func check(_ body: String, _ next: @escaping () -> Void) {
+  func check(_ body: String, arguments: [String: Any] = [:], _ next: @escaping () -> Void) {
     web.callAsyncJavaScript(
       """
       window.onunhandledrejection=e=>window.smokeIssue=String(e.reason)
@@ -30,7 +30,7 @@ func smoke(_ host: Host) {
       }
       \(body)
       return true
-      """, arguments: [:], in: nil, in: .page
+      """, arguments: arguments, in: nil, in: .page
     ) { result in
       switch result {
       case .success: next()
@@ -383,6 +383,67 @@ func smoke(_ host: Host) {
         host.process.waitUntilExit()
         guard host.process.terminationStatus == 0 else { exit(4) }
         print("Interrupted deletion review passed, record only = \(absent)")
+        exit(0)
+    }
+    return
+  }
+  if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--tails" {
+    check("""
+      const expected=JSON.parse(expectedFiles)
+      const inspect=async()=>{
+        await wait(()=>one('.tile'))
+        if(one('.tile').dataset.id!==modelID)throw Error('wrong recovery target')
+        click('.cover')
+        click('dialog .primary')
+        await wait(()=>one('dialog[open] details'))
+      }
+      const review=async exporting=>{
+        await inspect()
+        if(!one('.exportTails') || !one('.discardTails'))throw Error('extra file actions missing')
+        click(exporting?'.exportTails':'.discardTails')
+        await wait(()=>one('.confirmAction'))
+        const rows=Array.from(document.querySelectorAll('dialog .tailFile'),
+          row=>Array.from(row.querySelectorAll('bdi'),item=>item.textContent))
+        if(rows.length!==expected.length || !expected.every(file=>rows.some(values=>
+            values.includes(file.path) && values.includes(String(file.size)) && values.includes(file.sha256))))
+          throw Error('incomplete extra byte review')
+        if(one('dialog').textContent.includes('private-sentinel'))throw Error('raw extra bytes displayed')
+        if(!one('.confirmAction').disabled)throw Error('implicit recovery approval')
+        if(exporting){
+          if(one('.confirmation') || one('.tailConsent').checked)throw Error('implicit export consent')
+          click('.tailConsent')
+          if(one('.confirmAction').disabled)throw Error('export consent ignored')
+          click('.tailConsent')
+          if(!one('.confirmAction').disabled)throw Error('withdrawn export consent ignored')
+          click('.tailConsent')
+        }else{
+          if(one('.tailConsent') || !one('dialog').innerText.includes(modelID))throw Error('missing discard target')
+          const type=value=>{
+            one('.confirmation').value=value
+            one('.confirmation').dispatchEvent(new Event('input'))
+          }
+          type(modelID+'x')
+          if(!one('.confirmAction').disabled)throw Error('wrong discard target')
+          type(modelID)
+        }
+        if(one('.confirmAction').disabled)throw Error('valid recovery approval rejected')
+      }
+      for(const exporting of [true,false]){
+        await review(exporting)
+        click('dialog .actions button:first-child')
+        await wait(()=>!one('dialog[open]'))
+        await review(exporting)
+        click('.confirmAction')
+        await done()
+      }
+      await inspect()
+      if(!one('dialog .success') || one('.exportTails') || one('.discardTails'))
+        throw Error('model still needs extra byte recovery')
+      """, arguments: ["modelID": CommandLine.arguments[3], "expectedFiles": CommandLine.arguments[5]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 2 else { exit(4) }
+        print("Extra byte export and discard checks passed")
         exit(0)
     }
     return
@@ -1008,6 +1069,9 @@ host.pickPack = {
 }
 host.pick = {
   picks += 1
+  if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--tails" {
+    return CommandLine.arguments[4]
+  }
   guard CommandLine.arguments.count == 3 else { return nil }
   let source = URL(fileURLWithPath: CommandLine.arguments[2])
   let parent = source.deletingLastPathComponent()

@@ -251,3 +251,34 @@ test('interrupted deletion distinguishes staged files, empty folders and local r
     { offline: false }, { network: true }, { execution: true }, { disclosure: true }, { trust_change: true },
   ]) assert.equal(kind(extra), null)
 })
+
+import { tailReviewMatches, canReviewTails } from '../desktop/tails.mjs'
+test('extra bytes need the original confirmed model and separate export or discard approval', () => {
+  const model = { id: 'model', confirmed: true }
+  const scan = { vault_id: 'drive', model, long_files: 1, altered: false }
+  assert.ok(canReviewTails(scan, 'drive', model))
+  for (const change of [{ altered: true }, { long_files: 0 }, { vault_id: 'other' },
+    { model: { ...model, confirmed: false } }, { model: { ...model, id: 'other' } }])
+    assert.ok(!canReviewTails({ ...scan, ...change }, 'drive', model))
+  const destination = '/private/output/extra-model'
+  const write = {
+    input: { action: 'export_tails', model: model.id, to: destination }, destination,
+    caller: 'desktop', vault_id: 'drive', effect: 'costly', disclosure: true, permanent: false,
+    offline: true, execution: false, trust_change: false, network: false,
+    files: [{ path: 'files/data', size: 1, sha256: 'a'.repeat(64) }],
+  }
+  const cut = { ...write, input: { action: 'discard_tails', model: model.id },
+    destination: 'VAULT', effect: 'permanent', permanent: true, disclosure: false }
+  const match = (plan, folder) => tailReviewMatches(plan, 'drive', model.id, folder)
+  assert.ok(match(write, '/private/output'))
+  assert.ok(match(cut, null))
+  assert.ok(!match(write, null))
+  assert.ok(!match(cut, '/private/output'))
+  assert.ok(!match(write, '/other'))
+  for (const change of [{ network: true }, { offline: false }, { caller: 'cli' },
+    { execution: true }, { trust_change: true }, { files: [] }, { vault_id: 'other' },
+    { destination: '/other' }, { input: { ...cut.input, model: 'other' } }]) {
+    assert.ok(!match({ ...cut, ...change }, null))
+    assert.ok(!match({ ...write, ...change }, '/private/output'))
+  }
+})

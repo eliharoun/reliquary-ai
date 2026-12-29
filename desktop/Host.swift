@@ -50,6 +50,7 @@ func document() throws -> String {
     \(try read("desktop/compare.mjs"))
     \(try read("desktop/readiness.mjs"))
     \(try read("desktop/manage.mjs"))
+    \(try read("desktop/tails.mjs"))
     \(try read("desktop/history.mjs"))
     \(try read("desktop/undo.mjs"))
     \(try read("desktop/preferences.mjs"))
@@ -224,13 +225,13 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       replyHandler(["result": folder ?? ""], nil)
       return
     }
-    if ["register", "save", "create", "discoverfolder", "evidence", "verifyrecords", "packexport"].contains(op) {
+    if ["register", "save", "create", "discoverfolder", "evidence", "verifyrecords", "packexport", "exporttails"].contains(op) {
       guard let chosen = folder else {
         replyHandler(nil, "INVALID_INPUT")
         return
       }
       request["folder"] = chosen
-      if ["evidence", "verifyrecords", "packexport"].contains(op) { folder = nil }
+      if ["evidence", "verifyrecords", "packexport", "exporttails"].contains(op) { folder = nil }
       if op == "discoverfolder" {
         request["op"] = "discover"
         folder = nil

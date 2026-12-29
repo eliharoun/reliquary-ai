@@ -20,6 +20,7 @@ Use **Drives → Create a vault** to choose a parent folder and name a new vault
 - **My models → Compare** opens a [private comparison preview](../docs/guides/PLANNING.md#preview-a-model-comparison) when the vault has at least two distinct models. Choose a local YAML file to check the response budget without starting a model.
 - **Drives → Manage → View history** shows [saved model checks and vault activity](../docs/guides/BACKUPS.md#check-history-while-a-drive-is-offline) from this computer, even when the drive is disconnected.
 - **My models → Unfinished operations** lets you [review an interrupted permanent deletion](../docs/guides/LIBRARY.md#finish-an-interrupted-deletion-on-mac). You need the original profile and the full model ID.
+- **My models → select a model → Check files** lets you [save extra bytes before recovery](../docs/guides/RECOVERY.md#preserve-extra-bytes-before-recovery). Removing those bytes requires a separate review and the full model ID.
 - **Drives → Agent jobs** shows [verified job progress across connected vaults](../docs/guides/INTEGRATIONS.md#local-mcp-inspection-and-offline-jobs). Stopping work requires the displayed job ID. New agent plans still require separate approval.
 - **Drives → Saved chats** reviews clearing saved history across all vaults on this computer. It requires the confirmation ID. Vault removal leaves saved chats alone.
 - **My models → select a model** to rename it locally, edit backup priority or copy goal, or move that copy to Trash. Open **Model Trash** on the same drive to restore or permanently delete the selected copy. A permanent review shows the ID you must enter. Cancel to leave the files alone.
@@ -58,6 +59,7 @@ cargo build --locked -p rlq-actions --example gallery --features https
 node --test tests/gallery.mjs
 python3 tests/gallery.py
 python3 tests/gallery_finish.py
+python3 tests/gallery_tails.py
 RLQ_FINISH_SMOKE=1 python3 tests/gallery-smoke.py "$(mktemp -d)/screens"
 ```
 

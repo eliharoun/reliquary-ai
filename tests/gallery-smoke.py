@@ -1,5 +1,6 @@
 """Compile and drive the actual macOS window against a small disposable library or a 108-model demo."""
 
+from hashlib import sha256
 from pathlib import Path
 import os
 import subprocess
@@ -73,7 +74,6 @@ with tempfile.TemporaryDirectory() as tmp:
         if "RLQ_FIXTURE_PORT" in env:
             from shrink import gguf
             from https_gate import REPO, REV
-            from hashlib import sha256
 
             payload = b"desktop source"
             (root / "example.toml").write_text(f"""
@@ -160,8 +160,10 @@ tasks:
         check=True,
     )
     if picker and "RLQ_FIXTURE_PORT" not in env:
+        from gallery_finish import cli, environment
+
         if "RLQ_FINISH_SMOKE" in env:
-            from gallery_finish import environment, interrupted, moves_binary
+            from gallery_finish import interrupted, moves_binary
 
             moves = moves_binary()
             for phase in ("delete-retired", "delete-finished"):
@@ -177,6 +179,51 @@ tasks:
                 state = json.loads((fixture / "local/drives.json").read_bytes())
                 assert not state.get("model_removals")
                 assert state["history"][-1][1:] == ["trash.finish", drive]
+
+        fixture = root / "tails"
+        fixture.mkdir()
+        source = fixture / "sample"
+        source.mkdir()
+        parent = fixture / "exports"
+        parent.mkdir(mode=0o700)
+        originals = {"weights.bin": b"signed prefix" * 1024, "empty": b""}
+        for name, data in originals.items():
+            (source / name).write_bytes(data)
+        drive = cli(fixture, "vault", "create", "--yes")["vault_id"]
+        model = cli(fixture, "add", source, "--yes")["model_id"]
+        archive, = (fixture / "vault/models/sample").iterdir()
+        tails = {"files/weights.bin": b"private-sentinel", "files/empty": bytes(range(17))}
+        rows = []
+        for name, extra in tails.items():
+            with (archive / name).open("ab") as file:
+                file.write(extra)
+            rows.append(dict(path=name, size=len(extra), sha256=sha256(extra).hexdigest()))
+        subprocess.run(
+            [str(root / "preview"), str(output), "--tails", model, str(parent), json.dumps(rows)],
+            env={**env, **environment(fixture)}, timeout=60, check=True,
+        )
+        exported, = parent.iterdir()
+        assert exported == parent / f"extra-{model}"
+        manifest = json.loads((exported / "tails.json").read_bytes())
+        assert len(manifest) == len(tails) and {row["path"] for row in manifest} == set(tails)
+        assert {item.name for item in exported.iterdir()} == {
+            "tails.json", "tail-000001.bin", "tail-000002.bin",
+        }
+        for row in manifest:
+            extra = tails[row["path"]]
+            assert row["offset"] == len(originals[Path(row["path"]).name])
+            assert row["size"] == len(extra) and row["sha256"] == sha256(extra).hexdigest()
+            blob = exported / row["file"]
+            assert blob.parent == exported and blob.stat().st_mode & 0o177 == 0
+            assert blob.read_bytes() == extra
+        for name, data in originals.items():
+            assert (archive / "files" / name).read_bytes() == (source / name).read_bytes() == data
+        assert cli(fixture, "check", model, "--no-repair")["intact"]
+        log = json.loads((fixture / "local/drives.json").read_bytes())["history"]
+        assert [(action, vault) for _, action, vault in log if action.endswith("-tails")] == [
+            ("recovery.export-tails", drive), ("recovery.discard-tails", drive),
+        ]
+
         # A fresh process must be able to read remembered history with no mounted vault.
         catalogue = root / "home" / "drives.json"
         before = catalogue.read_bytes()

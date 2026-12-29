@@ -1299,15 +1299,7 @@ impl Context {
                 effect = Effect::Permanent;
                 let (v, d, c, tails) = self.tail_discard(model)?;
                 file_limits::writer(&v)?;
-                files = tails
-                    .items()
-                    .iter()
-                    .map(|t| Selection {
-                        path: t.path.clone(),
-                        size: t.size,
-                        sha256: t.sha256.clone(),
-                    })
-                    .collect();
+                files = tail_files(&tails);
                 (
                     d,
                     Some(v.id.to_string()),
@@ -1327,15 +1319,7 @@ impl Context {
                     .sizes()
                     .try_fold(0u64, |n, b| n.checked_add(b))
                     .ok_or(Fault::Invalid)?;
-                files = tails
-                    .items()
-                    .iter()
-                    .map(|t| Selection {
-                        path: t.path.clone(),
-                        size: t.size,
-                        sha256: t.sha256.clone(),
-                    })
-                    .collect();
+                files = tail_files(&tails);
                 (
                     dest,
                     Some(v.id.to_string()),
@@ -1817,6 +1801,7 @@ impl Context {
                 | Input::ClearFit
                 | Input::RememberFit => "RELIQUARY_HOME/drives.json".into(),
                 Input::DiscardRepair { job } => format!("VAULT/.reliquary/staging/{job}"),
+                Input::DiscardTails { .. } if self.offline_desktop() => "VAULT".into(),
                 Input::Adopt { .. } => self.home.to_str().ok_or(Fault::Invalid)?.into(),
                 Input::TrashVault { .. }
                 | Input::RestoreVault { .. }
@@ -3061,7 +3046,12 @@ impl Context {
             }
             Input::DiscardTails { model } => {
                 let (v, d, c, tails) = self.tail_discard(model)?;
-                if p.baseline != bound(digest(&(&c.pin.record, &c.observation, tails.items()))?)?
+                if !p.permanent
+                    || p.effect != Effect::Permanent
+                    || p.confirmation()? != model
+                    || p.files != tail_files(&tails)
+                    || p.baseline
+                        != bound(digest(&(&c.pin.record, &c.observation, tails.items()))?)?
                     || p.vault_id != Some(v.id.to_string())
                     || d.identity().device != p.device
                     || d.identity().inode != p.directory
@@ -3081,19 +3071,27 @@ impl Context {
             }
             Input::ExportTails { model, to } => {
                 let (v, d, m, c, dest, tails) = self.tail_export(model, to)?;
-                if bound(digest(&(
-                    m,
-                    &c.observation,
-                    d.identity().inode,
-                    tails.items(),
-                ))?)?
-                    != p.baseline
+                if (self.offline_desktop() && !p.is_desktop_tails())
+                    || p.files != tail_files(&tails)
+                    || p.destination != *to
+                    || !p.disclosure
+                    || bound(digest(&(
+                        m,
+                        &c.observation,
+                        d.identity().inode,
+                        tails.items(),
+                    ))?)?
+                        != p.baseline
                     || p.device != dest.identity().device
                     || p.directory != dest.identity().inode
                     || p.vault_id != Some(v.id.to_string())
                 {
                     return Err(Fault::Changed);
                 }
+                if Timestamp::now().as_second() >= p.expires_at {
+                    return Err(Fault::Expired);
+                }
+                verify_profile()?;
                 tails.export(
                     (&v, &self.vault),
                     &d,
@@ -3605,8 +3603,11 @@ impl Context {
         v.unchanged()?;
         Ok(c)
     }
+    fn offline_desktop(&self) -> bool {
+        self.caller == "desktop" && self.offline && self.kit.is_none()
+    }
     fn can_finish_deletion(&self) -> bool {
-        self.caller == "cli" || (self.caller == "desktop" && self.offline && self.kit.is_none())
+        self.caller == "cli" || self.offline_desktop()
     }
     fn raw_catalogue(&self) -> Result<Catalogue> {
         match self.local(false)? {
@@ -3643,7 +3644,7 @@ impl Context {
         Ok(other)
     }
     fn tail_discard(&self, model: &str) -> Result<(Vault, Directory, Check, disk::Tails)> {
-        if self.caller != "cli" || records::id(model).is_err() {
+        if (self.caller != "cli" && !self.offline_desktop()) || records::id(model).is_err() {
             return Err(Fault::Invalid);
         }
         let (v, d, m, c) = self.scan(model)?;
@@ -3668,10 +3669,16 @@ impl Context {
         model: &str,
         to: &str,
     ) -> Result<(Vault, Directory, Model, Check, Directory, disk::Tails)> {
-        if self.caller != "cli" {
+        if self.caller != "cli" && !self.offline_desktop() {
             return Err(Fault::Restricted);
         }
         let path = host_path(to.into())?;
+        if self.offline_desktop() {
+            let id = records::id(model).map_err(|_| Fault::Invalid)?;
+            if path.file_name() != Some(std::ffi::OsStr::new(&format!("extra-{id}"))) {
+                return Err(Fault::Invalid);
+            }
+        }
         separate(&path, &self.vault)?;
         separate(&path, &self.home)?;
         let (dest, leaf) = parent(&path)?;
@@ -3949,6 +3956,18 @@ impl Backup {
         Ok(None)
     }
 }
+fn tail_files(tails: &disk::Tails) -> Vec<Selection> {
+    tails
+        .items()
+        .iter()
+        .map(|t| Selection {
+            path: t.path.clone(),
+            size: t.size,
+            sha256: t.sha256.clone(),
+        })
+        .collect()
+}
+
 fn repair_files(review: &disk::RetainedRepair) -> Vec<Selection> {
     review
         .files()

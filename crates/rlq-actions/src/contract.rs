@@ -649,6 +649,53 @@ impl RemotePlan {
 }
 impl Plan {
     #[cfg(unix)]
+    pub(crate) fn is_desktop_tails(&self) -> bool {
+        let (model, export) = match &self.input {
+            Input::ExportTails { model, to } => {
+                let path = std::path::Path::new(to);
+                if to != &self.destination
+                    || !path.is_absolute()
+                    || path.file_name() != Some(std::ffi::OsStr::new(&format!("extra-{model}")))
+                    || self.effect != Effect::Costly
+                    || self.copy_bytes == 0
+                {
+                    return false;
+                }
+                (model, true)
+            }
+            Input::DiscardTails { model } => {
+                if self.destination != "VAULT"
+                    || self.effect != Effect::Permanent
+                    || self.copy_bytes != 0
+                {
+                    return false;
+                }
+                (model, false)
+            }
+            _ => return false,
+        };
+        self.caller == "desktop"
+            && self.offline
+            && self.vault_id.is_some()
+            && records::id(model).is_ok()
+            && self.disclosure == export
+            && self.permanent != export
+            && !self.network
+            && !self.execution
+            && !self.trust_change
+            && self.download_bytes == 0
+            && self.remote.is_none()
+            && self.kit.is_none()
+            && self.inverse.is_none()
+            && self.deletions.is_empty()
+            && !self.files.is_empty()
+            && self
+                .files
+                .iter()
+                .all(|f| f.size > 0 && crate::catalogue::hex(&f.sha256, 64))
+    }
+
+    #[cfg(unix)]
     pub(crate) fn is_desktop_preference(&self) -> bool {
         let opt_in = match self.input {
             Input::ChatHistory { enabled } => enabled == Some(true),
@@ -768,7 +815,14 @@ impl Plan {
             return Ok(model);
         }
         if let Input::DiscardTails { model } = &self.input {
-            if self.caller != "cli" || !self.deletions.is_empty() || self.files.is_empty() {
+            #[cfg(unix)]
+            let desktop = self.is_desktop_tails();
+            #[cfg(not(unix))]
+            let desktop = false;
+            if (self.caller != "cli" && !desktop)
+                || !self.deletions.is_empty()
+                || self.files.is_empty()
+            {
                 return Err(Fault::Invalid);
             }
             records::id(model).map_err(|_| Fault::Invalid)?;
@@ -870,6 +924,19 @@ impl Approval {
         })
     }
     #[cfg(unix)]
+    pub(crate) fn desktop_tails(plan: &Plan, destination: &str) -> Result<Self> {
+        if !matches!(&plan.input, Input::ExportTails { to, .. } if to == destination)
+            || !plan.is_desktop_tails()
+        {
+            return Err(Fault::Restricted);
+        }
+        Ok(Self {
+            permanent: false,
+            hash: plan.plan_hash.clone(),
+        })
+    }
+
+    #[cfg(unix)]
     pub(crate) fn desktop_export(plan: &Plan, destination: &str) -> Result<Self> {
         if !matches!(&plan.input, Input::Export { to, index: true, .. } if to == destination)
             || plan.destination != destination
@@ -962,6 +1029,8 @@ impl Approval {
         if matches!(
             plan.input,
             Input::PackExport { .. }
+                | Input::ExportTails { .. }
+                | Input::DiscardTails { .. }
                 | Input::ChatHistory { .. }
                 | Input::GatewayPort { .. }
                 | Input::Undo
