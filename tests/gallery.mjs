@@ -312,3 +312,32 @@ test('rescue approval binds the ordered donors to a new copy on the selected spa
     { backup: { ...plan.backup, mode: 'repair' } }, { backup: { ...plan.backup, source_vault: 'c' } },
     { backup: { ...plan.backup, content_id: 'other' } }]) assert.ok(!matches(change))
 })
+
+import { emergencyMatches, emergencyDigest } from '../desktop/emergency.mjs'
+
+test('independent restore requires a complete separately retained identity digest', () => {
+  assert.equal(emergencyDigest('  ' + 'FA'.repeat(32) + '\n'), 'fa'.repeat(32))
+  for (const text of ['', '0'.repeat(63), 'a'.repeat(65), 'Z'.repeat(64), 'a'.repeat(32)+' '+'a'.repeat(32)])
+    assert.equal(emergencyDigest(text), null)
+})
+
+test('detached restore binds the inspection, signed identity, ordered picks and new child path', () => {
+  const expected = 'a'.repeat(64)
+  const s = { model: '/source', evidence: '/proof', donors: ['/one','/two'], folder: '/healthy', expected,
+    report: { pin: { vault: 'vault', fingerprint: 'key' }, identity_sha256: expected, altered: false } }
+  const destination = '/healthy/Recovered model'
+  const p = { caller: 'desktop', network: false, offline: true, execution: false, disclosure: false,
+    trust_change: false, permanent: false, vault_id: 'vault', private_context: 'key', destination,
+    input: { action: 'restore', to: destination, evidence: s.evidence, model: s.model,
+      identity_sha256: expected, from: s.donors } }
+  assert.ok(emergencyMatches(p,s))
+  for (const change of [{caller:'rlq-recover'}, {vault_id:'other'}, {private_context:'changed'},
+    {destination:'/elsewhere'}, {network:true}, {execution:true}, {offline:false}, {trust_change:true},
+    {permanent:true}, {disclosure:true}]) assert.ok(!emergencyMatches({...p,...change},s))
+  for (const change of [{action:'copy'}, {to:'/elsewhere'}, {evidence:'/other'}, {model:'/other'},
+    {identity_sha256:null}, {from:[]}, {from:['/two','/one']}, {from:['/one','/two','/extra']}])
+    assert.ok(!emergencyMatches({...p,input:{...p.input,...change}},s))
+  for (const change of [{altered:true}, {identity_sha256:'b'.repeat(64)}])
+    assert.ok(!emergencyMatches(p,{...s,report:{...s.report,...change}}))
+  assert.ok(emergencyMatches({...p,input:{...p.input,from:[]}},{...s,donors:[]}))
+})

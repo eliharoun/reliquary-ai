@@ -513,6 +513,67 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 8, CommandLine.arguments[2] == "--emergency" {
+    check("""
+      click('[data-page=drives]')
+      await wait(()=>one('.emergency'))
+      if(one('.driveRow'))throw Error('expected empty recovery profile')
+      const rejectPaths=async op=>{
+        const reply=await window.webkit.messageHandlers.library.postMessage({
+          op,expected:digest,model:'injected-model',evidence:'injected-evidence',donors:'[]'
+        })
+        if(reply.error!=='INVALID_INPUT')throw Error('accepted renderer paths for '+op)
+      }
+      const press=async selector=>{
+        await wait(()=>one(selector) && !one(selector).disabled)
+        click(selector)
+      }
+      click('.emergency')
+      await wait(()=>one('.emergencyHash'))
+      const reference=one('.emergencyHash')
+      if(reference.value)throw Error('pre-filled identity reference')
+      await press('.pickEvidence')
+      await press('.pickSealed')
+      await press('.inspectSealed')
+      if(reference.getAttribute('aria-invalid')!=='true')throw Error('missing identity reference accepted')
+      reference.value=digest
+      reference.dispatchEvent(new Event('input'))
+      await rejectPaths('inspectsealed')
+      await press('.inspectSealed')
+      await wait(()=>one('.pickOutput') && one('dialog').innerText.includes(digest))
+      if(!one('dialog').innerText.includes('files/weights') || !one('.previewEmergency').disabled)
+        throw Error('missing damaged file or implicit destination')
+      await press('.pickOutput')
+      await wait(()=>one('.previewEmergency') && !one('.previewEmergency').disabled)
+      await rejectPaths('emergency')
+      await press('.previewEmergency')
+      await wait(()=>one('.adjustEmergency'))
+      if(!one('dialog').innerText.includes('Repair window 0') || one('dialog bdi')?.textContent!=='1')
+        throw Error('wrong detached recovery deficit')
+      await press('.adjustEmergency')
+      await press('.addSealed')
+      await press('.removeSealed')
+      await wait(()=>!one('.removeSealed'))
+      await press('.addSealed')
+      await wait(()=>one('.removeSealed'))
+      for(const cancel of [true,false]){
+        await press('.previewEmergency')
+        await wait(()=>one('.applyEmergency'))
+        const review=one('dialog').innerText
+        if(!review.includes(digest) || !review.includes('Recovered model'))
+          throw Error('detached restore review missing identity or destination')
+        await press(cancel?'.cancelEmergency':'.applyEmergency')
+      }
+      await wait(()=>one('.emergencyDone'))
+      """, arguments: ["digest": CommandLine.arguments[3]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 5 else { exit(4) }
+        print("Detached recovery from independent evidence passed")
+        exit(0)
+    }
+    return
+  }
   let inspectHistory = """
     const inspectHistory=async(count,operation)=>{
       click('.driveHistory')
@@ -1134,6 +1195,10 @@ host.pickPack = {
 }
 host.pick = {
   picks += 1
+  if CommandLine.arguments.count == 8, CommandLine.arguments[2] == "--emergency" {
+    guard picks <= 5 else { return nil }
+    return CommandLine.arguments[3 + min(4, picks)]
+  }
   if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--tails" {
     return CommandLine.arguments[4]
   }

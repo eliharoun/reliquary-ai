@@ -6,7 +6,7 @@
 
 - **Before anything goes wrong**, keep a [verified backup](BACKUPS.md) and export the signed records to separate storage. Those records identify the files. They cannot replace missing weights.
 - **If a check finds damage**, open **Check and repair** in the gallery to inspect the report. In the CLI, use `rlq check MODEL --no-repair` to inspect and `rlq check MODEL --dry-run` to review possible repairs. If there is no safe repair, preserve the damaged copy and try a verified donor or backup.
-- **If the original computer is gone**, use separately retained evidence and the recovery utility. Never rely on a key supplied only by the damaged drive.
+- **If the original computer is gone**, use separately retained evidence with [the Mac app or the recovery utility](#recover-to-a-separate-folder). Never rely on a key supplied only by the damaged drive.
 
 **In this guide**
 
@@ -178,6 +178,27 @@ cargo build --locked -p rlq-cli --bin rlq-recover --no-default-features
 ```
 
 ## Recover to a separate folder
+
+### In the Mac app
+
+You can check and restore a sealed folder even on a Mac with no registered drives. You need the folder, the exported recovery records and the SHA-256 of `identity.json` that you kept separately. If you have only the damaged drive, do not use a digest copied from it as independent confirmation.
+
+1. Open **Drives → Restore to a folder**. Paste your saved SHA-256 and click **Choose exported records**. Select the export folder containing `identity.json`.
+2. Click **Choose sealed model**. Select the folder containing `files` and `repair`, usually under `models` in the original vault. Do not select the weights file or the entire vault.
+3. Choose **Check against records**. You can close the report without writing anything. If the records conflict, keep the original files and locate the matching export.
+4. If available, use **Add a backup folder** to supply other sealed copies of the same signed record. Choose up to 32 in the order to read them. If the preview shows a shortage, add a copy with intact blocks in the listed repair window.
+5. Choose a private destination folder outside any vault on healthy storage. The app will create **Recovered model** inside it. If that name already exists, choose another parent folder.
+6. Choose **Review folder restore**. Check the paths, digest and required space. **Cancel** returns to the selection without writing. **Restore new copy** creates and checks the recovered folder.
+
+The destination parent must belong to you and deny access to other users. If you need a fresh private folder, replace `HealthyDrive` with the name of your mounted drive and run the following in Terminal. Choose the newly created **Recovery** folder in the picker. If that folder already exists, choose a new name.
+
+```sh
+mkdir -m 700 "/Volumes/HealthyDrive/Recovery"
+```
+
+Keep the small hidden `.rlq-restore-….intent` file beside the result. The restored folder stays outside your library. To check it again, repeat steps 1–3 and select **Recovered model** as the sealed folder. The check does not add a trusted identity to your profile.
+
+### With the recovery utility
 
 Locate the sealed folder under `models` using the location in `list --json`. It contains `model.json`, `SHA256SUMS`, `repair` and `files`. To inspect a folder in its original vault without an export, run `rlq-recover verify /vault/models/SLUG/REVISION` with the actual absolute folder path. The tool reads the public key from that vault and checks both signed records, payload, checksums, indexes and recovery data. Matching bytes return exit 4 with the signer fingerprint and `IDENTITY_UNCONFIRMED`. A changed vault could supply a different key and record together. Compare the fingerprint and record digest against separately held evidence. Detached folders and copies signed under another vault key need `--evidence`.
 

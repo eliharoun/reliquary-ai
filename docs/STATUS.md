@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.8 • Restore a detached model from independent evidence in the Mac gallery · 29 December 2026
+
+D576 adds Drives → Restore to a folder, the recovery guide and CI protocol coverage. The first native fixture used a nonprivate export parent and correctly failed. Retested with a private disposable parent. A fresh Mac profile displayed the exact deficit, added, removed and reselected a donor, cancelled, reviewed again and recovered all bytes while preserving the originals and leaving the profile absent. Native gallery, 20 Node tests, emergency worker, kit_identity, evidence_verify, gallery_donors, multi_rescue, rescue_seal and gallery passed. Checked approval replay, CLI separation, stale inputs, registered path aliases and independent verification. Locked workspace exited 0 with 404 passed and 40 ignored. Formatting, Clippy, schema, policy, language, cargo-deny and diff checks passed. Hosted CI, physical recovery trials, Windows writes and gates remain pending.
+
 ## 1.8 • Recover a model from multiple backup vaults in the Mac gallery · 29 December 2026
 
 D575 Updated the gallery, worker, recovery guide and CI. The disposable Mac fixture needed both damaged backups. Each alone lacked one block. Recovery reconstructed two blocks, matched the original payload exactly and preserved the source and both donors. Native gallery tests including cancellation, worker refusal and replay checks, multi_rescue, rescue_seal, gallery and 18 Node tests passed. The locked workspace exited 0 with 404 passed and 40 ignored. Formatting, Clippy, schema, policy, language, cargo-deny and diff checks passed. Hosted CI, physical recovery tests, Windows writes and gates remain pending.

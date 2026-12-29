@@ -3,6 +3,7 @@
 from hashlib import sha256
 from pathlib import Path
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -248,21 +249,57 @@ tasks:
                     stream.seek(index * block)
                     stream.write(bytes(block))
 
-        def originals_snapshot():
+        def originals_snapshot(*trees):
             return {
                 path: (path.stat().st_mtime_ns, sha256(path.read_bytes()).digest() if path.is_file() else None)
-                for name in damage for path in (fixture / name).rglob("*")
+                for tree in trees for path in tree.rglob("*")
             }
 
-        before_rescue = originals_snapshot()
+        damaged_drives = [fixture / name for name in damage]
+        before_rescue = originals_snapshot(*damaged_drives)
         subprocess.run(
             [str(root / "preview"), str(output), "--rescue", model, json.dumps(drives)],
             env={**env, **environment(fixture)}, timeout=90, check=True,
         )
-        assert originals_snapshot() == before_rescue
+        assert originals_snapshot(*damaged_drives) == before_rescue
         assert cli(fixture, "check", model, "--no-repair", drive="d")["intact"]
         recovered, = (fixture / "d/models/sample").iterdir()
         assert (recovered / "files/weights").read_bytes() == (source / "weights").read_bytes() == payload
+
+        # Detached recovery must work without any drive registration or local pin.
+        fixture = root / "emergency"
+        fixture.mkdir(mode=0o700)
+        source, proof, sealed, parent = (fixture / name for name in ("sample", "proof", "detached", "output"))
+        source.mkdir()
+        parent.mkdir(mode=0o700)
+        payload = bytes(range(256)) * 2048
+        (source / "weights").write_bytes(payload)
+        cli(fixture, "vault", "create", "--yes")
+        model = cli(fixture, "add", source, "--yes")["model_id"]
+        receipt = cli(fixture, "recovery", "export", model, "--to", proof, "--with-index", "--yes")
+        digest = receipt["identity_sha256"]
+        assert digest == sha256((proof / "identity.json").read_bytes()).hexdigest()
+        archive, = (fixture / "vault/models/sample").iterdir()
+        archive.rename(sealed)
+        donor = fixture / "backup"
+        shutil.copytree(sealed, donor)
+        (sealed / "files/weights").write_bytes(bytes(3 * block) + payload[3 * block:])
+        originals = [source, proof, sealed, donor, fixture / "vault", fixture / "local"]
+        before_restore = originals_snapshot(*originals)
+        unused = fixture / "unused"
+        subprocess.run(
+            [str(root / "preview"), str(output), "--emergency", digest, str(proof), str(sealed), str(parent), str(donor)],
+            env={**env, **environment(fixture), "RELIQUARY_HOME": str(unused)},
+            timeout=60, check=True,
+        )
+        assert not unused.exists() and originals_snapshot(*originals) == before_restore
+        restored = parent / "Recovered model"
+        intent, = parent.glob(".rlq-restore-*.intent")
+        assert set(parent.iterdir()) == {restored, intent}
+        assert (restored / "files/weights").read_bytes() == payload
+        for file in sealed.rglob("*"):
+            if file.is_file() and file != sealed / "files/weights":
+                assert (restored / file.relative_to(sealed)).read_bytes() == file.read_bytes()
 
         # A fresh process must be able to read remembered history with no mounted vault.
         catalogue = root / "home" / "drives.json"

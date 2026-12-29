@@ -52,6 +52,7 @@ func document() throws -> String {
     \(try read("desktop/manage.mjs"))
     \(try read("desktop/tails.mjs"))
     \(try read("desktop/recovery.mjs"))
+    \(try read("desktop/emergency.mjs"))
     \(try read("desktop/history.mjs"))
     \(try read("desktop/undo.mjs"))
     \(try read("desktop/preferences.mjs"))
@@ -82,12 +83,57 @@ final class GalleryView: WKWebView {
   }
 }
 
+// Keep detached recovery selections separate from the ordinary folder picker.
+// Only the native host supplies paths to the worker.
+private struct EmergencySelection {
+  var evidence: String?
+  var model: String?
+  var folder: String?
+  var donors: [String] = []
+
+  mutating func choose(_ role: String, using pick: () -> String?) -> String? {
+    guard ["evidence", "model", "donor", "folder"].contains(role),
+      role != "donor" || donors.count < 32
+    else { return nil }
+    guard let path = pick() else { return "" }
+    guard path.hasPrefix("/"), !path.contains("\0") else { return nil }
+    switch role {
+    case "evidence": self = EmergencySelection(evidence: path)
+    case "model": model = path
+    case "donor": donors.append(path)
+    case "folder": folder = path
+    default: return nil
+    }
+    return path
+  }
+
+  mutating func remove(_ raw: String) -> Bool {
+    guard let index = Int(raw), String(index) == raw, donors.indices.contains(index) else {
+      return false
+    }
+    donors.remove(at: index)
+    return true
+  }
+
+  func prepare(_ op: String, expected: String) -> [String: String]? {
+    guard let model, let evidence else { return nil }
+    var fields = ["op": op, "expected": expected, "model": model, "evidence": evidence]
+    if op == "emergency" {
+      guard let folder, let encoded = try? JSONEncoder().encode(donors) else { return nil }
+      fields["folder"] = folder
+      fields["donors"] = String(decoding: encoded, as: UTF8.self)
+    }
+    return fields
+  }
+}
+
 final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate, NSWindowDelegate,
   NSApplicationDelegate
 {
   let process = Process(), input = Pipe(), output = Pipe()
   var busy = false
   var folder: String?
+  private var emergency = EmergencySelection()
   var pick: () -> String? = {
     let panel = NSOpenPanel()
     panel.canChooseFiles = false
@@ -201,6 +247,48 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       replyHandler(nil, "INVALID_INPUT")
       return
     }
+    var pickedPath: String?
+    switch op {
+    case "emergencyPick":
+      guard request.count == 2, let role = request["role"] else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+      busy = true
+      let path = emergency.choose(role, using: pick)
+      busy = false
+      guard let path else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+      pickedPath = path
+    case "emergencyRemove":
+      guard request.count == 2, let index = request["index"], emergency.remove(index) else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+    case "emergencyReset":
+      guard request.count == 1 else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+      emergency = EmergencySelection()
+    case "inspectsealed", "emergency":
+      guard request.count == 2, let expected = request["expected"],
+        let prepared = emergency.prepare(op, expected: expected)
+      else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+      request = prepared
+    case "approve", "list":
+      emergency = EmergencySelection()
+    default: break
+    }
+    // Editing a selection also retires any previous worker approval.
+    let edited = ["emergencyPick", "emergencyRemove", "emergencyReset"].contains(op)
+    if edited { request = ["op": "cancel"] }
+    let chosenPath = pickedPath
     if op == "openpack" {
       guard request.count == 1, let path = pickPack() else {
         replyHandler(["result": false], nil)
@@ -283,7 +371,15 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
             } else {
               DispatchQueue.main.async {
                 self.busy = false
-                replyHandler(response, nil)
+                if edited && response["error"] == nil {
+                  if let chosenPath {
+                    replyHandler(["result": chosenPath], nil)
+                  } else {
+                    replyHandler(["result": true], nil)
+                  }
+                } else {
+                  replyHandler(response, nil)
+                }
               }
               return
             }

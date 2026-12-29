@@ -220,6 +220,18 @@ enum Request {
         folder: String,
         expected: Option<String>,
     },
+    Inspectsealed {
+        model: String,
+        evidence: String,
+        expected: String,
+    },
+    Emergency {
+        model: String,
+        evidence: String,
+        expected: String,
+        folder: String,
+        donors: String,
+    },
     Repair {
         model: String,
     },
@@ -250,6 +262,7 @@ struct Session {
     drives: Vec<ConnectedVault>,
     selected: Option<String>,
     review: Option<DesktopReview>,
+    emergency: Option<DesktopEmergency>,
     preferences: Option<Value>,
     job: Option<(String, String, String)>,
     pack: Option<DesktopPack>,
@@ -368,6 +381,7 @@ impl Session {
     }
     fn handle(&mut self, req: Request) -> Result<Value> {
         let pending = self.review.take();
+        let emergency = self.emergency.take();
         let displayed = self.preferences.take();
         let job = self.job.take();
         let _opened = self.pack.take();
@@ -706,6 +720,9 @@ impl Session {
                 return Ok(review);
             }
             Request::Approve { hash, confirmation } => {
+                if let Some(review) = emergency {
+                    return review.approve(&hash, confirmation.as_deref());
+                }
                 if let Some(plan) = chat {
                     if hash != plan.plan_hash {
                         return Err(Fault::Changed);
@@ -756,6 +773,33 @@ impl Session {
             ),
             Request::Verifyrecords { folder, expected } => {
                 return verify_evidence_against(&folder, expected.as_deref());
+            }
+            Request::Inspectsealed {
+                model,
+                evidence,
+                expected,
+            } => {
+                return independent_check(&model, &evidence, Some(&expected));
+            }
+            Request::Emergency {
+                model,
+                evidence,
+                expected,
+                folder,
+                donors,
+            } => {
+                let from = serde_json::from_str(&donors).map_err(|_| Fault::Invalid)?;
+                let review = DesktopEmergency::preview(
+                    self.home.clone(),
+                    model,
+                    evidence,
+                    expected,
+                    folder.into(),
+                    from,
+                )?;
+                let view = json!(review.plan());
+                self.emergency = Some(review);
+                return Ok(view);
             }
             Request::Evidence { folder, model } => {
                 let review = DesktopReview::evidence(self.current()?, folder.into(), model)?;
@@ -847,6 +891,7 @@ pub fn run() -> io::Result<()> {
         drives: vec![],
         selected: None,
         review: None,
+        emergency: None,
         preferences: None,
         job: None,
         pack: None,
@@ -872,6 +917,7 @@ pub fn run() -> io::Result<()> {
             Ok(request) => session.handle(request),
             Err(_) => {
                 session.review = None;
+                session.emergency = None;
                 session.preferences = None;
                 session.job = None;
                 session.pack = None;

@@ -18,6 +18,7 @@ Use **Drives → Create a vault** to choose a parent folder and name a new vault
 - **Drives → Manage** opens a vault’s controls. Open a connected vault to rename it or make it the default. Clear the default before forgetting or trashing it. Forgetting only disconnects the registration. Moving to Trash keeps the entire folder on that drive. Use **Manage** again to restore or permanently delete it. Keep the original profile and drive available.
 - **Drives → Manage → Memory fit settings** lets you [save, update or clear memory fit](../docs/guides/PLANNING.md#remember-or-clear-memory-fit) for the active vault. Each change needs approval and affects only the local profile.
 - **My models → Compare** opens a [private comparison preview](../docs/guides/PLANNING.md#preview-a-model-comparison) when the vault has at least two distinct models. Choose a local YAML file to check the response budget without starting a model.
+- **Drives → Restore to a folder** [checks a sealed model and recovers a separate copy](../docs/guides/RECOVERY.md#in-the-mac-app). Use the exported records and separately retained SHA-256. No registered drive or original profile is needed.
 - **Drives → Manage → View history** shows [saved model checks and vault activity](../docs/guides/BACKUPS.md#check-history-while-a-drive-is-offline) from this computer, even when the drive is disconnected.
 - **My models → Unfinished operations** lets you [review an interrupted permanent deletion](../docs/guides/LIBRARY.md#finish-an-interrupted-deletion-on-mac). You need the original profile and the full model ID.
 - **My models → select a model → Check files** lets you [save extra bytes before recovery](../docs/guides/RECOVERY.md#preserve-extra-bytes-before-recovery). Removing those bytes requires a separate review and the full model ID.
@@ -60,12 +61,17 @@ node --test tests/gallery.mjs
 python3 tests/gallery.py
 python3 tests/gallery_finish.py
 python3 tests/gallery_tails.py
+python3 tests/gallery_donors.py
+python3 tests/gallery_emergency.py
 RLQ_FINISH_SMOKE=1 python3 tests/gallery-smoke.py "$(mktemp -d)/screens"
 ```
 
 The deletion tests use a Rust test process to interrupt an approved removal
 inside a temporary vault. The window test checks cancellation, exact model ID
 confirmation and the separate record-only action after the last unlink.
+The recovery tests combine damaged backups into a spare vault and restore a
+detached model into a private folder from a fresh profile. They compare the
+recovered bytes with the source fixture and check that originals stay unchanged.
 
 For the online UI test, use a disposable loopback TLS server. The test requires a fixture worker. Restore the ordinary worker before opening the test window.
 

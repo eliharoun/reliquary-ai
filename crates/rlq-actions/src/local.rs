@@ -4,7 +4,7 @@ mod conversion;
 mod desktop;
 mod organizer;
 mod vault_trash;
-pub use desktop::{DesktopPack, DesktopReview, desktop_history};
+pub use desktop::{DesktopEmergency, DesktopPack, DesktopReview, desktop_history};
 #[cfg(feature = "https")]
 pub use desktop::{desktop_repository, desktop_search};
 
@@ -4079,9 +4079,9 @@ impl Emergency {
         &self.plan
     }
     pub fn preview(input: Input) -> Result<Self> {
-        Self::build(input, Uuid::now_v7(), Timestamp::now().as_second())
+        Self::build(input, Uuid::now_v7(), Timestamp::now().as_second(), None)
     }
-    fn build(input: Input, id: Uuid, time: i64) -> Result<Self> {
+    fn build(input: Input, id: Uuid, time: i64, desktop_home: Option<&Path>) -> Result<Self> {
         let Input::Restore {
             model,
             to,
@@ -4096,6 +4096,13 @@ impl Emergency {
             return Err(Fault::Invalid);
         }
         let out = host_path(to.into())?;
+        if let Some(home) = desktop_home {
+            validate_identity_digest(identity_sha256.as_deref().ok_or(Fault::Invalid)?)?;
+            for path in [model, evidence].into_iter().chain(from) {
+                host_path(path.into())?;
+            }
+            DesktopEmergency::destination(home, &out)?;
+        }
         let (destination, leaf) = parent(&out)?;
         if destination.fat_file_limit()? {
             return Err(Fault::FatWrite);
@@ -4204,7 +4211,12 @@ impl Emergency {
             plan_id: id.to_string(),
             created_at: time,
             expires_at: time.checked_add(1800).ok_or(Fault::Invalid)?,
-            caller: "rlq-recover".into(),
+            caller: if desktop_home.is_some() {
+                "desktop"
+            } else {
+                "rlq-recover"
+            }
+            .into(),
             private_context: proof.pin.fingerprint.clone(),
             destination: to.clone(),
             input,
@@ -4254,9 +4266,16 @@ impl Emergency {
         Ok(job)
     }
     pub fn apply(input: Input, p: &Plan, approval: Approval) -> Result<serde_json::Value> {
-        if input != p.input || p.digest()? != p.plan_hash || !approval.matches(p) {
+        if p.caller != "rlq-recover"
+            || input != p.input
+            || p.digest()? != p.plan_hash
+            || !approval.matches(p)
+        {
             return Err(Fault::Changed);
         }
+        Self::execute(input, p, None)
+    }
+    fn execute(input: Input, p: &Plan, desktop_home: Option<&Path>) -> Result<serde_json::Value> {
         let id = records::id(&p.plan_id).map_err(|_| Fault::Invalid)?;
         let Input::Restore { to, .. } = &input else {
             return Err(Fault::Invalid);
@@ -4265,24 +4284,34 @@ impl Emergency {
         if held.identity().device != p.device || held.identity().inode != p.directory {
             return Err(Fault::Changed);
         }
-        let expired = std::cell::Cell::new(false);
+        let refusal = std::cell::RefCell::new(None);
         let fresh = || {
+            if refusal.borrow().is_some() {
+                return false;
+            }
+            if desktop_home.is_some_and(|home| {
+                DesktopEmergency::destination(home, Path::new(&p.destination)).is_err()
+            }) {
+                refusal.replace(Some(Fault::Changed));
+                return false;
+            }
             let now = Timestamp::now().as_second();
             if now < p.created_at || now >= p.expires_at {
-                expired.set(true);
+                refusal.replace(Some(Fault::Expired));
+                return false;
             }
-            !expired.get()
+            true
         };
         let guard = disk::RestoreLock::acquire(&held, id, &fresh)?.ok_or(Fault::Replay)?;
         if !fresh() {
-            return Err(Fault::Expired);
+            return Err(refusal.take().unwrap_or(Fault::Changed));
         }
-        let job = Self::build(input, id, p.created_at)?;
+        let job = Self::build(input, id, p.created_at, desktop_home)?;
         if job.plan.plan_hash != p.plan_hash {
             return Err(Fault::Changed);
         }
         if !fresh() {
-            return Err(Fault::Expired);
+            return Err(refusal.take().unwrap_or(Fault::Changed));
         }
         let result = job
             .proof
@@ -4294,13 +4323,7 @@ impl Emergency {
                 &job.check,
                 &p.plan_hash,
             )
-            .map_err(|error| {
-                if expired.get() {
-                    Fault::Expired
-                } else {
-                    error.into()
-                }
-            })?;
+            .map_err(|error| refusal.take().unwrap_or_else(|| error.into()))?;
         Ok(
             serde_json::json!({"operation_id":p.plan_id,"source_bytes":result.source_bytes,"donor_bytes":result.donor_bytes,"reconstructed_blocks":result.reconstructed,"intact":true}),
         )

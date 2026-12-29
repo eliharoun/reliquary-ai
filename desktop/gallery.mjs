@@ -94,7 +94,11 @@ document.addEventListener('pointerdown', (e) => {
 })
 async function dismiss() {
   if (busy) return
-  if (reviewing) {
+  if (emergencyOpen) {
+    emergencyOpen = false
+    reviewing = false
+    await request('emergencyReset', {}, null)
+  } else if (reviewing) {
     reviewing = false
     await request('cancel', {}, null)
   }
@@ -175,7 +179,8 @@ async function request(op, fields = {}, text = w.working, edit) {
         reopenSettings()
         return
       }
-      if (op === 'copy' && fields.donors && edit && reply.error !== 'NOT_ENOUGH_SPACE') {
+      if (edit && (op === 'emergency' || op === 'inspectsealed' ||
+        (op === 'copy' && fields.donors && reply.error !== 'NOT_ENOUGH_SPACE'))) {
         edit(reply)
         return
       }
@@ -424,6 +429,7 @@ function render() {
       actions(
         button(w.register, () => choose('register')),
         button(w.verifyRecords, verifyRecords, 'verifyRecords'),
+        button(w.emergency, emergencyRestore, 'emergency'),
         primary(w.create, () => choose('create'), 'plus'),
       ),
     )
