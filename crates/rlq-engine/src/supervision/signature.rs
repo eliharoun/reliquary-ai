@@ -9,11 +9,7 @@ const DENY: io::ErrorKind = io::ErrorKind::PermissionDenied;
 // Fixed syntax from Apple's TN3127. Never accept a requirement expression
 // from the inventory, a vault, a model, or a caller.
 fn developer_requirement(team: &str) -> io::Result<String> {
-    if team.len() != 10
-        || !team
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-    {
+    if !owner_release::valid_team(team) {
         return Err(DENY.into());
     }
     Ok(format!(

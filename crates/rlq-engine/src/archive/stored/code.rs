@@ -102,6 +102,7 @@ impl SelectedCode {
         &self,
         generation: &rlq_vault::layout::Generation,
         payload: &Path,
+        review: impl FnOnce(&crate::release::Candidate, &Directory) -> std::io::Result<()>,
     ) -> std::io::Result<()> {
         use std::io::ErrorKind::PermissionDenied as Deny;
         #[cfg(test)]
@@ -111,7 +112,10 @@ impl SelectedCode {
         let versions = generation.runtime_versions().map_err(|_| Deny)?;
         let base = payload.parent().and_then(Path::parent).ok_or(Deny)?;
         let home = Directory::absolute(base).map_err(|_| Deny)?;
-        self.recheck_selection(&versions, &home, payload)?;
+        let candidate = self.recheck_selection(&versions, &home, payload)?;
+        review(&candidate, &home)?;
+        home.verify().map_err(|_| Deny)?;
+        self.verify_cache(payload)?;
         generation.verify().map_err(|_| Deny.into())
     }
 
@@ -147,6 +151,7 @@ impl SelectedCode {
         .map_err(|_| Deny)?
         .ok_or(Deny)?;
         if !current.cache_verified
+            || current.commit != old.commit
             || current.version != old.version
             || current.target != old.target
             || current.signer != old.signer

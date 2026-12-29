@@ -201,7 +201,7 @@ print(key,cache)
             4096,
             &path,
         )?;
-        let (_, mut code) = crate::archive::stored::selection::select_files(
+        let (candidate, mut code) = crate::archive::stored::selection::select_files(
             &versions,
             &home,
             "macos-arm64-metal",
@@ -211,6 +211,7 @@ print(key,cache)
         )
         .map_err(|_| "review")?
         .ok_or("runtime")?;
+        assert!(!candidate.pinned);
         code.bind(&payload)?;
         let generation = inputs.generation.clone();
         let recording = Recording::take(inputs, code, payload.clone()).ok_or("binding")?;
@@ -249,14 +250,56 @@ print(key,cache)
     assert!(issue(&state).is_err());
     fs::rename(&revoked, &pin)?;
     issue(&state)?;
-    let preflight = || {
-        reviewed
-            .recording
-            .code
-            .recheck_launch(&reviewed.generation, &payload)
-    };
-    preflight()?;
     let release = path.join("engines/llama.cpp/v1.10.0");
+    let public = rlq_vault::records::public(key).map_err(|_| "fixture public key")?;
+    let signer = rlq_vault::records::digest(public.as_bytes());
+    let manifest =
+        rlq_vault::records::digest(&fs::read(release.join("macos-arm64-metal/engine.json"))?);
+    let source = rlq_vault::records::digest(&fs::read(release.join("source.json"))?);
+    let code = &reviewed.recording.code;
+    let called = std::cell::Cell::new(false);
+    let preflight = |decision: io::Result<()>| {
+        called.set(false);
+        code.recheck_launch(&reviewed.generation, &payload, |current, local| {
+            called.set(true);
+            assert_eq!(local.identity(), home.identity());
+            assert!(current.pinned && current.cache_verified);
+            assert!(!current.launch_authorized && !current.loader_verified);
+            assert_eq!(current.version, "v1.10.0");
+            assert_eq!(current.target, "macos-arm64-metal");
+            assert_eq!(current.signer, signer);
+            assert_eq!(current.manifest_sha256, manifest);
+            assert_eq!(current.source_manifest_sha256, source);
+            decision
+        })
+    };
+    let before = home.entries()?;
+    preflight(Ok(()))?;
+    assert!(called.get());
+    let denied = io::Error::new(io::ErrorKind::PermissionDenied, "fixture review denied");
+    assert!(preflight(Err(denied)).is_err_and(|e| e.to_string() == "fixture review denied"));
+    assert!(called.get());
+
+    let trust = super::super::before_staging(&selected, code, &payload, |_| true)?
+        .ok_or("missing preflight model trust")?;
+    trust.verify()?;
+    assert!(super::super::before_staging(&selected, code, &payload, |_| false).is_err());
+    // The approval must not outlive even a byte-identical replacement of
+    // the model pin while the owner is reviewing the verified candidate.
+    let replacement = root.join("replacement");
+    fs::copy(&pin, &replacement)?;
+    let mut swapped = None;
+    let rejected = super::super::before_staging(&selected, code, &payload, |_| {
+        swapped = Some(fs::rename(&pin, &revoked).and_then(|()| fs::rename(&replacement, &pin)));
+        true
+    });
+    swapped.ok_or("approval callback skipped")??;
+    assert!(rejected.is_err());
+    assert!(trust.verify().is_err());
+    fs::rename(&revoked, &pin)?;
+    selected.recheck(&home)?;
+    assert_eq!(home.entries()?, before);
+    code.verify_cache(&payload)?;
     for item in [
         "source.json.sig",
         "macos-arm64-metal/engine.json.sig",
@@ -267,23 +310,30 @@ print(key,cache)
         let mut changed = original.clone();
         *changed.first_mut().ok_or("empty file")? ^= 1;
         fs::write(&file, &changed)?;
-        reviewed.recording.code.verify_cache(&payload)?;
-        assert!(preflight().is_err(), "{item}");
+        code.verify_cache(&payload)?;
+        assert!(preflight(Ok(())).is_err(), "{item}");
+        assert!(!called.get(), "unverified candidate reached review: {item}");
         fs::write(&file, original)?;
-        preflight()?;
+        preflight(Ok(()))?;
+        assert!(called.get());
     }
     let old = path.join("engines/llama.cpp");
     let moved = path.join("engines/other");
     fs::rename(&old, &moved)?;
     fs::create_dir(&old)?;
     fs::rename(moved.join("v1.10.0"), &release)?;
-    assert!(preflight().is_err());
+    assert!(preflight(Ok(())).is_err());
+    assert!(!called.get());
     fs::rename(&release, moved.join("v1.10.0"))?;
     fs::remove_dir(&old)?;
     fs::rename(&moved, &old)?;
-    preflight()?;
+    preflight(Ok(()))?;
+    assert!(called.get());
     drop(vault.writer(home.local_id(false)?)?);
-    assert!(preflight().is_err());
+    assert!(preflight(Ok(())).is_err());
+    assert!(!called.get());
+    assert_eq!(home.entries()?, before);
+    code.verify_cache(&payload)?;
     assert!(selected.recheck(&home).is_err());
     assert!(active.verify().is_err());
     let stale = prepare()?;

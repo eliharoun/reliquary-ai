@@ -408,16 +408,31 @@ For each option, `required_local_bytes` sums the estimated peak for a new vault 
 
 Before staging on Linux and macOS, the watcher reopens the observed vault and checks the identity of its engines/llama.cpp directory. It repeats selection for the exact version using the original verification key, target and OS constraints, including source and runtime signatures, inventory, recovery, static imports and cache validation. Require the same source manifest, runtime manifest, signer and server digests. Check the original private profile and cache observations around this review and verify the vault generation again. The blocking review checks cancellation at its boundaries. A changed signature on disk stops launch even when the cache is intact. Recording repeats the selection under the writer. This verifies consistency with the original selection. Independent trust in the key, loader qualification and production launch permission are separate.
 
-On macOS the watcher checks each staged image with the system `codesign --verify --strict --all-architectures` command under the separate `signature.sb` policy. It first checks the image's designated requirement. A second invocation adds a fixed `-R` expression for an Apple-anchored Developer ID Application certificate and one independently expected team. See [Apple TN3127](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/) and [TN2206](https://developer.apple.com/library/archive/technotes/tn2206/). The private launch request must supply exactly ten uppercase ASCII letters or digits. No expression, team or fallback can come from an image, a model or portable metadata. This initial policy requires the same team on the server and all staged libraries. A future owner handoff must independently confirm and bind that team alongside the exact approved distribution and its file digests. The verifier receives one absolute image path, a fixed locale and no input, with no permission for network, Mach service lookups, file writes or execution of the image. The watcher checks the staged tree, file identities and cache around verification. A failed check, cancellation or deadline stops startup. Allow ten seconds for both passes per image within a one-minute total. There is no unrestricted retry.
+On macOS the watcher checks each staged image with the system `codesign --verify --strict --all-architectures` command under the separate `signature.sb` policy. It first checks the image's designated requirement. A second invocation adds a fixed `-R` expression for an Apple-anchored Developer ID Application certificate and one independently expected team. See [Apple TN3127](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/) and [TN2206](https://developer.apple.com/library/archive/technotes/tn2206/). The independent owner approval must supply a team identifier of exactly ten uppercase ASCII letters or digits. The watcher takes the expected team only from that approval. No expression, team or fallback can come from an image, a model or portable metadata. This initial policy requires the same team on the server and all staged libraries. A production issuer must independently confirm that team alongside the exact approved distribution and its file digests. The verifier receives one absolute image path, a fixed locale and no input, with no permission for network, Mach service lookups, file writes or execution of the image. The watcher checks the staged tree, file identities and cache around verification. A failed check, cancellation or deadline stops startup. Allow ten seconds for both passes per image within a one-minute total. There is no unrestricted retry.
 
 Reproduce the local contract with `cargo test --locked -p rlq-engine --lib offline_signature_contract -- --ignored` on macOS with the system compiler installed. The test compiles inert arm64 fixtures. It checks that ad hoc signing can satisfy integrity alone but fails the publisher check, that the expression parses, and that damaged or swapped files fail. A positive Developer ID control is still needed. System trust services may be unavailable under the offline policy. A verifier failure stops startup even when its cause is uncertain. This check alone cannot prove notarization, authorisation, or actual loader behaviour.
 
 Keep the cache and staged libraries at 0600. The private Apple Silicon watcher starts with a separate 0600 session server. It verifies the selected bytes and probes isolation with the trusted worker while the server is still data. Only after the entire staged set passes the publisher checks may the watcher request owner read and execute (0500) on the session server. Require the signed program role, the exact staged identity, the llama-server leaf, a thin arm64 Mach-O executable header and the approved digest. Check the digest on the open file before and after the mode change, honour cancellation and recheck the complete session tree. Permit no further copies or second activation. The filesystem operation changes permissions only. The private watcher owns the trust decision.
 
+Before the first session copy, capture the local model pin and its file
+identity. Check the freshly verified candidate against the independent
+release approval, including its exact 40-character lowercase commit,
+native platform, signer, source and runtime manifest digests, server
+digest and intended isolation method. The macOS approval also binds the
+Developer ID team. Linux approvals carry no Apple team. A fresh local
+space check must cover the session and reserve before copying. Recheck
+the model selection against the same profile, verify the original pin
+and retain that observation through staging and the running job.
+Replacing the pin with identical bytes during review invalidates it.
+
+A successful preflight only permits preparation of the private data
+copy. The post-probe check uses the actual isolation method and does
+not charge the already allocated session space a second time.
+
 On macOS and Linux the private watcher repeats signed runtime and source
 selection after the isolation probe, including cache, static image and
 recovery checks. Check owner liveness before and after that review.
-Require a separate owner review of the exact stable version, native target,
+Require a separate owner review of the exact stable version, full source commit, native target,
 signer fingerprint, both manifest digests, server digest and isolation
 method. On macOS require the Apple Silicon Metal target and Mac sandbox,
 then verify the designated signature and expected Developer ID team for

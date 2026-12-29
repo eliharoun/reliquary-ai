@@ -64,12 +64,21 @@ fn executable_cache_is_not_a_stage() {
 }
 
 impl Assets {
-    pub(super) fn verify(watcher: &Watcher, spec: &Launch, stage: Stage) -> io::Result<Self> {
+    pub(super) fn verify(
+        watcher: &Watcher,
+        spec: &Launch,
+        stage: Stage,
+        trust: Option<rlq_vault::disk::ModelTrust>,
+    ) -> io::Result<Self> {
         spec.inputs.generation.verify().map_err(|_| DENY)?;
         if spec.inputs.files().is_empty() {
             return Err(DENY.into());
         }
-        let trust = spec.inputs.watch_pin(&spec.payload).map_err(|_| DENY)?;
+        if let Some(pin) = &trust {
+            pin.verify().map_err(|_| DENY)?;
+        } else if stage.is_some() {
+            return Err(DENY.into());
+        }
         let mut files = vec![];
         let mut identities = BTreeSet::new();
         let mut buf = vec![0u8; 256 * 1024];
@@ -232,9 +241,13 @@ impl Assets {
         }
         watcher.check()?;
         #[cfg(target_os = "macos")]
-        signature::verify(&spec.code, tree, root, &spec.developer_team, || {
-            watcher.check()
-        })?;
+        signature::verify(
+            &spec.code,
+            tree,
+            root,
+            spec.release.developer_team()?,
+            || watcher.check(),
+        )?;
         spec.code.verify_cache(&spec.payload)?;
         Self::check_selection(spec)?;
         self.generation.verify().map_err(|_| DENY)?;

@@ -110,8 +110,6 @@ use crate::inputs::SelectedInputs;
 use assets::Assets;
 pub struct Launch {
     // Must come from the independent launch review, never the payload.
-    #[cfg(target_os = "macos")]
-    developer_team: String,
     release: owner_release::Approved,
     // Only an explicit acceptance of limited isolation can select this.
     #[cfg(target_os = "linux")]
@@ -307,6 +305,31 @@ fn mac_server(
     Ok(cmd)
 }
 
+// Capture the original model pin before the potentially expensive signed
+// runtime scan. Carry this same observation into the running job.
+fn before_staging(
+    inputs: &SelectedInputs,
+    code: &SelectedCode,
+    payload: &std::path::Path,
+    approved: impl FnOnce(&crate::release::Candidate) -> bool,
+) -> io::Result<Option<rlq_vault::disk::ModelTrust>> {
+    let deny = io::ErrorKind::PermissionDenied;
+    inputs.generation.verify().map_err(|_| deny)?;
+    let trust = inputs.watch_pin(payload).map_err(|_| deny)?;
+    code.recheck_launch(&inputs.generation, payload, |candidate, home| {
+        if !approved(candidate) {
+            return Err(deny.into());
+        }
+        inputs.recheck(home).map_err(|_| deny)?;
+        trust
+            .as_ref()
+            .ok_or(deny)?
+            .verify()
+            .map_err(|_| deny.into())
+    })?;
+    Ok(trust)
+}
+
 impl Watcher {
     pub fn arm(expected: u32) -> io::Result<Self> {
         let owner = process::getppid()
@@ -416,15 +439,20 @@ impl Watcher {
         }
         standard_descriptors()?;
         let cwd = spec.verify_workspace()?;
-        spec.inputs
-            .generation
-            .verify()
-            .map_err(|_| io::ErrorKind::PermissionDenied)?;
-        spec.code
-            .recheck_launch(&spec.inputs.generation, &spec.payload)?;
+        #[cfg(target_os = "linux")]
+        let accepted_landlock = spec.accepted_landlock;
+        #[cfg(target_os = "macos")]
+        let accepted_landlock = false;
+        let trust = before_staging(&spec.inputs, &spec.code, &spec.payload, |candidate| {
+            spec.release.preflight(
+                candidate,
+                (std::env::consts::OS, std::env::consts::ARCH),
+                accepted_landlock,
+            )
+        })?;
         self.check()?;
         let stage = spec.code.stage(&spec.payload, || self.check().is_err())?;
-        let assets = Assets::verify(&self, &spec, stage)?;
+        let assets = Assets::verify(&self, &spec, stage, trust)?;
         let directory = spec.cwd.with_file_name("keys");
         let keys = Directory::absolute(&directory).map_err(|_| io::ErrorKind::PermissionDenied)?;
         if keys.identity() != spec.keys || keys.identity() == cwd.identity() {
