@@ -48,6 +48,15 @@ fn main() -> std::io::Result<std::process::ExitCode> {
             rlq_actions::diagnostic_worker(true),
         ));
     }
+    #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from("--runtime-serving-worker")])
+    {
+        return Ok(std::process::ExitCode::from(rlq_actions::serving_worker(
+            true,
+        )));
+    }
     #[cfg(all(feature = "https", target_os = "macos", target_arch = "aarch64"))]
     if std::env::args_os()
         .skip(1)

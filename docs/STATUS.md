@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.3 • Bind serving consent to the private watcher and client session · 29 December 2026
+
+D651 adds the shared serving action, private CLI and gallery workers, engine fingerprint and vault receipt checks, tests and runtime notes. Corrected a watcher borrow and canonicalized the temporary path in the caller test. Final workspace passed 532 with 57 ignored. All 27 socket checks, signed fixture consent, private channel, worker loss, access replacement, gallery parity, malformed input, native build and tamper checks, inert conversion with Undo and restore, formatting, Clippy, schema, policy, language, dependency and diff checks exited 0. The qualified launch path remains unexecuted. Public serving remains in preview pending the trusted client launcher, consent interfaces, independent release qualification and multi-watcher integration.
+
 ## 4.3 • Bind a dedicated client watcher to independent release and protocol approvals · 29 December 2026
 
 D650 adds watcher preparation, client-specific pins, bounded notification, runtime documentation and tests. Workspace passed 528 with 57 ignored. Explicit signed fixture handoff, consent binding and all 27 loopback checks passed including cleanup on broken notification. Formatting, Clippy, dependency, policy, schema, language and diff checks exited 0. Tests exercised review with inert signed material and delivery with a synthetic child separately. No qualified bundled runtime was executed. The shared serving consent action, parent handoff, multi-watcher orchestration and live client qualification remain pending.
@@ -1333,7 +1337,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-### Engineering review through D650
+### Engineering review through D651
 
 All four acceptance gates remain open. The following describes the local development branch. See [ordered tasks](BUILD.md) and [qualification cases](ACCEPTANCE.md) for the full requirements.
 

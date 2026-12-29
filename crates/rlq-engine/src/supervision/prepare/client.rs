@@ -114,7 +114,7 @@ impl ClientLaunch {
         self,
         watcher: Watcher,
         vault_path: &Path,
-        notify: impl AsyncFnOnce(SocketAddrV4, PathBuf) -> io::Result<()>,
+        notify: impl AsyncFnOnce(SocketAddrV4, PathBuf, [u8; 32]) -> io::Result<()>,
     ) -> io::Result<SessionEnd> {
         if tokio::runtime::Handle::try_current().is_ok()
             || !self.launch.application_offline

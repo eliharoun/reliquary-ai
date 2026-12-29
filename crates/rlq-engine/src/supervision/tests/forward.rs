@@ -255,7 +255,11 @@ pub(super) async fn session(mut job: Job) -> Test {
     if handoff {
         let gateway = gateway.for_client(crate::gateway::TextClient::Codex)?;
         let failed = gateway
-            .announce_and_run(file.clone(), async |endpoint, path| {
+            .announce_and_run(file.clone(), async |endpoint, path, fingerprint| {
+                assert_eq!(
+                    fingerprint,
+                    rlq_vault::records::digest_bytes(key.as_bytes())
+                );
                 assert_eq!(endpoint, address);
                 assert_eq!(path, file);
                 assert!(file.try_exists()?);
@@ -379,12 +383,17 @@ pub(super) async fn session(mut job: Job) -> Test {
         Ok::<_, Box<dyn std::error::Error>>(())
     };
     let announced = std::cell::Cell::new(false);
-    let serving = gateway.announce_and_run(file.clone(), async |endpoint, location| {
-        assert_eq!(endpoint, address);
-        assert_eq!(location, file);
-        assert!(!announced.replace(true));
-        Ok(())
-    });
+    let serving =
+        gateway.announce_and_run(file.clone(), async |endpoint, location, fingerprint| {
+            assert_eq!(
+                fingerprint,
+                rlq_vault::records::digest_bytes(key.as_bytes())
+            );
+            assert_eq!(endpoint, address);
+            assert_eq!(location, file);
+            assert!(!announced.replace(true));
+            Ok(())
+        });
     let (result, served) = futures_util::future::join(client, serving).await;
     assert!(announced.get());
     result?;

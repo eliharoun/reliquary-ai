@@ -68,7 +68,7 @@ impl Vault {
 impl Generation {
     /// Compare two live observations across a private worker handoff.
     /// No path or raw marker is returned. Never persist this comparison.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub fn handoff_digest(&self) -> Result<String> {
         self.verify()?;
         let bytes = serde_json::to_vec(&(

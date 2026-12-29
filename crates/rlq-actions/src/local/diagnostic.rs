@@ -1,6 +1,8 @@
 //! A live review is owned by the dedicated watcher. Presentation data,
 //! including a copied plan hash, can never recreate its selected inputs.
 pub(super) mod handoff;
+mod serving;
+pub use serving::{ServingReview, ServingSelection, serving_worker};
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod native;
 use super::*;
@@ -59,7 +61,7 @@ fn baseline(v: &Vault, local: &Directory, model: &str) -> Result<String> {
     ))
 }
 
-fn combined_space(volumes: [(u64, u64, u64); 3]) -> Result<()> {
+fn combined_space<const N: usize>(volumes: [(u64, u64, u64); N]) -> Result<()> {
     for (device, _, free_bytes) in volumes {
         let needed_bytes = volumes
             .iter()
@@ -466,6 +468,7 @@ print(trial(Path(sys.argv[1]),generation=True)[0])
                 row.runtime.ok_or(Fault::Missing)?,
             )
         };
+        serving::tests::signed_scope(&cx, &model, key, &prepare()?)?;
         let mut consent = prepare()?;
         handoff::exercise(&local, &consent, prepare()?)?;
         let hash = consent.plan.plan_hash.clone();

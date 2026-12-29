@@ -77,6 +77,7 @@ fn control() -> Result<UnixStream> {
 #[derive(Clone, Copy)]
 enum Purpose {
     Diagnostic,
+    Serving,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     Conversion,
 }
@@ -85,6 +86,7 @@ impl Purpose {
     fn switch(self) -> &'static str {
         match self {
             Self::Diagnostic => "--runtime-diagnostic-worker",
+            Self::Serving => "--runtime-serving-worker",
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             Self::Conversion => "--quantize-worker",
         }
@@ -101,6 +103,7 @@ impl Purpose {
         let bytes = serde_json::to_vec(&(
             match self {
                 Self::Diagnostic => "diagnostic.execute-and-record.v1",
+                Self::Serving => "gateway.serve-reviewed-client.v1",
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                 Self::Conversion => "quantizer.convert-and-seal.v1",
             },
@@ -173,7 +176,7 @@ fn supervise<T>(
     child: &mut Child,
     socket: &UnixStream,
     live: &(dyn Fn() -> bool + Sync),
-    exchange: impl FnOnce(&Ownership<'_>) -> Result<T>,
+    exchange: impl FnOnce(&Ownership<'_>, &mut Child) -> Result<T>,
 ) -> Result<T> {
     let owner = Ownership {
         socket,
@@ -195,14 +198,15 @@ fn supervise<T>(
             }
         });
         let result = match &monitor {
-            Ok(_) => owner.check().and_then(|()| exchange(&owner)),
+            Ok(_) => owner.check().and_then(|()| exchange(&owner, child)),
             Err(_) => Err(Fault::Restricted),
         };
         if result.is_err() {
             owner.close();
         }
-        // stdin was taken above. Even after receiving a complete reply the
-        // owner must keep it alive until the watcher exits.
+        // Diagnostics and conversions keep stdin through exit. A serving
+        // exchange explicitly drops it after the owner finishes using the
+        // live service so the watcher can revoke access and exit.
         let status = child.wait().map_err(channel);
         drop(finished);
         if let Ok(thread) = monitor {
@@ -268,7 +272,7 @@ impl DiagnosticReview {
             &request,
             live,
             confirm,
-            |receipt: DiagnosticReceipt| {
+            |receipt: DiagnosticReceipt, _| {
                 if receipt.plan_id != plan.plan_id
                     || receipt.plan_hash != displayed
                     || receipt.vault_id != plan.vault_id
@@ -297,14 +301,14 @@ enum Launch {
     Fixture,
 }
 
-fn exchange<R: serde::de::DeserializeOwned>(
+fn exchange<R: serde::de::DeserializeOwned, T>(
     launch: Launch,
     grant: Grant<'_>,
     request: &impl serde::Serialize,
     live: &(dyn Fn() -> bool + Sync),
     confirm: impl Fn() -> Result<()>,
-    validate: impl FnOnce(R) -> Result<R>,
-) -> Result<R> {
+    validate: impl FnOnce(R, &dyn Fn() -> bool) -> Result<T>,
+) -> Result<T> {
     let (socket, peer) = UnixStream::pair().map_err(channel)?;
     socket
         .set_read_timeout(Some(Duration::from_secs(LIFETIME as u64)))
@@ -340,7 +344,7 @@ fn exchange<R: serde::de::DeserializeOwned>(
         .spawn()
         .map_err(channel)?;
     let pid = child.id();
-    supervise(&mut child, &socket, live, |owner| {
+    supervise(&mut child, &socket, live, |owner, child| {
         let mut socket = &socket;
         #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
         if matches!(launch, Launch::Fixture) {
@@ -357,8 +361,7 @@ fn exchange<R: serde::de::DeserializeOwned>(
                 .purpose
                 .binding(process::id(), pid, &nonce, grant.hash, &key.fingerprint())?;
         let local = grant.cx.local(false)?.ok_or(Fault::Changed)?;
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        if matches!(grant.purpose, Purpose::Conversion) {
+        if !matches!(grant.purpose, Purpose::Diagnostic) {
             confirm()?;
         }
         owner.check()?;
@@ -371,14 +374,51 @@ fn exchange<R: serde::de::DeserializeOwned>(
         socket.shutdown(Shutdown::Write).map_err(channel)?;
         owner.provision(&key)?;
         drop(key);
-        let receipt: R = receive(&mut socket)?;
-        end(&mut socket)?;
-        validate(receipt)
+        complete(grant.purpose, owner, child, validate)
     })
 }
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-fn conversion_policy(cx: &Context, hash: &str) -> Result<()> {
+fn complete<R: serde::de::DeserializeOwned, T>(
+    purpose: Purpose,
+    owner: &Ownership<'_>,
+    child: &mut Child,
+    validate: impl FnOnce(R, &dyn Fn() -> bool) -> Result<T>,
+) -> Result<T> {
+    let mut socket = owner.socket;
+    let receipt = receive(&mut socket)?;
+    end(&mut socket)?;
+    if matches!(purpose, Purpose::Serving) {
+        // The receipt's EOF is a half-close, not evidence of process exit.
+        // The callback owns the live session only while it holds the pipe.
+        if child.try_wait().map_err(channel)?.is_some() {
+            return Err(Fault::Restricted);
+        }
+        owner.check()?;
+        // A dead watcher may leave a perfectly valid credential file behind.
+        // Require the same unreaped child as well as current file evidence.
+        let process = std::cell::RefCell::new(child);
+        let current = || {
+            owner.check().is_ok()
+                && process
+                    .try_borrow_mut()
+                    .is_ok_and(|mut child| matches!(child.try_wait(), Ok(None)))
+        };
+        let result = validate(receipt, &current);
+        let running = current();
+        owner.close();
+        result.and_then(|value| {
+            if running {
+                Ok(value)
+            } else {
+                Err(Fault::Cancelled)
+            }
+        })
+    } else {
+        validate(receipt, &|| false)
+    }
+}
+
+fn offline_policy(cx: &Context, hash: &str) -> Result<()> {
     if !cx.offline || cx.kit.is_some() || !matches!(cx.caller.as_str(), "cli" | "desktop") {
         return Err(Fault::Restricted);
     }
@@ -390,6 +430,72 @@ fn conversion_policy(cx: &Context, hash: &str) -> Result<()> {
         return Err(Fault::Invalid);
     }
     Ok(())
+}
+
+fn confirm_live(live: &(dyn Fn() -> bool + Sync), confirm: &impl Fn() -> Result<()>) -> Result<()> {
+    if !live() {
+        return Err(Fault::Cancelled);
+    }
+    confirm()?;
+    if !live() {
+        return Err(Fault::Cancelled);
+    }
+    Ok(())
+}
+
+/// The owner validates the worker's private readiness receipt and retains
+/// control of the serving lifetime until the callback returns.
+pub(super) fn serve<R: serde::de::DeserializeOwned>(
+    cx: &Context,
+    signer: &str,
+    hash: &str,
+    request: &impl serde::Serialize,
+    live: &(dyn Fn() -> bool + Sync),
+    confirm: impl Fn() -> Result<()>,
+    ready: impl FnOnce(R, &dyn Fn() -> bool) -> Result<()>,
+) -> Result<()> {
+    offline_policy(cx, hash)?;
+    exchange(
+        Launch::Standard,
+        Grant {
+            purpose: Purpose::Serving,
+            cx,
+            signer,
+            hash,
+        },
+        request,
+        live,
+        || confirm_live(live, &confirm),
+        ready,
+    )
+}
+
+pub(super) fn serving_channel<Q: serde::de::DeserializeOwned>() -> Result<(UnixStream, Q)> {
+    let mut socket = control()?;
+    let request = receive(&mut socket)?;
+    Ok((socket, request))
+}
+
+pub(super) fn serving_authenticate(
+    socket: UnixStream,
+    cx: &Context,
+    signer: &str,
+    parent: u32,
+    hash: &str,
+) -> Result<Watcher> {
+    offline_policy(cx, hash)?;
+    let watcher = authenticate(Purpose::Serving, socket, cx, signer, parent, hash)?;
+    watcher.ensure_owner().map_err(channel)?;
+    Ok(watcher)
+}
+
+/// Runs on the watcher's event loop. The control socket must never block
+/// serving or revocation, including if the owner stopped reading.
+pub(super) fn serving_ready(receipt: &impl serde::Serialize) -> Result<()> {
+    let mut socket = control()?;
+    socket.set_nonblocking(true).map_err(channel)?;
+    send(&mut socket, receipt)?;
+    socket.shutdown(Shutdown::Write).map_err(channel)
 }
 
 /// The caller owns the live plan and compares the typed receipt to it.
@@ -422,7 +528,7 @@ pub(in crate::local) fn fixture_marker() -> Result<()> {
     control()?.write_all(&[255]).map_err(channel)
 }
 
-#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+#[cfg(test)]
 fn read_fixture_marker(input: &mut impl Read) -> Result<()> {
     // Only libtest emits a banner. Leave all subsequent bytes to the normal
     // exchange, including its strict end-of-stream check after the receipt.
@@ -463,17 +569,7 @@ fn conversion_exchange<R: serde::de::DeserializeOwned>(
     live: &(dyn Fn() -> bool + Sync),
     confirm: impl Fn() -> Result<()>,
 ) -> Result<R> {
-    conversion_policy(cx, hash)?;
-    let check = || {
-        if !live() {
-            return Err(Fault::Cancelled);
-        }
-        confirm()?;
-        if !live() {
-            return Err(Fault::Cancelled);
-        }
-        Ok(())
-    };
+    offline_policy(cx, hash)?;
     exchange(
         launch,
         Grant {
@@ -484,8 +580,8 @@ fn conversion_exchange<R: serde::de::DeserializeOwned>(
         },
         request,
         live,
-        check,
-        Ok,
+        || confirm_live(live, &confirm),
+        |receipt, _| Ok(receipt),
     )
 }
 
@@ -503,7 +599,7 @@ pub(in crate::local) fn conversion_worker<Q: serde::de::DeserializeOwned, R: ser
     let receipt = handle(request, &mut |cx, signer, parent, hash| {
         authorized = false;
         let socket = challenge.take().ok_or(Fault::Replay)?;
-        conversion_policy(cx, hash)?;
+        offline_policy(cx, hash)?;
         let watch = authenticate(Purpose::Conversion, socket, cx, signer, parent, hash)?;
         watch.ensure_owner().map_err(channel)?;
         authorized = true;
@@ -553,8 +649,7 @@ fn authenticate(
     parent: u32,
     hash: &str,
 ) -> Result<Watcher> {
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    if matches!(purpose, Purpose::Conversion) {
+    if !matches!(purpose, Purpose::Diagnostic) {
         // The owner checks the complete reviewed snapshot on removable
         // storage before signing. The original approval deadline still applies.
         socket
@@ -604,6 +699,7 @@ pub(super) fn exercise(local: &Directory, original: &Consent, mut second: Consen
     local.verify_diagnostic(&expected, &bound, &proof)?;
     for different in [
         Purpose::Conversion.binding(5, 6, &nonce, hash, "first")?,
+        Purpose::Serving.binding(5, 6, &nonce, hash, "first")?,
         Purpose::Diagnostic.binding(4, 6, &nonce, hash, "first")?,
         Purpose::Diagnostic.binding(5, 7, &nonce, hash, "first")?,
         Purpose::Diagnostic.binding(5, 6, &[2; 64], hash, "first")?,
@@ -680,7 +776,7 @@ fn diagnostic_cancellation_during_blocking_handoff()
                 .is_none_or(|at| at.elapsed() < Duration::from_millis(100))
                 || lost.swap(true, Ordering::AcqRel)
         };
-        let result = supervise(&mut child, &socket, &live, |owner| {
+        let result = supervise(&mut child, &socket, &live, |owner, _| {
             owner.provision(&DiagnosticKey::generate().map_err(channel)?)?;
             let mut input = &socket;
             let mut marker = [0];
@@ -708,6 +804,118 @@ fn diagnostic_cancellation_during_blocking_handoff()
         );
         assert!(child.try_wait()?.is_some_and(|status| status.success()));
     }
+    Ok(())
+}
+
+#[test]
+fn serving_private_channel() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    const CHILD: &str = "RLQ_SERVING_TEST_CHILD";
+    let hash = records::digest(b"inert serving plan");
+    if let Ok(case) = std::env::var(CHILD) {
+        control().map_err(|f| format!("{f:?}"))?.write_all(&[255])?;
+        let (socket, (home, parent, signer)) =
+            serving_channel::<(PathBuf, u32, String)>().map_err(|f| format!("{f:?}"))?;
+        let cx = Context::new(home.clone(), home.with_file_name("vault"), true)
+            .map_err(|f| format!("{f:?}"))?;
+        let result = serving_authenticate(socket, &cx, &signer, parent, &hash);
+        if case == "diagnostic" {
+            assert!(result.is_err());
+        } else {
+            let watcher = result.map_err(|f| format!("{f:?}"))?;
+            watcher.ensure_owner()?;
+            if case == "trailing" {
+                let mut out = control().map_err(|f| format!("{f:?}"))?;
+                send(&mut out, &42u8).map_err(|f| format!("{f:?}"))?;
+                out.write_all(&[0])?;
+                out.shutdown(Shutdown::Write)?;
+            } else {
+                serving_ready(&42u8).map_err(|f| format!("{f:?}"))?;
+            }
+            // A parent that waits for child exit before releasing its pipe
+            // cannot complete this handshake.
+            let started = Instant::now();
+            while watcher.ensure_owner().is_ok() {
+                assert!(started.elapsed() < Duration::from_secs(5));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        std::process::exit(0);
+    }
+    let mut session = DiagnosticSession::create()?;
+    let home = session.path().join("work");
+    let local = Directory::absolute(&home)?;
+    let signer = local.identity_key(true)?.public_key();
+    for case in ["valid", "decline", "lost", "trailing", "diagnostic"] {
+        let (socket, peer) = UnixStream::pair()?;
+        socket.set_read_timeout(Some(Duration::from_secs(10)))?;
+        let mut child = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "local::diagnostic::handoff::serving_private_channel",
+                "--nocapture",
+            ])
+            .env_clear()
+            .env(CHILD, case)
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::from(std::os::fd::OwnedFd::from(peer)))
+            .spawn()?;
+        let mut announced = false;
+        let result = supervise(&mut child, &socket, &|| true, |owner, child| {
+            let mut io = &socket;
+            read_fixture_marker(&mut io)?;
+            send(&mut io, &(&home, process::id(), &signer))?;
+            let mut nonce = [0; 64];
+            io.read_exact(&mut nonce).map_err(channel)?;
+            let key = DiagnosticKey::generate().map_err(channel)?;
+            let purpose = if case == "diagnostic" {
+                Purpose::Diagnostic
+            } else {
+                Purpose::Serving
+            };
+            let challenge =
+                purpose.binding(process::id(), child.id(), &nonce, &hash, &key.fingerprint())?;
+            io.write_all(&local.sign_diagnostic(&challenge)?)
+                .map_err(channel)?;
+            io.shutdown(Shutdown::Write).map_err(channel)?;
+            owner.provision(&key)?;
+            complete(Purpose::Serving, owner, child, |receipt: u8, current| {
+                assert!(current());
+                assert_eq!(receipt, 42);
+                assert!(owner.pipe.lock().is_ok_and(|p| p.is_some()));
+                announced = true;
+                if case == "lost" {
+                    owner.close();
+                    let deadline = Instant::now() + Duration::from_secs(3);
+                    while current() && Instant::now() < deadline {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    assert!(!current());
+                }
+                if case == "decline" {
+                    return Err(Fault::Changed);
+                }
+                Ok(())
+            })
+        });
+        assert!(
+            child.try_wait()?.is_some_and(|status| status.success()),
+            "{case}"
+        );
+        assert_eq!(announced, matches!(case, "valid" | "decline" | "lost"));
+        assert_eq!(
+            result,
+            match case {
+                "valid" => Ok(()),
+                "decline" => Err(Fault::Changed),
+                "lost" => Err(Fault::Cancelled),
+                "trailing" => Err(Fault::Invalid),
+                _ => Err(Fault::Restricted),
+            }
+        );
+    }
+    std::fs::remove_file(home.join("identity.key"))?;
+    session.remove()?;
     Ok(())
 }
 

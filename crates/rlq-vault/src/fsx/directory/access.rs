@@ -41,6 +41,51 @@ impl Directory {
         self.separate(vault)?;
         self.access_file(format!("gateway-{id}-{}.key", uuid::Uuid::now_v7()), key)
     }
+    /// Observe an existing gateway credential without taking removal authority.
+    pub fn gateway_stamp(&self, vault_id: uuid::Uuid, name: &str) -> Result<Stamp> {
+        self.gateway_secret(vault_id, name, None)
+            .map(|(stamp, _)| stamp)
+    }
+    /// Reopen only the private file selected in the owner's receipt.
+    pub fn read_gateway(
+        &self,
+        vault_id: uuid::Uuid,
+        name: &str,
+        expected: &Stamp,
+    ) -> Result<Zeroizing<[u8; 64]>> {
+        self.gateway_secret(vault_id, name, Some(expected))
+            .map(|(_, key)| key)
+    }
+    fn gateway_secret(
+        &self,
+        vault_id: uuid::Uuid,
+        name: &str,
+        expected: Option<&Stamp>,
+    ) -> Result<(Stamp, Zeroizing<[u8; 64]>)> {
+        use std::os::unix::fs::FileExt;
+        crate::records::id(&vault_id.to_string()).map_err(|_| INVALID)?;
+        let token = name
+            .strip_prefix(&format!("gateway-{vault_id}-"))
+            .and_then(|s| s.strip_suffix(".key"))
+            .ok_or(INVALID)?;
+        crate::records::id(token).map_err(|_| INVALID)?;
+        self.require_local_write()?;
+        let file = self.read(name)?;
+        let check = || -> Result<Stamp> {
+            self.require_local_write()?;
+            self.check_private_file(name, &file)?;
+            let stamp = Stamp::read(&file)?;
+            ensure(stamp.len == 64 && expected.is_none_or(|s| *s == stamp))?;
+            Ok(stamp)
+        };
+        let before = check()?;
+        let mut key = Zeroizing::new([0; 64]);
+        file.read_exact_at(key.as_mut(), 0)?;
+        ensure(key.iter().all(|&b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))?;
+        self.check_alias(name)?;
+        ensure(check()? == before)?;
+        Ok((before, key))
+    }
     /// Only for the dedicated, empty credential directory of a reviewed launch.
     pub fn engine_file(&self, key: &str) -> Result<AccessFile> {
         self.require_local_write()?;
@@ -101,6 +146,88 @@ impl Drop for AccessFile {
     fn drop(&mut self) {
         let _ = self.remove();
     }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn gateway_receipt_requires_same_private_file_and_canonical_name() -> Result<()> {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use uuid::Uuid;
+    let mut session = DiagnosticSession::create()?;
+    let root = Directory::absolute(session.path())?;
+    let keys = root.child("keys")?;
+    let vault = root.child("work")?;
+    let id = Uuid::now_v7();
+    let secret = "a1".repeat(32);
+    let owner = keys.gateway_file(&vault, id, &secret)?;
+    let name = owner.name();
+    let stamp = keys.gateway_stamp(id, name)?;
+    ensure(keys.read_gateway(id, name, &stamp)?.as_ref() == secret.as_bytes())?;
+    assert!(keys.gateway_stamp(Uuid::now_v7(), name).is_err());
+    assert!(keys.read_gateway(Uuid::now_v7(), name, &stamp).is_err());
+    let other = keys.gateway_file(&vault, id, &secret)?;
+    assert!(keys.read_gateway(id, other.name(), &stamp).is_err());
+    drop(other);
+    let folder = session.path().join("keys");
+    let path = folder.join(name);
+    let held = folder.join("held.key");
+    std::fs::rename(&path, &held)?;
+    assert!(keys.read_gateway(id, name, &stamp).is_err());
+    symlink(&held, &path)?;
+    assert!(keys.gateway_stamp(id, name).is_err());
+    std::fs::remove_file(&path)?;
+    std::fs::hard_link(&held, &path)?;
+    assert!(keys.gateway_stamp(id, name).is_err());
+    std::fs::remove_file(&path)?;
+    let replacement = keys.access_file(name.to_owned(), &secret)?;
+    assert_ne!(keys.gateway_stamp(id, name)?, stamp);
+    assert!(keys.read_gateway(id, name, &stamp).is_err());
+    drop(owner);
+    let name = replacement.name();
+    let current = keys.gateway_stamp(id, name)?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640))?;
+    assert!(keys.gateway_stamp(id, name).is_err());
+    assert!(keys.read_gateway(id, name, &current).is_err());
+    std::fs::remove_file(&path)?;
+    std::fs::remove_file(&held)?;
+    drop(replacement);
+    session.remove()
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn gateway_receipt_rejects_other_private_files_and_malformed_keys() -> Result<()> {
+    use uuid::Uuid;
+    let mut session = DiagnosticSession::create()?;
+    let keys = Directory::absolute(session.path())?.child("keys")?;
+    let id = Uuid::now_v7();
+    let token = Uuid::now_v7();
+    for name in [
+        format!("engine-{token}.key"),
+        format!("gateway-{id}-{}.key", Uuid::nil()),
+        format!("gateway-{id}-{}.key", token.simple()),
+        format!("gateway-{id}-{token}.key.old"),
+    ] {
+        let other = keys.access_file(name, Directory::SENTINEL)?;
+        assert!(keys.gateway_stamp(id, other.name()).is_err());
+        assert!(keys.read_gateway(id, other.name(), &other.stamp).is_err());
+    }
+    let name = format!("gateway-{id}-{token}.key");
+    for bytes in [
+        "A".repeat(64),
+        "x".repeat(64),
+        "0".repeat(63),
+        "0".repeat(65),
+    ] {
+        let mut file = keys.fresh(&name)?;
+        file.write_all(bytes.as_bytes())?;
+        keys.finish(&name, file.try_clone()?)?;
+        let stamp = Stamp::read(&file)?;
+        assert!(keys.gateway_stamp(id, &name).is_err());
+        assert!(keys.read_gateway(id, &name, &stamp).is_err());
+        std::fs::remove_file(session.path().join("keys").join(&name))?;
+    }
+    session.remove()
 }
 
 // A disposable sibling of the key, never the key itself. The unconfined

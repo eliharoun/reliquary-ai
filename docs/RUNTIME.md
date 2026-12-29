@@ -538,15 +538,37 @@ async event loop. It reopens the original vault and requires authenticated
 readiness, enforced isolation and the retained model and code checks before
 issuing a private gateway file.
 
-The owner callback must send only the loopback address and private file
-location on an authenticated local channel. Keep it nonblocking. The watcher
+The watcher gives the callback a loopback address, private file location
+and fingerprint of the in-memory credential. Keep it nonblocking. The watcher
 monitors cancellation, access and image mappings while waiting up to two
 seconds for notification. It accepts requests only after success. Failure
 revokes the file, closes the listener and stops the child.
 
-This engine interface does not supply owner consent, start a client, or
-orchestrate multiple watcher processes. The CLI and Mac app remain in preview
-until those integrations and release qualification are complete.
+The shared `Context::review_serving` action binds the exact vault, confirmed
+model, selected inputs, verified runtime, client arguments, effective port
+and profile settings. The owner must review the proposed process settings
+and consent to local execution. An approval expires after 30 minutes. The
+worker independently reconstructs the plan from local observations. A
+diagnostic or conversion approval cannot sign the serving challenge.
+
+The CLI and Mac gallery each have a private serving worker. It expects an
+unnamed local socket for the control exchange and a separate owner pipe.
+Ordinary command input cannot authorize a session. After authenticated
+readiness the worker sends the plan hash, port, credential file basename
+and fingerprint and closes its sending side. The parent requires exactly one
+frame. It verifies the owner, permissions, vault-specific name, file identity
+and fingerprint before passing a borrowed key to the trusted launcher.
+A replacement file with identical bytes fails subsequent identity checks.
+The parent also checks that the original watcher process is still running
+in case an abrupt exit left the access file behind.
+The launcher must poll the supplied liveness check and stop the client on
+revocation. Returning from the launcher closes the owner pipe before the
+parent waits for the watcher to stop and remove its private files.
+
+The public CLI and Mac gallery still offer previews only. Production use
+requires the trusted client launcher, front-end consent controls and
+independently qualified releases. Multi-model switching also needs a parent
+that coordinates the individual watchers.
 
 ### Watcher readiness on Unix
 

@@ -157,10 +157,16 @@ impl Session {
     pub(super) async fn announce_and_run(
         self,
         file: PathBuf,
-        notify: impl AsyncFnOnce(SocketAddrV4, PathBuf) -> io::Result<()>,
+        notify: impl AsyncFnOnce(SocketAddrV4, PathBuf, [u8; 32]) -> io::Result<()>,
     ) -> io::Result<SessionEnd> {
         let address = self.address();
-        self.run_after(async move { notify(address, file).await })
+        let key = self
+            .listener
+            .gateway
+            .private_key()
+            .ok_or(io::ErrorKind::PermissionDenied)?;
+        let fingerprint = rlq_vault::records::digest_bytes(key.as_bytes());
+        self.run_after(async move { notify(address, file, fingerprint).await })
             .await
     }
 
