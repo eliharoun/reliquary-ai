@@ -433,6 +433,31 @@ model inputs, backend, isolation and process lifetime.
 
 ### Watcher readiness on Unix
 
+The dedicated Unix watcher can prepare an offline chat diagnostic with
+`Launch::offline_chat`. The caller supplies the reviewed model inputs, private
+profile, fresh session directory, exact stable release tag and verification key.
+The watcher derives the target and OS version on this host. Apple Silicon uses
+Metal with the Mac sandbox. Ubuntu x64 and arm64 use CPU with a network
+namespace. This path never falls back to limited isolation.
+
+Before reading the runtime, the watcher requires a unique application approval
+for that version, native target and method. The compiled list is empty.
+A command-line key, a cache hit, a prior successful run or a signed inventory
+cannot add a release to it. Qualifying a new release requires independent
+review of the pins below and the platform evidence in [RELEASE.md](RELEASE.md).
+The watcher derives the payload directory from the verified cache snapshot,
+retains the original local model pin and limits requests to the chat route.
+The production CLI and gallery still stop at review.
+
+The session root must be canonical, private and short enough for the Unix
+socket. It must contain only empty private `work` and `keys` directories.
+The watcher compares all three directory identities during preparation,
+before staging and before writing the temporary key. The owner must provide
+a fresh session for every attempt and clean it up after shutdown.
+The Apple Silicon `signed_generation_handoff` test uses disposable signed
+fixtures to exercise this path with a test-only approval. It never executes
+the fixture server.
+
 The selected code retains a private observation of the verified duplicate. It binds the profile directory, derived cache name, cache and payload directory identities, complete signed file inventory and observed file stamps. Missing cache data permits a space preview only. The watcher verifies that the canonical payload path resolves to that duplicate when binding code paths and checks the cache tree again around spawn. The explicit cache action also binds reuse to the observed files. A byte-identical file replacement requires fresh review.
 
 The Unix watcher prepares a fresh, private session directory beside the verified cache. Only the signed server and library roles are copied. The copy checks the source file identity, size and SHA-256 while streaming, observes cancellation between chunks, and rechecks the cache and staging tree before handing off paths. Staging tracks created directories and files for cleanup on failure or after group shutdown. A changed tree can require manual review. A hard process kill can leave an inert copy behind.
@@ -481,7 +506,7 @@ After review, the same one-use permission change applies to the private Linux se
 
 On both platforms the first authenticated health response, including a loading response, restores mode 0600 through the original descriptor. Refresh the held change time only after verifying the previous stamp, mode and unchanged file identity, size and modification time. Revalidate the tree and continue watching the loaded images. Startup errors and shutdown also attempt revocation before deletion. A moved original loses its execute bit even if an unexpected replacement blocks cleanup. An abrupt watcher death before revocation or an OS error can still leave a protected session file executable. Never reuse a leftover session.
 
-Production launch remains unavailable pending trusted owner handoff, a positive publisher control, loader qualification and abrupt interruption trials. Neither platform has a production issuer for the independent approval yet. The filesystem fixture uses inert bytes and never starts the staged file.
+Production launch remains unavailable pending trusted owner handoff, a positive publisher control, loader qualification and abrupt interruption trials. The application contains no qualified release entries. The filesystem fixture uses inert bytes and never starts the staged file.
 
 For supervised macOS and Linux jobs, bind the reviewed profile identity, selected local model pin and pin file stamp before hashing the launch inputs. At each job asset check, reopen the profile by absolute path, verify the pin contents and private access, and compare the stamp on both sides of the read. Replacing the pin with identical bytes still invalidates this job. Loss of this evidence fails the next supervision or request identity check. The periodic checks cannot detect every transient change between observations.
 

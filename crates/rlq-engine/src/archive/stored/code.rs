@@ -85,13 +85,31 @@ impl SelectedCode {
         self
     }
     #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) fn cache_payload(&self, home: &Path) -> std::io::Result<PathBuf> {
+        use std::io::ErrorKind::PermissionDenied;
+        let Location::Cache(snapshot) = &self.location else {
+            return Err(PermissionDenied.into());
+        };
+        snapshot
+            .payload_path(home)
+            .map_err(|_| PermissionDenied.into())
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn verify_cache(&self, root: &Path) -> std::io::Result<()> {
         use std::io::ErrorKind::PermissionDenied;
         match &self.location {
             Location::Missing => Err(PermissionDenied.into()),
-            Location::Cache(snapshot) => snapshot
-                .check_path(root)
-                .map_err(|_| PermissionDenied.into()),
+            Location::Cache(_) => {
+                let home = root
+                    .parent()
+                    .and_then(Path::parent)
+                    .ok_or(PermissionDenied)?;
+                if self.cache_payload(home)?.as_os_str() != root.as_os_str() {
+                    return Err(PermissionDenied.into());
+                }
+                Ok(())
+            }
             #[cfg(test)]
             Location::Fixture => Ok(()),
         }
@@ -333,7 +351,9 @@ fn code_paths_are_relative_and_bound_once() -> std::io::Result<()> {
         assert!(code(path).bind(&root).is_err());
     }
     let mut missing = code("lib/leaf.dylib");
+    assert!(missing.cache_payload(&root).is_err());
     missing.location = Location::Missing;
+    assert!(missing.cache_payload(&root).is_err());
     assert!(missing.bind(&root).is_err());
     let mut set = code("lib/leaf.dylib");
     assert_eq!(set.stage_peak(4096, Path::new("")).ok(), Some(5 * 4096));

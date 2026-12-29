@@ -256,6 +256,54 @@ print(key,cache)
     let manifest =
         rlq_vault::records::digest(&fs::read(release.join("macos-arm64-metal/engine.json"))?);
     let source = rlq_vault::records::digest(&fs::read(release.join("source.json"))?);
+    // Only the test supplies independent pins for the inert build. Production
+    // must still refuse it even though the supplied signature verifies.
+    let short = Path::new("/tmp").canonicalize()?;
+    let session_name = crate::gateway::secret().map_err(|_| "session")?;
+    let session_dir = Directory::absolute(&short)?.mkdir(&session_name)?;
+    let session = short.join(session_name);
+    session_dir.mkdir("work")?;
+    session_dir.mkdir("keys")?;
+    let version = "v1.10.0";
+    assert!(Launch::offline_chat(select()?.0, &state, &session, version, key).is_err());
+    let approve = |digest: String| {
+        owner_release::Approved::fixture_metal(
+            signer.clone(),
+            manifest.clone(),
+            source.clone(),
+            digest,
+            "a".repeat(40),
+        )
+    };
+    let server = rlq_vault::records::digest(&fs::read(root.join("llama-server"))?);
+    let request = |release| -> Result<Launch, Box<dyn std::error::Error>> {
+        Ok(Launch::prepare_chat(
+            select()?.0,
+            &state,
+            &session,
+            version,
+            key,
+            "macos-arm64-metal",
+            release,
+        )?)
+    };
+    assert!(request(approve("0".repeat(64))).is_err());
+    let mut spec = request(approve(server.clone()))?;
+    assert!(spec.application_offline && spec.routes == [ROUTE]);
+    assert_eq!(spec.payload, payload);
+    assert!(spec.code.program().path.is_relative());
+    spec.code.bind(&spec.payload)?;
+    assert_eq!(spec.code.program().path, payload.join("llama-server"));
+    let binding = spec.prepared.as_ref().ok_or("missing preparation")?;
+    binding.verify(&spec)?;
+    for leaf in ["keys", "work"] {
+        fs::rename(session.join(leaf), root.join("saved-dir"))?;
+        session_dir.mkdir(leaf)?;
+        assert!(binding.verify(&spec).is_err());
+        fs::remove_dir(session.join(leaf))?;
+        fs::rename(root.join("saved-dir"), session.join(leaf))?;
+        binding.verify(&spec)?;
+    }
     let code = &reviewed.recording.code;
     let called = std::cell::Cell::new(false);
     let preflight = |decision: io::Result<()>| {
@@ -296,6 +344,8 @@ print(key,cache)
     swapped.ok_or("approval callback skipped")??;
     assert!(rejected.is_err());
     assert!(trust.verify().is_err());
+    assert!(binding.verify(&spec).is_err());
+    fs::remove_dir_all(&session)?;
     fs::rename(&revoked, &pin)?;
     selected.recheck(&home)?;
     assert_eq!(home.entries()?, before);

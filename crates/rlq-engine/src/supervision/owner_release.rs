@@ -2,6 +2,8 @@
 //! portable records, the model, or the cache.
 use super::valid_key;
 use crate::{isolation::Method, release::Candidate};
+#[cfg(any(test, feature = "gateway-http"))]
+use std::io;
 
 pub(super) struct Approved {
     version: String,
@@ -20,6 +22,49 @@ pub(super) fn valid_team(team: &str) -> bool {
         && team
             .bytes()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
+#[cfg(any(test, feature = "gateway-http"))]
+impl Approved {
+    // Only independently reviewed releases may be compiled into this table.
+    // No runtime is qualified yet. Never fall back to the installed inventory.
+    fn qualified() -> impl Iterator<Item = Self> {
+        std::iter::empty()
+    }
+
+    pub(super) fn for_host(
+        version: &str,
+        target: &str,
+        method: &Method,
+        accepted_landlock: bool,
+    ) -> io::Result<Self> {
+        Self::select(
+            Self::qualified(),
+            (std::env::consts::OS, std::env::consts::ARCH),
+            version,
+            target,
+            method,
+            accepted_landlock,
+        )
+    }
+
+    fn select(
+        releases: impl Iterator<Item = Self>,
+        host: (&str, &str),
+        version: &str,
+        target: &str,
+        method: &Method,
+        accepted_landlock: bool,
+    ) -> io::Result<Self> {
+        let mut found = releases
+            .filter(|pin| pin.version == version && pin.target == target && &pin.method == method);
+        // Reject duplicate selectors even if one entry has malformed pins.
+        let pin = found.next().ok_or(io::ErrorKind::PermissionDenied)?;
+        if found.next().is_some() || !pin.valid_for(host, accepted_landlock) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(pin)
+    }
 }
 
 impl Approved {
@@ -46,10 +91,24 @@ impl Approved {
     pub(super) fn matches(
         &self,
         current: &Candidate,
-        (os, arch): (&str, &str),
+        host: (&str, &str),
         observed: &Method,
         accepted_landlock: bool,
     ) -> bool {
+        self.valid_for(host, accepted_landlock)
+            && observed == &self.method
+            && current.cache_verified
+            && current.pinned
+            && self.version == current.version
+            && self.commit == current.commit
+            && self.target == current.target
+            && self.signer == current.signer
+            && self.manifest == current.manifest_sha256
+            && self.source == current.source_manifest_sha256
+            && self.server == current.server_sha256
+    }
+
+    fn valid_for(&self, (os, arch): (&str, &str), accepted_landlock: bool) -> bool {
         let native = matches!(
             (os, arch, self.target.as_str()),
             (
@@ -63,7 +122,7 @@ impl Approved {
             ) | ("macos", "aarch64", "macos-arm64-metal")
         );
         let exact_method = matches!(
-            (os, observed, accepted_landlock),
+            (os, &self.method, accepted_landlock),
             ("linux", Method::Namespace, false)
                 | ("linux", Method::LandlockTcp | Method::LandlockTcpUdp, true)
                 | ("macos", Method::MacSandbox, false)
@@ -73,28 +132,37 @@ impl Approved {
             _ => self.developer_team.is_none(),
         };
         team && exact_method
-            && observed == &self.method
-            && current.cache_verified
-            && current.pinned
-            && crate::release::stable_tag(&self.version)
-            && self.version == current.version
-            && crate::release::hex(&self.commit, 40)
-            && self.commit == current.commit
             && native
-            && self.target == current.target
-            && [
-                (&self.signer, &current.signer),
-                (&self.manifest, &current.manifest_sha256),
-                (&self.source, &current.source_manifest_sha256),
-                (&self.server, &current.server_sha256),
-            ]
-            .into_iter()
-            .all(|(pin, value)| valid_key(pin.as_bytes()) && pin == value)
+            && crate::release::stable_tag(&self.version)
+            && crate::release::hex(&self.commit, 40)
+            && [&self.signer, &self.manifest, &self.source, &self.server]
+                .into_iter()
+                .all(|pin| valid_key(pin.as_bytes()))
     }
 }
 
 #[cfg(test)]
 impl Approved {
+    pub(in crate::supervision) fn fixture_metal(
+        signer: String,
+        manifest: String,
+        source: String,
+        server: String,
+        commit: String,
+    ) -> Self {
+        Self {
+            version: "v1.10.0".into(),
+            commit,
+            developer_team: Some("A1B2C3D4E5".into()),
+            target: "macos-arm64-metal".into(),
+            signer,
+            manifest,
+            source,
+            server,
+            method: Method::MacSandbox,
+        }
+    }
+
     pub(super) fn fixture() -> Self {
         Self {
             version: "v1.2.3".into(),
@@ -108,6 +176,89 @@ impl Approved {
             method: Method::Namespace,
         }
     }
+}
+
+#[test]
+fn owner_table_requires_one_exact_independent_release() {
+    let linux = ("linux", "x86_64");
+    let select = |pins: Vec<Approved>| {
+        Approved::select(
+            pins.into_iter(),
+            linux,
+            "v1.2.3",
+            "linux-x64-cpu",
+            &Method::Namespace,
+            false,
+        )
+    };
+    assert!(Approved::qualified().next().is_none());
+    assert!(Approved::for_host("v1.2.3", "linux-x64-cpu", &Method::Namespace, false).is_err());
+    assert!(select(vec![]).is_err());
+    assert!(select(vec![Approved::fixture(), Approved::fixture()]).is_err());
+    let mut other = Approved::fixture();
+    other.version = "v1.2.4".into();
+    assert!(
+        select(vec![other, Approved::fixture()]).is_ok_and(|pin| pin.preflight(
+            &fixture_candidate(),
+            linux,
+            false
+        ))
+    );
+    for change in 0..9 {
+        let mut bad = Approved::fixture();
+        match change {
+            0 => bad.version = "v1.2.4".into(),
+            1 => bad.target = "linux-x64-cuda".into(),
+            2 => bad.method = Method::LandlockTcp,
+            3 => bad.signer = "G".repeat(64),
+            4 => bad.manifest = "a".repeat(63),
+            5 => bad.source = "b".repeat(65),
+            6 => bad.server = "F".repeat(64),
+            7 => bad.commit = "e".repeat(39),
+            _ => bad.developer_team = Some("A1B2C3D4E5".into()),
+        }
+        assert!(select(vec![bad]).is_err());
+    }
+    let mut malformed = Approved::fixture();
+    malformed.source.clear();
+    assert!(select(vec![Approved::fixture(), malformed]).is_err());
+}
+
+#[test]
+fn owner_table_enforces_native_targets_and_explicit_limited_isolation() {
+    let select = |pin: Approved, host, method: Method, accepted| {
+        let (version, target) = (pin.version.clone(), pin.target.clone());
+        Approved::select(
+            std::iter::once(pin),
+            host,
+            &version,
+            &target,
+            &method,
+            accepted,
+        )
+    };
+    let metal = || {
+        Approved::fixture_metal(
+            "1".repeat(64),
+            "2".repeat(64),
+            "3".repeat(64),
+            "4".repeat(64),
+            "e".repeat(40),
+        )
+    };
+    assert!(select(metal(), ("macos", "aarch64"), Method::MacSandbox, false).is_ok());
+    assert!(select(metal(), ("macos", "x86_64"), Method::MacSandbox, false).is_err());
+    assert!(select(metal(), ("macos", "aarch64"), Method::MacSandbox, true).is_err());
+    let linux = ("linux", "x86_64");
+    let mut unstable = Approved::fixture();
+    unstable.version = "v1.2.3-rc1".into();
+    assert!(select(unstable, linux, Method::Namespace, false).is_err());
+    let limited = || Approved {
+        method: Method::LandlockTcpUdp,
+        ..Approved::fixture()
+    };
+    assert!(select(limited(), linux, Method::LandlockTcpUdp, false).is_err());
+    assert!(select(limited(), linux, Method::LandlockTcpUdp, true).is_ok());
 }
 
 #[test]

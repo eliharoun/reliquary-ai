@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Bind offline watcher preparation to independent runtime approval · 29 December 2026
+
+D597 updates engine selection, watcher, Cargo metadata, runtime guide, CI and fixtures. The sandbox prevented two subprocess checks. Concurrent builds later hit the 2 GiB reserve. After clearing generated compiler objects, reruns with local process permissions and unchanged reserve passed 432 workspace tests with 40 ignored, 104 engine tests with 28 ignored, the opt-in Apple silicon signed handoff and all 19 socket tests. The inert handoff exercised rejection without approval, an incorrect digest, replaced model pins and swapped session directories. Format, Clippy for workspace and gateway, build, policy, schema, language, cargo-deny and diff checks exited 0. Gateway tests compiled for Intel Mac and both Linux architectures. No release is qualified, no fixture server was executed by the signed handoff and no real inference ran. Client wiring, live publisher and loader checks, interruption trials, hosted CI and all acceptance gates remain pending.
+
 ## 1.5 • Check every live model on a drive without writing to the vault · 29 December 2026
 
 D596 updates vault inspection, shared actions, both CLI names, the Mac gallery, English strings, schema, guides and tests. The native Apple silicon gallery passed cancellation, checking hidden copies and opening the damaged copy. Plain and JSON tests covered both identity states and damage, with no changes to the vault or profile. Replacement of scanned files and pins invalidated results. Workspace tests passed 429 with 40 ignored. All 45 Node tests, gallery worker, build, formatting, Clippy, schema, policy, language, cargo-deny and diff checks exited 0. Windows x64 read-only targets passed cross-Clippy only. Native Windows, hosted CI, hardware trials and all gates remain pending.

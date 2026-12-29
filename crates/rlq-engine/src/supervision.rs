@@ -1,6 +1,6 @@
 //! Unix watcher-side lifecycle. Run in a dedicated process with its own
 //! process group. The owner holds the only writer of the stdin control pipe.
-//! No launch constructor is exposed until release and loader checks can issue it.
+//! Launch requires an independently qualified release and fresh local checks.
 use rlq_vault::fsx::{AccessFile, Directory, Object};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
@@ -96,6 +96,8 @@ mod linux_files;
 #[cfg(any(test, target_os = "linux"))]
 mod namespace;
 mod owner_release;
+#[cfg(feature = "gateway-http")]
+mod prepare;
 #[cfg(target_os = "linux")]
 use namespace::native::Boundary;
 
@@ -111,6 +113,8 @@ use assets::Assets;
 pub struct Launch {
     // Must come from the independent launch review, never the payload.
     release: owner_release::Approved,
+    #[cfg(feature = "gateway-http")]
+    prepared: Option<prepare::Binding>,
     // Only an explicit acceptance of limited isolation can select this.
     #[cfg(target_os = "linux")]
     accepted_landlock: bool,
@@ -438,12 +442,16 @@ impl Watcher {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         standard_descriptors()?;
+        #[cfg(feature = "gateway-http")]
+        if let Some(binding) = &spec.prepared {
+            binding.verify(&spec)?;
+        }
         let cwd = spec.verify_workspace()?;
         #[cfg(target_os = "linux")]
         let accepted_landlock = spec.accepted_landlock;
         #[cfg(target_os = "macos")]
         let accepted_landlock = false;
-        let trust = before_staging(&spec.inputs, &spec.code, &spec.payload, |candidate| {
+        let launch_trust = before_staging(&spec.inputs, &spec.code, &spec.payload, |candidate| {
             spec.release.preflight(
                 candidate,
                 (std::env::consts::OS, std::env::consts::ARCH),
@@ -451,8 +459,29 @@ impl Watcher {
             )
         })?;
         self.check()?;
+        #[cfg(feature = "gateway-http")]
+        let (trust, session) = match spec.prepared.take() {
+            Some(binding) => {
+                launch_trust
+                    .ok_or(io::ErrorKind::PermissionDenied)?
+                    .verify()
+                    .map_err(|_| io::ErrorKind::PermissionDenied)?;
+                binding.verify(&spec)?;
+                (Some(binding.trust), Some(binding.session))
+            }
+            #[cfg(test)]
+            None => (launch_trust, None),
+            #[cfg(not(test))]
+            None => return Err(io::ErrorKind::PermissionDenied.into()),
+        };
+        #[cfg(not(feature = "gateway-http"))]
+        let trust = launch_trust;
         let stage = spec.code.stage(&spec.payload, || self.check().is_err())?;
         let assets = Assets::verify(&self, &spec, stage, trust)?;
+        #[cfg(feature = "gateway-http")]
+        if let Some(dirs) = session {
+            dirs.verify(&spec)?;
+        }
         let directory = spec.cwd.with_file_name("keys");
         let keys = Directory::absolute(&directory).map_err(|_| io::ErrorKind::PermissionDenied)?;
         if keys.identity() != spec.keys || keys.identity() == cwd.identity() {

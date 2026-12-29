@@ -175,6 +175,7 @@ jobs:
           python3 -B tests/window.py
           python3 -B tests/alternative.py
           if [[ "$RUNNER_OS" == macOS && "$RUNNER_ARCH" == ARM64 ]]; then
+            cargo test --offline --locked -p rlq-engine --features gateway-http --lib signed_generation_handoff -- --ignored
             cargo test --offline --locked -p rlq-actions --features https --lib comparison_sealed_handoff -- --ignored
           fi
   dependency-probe:

@@ -9,7 +9,7 @@ use tokio::time::Instant as Clock;
 
 #[cfg(test)]
 pub(super) mod tests;
-const ROUTE: &str = "/v1/chat/completions";
+pub(super) const ROUTE: &str = "/v1/chat/completions";
 const LIMIT: usize = 64;
 const QUESTION: &str = "Double each number from 1 through 10 in order. Reply only with the ten results separated by spaces.";
 const ANSWER: &str = "2 4 6 8 10 12 14 16 18 20";

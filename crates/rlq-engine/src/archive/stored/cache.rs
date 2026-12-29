@@ -50,6 +50,21 @@ impl Snapshot {
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(super) fn payload_path(
+        &self,
+        home: &std::path::Path,
+    ) -> Result<std::path::PathBuf, Failure> {
+        if !home.is_absolute()
+            || home.canonicalize().map_err(|_| Payload)?.as_os_str() != home.as_os_str()
+        {
+            return Err(Payload);
+        }
+        let path = home.join(&self.name).join("payload");
+        self.check_path(&path)?;
+        Ok(path)
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(super) fn check_path(&self, path: &std::path::Path) -> Result<(), Failure> {
         let home = path
             .parent()
@@ -452,7 +467,7 @@ fn private_copy_and_revalidation() -> Result<(), Failure> {
     let before = review()?;
     let cache_path = tmp.join(&name).join("local").join(&name_in_cache);
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    {
+    let held = {
         let code = || {
             SelectedCode::fixture(
                 Asset {
@@ -469,6 +484,14 @@ fn private_copy_and_revalidation() -> Result<(), Failure> {
         };
         let input = cache_path.join("payload");
         let mut selected = code().with_cache(review()?);
+        let local = tmp.join(&name).join("local");
+        assert_eq!(selected.cache_payload(&local).map_err(|_| Payload)?, input);
+        assert!(selected.cache_payload(&local.join(".")).is_err());
+        assert!(
+            selected
+                .cache_payload(std::path::Path::new("local"))
+                .is_err()
+        );
         selected.bind(&input).map_err(|_| Payload)?;
         let baseline = home.entries()?;
         assert!(selected.stage(&input, || true).is_err());
@@ -496,6 +519,11 @@ fn private_copy_and_revalidation() -> Result<(), Failure> {
         let other = root.mkdir("profile")?;
         CachePlan::review(&source, &other, "v1.2.3", "macos-arm64-metal", KEY)?.materialize()?;
         assert!(
+            selected
+                .cache_payload(&tmp.join(&name).join("profile"))
+                .is_err()
+        );
+        assert!(
             snapshot
                 .check_path(
                     &tmp.join(&name)
@@ -505,12 +533,15 @@ fn private_copy_and_revalidation() -> Result<(), Failure> {
                 )
                 .is_err()
         );
-    }
+        selected
+    };
     let notice = cache_path.join("payload/LICENSE");
     std::fs::rename(&notice, tmp.join(&name).join("saved-notice")).map_err(|_| Payload)?;
     existing
         .child("payload")?
         .put_new("LICENSE", b"fixture notice")?;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    assert!(held.cache_payload(&tmp.join(&name).join("local")).is_err());
     assert!(
         before
             .snapshot

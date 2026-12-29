@@ -157,8 +157,18 @@ mod unix {
             }
             let bad = || Failure::io(ErrorKind::InvalidData);
             let home = payload.parent().and_then(Path::parent).ok_or_else(bad)?;
-            let review = self.binding.as_ref().ok_or_else(bad)?;
-            review.binding.watch_pin(home).map(Some)
+            self.profile_trust(home).map(Some)
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        pub(crate) fn profile_trust(
+            &self,
+            home: &Path,
+        ) -> Result<rlq_vault::disk::ModelTrust, Failure> {
+            let review = self
+                .binding
+                .as_ref()
+                .ok_or(Failure::io(ErrorKind::InvalidData))?;
+            review.binding.watch_pin(home)
         }
         pub fn recheck(&self, local: &Directory) -> Result<(), Failure> {
             let review = self

@@ -186,6 +186,8 @@ fn watcher() -> Test {
         .generation(&vault_path)?;
     let mut spec = Launch {
         release: owner_release::Approved::fixture(),
+        #[cfg(feature = "gateway-http")]
+        prepared: None,
         #[cfg(target_os = "linux")]
         lifecycle_only: !Path::new("namespace").exists() && !Path::new("landlock").exists(),
         #[cfg(target_os = "linux")]
