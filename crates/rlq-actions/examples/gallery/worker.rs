@@ -35,6 +35,14 @@ enum Request {
         between: Option<String>,
     },
     #[cfg(feature = "https")]
+    Recommend {
+        repo: String,
+        revision: String,
+        target: Option<String>,
+        limit: Option<String>,
+        between: Option<String>,
+    },
+    #[cfg(feature = "https")]
     Direct {
         url: String,
         sha256: Option<String>,
@@ -288,6 +296,21 @@ impl Session {
             } => {
                 let review =
                     DesktopReview::hub(self.current()?, repo, revision, variant, limit, between)?;
+                return self.present(review);
+            }
+            #[cfg(feature = "https")]
+            Request::Recommend {
+                repo,
+                revision,
+                target,
+                limit,
+                between,
+            } => {
+                let cx = match target {
+                    Some(id) => Context::desktop(self.home.clone(), self.path(&id)?)?,
+                    None => self.current()?,
+                };
+                let review = DesktopReview::recommendation(cx, repo, revision, limit, between)?;
                 return self.present(review);
             }
             #[cfg(feature = "https")]

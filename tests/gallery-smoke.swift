@@ -149,6 +149,23 @@ func smoke(_ host: Host) {
       """
       await wait(()=>document.querySelectorAll('.tile').length===4)
       click('[data-page=sources]')
+      click('.spacePlan')
+      for(const box of document.querySelectorAll('.spaceUses input'))box.checked=box.value==='vision'
+      click('dialog .primary')
+      await wait(()=>one('.spaceChoice .pinnedReview'))
+      const vision=Array.from(document.querySelectorAll('.spaceChoice')).find(c=>c.innerText.includes('SmolVLM'))
+      vision.querySelector('.pinnedReview').click()
+      if(!one('dialog').innerText.includes('Travel')||!one('dialog').innerText.includes('Hugging Face'))throw Error('missing destination or source')
+      click('.transferSettings summary')
+      one('.speedLimit').value='3'
+      click('dialog .primary')
+      await wait(()=>one('dialog .actions button:nth-child(3)'))
+      for(const term of ['SmolVLM-500M-Instruct-Q8_0.gguf','mmproj-SmolVLM','README.md','3MB/s','Download to Travel'])
+        if(!one('dialog').textContent.includes(term))throw Error('missing pinned detail '+term)
+      click('dialog .actions button:nth-child(2)')
+      if(one('.speedLimit').value!=='3')throw Error('lost pinned transfer settings')
+      click('dialog .actions button')
+      await wait(()=>!one('dialog[open]'))
       const enter=term=>{
         const field=one('.sourceFind input')
         field.value=term

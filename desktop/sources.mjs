@@ -36,7 +36,7 @@ const catalog = [
 let offline = true,
   browseQuery = '',
   listing = null
-const onlineOps = new Set(['hub', 'direct', 'search', 'repository', 'browse'])
+const onlineOps = new Set(['hub', 'recommend', 'direct', 'search', 'repository', 'browse'])
 function interruptButton() {
   const stop = button(
     w.stopRequest,
@@ -520,9 +520,14 @@ function spaceResult(p, destination, edit) {
         fact(w.modelFilesSize, bytes(r.data_bytes)),
         fact(w.repairBytes, bytes(r.repair_bytes)),
         raw(w.files, { revision: r.revision, files: r.files }),
-        !r.present && !collection.wishes.includes(r.repo)
-          ? button(w.addWish, () => managementReview('wish', active, null, { repo: r.repo }), 'link')
-          : null,
+        !r.present ? el('div', 'sourceTools',
+          !collection.wishes.includes(r.repo)
+            ? button(w.addWish, () => managementReview('wish', active, null, { repo: r.repo }), 'link')
+            : null,
+          offline ? null : button(
+            w.preparePinned, () => pinnedDownload(r, destination ?? active), 'link pinnedReview', 'arrow',
+          ),
+        ) : null,
       )),
       skipped.length ? el('details', '', el('summary', '', w.otherChoices),
         el('p', 'muted', w.choiceRule),
@@ -546,4 +551,27 @@ function spaceResult(p, destination, edit) {
     ),
     actions(close(), button(w.adjustPlan, edit, 'editSpace')),
   )
+}
+
+function pinnedDownload({ repo, revision, files }, destination) {
+  const settings = transferSettings()
+  const review = primary(w.reviewDownload, () => {
+    const limits = settings.read()
+    if (limits) plan(
+      'recommend', { repo, revision, target: destination.id, ...limits },
+      null, destination, null, show,
+    )
+  })
+  function show() {
+    sheet(w.preparePinned,
+      fact(w.source, repo),
+      fact(w.drive, driveInfo(destination)),
+      fact(w.revision, revision),
+      ...files.map((file) => fact(file.path, bytes(file.size))),
+      el('p', 'muted', w.pinnedHint),
+      settings.details,
+      actions(button(w.cancel, dismiss), review),
+    )
+  }
+  show()
 }

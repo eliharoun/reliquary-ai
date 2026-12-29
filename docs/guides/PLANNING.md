@@ -15,7 +15,14 @@ Open a vault, then choose **Browse → Plan storage**. To compare drive sizes be
 
 - Choose a connected second vault to cap the budget by its current free space. If the drives might share physical storage, the planner leaves backups out of that budget.
 - Use **Adjust plan** to compare prioritizing backups with covering more uses. The budget leaves 2 GiB free and excludes runtime files. A proposed backup still needs a separate review and verification.
-- Expand **Files and space** for the exact revision and files. **Save for later** stores the repository name only after review. When you return online, compare the revision, files and sizes before downloading. A repository can change.
+- Expand **Files and space** for the exact revision and files. **Save for later** stores the repository name only after review. The repository can change, so reopen the plan to use the exact catalog revision.
+
+### Download a recommendation
+
+1. Choose **Download options** under a recommended model. Check the destination. A plan with a second vault uses that vault. A hypothetical plan offers the currently open vault.
+2. Set a speed limit or download hours if needed. Choose **Review download** to check the selected revision on Hugging Face anonymously. This is the first online step.
+3. Check the current licence, files, destination and peak space. A vision recommendation includes the matching projector. If the selected files or their checksums differ from the catalog, the review stops. No other version is substituted.
+4. Choose **Download to** followed by your vault name to approve the transfer. When it finishes, close the receipt to open the destination library. Open the saved model to check its files or make a separate backup.
 
 ## Planning commands
 

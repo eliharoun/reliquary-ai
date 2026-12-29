@@ -64,7 +64,9 @@ with tempfile.TemporaryDirectory() as tmp:
             for file in (root / "Travel").rglob("weights.bin")
             if file.read_bytes() == b"luna" * 1024
         )
-        luna.write_bytes(b"luna" * 1023)
+        # Online planning checks each saved file. Only the recovery flow needs damage.
+        if "RLQ_FIXTURE_PORT" not in env:
+            luna.write_bytes(b"luna" * 1023)
         chosen = root / "Silver Pine"
         chosen.mkdir()
         (chosen / "weights.bin").write_bytes(b"local smoke test")

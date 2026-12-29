@@ -9,6 +9,7 @@ import sys
 import subprocess
 import tempfile
 import threading
+import tomllib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from https_gate import REPO, REV, tls
@@ -21,6 +22,38 @@ changed = False
 stall = False
 started = threading.Event()
 resume = threading.Event()
+
+# Exercise the same pinned weights, projector and Git card as the offline
+# planner. This fixture serves metadata only, never synthetic weight bytes.
+with Path("data/models.toml").open("rb") as source:
+    vision = next(m for m in tomllib.load(source)["models"] if m["reason"] == "vision")
+pin = dict(repo=vision["repo"], revision=vision["revision"])
+metadata_path = f"/api/models/{pin['repo']}/revision/{pin['revision']}?blobs=true"
+
+
+def recommendation_metadata(changed_role):
+    siblings = []
+    for item in vision["files"]:
+        digest = item["hash"]
+        if item["role"] == changed_role:
+            digest = "0" * len(digest)
+        file = dict(rfilename=item["path"], size=item["size"])
+        if item["algorithm"] == "sha256":
+            file["lfs"] = dict(size=item["size"], sha256=digest)
+        else:
+            assert item["algorithm"] == "git-blob-sha1"
+            file["blobId"] = digest
+        siblings.append(file)
+    return json.dumps(
+        dict(
+            id=pin["repo"],
+            sha=pin["revision"],
+            private=False,
+            gated=False,
+            cardData=dict(license=vision["licence"]),
+            siblings=siblings,
+        )
+    ).encode()
 
 
 class Source(BaseHTTPRequestHandler):
@@ -61,6 +94,9 @@ class Source(BaseHTTPRequestHandler):
                 [dict(id=f"synthetic/item{i}") for i in range(8)]
                 + [dict(id="../bad"), dict(id="synthetic/item1")]
             ).encode()
+            self.send_response(200)
+        elif self.path == metadata_path:
+            data = recommendation_metadata(self.server.changed_role)
             self.send_response(200)
         elif self.path.startswith(f"/api/models/{REPO}/revision/"):
             sha = "e" * 64 if changed else hashlib.sha256(body).hexdigest()
@@ -141,7 +177,7 @@ def trial(root, server):
         info = send("repository", repo=REPO, revision="main")
         assert info["revision"] == REV and info["files"][0]["path"] == "file.bin"
         approve(send("create", folder=str(root), name="Travel"))
-        send("list")
+        active = send("list")["collection"]["id"]
         before = len(requests)
         forecast = send("spaceplan", size="250GB", uses="vision", priority="models")
         assert not forecast["uncovered"] and len(requests) == before
@@ -156,6 +192,60 @@ def trial(root, server):
             now + datetime.timedelta(hours=2)
         ).strftime("%H:%M")
         controls = dict(limit="5MB/s", between=window)
+        row = next(r for r in forecast["recommendations"] if r["repo"] == pin["repo"])
+        assert row["revision"] == pin["revision"] and "vision" in row["covers"]
+        approve(send("create", folder=str(root), name="Archive"))
+        (other,) = (
+            d["id"] for d in send("list", drive=active)["drives"] if d["id"] != active
+        )
+        before = len(requests)
+        send("recommend", repo=REPO, revision=REV, error="INVALID_INPUT")
+        send("recommend", repo=pin["repo"], revision=REV, error="PLAN_CHANGED")
+        send("recommend", **pin, target=str(root), error="NOT_FOUND")
+        send("recommend", **pin, limit="0MB/s", error="INVALID_INPUT")
+        send("recommend", **pin, between="09:00-09:00", error="INVALID_INPUT")
+        for extra in [
+            dict(use_hf_token=True),
+            dict(include=["*"]),
+            dict(variant="archive"),
+        ]:
+            send("recommend", **pin, **extra, error="INVALID_INPUT")
+        assert len(requests) == before
+        for role in ("weights", "projector", "card"):
+            server.changed_role = role
+            send("recommend", **pin, error="PLAN_CHANGED")
+        server.changed_role = None
+        assert requests[before:] == [(metadata_path, None)] * 3
+        paths = {f["role"]: f["path"] for f in vision["files"]}
+        snapshot = {p: p.stat().st_mtime_ns for p in root.rglob("*")}
+        for destination, flags in [(other, dict(target=other, **controls)), (active, {})]:
+            before = len(requests)
+            review = send("recommend", **pin, **flags)
+            assert requests[before:] == [(metadata_path, None)] and not payloads
+            assert review["vault_id"] == destination and review["caller"] == "desktop"
+            assert review["network"] and not review["offline"]
+            assert not review["execution"] and not review["disclosure"]
+            request, remote = review["input"], review["remote"]
+            assert all(request[k] == v for k, v in pin.items())
+            assert all(request.get(k) == flags.get(k) for k in controls)
+            assert request["variant"] == paths["weights"]
+            assert request["include"] == [paths["projector"]] and not request["exclude"]
+            assert remote["revision"] == pin["revision"] and remote["variant"] == "gguf"
+            assert sorted(remote["selected"], key=lambda f: f["path"]) == sorted(
+                vision["files"], key=lambda f: f["path"]
+            )
+            assert review["download_bytes"] == sum(f["size"] for f in vision["files"])
+            send("cancel")
+            approve(review, error="PLAN_USED")
+        assert snapshot == {p: p.stat().st_mtime_ns for p in root.rglob("*")}
+        # An approval must recheck even the Git card before requesting weights.
+        stale = send("recommend", **pin, target=other)
+        before = len(requests)
+        server.changed_role = "card"
+        approve(stale, error="PLAN_CHANGED")
+        server.changed_role = None
+        assert requests[before:] == [(metadata_path, None)]
+        assert not payloads
         before = len(requests)
         send("hub", **choice, limit="0MB/s", error="INVALID_INPUT")
         send("hub", **choice, between="09:00-09:00", error="INVALID_INPUT")
@@ -240,10 +330,11 @@ def trial(root, server):
         assert worker.wait(timeout=10) == 0
     count = len(requests)
     sequence = [
-        dict(op="list"),
+        dict(op="list", drive=active),
         dict(op="browse", order="recent"),
         dict(op="search", term="demo"),
         dict(op="repository", repo=REPO, revision="main"),
+        dict(op="recommend", **pin),
     ]
     offline = subprocess.run(
         [binary],
@@ -256,7 +347,7 @@ def trial(root, server):
     )
     first, *rest = map(json.loads, offline.stdout.splitlines())
     assert first["result"]["offline"] and len(requests) == count
-    assert len(rest) == 3 and all("error" in row for row in rest)
+    assert len(rest) == 4 and all("error" in row for row in rest)
     if "--native" in sys.argv:
         requests.clear()
         payloads.clear()
@@ -276,6 +367,7 @@ def trial(root, server):
             "/api/models?search=demo&sort=downloads&limit=50",
             "/api/models?sort=downloads&limit=50",
         ]
+        assert requests.count((metadata_path, None)) == 1
         assert payloads == [f"/{REPO}/resolve/{REV}/file.bin", "/desktop.bin"]
         assert all(auth is None for _, auth in requests)
 
@@ -285,6 +377,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(
 ) as server:
     root = Path(tmp).resolve()
     server.socket = tls(root).wrap_socket(server.socket, server_side=True)
+    server.changed_role = None
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         trial(root, server)

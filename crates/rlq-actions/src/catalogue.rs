@@ -84,6 +84,57 @@ pub(crate) fn hex(s: &str, n: usize) -> bool {
 
 #[cfg(feature = "https")]
 impl Entry {
+    #[cfg(unix)]
+    pub(crate) fn recommended_request(
+        &self,
+        limit: Option<String>,
+        between: Option<String>,
+    ) -> Result<Input> {
+        let images = self.files.iter().any(|f| f.role == "projector");
+        if images != self.ratings.contains_key("vision")
+            || !(1..=128).contains(&self.files.len())
+            || !rlq_vault::paths::distinct(self.files.iter().map(|f| f.path.as_str()))
+        {
+            return Err(Fault::Invalid);
+        }
+        let mut input = self.request(false, images)?;
+        let Input::Hub {
+            limit: rate,
+            between: hours,
+            ..
+        } = &mut input
+        else {
+            return Err(Fault::Invalid);
+        };
+        *rate = limit;
+        *hours = between;
+        Ok(input)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn verify_recommendation(&self, plan: &RemotePlan) -> Result<()> {
+        // The catalogue describes the selected archive, not all variants in
+        // the repository. Compare full records, including Git evidence for
+        // companion files. The live licence remains part of the review.
+        if plan.revision != self.revision
+            || plan.source_url
+                != format!(
+                    "https://huggingface.co/{}/tree/{}",
+                    self.repo, self.revision
+                )
+            || self
+                .repo
+                .split_once('/')
+                .is_none_or(|(owner, _)| owner != plan.uploader)
+            || plan.variant != "gguf"
+            || plan.selected.len() != self.files.len()
+            || !self.files.iter().all(|file| plan.selected.contains(file))
+        {
+            return Err(Fault::Changed);
+        }
+        Ok(())
+    }
+
     fn image_pair(&self, plan: &RemotePlan) -> Result<u64> {
         let mut extra = None;
         for role in ["weights", "projector"] {
@@ -216,6 +267,19 @@ pub(crate) fn curated(term: &str, offline: bool) -> Result<Option<Search>> {
 #[cfg(feature = "https")]
 impl Guide {
     #[cfg(unix)]
+    pub(crate) fn recommendation(repo: &str, revision: &str) -> Result<Entry> {
+        if !hex(revision, 40) {
+            return Err(Fault::Invalid);
+        }
+        let mut entries = Self::load()?.models.into_iter().filter(|e| e.repo == repo);
+        let entry = entries.next().ok_or(Fault::Invalid)?;
+        if entries.next().is_some() || entry.revision != revision {
+            return Err(Fault::Changed);
+        }
+        Ok(entry)
+    }
+
+    #[cfg(unix)]
     pub(crate) fn verify_image_pair(alias: &str, plan: &RemotePlan) -> Result<()> {
         let guide = Self::load()?;
         let entry = guide
@@ -245,6 +309,105 @@ impl Guide {
 #[cfg(all(test, feature = "https"))]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn recommendations_pin_variant_schedule_and_every_file() -> Result<()> {
+        assert!(matches!(
+            Guide::recommendation("other/repo", &"a".repeat(40)),
+            Err(Fault::Invalid)
+        ));
+        for entry in Guide::load()?.models {
+            assert!(matches!(
+                Guide::recommendation(&entry.repo, &entry.original_revision),
+                Err(Fault::Changed)
+            ));
+            let pinned = Guide::recommendation(&entry.repo, &entry.revision)?;
+            let Input::Hub {
+                repo,
+                revision,
+                variant: Some(weight),
+                include,
+                exclude,
+                use_hf_token: false,
+                cached_token: false,
+                limit: Some(limit),
+                between: Some(hours),
+                ..
+            } = pinned.recommended_request(Some("5MB/s".into()), Some("22:00-07:00".into()))?
+            else {
+                return Err(Fault::Invalid);
+            };
+            assert_eq!((&repo, &revision), (&entry.repo, &entry.revision));
+            assert_eq!((limit.as_str(), hours.as_str()), ("5MB/s", "22:00-07:00"));
+            assert!(
+                entry
+                    .files
+                    .iter()
+                    .any(|f| f.role == "weights" && f.path == weight)
+            );
+            assert_eq!(
+                include,
+                entry
+                    .files
+                    .iter()
+                    .filter(|f| f.role == "projector")
+                    .map(|f| f.path.clone())
+                    .collect::<Vec<_>>()
+            );
+            assert!(exclude.is_empty());
+
+            let mut plan = RemotePlan {
+                source_url: format!("https://huggingface.co/{repo}/tree/{revision}"),
+                revision,
+                uploader: repo.split_once('/').ok_or(Fault::Invalid)?.0.into(),
+                creator: Some(entry.maker),
+                variant: "gguf".into(),
+                licence: None,
+                licence_review: crate::licences::review(None)?,
+                bytes: entry.files.iter().map(|f| f.size).sum(),
+                selected: entry.files,
+                excluded: vec![],
+                missing: vec![],
+                reuse: None,
+                protected_bytes: 0,
+                recovery_bytes: 0,
+                index_bytes: 0,
+                retry_allowance_bytes: 0,
+            };
+            plan.selected.reverse();
+            pinned.verify_recommendation(&plan)?;
+            let changed = |p: &RemotePlan| {
+                assert!(matches!(
+                    pinned.verify_recommendation(p),
+                    Err(Fault::Changed)
+                ))
+            };
+            for file in &plan.selected {
+                let mut altered = plan.clone();
+                let first = altered
+                    .selected
+                    .iter_mut()
+                    .find(|f| f.path == file.path)
+                    .ok_or(Fault::Invalid)?;
+                first.hash = "0".repeat(file.hash.len());
+                changed(&altered);
+            }
+            let mut altered = plan.clone();
+            altered.selected.pop();
+            changed(&altered);
+            let mut altered = plan.clone();
+            altered
+                .selected
+                .push(plan.selected.first().ok_or(Fault::Invalid)?.clone());
+            changed(&altered);
+            let mut altered = plan.clone();
+            altered.revision = "b".repeat(40);
+            changed(&altered);
+            plan.source_url.push_str("/different");
+            changed(&plan);
+        }
+        Ok(())
+    }
     #[cfg(feature = "https")]
     #[test]
     fn aliases_pin_both_revisions_and_creator_claims() -> Result<()> {

@@ -979,7 +979,8 @@ async function plan(op, fields, m, d, donor, edit) {
   if (!p) return
   reviewing = true
   const exporting = op === 'evidence'
-  const saving = ['save', 'hub', 'direct', 'import'].includes(op)
+  const saving = ['save', 'hub', 'recommend', 'direct', 'import'].includes(op)
+  const saveDrive = op === 'recommend' ? d : active
   if (saving) fields.name = p.input.name
   const remote = p.remote
   const plannedFiles = remote?.selected ?? p.files
@@ -996,7 +997,7 @@ async function plan(op, fields, m, d, donor, edit) {
         ? w['copy_' + b.mode]
         : w[op + 'Review'] || w[op]
   const caption = batch ? w.batchApply : p.network
-    ? format(remote?.reuse ? 'reuseOn' : 'downloadTo', { drive: label(active) })
+    ? format(remote?.reuse ? 'reuseOn' : 'downloadTo', { drive: label(saveDrive) })
     : saving
       ? format('start', { drive: label(active) })
       : b?.mode === 'create'
@@ -1032,7 +1033,7 @@ async function plan(op, fields, m, d, donor, edit) {
     const retained = operation.retained
     operation = null
     if (!out) return
-    const target = ['create', 'register'].includes(op) ? out.vault_id : active.id
+    const target = ['create', 'register'].includes(op) ? out.vault_id : saveDrive.id
     const finish = async () => {
       const keep = (m || batch) && target === active?.id
       if (!keep) {
@@ -1047,7 +1048,7 @@ async function plan(op, fields, m, d, donor, edit) {
     }
     sheet(
       batch ? w.batchDone : saving
-        ? format('savedOk', { drive: label(active) })
+        ? format('savedOk', { drive: label(saveDrive) })
         : b?.mode === 'create'
           ? format('copiedOk', { drive: label(d) })
           : { create: w.createdOk, register: w.registeredOk, repair: w.repairOk, evidence: w.evidenceOk }[op] || w.passed,
@@ -1094,7 +1095,7 @@ async function plan(op, fields, m, d, donor, edit) {
             ? w.originalFiles
             : fields.variant === 'archive'
               ? w.allFormats
-              : fields.variant,
+              : p.input.variant ?? fields.variant,
         )
       : null,
     remote ? fact(w.revision, remote.revision) : null,

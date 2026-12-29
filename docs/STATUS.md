@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.1 • Review pinned catalog downloads from the gallery storage plan · 29 December 2026
+
+D555 adds Download options and a separate live review and approval. Both native gallery flows, nine Node tests, desktop protocol, catalog tests, combined workspace checks recorded in D554 and disposable TLS fixtures passed. Preview, transfer controls, cancellation, unauthorized fields, selected destination, stale approval and changed hashes were checked locally. Added the TLS protocol test to macOS CI. The pinned vision fixture served metadata only. Native transfers used synthetic Hub and direct files. Hosted CI and live pinned transfer remain pending.
+
 ## 3.1 • Recognize intact catalog models already on the destination · 29 December 2026
 
 D554 corrects duplicate download estimates. A disposable target-only vision fixture reproduced missing coverage and now passes with zero usable budget. Split components, absent pins and altered payloads do not qualify. Five focused planner tests and tests/planner.py passed. Combined D554–D555 workspace tests exited 0 with 385 passed and 39 ignored. Clippy, format, policy, schemas, deny, packaging, language and diff checks passed. Real independent devices remain pending.

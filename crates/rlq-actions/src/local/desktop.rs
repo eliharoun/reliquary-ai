@@ -162,6 +162,24 @@ impl DesktopReview {
     }
 
     #[cfg(feature = "https")]
+    pub fn recommendation(
+        context: Context,
+        repo: String,
+        revision: String,
+        limit: Option<String>,
+        between: Option<String>,
+    ) -> Result<Self> {
+        let entry = crate::catalogue::Guide::recommendation(&repo, &revision)?;
+        let input = entry.recommended_request(limit, between)?;
+        let context = Self::online(context)?;
+        let plan = context.plan(input)?;
+        entry.verify_recommendation(plan.remote.as_ref().ok_or(Fault::Changed)?)?;
+        // The standard Hub approval re-resolves and compares the entire
+        // reviewed RemotePlan again before any payload is requested.
+        Self::checked(context, plan)
+    }
+
+    #[cfg(feature = "https")]
     pub fn direct(
         context: Context,
         url: String,
@@ -256,6 +274,18 @@ fn preview_rejects_other_principals_and_effects_before_planning() -> Result<()> 
         .map_err(|_| Fault::Storage)?;
     let home = root.join(Uuid::now_v7().to_string());
     let drive = root.join(Uuid::now_v7().to_string());
+    #[cfg(feature = "https")]
+    {
+        let entry = crate::catalogue::Guide::load()?
+            .models
+            .pop()
+            .ok_or(Fault::Invalid)?;
+        let cli = Context::new(home.clone(), drive.clone(), true)?;
+        assert!(matches!(
+            DesktopReview::recommendation(cli, entry.repo, entry.revision, None, None),
+            Err(Fault::Restricted)
+        ));
+    }
     let cli = Context::new(home.clone(), drive.clone(), true)?;
     assert!(matches!(
         DesktopReview::prepare(cli, Input::Register),
