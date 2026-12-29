@@ -19,7 +19,7 @@ function selectedButton(text, fn, cls, selected, glyph) {
 }
 function favorite(m) {
   const marked = collection.organizer.favorites.includes(m.content_id)
-  const title = (marked ? w.unstar : w.star) + ' · ' + safe(m.name)
+  const title = (marked ? w.unstar : w.star) + ' · ' + modelLabel(m)
   const b = selectedButton(
     '',
     async () => {

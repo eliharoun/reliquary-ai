@@ -75,3 +75,24 @@ test('filters intersect with local search and work across drive copies', async (
   assert.equal(filterModels(items, { collection: 'Work', backup: 'single' }, data).length, 0)
   assert.equal(filterModels(items, { health: 'attention' }, data)[0].content_id, 'B')
 })
+
+test('exact identifiers cannot pick a lookalike name or a different saved copy', () => {
+  const id = '0193a000-1111-7000-8000-1111ccdd1234'
+  const second = '0193a000-1111-7000-8000-2222ccdd1234'
+  const digest = 'a'.repeat(64)
+  const models = [
+    { ...model, id, content_id: digest },
+    { ...model, id: second, content_id: 'B' },
+    { ...model, name: id, id: 'c', content_id: 'C' },
+    { ...model, name: digest, id: 'd', content_id: 'D' },
+  ]
+  const rows = inventory({ models, groups: [] })
+  assert.deepEqual(search(rows, id.toUpperCase(), 'needs').map((m) => m.id), [id])
+  assert.deepEqual(search(rows, digest, 'needs').map((m) => m.id), [id])
+  const removed = inventory({ models: models.slice(1), groups: [] })
+  assert.deepEqual(search(removed, id, 'needs'), [])
+  assert.deepEqual(search(removed, digest, 'needs'), [])
+  const duplicates = search(rows, 'cedar', 'name')
+  assert.equal(duplicates.length, 2)
+  assert.notEqual(duplicates[0].shortId, duplicates[1].shortId)
+})

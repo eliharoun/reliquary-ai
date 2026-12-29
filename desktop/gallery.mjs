@@ -204,11 +204,16 @@ function menuButton(text, title, options, selected, cls = '') {
       b.setAttribute('aria-expanded', 'true')
       popup = { menu, anchor: b }
       menu.onkeydown = (e) => {
-        if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return
+        if (e.key === 'Tab') {
+          closeMenu(true)
+          return
+        }
+        if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return
         e.preventDefault()
-        items
-          .at((items.indexOf(document.activeElement) + (e.key === 'ArrowUp' ? -1 : 1)) % items.length)
-          ?.focus()
+        const index = items.indexOf(document.activeElement)
+        if (e.key === 'Home') items[0].focus()
+        else if (e.key === 'End') items.at(-1).focus()
+        else items.at((index + (e.key === 'ArrowUp' ? -1 : 1)) % items.length)?.focus()
       }
       ;(menu.querySelector('[aria-checked=true]') || items[0]).focus()
     },
@@ -471,15 +476,16 @@ function cover(m) {
   return img
 }
 function tile(m) {
+  const identity = modelLabel(m)
   const open = button(safe(m.name), () => details(m), 'model')
   if (m.duplicate) {
-    open.append(el('span', 'muted', m.id.slice(0, 8)))
-    open.setAttribute('aria-label', safe(m.name) + ' · ' + m.id)
+    open.append(el('span', 'muted', safe(m.shortId)))
+    open.setAttribute('aria-label', identity)
   }
   open.onpointerdown = () => open.focus({ preventScroll: true })
   const more = menuButton(
     icon('more'),
-    w.more + ' · ' + safe(m.name),
+    w.more + ' · ' + identity,
     [
       ['inspect', w.inspect, () => details(m)],
       ['backup', w.backup, () => destinations(m)],
@@ -496,7 +502,7 @@ function tile(m) {
   li.dataset.id = m.id
   if (page === 'models') {
     const art = button(cover(m), () => details(m), 'cover')
-    art.setAttribute('aria-label', safe(m.name))
+    art.setAttribute('aria-label', identity)
     li.append(art)
   }
   const risk = notice([m])?.action === 'inspect'
@@ -508,6 +514,7 @@ function tile(m) {
       : other
         ? button(label(other) + ' · ' + w.unavailable, () => go('drives'), 'risk')
         : button(w.risk, () => destinations(m), 'risk', 'warning')
+  action.setAttribute('aria-label', action.textContent + ' · ' + identity)
   li.append(
     el(
       'div',
@@ -525,7 +532,11 @@ function tile(m) {
     ),
     action,
   )
-  if (page === 'checks') li.append(button(w.inspect, () => details(m), 'link'))
+  if (page === 'checks') {
+    const check = button(w.inspect, () => details(m), 'link')
+    check.setAttribute('aria-label', w.inspect + ' · ' + identity)
+    li.append(check)
+  }
   return li
 }
 async function reload(drive, next = page) {

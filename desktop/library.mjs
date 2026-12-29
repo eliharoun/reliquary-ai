@@ -5,16 +5,30 @@ export function safe(value) {
   )
 }
 
+export function modelLabel(m) {
+  return m.duplicate ? safe(m.name) + ' · ' + safe(m.id) : safe(m.name)
+}
+
 export function inventory({ models, groups }) {
   const names = new Map()
-  for (const m of models) names.set(m.name, (names.get(m.name) ?? 0) + 1)
+  const suffixes = new Set()
+  const collisions = new Set()
+  for (const m of models) {
+    const name = safe(m.name).toLowerCase()
+    names.set(name, (names.get(name) ?? 0) + 1)
+    // Time-ordered UUIDs created together often share a prefix.
+    const suffix = m.id.slice(-8)
+    if (suffixes.has(suffix)) collisions.add(suffix)
+    suffixes.add(suffix)
+  }
   const byContent = new Map(groups.map((g) => [g.content_id, { ...g, copies: [] }]))
   for (const m of models) {
     if (!byContent.has(m.content_id)) byContent.set(m.content_id, { copies: [], at_risk: true })
     const group = byContent.get(m.content_id)
     group.copies.push({
       ...m,
-      duplicate: names.get(m.name) > 1,
+      duplicate: names.get(safe(m.name).toLowerCase()) > 1,
+      shortId: collisions.has(m.id.slice(-8)) ? m.id : m.id.slice(-8),
       ...group.current_models?.find((c) => c.model_id === m.id),
     })
   }
@@ -37,6 +51,15 @@ export function notice(rows) {
 
 export function search(rows, query, order) {
   const q = query.trim().toLowerCase()
+  // A pasted identifier must never resolve by name, even after removal.
+  if (/^[a-f0-9]{64}$/.test(q)) return rows.filter((group) => group.content_id === q)
+  if (/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(q)) {
+    for (const group of rows) {
+      const copy = group.copies.find((m) => m.id === q)
+      if (copy) return [{ ...group, ...copy }]
+    }
+    return []
+  }
   const terms = q.split(/\s+/u)
   const matches = []
   for (const group of rows) {
