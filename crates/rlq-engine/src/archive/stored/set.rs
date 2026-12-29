@@ -138,6 +138,8 @@ pub fn review_installed(
 }
 
 pub struct QuantizerInventory {
+    pub qualification: crate::release::Qualification,
+    pub build: Option<String>,
     pub executable_sha256: String,
     pub manifest_sha256: String,
     pub source_sha256: String,
@@ -176,7 +178,13 @@ pub fn quantizer_inventory(
         .iter()
         .find(|e| e.target != target)
         .map(|e| e.manifest_sha256.clone());
+    let (qualification, build) = tool.as_ref().map_or(
+        (crate::release::Qualification::Unqualified, None),
+        quantizer::Tool::qualification,
+    );
     Ok(QuantizerInventory {
+        qualification,
+        build,
         executable_sha256: main.quantizer_sha256.clone().ok_or(Payload)?,
         manifest_sha256: main.manifest_sha256.clone(),
         source_sha256: source.manifest_sha256,
@@ -258,6 +266,9 @@ fn installed(
                     home.available()?.0,
                     &initial,
                     &dir,
+                    version,
+                    signer,
+                    &source.manifest_sha256,
                 )?);
             }
             let mut copy = CachePlan::review_checked(&dir, home, version, signer, item)?;

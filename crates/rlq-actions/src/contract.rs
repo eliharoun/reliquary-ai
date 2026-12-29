@@ -2020,6 +2020,8 @@ pub struct KitProof {
 }
 #[derive(Serialize, JsonSchema)]
 pub struct QuantizerProof {
+    pub qualification: rlq_engine::release::Qualification,
+    pub build: Option<String>,
     pub release: String,
     pub target: String,
     pub signer_sha256: String,

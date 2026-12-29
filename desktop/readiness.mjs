@@ -389,6 +389,12 @@ async function shrinkToolForm(d, model, report, fields, tool, adjust) {
         kit ? fact(w.shrinkPython, proof.python) : fact(w.runtimeQuantizer, proof.executable_sha256),
         proof.companion_sha256 ? fact(w.shrinkCompanion, proof.companion_sha256) : null,
         kit ? null : fact(w.runtimeDependencies, proof.imports_matched ? w.dependencies_matched : w.dependencies_unresolved),
+        kit ? null : el('section', 'quantizerQualification',
+          el('h3', '', w.releaseReview),
+          proof.qualification === 'matched'
+            ? el('div', '', fact(w.quantizerBuild, proof.build), el('p', '', w.quantizerReleaseNotes.matched))
+            : warning(w.quantizerReleaseNotes[proof.qualification]),
+          el('p', 'muted', w.quantizerReleaseScope)),
         kit ? null : proof.session_peak_bytes === null ? el('p', 'muted', w.quantizerStagingUnknown) :
           el('div', 'quantizerStaging',
             fact(w.quantizerLibraries, proof.startup_library_count),

@@ -970,6 +970,66 @@ fn cache_summary(out: &mut String, item: &Value, flag: &str) {
 }
 
 #[test]
+fn quantizer_build_requires_an_independent_release_match() {
+    let report = |status: &str, build: Option<&str>, imports: bool| {
+        text(&json!({
+            "eligible_precision":true, "execution":false, "quantizer_verified":false,
+            "quantizer":{"qualification":status, "build":build, "imports_matched":imports,
+                "cache_verified":true, "cache_peak_bytes":0}
+        }))
+    };
+    for (status, label) in [
+        ("unqualified", "shrink-release-unqualified"),
+        ("unknown", "shrink-release-unqualified"),
+        ("mismatch", "shrink-release-mismatch"),
+    ] {
+        for build in [None, Some("b1234")] {
+            let output = report(status, build, true);
+            assert!(output.contains(&t(label)));
+            assert!(output.contains(&t("cache-match")));
+            assert!(!output.contains(&t("shrink-release-matched")));
+            assert!(!output.contains("b1234"));
+        }
+    }
+    for build in ["b1", "b9999999999"] {
+        let output = report("matched", Some(build), true);
+        assert!(output.contains(&t("shrink-release-matched")));
+        assert!(output.contains(&format!("{}  {build}", t("shrink-build"))));
+    }
+    for build in [
+        None,
+        Some("b"),
+        Some("b0"),
+        Some("b01"),
+        Some("b12345678901"),
+        Some("b1\n"),
+    ] {
+        let output = report("matched", build, true);
+        assert!(!output.contains(&t("shrink-release-matched")));
+        assert!(!output.contains(&t("shrink-build")));
+    }
+    assert!(!report("matched", Some("b1234"), false).contains("b1234"));
+}
+
+fn quantizer_qualification(lines: &mut Vec<String>, tool: &Value) {
+    let build = tool.get("build").and_then(Value::as_str).filter(|s| {
+        s.strip_prefix('b').is_some_and(|digits| {
+            (1..=10).contains(&digits.len())
+                && !digits.starts_with('0')
+                && digits.bytes().all(|b| b.is_ascii_digit())
+        })
+    });
+    match (tool.get("qualification").and_then(Value::as_str), build) {
+        (Some("matched"), Some(id)) if tool.get("imports_matched") == Some(&Value::Bool(true)) => {
+            lines.push(t("shrink-release-matched"));
+            lines.push(format!("{}  {id}", t("shrink-build")));
+        }
+        (Some("mismatch"), _) => lines.push(t("shrink-release-mismatch")),
+        _ => lines.push(t("shrink-release-unqualified")),
+    }
+}
+
+#[test]
 fn quantizer_staging_requires_a_matched_single_archive() {
     let render = |matched: bool, companion: bool, count: Option<u64>| {
         text(&json!({
@@ -1340,6 +1400,7 @@ fn text(data: &Value) -> String {
             ) {
                 lines.push(format!("{}  {}", safe(version), safe(target)));
             }
+            quantizer_qualification(&mut lines, tool);
             if tool.get("companion_sha256").is_some_and(Value::is_string) {
                 lines.push(t("shrink-cache-pair"));
             } else if let (Some(verified), Some(peak)) = (

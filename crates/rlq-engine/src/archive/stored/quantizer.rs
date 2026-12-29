@@ -1,6 +1,9 @@
 //! Copy only the independently reviewed quantizer startup set. This is
 //! private data, with no executable lease or launch authority.
 use super::*;
+mod approval;
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+mod fixture;
 use rlq_vault::fsx::{Object, SessionTree};
 use std::path::{Path, PathBuf};
 
@@ -11,7 +14,7 @@ struct Selection {
     installed: BTreeMap<String, Stamp>,
     files: BTreeMap<String, (u64, String)>,
     peak: u64,
-    manifest: String,
+    identity: approval::Identity,
 }
 
 pub(super) struct Tool {
@@ -44,6 +47,9 @@ impl Tool {
         unit: u64,
         source: &[Stamp],
         dir: &Directory,
+        version: &str,
+        signer: &str,
+        source_manifest: &str,
     ) -> Result<Self, Failure> {
         let imports = item.quantizer_imports.as_ref().ok_or(Payload)?;
         let mut files = BTreeMap::new();
@@ -69,9 +75,17 @@ impl Tool {
                 installed: item.stamps.clone(),
                 files,
                 peak,
-                manifest: item.evidence.manifest_sha256.clone(),
+                identity: approval::Identity::observed(
+                    version,
+                    signer,
+                    source_manifest,
+                    &item.evidence,
+                )?,
             },
         })
+    }
+    pub(super) fn qualification(&self) -> (crate::release::Qualification, Option<String>) {
+        approval::compare(&self.selection.identity, approval::approved()).report()
     }
     pub(super) fn peak(&self) -> u64 {
         self.selection.peak
@@ -91,6 +105,7 @@ pub struct QuantizerPlan<'a> {
     target: &'a str,
     selection: Selection,
     snapshot: Box<cache::Snapshot>,
+    approval: Box<approval::Pin>,
 }
 
 impl<'a> QuantizerPlan<'a> {
@@ -101,19 +116,38 @@ impl<'a> QuantizerPlan<'a> {
         signer: &'a str,
         target: &'a str,
     ) -> Result<Self, Failure> {
+        Self::review_from(root, home, version, signer, target, approval::approved())
+    }
+    fn review_from(
+        root: &'a Directory,
+        home: &'a Directory,
+        version: &'a str,
+        signer: &'a str,
+        target: &'a str,
+        pins: impl Iterator<Item = approval::Pin>,
+    ) -> Result<Self, Failure> {
         let tool = set::reviewed_tool(root, home, version, signer, target)?;
+        let approval::Decision::Exact(approval) = approval::compare(&tool.selection.identity, pins)
+        else {
+            return Err(Authentication);
+        };
+
         Ok(Self {
             root,
             home,
             version,
             signer,
             target,
+            approval,
             selection: tool.selection,
             snapshot: tool.snapshot.ok_or(Payload)?,
         })
     }
     pub fn manifest_sha256(&self) -> &str {
-        &self.selection.manifest
+        &self.selection.identity.manifest
+    }
+    pub fn build(&self) -> &str {
+        &self.approval.build
     }
     pub fn peak_bytes(&self) -> u64 {
         self.selection.peak
@@ -122,7 +156,10 @@ impl<'a> QuantizerPlan<'a> {
         self.snapshot.check_home(self.home)?;
         let fresh =
             set::reviewed_tool(self.root, self.home, self.version, self.signer, self.target)?;
-        if fresh.selection != self.selection || fresh.snapshot.is_none() {
+        if fresh.selection.identity != self.approval.identity
+            || fresh.selection != self.selection
+            || fresh.snapshot.is_none()
+        {
             return Err(Payload);
         }
         self.snapshot.check_home(self.home)

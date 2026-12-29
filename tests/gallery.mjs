@@ -662,7 +662,7 @@ test('shrink proof is static, bound to the exact parent and scoped to just one t
   const safe = {...base,input_kind:'safetensors',eligible_precision:false,conversion_kit_verified:true,conversion_kit:kit}
   const quant = {...proof,target:'macos-arm64-metal',imports_matched:true,executable_sha256:'e'.repeat(64),
     companion_sha256:null,startup_code_bytes:50,session_peak_bytes:8192,startup_library_count:2,
-    cache_verified:false,cache_peak_bytes:4096}
+    cache_verified:false,cache_peak_bytes:4096,qualification:'unqualified',build:null}
   const gguf = {...base,input_kind:'gguf',eligible_precision:true,conversion_kit_verified:false,quantizer:quant,
     target:{context:512,hypothetical:true,kv_bytes:12,memory_ceiling_bytes:0,weight_ceiling_bytes:0,
       retained_bytes:0,repair_at_ceiling_bytes:0,peak_with_reserve_bytes:0}}
@@ -688,10 +688,34 @@ test('shrink proof is static, bound to the exact parent and scoped to just one t
     assert.equal(shrinkToolMatches({...gguf,quantizer:{...quant,...change}},selected),false)
   const cached = {...quant,cache_verified:true,cache_peak_bytes:0}
   assert.ok(shrinkToolMatches({...gguf,quantizer:cached},selected))
+  const release = (change, proof = quant) => {
+    const quantizer = {...proof,...change}
+    return shrinkToolMatches({...gguf,quantizer},{...selected,target:quantizer.target})
+  }
+  assert.ok(release({qualification:'mismatch'}))
+  for (const target of ['macos-arm64-metal','linux-x64-cpu','linux-arm64-cpu'])
+    assert.ok(release({target,qualification:'matched',build:'b123'}))
+  for (const target of ['windows-x64-cpu','linux-x64-vulkan']) {
+    assert.ok(release({target}))
+    assert.equal(release({target,qualification:'mismatch'}),false)
+  }
+  for (const build of ['b1','b1234','b9999999999']) {
+    assert.ok(release({qualification:'matched',build}))
+    assert.ok(release({qualification:'matched',build},cached))
+    assert.equal(release({qualification:'mismatch',build}),false)
+    assert.equal(release({build}),false)
+  }
+  for (const build of [undefined,null,0,'','b','b0','b01','b12345678901','B1','b123 ','b1.1','b1\n'])
+    assert.equal(release({qualification:'matched',build}),false)
+  for (const change of [{qualification:null},{qualification:'approved'},{qualification:'__proto__'},
+    {build:undefined},{launch_authorized:true},{qualification:'matched',build:'b1',target:'windows-x64-cpu'}])
+    assert.equal(release(change),false)
   for (const count of [0,4095])
     assert.ok(shrinkToolMatches({...gguf,quantizer:{...quant,startup_library_count:count,session_peak_bytes:50}},selected))
   const unresolved = {...quant,imports_matched:false,startup_code_bytes:null,session_peak_bytes:null,startup_library_count:null}
   assert.ok(shrinkToolMatches({...gguf,quantizer:unresolved},selected))
+  assert.equal(release({qualification:'matched',build:'b12'},unresolved),false)
+  assert.equal(release({qualification:'mismatch'},unresolved),false)
   for (const change of [{session_peak_bytes:0},{session_peak_bytes:8192},{startup_library_count:0}])
     assert.equal(shrinkToolMatches({...gguf,quantizer:{...unresolved,...change}},selected),false)
   assert.equal(shrinkToolMatches({...gguf,conversion_kit:kit},selected),false)
@@ -701,6 +725,8 @@ test('shrink proof is static, bound to the exact parent and scoped to just one t
   const cuda = {...unresolved,target:'linux-x64-cuda',companion_sha256:signer,
     cache_verified:null,cache_peak_bytes:null}
   assert.ok(shrinkToolMatches({...gguf,quantizer:cuda},{...selected,target:cuda.target}))
+  assert.equal(release({qualification:'matched',build:'b12',imports_matched:true},cuda),false)
+  assert.equal(release({qualification:'mismatch',imports_matched:true},cuda),false)
   for (const change of [{companion_sha256:null},{cache_verified:false},{cache_peak_bytes:0},
     {session_peak_bytes:50},{startup_library_count:0},
     {cache_verified:true,cache_peak_bytes:0},{cache_verified:false,cache_peak_bytes:4096}])

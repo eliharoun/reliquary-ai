@@ -389,8 +389,15 @@ export function shrinkToolMatches(check, {model,content,tool,version,target,sign
         t.repair_at_ceiling_bytes,t.peak_with_reserve_bytes].every(count)) return false
   }
   if (!extendedTargets.includes(target) || target.endsWith('-cudart') ||
-    Object.keys(proof).length !== 13 || typeof proof.imports_matched !== 'boolean' ||
+    Object.keys(proof).length !== 15 || typeof proof.imports_matched !== 'boolean' ||
     !runtimeDigest(proof.executable_sha256)) return false
+  // A verified inventory or cache never establishes an independent release pin.
+  if (!['unqualified','mismatch','matched'].includes(proof.qualification)) return false
+  const strict = ['macos-arm64-metal','linux-x64-cpu','linux-arm64-cpu'].includes(target)
+  if (proof.qualification !== 'unqualified' && (!strict || !proof.imports_matched)) return false
+  if (proof.qualification === 'matched'
+    ? typeof proof.build !== 'string' || !/^b[1-9][0-9]{0,9}$/.test(proof.build)
+    : proof.build !== null) return false
   const unknown = proof.startup_code_bytes === null && proof.session_peak_bytes === null &&
     proof.startup_library_count === null
   if (target.endsWith('-cuda')) return runtimeDigest(proof.companion_sha256) && unknown &&

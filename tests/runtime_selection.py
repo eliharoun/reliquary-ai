@@ -1,5 +1,5 @@
 """Signed Mach-O fixtures for selection only. Never execute the programs."""
-from base64 import b64encode
+from base64 import b64encode, b64decode
 from engine_add import FIX
 from runtime_inventory import sha, OTHER
 import io
@@ -305,16 +305,28 @@ tasks:
     (parent/"model.gguf").write_bytes(gguf("example",attention=True))
     parent_id = run("add",parent,"--yes")["model_id"]
     opts = ["--dry-run","--quantizer","v1.9.0","--target",target,"--verify-key",public]
+    def unqualified(preview):
+        row = preview["quantizer"]
+        assert row["qualification"] == "unqualified" and row["build"] is None
+        assert preview["quantizer_verified"] is False and preview["execution"] is False
+        return row
+
+    def plain_quantizer(cache_message):
+        shown = b" ".join(plain("shrink","parent",*opts).split())
+        assert cache_message in shown
+        assert (b"Reliquary AI has no independently approved quantizer release for this version "
+                b"on this computer. No launch is authorized.") in shown
+
     before = {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
     result = run("shrink","parent",*opts)
-    proof = result["quantizer"]
+    proof = unqualified(result)
     assert proof["release"]=="v1.9.0" and proof["target"]==target
     # v1.10.0 already has a complete private copy, but it cannot satisfy v1.9.0.
     quantizer_args = ["engines","cache",proof["release"],target,"--verify-key",public]
     required = run(*quantizer_args,"--dry-run")
     private = root/"state"/required["destination"].split("/")[-1]
     assert private != cache and not private.exists()
-    assert b"No private copy of this runtime was found." in plain("shrink","parent",*opts)
+    plain_quantizer(b"No private copy of this runtime was found.")
     assert proof["cache_verified"] is False
     assert type(proof["cache_peak_bytes"]) is int
     assert proof["cache_peak_bytes"] == required["peak_bytes"] >= required["copy_bytes"] > 0
@@ -327,7 +339,7 @@ tasks:
     assert proof["session_peak_bytes"] == unit * (1 + sum((len(data[k])+unit-1)//unit for k in startup))
     assert proof["executable_sha256"]==sha(data["llama-quantize"])
     assert proof["manifest_sha256"]==pin["manifest_sha256"] and proof["imports_matched"]
-    assert not result["execution"] and not result["quantizer_verified"] and result["eligible_precision"]
+    assert result["eligible_precision"]
     assert public not in json.dumps(result) and str(root) not in json.dumps(result)
     run("shrink","sample",*opts,code=2)
     run("shrink","parent",*opts[:-2],code=2)
@@ -360,7 +372,8 @@ tasks:
             fields, dict(fields, model=auto["model_id"]), dict(fields, key=OTHER))
         assert wrong == {"error":"UNSUPPORTED"} and forged == {"error":"IDENTITY_UNCONFIRMED"}
         terminal = run("shrink",parent_id,*opts,"--on","3GB","--context","512")
-        assert terminal["quantizer"] == proof and terminal["target"]["hypothetical"]
+        assert unqualified(terminal) == unqualified(checked["result"]) == proof
+        assert terminal["target"]["hypothetical"]
         compare_shrink(checked["result"], terminal, fields, content)
 
     def snapshot():
@@ -372,14 +385,14 @@ tasks:
         preview = run("shrink",parent_id,*opts,"--on","3GB","--context","512",
                       code=6 if expected is None else 0)
         if expected is not None:
-            assert preview["quantizer"] == expected
-            assert not preview["execution"] and not preview["quantizer_verified"]
+            assert unqualified(preview) == expected
             assert private.name not in json.dumps(preview)
         if gallery:
             content, (reply,) = inspect_gallery(fields)
             if expected is None:
                 assert reply == {"error":"DAMAGED"}
             else:
+                assert unqualified(reply["result"]) == expected
                 compare_shrink(reply["result"], preview, fields, content)
         assert before == snapshot()
 
@@ -387,7 +400,7 @@ tasks:
     run(*quantizer_args,"--yes")
     ready = dict(proof, cache_verified=True, cache_peak_bytes=0)
     assert run(*quantizer_args,"--dry-run")["peak_bytes"] == 0
-    assert b"Private cache data matches this signed inventory." in plain("shrink","parent",*opts)
+    plain_quantizer(b"Private cache data matches this signed inventory.")
     quantizer(ready)
     if os.environ.get("RLQ_QUANTIZER_STAGE") == "1":
         def inventory():
@@ -403,20 +416,34 @@ tasks:
                     entries[path] = stamp
             return entries
         before_stage = inventory()
-        stage = ["target/debug/examples/quantizer_stage", str(vault/"engines/llama.cpp"/proof["release"]),
-                 str(root/"state"), proof["release"], target, public]
-        subprocess.run(stage, check=True, timeout=60)
+        # Synthetic pins are compiled only into the engine unit tests.
+        output = subprocess.check_output([
+            "cargo","test","--offline","--locked","-p","rlq-engine","--lib",
+            "--no-run","--message-format=json"],timeout=300)
+        binary, = (item["executable"] for item in map(json.loads,output.splitlines())
+                   if item.get("reason")=="compiler-artifact" and item.get("executable")
+                   and item["target"]["name"]=="rlq_engine")
+        stage = [binary,"--exact","archive::stored::quantizer::fixture::signed_quantizer_stage",
+                 "--ignored","--nocapture"]
+        origin = root/proof["release"]
+        inputs = [str(vault/"engines/llama.cpp"/proof["release"]), str(root/"state"),
+                  proof["release"], target, public, sha(b64decode(public.split(":")[1])),
+                  sha((origin/"source.json").read_bytes()), sha((origin/target/"engine.json").read_bytes()),
+                  sha(data["llama-quantize"])]
+        env = dict(os.environ,RLQ_STAGE_INPUT=json.dumps(inputs))
+        env.pop("RLQ_STAGE_CHANGE",None)
+        assert b"1 passed" in subprocess.check_output(stage,env=env,timeout=60)
         assert inventory() == before_stage
         # Replace an input with identical bytes under a new inode. A fresh
         # check succeeds, but the original reviewed identity must not survive.
         import select
         for mode, path in [("before", private/"payload/tool.dylib"),
                            ("after", installed/"leaf.dylib")]:
-            with subprocess.Popen(stage, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  env=dict(os.environ,RLQ_STAGE_CHANGE=mode)) as child:
+            with subprocess.Popen(stage, stdin=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  env=dict(env,RLQ_STAGE_CHANGE=mode)) as child:
                 try:
-                    assert select.select([child.stdout], [], [], 60)[0]
-                    assert child.stdout.readline() == b"ready\n"
+                    assert select.select([child.stderr], [], [], 60)[0]
+                    assert child.stderr.readline() == b"ready\n"
                     replacement = root/"new-copy"
                     replacement.write_bytes(path.read_bytes())
                     replacement.chmod(0o600)

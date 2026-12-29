@@ -29,7 +29,7 @@ pub(crate) fn qualification(current: &Candidate) -> Qualification {
     )
 }
 
-pub(super) fn strict_target(host: (&str, &str)) -> Option<(&'static str, Method)> {
+pub(crate) fn strict_target(host: (&str, &str)) -> Option<(&'static str, Method)> {
     match host {
         ("macos", "aarch64") => Some(("macos-arm64-metal", Method::MacSandbox)),
         ("linux", "x86_64") => Some(("linux-x64-cpu", Method::Namespace)),

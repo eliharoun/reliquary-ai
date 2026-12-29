@@ -648,6 +648,13 @@
   "quantizerStagingUnknown": "The app couldn’t determine the full set of startup files, so the temporary space requirement is unknown.",
   "shrinkStatic": "Static check only. No code ran and no model was created or changed.",
   "quantizerLimits": "A matching signature doesn’t confirm the quantizer can start, supports the required options or will produce a usable model.",
+  "quantizerBuild": "Approved quantizer build",
+  "quantizerReleaseNotes": {
+    "unqualified": "Reliquary AI has no independently approved quantizer build for this release and platform.",
+    "mismatch": "The signed quantizer files differ from the build independently approved for this computer. Keep this quantizer disabled.",
+    "matched": "The signed files and required libraries match the independently approved build for this computer."
+  },
+  "quantizerReleaseScope": "Release approval is separate from signature and private cache checks. It doesn’t authorize a launch.",
   "quantizerCacheMissing": "No private copy on this Mac",
   "quantizerCachePair": "This CUDA target needs two archives. The check can’t verify a combined private copy or estimate its space requirement.",
   "quantizerCacheVerified": "The private copy matches this platform’s files. No extra copy is needed.",

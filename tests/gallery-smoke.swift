@@ -1530,6 +1530,9 @@ func smoke(_ host: Host) {
       one('.toolKey').dispatchEvent(new Event('input'))
       click('.checkShrinkTool')
       await wait(()=>one('.quantizerCacheManage'))
+      const approval=one('.quantizerQualification').innerText
+      if(!approval.includes('Reliquary AI has no independently approved quantizer build for this release and platform.'))
+        throw Error('missing independent approval warning')
       const staging=one('.quantizerStaging').innerText
       if(!staging.includes('Required bundled libraries')||!staging.includes('Temporary private space for startup files'))
         throw Error(staging)
@@ -1548,7 +1551,7 @@ func smoke(_ host: Host) {
           observedOperations.filter({ $0 == "shrinktool" }).count == 1,
           !observedOperations.contains("approve")
         else { print(observedOperations); exit(10) }
-        print("Offline quantizer private cache review passed")
+        print("Offline quantizer private cache and independent approval warning passed")
         exit(0)
     }
     return

@@ -250,6 +250,24 @@ Use a runtime target such as `macos-arm64-metal`. The JSON report includes
 the executable and inventory digests and whether static import checks
 matched. The tool has not run, so `quantizer_verified` remains false.
 
+### Read the quantizer release check
+
+The public key you supply verifies the signed inventory. Reliquary AI
+separately checks the quantizer against the releases it independently
+approves for this computer. The current app ships with no approved
+quantizer releases, so **unqualified** is expected even when the files
+and private cache pass verification.
+
+| `quantizer.qualification` | What it means |
+| --- | --- |
+| `unqualified` | The app could not identify an independently approved release for this version and platform. |
+| `mismatch` | The signed files or signer differ from the approved release. Check the selected version, platform and source before proceeding. |
+| `matched` | The release, build and required library checks match the app’s approval for this computer. Only this result includes a build number. |
+
+The JSON field `quantizer.build` is `null` unless the release matches.
+Even a match grants no permission to run the tool. Installing a private
+copy leaves the release decision unchanged.
+
 ### Check the quantizer’s private copy
 
 The quantizer report also checks for a private copy of the selected runtime

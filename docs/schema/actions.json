@@ -8855,8 +8855,23 @@
         ],
         "type": "object"
       },
+      "Qualification": {
+        "description": "Comparison with the application release pins, independent of local setup.",
+        "enum": [
+          "unqualified",
+          "mismatch",
+          "matched"
+        ],
+        "type": "string"
+      },
       "QuantizerProof": {
         "properties": {
+          "build": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "cache_peak_bytes": {
             "format": "uint64",
             "minimum": 0,
@@ -8885,6 +8900,9 @@
           },
           "manifest_sha256": {
             "type": "string"
+          },
+          "qualification": {
+            "$ref": "#/$defs/Qualification"
           },
           "release": {
             "type": "string"
@@ -8925,6 +8943,7 @@
           }
         },
         "required": [
+          "qualification",
           "release",
           "target",
           "signer_sha256",

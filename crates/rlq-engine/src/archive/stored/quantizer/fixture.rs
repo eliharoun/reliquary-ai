@@ -1,13 +1,14 @@
 //! Integration harness for the signed inert runtime_selection.py fixture.
 //! No executable permissions, process launch, model input or conversion.
-#[cfg(unix)]
-fn main() -> Result<(), rlq_engine::archive::stored::Failure> {
-    use rlq_engine::archive::stored::{Failure::Payload, QuantizerPlan, quantizer_inventory};
+#[test]
+#[ignore = "tests/runtime_selection.py supplies a disposable signed tool"]
+fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
+    use crate::archive::stored::{Failure::Payload, QuantizerPlan, quantizer_inventory};
     use rlq_vault::fsx::Directory;
     use std::path::Path;
     fn digest(
         file: std::fs::File,
-    ) -> Result<sha2::digest::Output<sha2::Sha256>, rlq_engine::archive::stored::Failure> {
+    ) -> Result<sha2::digest::Output<sha2::Sha256>, crate::archive::stored::Failure> {
         use sha2::Digest;
         use std::io::Read;
         let mut sha = sha2::Sha256::new();
@@ -21,23 +22,63 @@ fn main() -> Result<(), rlq_engine::archive::stored::Failure> {
             sha.update(buf.get(..n).ok_or(Payload)?);
         }
     }
-    let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let [vault, profile, version, target, key] = args.as_slice() else {
+    use super::approval::{Identity, Pin};
+    let args: Vec<String> =
+        serde_json::from_str(&std::env::var("RLQ_STAGE_INPUT").map_err(|_| Payload)?)
+            .map_err(|_| Payload)?;
+    let [
+        vault,
+        profile,
+        version,
+        target,
+        key,
+        signer,
+        source,
+        manifest,
+        program,
+    ] = args.as_slice()
+    else {
         return Err(Payload);
     };
     let base = Path::new(profile);
     let root = Directory::absolute(Path::new(vault))?;
     let home = Directory::absolute(base)?;
     let before = home.entries()?;
-    let review = || QuantizerPlan::review(&root, &home, version, key, target);
+    // Test-only pins come from the fixture builder, outside the installation.
+    let pin = || Pin {
+        identity: Identity {
+            version: version.clone(),
+            target: target.clone(),
+            commit: "a".repeat(40),
+            signer: signer.clone(),
+            source: source.clone(),
+            manifest: manifest.clone(),
+            program: program.clone(),
+        },
+        team: Some("A1B2C3D4E5".into()),
+        method: crate::isolation::Method::MacSandbox,
+        build: "b1234".into(),
+    };
+    let make =
+        |p| QuantizerPlan::review_from(&root, &home, version, key, target, std::iter::once(p));
+    let review = || make(pin());
+    assert!(matches!(
+        QuantizerPlan::review(&root, &home, version, key, target),
+        Err(super::Authentication)
+    ));
+    let mut other = pin();
+    other.identity.program = "0".repeat(64);
+    assert!(matches!(make(other), Err(super::Authentication)));
+    assert_eq!(home.entries()?, before);
     let signed = quantizer_inventory(&root, &home, version, key, target)?;
     let plan = review()?;
+    assert_eq!(plan.build(), "b1234");
     assert_eq!(plan.manifest_sha256(), signed.manifest_sha256);
     assert_eq!(Some(plan.peak_bytes()), signed.session_peak_bytes);
     if let Ok(mode) = std::env::var("RLQ_STAGE_CHANGE") {
         use std::io::Write;
-        let changed = || -> Result<(), rlq_engine::archive::stored::Failure> {
-            let mut out = std::io::stdout().lock();
+        let changed = || -> Result<(), crate::archive::stored::Failure> {
+            let mut out = std::io::stderr().lock();
             out.write_all(b"ready\n").map_err(|_| Payload)?;
             out.flush().map_err(|_| Payload)?;
             let mut line = String::new();
@@ -66,7 +107,7 @@ fn main() -> Result<(), rlq_engine::archive::stored::Failure> {
     assert!(plan.stage(Path::new(vault), || false).is_err());
     assert!(review()?.stage(base, || true).is_err());
     assert_eq!(home.entries()?, before);
-    let current = || -> Result<_, rlq_engine::archive::stored::Failure> {
+    let current = || -> Result<_, crate::archive::stored::Failure> {
         let mut items = home
             .entries()?
             .into_iter()
@@ -110,5 +151,3 @@ fn main() -> Result<(), rlq_engine::archive::stored::Failure> {
     }
     Ok(())
 }
-#[cfg(not(unix))]
-fn main() {}

@@ -48,6 +48,8 @@ pub(super) fn quantizer_proof(
             .map_err(fault)?;
     version.verify()?;
     Ok(QuantizerProof {
+        qualification: proof.qualification,
+        build: proof.build,
         release: release.to_owned(),
         target: target.to_owned(),
         signer_sha256,
