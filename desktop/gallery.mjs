@@ -209,6 +209,10 @@ async function request(op, fields = {}, text = w.working, edit) {
         sheet(w.checkStopped, el('p', '', w.checkStoppedHint), actions(close()))
         return
       }
+      if (['verifykit', 'addkit'].includes(op) && edit && ['INVALID_INPUT', 'IDENTITY_UNCONFIRMED'].includes(reply.error)) {
+        edit()
+        return
+      }
       if (op === 'compare' && edit && ['INVALID_INPUT', 'IDENTITY_UNCONFIRMED'].includes(reply.error)) {
         edit(reply.error)
         return
@@ -1123,7 +1127,10 @@ async function plan(op, fields, m, d, donors, edit) {
       donors ? rescueStats(out) : null,
       b || batch ? el('p', '', donors ? w.checkRecovered : w.copyDone) : null,
       raw(w.technical, out),
-      actions(button(w.done, dismiss), b || batch ? primary(batch ? w.verifyAll : w.verify, () => verifyReview(m, d)) : null),
+      actions(button(w.done, dismiss),
+        op === 'create' ? receiptKits(out.vault_id, p.destination)
+          : b || batch ? receiptKits(d.id, d.path) : null,
+        b || batch ? primary(batch ? w.verifyAll : w.verify, () => verifyReview(m, d)) : null),
     )
     afterReceipt = finish
   })

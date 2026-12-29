@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.12 • Store and verify signed offline recovery kits from the Mac gallery · 29 December 2026
+
+D577 adds Drives → Manage → Recovery kits, creation and backup receipt links, a guide and CI. The new module test first failed before implementation. Fixed an initial compile error by using the shared catalogue digest validator. The signed inert fixture passed native storage, cancellation, verification and CLI rechecking after source disconnection. Worker tests covered nonactive vault selection, refusal of stale plans, substituted media and drives, key mismatch, replay, full inventories, tampering and reuse. CLI kit_media and gallery tests, 22 Node tests, native gallery, formatting, Clippy, schema, policy, language, cargo-deny and diff checks passed. Locked workspace exited 0 with 405 passed and 40 ignored. Production kit signing, clean hosts, physical media, hosted CI and gates remain pending.
+
 ## 1.8 • Restore a detached model from independent evidence in the Mac gallery · 29 December 2026
 
 D576 adds Drives → Restore to a folder, the recovery guide and CI protocol coverage. The first native fixture used a nonprivate export parent and correctly failed. Retested with a private disposable parent. A fresh Mac profile displayed the exact deficit, added, removed and reselected a donor, cancelled, reviewed again and recovered all bytes while preserving the originals and leaving the profile absent. Native gallery, 20 Node tests, emergency worker, kit_identity, evidence_verify, gallery_donors, multi_rescue, rescue_seal and gallery passed. Checked approval replay, CLI separation, stale inputs, registered path aliases and independent verification. Locked workspace exited 0 with 404 passed and 40 ignored. Formatting, Clippy, schema, policy, language, cargo-deny and diff checks passed. Hosted CI, physical recovery trials, Windows writes and gates remain pending.

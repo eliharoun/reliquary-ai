@@ -301,6 +301,41 @@ tasks:
             if file.is_file() and file != sealed / "files/weights":
                 assert (restored / file.relative_to(sealed)).read_bytes() == file.read_bytes()
 
+        # Public test signature over five inert bytes. No release key or executable.
+        fixture = root / "kits"
+        fixture.mkdir()
+        media = fixture / "media"
+        media.mkdir(mode=0o700)
+        kit = json.loads(Path("tests/contracts/kit-v1.json").read_bytes())
+        for name in ("kit.json", "kit.sig"):
+            (media / name).write_bytes(kit[name].encode())
+        (media / "kit.tar.gz").write_bytes(b"inert")
+        assert sha256((media / "kit.json").read_bytes()).hexdigest() == kit["id"]
+        expected = dict(
+            id=kit["id"], verified=True, archive_sha256=sha256(b"inert").hexdigest(),
+            archive_bytes=5, targets=["x86_64-pc-windows-msvc"], execution=False, qualified=False,
+            missing=["aarch64-apple-darwin", "x86_64-apple-darwin",
+                     "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl"],
+        )
+        drive = cli(fixture, "vault", "create", "--yes")["vault_id"]
+        before_kit = originals_snapshot(media)
+        subprocess.run(
+            [str(root / "preview"), str(output), "--kits", str(media), kit["key"], json.dumps(expected)],
+            env={**env, **environment(fixture)}, timeout=60, check=True,
+        )
+        assert originals_snapshot(media) == before_kit
+        stored, = (fixture / "vault/recovery").glob("kit-*")
+        assert stored.name == "kit-" + kit["id"]
+        assert {p.name for p in stored.iterdir()} == {"kit.tar.gz", "kit.json", "kit.sig"}
+        for member in stored.iterdir():
+            assert not member.is_symlink() and not member.stat().st_mode & 0o111
+            assert member.read_bytes() == (media / member.name).read_bytes()
+        log = json.loads((fixture / "local/drives.json").read_bytes())["history"]
+        assert [(row[1], row[2]) for row in log if row[1] == "vault.add-kit"] == [("vault.add-kit", drive)]
+        media.rename(fixture / "disconnected-media")
+        verified = cli(fixture, "vault", "kits", "--verify-key", kit["key"], "--id", kit["id"])
+        assert verified["recovery_kits"] == [expected]
+
         # A fresh process must be able to read remembered history with no mounted vault.
         catalogue = root / "home" / "drives.json"
         before = catalogue.read_bytes()

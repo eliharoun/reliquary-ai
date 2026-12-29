@@ -254,6 +254,17 @@ just because it came with the archive. The CLI expects an absolute directory
 containing `kit.json`, `kit.sig` and `kit.tar.gz`. Keep it outside the vault
 and private state. No production key or official kit has been distributed.
 
+**In the Mac app**
+
+1. Connect the vault and open **Drives → Manage → Recovery kits**. You can also open **Recovery kits** from the receipt after creating a vault or backing up a model. Adding a kit always has its own review.
+2. Choose **Add a kit**. Enter the independently verified public key including its `ed25519:` prefix. Select **Choose kit folder** and pick the folder with the three files.
+3. Check the drive, kit ID, key, required space and missing platforms. **Cancel** leaves the vault untouched. Choose **Store kit** to save the signed archive or **Reuse verified kit** if an identical copy is already there.
+4. Disconnect the original media and select **View kits**. The list shows unverified IDs. Choose **Verify kit** for the ID you stored, re-enter your independent public key and choose **Check signature and files**. Compare the archive SHA-256 and platform list with the publisher’s information.
+
+A successful check does not run the archive or establish that the recovery tool works on your computer. Test your recovery procedure separately.
+
+**From the command line**
+
 ```sh
 rlq vault create /path/to/new-vault --kit /path/to/media --kit-key "$PUBLIC_KEY" --dry-run
 rlq --offline --vault /path/to/existing-vault vault add-kit --kit /path/to/media --kit-key "$PUBLIC_KEY" --dry-run

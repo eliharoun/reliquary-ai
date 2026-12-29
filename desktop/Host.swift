@@ -53,6 +53,7 @@ func document() throws -> String {
     \(try read("desktop/tails.mjs"))
     \(try read("desktop/recovery.mjs"))
     \(try read("desktop/emergency.mjs"))
+    \(try read("desktop/kits.mjs"))
     \(try read("desktop/history.mjs"))
     \(try read("desktop/undo.mjs"))
     \(try read("desktop/preferences.mjs"))
@@ -134,6 +135,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
   var busy = false
   var folder: String?
   private var emergency = EmergencySelection()
+  private var kitFolder: String?
   var pick: () -> String? = {
     let panel = NSOpenPanel()
     panel.canChooseFiles = false
@@ -247,8 +249,26 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       replyHandler(nil, "INVALID_INPUT")
       return
     }
+    // The signed media picker grants only the next kit preview a path.
+    let media = kitFolder
+    kitFolder = nil
     var pickedPath: String?
     switch op {
+    case "kitfolder":
+      guard request.count == 1 else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+      busy = true
+      kitFolder = pick()
+      busy = false
+      pickedPath = kitFolder ?? ""
+    case "addkit":
+      guard Set(request.keys) == ["op", "drive", "key"], let media else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+      request["folder"] = media
     case "emergencyPick":
       guard request.count == 2, let role = request["role"] else {
         replyHandler(["error": "INVALID_INPUT"], nil)
@@ -286,7 +306,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     default: break
     }
     // Editing a selection also retires any previous worker approval.
-    let edited = ["emergencyPick", "emergencyRemove", "emergencyReset"].contains(op)
+    let edited = ["kitfolder", "emergencyPick", "emergencyRemove", "emergencyReset"].contains(op)
     if edited { request = ["op": "cancel"] }
     let chosenPath = pickedPath
     if op == "openpack" {

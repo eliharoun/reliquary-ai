@@ -28,6 +28,19 @@ enum Request {
     List {
         drive: Option<String>,
     },
+    Kits {
+        drive: String,
+    },
+    Verifykit {
+        drive: String,
+        id: String,
+        key: String,
+    },
+    Addkit {
+        drive: String,
+        folder: String,
+        key: String,
+    },
     #[cfg(feature = "https")]
     Browse {
         order: String,
@@ -296,6 +309,38 @@ impl Session {
             self.path(self.selected.as_deref().ok_or(Fault::Missing)?)?,
         )
     }
+    // Kit controls belong to the selected row in Drives, which need not
+    // be the active collection. Never fall back to a remembered path.
+    fn kit_context(&self, drive: &str) -> Result<Context> {
+        if !picker_id(drive) {
+            return Err(Fault::Invalid);
+        }
+        if history(&self.home)?.vault_trash.contains_key(drive) {
+            return Err(Fault::Missing);
+        }
+        Context::desktop(self.home.clone(), self.path(drive)?)
+    }
+    fn kits(&self, drive: &str, verify: Option<(&str, &str)>) -> Result<Value> {
+        let context = self.kit_context(drive)?;
+        let mut report = context.recovery_kits(verify.map(|v| v.0), verify.map(|v| v.1))?;
+        self.path(drive)?;
+        let rows = report
+            .get_mut("recovery_kits")
+            .and_then(Value::as_array_mut)
+            .ok_or(Fault::Changed)?;
+        match verify {
+            Some((id, _)) => match rows.as_mut_slice() {
+                [row]
+                    if row.get("id").and_then(Value::as_str) == Some(id)
+                        && row.get("verified").and_then(Value::as_bool) == Some(true) =>
+                {
+                    Ok(row.take())
+                }
+                _ => Err(Fault::Changed),
+            },
+            None => Ok(Value::Array(std::mem::take(rows))),
+        }
+    }
     fn list(&mut self, drive: Option<String>) -> Result<Value> {
         let catalogue = history(&self.home)?;
         let prefs = settings(&self.home)?;
@@ -389,6 +434,16 @@ impl Session {
         let candidates = std::mem::take(&mut self.candidates);
         let (cx, input) = match req {
             Request::List { drive } => return self.list(drive),
+            Request::Kits { drive } => return self.kits(&drive, None),
+            Request::Verifykit { drive, id, key } => return self.kits(&drive, Some((&id, &key))),
+            Request::Addkit { drive, folder, key } => {
+                let review = DesktopReview::add_kit(self.kit_context(&drive)?, folder.into(), key)?;
+                self.path(&drive)?;
+                if review.plan().vault_id.as_ref() != Some(&drive) {
+                    return Err(Fault::Changed);
+                }
+                return self.present(review);
+            }
             #[cfg(feature = "https")]
             Request::Browse { order } => {
                 let recent = match order.as_str() {
@@ -732,6 +787,10 @@ impl Session {
                     return clear_history(&self.home, &plan, grant);
                 }
                 let review = pending.ok_or(Fault::Replay)?;
+                if matches!(review.plan().input, Input::AddKit) {
+                    let id = review.plan().vault_id.as_deref().ok_or(Fault::Changed)?;
+                    self.kit_context(id)?;
+                }
                 let urls = review
                     .plan()
                     .pack_items

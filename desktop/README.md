@@ -18,6 +18,7 @@ Use **Drives → Create a vault** to choose a parent folder and name a new vault
 - **Drives → Manage** opens a vault’s controls. Open a connected vault to rename it or make it the default. Clear the default before forgetting or trashing it. Forgetting only disconnects the registration. Moving to Trash keeps the entire folder on that drive. Use **Manage** again to restore or permanently delete it. Keep the original profile and drive available.
 - **Drives → Manage → Memory fit settings** lets you [save, update or clear memory fit](../docs/guides/PLANNING.md#remember-or-clear-memory-fit) for the active vault. Each change needs approval and affects only the local profile.
 - **My models → Compare** opens a [private comparison preview](../docs/guides/PLANNING.md#preview-a-model-comparison) when the vault has at least two distinct models. Choose a local YAML file to check the response budget without starting a model.
+- **Drives → Manage → Recovery kits** lets you [store and verify signed offline media](../docs/guides/RECOVERY.md#store-a-signed-offline-recovery-kit) using a separately obtained public key. No archive is extracted or executed.
 - **Drives → Restore to a folder** [checks a sealed model and recovers a separate copy](../docs/guides/RECOVERY.md#in-the-mac-app). Use the exported records and separately retained SHA-256. No registered drive or original profile is needed.
 - **Drives → Manage → View history** shows [saved model checks and vault activity](../docs/guides/BACKUPS.md#check-history-while-a-drive-is-offline) from this computer, even when the drive is disconnected.
 - **My models → Unfinished operations** lets you [review an interrupted permanent deletion](../docs/guides/LIBRARY.md#finish-an-interrupted-deletion-on-mac). You need the original profile and the full model ID.
@@ -48,7 +49,7 @@ The [design reference](../docs/ui/HANDOFF.md) supplies both palettes, covers and
 
 [Organization actions](../crates/rlq-actions/src/local/organizer.rs) write names and content IDs to a private, bounded `organizer.json` in the local profile through the filesystem writer. Revision checks reject stale edits. Refresh Drives if another window has changed the profile. These edits never modify a model or its recovery data. Removing a collection removes only the list.
 
-The [worker](../crates/rlq-actions/examples/gallery/worker.rs) accepts a closed set of JSON messages on standard input. Only the native picker supplies a folder to the worker. The [desktop review](../crates/rlq-actions/src/local/desktop.rs) holds the original plan in memory and consumes it on approval. The worker permits anonymous Hub metadata and reviewed Hub or direct HTTPS downloads through the shared source controls. WebKit has no network access. The worker rejects arbitrary commands, serialized approval plans, model execution and trust changes. Permanent deletion requires a separate, single-use review of a trashed model, a trashed vault, an interrupted model deletion, authenticated leftover repair files or the entire local chat history and a matching typed ID. The shared action implementation rechecks the plan and owns all product writes. Never use the worker as a public service.
+The [worker](../crates/rlq-actions/examples/gallery/worker.rs) accepts a closed set of JSON messages on standard input. Only the native picker supplies a folder to the worker. The [desktop review](../crates/rlq-actions/src/local/desktop.rs) holds the original plan in memory and consumes it on approval. The worker permits anonymous Hub metadata and reviewed Hub or direct HTTPS downloads through the shared source controls. WebKit has no network access. The worker rejects arbitrary commands, serialized approval plans, model execution and arbitrary signer adoption. A separate kit review requires the public key, a native folder selection and approval bound to the signed kit ID. Permanent deletion requires a separate, single-use review of a trashed model, a trashed vault, an interrupted model deletion, authenticated leftover repair files or the entire local chat history and a matching typed ID. The shared action implementation rechecks the plan and owns all product writes. Never use the worker as a public service.
 
 ## Local verification
 
@@ -63,6 +64,7 @@ python3 tests/gallery_finish.py
 python3 tests/gallery_tails.py
 python3 tests/gallery_donors.py
 python3 tests/gallery_emergency.py
+python3 tests/gallery_kits.py
 RLQ_FINISH_SMOKE=1 python3 tests/gallery-smoke.py "$(mktemp -d)/screens"
 ```
 

@@ -1025,16 +1025,48 @@ impl Approval {
     }
 
     #[cfg(unix)]
+    pub(crate) fn desktop_kit(plan: &Plan, typed: Option<&str>) -> Result<Self> {
+        if plan.caller != "desktop"
+            || plan.input != Input::AddKit
+            || plan.effect != Effect::Costly
+            || !plan.trust_change
+            || !plan.offline
+            || plan.execution
+            || plan.network
+            || plan.disclosure
+            || plan.permanent
+            || plan.vault_id.is_none()
+            || plan.remote.is_some()
+            || plan.download_bytes != 0
+            || !plan.files.is_empty()
+            || !plan.deletions.is_empty()
+            || !plan.batch.is_empty()
+            || !plan.pack_items.is_empty()
+            || !plan.kit.as_ref().is_some_and(|kit| {
+                crate::catalogue::hex(&kit.id, 64) && typed == Some(kit.id.as_str())
+            })
+        {
+            return Err(Fault::Restricted);
+        }
+        Ok(Self {
+            permanent: false,
+            hash: plan.plan_hash.clone(),
+        })
+    }
+    #[cfg(unix)]
     pub(crate) fn desktop(plan: &Plan) -> Result<Self> {
-        if matches!(
-            plan.input,
-            Input::PackExport { .. }
-                | Input::ExportTails { .. }
-                | Input::DiscardTails { .. }
-                | Input::ChatHistory { .. }
-                | Input::GatewayPort { .. }
-                | Input::Undo
-        ) || (matches!(plan.input, Input::PackSave { .. }) && !plan.network)
+        if plan.kit.is_some()
+            || matches!(
+                plan.input,
+                Input::AddKit
+                    | Input::PackExport { .. }
+                    | Input::ExportTails { .. }
+                    | Input::DiscardTails { .. }
+                    | Input::ChatHistory { .. }
+                    | Input::GatewayPort { .. }
+                    | Input::Undo
+            )
+            || (matches!(plan.input, Input::PackSave { .. }) && !plan.network)
         {
             return Err(Fault::Restricted);
         }

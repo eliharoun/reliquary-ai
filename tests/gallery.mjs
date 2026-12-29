@@ -341,3 +341,37 @@ test('detached restore binds the inspection, signed identity, ordered picks and 
     assert.ok(!emergencyMatches(p,{...s,report:{...s.report,...change}}))
   assert.ok(emergencyMatches({...p,input:{...p.input,from:[]}},{...s,donors:[]}))
 })
+
+import { kitPublicKey, kitPlanMatches, kitReportMatches } from '../desktop/kits.mjs'
+const kitFixture = JSON.parse(readFileSync(new URL('./contracts/kit-v1.json', import.meta.url)))
+const kitDetail = {
+  key: kitFixture.key, id: kitFixture.id, source: '/media', bytes: 246, present: false,
+  targets: ['x86_64-pc-windows-msvc'],
+  missing: ['aarch64-apple-darwin', 'x86_64-apple-darwin', 'aarch64-unknown-linux-musl', 'x86_64-unknown-linux-musl'],
+}
+test('kit verification requires a canonical public key and an exact non-executing report', () => {
+  const { key, id, targets, missing } = kitDetail
+  assert.equal(kitPublicKey(' '+key+'\n'), key)
+  for (const bad of ['', key.slice(0,-1), key.slice(0,-2)+'Z=', key.slice(8), key+'\u200b', key+'\n'+key])
+    assert.equal(kitPublicKey(bad), null)
+  const report = { id, verified: true, execution: false, qualified: false, targets, missing,
+    archive_sha256: JSON.parse(kitFixture['kit.json']).sha256, archive_bytes: 5 }
+  assert.ok(kitReportMatches(report,id))
+  for (const change of [{verified:false},{execution:true},{qualified:true},{id:'b'.repeat(64)},
+    {archive_sha256:''},{archive_bytes:0},{targets:[]},{missing:[]},{targets:[...targets,...missing]},
+    {targets:['not-a-platform']}]) assert.ok(!kitReportMatches({...report,...change},id))
+})
+test('kit approval requires a dedicated offline plan for the picked media and vault', () => {
+  const d = { id: 'vault', path: '/vault' }
+  const plan = { caller:'desktop', offline:true, network:false, disclosure:false, execution:false,
+    permanent:false, trust_change:true, input:{action:'add_kit'}, kit:kitDetail,
+    destination:d.path, vault_id:d.id, copy_bytes:kitDetail.bytes }
+  const check = (p) => kitPlanMatches(p,d,kitDetail.source,kitDetail.key)
+  assert.ok(check(plan))
+  assert.ok(check({...plan,copy_bytes:0,kit:{...kitDetail,present:true}}))
+  for (const change of [{caller:'cli'},{offline:false},{network:true},{execution:true},{disclosure:true},
+    {permanent:true},{trust_change:false},{input:{action:'copy'}},{kit:null},{destination:'/other'},
+    {vault_id:'other'},{copy_bytes:0}]) assert.ok(!check({...plan,...change}))
+  for (const change of [{source:'/elsewhere'},{key:'other'},{id:'abc'},{present:true},{missing:[]}])
+    assert.ok(!check({...plan,kit:{...kitDetail,...change}}))
+})

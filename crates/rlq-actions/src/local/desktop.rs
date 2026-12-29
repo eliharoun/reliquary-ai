@@ -3,6 +3,7 @@ mod drive_history;
 pub use drive_history::desktop_history;
 mod emergency;
 pub use emergency::DesktopEmergency;
+mod kits;
 mod packs;
 pub use packs::DesktopPack;
 
@@ -409,6 +410,10 @@ impl DesktopReview {
             return Err(Fault::Changed);
         }
         let approval = match typed {
+            confirmation if p.input == Input::AddKit => {
+                self.context.check_kit_plan(p)?;
+                Approval::desktop_kit(p, confirmation)?
+            }
             confirmation if p.input == Input::Undo => Approval::desktop_undo(p, confirmation)?,
             confirmation
                 if matches!(

@@ -83,6 +83,7 @@ pub struct Context {
     report: Option<compare::delivery::Bundle>,
     caller: String,
     kit: Option<(PathBuf, String)>,
+    desktop_kit_source: Option<String>,
     #[cfg(feature = "https")]
     web: Option<String>,
     pub(crate) home: PathBuf,
@@ -546,6 +547,7 @@ impl Context {
             engine_key: None,
             report: None,
             kit: None,
+            desktop_kit_source: None,
             home,
             vault,
             offline,
@@ -556,6 +558,12 @@ impl Context {
         let source = host_path(source)?;
         separate(&self.vault, &source)?;
         separate(&self.home, &source)?;
+        if self.caller != "cli" {
+            if !self.offline_desktop() {
+                return Err(Fault::Restricted);
+            }
+            self.desktop_kit_source = Some(Self::kit_source_binding(&source, &key)?);
+        }
         self.kit = Some((source, key));
         Ok(())
     }
@@ -567,6 +575,11 @@ impl Context {
         media
             .check_source(source)
             .map_err(|e| kit_error(e, Fault::Changed))?;
+        if let Some(binding) = &self.desktop_kit_source
+            && *binding != Self::kit_source_binding(source, key)?
+        {
+            return Err(Fault::Changed);
+        }
         let targets = media.targets().to_vec();
         let missing = rlq_vault::kit::TARGETS
             .into_iter()
@@ -589,7 +602,10 @@ impl Context {
     /// Inspect installed archives without consulting the installation source or running tools.
     pub fn recovery_kits(&self, id: Option<&str>, key: Option<&str>) -> Result<serde_json::Value> {
         use rlq_vault::kit::Media;
-        if self.caller != "cli" || self.kit.is_some() {
+        let desktop = self.offline_desktop();
+        if self.kit.is_some()
+            || (self.caller != "cli" && (!desktop || id.is_some() != key.is_some()))
+        {
             return Err(Fault::Invalid);
         }
         crate::kits::validate(id, key)?;
@@ -598,17 +614,21 @@ impl Context {
         let list = || Media::installed_ids(&v.recovery).map_err(kit_identity_error);
         let ids = list()?;
         let mut verified = None;
-        let report = crate::kits::report(&ids, id, key, |selected, key| {
-            let media =
-                Media::verify_installed(&v.recovery, selected, key).map_err(kit_identity_error)?;
-            let contents = rlq_vault::KitContents {
-                targets: media.targets().to_vec(),
-                archive_sha256: media.archive_sha256().to_owned(),
-                archive_bytes: media.archive_bytes(),
-            };
-            verified = Some(media);
-            Ok(contents)
-        })?;
+        let report = if desktop && ids.is_empty() && id.is_none() {
+            serde_json::json!({"recovery_kits":[]})
+        } else {
+            crate::kits::report(&ids, id, key, |selected, key| {
+                let media = Media::verify_installed(&v.recovery, selected, key)
+                    .map_err(kit_identity_error)?;
+                let contents = rlq_vault::KitContents {
+                    targets: media.targets().to_vec(),
+                    archive_sha256: media.archive_sha256().to_owned(),
+                    archive_bytes: media.archive_bytes(),
+                };
+                verified = Some(media);
+                Ok(contents)
+            })?
+        };
         if list()? != ids {
             return Err(Fault::Changed);
         }
@@ -622,7 +642,7 @@ impl Context {
         Ok(report)
     }
     fn kit_destination(&self) -> Result<(Vault, String)> {
-        if self.caller != "cli" || self.kit.is_none() {
+        if self.kit.is_none() || (self.caller != "cli" && !self.desktop_kit_selected()) {
             return Err(Fault::Invalid);
         }
         let v = self.open()?;
@@ -957,6 +977,12 @@ impl Context {
         now: i64,
         approval: Option<(&Plan, &str)>,
     ) -> Result<Plan> {
+        if self.kit.is_some()
+            && self.caller != "cli"
+            && (!self.desktop_kit_selected() || input != Input::AddKit)
+        {
+            return Err(Fault::Restricted);
+        }
         if self.kit.is_some()
             && !matches!(
                 input,

@@ -574,6 +574,59 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--kits" {
+    check("""
+      const kit=JSON.parse(expectedKit)
+      const press=async selector=>{
+        await wait(()=>one(selector) && !one(selector).disabled)
+        click(selector)
+      }
+      const enterKey=async()=>{
+        await wait(()=>one('dialog[open] .kitKey'))
+        const field=one('.kitKey')
+        field.value=publicKey
+        field.dispatchEvent(new Event('input'))
+      }
+      const checkTargets=()=>{
+        const text=one('dialog').innerText
+        for(const value of [kit.id,...kit.targets,...kit.missing]){
+          if(!text.includes(value))throw Error('missing kit information '+value)
+        }
+      }
+      click('[data-page=drives]')
+      await press('.manageDrive')
+      await press('.recoveryKits')
+      await wait(()=>one('.addKit'))
+      if(one('.verifyKit') || one('dialog').textContent.includes(kit.id))throw Error('expected empty kit list')
+      click('.addKit')
+      for(const cancel of [true,false]){
+        await enterKey()
+        await press('.chooseKit')
+        await wait(()=>one('.approveKit'))
+        checkTargets()
+        if(!one('dialog').innerText.includes(publicKey))throw Error('missing kit verification key in review')
+        await press(cancel?'.cancelKit':'.approveKit')
+      }
+      await wait(()=>one('.kitStored'))
+      await press('.listKits')
+      await wait(()=>one('.verifyKit'))
+      if(!one('dialog').innerText.includes(kit.id) || one('.kitVerified'))
+        throw Error('expected unverified stored kit')
+      click('.verifyKit')
+      await enterKey()
+      await press('.checkKit')
+      await wait(()=>one('.kitVerified'))
+      checkTargets()
+      if(!one('dialog').innerText.includes(kit.archive_sha256))throw Error('missing archive digest')
+      """, arguments: ["publicKey": CommandLine.arguments[4], "expectedKit": CommandLine.arguments[5]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 2 else { exit(4) }
+        print("Offline recovery kit storage and verification passed")
+        exit(0)
+    }
+    return
+  }
   let inspectHistory = """
     const inspectHistory=async(count,operation)=>{
       click('.driveHistory')
@@ -865,6 +918,9 @@ func smoke(_ host: Host) {
     await wait(()=>one('dialog details') && one('dialog .primary'))
     click('dialog .primary')
     await wait(()=>one('dialog[open] details') && !one('dialog .primary'))
+    click('dialog .receiptKits')
+    await wait(()=>one('.addKit'))
+    if(!one('dialog').innerText.includes('Archive'))throw Error('creation kit target')
     click('dialog .actions button')
     await wait(()=>one('.empty') && !one('dialog[open]'))
     click('[data-page=drives]')
@@ -878,6 +934,7 @@ func smoke(_ host: Host) {
     if(!one('dialog').innerText.includes('Shared storage'))throw Error('shared storage warning')
     click('dialog .primary')
     await wait(()=>one('dialog[open] details') && one('dialog .primary'))
+    if(!one('dialog .receiptKits'))throw Error('missing backup kit controls')
     click('dialog .primary')
     click('dialog .primary')
     await wait(()=>one('dialog[open] details') && !one('dialog .primary'))
@@ -1195,6 +1252,9 @@ host.pickPack = {
 }
 host.pick = {
   picks += 1
+  if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--kits" {
+    return CommandLine.arguments[3]
+  }
   if CommandLine.arguments.count == 8, CommandLine.arguments[2] == "--emergency" {
     guard picks <= 5 else { return nil }
     return CommandLine.arguments[3 + min(4, picks)]

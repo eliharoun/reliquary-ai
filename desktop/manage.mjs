@@ -12,6 +12,7 @@ function manageDrive(d) {
       'div',
       'driveChoices',
       !d.trashed ? button(w.driveHistory, () => driveHistory(d), 'driveHistory', 'restore') : null,
+      !d.trashed && connected ? button(w.recoveryKits, () => recoveryKits(d), 'recoveryKits', 'layers') : null,
       !d.trashed && connected && !current
         ? button(
             w.openManage,
