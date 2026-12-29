@@ -31,11 +31,15 @@ enum Request {
         repo: String,
         revision: String,
         variant: String,
+        limit: Option<String>,
+        between: Option<String>,
     },
     #[cfg(feature = "https")]
     Direct {
         url: String,
         sha256: Option<String>,
+        limit: Option<String>,
+        between: Option<String>,
     },
     Discover {
         kind: String,
@@ -264,13 +268,21 @@ impl Session {
                 repo,
                 revision,
                 variant,
+                limit,
+                between,
             } => {
-                let review = DesktopReview::hub(self.current()?, repo, revision, variant)?;
+                let review =
+                    DesktopReview::hub(self.current()?, repo, revision, variant, limit, between)?;
                 return self.present(review);
             }
             #[cfg(feature = "https")]
-            Request::Direct { url, sha256 } => {
-                let review = DesktopReview::direct(self.current()?, url, sha256)?;
+            Request::Direct {
+                url,
+                sha256,
+                limit,
+                between,
+            } => {
+                let review = DesktopReview::direct(self.current()?, url, sha256, limit, between)?;
                 return self.present(review);
             }
             Request::Discover { kind, folder } => {

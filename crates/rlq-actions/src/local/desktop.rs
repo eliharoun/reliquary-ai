@@ -124,7 +124,14 @@ impl DesktopReview {
     }
 
     #[cfg(feature = "https")]
-    pub fn hub(context: Context, repo: String, revision: String, variant: String) -> Result<Self> {
+    pub fn hub(
+        context: Context,
+        repo: String,
+        revision: String,
+        variant: String,
+        limit: Option<String>,
+        between: Option<String>,
+    ) -> Result<Self> {
         if !rlq_source::hub::valid_repo(&repo)
             || !crate::catalogue::hex(&revision, 40)
             || variant.is_empty()
@@ -143,8 +150,8 @@ impl DesktopReview {
             include: vec![],
             exclude: vec![],
             expected: vec![],
-            limit: None,
-            between: None,
+            limit,
+            between,
         })?;
         if plan.remote.as_ref().is_none_or(
             |r| !matches!(&plan.input, Input::Hub {revision,..} if revision == &r.revision),
@@ -155,9 +162,15 @@ impl DesktopReview {
     }
 
     #[cfg(feature = "https")]
-    pub fn direct(context: Context, url: String, sha256: Option<String>) -> Result<Self> {
+    pub fn direct(
+        context: Context,
+        url: String,
+        sha256: Option<String>,
+        limit: Option<String>,
+        between: Option<String>,
+    ) -> Result<Self> {
         let mut context = Self::online(context)?;
-        let input = context.web_input(url, None, sha256, None, None, None)?;
+        let input = context.web_input(url, None, sha256, None, limit, between)?;
         let plan = context.plan(input)?;
         Self::checked(context, plan)
     }

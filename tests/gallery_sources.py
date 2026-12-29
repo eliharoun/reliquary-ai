@@ -1,5 +1,6 @@
 """Disposable desktop source browsing, review and download over local TLS."""
 
+import datetime
 import hashlib
 import json
 import os
@@ -147,11 +148,35 @@ def trial(root, server):
             "hub", repo=REPO, revision="main", variant="archive", error="INVALID_INPUT"
         )
         send("direct", url="http://localhost/a.bin", error="SOURCE_RESTRICTED")
-        plan = send("hub", **choice)
+        now = datetime.datetime.now()
+        window = (now - datetime.timedelta(hours=2)).strftime("%H:%M-") + (
+            now + datetime.timedelta(hours=2)
+        ).strftime("%H:%M")
+        controls = dict(limit="5MB/s", between=window)
+        before = len(requests)
+        send("hub", **choice, limit="0MB/s", error="INVALID_INPUT")
+        send("hub", **choice, between="09:00-09:00", error="INVALID_INPUT")
+        assert len(requests) == before
+        plan = send("hub", **choice, **controls)
+        assert all(plan["input"][k] == v for k, v in controls.items())
         assert plan["network"] and not plan["offline"] and plan["caller"] == "desktop"
         assert not plan["disclosure"] and not plan["execution"] and not payloads
         send("cancel")
         approve(plan, error="PLAN_USED")
+        # Approval outside the permitted hours can check metadata but must
+        # remain cancellable before a single payload request reaches us.
+        closed = (now + datetime.timedelta(hours=5)).strftime("%H:%M-") + (
+            now + datetime.timedelta(hours=6)
+        ).strftime("%H:%M")
+        waiting = send("hub", **choice, between=closed)
+        stop = threading.Timer(1.5, worker.send_signal, args=(signal.SIGUSR1,))
+        stop.start()
+        try:
+            approve(waiting, error="CANCELLED")
+        finally:
+            stop.cancel()
+            stop.join()
+        assert not payloads
         plan = send("hub", **choice)
         changed = True
         approve(plan, error="PLAN_CHANGED")
@@ -178,7 +203,7 @@ def trial(root, server):
         (paused,) = (root / "Travel" / ".reliquary" / "staging").glob("transfer-*")
         assert list(paused.rglob("data.part"))
         stall = False
-        plan = send("hub", **choice)
+        plan = send("hub", **choice, **controls)
         staging = root / "Travel" / ".reliquary" / "staging"
         untouched = staging / "transfer-unrelated"
         untouched.mkdir(mode=0o700)
@@ -192,7 +217,11 @@ def trial(root, server):
         )
         assert next((root / "Travel").rglob("file.bin")).read_bytes() == body
         link = "https://fixture.invalid/desktop.bin"
-        plan = send("direct", url=link, sha256=hashlib.sha256(body).hexdigest())
+        before = len(requests)
+        send("direct", url=link, **controls, error="INVALID_INPUT")
+        assert len(requests) == before
+        plan = send("direct", url=link, sha256=hashlib.sha256(body).hexdigest(), **controls)
+        assert all(plan["input"][k] == v for k, v in controls.items())
         assert link not in json.dumps(plan) and "/desktop.bin" not in payloads
         assert approve(plan)["model_id"]
         assert not list(staging.glob("web-*"))

@@ -240,6 +240,53 @@ async function loadListing(fields) {
   heading.focus()
   live.textContent = format('resultCount', { count: rows.length })
 }
+function transferSettings(direct = false) {
+  const rate = el('input', 'rename speedLimit')
+  rate.type = 'number'
+  rate.min = '1'
+  rate.max = '10000'
+  rate.step = '1'
+  rate.placeholder = w.unlimited
+  const start = el('input', 'rename windowStart')
+  const end = el('input', 'rename windowEnd')
+  start.type = end.type = 'time'
+  const error = el('p', 'error')
+  error.role = 'alert'
+  const details = el(
+    'details', 'transferSettings',
+    el('summary', '', w.downloadSettings),
+    el('label', '', w.speedLimit, rate),
+    el('div', 'hours',
+      el('label', '', w.windowStart, start),
+      el('label', '', w.windowEnd, end),
+    ),
+    el('p', 'muted', w.windowHint),
+    direct ? el('p', 'muted', w.windowDirect) : null,
+    error,
+  )
+  function read(sha) {
+    const invalid = (input, message) => {
+      details.open = true
+      error.textContent = message
+      input.focus()
+    }
+    error.textContent = ''
+    const fields = {}
+    if (!rate.validity.valid || (rate.value && !/^[0-9]+$/.test(rate.value)))
+      return invalid(rate, w.badRate)
+    if (rate.value) fields.limit = Number(rate.value) + 'MB/s'
+    if (!start.validity.valid || !end.validity.valid)
+      return invalid(start.validity.valid ? end : start, w.badWindow)
+    if (start.value || end.value) {
+      if (!start.value || !end.value || start.value === end.value)
+        return invalid(start.value ? end : start, w.badWindow)
+      if (direct && !sha) return invalid(start, w.windowDirect)
+      fields.between = start.value + '-' + end.value
+    }
+    return fields
+  }
+  return { details, read }
+}
 async function repository({ repo, revision, file, preferred }) {
   const info = await request('repository', { repo, revision }, w.fetchFiles)
   if (!info) return
@@ -260,16 +307,19 @@ async function repository({ repo, revision, file, preferred }) {
     picker.append(item)
   }
   const note = el('p', 'muted')
-  const review = primary(w.reviewDownload, () =>
-    plan(
+  const settings = transferSettings()
+  const review = primary(w.reviewDownload, () => {
+    const limits = settings.read()
+    if (!limits) return
+    return plan(
       'hub',
-      { repo: info.repo, revision: info.revision, variant: picker.value },
+      { repo: info.repo, revision: info.revision, variant: picker.value, ...limits },
       null,
       null,
       null,
       show,
-    ),
-  )
+    )
+  })
   picker.onchange = () => {
     review.disabled = !picker.value
     note.textContent = !picker.value
@@ -288,6 +338,7 @@ async function repository({ repo, revision, file, preferred }) {
       !info.creator ? el('p', 'muted', w.creatorUnknown) : fact(w.creator, info.creator),
       el('label', '', w.variant, picker),
       note,
+      settings.details,
       el(
         'details',
         '',
@@ -307,6 +358,7 @@ async function repository({ repo, revision, file, preferred }) {
   show()
 }
 function directForm(url = '') {
+  const settings = transferSettings(true)
   const link = el('input', 'rename')
   link.type = 'url'
   link.autocomplete = 'off'
@@ -324,7 +376,10 @@ function directForm(url = '') {
       error.textContent = w.badLink
       return
     }
-    plan('direct', { url: value, ...(sha ? { sha256: sha } : {}) }, null, null, null, show)
+    error.textContent = ''
+    const limits = settings.read(sha)
+    if (!limits) return
+    plan('direct', { url: value, ...limits, ...(sha ? { sha256: sha } : {}) }, null, null, null, show)
   })
   next.disabled = offline
   const show = () =>
@@ -334,6 +389,7 @@ function directForm(url = '') {
       el('label', '', w.fileUrl, link),
       el('label', '', w.optionalHash, digest),
       error,
+      settings.details,
       actions(close(), active ? next : primary(w.drives, pickDestination)),
     )
   show()

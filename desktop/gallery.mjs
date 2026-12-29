@@ -1003,7 +1003,11 @@ async function plan(op, fields, m, d, donor, edit) {
     operation = {
       id: p.plan_id,
       online: p.network,
-      summary: el('p', '', title, ' · ', safe(fields.name || m?.name), ' · ', safe(p.destination)),
+      summary: el('div', '',
+        el('p', '', title, ' · ', safe(fields.name || m?.name), ' · ', safe(p.destination)),
+        p.input.limit ? fact(w.speedLimit, p.input.limit) : null,
+        p.input.between ? fact(w.downloadHours, p.input.between) : null,
+      ),
     }
     const out = await request(
       'approve',
@@ -1101,6 +1105,9 @@ async function plan(op, fields, m, d, donor, edit) {
     remote?.reuse ? success(w.reusing) : null,
     op === 'direct' ? fact(w.checksum, fields.sha256 || w.noChecksum) : null,
     p.network ? fact(w.downloadSize, bytes(p.download_bytes)) : null,
+    p.input.limit ? fact(w.speedLimit, p.input.limit) : null,
+    p.input.between ? fact(w.downloadHours, p.input.between) : null,
+    p.input.between ? el('p', 'muted', w.windowHint) : null,
     d ? fact(w.drive, label(d)) : saving ? fact(w.drive, label(active)) : null,
     donor ? fact(w.donor, driveInfo(donor)) : null,
     fact(w.destination, p.destination),

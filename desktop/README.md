@@ -36,7 +36,7 @@ The [design reference](../docs/ui/HANDOFF.md) supplies both palettes, covers and
 
 [Organization actions](../crates/rlq-actions/src/local/organizer.rs) write names and content IDs to a private, bounded `organizer.json` in the local profile through the filesystem writer. Revision checks reject stale edits. Refresh Drives if another window has changed the profile. These edits never modify a model or its recovery data. Removing a collection removes only the list.
 
-The [worker](../crates/rlq-actions/examples/gallery/worker.rs) accepts a closed set of JSON messages on standard input. Only the native picker supplies a folder to the worker. The [desktop review](../crates/rlq-actions/src/local/desktop.rs) holds the original plan in memory and consumes it on approval. The worker permits anonymous Hub metadata and reviewed Hub or direct HTTPS downloads through the shared source controls. WebKit has no network access. The worker rejects arbitrary commands, serialized approval plans, model execution and trust changes. Permanent deletion requires a separate, single-use review of a trashed model, a trashed vault or the entire local chat history and a matching typed ID. The shared action implementation rechecks the plan and owns all product writes. Never use the worker as a public service.
+The [worker](../crates/rlq-actions/examples/gallery/worker.rs) accepts a closed set of JSON messages on standard input. Only the native picker supplies a folder to the worker. The [desktop review](../crates/rlq-actions/src/local/desktop.rs) holds the original plan in memory and consumes it on approval. The worker permits anonymous Hub metadata and reviewed Hub or direct HTTPS downloads through the shared source controls. WebKit has no network access. The worker rejects arbitrary commands, serialized approval plans, model execution and trust changes. Permanent deletion requires a separate, single-use review of a trashed model, a trashed vault, authenticated leftover repair files or the entire local chat history and a matching typed ID. The shared action implementation rechecks the plan and owns all product writes. Never use the worker as a public service.
 
 ## Local verification
 
@@ -53,7 +53,8 @@ For the online UI test, use a disposable loopback TLS server. The test requires 
 
 ```sh
 cargo build --locked -p rlq-actions -p rlq-source --features rlq-actions/https,rlq-source/fixture-hub --example gallery &&
-  cp target/debug/examples/gallery target/fixture-gallery &&
+  cp target/debug/examples/gallery target/fixture-gallery.next &&
+  mv target/fixture-gallery.next target/fixture-gallery &&
   cargo build --locked -p rlq-actions --features https --example gallery &&
   python3 -B tests/gallery_sources.py --native
 ```

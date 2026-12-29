@@ -168,8 +168,18 @@ func smoke(_ host: Host) {
       await wait(()=>innerWidth===1440)
       click('.sourceList article button')
       await wait(()=>one('dialog .variant'))
+      click('.transferSettings summary')
+      one('.speedLimit').value='0'
+      click('dialog .primary')
+      if(!one('.transferSettings .error').textContent)throw Error('invalid rate')
+      one('.speedLimit').value='5'
+      one('.windowStart').value='22:00'
+      click('dialog .primary')
+      if(!one('.transferSettings .error').textContent)throw Error('incomplete window')
+      one('.windowEnd').value='07:00'
       click('dialog .primary')
       await wait(()=>one('dialog .actions button:nth-child(3)'))
+      if(!one('dialog').innerText.includes('5MB/s') || !one('dialog').innerText.includes('22:00-07:00'))throw Error('missing limits')
       if(!one('dialog').textContent.includes('file.bin'))throw Error('review')
       click('dialog .actions button')
       await wait(()=>!one('dialog[open]'))
@@ -201,8 +211,16 @@ func smoke(_ host: Host) {
       enter('https://fixture.invalid/desktop.bin')
       click('.sourceFind .primary')
       await wait(()=>one('dialog[open] input[type=url]'))
+      click('.transferSettings summary')
+      one('.windowStart').value='22:00'
+      one('.windowEnd').value='07:00'
+      click('dialog .primary')
+      if(!one('.transferSettings .error').textContent.includes('SHA-256'))throw Error('direct schedule digest')
+      one('.windowStart').value=one('.windowEnd').value=''
+      one('.speedLimit').value='2'
       click('dialog .primary')
       await wait(()=>one('dialog .actions button:nth-child(3)'))
+      if(!one('dialog').innerText.includes('2MB/s'))throw Error('direct rate')
       if(!one('dialog').textContent.includes('desktop.bin'))throw Error('direct review')
       click('dialog .primary')
       await wait(()=>one('dialog .success') && !one('dialog .primary'))
@@ -313,7 +331,7 @@ func smoke(_ host: Host) {
     if(!one('dialog .error').textContent)throw Error('link validation')
     click('dialog .actions button')
     click('.folderSource')
-    await wait(()=>one('dialog details') && one('dialog .primary'))
+    await wait(()=>one('dialog[open] details') && one('dialog .primary'))
     if(!one('dialog').innerText.includes('silver-pine'))throw Error('review')
     click('dialog .actions button:first-child')
     await wait(()=>!one('dialog[open]'))

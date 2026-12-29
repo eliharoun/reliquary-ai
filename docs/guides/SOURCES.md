@@ -151,7 +151,9 @@ requires permission, use the official repository page to resolve it.
 
 ## Limit download speed or set a schedule
 
-Use `--limit 5MB/s` on a Hub or direct HTTPS save. The limit applies to payload bytes and allows short bursts after checkpoint writes. Hub and resumable direct saves also accept `--between 22:00-07:00`. For a direct save, supply `--sha256 DIGEST` and use a server that supports byte ranges with a strong ETag. The client checks the window even while waiting for response headers or stalled payloads. It closes the interrupted transfer, retains completed checkpoints and checks the source again before resuming. Constrained transfers use one stream. The local time window applies to weight transfers. Metadata requests can occur while planning. Keep the process open during a scheduled pause.
+In the gallery, open **Download speed and hours** after choosing a file set or entering a direct link. Enter a whole number from 1 to 10,000 MB/s, or leave the speed blank for unlimited transfers. Set both times to restrict downloads to a daily window. For example, choose **Start at** 22:00 and **Pause at** 07:00 for overnight downloads. Check the hours on the review screen and keep the app open. The settings apply only to that download. For a direct link, supply the file’s SHA-256 before setting hours.
+
+In the CLI, use `--limit 5MB/s` on a Hub or direct HTTPS save. The limit applies to payload bytes and allows short bursts after checkpoint writes. Hub and resumable direct saves also accept `--between 22:00-07:00`. For a direct save, supply `--sha256 DIGEST` and use a server that supports byte ranges with a strong ETag. The client checks the window even while waiting for response headers or stalled payloads. It closes the interrupted transfer, retains completed checkpoints and checks the source again before resuming. Constrained transfers use one stream. The local time window applies to weight transfers. Metadata requests can occur while planning. Keep the process open during a scheduled pause.
 
 ## Check for source updates
 
