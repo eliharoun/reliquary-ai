@@ -425,20 +425,22 @@ fn parse_gguf_shapes(
         "attention.value_length",
         "embedding_length",
     ];
-    let mut headers = match layout.as_deref_mut() {
-        Some(full) => Some(&mut full.headers),
-        None => headers,
-    };
+    let mut headers = headers;
     for _ in 0..pairs {
+        let pair_start = h.position;
         let key = h.text(65535)?;
         check(!key.is_empty() && !key.contains('\0') && !meta.contains_key(&key))?;
-        if headers.is_some() {
+        let tracked = layout
+            .as_deref_mut()
+            .map(|l| &mut l.headers)
+            .or(headers.as_deref_mut());
+        if tracked.is_some() {
             h.capture = Some(Sha256::new());
         }
         let value = h.value(&key, fields.iter().any(|f| key.ends_with(f)))?;
-        if let Some(headers) = headers.as_deref_mut() {
+        if let Some(headers) = tracked {
             let hash = h.capture.take().ok_or(Error::Invalid)?.finalize().into();
-            headers.metadata(&key, hash)?;
+            headers.metadata(&key, hash, h.position - pair_start)?;
         }
         meta.insert(key, value);
     }
@@ -505,6 +507,7 @@ fn parse_gguf_shapes(
         )?;
     }
     for _ in 0..tensors {
+        let descriptor_start = h.position;
         let name = h.text(64)?;
         check(!name.is_empty() && !name.contains('\0'))?;
         let dims = h.u32()?;
@@ -520,6 +523,13 @@ fn parse_gguf_shapes(
         let tag = h.u32()?;
         let size = tensor_bytes(tag, width, rows)?;
         let offset = h.u64()?;
+        if let Some(headers) = layout
+            .as_deref_mut()
+            .map(|l| &mut l.headers)
+            .or(headers.as_deref_mut())
+        {
+            headers.tensor(h.position - descriptor_start, width, rows, size)?;
+        }
         tensor(&name, shape)?;
         if layout.is_some() {
             pending.push(quantization::Pending {

@@ -1617,10 +1617,19 @@ func smoke(_ host: Host) {
       click('.cover')
       await wait(()=>one('.shrinkCheck'))
       click('.shrinkCheck')
+      one('.machine').value='3GB'
+      one('.tokens').value=fields.context
+      click('dialog .primary')
+      await wait(()=>one('.shrinkLayoutBlocked'))
+      if(one('.shrinkFolder')||one('.shrinkDerived')||!one('.shrinkTool')||!one('.shrinkMatrix'))
+        throw Error('impossible layout should only block output checks')
+      click('dialog .actions button:last-child')
+      await wait(()=>one('.machine'))
       one('.machine').value=fields.on
       one('.tokens').value=fields.context
       click('dialog .primary')
       await wait(()=>one('.shrinkFolder')&&one('.shrinkDerived'))
+      if(!one('.shrinkLayoutMinimum')||one('.shrinkLayoutBlocked'))throw Error('missing GGUF lower bound')
       click('.shrinkDerived')
       await wait(()=>one('.noShrinkChildren'))
       click('.backShrink')

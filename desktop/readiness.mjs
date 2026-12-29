@@ -182,6 +182,22 @@ export function shrinkChildren(data, models, parent, target) {
   return children
 }
 
+// A valid lower bound can rule out a candidate, never establish that one exists.
+export function shrinkLayout(target) {
+  const minimum = target?.minimum_layout_bytes, ceiling = target?.weight_ceiling_bytes
+  if (!Number.isSafeInteger(ceiling) || ceiling < 0) return null
+  if (minimum === null) return 'unsupported'
+  if (!Number.isSafeInteger(minimum) || minimum <= 0) return null
+  return minimum > ceiling ? 'blocked' : 'possible'
+}
+
+function shrinkLayoutFacts(t, state) {
+  if (state === 'unsupported') return el('div', 'shrinkLayoutBlocked', warning(w.shrinkNoEncoding))
+  return el('div', 'shrinkLayoutMinimum', fact(w.shrinkLayoutMinimum, bytes(t.minimum_layout_bytes)),
+    el('p', 'muted', w.shrinkLayoutHint),
+    state === 'blocked' ? el('div', 'shrinkLayoutBlocked', warning(w.shrinkOverBudget)) : null)
+}
+
 export function shrinkOutputMatches(r, {model,content,on,context,child,childContent,childBytes}) {
   const t = r?.target, c = r?.candidate, e = c?.estimate
   const count = n => Number.isSafeInteger(n) && n >= 0
@@ -193,12 +209,12 @@ export function shrinkOutputMatches(r, {model,content,on,context,child,childCont
     !shrinkHash(c.sha256) || !shrinkHash(c.projected_content_id) || c.projected_content_id === content ||
     typeof r.matrix_check_available !== 'boolean' ||
     Object.keys(r).length !== 17 || Object.keys(c).length !== (child === undefined ? 6 : 7) ||
-    Object.keys(t).length !== 8 || Object.keys(e).length !== 11 ||
+    Object.keys(t).length !== 9 || shrinkLayout(t) !== 'possible' || Object.keys(e).length !== 11 ||
     ![r.original_bytes,r.weight_bytes,r.tensor_count,r.free_bytes,r.output_bytes,t.context,t.kv_bytes,
       t.memory_ceiling_bytes,t.weight_ceiling_bytes,t.retained_bytes,t.repair_at_ceiling_bytes,
       t.peak_with_reserve_bytes,c.repair_bytes,c.peak_with_reserve_bytes,e.minimum_bytes,
       e.usable_system_bytes,e.usable_graphics_bytes].every(count)) return false
-  if (!r.output_bytes || r.output_bytes > t.weight_ceiling_bytes || t.weight_ceiling_bytes > t.memory_ceiling_bytes ||
+  if (r.output_bytes < t.minimum_layout_bytes || r.output_bytes > t.weight_ceiling_bytes || t.weight_ceiling_bytes > t.memory_ceiling_bytes ||
     t.memory_ceiling_bytes >= r.weight_bytes || r.weight_bytes + t.retained_bytes > r.original_bytes ||
     r.budget_bytes !== r.free_bytes - reserve || t.peak_with_reserve_bytes > r.free_bytes ||
     !c.repair_bytes || c.repair_bytes > t.repair_at_ceiling_bytes ||
@@ -240,7 +256,7 @@ export function shrinkMatrixMatches(r, fields) {
     return false
   if (!('target' in r)) return true
   const t = r.target
-  return Boolean(t && Object.keys(t).length === 8 && t.hypothetical === Boolean(on) && positive(t.context) &&
+  return Boolean(t && Object.keys(t).length === 9 && shrinkLayout(t) && t.hypothetical === Boolean(on) && positive(t.context) &&
     (context === undefined || String(context) === String(t.context)) &&
     [t.kv_bytes,t.memory_ceiling_bytes,t.weight_ceiling_bytes,t.retained_bytes,
       t.repair_at_ceiling_bytes,t.peak_with_reserve_bytes].every(count))
@@ -257,6 +273,9 @@ function shrinkResult(model, report, fields, adjust, expected = {}) {
   const gguf = report.input_kind === 'gguf'
   const tool = report.input_kind === 'safetensors' ? 'conversion' :
     gguf && report.eligible_precision === true ? 'quantizer' : null
+  const layout = shrinkLayout(t)
+  if ('target' in report && (tool !== 'quantizer' || !layout || Object.keys(t).length !== 9))
+    return problem('CHECK_INCOMPLETE')
   const unavailable = report.input_kind === 'safetensors' ? w.needConversionKit
     : !gguf ? w.noWeights : report.eligible_precision ? w.noShrinkTarget : w.noShrinkVariant
   sheet(w.shrinkCheck,
@@ -271,6 +290,7 @@ function shrinkResult(model, report, fields, adjust, expected = {}) {
       fact(w.kvCache, bytes(t.kv_bytes)),
       fact(w.memoryCeiling, bytes(t.memory_ceiling_bytes)),
       fact(w.weightCeiling, bytes(t.weight_ceiling_bytes)),
+      shrinkLayoutFacts(t,layout),
       t.weight_ceiling_bytes > 0
         ? el('div', '',
             fact(w.retainedSize, bytes(t.retained_bytes)),
@@ -279,7 +299,7 @@ function shrinkResult(model, report, fields, adjust, expected = {}) {
             el('p', 'muted', w.ceilingNote))
         : el('div', 'noBudget', warning(t.memory_ceiling_bytes ? w.noDiskRoom : w.noMemoryRoom)),
     ) : warning(unavailable),
-    tool === 'quantizer' && t?.weight_ceiling_bytes > 0
+    tool === 'quantizer' && layout === 'possible'
       ? shrinkOutputOptions(active, model, report, fields, adjust) : null,
     report.matrix_check_available ? matrixOptions(active, model, report, fields, adjust, expected) : null,
     el('p', 'muted', w.shrinkQuality),
@@ -344,7 +364,7 @@ async function inspectMatrix(d, model, report, fields, adjust, expected) {
   if (result === false) return back()
   if (!current() || !shrinkMatrixMatches(result, {...fields,...expected,content:model.content_id}) ||
     ['weight_bytes','original_bytes','tensor_count'].some(k => result[k] !== report[k]) ||
-    ['context','kv_bytes','retained_bytes'].some(k => result.target?.[k] !== report.target?.[k]))
+    ['context','kv_bytes','retained_bytes','minimum_layout_bytes'].some(k => result.target?.[k] !== report.target?.[k]))
     return failed({error:'PLAN_CHANGED'})
   const m = result.importance_matrix
   sheet(w.matrixTitle, modelInfo(model), fact(w.content, model.content_id),
@@ -375,7 +395,7 @@ function shrinkOutputOptions(d, model, report, fields, adjust) {
     if (!current() || !shrinkOutputMatches(checked, {...params, content:model.content_id,
       childContent:child?.content_id,childBytes:child?.total_bytes}) ||
       ['weight_bytes','original_bytes','tensor_count'].some(k => checked[k] !== report[k]) ||
-      ['context','kv_bytes','retained_bytes'].some(k => checked.target[k] !== report.target[k]))
+      ['context','kv_bytes','retained_bytes','minimum_layout_bytes'].some(k => checked.target[k] !== report.target[k]))
       return failed({error:'PLAN_CHANGED'})
     const c = checked.candidate, e = c.estimate
     sheet(w.shrinkOutputTitle, modelInfo(model), fact(w.content, model.content_id),
@@ -409,7 +429,7 @@ function shrinkOutputOptions(d, model, report, fields, adjust) {
       const weight = child.total_bytes - t.retained_bytes
       const option = el('option', '', [safe(child.name),bytes(weight),child.id].join(' · '))
       option.value = child.id
-      option.disabled = weight > t.weight_ceiling_bytes
+      option.disabled = weight < t.minimum_layout_bytes || weight > t.weight_ceiling_bytes
       if (!option.disabled) eligible.set(child.id,child)
       select.append(option)
     }
@@ -421,7 +441,8 @@ function shrinkOutputOptions(d, model, report, fields, adjust) {
     check.disabled = true
     select.onchange = () => { check.disabled = !eligible.has(select.value) }
     sheet(w.shrinkDerived, modelInfo(model),
-      el('p', '', w.shrinkSavedHint), fact(w.weightCeiling, bytes(t.weight_ceiling_bytes)),
+      el('p', '', w.shrinkSavedHint), fact(w.shrinkLayoutMinimum, bytes(t.minimum_layout_bytes)),
+      fact(w.weightCeiling, bytes(t.weight_ceiling_bytes)),
       el('label', '', w.shrinkSavedSelection, select),
       eligible.size < children.length ? warning(w.shrinkChildTooLarge) : null,
       actions(returnButton(), button(w.adjust, adjust), check))
@@ -481,7 +502,8 @@ async function shrinkToolForm(d, model, report, fields, tool, adjust) {
     const {check:verified, signer} = result || {}
     if (active !== d || !shrinkToolMatches(verified, {...params, signer, content:model.content_id}) ||
       ['original_bytes','weight_bytes','tensor_count','input_kind'].some(k => verified[k] !== report[k]) ||
-      verified.target?.context !== report.target?.context) return problem('CHECK_INCOMPLETE')
+      verified.target?.context !== report.target?.context ||
+      verified.target?.minimum_layout_bytes !== report.target?.minimum_layout_bytes) return problem('CHECK_INCOMPLETE')
     const proof = kit ? verified.conversion_kit : verified.quantizer
     sheet(title, modelInfo(model), fact(w.content, model.content_id),
       el('section', 'workItem shrinkToolResult', success(w.shrinkToolChecked),

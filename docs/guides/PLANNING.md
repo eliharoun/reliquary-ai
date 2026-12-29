@@ -209,12 +209,14 @@ The command makes no temporary model copy and runs no external programs.
 
 In the macOS gallery, open a saved model and select **Plan a smaller model**. Leave the computer field blank to check this Mac or supply a target such as `16GB Mac`. Choose **Check size limits**. The first limit reflects memory and context. The second also accounts for space on the vault. This reads and checks the original files offline. It never creates or runs a model.
 
+For a GGUF, compare the minimum file size with the second limit. If the minimum is higher, try a shorter context or a computer with more memory, or free space if storage is the constraint. If none of the supported formats can shrink a tensor, changing the computer won’t help. The gallery hides both output choices in these cases. You can still inspect a quantizer or an importance matrix when available.
+
 ### Compare a smaller GGUF on a Mac
 
 If the original is an eligible GGUF and the size report leaves room for a smaller file, look for **Check a smaller GGUF**.
 
 - For a file you already have, put just `model.gguf` in a folder outside your vaults and private profile. Select **Choose a folder** and pick that folder. Cancelling returns to the size report.
-- For a version already on the same drive, select **Check a saved version**. The list shows confirmed copies whose signed records link them to this original. Dimmed copies exceed the weight limit. Select a copy and choose **Check selected version** to verify the files.
+- For a version already on the same drive, select **Check a saved version**. The list shows confirmed copies whose signed records link them to this original. Dimmed copies fall outside the allowed size range. Select a copy and choose **Check selected version** to verify the files.
 
 Compare the new weight size, estimated memory and required disk space. The report shows the SHA-256 of the weight file and the content ID for the model including retained files such as its licence and model card. A successful check does not establish how the file was produced or how well it will answer. Both checks work offline and leave your files unchanged.
 
@@ -350,8 +352,10 @@ the preview shows the largest smaller weight file allowed by the fit
 estimate and a separate limit after storage checks. The storage estimate
 assumes one GGUF, retained licence and model card files, protection data,
 metadata, a temporary index and the safety reserve on this vault.
-Actual conversion needs additional workspace. A positive limit cannot
-guarantee that a compatible quantization exists.
+The minimum includes metadata, tensor descriptions and the smallest
+supported storage for each tensor. In JSON, a null `minimum_layout_bytes`
+means no supported encoding can reduce any tensor. Even if the minimum
+fits, a quantizer may produce a larger file and need additional workspace.
 
 If you already have a smaller candidate, put just `model.gguf` in a
 separate folder outside the vault and profile. Run

@@ -18,6 +18,34 @@ fn padding(reader: &mut impl Read, buf: &mut [u8], len: u64) -> Result<()> {
     check(part.iter().all(|b| *b == 0))
 }
 
+// Keep sizing and output acceptance on exactly the same set of encodings.
+const OUTPUT_TYPES: [u32; 11] = [2, 3, 6, 7, 8, 10, 11, 12, 13, 14, 15];
+
+#[derive(Default)]
+struct Packing {
+    padded: u64,
+    largest_pad: u64,
+}
+
+impl Packing {
+    fn add(&mut self, bytes: u64, alignment: u64) -> Result<()> {
+        let aligned = bytes
+            .checked_next_multiple_of(alignment)
+            .ok_or(Error::Limit)?;
+        self.padded = self.padded.checked_add(aligned).ok_or(Error::Limit)?;
+        // A merged GGUF may reorder tensors and omit the last tensor's padding.
+        self.largest_pad = self.largest_pad.max(aligned - bytes);
+        Ok(())
+    }
+
+    fn total(&self, header: u64, alignment: u64) -> Result<u64> {
+        header
+            .checked_next_multiple_of(alignment)
+            .and_then(|n| n.checked_add(self.padded - self.largest_pad))
+            .ok_or(Error::Limit)
+    }
+}
+
 struct Tensor {
     digest: [u8; 32],
     shape: [u64; 4],
@@ -39,6 +67,10 @@ pub struct QuantizationLayout {
 pub struct ShrinkHeaders {
     fields: BTreeMap<String, [u8; 32]>,
     key_bytes: usize,
+    header_bytes: u64,
+    standard: Packing,
+    explicit: Packing,
+    can_reduce: bool,
 }
 
 impl ShrinkHeaders {
@@ -48,7 +80,52 @@ impl ShrinkHeaders {
     ) -> Result<(Facts, std::collections::BTreeSet<String>)> {
         parse_gguf(reader, |_| {}, None, Some(self))
     }
-    pub(super) fn metadata(&mut self, key: &str, hash: [u8; 32]) -> Result<()> {
+    /// Necessary storage for a supported single output, without predicting
+    /// quantizer choices. None means no accepted type can shrink any tensor.
+    pub fn minimum_layout_bytes(&self) -> Result<Option<u64>> {
+        if !self.can_reduce {
+            return Ok(None);
+        }
+        // 24-byte prefix. Quantized output requires a typed u32 version.
+        // Explicit alignments are multiples of eight and cost one more pair.
+        let pair = |key: &str| 8 + key.len() as u64 + 4 + 4;
+        let header = self
+            .header_bytes
+            .checked_add(24 + pair("general.quantization_version"))
+            .ok_or(Error::Limit)?;
+        let explicit = header
+            .checked_add(pair("general.alignment"))
+            .ok_or(Error::Limit)?;
+        Ok(Some(
+            self.standard
+                .total(header, 32)?
+                .min(self.explicit.total(explicit, 8)?),
+        ))
+    }
+
+    pub(super) fn tensor(
+        &mut self,
+        descriptor: u64,
+        width: u64,
+        rows: u64,
+        size: u64,
+    ) -> Result<()> {
+        let mut minimum = size;
+        for tag in OUTPUT_TYPES {
+            if let Ok(bytes) = tensor_bytes(tag, width, rows) {
+                minimum = minimum.min(bytes);
+            }
+        }
+        self.can_reduce |= minimum < size;
+        self.header_bytes = self
+            .header_bytes
+            .checked_add(descriptor)
+            .ok_or(Error::Limit)?;
+        self.standard.add(minimum, 32)?;
+        self.explicit.add(minimum, 8)
+    }
+
+    pub(super) fn metadata(&mut self, key: &str, hash: [u8; 32], bytes: u64) -> Result<()> {
         if matches!(
             key,
             "general.alignment"
@@ -65,6 +142,7 @@ impl ShrinkHeaders {
         }
         self.key_bytes = self.key_bytes.checked_add(key.len()).ok_or(Error::Limit)?;
         check(self.key_bytes <= MAX as usize && self.fields.len() < 65536)?;
+        self.header_bytes = self.header_bytes.checked_add(bytes).ok_or(Error::Limit)?;
         self.fields.insert(key.to_owned(), hash);
         Ok(())
     }
@@ -149,6 +227,10 @@ impl QuantizationLayout {
         self.tensors.len()
     }
 
+    pub fn minimum_layout_bytes(&self) -> Result<Option<u64>> {
+        self.headers.minimum_layout_bytes()
+    }
+
     pub fn check_output(&self, reader: impl Read + Seek) -> Result<Facts> {
         check(
             self.expected_parts == Some(self.parts.len() as u64)
@@ -170,7 +252,7 @@ impl QuantizationLayout {
             if after.tag == before.tag {
                 check(before.digest == after.digest)?;
             } else {
-                check(matches!(after.tag,2|3|6..=8|10..=15) && after.bytes < before.bytes)?;
+                check(OUTPUT_TYPES.contains(&after.tag) && after.bytes < before.bytes)?;
                 smaller = true;
             }
         }
@@ -237,6 +319,49 @@ mod tests {
         }
         bytes.resize(bytes.len().next_multiple_of(32) + offset as usize, 0);
         Cursor::new(bytes)
+    }
+
+    #[test]
+    fn lower_bound_accepts_reordered_and_merged_outputs() -> Result<()> {
+        let mut preview = ShrinkHeaders::default();
+        let mut parent = QuantizationLayout::default();
+        for (i, names) in [(0, &["a", "b"][..]), (1, &["c"][..])] {
+            let mut shard = file(names, Some(i), 1, 2);
+            preview.inspect(&mut shard)?;
+            assert_eq!(
+                shard.position() + 64 * names.len() as u64,
+                shard.get_ref().len() as u64
+            );
+            shard.set_position(0);
+            (parent, _) = parent.add_parent(shard)?;
+        }
+        let minimum = preview.minimum_layout_bytes()?;
+        assert_eq!(minimum, parent.minimum_layout_bytes()?);
+        // 24 + 44 + 3 * 41 rounds up to 192. Final Q4 block needs only 18.
+        assert_eq!(minimum, Some(192 + 64 + 18));
+        let mut out = file(&["b", "c", "a"], None, 2, 2);
+        out.get_mut().truncate(274);
+        parent.check_output(out)?;
+        Ok(())
+    }
+
+    #[test]
+    fn explicit_alignment_and_small_auxiliaries() -> Result<()> {
+        let mut h = ShrinkHeaders::default();
+        h.tensor(41, 31, 32, 31 * 32 * 2)?;
+        assert_eq!(h.minimum_layout_bytes()?, None);
+        for _ in 0..12 {
+            h.tensor(41, 256, 1, 512)?;
+        }
+        // Default alignment wastes more than the cost of an alignment field.
+        let header = (24u64 + 44 + 33 + 13 * 41).next_multiple_of(8);
+        assert_eq!(
+            h.minimum_layout_bytes()?,
+            Some(header + 31 * 32 * 2 + 11 * 88 + 84)
+        );
+        let mut overflow = ShrinkHeaders::default();
+        assert!(overflow.tensor(41, 31, 1, u64::MAX).is_err());
+        Ok(())
     }
 
     #[test]

@@ -9032,6 +9032,15 @@
             "minimum": 0,
             "type": "integer"
           },
+          "minimum_layout_bytes": {
+            "description": "A structural lower bound. Null if no tensor can use a smaller supported encoding.",
+            "format": "uint64",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "peak_with_reserve_bytes": {
             "format": "uint64",
             "minimum": 0,
@@ -9059,6 +9068,7 @@
           "kv_bytes",
           "memory_ceiling_bytes",
           "weight_ceiling_bytes",
+          "minimum_layout_bytes",
           "retained_bytes",
           "repair_at_ceiling_bytes",
           "peak_with_reserve_bytes"

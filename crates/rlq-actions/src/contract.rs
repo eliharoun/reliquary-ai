@@ -1986,6 +1986,11 @@ pub enum ShrinkInput {
     Safetensors,
     Unsupported,
 }
+// The key is always serialized, including when the bound is null.
+fn minimum_layout_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    Option::<std::num::NonZeroU64>::json_schema(generator)
+}
+
 #[derive(Serialize, JsonSchema)]
 pub struct ShrinkBudget {
     pub hypothetical: bool,
@@ -1993,6 +1998,9 @@ pub struct ShrinkBudget {
     pub kv_bytes: u64,
     pub memory_ceiling_bytes: u64,
     pub weight_ceiling_bytes: u64,
+    /// A structural lower bound. Null if no tensor can use a smaller supported encoding.
+    #[schemars(schema_with = "minimum_layout_schema")]
+    pub minimum_layout_bytes: Option<u64>,
     pub retained_bytes: u64,
     pub repair_at_ceiling_bytes: u64,
     pub peak_with_reserve_bytes: u64,

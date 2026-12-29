@@ -192,7 +192,11 @@ pub(super) fn review(
     let (mut observed, derived) = input.open()?;
     let stamp = observed.stamp;
     let file = &mut observed.file;
-    if stamp.len == 0 || stamp.len > ceiling {
+    let minimum = layout
+        .minimum_layout_bytes()
+        .map_err(|_| Fault::Unsupported)?
+        .ok_or(Fault::Unsupported)?;
+    if stamp.len < minimum || stamp.len > ceiling {
         return Err(Fault::Unsupported);
     }
     let facts = layout

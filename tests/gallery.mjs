@@ -578,7 +578,7 @@ test('runtime comparison requires the same signed commit and never treats a conv
 
 import { conversionMatches, installMatches, installTargets } from '../desktop/runtimes.mjs'
 import { shrinkToolMatches, shrinkChoices } from '../desktop/runtimes.mjs'
-import { shrinkOutputMatches, shrinkChildren, shrinkMatrixMatches } from '../desktop/readiness.mjs'
+import { shrinkOutputMatches, shrinkChildren, shrinkMatrixMatches, shrinkLayout } from '../desktop/readiness.mjs'
 
 test('saved shrink options require matching local identities, evidence and room for retained files', () => {
   const parent = {id:'0193a000-1111-7000-8000-1111ccdd1234',content_id:'a'.repeat(64),confirmed:true}
@@ -598,10 +598,23 @@ test('saved shrink options require matching local identities, evidence and room 
   assert.equal(choices(evidence,[parent,child,child]),null)
 })
 
+test('GGUF layout lower bounds gate output checks independently of inspection tools', () => {
+  const status = (minimum_layout_bytes,weight_ceiling_bytes=80) =>
+    shrinkLayout({minimum_layout_bytes,weight_ceiling_bytes})
+  assert.equal(status(null),'unsupported')
+  assert.equal(status(81),'blocked')
+  assert.equal(status(1,0),'blocked')
+  assert.equal(status(80),'possible')
+  assert.equal(status(1),'possible')
+  for (const invalid of [undefined,0,-1,1.5,'10',false,Number.MAX_SAFE_INTEGER+1])
+    assert.equal(status(invalid),null)
+  assert.equal(status(1,-1),null)
+})
+
 test('importance matrices require one eligible model, bounded evidence and exact structural matches', () => {
   const model = '0193a000-1111-7000-8000-1111ccdd1234', content = 'a'.repeat(64)
   const fields = {model,content,on:'4GB',context:'512'}
-  const target = {context:512,hypothetical:true,kv_bytes:512,memory_ceiling_bytes:99,weight_ceiling_bytes:99,
+  const target = {context:512,hypothetical:true,kv_bytes:512,memory_ceiling_bytes:99,weight_ceiling_bytes:99,minimum_layout_bytes:80,
     retained_bytes:5,repair_at_ceiling_bytes:256,peak_with_reserve_bytes:2**31+4096}
   const matrix = {sha256:'b'.repeat(64),model_sha256:'c'.repeat(64),hashes_matched:false,bytes:512,entries:1,matched_tensors:1,chunk_count:1,chunk_size:8}
   const report = {model_id:model,parent_content_id:content,input_kind:'gguf',eligible_precision:true,
@@ -611,6 +624,9 @@ test('importance matrices require one eligible model, bounded evidence and exact
   const check = (patch = {}) => shrinkMatrixMatches({...report,target,...patch},fields)
   assert.ok(check())
   assert.ok(shrinkMatrixMatches(report,fields))
+  for (const minimum_layout_bytes of [null,100]) assert.ok(check({target:{...target,minimum_layout_bytes}}))
+  for (const minimum_layout_bytes of [undefined,0,-1,0.5,'80',false])
+    assert.equal(check({target:{...target,minimum_layout_bytes}}),false)
   const expected = {...fields,model_sha256:matrix.model_sha256,imatrix_sha256:matrix.sha256}
   const matched = {...report,importance_matrix:{...matrix,hashes_matched:true}}
   assert.ok(shrinkMatrixMatches(matched,expected))
@@ -642,7 +658,7 @@ test('candidate estimates bind GGUF bytes, retained notices and exact child with
   const estimate = {context:512,weights_bytes:80,auxiliary_bytes:0,kv_bytes:512,
     minimum_bytes:2**30+592,qualified:false,shortfall_bytes:0,shorter_context:null,
     usable_system_bytes:2**31,usable_graphics_bytes:0,rating:'system'}
-  const target = {hypothetical:true,context:512,kv_bytes:512,memory_ceiling_bytes:99,weight_ceiling_bytes:99,
+  const target = {hypothetical:true,context:512,kv_bytes:512,memory_ceiling_bytes:99,weight_ceiling_bytes:99,minimum_layout_bytes:80,
     retained_bytes:5,repair_at_ceiling_bytes:256,peak_with_reserve_bytes:2**31+4096}
   const candidate = {projected_content_id:childContent,sha256:'c'.repeat(64),estimate,
     repair_bytes:256,peak_with_reserve_bytes:2**31+4096,measured:false}
@@ -652,6 +668,11 @@ test('candidate estimates bind GGUF bytes, retained notices and exact child with
   const sealed = {...result,candidate:{...candidate,derived_model_id:child}}
   assert.ok(shrinkOutputMatches(result,fields))
   assert.ok(shrinkOutputMatches(sealed,derived))
+  for (const minimum_layout_bytes of [undefined,null,0,-1,0.5,'80',81,100]) {
+    const change = {target:{...target,minimum_layout_bytes}}
+    assert.equal(shrinkOutputMatches({...result,...change},fields),false)
+    assert.equal(shrinkOutputMatches({...sealed,...change},derived),false)
+  }
   assert.equal(shrinkOutputMatches(result,derived),false)
   assert.equal(shrinkOutputMatches(sealed,fields),false)
   for (const change of [{child:model},{childContent:content},{childBytes:84},{context:513},{on:undefined}])
@@ -700,7 +721,7 @@ test('shrink proof is static, bound to the exact parent and scoped to just one t
     companion_sha256:null,startup_code_bytes:50,session_peak_bytes:8192,startup_library_count:2,
     cache_verified:false,cache_peak_bytes:4096,qualification:'unqualified',build:null}
   const gguf = {...base,matrix_check_available:true,input_kind:'gguf',eligible_precision:true,conversion_kit_verified:false,quantizer:quant,
-    target:{context:512,hypothetical:true,kv_bytes:12,memory_ceiling_bytes:0,weight_ceiling_bytes:0,
+    target:{context:512,hypothetical:true,kv_bytes:12,memory_ceiling_bytes:0,weight_ceiling_bytes:0,minimum_layout_bytes:null,
       retained_bytes:0,repair_at_ceiling_bytes:0,peak_with_reserve_bytes:0}}
   const selected = {...fields,tool:'quantizer',target:quant.target}
   for (const [check,request] of [[safe,fields],[gguf,selected]]) {
@@ -712,6 +733,10 @@ test('shrink proof is static, bound to the exact parent and scoped to just one t
     for (const change of [{version:'v1.2.4'},{signer:content},{content:signer},{target:'other'},{tool:'invalid'}])
       assert.equal(shrinkToolMatches(check,{...request,...change}),false)
   }
+  for (const minimum_layout_bytes of [null,10,81])
+    assert.ok(shrinkToolMatches({...gguf,target:{...gguf.target,minimum_layout_bytes}},selected))
+  for (const minimum_layout_bytes of [undefined,0,-1,0.5,'80',false,Number.MAX_SAFE_INTEGER+1])
+    assert.equal(shrinkToolMatches({...gguf,target:{...gguf.target,minimum_layout_bytes}},selected),false)
   for (const change of [{qualified:true},{python:'unknown'},{source_sha256:'bad'},{manifest_sha256:''}])
     assert.equal(shrinkToolMatches({...safe,conversion_kit:{...kit,...change}},fields),false)
   for (const change of [{imports_matched:1},{imports_matched:false},{startup_code_bytes:null},{startup_code_bytes:-1},{executable_sha256:'bad'},{companion_sha256:signer},

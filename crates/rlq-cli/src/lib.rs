@@ -1489,7 +1489,20 @@ fn text(data: &Value) -> String {
             if let Some(n) = target.get("context").and_then(Value::as_u64) {
                 lines.push(format!("{}  {n}", t("fit-context")));
             }
-            if target.get("weight_ceiling_bytes").and_then(Value::as_u64) == Some(0) {
+            let ceiling = target.get("weight_ceiling_bytes").and_then(Value::as_u64);
+            if let Some(minimum) = target.get("minimum_layout_bytes").and_then(Value::as_u64) {
+                lines.push(format!(
+                    "{}  {}",
+                    t("shrink-layout-minimum"),
+                    memory_size(minimum)
+                ));
+                if ceiling.is_some_and(|limit| limit > 0 && limit < minimum) {
+                    lines.push(t("shrink-layout-too-large"));
+                }
+            } else if target.get("minimum_layout_bytes") == Some(&Value::Null) {
+                lines.push(t("shrink-layout-fixed"));
+            }
+            if ceiling == Some(0) {
                 lines.push(t("shrink-no-budget"));
             } else {
                 for (key, label) in [

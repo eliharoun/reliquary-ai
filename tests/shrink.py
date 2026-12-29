@@ -9,7 +9,7 @@ import tempfile
 from fit import text
 from imatrix import matrix
 
-def gguf(name, tag=1, shard=None, attention=False, unusual=False, shape=(32,1), token=None,aux=None,total=None,version=2):
+def gguf(name, tag=1, shard=None, attention=False, unusual=False, shape=(32,1), token=None,aux=None,total=None,version=2,context=4096):
     meta = text("general.architecture")+struct.pack("<I",8)+text("llama")
     meta += text("general.quantization_version")+struct.pack("<II",4,version)
     if shard is not None:
@@ -17,7 +17,7 @@ def gguf(name, tag=1, shard=None, attention=False, unusual=False, shape=(32,1), 
             meta+=text(key)+struct.pack("<IH",2,v)
     values={}
     if attention:
-        values={"llama.block_count":2,"llama.embedding_length":4096,"llama.context_length":4096,
+        values={"llama.block_count":2,"llama.embedding_length":4096,"llama.context_length":context,
                 "llama.attention.head_count":32,"llama.attention.head_count_kv":8}
     if unusual:
         values["llama.attention.sliding_window"]=256
@@ -30,11 +30,28 @@ def gguf(name, tag=1, shard=None, attention=False, unusual=False, shape=(32,1), 
     pairs=len(values)+(2 if shard is None else 4)+int(token is not None)+int(total is not None)
     data=struct.pack("<4sIQQ",b"GGUF",3,1+int(aux is not None),pairs)+meta
     data+=text(name)+struct.pack("<IQQIQ",2,*shape,tag,0)
-    size={1:64,30:64,8:34,2:18}[tag]*shape[0]*shape[1]//32
+    size=(84*shape[0]*shape[1]//256 if tag==10 else {1:64,30:64,8:34,2:18}[tag]*shape[0]*shape[1]//32)
     if aux is not None:
         size+=-size%32
         data+=text("aux")+struct.pack("<IQIQ",1,1,0,size)
     return data+bytes(-len(data)%32+size)+(struct.pack("<f",aux) if aux is not None else b"")
+
+def merged(names, token, alignment=32):
+    # A real single-file candidate for the complete set of 32-wide F16
+    # shards. Keep one copy of shared metadata and no split keys.
+    sample=gguf("placeholder",attention=True,token=token)
+    header=bytearray(sample[:sample.index(text("placeholder"))])
+    struct.pack_into("<Q",header,8,len(names))
+    if alignment!=32:
+        pairs,=struct.unpack_from("<Q",header,16)
+        struct.pack_into("<Q",header,16,pairs+1)
+        header+=text("general.alignment")+struct.pack("<II",4,alignment)
+    body=bytearray()
+    for name in names:
+        body+=bytes(-len(body)%alignment)
+        header+=text(name)+struct.pack("<IQQIQ",2,32,1,2,len(body))
+        body+=bytes(18)
+    return bytes(header)+bytes(-len(header)%alignment)+body
 
 def original(name):
     return text(json.dumps({name:dict(dtype="F16",shape=[2],data_offsets=[0,4])}))+bytes(4)
@@ -77,7 +94,8 @@ def trial(root):
         return {f"w-{i+1:05}-of-00002.gguf":gguf(str(i),1,i,True,token=t)
                 for i,t in enumerate((a,b))}
     for name,second in [("same","chat"),("primary",None)]:
-        assert "target" in inspect(name,tokens("chat",second))
+        floor=inspect(name,tokens("chat",second))["target"]["minimum_layout_bytes"]
+        assert floor==min(len(merged(["0","1"],"chat",a)) for a in (8,32))
     inspect("different",tokens("chat","CHAT"),2)
     single=gguf("a",attention=True)
     r=inspect("budget",{"model.gguf":single,"LICENSE":b"licence","README.md":b"card"})
@@ -89,10 +107,13 @@ def trial(root):
     assert short["hypothetical"] and short["context"]==512
     assert short["kv_bytes"]==2*128*8*4*512
     assert short["memory_ceiling_bytes"]==short["weight_ceiling_bytes"]==len(single)-1
+    minimum=len(gguf("a",2,attention=True))
+    assert short["minimum_layout_bytes"]==minimum < short["weight_ceiling_bytes"]
     assert short["retained_bytes"]==11
     assert short["repair_at_ceiling_bytes"]==2*65536+2*(72+5*32)
     assert (2<<30)+short["repair_at_ceiling_bytes"] < short["peak_with_reserve_bytes"]
-    assert target("3GB",512)["target"]["weight_ceiling_bytes"]==0
+    tight=target("3GB",512)["target"]
+    assert tight["weight_ceiling_bytes"]==0 and tight["minimum_layout_bytes"]==minimum
     target("4GB",4097,2)
     target("4GB",0,2)
     target("unknown",512,2)
@@ -100,6 +121,7 @@ def trial(root):
         "--on","4GB","--context","512","--dry-run"],check=True,capture_output=True,
         env=dict(RELIQUARY_HOME=str(state),RELIQUARY_OFFLINE="1"))
     assert b"Weight limit after disk checks" in human.stdout and b"workspace" in human.stdout
+    assert b"Minimum possible GGUF size" in human.stdout and f"{minimum} B".encode() in human.stdout
     assert initial=={p:p.stat().st_mtime_ns for p in root.rglob("*")}
     parent_bytes=gguf("weights",attention=True,shape=(64,1),token="one")
     evidence={"LICENSE":b"licence","README.md":b"card","notice.txt":b"notice"}
@@ -203,6 +225,7 @@ def trial(root):
     assert review["parent_content_id"] == checked["parent_content_id"]
     assert not review["execution"] and not review["quantizer_verified"]
     assert review["output_bytes"]==len(smaller)
+    assert review["target"]["minimum_layout_bytes"]==len(smaller)<=review["target"]["weight_ceiling_bytes"]
     candidate=review["candidate"]
     assert not candidate["estimate"]["qualified"] and not candidate["measured"]
     assert candidate["sha256"]==sha256(smaller).hexdigest()
@@ -266,11 +289,51 @@ def trial(root):
     compare(smaller[:-1],2)
     compare(smaller+b"x"*32,2)
     compare(smaller,2,"3GB")
+    for name in ("same","primary"):
+        packed=min((merged(["0","1"],"chat",a) for a in (8,32)),key=len)
+        result=compare(packed,parent=name)
+        assert result["target"]["minimum_layout_bytes"]==result["output_bytes"]==len(packed)
+    # Only the width determines encoding compatibility. This matrix's
+    # element count is divisible by 32, but its individual rows are not.
+    narrow=inspect("narrow",{"model.gguf":gguf("weights",attention=True,shape=(31,32))})
+    assert narrow["eligible_precision"] and narrow["target"]["minimum_layout_bytes"] is None
+    compare(gguf("weights",2,attention=True,shape=(32,31)),2,parent="narrow")
+    # At 8192 bytes per context token the last-but-one token leaves
+    # just 8192 bytes for weights. Smaller contexts fit a real Q2_K layout.
+    def wide(tag):
+        return gguf("wide",tag,attention=True,shape=(256,2048),context=131072)
+    inspect("wide",{"model.gguf":wide(1)})
+    minimal=wide(10)
+    result=compare(minimal,parent="wide")
+    assert result["target"]["minimum_layout_bytes"]==result["output_bytes"]==len(minimal)
+    edge=run("shrink","wide","--on","4GB","--context","131071","--dry-run")["target"]
+    assert edge["weight_ceiling_bytes"]==8192 < edge["minimum_layout_bytes"]==len(minimal)
+    run("shrink","wide","--on","4GB","--context","131071","--dry-run","--check-output",output,code=2)
+    for name,context,warning in [
+        ("wide","131071",b"Even the smallest supported layout exceeds the weight limit."),
+        ("narrow","512",b"No supported encoding can shrink these tensor shapes."),
+    ]:
+        shown=subprocess.run(["target/debug/reliquary","--plain","--vault",drive,"shrink",name,
+            "--on","4GB","--context",context,"--dry-run"],check=True,capture_output=True,timeout=30,
+            env=dict(RELIQUARY_HOME=str(state),RELIQUARY_OFFLINE="1"))
+        assert warning in b" ".join(shown.stdout.split())
     def pair(tag,aux):
         return gguf("weights",tag,attention=True,shape=(64,1),aux=aux)
     inspect("paired",{"model.gguf":pair(1,1)})
     candidate_bytes=pair(2,1)
-    bare=compare(candidate_bytes,parent="paired")["candidate"]
+    paired=compare(candidate_bytes,parent="paired")
+    bare=paired["candidate"]
+    # Put the four-byte unmodified auxiliary first, then the 36-byte
+    # quantized tensor. Eight-byte alignment saves more than its header costs.
+    header=bytearray(candidate_bytes[:candidate_bytes.index(text("weights"))])
+    pairs,=struct.unpack_from("<Q",header,16)
+    struct.pack_into("<Q",header,16,pairs+1)
+    header+=text("general.alignment")+struct.pack("<II",4,8)
+    header+=text("weights")+struct.pack("<IQQIQ",2,64,1,2,8)
+    header+=text("aux")+struct.pack("<IQIQ",1,1,0,0)
+    compact=bytes(header)+bytes(-len(header)%8)+struct.pack("<f",1)+bytes(4+36)
+    assert paired["target"]["minimum_layout_bytes"]==len(compact)<len(candidate_bytes)
+    assert compare(compact,parent="paired")["output_bytes"]==len(compact)
     assert bare["sha256"]==sha256(candidate_bytes).hexdigest()
     assert bare["projected_content_id"]==content({"model.gguf":candidate_bytes})
     compare(pair(2,2),2,parent="paired")

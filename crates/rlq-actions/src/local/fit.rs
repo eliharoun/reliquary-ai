@@ -914,7 +914,15 @@ impl Context {
                 {
                     let (weight_ceiling_bytes, repair_at_ceiling_bytes, peak_with_reserve_bytes) =
                         disk::shrink_budget(memory_ceiling_bytes, retained, unit, free_bytes)?;
+                    let minimum_layout_bytes = match &layout {
+                        Some(full) => full.minimum_layout_bytes(),
+                        None => headers.minimum_layout_bytes(),
+                    }
+                    .map_err(|_| Fault::Unsupported)?;
                     if let (Some(output), Some(layout)) = (output, layout) {
+                        if minimum_layout_bytes.is_none_or(|n| n > weight_ceiling_bytes) {
+                            return Err(Fault::Unsupported);
+                        }
                         let input = match output {
                             ShrinkCandidate::Folder(path) => {
                                 let path = host_path(path.into())?;
@@ -961,6 +969,7 @@ impl Context {
                         kv_bytes,
                         memory_ceiling_bytes,
                         weight_ceiling_bytes,
+                        minimum_layout_bytes,
                         retained_bytes: retained
                             .iter()
                             .try_fold(0u64, |a, (_, n)| a.checked_add(*n))

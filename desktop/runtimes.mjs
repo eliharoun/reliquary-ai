@@ -384,7 +384,8 @@ export function shrinkToolMatches(check, {model,content,tool,version,target,sign
     typeof proof.python === 'string' && /^3\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(proof.python)
   if ('target' in check) {
     const t = check.target
-    if (!t || t.hypothetical !== Boolean(on) || !count(t.context) || !t.context ||
+    if (!t || Object.keys(t).length !== 9 || t.hypothetical !== Boolean(on) || !count(t.context) || !t.context ||
+      (t.minimum_layout_bytes !== null && (!count(t.minimum_layout_bytes) || !t.minimum_layout_bytes)) ||
       (context !== undefined && String(t.context) !== String(context)) ||
       ![t.kv_bytes,t.memory_ceiling_bytes,t.weight_ceiling_bytes,t.retained_bytes,
         t.repair_at_ceiling_bytes,t.peak_with_reserve_bytes].every(count)) return false
