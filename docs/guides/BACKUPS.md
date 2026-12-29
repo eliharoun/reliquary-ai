@@ -61,6 +61,8 @@ entries cannot confirm that a separate backup is healthy.
 
 ## Make a second copy
 
+Create the backup vault in its own folder on a second physical drive. Keep it outside every other vault, sealed model, recovery export and profile. Even a new folder under another vault’s `models` directory can interfere with verification. If a destination is refused, choose a separate location and keep the originals intact.
+
 In the gallery, choose **Make a backup**, select the vault on your second drive and review the plan. After copying, choose **Check both copies**. For CLI commands to create the destination and copy one model, see [Verify and back up](../MODEL-DOWNLOADS.md#verify-and-back-up).
 
 To copy every saved model, open your source vault and go to **Drives → Manage → Back up all models**. Choose a different vault. Review each proposed action and the space required. Filters do not limit the list. Trash and local preferences stay behind. If the plan includes repairs, keep an untouched copy before approving. An interruption can leave some models copied. Review a fresh plan to continue.

@@ -228,13 +228,20 @@ fn kit_device_faults_do_not_hide_behind_identity_or_plan_errors() {
 }
 
 fn outside_remembered(catalogue: &Catalogue, to: &Path) -> Result<()> {
+    separate_registered(catalogue, to, None)
+}
+
+fn separate_registered(catalogue: &Catalogue, to: &Path, target: Option<Uuid>) -> Result<()> {
     // Compare remembered paths as data, including alternate case and Unicode
     // spellings on portable media. Never open disconnected drive paths.
     let output = PathBuf::from(rlq_vault::paths::comparison_key(
         to.to_str().ok_or(Fault::Invalid)?,
     ));
-    for drive in catalogue.drives.values() {
+    for (id, drive) in &catalogue.drives {
         let path = host_path(rlq_vault::paths::comparison_key(&drive.path).into())?;
+        if output == path && target.is_some_and(|expected| expected.to_string() == *id) {
+            continue;
+        }
         if output.starts_with(&path) || path.starts_with(&output) {
             return Err(Fault::Invalid);
         }
@@ -1114,6 +1121,25 @@ impl Context {
         #[cfg(not(feature = "https"))]
         let remote: Option<RemotePlan> = None;
         let mut catalogue = self.catalogue()?;
+        let destination_error = |error| {
+            if approval.is_some() {
+                Fault::Changed
+            } else {
+                error
+            }
+        };
+        if let Input::Copy { to, .. } | Input::CopyAll { to } = &input {
+            let target = self.other(to)?;
+            let vault = target.open()?;
+            separate_registered(&catalogue, &target.vault, Some(vault.id))
+                .and_then(|()| {
+                    vault
+                        .root
+                        .require_vault_location()
+                        .map_err(|_| Fault::Invalid)
+                })
+                .map_err(destination_error)?;
+        }
         if let Input::Export { to, .. } | Input::ExportTails { to, .. } | Input::PackExport { to } =
             &input
         {
@@ -1124,13 +1150,7 @@ impl Context {
                     dest.require_restore_location(leaf)
                         .map_err(|_| Fault::Invalid)
                 })
-                .map_err(|error| {
-                    if approval.is_some() {
-                        Fault::Changed
-                    } else {
-                        error
-                    }
-                })?;
+                .map_err(destination_error)?;
         }
         if matches!(input, Input::Undo) {
             let vault = self.open()?;
@@ -1816,6 +1836,9 @@ impl Context {
                 if optional(p.child(leaf))?.is_some() {
                     return Err(Fault::Changed);
                 }
+                outside_remembered(&catalogue, &self.vault)
+                    .and_then(|()| p.require_restore_location(leaf).map_err(|_| Fault::Invalid))
+                    .map_err(destination_error)?;
                 let key = match self.local(false)? {
                     Some(dir) => optional(dir.identity_key(false))?.map(|k| k.public_key()),
                     None => None,
@@ -2108,6 +2131,7 @@ impl Context {
             let verify = || {
                 named(&self.vault, &b.src)?;
                 named(Path::new(to), &b.dst)?;
+                b.dst.root.require_vault_location()?;
                 b.dir.verify()?;
                 if b.donors.len() != from.len()
                     || local.pin(b.src.id, b.check.pin.model)?.as_ref() != Some(&b.check.pin)
@@ -3496,6 +3520,9 @@ impl Context {
                 if (parent.identity().device, parent.identity().inode) != (p.device, p.directory) {
                     return Err(Fault::Changed);
                 }
+                parent
+                    .require_restore_location(leaf)
+                    .map_err(|_| Fault::Changed)?;
                 let identity = local.identity_key(true)?;
                 if p.baseline != bound(String::new())?
                     && p.baseline != bound(identity.public_key())?

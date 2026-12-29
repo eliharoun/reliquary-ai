@@ -43,8 +43,10 @@ impl Vault {
         }
         parent.require_vault_mount()?;
         let _guard = parent.creation_lock()?;
+        parent.require_restore_location(leaf)?;
         let root = parent.mkdir(leaf)?.into_vault();
         root.controlled()?;
+        root.require_vault_location()?;
         let control = root.mkdir(".reliquary")?;
         control.controlled()?;
         for dir in ["state", "journal", "staging", "trash"] {
@@ -66,7 +68,10 @@ impl Vault {
             include_bytes!("../../../locales/en/verify-windows.txt"),
         )?;
         root.put_new("START-HERE.txt", start_here)?;
-        control.put_new("vault.json", data.to_string().as_bytes())?;
+        control.put_new_guarded("vault.json", data.to_string().as_bytes(), || {
+            root.require_vault_location()
+        })?;
+        root.require_vault_location()?;
         Self::open(root)
     }
 
@@ -133,6 +138,7 @@ impl Vault {
     }
     fn check_writer_layout(&self) -> Result<()> {
         self.root.require_vault_mount()?;
+        self.root.require_vault_location()?;
         for dir in [
             &self.root,
             &self.control,

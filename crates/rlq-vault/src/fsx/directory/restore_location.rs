@@ -1,4 +1,4 @@
-//! Recovery exports and standalone restoration must not write into another managed tree. A
+//! Keep independent outputs and vaults outside other managed trees. A
 //! damaged or unregistered vault cannot be ruled out by consulting a catalogue.
 use super::*;
 
@@ -83,6 +83,19 @@ fn check(folder: &File) -> Result<()> {
 }
 
 impl Directory {
+    /// A vault already has its own markers. Check only its enclosing folders.
+    pub fn require_vault_location(&self) -> Result<()> {
+        self.verify()?;
+        self.walk_ancestors(|dir, id| {
+            if id == self.identity() {
+                Ok(())
+            } else {
+                check(dir)
+            }
+        })?;
+        self.verify()
+    }
+
     /// Called for the held parent, never for the completed output itself.
     pub fn require_restore_location(&self, leaf: &str) -> Result<()> {
         ensure(paths::component(leaf))?;

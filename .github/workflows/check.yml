@@ -81,6 +81,7 @@ jobs:
           python3 -B tests/restore_interrupted.py
           python3 -B tests/shrink.py
           python3 -B tests/backup.py
+          python3 -B tests/nested_vaults.py
           python3 -B tests/default_vault.py
           python3 -B tests/gateway_port.py
           python3 -B tests/history_setting.py

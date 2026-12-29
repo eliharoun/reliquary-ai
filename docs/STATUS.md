@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Refuse nested vault creation and protected backup targets · 29 December 2026
+
+D606 updates vault layout, filesystem, actions, backup guide, CI and nested vault tests. Before the change, a nested vault created inside sealed files accepted a backup and the enclosing model then failed verification. New disposable tests rejected creation and moved targets under protected folders, stale single and batch approvals and a case variant of a disconnected path. Sibling backup and source verification passed. Workspace passed 452 with 41 ignored. Backup, backup checks, management, gallery, desktop donors, emergency and multi-rescue passed. Workspace and gallery builds, format, Clippy, schema regeneration and comparison, policy, language, dependency, diff and offline action compile checks for Intel macOS and both Linux targets exited 0. Hosted CI, hardware and gates remain pending.
+
 ## 3.3 • Protect starter pack export destinations through publication · 29 December 2026
 
 D605 updates actions, planning guidance and local TLS fixtures. The CLI accepted a disconnected vault path and the gallery accepted an unregistered vault before the fix. Both fixtures passed after rebuilding. The first gallery run required reclaiming regenerable Cargo files to meet the free space check. A unit test introduced a vault marker after staging and verified removal of the temporary file. Workspace passed 452 with 41 ignored. Workspace and fixture builds, Clippy, format, schema regeneration and comparison, policy, language, dependency and diff checks exited 0. Hardware and gates remain pending.
