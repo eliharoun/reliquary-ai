@@ -1,0 +1,385 @@
+# Inspect and preserve runtime files
+
+[Reliquary AI](../../README.md) · [CLI setup](CLI.md)
+
+These advanced commands are for people with independently verified runtime materials. You can archive, check and back up models without a runtime. This source build provides no production signing key or ready-to-run engine.
+
+- [Inspect an engine inventory](#inspect-an-engine-inventory)
+- [Budget for engines](#budget-for-engines)
+- [Check the runtime for a model](#check-the-runtime-for-a-model)
+- [Compare a stored runtime with the latest release](#compare-a-stored-runtime-with-the-latest-release)
+- [Check the whole collection offline](#check-the-whole-collection-offline)
+- [Fetch a runtime for a separate offline installation](#fetch-a-runtime-for-a-separate-offline-installation)
+- [Store an independently signed runtime set offline](#store-an-independently-signed-runtime-set-offline)
+- [Store a conversion kit offline](#store-a-conversion-kit-offline)
+- [Repair a stored runtime version](#repair-a-stored-runtime-version)
+- [Prepare a second computer for offline runtime recovery](#prepare-a-second-computer-for-offline-runtime-recovery)
+- [Remove an installed runtime](#remove-an-installed-runtime)
+- [Verify portable programs](#verify-portable-programs)
+
+## Inspect an engine inventory
+
+Use `rlq engines list` to inspect engine folders without running anything.
+For a development runtime inventory, use `rlq engines list --verify-key KEY`.
+Supply the Ed25519 public key from an independent trusted source. Never use
+a key found on the drive as the trust anchor. This reads each target's
+signed inventory and checks all bytes and names under `payload/` offline.
+A signed target can also include one `llama-quantize` program. Its digest
+appears as `quantizer_sha256` in JSON inventory results. This does not test
+sizing options or authorize execution.
+If local state exists, the command also checks the corresponding private
+cache or estimates the space needed for a copy. No cache is created by
+listing. The verifier reads declared dependencies in each executable and
+library for thin Apple Silicon Mach-O, Linux ELF64 and Windows PE32+ images.
+It checks architecture, checks the declared minimum OS for Mach-O, and
+resolves supported local references against signed library paths. Linux
+checks require a recognised interpreter and local RUNPATH for bundled
+dependencies. Windows checks reject unsupported delayed and bound imports,
+forwarded exports and managed images.
+The JSON field `static_dependencies` reports `matched`, `unresolved` or
+`unsupported`. A match covers names in the inspected commands. Dynamically
+requested libraries, actual system files, code signing and loader behaviour
+still need separate verification. This inspection grants no
+permission to launch, install or trust future reads. The publisher checksum
+field describes the signed record, since the original archive is not read.
+Add `--check` to query GitHub for the latest release and its Git tag.
+The CLI checks that the tag resolves to the reported full commit. It makes
+two requests for a lightweight tag or three for an annotated tag, sends no
+credentials and downloads no binaries. JSON includes `tag_commit_checked`
+and `annotation_sha` (null for lightweight tags). These responses all come
+from GitHub and provide no independent proof of the publisher's identity. The output identifies unavailable targets and
+assets lacking a publisher digest. JSON reports `missing` and `without_digest`
+for both the standard and extended selections. Only a complete selection
+returns candidate assets. A stable release that points to a nightly build
+cannot supply a qualified bundle. Automatic acquisition and launch remain
+unavailable pending compatible stable assets and independent verification.
+
+## Budget for engines
+
+```sh
+rlq --offline save --plan 250GB --for coding,writing --engine-version v1.2.3 --verify-key KEY --engine-from /absolute/external/set
+rlq --offline save --plan 250GB --for vision --engine-version v1.2.3 --verify-key KEY --engine-target macos-arm64-metal
+```
+
+Use an independently verified public key. The first example reserves the additional peak storage for a new standard signed set. Without `--engine-from`, the planner requires a complete installed selection and charges zero additional bytes after verification. Select a single target with `--engine-target` or the extended set with `--all-engines`. Add `--to` to inspect a registered destination instead of the current vault. Without a version and key the cost stays unknown. Run a separate `engines add` preview for installation. No planner option installs or launches a runtime.
+
+## Check the runtime for a model
+
+Supply the inventory signer's public key through an independent channel. The second command limits inspection to one version.
+
+```sh
+rlq --offline run MODEL --verify-key KEY --dry-run
+rlq --offline run MODEL --verify-key KEY --engine-version v1.2.3 --dry-run
+```
+
+An eligible model can return `runtime_checks_pending` with the selected version, target, commit and inventory digests. The preview checks Apple Silicon Metal or a native Ubuntu CPU target. An explicit pin never falls back. A missing target or higher minimum OS can exclude a version. Damaged data or a failed signature stops selection. No program is launched. Loader, operating system trust and isolation checks are still required.
+
+For a text model that passes the preliminary checks, the preview and offline drill show the context in tokens, the number of verified weight files, their total size and a SHA-256 for the ordered list. This digest covers the signed file names, lengths and hashes across all shards. The individual paths stay private. The preview also hashes the primary GGUF’s embedded chat template without displaying or running it.
+
+When you supply a runtime verification key, an explicit version takes priority. Otherwise a matching signed record of generated text can select a previously working release ahead of a newer one. Reliquary AI checks the installed files again. The JSON field `generated_text` refers to historical evidence only. When a record matches, `run --dry-run` and `check --drill` show when it ran, the visible token count, measured tokens per second and whether the previous arithmetic check passed. In JSON, `runtime.previous_generation` reports speed in thousandths of a token per second. Older records can omit `chat_passed`. The private watcher can finalize signed measurements after shutdown. The public CLI still cannot launch a trusted runtime or record a live run.
+
+When copying a model to a new vault under the same signing identity, review the signed run details included in the plan. They can include dates, context, memory class and speed. The copy excludes chat messages and preserves any existing destination state. The destination must verify the signed model acceptance and its own installed runtime before copied evidence can affect selection. A selected engine also shows its server SHA-256, signed library count and combined code size. “Required server libraries” counts the subset the server must load at startup, including indirect dependencies. The preview does not launch the engine.
+
+A run preview or offline drill times 256 MiB of GGUF reads during verification. A drill shares one sample across eligible models on the vault. Only intact, confirmed models contribute. Smaller totals have no speed result. The observed rate can include system cache hits and excludes hashing time. It stays within the current inspection.
+
+Below 200 MB/s, the preview compares the peak space for a fresh model copy with free space on the local profile volume. When a signed runtime is selected, the calculation includes its outstanding cache copy and temporary session files. Otherwise runtime costs remain unknown. The estimate keeps a single 2 GiB reserve. Each model is a separate option. A separate volume may still share a physical drive.
+
+To use a faster local vault, preview `rlq copy LOCAL_VAULT --model MODEL --dry-run` with the actual destination. The copy plan checks that destination separately. Verify the original before moving an unwanted duplicate to the local vault's trash. The speed check never creates or deletes a copy.
+
+Both this preview and the signed offline drill recheck the selected runtime's private cache if present. A damaged cache stops the review even when the drive copy is intact. A valid cache cannot replace a damaged drive copy. The JSON runtime report includes `cache_verified`, additional `cache_copy_bytes`, `cache_peak_bytes` and `cache_space_sufficient`. Space estimates allow for the 2 GiB reserve. Creating a copy still requires a separate approved `engines cache` action.
+
+## Compare a stored runtime with the latest release
+
+Run `rlq engines list --verify-key KEY --check` with an independently
+confirmed public key. The CLI checks local signatures and files, then
+compares matching versions with the public release. Other versions stay
+local and receive no online comparison. A conflicting commit, archive
+name, size or checksum stops the check with exit 6. Keep the files for
+inspection and confirm the version and signer independently.
+
+The comparison uses the signed record of the original archive. An
+unlisted archive or missing checksum leaves a gap in the evidence.
+A match grants no permission to launch the runtime.
+
+## Check the whole collection offline
+
+```sh
+rlq check --drill --verify-key KEY
+rlq --json check --drill --verify-key KEY --engine-version v1.2.3
+```
+
+Use the same independently verified public key as for a single model. The drill always stays offline. It checks the stored runtime once for eligible models and keeps each model’s verification outcome separate. A wrong signer or damaged runtime produces `runtime_verification_failed` on affected rows. Without a key the drill skips runtime verification. The current drill exits 6 because generation and isolation tests are pending. JSON results are under `error.inspection.outcomes`.
+
+The drill also checks recovery kit folder names before and after the scan.
+`error.inspection.recovery_kit` shows `missing`, `unverified` or `unreadable`.
+An unreadable inventory may have changed during the scan. The drill never
+uses the runtime key to check recovery media. Use `vault kits --verify-key KEY`
+with an independently obtained kit key to check an archive. Keep separate
+offline recovery media even when every model passes verification.
+
+## Fetch a runtime for a separate offline installation
+
+This development workflow needs an eligible **latest stable** release and
+independently signed inventories. The last public check found no eligible
+archives. The command stops when the selected files are unavailable.
+
+With a vault selected, provide absolute paths. RECORDS contains
+`source.json` and `source.json.sig`, plus `engine.json` and
+`engine.json.sig` under each target name. Confirm KEY independently.
+FOLDER must be a new name in a private local directory separate from
+RECORDS, the vault and the local profile. Save the preview outside these
+locations. Check the target list, commit, signer fingerprint, archive
+hashes, missing online checksums and download size before approving.
+
+```sh
+rlq --json engines fetch VERSION --from RECORDS --to FOLDER --verify-key KEY --dry-run > fetch.json
+rlq --apply-plan fetch.json --yes engines fetch VERSION --from RECORDS --to FOLDER --verify-key KEY
+rlq --offline engines add VERSION --from FOLDER --verify-key KEY --dry-run
+```
+
+Use the same `--target TARGET` or `--all` on every command for a
+nonstandard selection. The fetch preview contacts GitHub for metadata.
+Only approval allows the archives to transfer. The source archive comes
+from the exact commit on codeload.github.com. Runtime archives come from
+GitHub releases and may use release-assets.githubusercontent.com.
+Keep the original signed records available until the fetch finishes. The
+command reopens and authenticates them between archives and before renaming
+the completed folder. If a record changes or disappears, review the current
+signer and records before making a new plan.
+An interruption can leave a private `.fetch-PLAN_ID.partial` folder
+beside the destination. To retry, add `--resume-from .fetch-PLAN_ID.partial`
+to both fetch commands with the earlier plan ID. Use the folder name alone.
+Keep the same signed records, version and targets. Preview again and approve
+the new plan. Use a new destination name if the original already exists.
+
+Each complete archive must pass signature and content checks before reuse.
+A short final file downloads from the beginning. The preview lists verified
+archives to copy and the remaining download size. Online release checks
+still apply when all archives can be copied locally. Allow space for the
+full new folder because the earlier one stays untouched. If no archive is
+complete, start a fresh fetch without `--resume-from`. Never install a
+partial folder. Keep the completed folder through installation. Nothing
+is executed.
+
+## Store an independently signed runtime set offline
+
+Use an absolute external directory laid out as described in
+[whole-version staging](../RUNTIME.md#whole-version-staging). Supply the
+public key through a separate trusted channel. Review the version, commit,
+fingerprint, archive hashes, missing publisher checksums and space estimate
+before approving. Save the plan outside the source and vault.
+
+```sh
+rlq --offline --json engines add VERSION --from DIRECTORY --verify-key KEY --dry-run > add.json
+rlq --offline --apply-plan add.json --yes engines add VERSION --from DIRECTORY --verify-key KEY
+rlq --offline engines list --verify-key KEY
+```
+
+The default requires all five standard targets. Add the same `--target TARGET`
+or `--all` to both add commands for one selected target or the extended set.
+A CUDA target includes its runtime companion. This command stores one new
+version with private non-executable payloads and recovery data. It refuses
+existing versions, including incomplete ones. A failed write may leave
+private staging data. If interrupted, inspect the vault before retrying.
+If the version is absent, preview the same add command again with the
+original files and signer. A new plan with `reuse_staged` set to true
+rechecks a complete staged copy and shows zero new copy bytes. Review
+that plan before approving it. Incomplete extractions remain separate.
+After verifying the staged files, this computer signs their recovery
+digests and stores the receipts in its private catalogue before moving
+the version into place. It checks the installed files and receipts again.
+An interrupted add may leave receipts without an installed version. Check
+`engines list --verify-key KEY` before using `engines repair`. The installer creates a
+local identity key if needed. Forgetting the vault removes those receipts.
+A completed installation does not establish that a runtime can safely run.
+
+## Store a conversion kit offline
+
+On macOS or Linux, use a separately confirmed public key and an installed
+llama.cpp source archive signed with that key. Select the same release and
+one target triple from the recovery matrix. Keep the external
+[kit directory](../EXTENSIONS.md#conversion-kit-storage) separate from
+the vault and profile. Save the preview outside all three.
+
+```sh
+rlq --offline --json engines add convert-kit --release VERSION --target TRIPLE --from DIRECTORY --verify-key KEY --dry-run > kit-plan.json
+rlq --offline --apply-plan kit-plan.json --yes engines add convert-kit --release VERSION --target TRIPLE --from DIRECTORY --verify-key KEY
+```
+
+Review the signer fingerprint, destination, file hashes and space before
+the second command. Keep the inputs stationary. The command stores
+private files and repair data in `engines/convert-kit/VERSION/TRIPLE`.
+An existing target blocks installation. Interrupted writes may leave
+private staging data. A failure after promotion may leave a directory
+that requires inspection. Python and wheel archives are scanned with expansion limits and remain compressed on disk.
+The verifier checks each wheel’s identity and recorded file hashes. At least
+one tag must match the kit’s Python version, ABI and target platform.
+These checks cannot prove a particular operating system can load the code.
+It compares the converter requirements in the signed source archive and
+each wheel’s declared dependencies with the local package set for the
+selected Python target. This requires no package registry access.
+No environment is installed, and model conversion is unavailable.
+
+Run `rlq --offline engines list` to locate stored conversion kits. Run
+`rlq --offline engines list --verify-key KEY` with an independently
+confirmed key to recheck the source, signed kit inventory, file hashes
+and repair data. Keep the matching llama.cpp version on the vault.
+Removing it also removes the source needed to check that kit. A missing
+source blocks verification. No local kit or engine key is trusted automatically.
+
+## Repair a stored runtime version
+
+By default, use the installation computer with its original private catalogue
+and identity. For recovery on another computer, export the recovery record
+while the installation is healthy. Check the external signing key independently. Review the damage
+report and peak space before approving the second command.
+
+```sh
+rlq --offline --json engines repair VERSION --verify-key KEY --dry-run > repair.json
+rlq --offline --apply-plan repair.json --yes engines repair VERSION --verify-key KEY
+```
+
+A preview checks the source and all installed targets. Exit 6 with a
+block deficit means the affected set lacks enough intact recovery blocks.
+Keep the damaged files and look for a verified copy. Repair also refuses
+extra payload bytes, missing signed manifests and mismatched receipts.
+The command never contacts a model source or runs the stored programs.
+Keep the installation profile, vault and any external receipt file in place.
+If the host ID, profile lock or receipt files change during repair, the
+writer stops at the next check. In-place repairs can be partly complete.
+Obtain a fresh preview before retrying.
+
+## Prepare a second computer for offline runtime recovery
+
+On the installation computer, choose a new absolute file path in a private
+directory outside the vault and local profile. Keep the record on separate
+media. The software checks path separation only. It cannot prove that the
+media are physically independent.
+
+```sh
+rlq --offline --json engines export-recovery VERSION --verify-key KEY --to FILE --dry-run > export-plan.json
+rlq --offline --apply-plan export-plan.json --yes engines export-recovery VERSION --verify-key KEY --to FILE
+```
+
+Save the SHA-256 from `data.files[0].sha256` in the preview through a
+separate trusted channel. The exported file contains the installing
+computer's public key, signed recovery digests, target names and vault
+identifiers. Keep the private identity key on the installation computer.
+
+On the receiving computer supply the original runtime signer and the
+independently retained export digest. Never take the expected digest from
+the same untrusted media as the export. Check the damage preview first.
+
+```sh
+rlq --offline --json engines repair VERSION --verify-key KEY --recovery-file FILE --recovery-sha256 DIGEST --dry-run > restore-plan.json
+rlq --offline --apply-plan restore-plan.json --yes engines repair VERSION --verify-key KEY --recovery-file FILE --recovery-sha256 DIGEST
+```
+
+The receiving profile does not adopt the installer's identity or save the
+recovery receipts. Supply the evidence again for future repairs.
+
+The Unix supervision tests start disposable copies of the test executable.
+They require permission to create and signal their own process groups.
+Run `cargo test --locked -p rlq-engine f25_orphan_prevention` to exercise
+cancellation, leader exit, parent loss and cleanup. The test invokes the
+four private helper cases itself. It does not run a model or prove that a
+child is confined against leaving its group.
+
+To prepare a private data copy, substitute the exact version and target from
+the listing and the independently obtained key. Use a private directory for
+the saved plan, which includes the full file inventory and public fingerprint.
+
+```sh
+rlq --offline --json engines cache VERSION TARGET --verify-key KEY --dry-run > cache-plan.json
+rlq --offline --apply-plan cache-plan.json --yes engines cache VERSION TARGET --verify-key KEY
+```
+
+Review the destination, fingerprint, total bytes and available space before
+running the second command. The key must be supplied again at apply time.
+Unresolved static imports block this action. A matching existing cache is
+checked in place. A changed one stops the operation. The copy lives in
+`RELIQUARY_HOME` with private, non-executable files. The command preserves
+the vault, runs no engine and grants no persistent signer trust. Interrupted
+copies may leave private partial directories. Keep the original vault.
+
+To remove one complete duplicate, preview a separate permanent action while
+the original vault is connected. Inspect the fingerprint and file list first.
+
+```sh
+rlq --offline --json engines clear-cache VERSION TARGET --verify-key KEY --dry-run > removal.json
+rlq --offline --apply-plan removal.json --yes --permanently engines clear-cache VERSION TARGET --verify-key KEY
+```
+
+Changes to the reviewed cache, extra files or a missing or damaged original
+block removal. The app moves a verified copy out of its active location
+before deleting any files. If removal stops after that move, leave the
+original vault connected. Preview the remaining files and inspect the
+destination before giving fresh approval.
+
+```sh
+rlq --offline --json engines clear-cache VERSION TARGET --verify-key KEY --finish-removal --dry-run > remaining.json
+rlq --offline --apply-plan remaining.json --yes --permanently engines clear-cache VERSION TARGET --verify-key KEY --finish-removal
+```
+
+This selects only the matching removal folder. A newer active copy, incomplete
+cache builds, chat history and signing keys stay in place. If the move never
+happened, preview the normal clear-cache action again. Cache plans created
+before source file identities were included need a fresh preview.
+
+The development verifier reads `engine.json`, its detached `engine.json.sig`
+and a separate `payload/` directory under each version and target. The
+signature is standard base64 Ed25519 over the UTF-8 bytes of
+`Reliquary-ai runtime inventory v1`, a single LF and the exact JSON bytes.
+Version 1 binds the release, commit, target, minimum OS, asset name, byte
+count, SHA-256, optional publisher SHA-256 and a complete list of payload
+paths, roles, sizes and SHA-256 values. The inert example in
+[tests/runtime_inventory.py](../../tests/runtime_inventory.py) uses a disposable
+test identity. Neither the example key nor its files are release material.
+For protected runtime targets the verifier regenerates the expected repair
+hashes from the authenticated payload and reports `recovery_verified`.
+A payload with neither repair data nor checksums reports false. Partial or
+inconsistent coverage fails inspection. Version-level source archives have
+separate signature and recovery checks. The signed source and targets must
+agree on the commit. These checks do not establish OS loader behaviour or
+host compatibility.
+
+## Remove an installed runtime
+
+Use the installation profile and independently verified signer. Review the exact version, source, targets and recovery files before permanent deletion.
+
+```sh
+rlq --offline --json engines remove VERSION --verify-key KEY --dry-run > removal.json
+rlq --offline --apply-plan removal.json --yes --permanently engines remove VERSION --verify-key KEY
+```
+
+Recorded generations protect the engine versions they used. If the installation profile cannot verify the complete saved history, protection extends to all versions. If saved state blocks removal, first check that affected models will still have an offline runtime. Only add `--release-retention` to both commands if you accept losing that capability. Interactive removal requires typing the version. Model data, state and host cache copies remain separate.
+
+Keep the installation profile, signing key and vault in place throughout removal. Changing the local catalogue can stop cleanup. After an interruption, check `rlq --offline engines list` with the installation profile. Repeat the preview above with the same version and signer, then review a **new** plan. If the version moved into staging, the destination identifies the original operation and the plan lists only the remaining files. An empty selection can mean only directories or a local record remain. Unexpected contents stop cleanup. Preserve the staging area and installation profile for inspection if verification fails. Resolve the pending removal before reinstalling that version or forgetting the vault.
+
+## Verify portable programs
+
+Stored-runtime `run`, `open`, `shrink` and `serve` provide checks or previews only. For interactive chat with an existing local provider, see [the Ollama instructions](INTEGRATIONS.md#chat-with-an-already-loaded-ollama-import). Do not run unsigned launcher templates from removable storage.
+The macOS and Linux development templates reject links at the launcher,
+its directory, the application directories and the executable. They set
+offline mode, use a fixed system path, and pass only the home and optional
+private state directory from the environment. These shell checks cannot
+authenticate a drive or protect against concurrent replacement. Use an
+independently trusted installation on untrusted media.
+
+A separately trusted installation of the same release on macOS, Linux
+or Windows (experimental, native trials pending) can
+verify all three launchers and five portable program files without running
+them. Use absolute paths and an Ed25519 public key confirmed independently
+of the drive. Keep the records outside the drive tree. On Windows use exact
+long names with drive letters and backslashes, such as `E:\` and
+`C:\ReleaseRecords`. This check enables no Windows vault writes.
+No production key or signed program set ships with this build.
+
+```sh
+rlq verify-programs --vault "$DRIVE" --from "$RELEASE_RECORDS" --verify-key "$PUBLIC_KEY"
+```
+
+Compare the reported inventory digest with your independently retained
+release information. A match covers the listed bytes at inspection time.
+It does not check libraries, runtime assets, OS signatures, bootability or
+later changes. Stop on any discrepancy. See [release evidence](../RUNTIME.md#detached-program-evidence).

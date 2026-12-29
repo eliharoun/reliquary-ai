@@ -1,0 +1,209 @@
+# Connect local providers and tools
+
+[Reliquary AI](../../README.md) · [CLI setup](CLI.md)
+
+These optional integrations are separate from archiving. A local provider can log or forward a request. Check the service, endpoint and permissions before sharing questions or inventory. Keep model files and responses untrusted.
+
+- [Compare a provider weight without importing it](#compare-a-provider-weight-without-importing-it)
+- [Import into local Ollama](#import-into-local-ollama)
+- [Chat with an already loaded Ollama import](#chat-with-an-already-loaded-ollama-import)
+- [Ask a local provider](#ask-a-local-provider)
+- [Local MCP inspection and offline jobs](#local-mcp-inspection-and-offline-jobs)
+- [Optional MCP inspection permissions](#optional-mcp-inspection-permissions)
+- [Review signed helper evaluations](#review-signed-helper-evaluations)
+- [Preview a model comparison](#preview-a-model-comparison)
+- [Review an external helper](#review-an-external-helper)
+
+## Compare a provider weight without importing it
+
+For a confirmed, intact single-file chat GGUF that fits this host, preview
+the weight storage required by a provider. With no folder specified,
+Reliquary AI skips the provider weight scan. To compare bytes, choose the exact
+external model folder for LM Studio or the models root and relative
+manifest for Ollama.
+
+```sh
+rlq run MODEL --dry-run --engine lmstudio --provider-folder /path/to/model
+rlq run MODEL --dry-run --engine ollama --provider-folder /path/to/models --provider-item manifests/registry.example/user/model/latest
+```
+
+The check reads model bytes and compares SHA-256. A matching weight does
+not qualify the provider, template or settings. LM Studio defaults to a
+copy estimate. Add `--connected-drive` to preview an external link that
+requires the drive to remain attached. The estimate covers weight bytes
+only. On Apple Silicon an Ollama preview also checks the CLI in
+`/Applications/Ollama.app` against the exact build tested with an isolated
+import. A match shows `tested_cli_version`. This check never starts Ollama,
+connects to a server or authorizes an import. Use the separate command below to request an import.
+
+## Import into local Ollama
+
+The HTTPS build on Apple Silicon supports the tested Ollama 0.35.1 CLI.
+Start your trusted local service separately. Confirm it listens on
+`127.0.0.1:11434`, cloud forwarding is disabled and the folder is its
+existing private models root on APFS with a user-owned `blobs` directory.
+The service can keep or forward weights. Its version response cannot authenticate the listener or establish
+the folder it uses. Only proceed if you trust it with the full model.
+
+Choose one intact, confirmed single-file chat GGUF that fits the host.
+Set `STORE` to the absolute models root and replace `MODEL` with its
+Reliquary AI model ID. Check the destination tag, copy size and peak storage before
+approving. The dry run makes no connection.
+
+```sh
+rlq --json import-ollama MODEL --provider-folder "$STORE" --dry-run > import-plan.json
+rlq --apply-plan import-plan.json --yes import-ollama MODEL --provider-folder "$STORE"
+```
+
+The second command checks the store before staging and again before
+upload. Each check creates a fresh 32-byte random blob and removes it
+after checking whether the service can see it. A mismatch stops the import.
+This helps detect a wrong folder, even for an empty collection. It cannot
+authenticate the listener. A crash may leave the temporary blob behind.
+
+Reliquary AI then sends a verified private copy to Ollama. The original
+stays in the vault. The result names the new `reliquary/<plan-id>` tag
+after matching the tag digest to the stored manifest and checking the
+blobs and original. A failed or interrupted import can leave provider data. Check the tag before making a
+fresh plan. Offline mode refuses this command. No inference runs.
+
+## Chat with an already loaded Ollama import
+
+On the same supported build, independently verify the local service,
+disable cloud forwarding and load the exact imported tag in Ollama first.
+Use its actual context length. The service can keep or forward prompts
+and earlier turns even when Reliquary AI history is off. The development
+tests used simulated replies. Live inference is still unqualified.
+
+Replace MODEL with the vault model ID and PLAN_ID with the ID in the tag
+returned by the import. Run in a private terminal. Omit `--browser` for
+terminal chat.
+
+```sh
+rlq run MODEL --engine ollama --provider-folder "$STORE" \
+  --provider-item manifests/registry.ollama.ai/reliquary/PLAN_ID/latest \
+  --context 4096 --no-history --browser
+```
+
+Check the tag and type the displayed service address to allow this
+session. Open the one-time browser link privately within one minute.
+Use the tab that opened the link. The server checks both its private
+cookie and a second value kept in that page. Reloading the page loses
+that value. Stop the session in the terminal and start a new one to reconnect.
+End the session on the page or press Ctrl+C in the terminal. Closing the
+tab alone may leave the listener running until the one-hour limit.
+Terminal chat accepts `/help`, `/new`, `/save` and `/quit`. To save a
+conversation, enable local history before starting, omit `--no-history`
+and approve the requested save in the terminal. Clearing the page only
+clears the displayed conversation.
+
+## Ask a local provider
+
+Use an already loaded model and a service you trust. Check the exact model identifier and port in your local service. Run a preview first.
+
+```sh
+rlq ask "Which saved models fit?" --with ollama --local-model demo:latest --disclose-to 127.0.0.1:11434 --allow-inventory --dry-run
+rlq ask "What is a GGUF file?" --with lmstudio --local-model owner/demo --disclose-to 127.0.0.1:1234 --dry-run
+```
+
+Replace the example identifiers. Removing `--dry-run` sends the request to the selected local port. The provider can log or forward it. Disable cloud features and verify the listener first. Reliquary AI checks the [Ollama running models](https://docs.ollama.com/api/ps) or [LM Studio loaded instances](https://lmstudio.ai/docs/developer/rest/list) before each prompt and after each response. Remote-service fields anywhere in the provider inventory or reply, conflicting model names and malformed provider envelopes stop the dialogue. The check applies to structured fields, leaving ordinary answer text alone. A change in the selected model, vault generation, private profile or approved inspection location also stops the dialogue. Start a new request after resolving the change. The model checks rely on the provider's own report. No credential, proxy, redirect or automatic fallback is used. Offline mode refuses this connection.
+
+Only add `--allow-inventory` to share read-only details of the selected vault, including identifiers, sizes, fit estimates and change previews. Previews can read an entire model. Replies are untrusted text. No model reply can approve a change. Installed provider qualification remains pending.
+
+With inventory access, add `--allow-log` for recent action names, `--add-from /absolute/folder` for a folder preview, or `--copy-to /absolute/backup` for a registered backup vault. Review the permitted inspections with `--dry-run`. Folder and backup paths stay in the host. Counts, sizes, warnings and identifiers can reach the provider. The host lists completed inspections separately from generated text and stops after six steps. If no final reply arrives, the summary counts inspections, rejected replies, previews requiring approval and blocked previews. Counts include repeated inspections. The suggested commands come from a fixed list of read-only CLI operations. Review any proposed changes separately.
+
+To share progress for one job, add `--allow-inventory --allow-job PLAN_ID`. The host checks the signed request and claim against the selected vault. The provider can request the current state, phase and byte counts. It cannot select another job, receive the job or approval ID from this inspection, or cancel the job.
+
+To estimate a previously requested public archive without contacting its source, add `--allow-inventory --cached-save PLAN_ID`. Select a signed, pinned archive request from the same vault. This shares the repository name, revision, age and cost information with the selected provider. It grants no download permission. Refresh the metadata and review a new plan before saving. Cached estimates cannot establish current availability, disk space or access.
+
+## Local MCP inspection and offline jobs
+
+Keep the same private profile and vault connected during an MCP session. If you move or replace the profile, start a new session and review a fresh plan. Earlier vault-only requests cannot be reused for delegation or helper previews.
+
+Keep untrusted agents confined to the stdio channel. An agent with shell, terminal or private home access could impersonate the operator. On Unix, adding `--level save --allow-inventory` lets the session retain up to 32 previews and submit a signed private request with `request_approval`. In a separate trusted terminal, run `rlq approve PLAN_ID` and review the displayed caller, vault and effects. Enter the exact ID to record a single approval. Press Enter to cancel. Approval alone makes no vault changes.
+
+On a default Unix build, start `rlq mcp --vault /absolute/test/vault --level look` through a trusted stdio client. By default the tool list is empty. Adding `--allow-inventory` discloses confirmed IDs, counts, sizes, estimates and protection warnings to that client. The `plan_check`, `plan_shrink` and `plan_remove` tools may read an entire confirmed model to calculate a preview. Preview IDs are temporary and cannot approve or apply changes. Client software may transmit those results elsewhere. Look sessions cannot apply changes or execute models. Network access is off by default. `rlq mcp --install codex --vault /absolute/test/vault --dry-run` previews the look-only registration and leaves client configuration unchanged. Review the proposed entry before removing `--dry-run`. The installer requires an existing private Codex profile (`CODEX_HOME` or `~/.codex`) and a trusted local Reliquary AI executable. It appends the tested server entry to config.toml after approval and refuses to overwrite an existing entry. The profile must be owned by you with mode 0700 and any existing settings file must be private. Close other settings editors first. Codex will know the program and vault paths. Grant `--allow-inventory` only if the client may read those results.
+
+With inventory permission, `plan_set` accepts a size such as `250GB` and comma-separated uses such as `code,writing`. It returns coverage gaps and aggregate space estimates without file names, model IDs or repositories. Remaining bytes subtract the reserve, proposed backups and new models. A reserve shortfall means the capacity is too small even before adding data. Engine space is unknown and the separate-device estimate is independent. This preview never selects a drive, even with `--copy-to`.
+
+Close settings editors before approving installation. If the client settings file changes or is replaced, preview the registration again, even if the visible text is identical.
+
+For Claude Code, run `rlq mcp --install claude-code --vault /absolute/test/vault --dry-run`. Review the client, scope, arguments, permissions and vault identity before approving. The installer writes only the user-level stdio entry in `.claude.json` under the configured `CLAUDE_CONFIG_DIR` or your home directory. That directory must already be private (0700) and any existing settings file must be private, with no symbolic link or additional hard link. If using a separate profile, point both programs at the same private directory. Close the client before applying changes. Registration shares the program and vault paths with the client and makes the server available across projects. The initial tool list is empty unless you explicitly grant inventory access.
+
+Isolated registration tests covered Claude Code 2.1.358, earlier Claude Code 2.1.153 and Codex 0.138.0 on Apple Silicon. The installer edits the settings directly without starting the client. It reports the tested version and cannot establish which version you run. The installed Codex app-server and Claude Code 2.1.358 also exercised read-only planning and separately approved local folder imports in disposable profiles. These tests used scripted inputs and a test terminal. The installer always registers look access.
+
+For Claude Code, `rlq serve MODEL --for claude-code --dry-run` previews a text-only session with tools, MCP configuration and slash commands disabled. The isolated 2.1.358 and 2.1.153 clients received synthetic streamed answers through the local gateway. It discards the additional environment message sent by 2.1.358 in a single print request. The main prompt can still contain client instructions and local information. The text adapter checks the streamed reply against the requested model and token limit. Tool events, extra fields or incomplete streams interrupt the reply. Any text already displayed may be partial. Actual generation and interactive tool use remain unverified. This preview never launches a client or creates a credential.
+
+Use `rlq serve MODEL --for codex --dry-run` to inspect the Codex routing arguments. An isolated Codex 0.138.0 client received a single synthetic streamed answer with a read-only sandbox and a disposable profile. The text adapter strips the three remaining built-in tool definitions and rejects tool calls. The client can include its instructions and working directory in the local prompt. Never treat the preview as proof of client isolation or model compatibility.
+
+To authorise one external search, review the exact public term and recipient before starting the server. For example, `rlq mcp --vault /absolute/test/vault --allow-search qwen --disclose-to huggingface.co` allows `search_models` with only the term `qwen`. It grants no inventory access. The server sends the term anonymously, refuses metadata redirects, returns up to three untrusted repository IDs and caches the result for the session. A search term is visible in the launch arguments. Never include secrets. Offline mode disables the tool.
+
+For a pinned archive, add `--allow-inventory --allow-save OWNER/REPO@COMMIT --disclose-to huggingface.co`. Replace COMMIT with the exact 40-character lowercase revision. Only that repository and commit can be passed to `plan_save`. This authorises anonymous metadata disclosure to Hugging Face, including revalidation during review. The separate approval covers the archive and file requests to approved delivery hosts. Credentials, arbitrary URLs, branches and model execution are unavailable to this tool. The worker reserves the payload plus one full retry allowance, checks the remaining balance before reopening a stream and charges bytes received across attempts. Verified checkpoints can be reused. Use offline mode to disable both network tools.
+
+In a save session, use `apply_plan` with the approved plan ID to start a pinned archive download, offline check, move to trash, approved folder import or backup copy. Use the returned job ID with `get_job`. Only the originating MCP session can inspect or cancel the job through tools. On Linux and macOS the worker runs in its own process group and can finish after the client disconnects. From a trusted terminal, use `rlq job PLAN_ID` to check its private signed status after disconnecting. The status command never retries an action. Use an independently trusted local executable outside the vault. On macOS, the executable and its ancestors must be owned by root or the current user and deny group and other writes. Use `cancel_job` during preflight or while copying payloads. A `cancelling` response means the worker still needs to stop. Poll for the final state. Sealing and in-place repair cannot be interrupted through this tool. A new approved attempt can reuse verified complete files. Copies reserve the planned byte count and charge only payload bytes entering the transfer buffer, including partial attempts. After a crash the next ledger operation reconciles signed final measurements or charges the full reservation when the transfer is uncertain. A `needs_review` result calls for local inspection before a fresh plan. Keep the original profile in place until all jobs settle. A moved profile, changed host ID or unsafe usage file can leave bytes reserved until the next accounting check in the original profile. The shared limit is 50,000,000,000 bytes per UTC day. To exceed it, the operator must also type the displayed combined byte total in the separate terminal. This exception applies only to the exact request and reviewed ledger. A changed budget or UTC rollover invalidates the exception. A new review is required if another job consumes the remaining budget before dispatch.
+
+Only an operator starting a session with `--level full --allow-inventory` can enable permanent removal requests. The `plan_remove` tool still defaults to trash. In a full session, `now: true` requests irreversible removal of one confirmed model. The terminal displays the loss warning and remembered backup evidence. Type the plan ID and then the exact model ID to approve that one action. Press Enter at either prompt to cancel. Permanent removal cannot be undone and does not guarantee secure erasure.
+
+## Optional MCP inspection permissions
+
+With `--allow-inventory`, the person starting a look session can also supply
+these options. Each exposes additional data to the client.
+
+- `--allow-log` exposes up to 50 recent action types in the selected vault.
+- `--copy-to /absolute/backup` permits a copy preview for that registered
+  destination. It discloses the mode, byte estimates and backup risk.
+- `--add-from /absolute/folder` reads the local folder at startup and permits
+  a preview of that exact snapshot. It discloses file count and byte estimates.
+
+The client cannot change those paths. A changed source requires a new
+session. With inventory permission, `plan_shrink` accepts a confirmed
+`model_id` to inspect weight eligibility without detecting local hardware.
+Supply `on` (for example `"4GB"`) and optionally `context` (for example
+`512`) to estimate the weight limit and repair costs on a hypothetical
+machine using the selected vault’s storage budget. A zero limit means no
+positive size fits. A missing target means no budget was calculated.
+The preview ID cannot authorise conversion.
+None of these flags grants access to apply, execute or contact a network.
+
+## Review signed helper evaluations
+
+On Unix, obtain the current history digest and the observer's public key through an independent trusted channel. Use a dedicated observer key. The CLI rejects known vault signers in that role. Prepare the [private evaluation folder](../../evals/ask/README.md#signed-history-review). Replace the path, key and digest in this example.
+
+```sh
+rlq --offline ask "Review helper candidates" --dry-run \
+  --evaluation-from /absolute/private/evidence \
+  --verify-key ed25519:PUBLIC_KEY --evaluation-sha256 SHA256
+```
+
+This preview checks both candidate histories and ranks passing candidates by installed size. It shows the last three run scores, any change of evaluation environment and up to three failed cases per run. Use `--json` for the full list of failed case IDs and reasons. A high score cannot override an unsafe action or a violation of the step limit. To compare a signed native runtime with the winning history, add `--runtime-key ed25519:RUNTIME_PUBLIC_KEY --engine-version v1.2.3` using the independent runtime signer and the exact installed release. A manifest match covers the inventory only. The evaluated hardware, settings, loader and isolation still need verification.
+
+The ordinary `rlq --offline ask "Review helper candidates" --dry-run` preview works without histories. For each missing pinned entry, the network-enabled build suggests a separate Hugging Face metadata preview with an exact revision and GGUF filename. Running that command online sends the repository and revision to Hugging Face. Compare its selected weight hash and size against the candidate in `--json` output. Review companions, licence and peak space before approving any download. The local minimum includes the weight, transfer workspace, a retry, metadata allowance and the 2 GiB reserve. Companions and the runtime can require more space.
+
+An intact archive can contain matching bytes without designating that GGUF as its primary chat entry. Before returning either result, the preview rechecks the vault generation, local profile, model pins and file observations for the supporting archives. If an observed change invalidates the scan, request a new preview. The stricter check also verifies the repository, revision, entry path, publisher digest and chat metadata against the signed record. The preview never selects a running helper or sends the question. A ranking does not prove that a model is available, safe to run or verified on this computer.
+
+## Preview a model comparison
+
+Create a local task file using the [YAML example](../EXTENSIONS.md#47-compare).
+Replace the sample model names with two distinct saved models.
+
+```sh
+rlq --offline compare tasks.yaml --model first --model second --repeat 2 --blind --dry-run
+```
+
+The preview counts eligible models and shows the planned responses and
+maximum total output tokens for the requested set. Two tasks, two models
+and two repeats would require eight responses. The preview reads local
+files and sends no prompts. CLI execution remains unavailable pending a
+qualified runtime. The host interface requires separate approval for a
+comparison, optional local AI judging and saving a report.
+
+## Review an external helper
+
+Use a sample question for a preview. A shell can retain command arguments.
+
+```sh
+rlq --offline ask "What is a GGUF file?" --with claude --dry-run
+rlq --offline ask "Which models fit?" --with codex --allow-inventory --dry-run
+```
+
+The preview shows the client version used in isolated tests and the inspections the helper could request. By default the inspection list is empty. Adding `--allow-inventory` includes access to identifiers, sizes and planning results. Adding `--allow-log` also includes recent action names. No prompt is printed, no client starts and nothing is sent. The version shown does not identify your installation. The CLI refuses remote delivery while the actual recipient and transport are unverified. Neither `--yes` nor an MCP registration grants disclosure permission.

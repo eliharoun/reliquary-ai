@@ -1,0 +1,174 @@
+# Import local files and download from other sources
+
+[Reliquary AI](../../README.md) · [CLI setup](CLI.md)
+
+Start with the [Qwen and DeepSeek walkthrough](../MODEL-DOWNLOADS.md) for the gallery or CLI. Use this reference for existing libraries, file selection, authentication and interrupted transfers. A remote preview can send a query or file request even with `--dry-run`.
+
+- [Save a local folder](#save-a-local-folder)
+- [Discover existing models](#discover-existing-models)
+- [Archive files from Hugging Face](#archive-files-from-hugging-face)
+- [Select files and pin a revision](#select-files-and-pin-a-revision)
+- [Retry a download](#retry-a-download)
+- [Optional Hub credentials](#optional-hub-credentials)
+- [Save a public HTTPS file](#save-a-public-https-file)
+- [Check an alternative for a missing public Hub file](#check-an-alternative-for-a-missing-public-hub-file)
+- [Limit download speed or set a schedule](#limit-download-speed-or-set-a-schedule)
+- [Check for source updates](#check-for-source-updates)
+
+## Save a local folder
+
+Select a [vault](CLI.md#choose-a-vault) and choose one folder containing just the files you want to preserve. Review hidden files and private data before copying. Replace the path in both save commands. Use the same name when you check the result.
+
+```sh
+rlq --offline save "/absolute/path/to/model" --name sample --dry-run
+rlq --offline save "/absolute/path/to/model" --name sample
+rlq --offline check sample --no-repair
+```
+
+The original folder stays in place. If a copy stops, follow the [interruption guide](BACKUPS.md#resume-a-partial-copy).
+
+## Discover existing models
+
+`rlq add --discover` reads the configured Ollama and Hugging Face cache
+locations and the standard LM Studio model directory. No vault is required.
+The list contains local paths and unverified candidates. Keep it private.
+Use `--source ollama`, `--source hf_cache` or `--source lmstudio` to narrow
+the search. For a custom Ollama or Hugging Face cache, supply its root
+as the folder too. The commands do not run any model or import automatically.
+
+Preview an entry using the folder and item returned by discovery.
+
+```sh
+rlq add /path/to/ollama/models --source ollama --item manifests/registry.example/team/name/latest --dry-run
+rlq add /path/to/models--team--name --source hf_cache --item COMMIT --dry-run
+rlq add /path/to/publisher/model --source lmstudio --dry-run
+```
+
+Replace COMMIT with the full snapshot ID. Generate a fresh preview for older
+Hugging Face cache plans. The preview now identifies the snapshot directory
+and the blob selected by each link. Imports recheck these before completion,
+including on retries. Keep the source still during import. If the cache
+manager replaces a snapshot, inspect the new selection before approving it.
+The LM Studio parser has only synthetic coverage here.
+
+## Archive files from Hugging Face
+
+Search by name without creating a vault. For a curated name, Reliquary AI requests public metadata for two pinned repositories on Hugging Face. Other names send the search term to the Hub. Search does not use your token or download weights.
+
+| Name | Chat selection | Original publisher |
+| --- | --- | --- |
+| `qwen` | Qwen2.5 1.5B Instruct Q4_K_M | Qwen |
+| `qwen-coder` | Qwen2.5 Coder 1.5B Instruct Q4_K_M | Qwen |
+| `qwen3.5` | Qwen3.5 2B Q4_K_M uploaded by unsloth | Qwen |
+| `smolvlm` | SmolVLM 500M Instruct Q8_0 uploaded by ggml-org | HuggingFaceTB |
+
+Choose a registered vault before saving. Compare the chat and publisher selections, then preview one option.
+
+```sh
+rlq save qwen
+rlq save qwen --variant chat --dry-run
+rlq save qwen --variant original --dry-run
+rlq save qwen --variant both --dry-run
+rlq save smolvlm --variant images --dry-run
+```
+
+The images selection adds the matching F16 projector. The `both` option saves the text chat selection and original files as two separate seals. Review the total space and each revision before approving. If a later transfer fails, check the reported sealed sources and run `rlq list` before retrying with fresh approval. These are file selections. Real chat and image generation remain unqualified.
+
+When you retry a Hub, family or pack save, the CLI still checks access and metadata online. It can skip downloading an exact copy already sealed on this vault, even if you removed the transfer cache. It reads the local files and recovery data again, which can take time. Review the remaining download size and approve a fresh plan. If verification reports damage, check the existing copy before retrying.
+
+For a different revision, filtering, schedules or optional authentication, specify a repository directly.
+
+## Select files and pin a revision
+
+```sh
+rlq save Qwen3-0.6B
+rlq save Qwen/Qwen3-0.6B --revision main --dry-run
+```
+
+Check the uploader, commit, byte counts and paths in the preview. The default archive includes all files, possibly multiple weight formats. Repeat `--include '*.safetensors'` or `--exclude '*.bin'` with different patterns to narrow selection. Exclusions win. A single star matches within a path component, a double star can cross directories and a question mark matches one character within a component. Use the same arguments for approval. Pin the full commit for retries. On Unix press Ctrl+C once to cancel an active remote download (exit 130). A second press stops immediately. Repeat the preview and approve a new plan for the same pinned selection. The previous approval is single-use, and previously synced parts are checked before reuse. A failed publisher check, a corrupted checkpointed range or an ignored resume offset can cause one fresh transfer of that file at the same pinned revision. The plan reserves up to one additional copy for retries. A second failure stops the save. Retained parts consume space. For unconstrained digest-pinned Hub files above 256 MiB, up to four 8 MiB requests run concurrently for one file at a time. Only complete, validated batches reach the checkpoint writer. A short stream retries from the last synced 8 MiB boundary. A server that ignores a range triggers an isolated single-stream attempt. A 416 response rechecks the pinned revision and requires a new plan. Connection and stream errors share a ten-failure limit between checkpoints. Backoff adds jitter and honours longer server waits. Access restrictions stop the operation.
+
+Choose a smaller set with `--variant gguf` for one preferred GGUF family, an exact label such as `--variant Q4_K_M`, or an exact GGUF path. Use `--variant original` for the repository’s safetensors and related files. This describes the files in that repository. It does not establish who created them. These selections retain companion files and reject filters that would remove required parts. A missing shard, conflicting GGUF headers or inconsistent safetensors index blocks that selection. Use the default `--variant archive` for inert preservation of incomplete or unrecognised formats.
+
+The preview groups omitted files by reason and shows their combined size. Use `--details` or `--json` for each path and exact byte count. The public reference points to the pinned repository. For Apache 2.0, MIT and CC BY 4.0 labels, the preview includes a local reminder and a link to the licence. No licence site is contacted. For other labels, review the terms in the repository. Make a new preview if an older plan lacks these fields.
+
+Licence labels never filter local saves. Check the terms yourself before use or sharing. Private and gated repositories, unsupported origins and files without usable publisher evidence are unavailable in this build. A selected archive may lack required companions. It carries no execution or compatibility guarantee. Set `RELIQUARY_OFFLINE=1` to disable remote requests or build with `cargo build -p rlq-cli --no-default-features --locked --release` for local use.
+
+## Retry a download
+
+When the Hub returns an already expired delivery link with a clear expiry
+time, signature and key ID, the CLI can request the same pinned file once
+more. Both the Hub date and local clock must indicate expiry. A denial,
+sign-in challenge or ambiguous expiry stops the transfer.
+
+If an approved single download pauses, hits a storage limit or you interrupt it, use the new
+`--dry-run` command in the error message. Select the same vault, using
+`--vault` before `save` if needed. For direct downloads set the shell variable
+`RELIQUARY_SOURCE` to the original HTTPS URL. The command keeps that link
+out of error output. Hub previews request the previously resolved commit.
+For a storage limit, check free space, your quota and the maximum file size first.
+Keep the staged files. A different vault requires a separate preview.
+The `--resume-check` value checks for accidental changes to the input, local
+profile, vault and reviewed metadata. If you replace the profile folder or
+change the host identity, make a new preview. Plans saved before profile
+identity checks were added also need a new preview. The retry command
+grants no authority. Review the
+preview before replacing `--dry-run` with `--yes`. If the check fails, inspect
+the vault and start a new preview using the original pinned source.
+
+## Optional Hub credentials
+
+Anonymous requests ignore `HF_TOKEN`. For an authorised request, add `--use-hf-token` after `save OWNER/MODEL` in both preview and approval. This sends the environment token to the official Hub immediately for metadata, including during preview. On Unix, also pass `--allow-hf-token-file` to permit the private `~/.cache/huggingface/token` file when the environment variable is absent. The two flags together authorise use during preview. A present but invalid environment token stops the request. Changing the credential source requires a new plan. Redirects receive no token. Keep the token out of arguments and plan files. This option does not enable private archives or accept gated terms.
+
+## Save a public HTTPS file
+
+Use a public link with a non-sensitive path and filename. Previewing contacts the server. The following example uses a placeholder domain. Replace it with the publisher's direct binary URL and supply a trusted SHA-256 digest when available.
+
+```sh
+rlq --vault /path/to/vault save https://models.example/weights.bin --name sample --sha256 "$DIGEST" --dry-run
+rlq --vault /path/to/vault save https://models.example/weights.bin --name sample --sha256 "$DIGEST" --yes
+```
+
+Omit the digest option when no independent checksum exists. In that case an intact seal confirms only the bytes originally received. This saves one file for preservation. It does not fetch companions. With an independent SHA-256, a strong ETag and byte-range support, repeat the save to reuse verified 8 MiB checkpoints. Other interrupted transfers restart from byte zero in separate staging. A direct-file plan allows up to one additional file size across all ranges and full-stream retries. Bytes already received count even if the connection broke during the first few kilobytes. The client rechecks access and the reviewed metadata before opening another full stream. It pauses if the remaining allowance cannot cover a complete file or after ten consecutive transient failures. Staged data may remain. Preview and approve each new location separately. Stop at a sign-in, permission or terms requirement and resolve it with the publisher.
+
+A supplied SHA-256 allows one fresh download if the checksum differs. The plan
+shows the extra allowance. A second mismatch leaves both attempts unpublished.
+
+## Check an alternative for a missing public Hub file
+
+Use only an independently authorised, public HTTPS location. The example
+requires a full Hub commit, one exact Hub path, a matching filename and the
+published SHA-256. Previewing contacts the Hub first. A private repository,
+access challenge or ambiguous absence stops the request.
+
+```sh
+rlq save https://models.example/weights.bin --alternative-for OWNER/REPO --revision "$COMMIT" --include folder/weights.bin --sha256 "$DIGEST" --dry-run
+```
+
+Review the separate plan before approval. The Hub must still publish the
+same digest and file size and report the pinned object missing. A successful
+save creates a web archive. It never replaces a Hub selection. If access
+requires permission, use the official repository page to resolve it.
+
+## Limit download speed or set a schedule
+
+Use `--limit 5MB/s` on a Hub or direct HTTPS save. The limit applies to payload bytes and allows short bursts after checkpoint writes. Hub and resumable direct saves also accept `--between 22:00-07:00`. For a direct save, supply `--sha256 DIGEST` and use a server that supports byte ranges with a strong ETag. The client checks the window even while waiting for response headers or stalled payloads. It closes the interrupted transfer, retains completed checkpoints and checks the source again before resuming. Constrained transfers use one stream. The local time window applies to weight transfers. Metadata requests can occur while planning. Keep the process open during a scheduled pause.
+
+## Check for source updates
+
+Automatic source checks are off by default. In a registered vault, run
+`rlq settings set source-alerts on --dry-run` to review the exact public
+repositories and pins. Repeat without `--dry-run` to approve. The interactive
+dashboard and `rlq open` can then send those names and revisions to Hugging
+Face without credentials, at most once every 24 hours per vault. A failed
+attempt also counts. Changes to the list require another review. Use
+`--offline` to skip requests or `rlq settings set source-alerts off` to revoke
+consent. Review local transition history with `rlq settings get --details`.
+No background service runs and no files are fetched automatically beyond
+source metadata.
+
+A source check shows the saved revision separately from the repository’s current
+default. A missing-revision notice means the public metadata endpoint specifically
+reported that revision missing. Access challenges, redirects and ordinary missing
+pages cannot establish that a saved revision disappeared. A cut, oversized or
+ambiguous error message leaves the result uncertain. Keep your local copy.
+No automatic update or removal follows a notice.

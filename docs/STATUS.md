@@ -1,5 +1,13 @@
 # Implementation status
 
+## 3.8 • Public onboarding and reference guides · 29 December 2026
+
+D531 replaces the long command reference on the front page with separate macOS and CLI walkthroughs. Eight guides retain the detailed procedures. The model download guide now covers both macOS and Linux, with a small pinned SmolLM2 example. Contributor reading order and private rehearsal instructions moved to CONTRIBUTING.md.
+
+- Built the CLI, standalone recovery tool and macOS bundle. The native gallery test with a disposable library passed and produced the Browse screenshot. Ran the offline README commands in an isolated profile, approved vault creation and the four-file save interactively, and checked the archive with zero damaged blocks. Same-volume test export and verification passed with the expected warning. This did not test independent storage.
+- Anonymous public previews for SmolLM2 and Qwen reached the free-space check and exited 8. The destination had 3.13 GB available against 3.31 GB and 6.68 GB required respectively. No weights were downloaded. No Linux or Windows walkthrough was run.
+- Checked relative links, heading targets and shell syntax across the updated user documentation. Formatting, policy, action schema, workspace and feature Clippy, locked build, portable archive, Homebrew, language and cargo-deny checks exited 0. Locked workspace tests passed with 381 passed and 39 ignored. No acceptance or hardware results changed.
+
 ## 3.8 • Vault management buttons and permanent deletion · 29 December 2026
 
 D530 fixes a false PLAN_CHANGED when only the writer lock's metadata timestamp advanced after moving a vault to Trash. Read-only inspection matched the original ticket, folder identity and every other entry. Both the CLI and the bundled worker now reach permanent review on the existing ticket. The worker review was cancelled and the registered vault was left in Trash.
@@ -16,7 +24,7 @@ The native test initially passed with the development worker while the previousl
 
 ## 3.8 • Library management in the gallery and CLI · 29 December 2026
 
-D528 adds [vault and model management](../README.md#manage-a-library), single-model restoration, reviewed whole-vault trash, restore and permanent removal. The private catalogue tracks pending cleanup. The actions schema includes the new reviews and optional fields. The portable vault format is unchanged. The CLI now shares the gallery’s local names, favorites and collection membership. Both interfaces can change repository bookmarks, backup preferences and the default vault, and clear all local chats. A display name follows the content across vaults on this computer. The original signed name remains available.
+D528 adds [vault and model management](guides/LIBRARY.md#manage-a-library), single-model restoration, reviewed whole-vault trash, restore and permanent removal. The private catalogue tracks pending cleanup. The actions schema includes the new reviews and optional fields. The portable vault format is unchanged. The CLI now shares the gallery’s local names, favorites and collection membership. Both interfaces can change repository bookmarks, backup preferences and the default vault, and clear all local chats. A display name follows the content across vaults on this computer. The original signed name remains available.
 
 - Disposable CLI fixtures passed plan replay and replay refusal, default safeguards, link refusal, occupied restore destinations, substituted folders, incorrect or missing confirmation and two simulated interruption states. For missing slots, a reviewed retry clears only the local association on the matching parent. These fixtures simulate catalogue states without performing a physical power-loss test.
 - The desktop protocol passed model purge, chat clearing, stale file membership, wrong-ID and consumed-review checks. The native macOS window passed bookmark creation and removal, model rename, trash and restore, vault trash, restore and typed purge. The picker used disposable fixture folders. Nine Node tests, Swift lint, plist lint, display-name checks, language checks and cargo-deny passed.

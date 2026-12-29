@@ -1,6 +1,21 @@
-# Download and store models on macOS
+# Download and store models with Reliquary AI
 
-The [gallery](../desktop/README.md) and CLI share the same registered vaults. Keep the same private profile in both apps. This build is still under qualification. Keep another copy of anything irreplaceable.
+[Get started](../README.md#get-started) · [macOS gallery](#use-the-gallery) · [CLI setup](#set-up-the-cli-once) · [Qwen](#qwen) · [DeepSeek](#deepseek) · [Verify and back up](#verify-and-back-up)
+
+Use the gallery on macOS or the CLI on macOS and Linux. They share registered vaults when you use the [same profile](guides/CLI.md#find-your-profile). If you’ve already set `RLQ` and `V` in your terminal, skip to [choosing a model](#choose-one-model).
+
+**For a first download**, try SmolLM2 with **Original Safetensors**, or choose Qwen 2.5 with **Q4_K_M** for a compact GGUF copy. A quantized version such as Q4_K_M uses fewer bits per weight to reduce file size. For the publisher’s original files, check the repository owner as well as the format. Keep another copy of anything irreplaceable.
+
+## How much space do I need?
+
+Check available space **after building** the app. These examples are the free space required on an empty vault in a macOS preview, including temporary copies, recovery data, retry space, and the 2 GiB reserve. The download itself is smaller.
+
+| Selection | Free space in the preview |
+| --- | ---: |
+| SmolLM2 135M Instruct, Original Safetensors | 3.31 GB |
+| Qwen 2.5 1.5B Instruct, Q4_K_M | 6.68 GB |
+
+Use the estimate for your own drive and file selection. If you see `NOT_ENOUGH_SPACE`, choose a larger drive, try a smaller selection, or free space outside the vault. Leave partially downloaded files in place for [resuming](guides/SOURCES.md#retry-a-download).
 
 ## Use the gallery
 
@@ -23,7 +38,7 @@ Online actions use anonymous requests. Restricted repositories may require separ
 
 ## Set up the CLI once
 
-Run these commands in the repository root. They build the CLI and show registered vaults.
+Run these commands from the repository root in a single terminal. They build the CLI and show registered vaults. Run commands one at a time so you can read each preview before proceeding.
 
 ```sh
 cargo build --locked -p rlq-cli --bin rlq
@@ -31,7 +46,7 @@ RLQ="$PWD/target/debug/rlq"
 "$RLQ" vault list
 ```
 
-Choose an absolute physical path. For a new vault, choose a folder that does not exist yet under an existing private folder. On macOS use APFS. A mounted external drive can give you more space. Replace the example with the actual location you want. If you already have a registered vault, set `V` to its path and skip creation.
+Choose an absolute physical path. For a new vault, choose a folder that does not exist yet under an existing private folder. Use APFS on macOS or a local filesystem such as ext4 on Linux. A mounted external drive can give you more space. Replace the example with the actual location you want. If you already have a registered vault, set `V` to its path and skip creation.
 
 ```sh
 V="$HOME/ReliquaryModels"
@@ -43,7 +58,7 @@ The last command asks for approval in an interactive terminal. Keep the profile 
 
 ## Choose one model
 
-These examples require internet access. If you previously enabled offline mode, use `unset RELIQUARY_OFFLINE` in this terminal when ready to contact Hugging Face. A bare name searches for candidates. A dry run checks the selected source and estimates space without saving weights.
+These examples require internet access. If you previously enabled offline mode, use `unset RELIQUARY_OFFLINE` in this terminal when ready to contact Hugging Face. A bare name searches for candidates. Before approving a download, [review the plan](#read-the-plan-before-approving). A dry run checks the selected source and estimates space without saving weights.
 
 ### Qwen
 
@@ -74,20 +89,22 @@ For [DeepSeek's original weights](https://huggingface.co/deepseek-ai/DeepSeek-R1
 
 ### Other public repositories
 
-Try a smaller model first if space is tight.
+For the same small model as the gallery’s SmolLM2 card, preview the pinned revision below. After checking the file list and destination, run the last command and review the prompt.
 
 ```sh
-"$RLQ" save SmolLM2
-"$RLQ" --vault "$V" save HuggingFaceTB/SmolLM2-135M-Instruct --revision main --variant original --dry-run
+REPO="HuggingFaceTB/SmolLM2-135M-Instruct"
+REV="12fd25f77366fa6b3b4b768ec3050bf629380bac"
+"$RLQ" --vault "$V" save "$REPO" --revision "$REV" --variant original --dry-run
+"$RLQ" --vault "$V" save "$REPO" --revision "$REV" --variant original
 ```
 
-Replace the repository with the exact owner and model. Use `--variant gguf` for a preferred GGUF family or an exact supported quantization. Omitting the variant can select an entire repository, including multiple copies at different precisions.
+For another model, change both the repository and the revision. Use `main` for an initial preview if you don’t yet know the commit. Use `--variant gguf` for a preferred GGUF family or an exact supported quantization. Omitting the variant can select an entire repository, including multiple copies at different precisions.
 
 ## Read the plan before approving
 
 - Check the uploader, repository, licence, selected files, revision, destination and available space. Public weights can have different terms. Access restrictions still apply.
 - For a reproducible save, replace `main` with the full 40-character commit shown by the preview. The branch can change between commands. Repeat without `--dry-run` and approve only if the displayed selection matches.
-- A plan reserves room for staging, recovery, retries and 2 GiB of remaining space. At the December 2026 check, the two compact examples each needed about 6.68 GB free on an empty vault. DeepSeek's original selection needed about 16.46 GB. Check each plan independently.
+- The peak estimate includes temporary files, recovery data and retries. Another 2 GiB must remain free. Use the preview for your selection, since the space needed can be several times the download size.
 - After interruption, repeat the preview with the same vault, commit and selection. The CLI checks the source and revalidates staged ranges. Keep the staging files intact.
 
 ## Verify and back up
@@ -103,7 +120,7 @@ MODEL="replace-with-model-id"
 "$RLQ" --offline --vault "$V" check "$MODEL" --no-repair
 ```
 
-For a second copy, use a different physical drive. Create a vault there once or use its existing registered path.
+Look for `The complete check passed.` and zero damaged blocks. For a second copy, use a different physical drive. Set `B` to the actual path on that drive. The example uses a macOS mount point. On Linux your drive might be under `/media` or `/mnt`. Skip creation if the backup vault is already registered.
 
 ```sh
 B="/Volumes/Backup/ReliquaryModels"
@@ -120,4 +137,6 @@ BACKUP_ID="replace-with-backup-vault-id"
 "$RLQ" --vault "$V" list "$MODEL" --verify-backup "$BACKUP_ID"
 ```
 
-Open `./desktop/run` from the same terminal and select the vault under **Drives** to see your models.
+On macOS, open `./desktop/run` from the same terminal and select the vault under **Drives** to see your models.
+
+For [direct HTTPS files](guides/SOURCES.md#save-a-public-https-file), [local imports](guides/SOURCES.md#discover-existing-models), or [interrupted transfers](guides/SOURCES.md#retry-a-download), see the source guide.

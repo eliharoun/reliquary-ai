@@ -1,0 +1,84 @@
+# Manage vaults, models and collections
+
+[Reliquary AI](../../README.md) · [CLI setup](CLI.md)
+
+Use **Forget vault** to disconnect a drive, **Move to Trash** to keep a recoverable copy on that drive, or permanent deletion to remove reviewed files. Only the last option can free space. [Check a backup](BACKUPS.md) before removing anything.
+
+- [Manage a library](#manage-a-library)
+- [Review other copies before removing a model](#review-other-copies-before-removing-a-model)
+- [Undo a change](#undo-a-change)
+- [Permanent deletion](#permanent-deletion)
+
+## Manage a library
+
+In the [macOS gallery](../../desktop/README.md) choose **Drives → Manage**. Open a vault to rename it, change its default status or manage model trash. **Forget vault** disconnects the folder and preserves files. **Move to Trash** moves the entire folder on the same drive. Neither frees space. Clear the default first. Keep the original profile and drive for recovery.
+
+| Action | CLI |
+| --- | --- |
+| Find vault IDs, paths and Trash status | `rlq vault list` |
+| Set a local name | `rlq vault rename ID "Travel"` or `rlq rename MODEL_ID "Research"` |
+| Remove a local name | Repeat the rename with `""` |
+| Clear the default | `rlq --vault PATH settings set default-vault none` |
+| Disconnect without moving files | `rlq vault forget ID` |
+| Trash or restore a vault | `rlq vault trash ID` or `rlq vault restore ID` |
+| Review permanent vault removal | `rlq vault purge ID --dry-run` |
+| Trash or restore one model | `rlq remove MODEL_ID` or `rlq trash restore --model MODEL_ID` |
+| Manage collections | `rlq library list`, `rlq library create NAME`, `rlq library rename NAME NEW`, `rlq library delete NAME` |
+| Toggle favorite or membership | `rlq library favorite MODEL_ID` or `rlq library membership NAME MODEL_ID` |
+| Save, change or remove a repository bookmark | `rlq save --later OWNER/MODEL`, `rlq library wish OWNER/MODEL NEW/MODEL`, `rlq library wish OWNER/MODEL` |
+
+With multiple vaults, use `--vault PATH` for model and collection commands. Local model names follow content across copies. Signed names, IDs and paths stay unchanged. Use IDs for unambiguous CLI selection. Deleting a collection leaves its models in place.
+
+**Permanent vault deletion** is available only after moving a vault to Trash. Review the entire file list, including recovery data and any other files. Check a separate backup first. Remove `--dry-run` and type the full vault ID when prompted. Scripts require `--yes --permanently --confirm-id ID`. An interrupted purge can require a fresh review of the remaining files. Restore never overwrites another folder. A changed folder, unsafe file, pending operation or changed drive identity may block deletion. Trash is local to this application, separate from the operating system’s trash.
+
+## Review other copies before removing a model
+
+Use `rlq remove MODEL --dry-run` to review the copies remembered on this
+computer. Permanent removal and trash previews include the same history.
+For each matching copy, look for the last sighting, last full check, any
+recorded damage or interruption and a same-volume warning. Missing local
+identity evidence leaves the copy unconfirmed. A remembered entry may be
+offline. These previews never inspect the other drives or count remembered
+copies as independent protection.
+
+Verify the backup separately with `rlq list MODEL --verify-backup VAULT_ID`.
+If the displayed history changes after a preview, review a new plan before
+proceeding.
+
+## Undo a change
+
+Removal moves one entry to trash. It releases no space. Preview `undo --dry-run` before approving. It can restore an eligible removal, move a newly imported entry to trash or restore the previous backup priority. It never removes the original imported files. Reusing an existing archive does not create an undo target.
+
+## Permanent deletion
+
+Use ordinary `remove MODEL` to retain the ability to undo. To preview
+permanent removal use `remove MODEL --now --dry-run`. Preview an exact trash
+entry with `trash empty --model ID --dry-run`. Omitting the model selects all
+catalogued trash on the selected vault. Review each ID, size and last check.
+A historical copy may be stale or offline. Keep the approving profile and vault in place during removal, undo and cleanup. If either changes, inspect the current location of each model before approving a new plan.
+
+Interactive deletion requires typing the displayed model ID for one item
+or the vault ID for a batch. In a script both `--yes` and `--permanently`
+are required, including when applying an approved plan. Only intact,
+authenticated entries with private, unlinked contents are eligible.
+Permanent deletion cannot be undone. It makes no guarantee of secure
+erasure or space reclaimed. A device failure can leave an incomplete batch
+or residual files in private staging. Stop and inspect the drive before
+attempting further changes. Use `rlq list` to check for a staging warning.
+A staged item may still occupy space. The catalogue checks the move against
+the approval receipt and archive identity. It never resumes deletion while
+reading the catalogue. Preview the remaining trash again and approve the new
+selection separately. Leave staged files alone if any evidence conflicts.
+
+Resolve interrupted moves and permanent deletions before forgetting a vault.
+For new removals, `trash list` includes local interrupted deletion hints by
+vault and model ID. A hint can survive a completed unlink. On the original
+host, select that vault and run `trash finish --model ID --dry-run`. Review
+the remaining selection and approve permanent deletion again to finish just
+that staged item. If the staging folder is already absent, the preview names
+`RELIQUARY_HOME/drives.json` and clears only the local recovery record on
+approval. A replacement appearing before application invalidates that plan.
+This requires the original private signing identity, signed
+ticket and approval receipt. Missing files are allowed after the catalogue
+update. Extra files, changed contents, substituted directories and unsigned
+older staging are refused. There is no automatic cleanup on restart.

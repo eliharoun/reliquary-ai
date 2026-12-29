@@ -1,0 +1,172 @@
+# Plan storage, estimate memory and inspect conversions
+
+[Reliquary AI](../../README.md) · [CLI setup](CLI.md)
+
+Use these previews before downloading another copy or choosing a smaller file. Memory estimates depend on the information in the model files and the hardware assumptions you supply. They cannot establish whether a model will run.
+
+- [Planning commands](#planning-commands)
+- [Estimate memory without starting a model](#estimate-memory-without-starting-a-model)
+- [Inspect a smaller model or conversion kit](#inspect-a-smaller-model-or-conversion-kit)
+
+## Planning commands
+
+| Command | Current behaviour |
+| --- | --- |
+| `rlq fit sample --on "32GB Mac"` | Estimate memory without running a model. |
+| `rlq check --drill` | Check signed files offline and report outcomes. Exit 6 means the drill is incomplete. |
+| `rlq save --plan 250GB --for coding,writing` | Review dated model recommendations and backup costs offline. Add `--to /path/to/registered-vault` for checked replica status, volume-loss risks and a budget capped by current free space. The planner reserves backup space on a selected vault only when the system confirms separate physical disks. Without a destination, the estimate assumes a hypothetical second drive. By default, smaller high-priority backups get space first at their estimated peak byte cost. Use `--broader` to cover requested uses first. Only optional selections use whole-GB rounding. The estimate never counts a proposed copy as verified. Refresh each pinned choice with the displayed dry run in the intended vault. Add a [signed engine estimate](RUNTIMES.md#budget-for-engines) to include runtime costs. |
+| `rlq save --later OWNER/MODEL --dry-run` | Preview a private wish. Approve separately to store it. |
+| `rlq check --sources --dry-run` | Review the repositories and revisions that would be sent for public metadata checks. Approval permits a network request and private history update. |
+| `rlq pack export /absolute/path/pack.toml --dry-run` | Preview export of checked public Hub selections. A local-only entry blocks export. Replacing a reviewed file, even with identical bytes, requires a fresh preview and approval. Keep the pack private unless you choose to share it. |
+| `rlq pack save /absolute/path/pack.toml --dry-run` | Review all pinned entries, licences and total download. Add `--index 1` to select only the first. This requests public metadata. Each model is sealed independently. If a later entry fails, inspect `rlq list` and approve a fresh plan to retry. |
+| `rlq ask "What fits?" --dry-run` | Show unqualified helper candidates without transmitting the request. |
+| `rlq compare tasks.yaml --model first --model second --repeat 2 --blind --dry-run` | Validate the local task file and count models passing preliminary chat and memory checks. Add `--runtime-key ed25519:PUBLIC_KEY --engine-version v1.2.3` to check an exact signed inventory. Neither check authorises inference or writes reports. |
+
+## Estimate memory without starting a model
+
+Run `rlq fit` to review this vault or `rlq fit MODEL --context 4096` for a
+specific model. Use `--on "32GB Mac"`, `--on "16GB laptop"` or
+`--on "RTX 4090 + 64GB"` for a hypothetical computer. These memory labels
+use binary capacities. Mac here means Apple Silicon. Other hosts use
+available system memory until a dedicated graphics allocation is known.
+
+For a hypothetical NVIDIA RTX 40 or 50 series card, an unqualified
+model name selects the desktop profile. Add `laptop` for the mobile
+profile. Where several capacities exist, include the card's size.
+For another card, enter the capacity of one dedicated device directly.
+
+```sh
+rlq fit --on "RTX 4090 + 64GB laptop"
+rlq fit --on "RTX 4060 Ti 16GB + 32GB"
+rlq fit --on "12GB VRAM (6GB free) + 32GB"
+rlq fit --on "integrated + 16GB laptop"
+```
+
+The graphics estimate reserves 1 GiB from the specified free memory,
+or from the card capacity if no free amount is given. Integrated graphics
+share system memory. The estimate never adds several GPUs together.
+These profiles describe hypothetical hardware. They do not probe devices
+or establish that the selected engine supports acceleration.
+
+If you already have a device listing, inspect its IDs and memory figures
+without opening a vault. Different backends can list the same physical card.
+Choose one ID for an estimate. Use the example that matches your computer.
+
+```sh
+rlq fit --list-devices-stdin < devices.txt
+rlq fit --device-stdin Metal0 --device-memory unified < metal.txt
+rlq fit --device-stdin Vulkan0 --device-memory integrated < devices.txt
+rlq fit --device-stdin nvidia1 --device-memory dedicated < memory.csv
+```
+
+These estimates use detected system memory and one supplied device row.
+Use `unified` for Metal on Apple Silicon. On other hosts use `integrated` for
+shared memory or `dedicated` for separate video memory. The listing might
+be stale or come from another machine. It cannot establish installed
+hardware or backend support.
+
+To compare a hypothetical computer, replace `--device-memory` with `--on`
+and include its memory size.
+
+```sh
+rlq fit --on "dedicated + 32GB" --device-stdin Vulkan0 < devices.txt
+rlq fit --on "integrated + 16GB" --device-stdin Vulkan0 < devices.txt
+rlq fit --on "32GB Mac" --device-stdin Metal0 < metal.txt
+rlq fit --on "dedicated + 32GB" --device-stdin nvidia1 < memory.csv
+```
+
+Use a complete llama.cpp `--list-devices` stdout capture for Vulkan,
+CUDA or Metal. For NVIDIA CSV, supply the GPU index, total MiB and free
+MiB in that order with no header or units. End each row with a newline.
+The limit is 32 devices and 16 KiB. The estimate uses only the selected
+row. Device names stay out of the report. This input never runs a tool,
+updates remembered hardware or authorises a launch.
+
+Use `rlq fit --context 4096` to compare sets at the same token count.
+Each result shows how many weight and companion files it includes.
+When a set cannot support that context, its limit appears alongside
+the other results. If every estimate exceeds its limit, the command
+returns exit code 2 and reports the largest supported context.
+
+When a set is too large, the whole-vault view can suggest a saved
+chat model that needs less memory at the same context. The suggested
+command checks it on this computer. A single-model query stays scoped
+to that model. These estimates cannot establish that a model will run.
+
+On a registered vault, `rlq fit --remember --dry-run` previews a local
+capacity comparison. Approve it with `rlq fit --remember --yes`. The first
+update lists eligible chat models that fit installed memory. Later updates
+compare against the previous capacity fingerprint and report newly fitting
+models once after a hardware change. Only the local catalogue stores that
+fingerprint and the eligible IDs. Forgetting the vault removes its comparison
+state. The comparison excludes temporary memory pressure, hypothetical
+hosts, archive-only selections and rough estimates. It checks newly reported
+models for damage and never launches them. Use ordinary `fit` for current
+free memory without updating the catalogue.
+
+The default context is at most 8,192 tokens. A rough estimate omits unknown
+cache costs and may be too low. Auxiliary weights count towards memory.
+Each row distinguishes archive-only or incomplete chat inputs from a declared
+chat entry. Compare the working memory with the usable system and graphics
+budgets. Shared memory counts once. A shortfall is the additional usable
+memory needed under the current estimate. A fit estimate cannot establish
+model integrity, compatibility or speed.
+The command makes no temporary model copy and runs no external programs.
+
+## Inspect a smaller model or conversion kit
+
+Use `rlq shrink MODEL --dry-run` to check sealed GGUF tensor types or
+the complete safetensors shard map. Q8 shrink targets require quantization
+version 2. Conflicting tokenizer data across shards stops the preview.
+The budget is free disk space after the
+safety reserve. Keep the original and allow additional room for the output,
+its repair data and work files. No output estimate is available until the
+matching tool has been verified. Quantization may reduce quality.
+
+For a safetensors parent, check a specific installed conversion kit with
+`rlq shrink MODEL --dry-run --convert-kit VERSION --target TRIPLE --verify-key KEY`.
+Use a public key obtained independently. The JSON report includes the kit and
+source manifest digests, signer fingerprint and Python version. This checks
+stored files and recovery data only. Nothing runs. Leave out all three options
+for a parent-only preview.
+
+For an eligible GGUF parent, inspect an installed quantizer with
+`rlq shrink MODEL --dry-run --quantizer VERSION --target RUNTIME_ID --verify-key KEY`.
+Use a runtime target such as `macos-arm64-metal`. The JSON report includes
+the executable and inventory digests and whether static import checks
+matched. The tool has not run, so `quantizer_verified` remains false.
+Check an output folder separately. Its provenance cannot be inferred from
+a quantizer present on the drive.
+
+Use `rlq shrink MODEL --on "16GB Mac" --context 4096 --dry-run` to
+check a target machine. Omit `--on` to use currently available memory.
+For eligible GGUF inputs with known context and attention settings,
+the preview shows the largest smaller weight file allowed by the fit
+estimate and a separate limit after storage checks. The storage estimate
+assumes one GGUF, retained licence and model card files, protection data,
+metadata, a temporary index and the safety reserve on this vault.
+Actual conversion needs additional workspace. A positive limit cannot
+guarantee that a compatible quantization exists.
+
+If you already have a smaller candidate, put just `model.gguf` in a
+separate folder outside the vault and profile. Run
+`rlq shrink MODEL --check-output /absolute/folder --on "16GB Mac" --context 4096 --dry-run`.
+The local check compares the candidate with the sealed parent and reports
+its SHA-256, file size and estimated memory, repair and storage costs.
+The projected content ID covers the proposed model.gguf and the parent’s
+licence files, notices and model cards at their original paths. Changing a
+card can change this ID even when the model bytes stay the same. The
+projection creates no archive or signature.
+It accepts a single output with matching tensor names, dimensions and
+preserved metadata. Tensors that keep their encoding must match byte for
+byte. Padding between tensors must be zero. At least one tensor must use a smaller supported
+quantized representation. A pass cannot prove origin, quality, speed or
+successful inference. The command leaves both files untouched.
+
+To compare an existing derived seal with its parent in the same vault, run
+`rlq shrink PARENT --check-derived CHILD --on "16GB Mac" --context 4096 --dry-run`.
+Both models must already be trusted locally. This checks their integrity,
+the signed parent reference, retained licence and card evidence, and the
+same tensor and budget constraints as a candidate folder. The space
+estimate assumes a fresh seal. A match cannot establish which tool ran
+or whether the result works well. Nothing is launched or written.

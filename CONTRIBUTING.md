@@ -1,6 +1,6 @@
 # Local development
 
-Read AGENTS.md and the README reading list. Rustup selects the pinned
+Read [AGENTS.md](AGENTS.md) and follow the [reading order](#reading-order). Rustup selects the pinned
 toolchain. Install cargo-deny 0.22.3 with cargo install cargo-deny --locked
 --version 0.22.3. Run the AGENTS.md checks, cargo build --workspace --locked
 and python3 tests/policy.py from the root.
@@ -115,3 +115,51 @@ Run `python3 -B tests/cross_inventory.py` with Clang, the pinned Rust
 toolchain's rust-lld, Python cryptography and a debug workspace build.
 It links freestanding x64 and ARM64 ELF and PE fixtures and checks signed
 inventories on the host. No target executable or library is loaded.
+
+## Reading order
+
+1. [Agent operating rules](AGENTS.md)
+2. [Product, architecture and engineering rules](docs/SPEC.md)
+3. [Vault, identity, copies and transactions](docs/VAULT-FORMAT.md)
+4. [Repair format, recovery procedure and vectors](docs/REPAIR.md) and [machine-readable vectors](docs/repair-vectors.json)
+5. [Source resolution, transfer, formats and imports](docs/SOURCES.md)
+6. [Actions, approval, terminal, menu and output](docs/INTERFACES.md)
+7. [Runtime and offline verification](docs/RUNTIME.md)
+8. [Extensions and integrations](docs/EXTENSIONS.md)
+9. [Work order and feature ownership](docs/BUILD.md)
+10. [Test cases, security checks and release qualification](docs/ACCEPTANCE.md)
+11. [External checks, packaging and release ownership](docs/RELEASE.md)
+12. [Decision log](docs/DECISIONS.md) and [progress ledger](docs/STATUS.md)
+
+For future UI work, start with the [approved Slate Blue gallery handoff](docs/ui/HANDOFF.md).
+It includes both themes, workflow mockups, design tokens and local artwork. See [the macOS gallery](desktop/README.md) for the working app.
+
+## Private rehearsal
+
+For a local Cargo install from a verified rehearsal kit, start in the extracted `source` folder. Check both command names on your PATH first. On Unix use `command -v reliquary` and `command -v rlq`. If only `rlq` is free, use the short name alone in a new private prefix.
+
+```sh
+cargo install --frozen --path crates/rlq-cli --root /path/to/new-private-prefix --bin rlq
+/path/to/new-private-prefix/bin/rlq --version
+```
+
+If only `reliquary` is free, substitute `reliquary` in both lines. If neither is free, stop and keep using the verified executable by its full path. Avoid `--force`. Cargo checks the installation prefix and can miss a command elsewhere on PATH. Do not add a directory that shadows an existing command. This is a private source installation with the pinned toolchain and native build tools. There is no published registry package.
+
+With Python 3.11 or newer, the Python cryptography package, OpenSSH signing tools and the product dependencies already cached, run `python3 tests/rehearsal.py` after the release build and workspace licence check. The script builds from a vendored tree with an empty Cargo home, tests a disposable signing key and places checked results in `target/rehearsal-*/verified` after all checks finish. Use the printed directory name. The script cleans up the temporary Cargo build, unpacked source and dependency copies on normal exit and handled failures. The archive retains the offline source and dependencies. From a trusted rehearsal kit's `source` directory, run `cargo build --frozen --release -p rlq-cli --no-default-features --bin rlq-recover` with the pinned toolchain and native build tools already installed. The private test verifies the signed inventory again after unpacking, then uses the extracted executable to check, detect damage and restore a disposable sample with the original catalogue hidden. On macOS these recovery commands run with networking denied. The executable appears in `target/release`. The rehearsal key is disposable. There is no production release identity or certified installation package.
+
+## Private rehearsal artifacts
+
+The rehearsal also produces a private host archive and a signed checksum
+list. In its output directory, use an independently retained copy of the
+test signers file for the following checks. A key supplied only alongside
+an untrusted download cannot establish authenticity.
+
+```sh
+ssh-keygen -Y verify -f /trusted/test-signers -I fixture -n rlq-native -s native.sha256.sig < native.sha256
+shasum -a 256 -c native.sha256
+ssh-keygen -Y verify -f /trusted/test-signers -I fixture -n rlq-rehearsal -s artifacts.json.sig < artifacts.json
+```
+
+Stop on any failure. The last command authenticates the kit inventory.
+The rehearsal verifies each kit file against that inventory before testing
+the extracted utility. These test signatures are for local development only.

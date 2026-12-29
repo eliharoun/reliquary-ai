@@ -1,0 +1,241 @@
+# Prepare for damage and recover files
+
+[Reliquary AI](../../README.md) · [CLI setup](CLI.md)
+
+**If a drive is failing, stop writing to it.** Keep the originals, any other copies and your private profile. Use healthy storage for the recovered files. A full check reads all files in the selected archive.
+
+- **Before anything goes wrong**, keep a [verified backup](BACKUPS.md) and export the signed records to separate storage. Those records identify the files. They cannot replace missing weights.
+- **If a check finds damage**, open **Check and repair** in the gallery to inspect the report. In the CLI, use `rlq check MODEL --no-repair` to inspect and `rlq check MODEL --dry-run` to review possible repairs. If there is no safe repair, preserve the damaged copy and try a verified donor or backup.
+- **If the original computer is gone**, use separately retained evidence and the recovery utility. Never rely on a key supplied only by the damaged drive.
+
+**In this guide**
+
+- [Prepare for recovery](#prepare-for-recovery)
+- [Inspect a model before deciding whether to trust it](#inspect-a-model-before-deciding-whether-to-trust-it)
+- [Confirm one model in a fresh profile](#confirm-one-model-in-a-fresh-profile)
+- [Preserve extra bytes before recovery](#preserve-extra-bytes-before-recovery)
+- [Combine damaged copies into a healthy vault](#combine-damaged-copies-into-a-healthy-vault)
+- [Build the recovery utility](#build-the-recovery-utility)
+- [Recover to a separate folder](#recover-to-a-separate-folder)
+- [Store a signed offline recovery kit](#store-a-signed-offline-recovery-kit)
+
+## Prepare for recovery
+
+Export recovery evidence for each model while its files still pass a full check. This includes the signed record, recovery instructions and, with `--with-index`, a copy of the repair index. The export can identify the archive even if you lose your computer. You still need a separate copy of the weights.
+
+1. Choose a new destination folder under a private directory on a **different physical drive**. Confirm the drives are separate even if the preview shows no warning.
+2. Replace `sample` with a model ID from `rlq list` and replace the example path. Run each command separately. Review the first preview before approving the export. Add `--json` before `recovery` for individual file sizes and SHA-256 hashes.
+3. Keep both folders connected until the export finishes. Verify the resulting folder and compare the reported model and vault IDs with the originals.
+
+```sh
+rlq recovery export sample --to /other/private/evidence --with-index --dry-run
+rlq recovery export sample --to /other/private/evidence --with-index
+rlq recovery verify /other/private/evidence
+```
+
+Keep the **SHA-256 of identity.json** separately from both the vault and the evidence folder. You can use it to [confirm the model on a new computer](#confirm-one-model-in-a-fresh-profile). Keep a trusted copy of the [recovery utility](#build-the-recovery-utility) too. A signature or inventory stored only on the same drive cannot tell you who supplied it.
+
+The estimate rounds file sizes up to whole allocation units. Use a fresh preview for older plans. If an export stops early, it may leave a folder named after the operation ID. Verify any final folder separately before relying on it.
+
+## Inspect a model before deciding whether to trust it
+
+Run `rlq --vault /path/to/vault check MODEL_ID --no-repair` even if this
+computer has never seen the vault. The command reads the payload and repair
+data without saving trust or changing the archive. If all bytes match but
+the signer is unconfirmed, it shows the key fingerprint and record digest
+and exits 4. In JSON, `error.inspection.integrity_matches` is true and
+`intact` is false. Compare the identifiers with independent evidence.
+A matching signature by itself cannot identify who supplied the vault.
+
+Damage or a conflict between signed record replicas exits 6. Keep the
+originals for recovery. Registering the drive alone does not authorize repair.
+
+## Confirm one model in a fresh profile
+
+Keep the SHA-256 of `identity.json` printed at export time in a trusted
+location separate from both drives. The JSON field is `identity_sha256`.
+On a new computer, replace HASH with your separately saved digest and run
+`rlq recovery verify FOLDER --identity-sha256 HASH`. A match returns exit 0
+and `reference_matches: true` in JSON. A mismatch returns exit 6. Without
+the option, the command prints the observed digest for manual comparison.
+Neither command changes local trust.
+Windows support for this read-only command is experimental. Use an absolute
+local path such as `C:\ReleaseRecords\Model`. Native Windows trials are
+pending. This checks the exported records only. It cannot confirm the
+model files, adopt a signer or restore a model.
+A hash obtained only from the folder you are checking cannot establish its
+origin. If you lost the independent reference, leave the identity unconfirmed.
+
+For an intact model, replace the placeholders with the exact model ID,
+absolute paths and your previously retained 64-character lowercase hash.
+
+```sh
+rlq --vault /path/to/vault recovery adopt MODEL_ID --evidence /other/private/evidence --identity-sha256 HASH --dry-run
+```
+
+Compare the vault and model IDs, signer fingerprint and record digest with
+your evidence. To approve, repeat the command without `--dry-run` at a
+terminal or replace it with `--yes` in a script. To apply an exact saved plan,
+repeat the full command with the independent reference and place
+`--apply-plan PLAN_FILE --yes` before `recovery` instead of using `--dry-run`.
+Keep the reviewed files in place. If you replace an evidence file, even
+with a byte-for-byte copy, inspect the new evidence and make a fresh plan.
+
+The operation reads the complete seal, registers the vault and remembers
+only that model's identity in the local profile. It does not copy a signing
+key, confirm other models, write to the vault or authorize execution. Future
+repairs require separate approval. Keep the original export. Older exports
+without a vault descriptor digest still work for verification and recovery.
+They cannot establish the descriptor for this command.
+
+## Preserve extra bytes before recovery
+
+If a full check reports extra bytes, keep the originals. Preview a private
+export outside the vault and Reliquary AI home. Choose a new folder under a
+private directory you control.
+
+```sh
+rlq recovery export-tails MODEL --to /private/location/extra --dry-run
+```
+
+Review the affected files, sizes and SHA-256 values. Repeat the command
+with `--yes` in place of `--dry-run` to save the extra bytes. The `tails.json`
+file maps each numbered binary file to its original relative path and byte
+offset. Keep this data private and do not execute it. The hashes check the
+export against the preview. The model signature does not cover these bytes.
+
+Keep the selected output folder’s parent in place throughout the export.
+The writer stops if it detects a change to the parent, the vault or the
+private permissions of an output file. Inspect any unfinished folder before
+retrying. The export leaves the source untouched. Ordinary repair refuses to discard
+extra bytes. Keep the original when recovering a separate copy.
+
+If you decide to permanently remove the extra bytes, preview
+`rlq recovery discard-tails MODEL_ID --dry-run`. Use the full model ID.
+Compare the paths, byte counts and hashes to your export. This action can
+shorten files only when all retained data verifies against the signed
+record. Other damage needs separate recovery. Interactive approval
+requires typing the displayed ID. Scripts require both `--yes` and
+`--permanently`. An interruption may leave some files shortened.
+Inspect again and review a fresh plan before retrying.
+
+## Combine damaged copies into a healthy vault
+
+Choose an existing healthy destination vault on separate physical storage with no copy of this model. Keep the source and donors connected and unchanged. Use the local profile that knows their identities. The destination must share the source signing identity.
+
+```sh
+rlq --vault /path/to/source check MODEL --from /path/to/donor --restore-to /path/to/healthy --dry-run
+```
+
+Repeat `--from` for additional matching vaults. Review the destination and storage warnings before approving. A preview can read the damaged files and the donor blocks needed to fill gaps. If repair is impossible with the supplied blocks, exit 6 reports how many additional distinct positions you need across all repair windows. An unverified or missing index cannot support a block count. A matching donor can supply a verified index. When every index is missing, recovery requires every original file to match its signed length and SHA-256.
+
+For a new single-model copy, `source_bytes` and `donor_bytes` measure data and parity reads while assembling the new copy, including rereads. They exclude metadata, diagnostics and final verification. `reconstructed_blocks` counts original blocks rebuilt using parity. After recovery, run `rlq --vault /path/to/healthy check MODEL --no-repair` to check the result independently.
+
+## Build the recovery utility
+
+From a trusted checkout on a healthy computer, build the separate recovery utility. The examples below use `rlq-recover` for this executable. Use `./target/debug/rlq-recover` in its place from the repository root.
+
+```sh
+cargo build --locked -p rlq-cli --bin rlq-recover --no-default-features
+```
+
+## Recover to a separate folder
+
+Locate the sealed folder under `models` using the location in `list --json`. It contains `model.json`, `SHA256SUMS`, `repair` and `files`. To inspect a folder in its original vault without an export, run `rlq-recover verify /vault/models/SLUG/REVISION` with the actual absolute folder path. The tool reads the public key from that vault and checks both signed records, payload, checksums, indexes and recovery data. Matching bytes return exit 4 with the signer fingerprint and `IDENTITY_UNCONFIRMED`. A changed vault could supply a different key and record together. Compare the fingerprint and record digest against separately held evidence. Detached folders and copies signed under another vault key need `--evidence`.
+
+Restoration requires the exported evidence. Use a fresh path on healthy storage. Add `--from /path/to/other/sealed-folder` to restore from an additional copy of the exact signed record. No original signing key or catalogue is required.
+
+Experimental Windows builds support read-only `rlq-recover verify`. Use exact local paths with drive letters and backslashes. Windows restoration remains unavailable pending secure write support. Keep both trees stationary while checking. The [Windows Server 2022 smoke test](https://github.com/eliharoun/reliquary-ai/actions/runs/52291415749/job/161715638566) passed on an earlier build. Windows 10 qualification remains pending.
+
+```powershell
+rlq-recover verify 'E:\models\example' --evidence 'C:\ReleaseRecords\Model' --identity-sha256 $RetainedDigest
+```
+
+If both local copies of `model.json` are missing, the separate export can
+supply the signed record. The tool compares each surviving record and
+signature with the export. A conflict stops restoration. Keep the originals
+and locate independently held evidence for the same model.
+
+If both local indexes fail, verification uses the exported index to count damaged blocks. Without an authenticated index, only whole-file checks are possible. Restore can also use the surviving index of an explicitly supplied matching donor. If every index is missing or damaged, restore can still rebuild the seal in a new folder when every signed file length and SHA-256 matches. Otherwise it refuses before approval. Recovery previews may read the payload again to check whether the available blocks suffice.
+
+The restore preview includes space for folders, rounded file sizes and
+repair work. Keep another 2 GiB free on the destination. Restoration
+checks available space again before recording intent and during staging.
+
+A restore plan can be used once. Its 30-minute approval window must still
+be open when the tool records intent after checking the source and donors.
+If it expires during those checks, review a fresh plan. Once intent is
+recorded, the restore can continue beyond that window.
+
+The tool locks the private destination
+parent and leaves a small `.rlq-restore-<operation ID>.intent` file beside
+the restored folder. It contains only the approved plan digest. Keep it
+in place even if you move the result. If restoration stops after that file
+appears, preserve any staging folder and review a fresh plan. A preview or
+a failed preflight creates no intent file.
+
+Keep the source, evidence, donor folders and destination parent in place until the restore finishes. Replacing a reviewed evidence file, even with an identical copy, requires a fresh plan. If a folder moves, stop and inspect the original location before retrying. A failed restore can leave an unpublished folder named with the operation ID. A failure detected after the final rename can leave a result that needs separate verification.
+
+The decoder keeps up to 16 MiB of donor blocks in memory per repair window. Larger repairs can reread additional positions from the selected donor. Each read must match the authenticated block hash. The restore result includes those repeated reads in `donor_bytes`. Diagnostic scans and preview reads are separate.
+
+If you kept the SHA-256 of `identity.json` separately at export, add `--identity-sha256 HASH` to each command below. Use the 64 lowercase hexadecimal characters from your independent copy. A checksum taken from the folder you are checking cannot establish its origin. When using `--apply-plan`, repeat the same checksum on the command line. If you move or replace the evidence, review a new plan.
+
+```sh
+rlq-recover verify /path/to/sealed-folder --evidence /other/private/evidence
+rlq-recover restore /path/to/sealed-folder --evidence /other/private/evidence --to /healthy/private/result --dry-run
+rlq-recover restore /path/to/sealed-folder --evidence /other/private/evidence --to /healthy/private/result --yes
+```
+
+After recovery, run `shasum -a 256 -c SHA256SUMS` on macOS or `sha256sum -c SHA256SUMS` on Linux from inside the verified result. The payload is under `files`. Avoid executing scripts or trusting model code. A checksum comparison checks bytes against the supplied list. Independently protected evidence is needed to authenticate that list.
+
+## Store a signed offline recovery kit
+
+Use an independently obtained **public** verification key. Never use a key
+just because it came with the archive. The CLI expects an absolute directory
+containing `kit.json`, `kit.sig` and `kit.tar.gz`. Keep it outside the vault
+and private state. No production key or official kit has been distributed.
+
+```sh
+rlq vault create /path/to/new-vault --kit /path/to/media --kit-key "$PUBLIC_KEY" --dry-run
+rlq --offline --vault /path/to/existing-vault vault add-kit --kit /path/to/media --kit-key "$PUBLIC_KEY" --dry-run
+rlq copy /path/to/backup --kit /path/to/media --kit-key "$PUBLIC_KEY" --dry-run
+```
+
+On Unix, use `vault add-kit` to add a kit after setup or retry an interrupted
+installation without copying a model or registering the vault. The preview
+shows the kit ID for later verification. For a saved preview, repeat the
+subcommand with the same media and independently checked key when applying
+the plan. Up to 256 distinct kits can be stored. Reusing an identical verified
+kit still works at that limit.
+
+Review the signing key, platforms, missing builds, archive size and total
+space. Repeat the complete command with `--yes` instead of `--dry-run` to
+approve. The program checks the signature and checksum before copying and
+again before and after publishing a new directory under `recovery/`. An
+identical verified kit uses no additional archive space. Existing conflicting
+files stop installation. Keep the source folder and all three files in place
+during installation. Stored files must belong to the current user with
+mode 0600 in a private kit folder. The installer refuses to reuse a kit
+with executable or shared files and leaves it untouched.
+An interrupted operation can leave a new vault,
+verified model copies or unpublished staging behind. Inspect the outcome
+before approving another copy.
+
+On Unix you can check an installed kit after disconnecting the original
+media. Use a public key you confirmed independently of the vault.
+
+```sh
+rlq --offline --vault /path/to/vault vault kits
+rlq --offline --vault /path/to/vault vault kits --verify-key "$PUBLIC_KEY" --id "$KIT_ID"
+```
+
+The first command lists unverified directory IDs. Copy a full ID from that
+list into `KIT_ID`, or omit `--id "$KIT_ID"` when there is just one kit.
+The second command checks the signature, archive size, SHA-256 and private
+file permissions. It reports the platforms listed in the signed record
+and any missing builds. A missing kit returns exit 3. Failed authentication
+returns exit 4. Keep your original recovery media if a check fails.
+
+The kit stays compressed. Platform names describe the signer's inventory.
+Independently verify and test the utility on each recovery computer. Keep a
+trusted utility, public verification key and model evidence off the vault.

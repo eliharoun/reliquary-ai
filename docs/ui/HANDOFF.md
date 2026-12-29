@@ -12,7 +12,7 @@ Design handoff · 28 December 2026 · repository reference cf1611d · design onl
 
 ## Start here in a new session
 
-Follow [the repository instructions](../../AGENTS.md) and [reading order](../../README.md#reading-order). Recheck [current status](../STATUS.md) and [task order](../BUILD.md) before implementation. The reference revision above dates the design review. Use [the current action schema](../schema/actions.json) and [interface contract](../INTERFACES.md) for behaviour. Source paths below are relative to the repository root.
+Follow [the repository instructions](../../AGENTS.md) and [reading order](../../CONTRIBUTING.md#reading-order). Recheck [current status](../STATUS.md) and [task order](../BUILD.md) before implementation. The reference revision above dates the design review. Use [the current action schema](../schema/actions.json) and [interface contract](../INTERFACES.md) for behaviour. Source paths below are relative to the repository root.
 
 The owner prioritised the [optional preservation preview](../EXTENSIONS.md) after approving this design. See the [macOS implementation and local test instructions](../../desktop/README.md). Keep Stage 5 and release gates separate.
 
