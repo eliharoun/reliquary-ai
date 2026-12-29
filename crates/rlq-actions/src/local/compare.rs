@@ -48,8 +48,10 @@ impl Test {
     }
 }
 impl Tasks {
+    const MAX_BYTES: usize = 262144;
+
     pub fn parse(raw: &str) -> Result<Self> {
-        if raw.len() > 262144 {
+        if raw.len() > Self::MAX_BYTES {
             return Err(Fault::Invalid);
         }
         let mut opts = serde_saphyr::Options::default();
@@ -64,7 +66,7 @@ impl Tasks {
         budget.max_events = 8192;
         budget.max_depth = 8;
         budget.max_nodes = 4096;
-        budget.max_total_scalar_bytes = 262144;
+        budget.max_total_scalar_bytes = Self::MAX_BYTES;
         opts.budget = Some(budget);
         let plan: Self =
             serde_saphyr::from_str_with_options(raw, opts).map_err(|_| Fault::Invalid)?;
@@ -183,6 +185,50 @@ pub trait Runner {
     /// this attempt's work and confirm exit before returning success.
     fn stop(&mut self) -> Result<()>;
 }
+
+fn with_task_file<T>(path: &Path, prepare: impl FnOnce(Tasks) -> Result<T>) -> Result<T> {
+    let (dir, leaf) = parent(path)?;
+    let file = dir.read(leaf)?;
+    let stamp = Stamp::read(&file)?;
+    if stamp.len > Tasks::MAX_BYTES as u64 {
+        return Err(Fault::Invalid);
+    }
+    let read = |source: &std::fs::File| -> Result<String> {
+        let mut raw = String::new();
+        source
+            .take(stamp.len + 1)
+            .read_to_string(&mut raw)
+            .map_err(|_| Fault::Invalid)?;
+        if raw.len() as u64 != stamp.len || Stamp::read(source)? != stamp {
+            return Err(Fault::Changed);
+        }
+        Ok(raw)
+    };
+    let verify = || -> Result<std::fs::File> {
+        let (current, name) = parent(path).map_err(|_| Fault::Changed)?;
+        if current.identity() != dir.identity()
+            || Stamp::read(&file).map_err(|_| Fault::Changed)? != stamp
+        {
+            return Err(Fault::Changed);
+        }
+        let named = current.read(name).map_err(|_| Fault::Changed)?;
+        if Stamp::read(&named).map_err(|_| Fault::Changed)? != stamp {
+            return Err(Fault::Changed);
+        }
+        Ok(named)
+    };
+    let raw = read(&file)?;
+    verify()?;
+    let result = prepare(Tasks::parse(&raw)?)?;
+    // Model and runtime scans can be slow. Recheck exact bytes as well as
+    // the original open file and directory, even on coarse timestamps.
+    if read(&verify()?).map_err(|_| Fault::Changed)? != raw {
+        return Err(Fault::Changed);
+    }
+    verify()?;
+    Ok(result)
+}
+
 impl Context {
     pub fn comparison(
         &self,
@@ -238,17 +284,12 @@ impl Context {
                 .map_err(|_| Fault::Storage)?
                 .join(file)
         })?;
-        let (dir, leaf) = parent(&path)?;
-        let mut raw = String::new();
-        dir.read(leaf)?
-            .take(262145)
-            .read_to_string(&mut raw)
-            .map_err(|_| Fault::Invalid)?;
-        let tasks = Tasks::parse(&raw)?;
-        if tasks.tasks.len() * models.len() * usize::from(repeat) > 1000 {
-            return Err(Fault::Invalid);
-        }
-        self.prepare_selected(tasks, models, repeat, blind, runtime)
+        with_task_file(&path, |tasks| {
+            if tasks.tasks.len() * models.len() * usize::from(repeat) > 1000 {
+                return Err(Fault::Invalid);
+            }
+            self.prepare_selected(tasks, models, repeat, blind, runtime)
+        })
     }
     fn prepare_selected(
         &self,
@@ -730,6 +771,33 @@ tasks:
     prompt: "names"
     checks: [{valid_json: true}]
 "#;
+    #[test]
+    fn f28_task_replacement_during_selection_invalidates_preparation() -> Result<()> {
+        let tmp = std::env::temp_dir()
+            .canonicalize()
+            .map_err(|_| Fault::Storage)?;
+        let name = Uuid::now_v7().to_string();
+        let dir = Directory::absolute(&tmp)?.mkdir(&name)?;
+        let root = tmp.join(&name);
+        let path = root.join("tasks.yaml");
+        dir.put_new("tasks.yaml", RAW.as_bytes())?;
+        let replaced = with_task_file(&path, |_| {
+            std::fs::rename(&path, root.join("old")).map_err(|_| Fault::Storage)?;
+            dir.put_new("tasks.yaml", RAW.as_bytes())?;
+            Ok(())
+        });
+        let rewritten = with_task_file(&path, |_| {
+            std::fs::write(&path, RAW.replace("Sample", "Edited")).map_err(|_| Fault::Storage)
+        });
+        let moved = with_task_file(&path, |_| {
+            std::fs::rename(&root, tmp.join(format!("{name}-old"))).map_err(|_| Fault::Storage)
+        });
+        std::fs::remove_dir_all(tmp.join(format!("{name}-old"))).map_err(|_| Fault::Storage)?;
+        for result in [replaced, rewritten, moved] {
+            assert_eq!(result, Err(Fault::Changed));
+        }
+        Ok(())
+    }
     #[test]
     fn f28_bounded_yaml() {
         assert!(Tasks::parse(RAW).is_ok());

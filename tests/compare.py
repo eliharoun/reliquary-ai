@@ -1,5 +1,6 @@
 """F28. Validate CLI privacy and malformed task handling without a runtime."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -13,10 +14,10 @@ tasks:
     prompt: "private-sentinel"
     checks: [{valid_json: true}]
 """
-    def cli(*args,status=0):
+    def cli(*args,status=0,timeout=30):
         p=subprocess.run(["target/debug/rlq","--json","--vault",root/"drive",*args],
                          env=dict(RELIQUARY_HOME=str(root/"home"),RELIQUARY_OFFLINE="1"),
-                         capture_output=True,timeout=30)
+                         capture_output=True,timeout=timeout)
         assert p.returncode==status,(args,p.returncode,p.stdout[:320])
         assert b"private-sentinel" not in p.stdout+p.stderr
         return json.loads(p.stdout).get("data")
@@ -28,6 +29,29 @@ tasks:
         cli("add",folder,"--yes")
     file.write_text(raw)
     args=["compare",file,"--model","first","--model","second","--repeat","2","--blind"]
+    for kind in ("symlink","hardlink","fifo","directory"):
+        candidate=root/kind
+        if kind=="symlink":
+            candidate.symlink_to(file)
+        elif kind=="hardlink":
+            os.link(file,candidate)
+        elif kind=="fifo":
+            os.mkfifo(candidate)
+        else:
+            candidate.mkdir()
+        cli("compare",candidate,*args[2:],"--dry-run",status=6,timeout=5)
+        if kind=="directory":
+            candidate.rmdir()
+        else:
+            candidate.unlink()
+    padded=(raw+"#").ljust(262144,"x")
+    file.write_text(padded)
+    assert cli(*args,"--dry-run")["task_count"]==1
+    file.write_text(padded+"x")
+    cli(*args,"--dry-run",status=2)
+    file.write_bytes(raw.encode()+b"\xff")
+    cli(*args,"--dry-run",status=2)
+    file.write_text(raw)
     def stamps():
         return {p:p.stat().st_mtime_ns for p in root.rglob("*") if p!=file}
     before=stamps()

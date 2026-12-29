@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.7 • Recheck the private comparison task file through model inspection · 29 December 2026
+
+D564 reproduced acceptance of a replaced task file before the fix. Eleven focused comparison tests and CLI checks for file changes, invalid UTF-8, the exact size limit, links, directories, FIFOs and prompt privacy passed. Workspace tests passed with 394 passed and 40 ignored. Nineteen socket tests, formatting, Clippy, policy, schemas, language, packaging and cargo-deny passed. Hardware and gates remain pending.
+
 ## 4.1 • Review and stop agent jobs from the macOS gallery · 29 December 2026
 
 D563 adds Drives → Agent jobs, documentation and a CI test. A same-vault second plan was refused once and passed on retry, cause unconfirmed. Separate disposable vaults now cover independent cancellation and completion, one or both drives disconnected, stale or forged requests and wrong confirmations. Three consecutive runs passed. Offline gallery tests and the rebuilt native app smoke with a required cancelled job passed. D559 checks passed locally. Hosted CI, hardware and gates remain pending.
