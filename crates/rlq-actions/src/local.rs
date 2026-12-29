@@ -1122,7 +1122,7 @@ impl Context {
                 (r.root, Some(vault.clone()), r.baseline, 0)
             }
             Input::DiscardRepair { job } => {
-                if self.caller != "cli" {
+                if !matches!(self.caller.as_str(), "cli" | "desktop") {
                     return Err(Fault::Invalid);
                 }
                 let id = records::id(job).map_err(|_| Fault::Invalid)?;
@@ -2156,7 +2156,7 @@ impl Context {
                     &local,
                     records::id(job).map_err(|_| Fault::Invalid)?,
                 )?;
-                if self.caller != "cli"
+                if !matches!(self.caller.as_str(), "cli" | "desktop")
                     || !p.permanent
                     || p.effect != Effect::Permanent
                     || p.confirmation()? != job

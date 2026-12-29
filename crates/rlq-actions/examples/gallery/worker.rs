@@ -57,6 +57,9 @@ enum Request {
     Restore {
         model: String,
     },
+    Discardrepair {
+        job: String,
+    },
     Purge {
         model: String,
     },
@@ -323,6 +326,12 @@ impl Session {
             ),
             Request::Remove { model } => (self.current()?, Input::Remove { model }),
             Request::Restore { model } => (self.current()?, Input::RestoreTrash { model }),
+            Request::Discardrepair { job } => {
+                return self.present(DesktopReview::purge(
+                    self.current()?,
+                    Input::DiscardRepair { job },
+                )?);
+            }
             Request::Purge { model } => {
                 return self.present(DesktopReview::purge(
                     self.current()?,

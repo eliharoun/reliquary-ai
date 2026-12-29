@@ -156,7 +156,9 @@ rebuilds protection before publishing. The retained folder can still
 appear as unfinished work after the model passes verification. Allow
 space to rebuild protection. No staging data is automatically deleted.
 
-Use `rlq list` to find the retained staging ID. After checking the saved
+In the macOS gallery, open the affected vault and select **Unfinished operations**. For an unverified folder, choose **Check for leftover repair files**. The app checks the signed record before offering deletion. If it cannot confirm the folder, keep it in place. After verifying the saved model, review the file names, sizes and SHA-256 values. Enter the full job ID to permanently remove the listed leftovers. If the list is empty, the review covers only the remaining folder or cleanup record.
+
+In the terminal, use `rlq list` to find the retained staging ID. After checking the saved
 model, preview `rlq recovery discard-repair JOB_ID --dry-run` with the
 full ID and the original profile. Review the destination, names, sizes and
 SHA-256 digests. Omit `--dry-run` and type the ID to permanently remove

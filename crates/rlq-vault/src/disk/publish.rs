@@ -1678,6 +1678,17 @@ mod tests {
                     assert!(review().is_err());
                     assert!(unfinished(&dst, Some(&local))?.is_empty());
                 } else if scenario == "copy-index"
+                    && std::env::var("RLQ_RETAINED_GALLERY_TEST").as_deref() == Ok("1")
+                {
+                    let status = Command::new("python3")
+                        .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+                        .args(["-B", "tests/gallery_retained.py"])
+                        .arg(tmp.canonicalize()?)
+                        .args([name, &id.to_string()])
+                        .status()?;
+                    assert!(status.success());
+                    assert!(unfinished(&dst, Some(&local))?.is_empty());
+                } else if scenario == "copy-index"
                     && std::env::var_os("RLQ_RETAINED_CLI_TEST").is_some()
                 {
                     let root_path = tmp.canonicalize()?;

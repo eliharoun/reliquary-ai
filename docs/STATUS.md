@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.8 • Review leftover repair files in the gallery after interruption · 29 December 2026
+
+D544 reproduced missing worker support. A disposable crash fixture passed signed repair cleanup with cancellation, absent and wrong confirmation refusal, successful removal, replay refusal and intact archive. The native gallery refused unsigned staging and preserved its marker. See [Backups](guides/BACKUPS.md).
+
 ## 1.8 • Fix saved chat review without a drive argument · 29 December 2026
 
 D543 reproduced an undefined drive exception in WebKit. The native macOS window then confirmed deletion of a disposable chat with the full confirmation ID, without displaying its contents.

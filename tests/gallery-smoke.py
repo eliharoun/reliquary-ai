@@ -81,6 +81,11 @@ with tempfile.TemporaryDirectory() as tmp:
             saved = history / "chat-019246fc-8dd0-7a40-8c0e-b878580cd080.json"
             saved.write_bytes(b'{"version":1,"turns":[["question","private sentinel"]]}')
             saved.chmod(0o600)
+            unknown = root / "Travel/.reliquary/staging/01901234-1234-7123-8000-123456789abc"
+            unknown.mkdir(mode=0o700)
+            marker = unknown / "index.bin"
+            marker.write_bytes(b"unverified")
+            marker.chmod(0o600)
         picker = [str(chosen)]
     test = root / "main.swift"
     host = Path("desktop/Host.swift").read_text()
@@ -115,5 +120,6 @@ with tempfile.TemporaryDirectory() as tmp:
     )
 
     if picker and "RLQ_FIXTURE_PORT" not in env:
+        assert marker.read_bytes() == b"unverified"
         assert not saved.exists()
         assert luna.read_bytes() == b"luna" * 1024

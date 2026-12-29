@@ -662,7 +662,9 @@ impl Plan {
             return Ok(vault);
         }
         if let Input::FinishDeletion { model } | Input::DiscardRepair { job: model } = &self.input {
-            if self.caller != "cli" || !self.deletions.is_empty() {
+            let desktop_repair =
+                self.caller == "desktop" && matches!(self.input, Input::DiscardRepair { .. });
+            if (self.caller != "cli" && !desktop_repair) || !self.deletions.is_empty() {
                 return Err(Fault::Invalid);
             }
             records::id(model).map_err(|_| Fault::Invalid)?;

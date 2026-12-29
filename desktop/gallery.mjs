@@ -412,7 +412,7 @@ function render() {
       button(w.modelTrash + ' · ' + collection.trash.length, modelTrash, 'link openTrash'),
     )
   if (collection.unfinished.length)
-    main.append(warning(w.history), raw(w.unfinished, collection.unfinished))
+    main.append(button(w.unfinished + ' · ' + collection.unfinished.length, unfinishedWork, 'unfinished', 'warning'))
   const issue = notice(rows)
   if (issue && page === 'models') {
     const { model, action } = issue

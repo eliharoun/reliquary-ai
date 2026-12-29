@@ -114,6 +114,23 @@ function modelTrash() {
     actions(close()),
   )
 }
+function unfinishedWork() {
+  const entries = el('div', '')
+  for (const { operation_id, action } of collection.unfinished) {
+    const item = el(
+      'section', 'workItem',
+      el('h3', '', w['work_' + action] || w.unfinished),
+      fact(w.jobID, operation_id),
+      el('p', 'muted', w['next_' + action] || w.again),
+    )
+    if (action === 'staging') {
+      item.append(button(w.checkCleanup, () =>
+        managementReview('discardrepair', active, null, { job: operation_id }), 'checkCleanup'))
+    }
+    entries.append(item)
+  }
+  sheet(w.unfinished, fact(w.drive, driveInfo(active)), warning(w.history), entries, actions(close()))
+}
 function localData() {
   sheet(
     w.localData,
@@ -126,17 +143,19 @@ function localData() {
 }
 async function managementReview(op, d, m, extra = {}) {
   const chats = op === 'clearchats'
+  const cleanup = op === 'discardrepair'
   const fields = m
     ? { model: m.id }
     : op === 'defaultvault'
       ? { choice: d.default ? 'none' : 'current' }
-      : chats || extra.repo
+      : chats || cleanup || extra.repo
         ? {}
         : { drive: d.id }
   const p = await request(op, { ...fields, ...extra }, w.pending)
   if (!p) return
   reviewing = true
   const [title, note] = {
+    discardrepair: [w.discardRepair, p.files.length ? w.repairCleanup : w.emptyCleanup],
     clearchats: [w.clearChats, w.chatDanger],
     wish: [w.addWish, w.wishHint],
     updatewish: [extra.replacement ? w.edit : w.remove, w.wishHint],
@@ -154,7 +173,7 @@ async function managementReview(op, d, m, extra = {}) {
     forget: [w.forget, w.forgetHint],
     defaultvault: [d?.default ? w.clearDefault : w.setDefault, w.defaultReview],
   }[op]
-  const target = chats ? p.plan_id : (m?.id ?? d.id)
+  const target = chats ? p.plan_id : cleanup ? extra.job : (m?.id ?? d.id)
   const input = el('input', 'rename confirmation')
   input.autocomplete = 'off'
   input.spellcheck = false
@@ -175,8 +194,11 @@ async function managementReview(op, d, m, extra = {}) {
         fact(w.receipt, out.operation_id),
         actions(button(w.done, dismiss)),
       )
-      afterReceipt = () =>
-        extra.repo ? reload(d.id, 'sources') : reload(m ? d.id : chats ? active?.id : undefined, m ? 'models' : 'drives')
+      afterReceipt = () => {
+        if (extra.repo) return reload(d.id, 'sources')
+        if (cleanup) return reload(d.id, page)
+        return reload(m ? d.id : chats ? active?.id : undefined, m ? 'models' : 'drives')
+      }
     },
     p.permanent ? 'danger confirmAction' : 'primary confirmAction',
   )
@@ -201,8 +223,12 @@ async function managementReview(op, d, m, extra = {}) {
     warning(note),
     files.length ? raw(w.reviewFiles, p.vault_contents) : null,
     raw(w.technical, p),
-    fact(chats ? w.confirmationId : m ? w.identity : w.id, target),
-    p.permanent ? el('label', '', chats ? w.typeChat : m ? w.typeModel : w.typeVault, input) : null,
+    cleanup ? fact(w.fileCount, p.files.length) : null,
+    ...(cleanup ? p.files.map((file) => el('section', 'workItem',
+      fact(w.name, file.path), fact(w.size, bytes(file.size)), fact(w.checksum, file.sha256),
+    )) : []),
+    fact(chats ? w.confirmationId : cleanup ? w.jobID : m ? w.identity : w.id, target),
+    p.permanent ? el('label', '', chats ? w.typeChat : cleanup ? w.typeJob : m ? w.typeModel : w.typeVault, input) : null,
     actions(button(w.cancel, dismiss), apply),
   )
 }

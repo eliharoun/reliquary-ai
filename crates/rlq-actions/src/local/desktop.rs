@@ -88,7 +88,9 @@ impl DesktopReview {
             || context.kit.is_some()
             || !matches!(
                 input,
-                Input::PurgeVault { .. } | Input::EmptyTrash { model: Some(_) }
+                Input::PurgeVault { .. }
+                    | Input::EmptyTrash { model: Some(_) }
+                    | Input::DiscardRepair { .. }
             )
         {
             return Err(Fault::Restricted);
@@ -99,6 +101,7 @@ impl DesktopReview {
             || plan.execution
             || plan.disclosure
             || plan.trust_change
+            || matches!(&plan.input, Input::DiscardRepair {job} if plan.confirmation()? != job)
             || matches!(&plan.input,Input::EmptyTrash{model:Some(m)} if plan.deletions.len()!=1 || plan.confirmation()?!=m)
         {
             return Err(Fault::Restricted);
@@ -218,7 +221,9 @@ impl DesktopReview {
             Some(text)
                 if matches!(
                     p.input,
-                    Input::PurgeVault { .. } | Input::EmptyTrash { model: Some(_) }
+                    Input::PurgeVault { .. }
+                        | Input::EmptyTrash { model: Some(_) }
+                        | Input::DiscardRepair { .. }
                 ) =>
             {
                 Approval::permanent(p, text)?

@@ -96,6 +96,7 @@ jobs:
           cargo build --offline --locked -p rlq-actions --example gallery --features https
           node --test tests/gallery.mjs
           python3 -B tests/gallery.py
+          RLQ_RETAINED_GALLERY_TEST=1 cargo test --offline --locked -p rlq-vault --lib disk::publish::tests::c01_c06_c07_c08_c16 -- --exact
           python3 -B tests/manage.py
       - name: Test offline agents and runtime inventories
         if: ${{ runner.os != 'Windows' && !cancelled() && steps.workspace_build.outcome == 'success' && steps.offline_build.outcome == 'success' }}

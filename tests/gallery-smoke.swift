@@ -237,6 +237,11 @@ func smoke(_ host: Host) {
     }
     await window.webkit.messageHandlers.resize.postMessage(1440)
     await wait(()=>innerWidth===1440)
+    click('.unfinished')
+    click('.checkCleanup')
+    await wait(()=>one('dialog .error'))
+    if(one('dialog .confirmAction'))throw Error('unsigned cleanup offered')
+    click('dialog .actions button')
     const search=one('input[type=search]')
     search.value='luna'
     search.dispatchEvent(new Event('input'))
