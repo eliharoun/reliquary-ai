@@ -1,5 +1,6 @@
 """Structured questions in gallery_memory.py's disposable, test-owned Ollama session."""
 import json
+import re
 import shutil
 
 from gallery_chat import ADDRESS
@@ -41,7 +42,7 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
     send("cancel")
     replay(identifier)
 
-    def ask(identifier, scope, replies, kind, text, inspections, prompt="private-prompt"):
+    def ask(identifier, scope, replies, kind, text, inspections, prompt="private-prompt", *, summary=None):
         assert not server.answers
         server.answers.extend(replies)
         before = len(server.asks)
@@ -54,7 +55,11 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
             system, user = body["messages"]
             assert system["role"] == "system" and user["role"] == "user"
             assert all(s not in str(body) for s in
-                       (str(root), "hidden-sentinel", "model.gguf", "plan_id", "chat-history"))
+                       (str(root), "hidden-sentinel", "model.gguf", "plan_id", "plan_hash", "chat-history"))
+            # The synthetic tag is the model ID. A preview must never disclose
+            # a new identifier, even if a plan ID appears under another key.
+            ids = re.findall(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", str(body), re.I)
+            assert set(ids) <= {drive, model}
             turn = json.loads(user["content"])
             assert set(turn) == {"request", "permitted", "observations"}
             assert turn["request"] == prompt
@@ -68,8 +73,12 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
         if kind is None:
             replay(identifier)
             return None, contexts
-        assert result == dict(**status, id=identifier, scope=scope, kind=kind, text=text,
-                              inspections=inspections, inquiry=result["inquiry"])
+        expected = dict(**status, id=identifier, scope=scope, kind=kind, text=text,
+                        inspections=inspections, inquiry=result["inquiry"])
+        if kind == "limit":
+            assert len(replies) == 6 and summary is not None
+            expected["summary"] = summary
+        assert result == expected
         return ticket(result["inquiry"]), contexts
 
     answer = dict(answer="A\u202e\x1b\u200e\u2028\nB")
@@ -90,8 +99,26 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
     selected, = json.loads(inspection["result"])["models"]
     assert selected["model_id"] == model
     offer, _ = ask(offer, "question", [answer], "answer", "AB", [])
-    offer, _ = ask(offer, "inventory", [models]*6, "limit", "", ["list_models"]*6)
+    listed = dict(completed_inspections=6, rejected_replies=0, approval_previews=0,
+                  blocked_previews=0, unresolved=["no_final_reply"])
+    offer, _ = ask(offer, "inventory", [models]*6, "limit", "", ["list_models"]*6, summary=listed)
     forbidden = dict(action="apply_plan", input={})
+    remove = dict(action="plan_remove", input=dict(model_id=model))
+    shrink = dict(action="plan_shrink", input=dict(model_id=model))
+    mixed = dict(completed_inspections=5, rejected_replies=1, approval_previews=1,
+                 blocked_previews=1, unresolved=["no_final_reply", "approval_required", "blocked_previews"])
+    offer, audit = ask(offer, "inventory", [models, remove, forbidden, shrink, models, models],
+                       "limit", "", ["list_models", "plan_remove", "plan_shrink", "list_models", "list_models"],
+                       summary=mixed)
+    first, removal, rejected, sizing, last = audit[-1]["observations"]
+    assert first == last == inspection
+    assert rejected == dict(error="INVALID_RESPONSE")
+    for step, action, blocked in [(removal, "plan_remove", False), (sizing, "plan_shrink", True)]:
+        assert step["action"] == action
+        preview = json.loads(step["result"])
+        assert preview["model_id"] == model and preview["permanent"] is False
+        assert preview["preview_only"] is True and preview["requires_approval"] is True
+        assert preview.get("blocked", False) is blocked
     ask(offer, "inventory", [forbidden]*2, None, "", [])
 
     # Changed local evidence must be caught before sending any prompt.

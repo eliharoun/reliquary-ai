@@ -199,6 +199,10 @@ clears the displayed conversation.
 3. For a question such as “Which saved models fit in 8 GB?”, enable the inventory option and type `INVENTORY 127.0.0.1:11434`. Changing the option clears your previous confirmation. The model can request up to six checks, including a full read of a saved file. The service can receive model and drive identifiers, sizes, fit estimates and change previews.
 4. Choose **Send question**. Check the list of inspections below the reply. Treat the answer as advice. The model cannot approve or apply any changes.
 
+If the model uses all six steps without answering, **How the six steps were used** shows how many checks finished and how many replies Reliquary rejected. A preview can count as a completed check even if the proposed change is blocked or needs approval. No change has been applied.
+
+Choose **Ask again** to start fresh after any result. If Ollama asked for clarification, include the details in your new question. Each question starts blank with inventory access off. For example, try “Does my saved Qwen model fit in 8 GB?” and enable inventory access for that question.
+
 Reliquary AI keeps the exchange out of chat history. Ollama may retain or forward what it receives. Stopping the request cannot recall a question or data already sent. Opening a chat or managing memory from the result requires a fresh decision. A new chat starts without the question and answer.
 
 ### Ask from the terminal

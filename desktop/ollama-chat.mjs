@@ -84,13 +84,25 @@ export function ollamaAskValid(text) {
     Array.from(text).length <= 2000
 }
 
+function askSummaryMatches(summary, completed) {
+  if (!summary || Object.keys(summary).length !== 5 || summary.completed_inspections !== completed) return false
+  const {rejected_replies:rejected, approval_previews:approval, blocked_previews:blocked, unresolved} = summary
+  if (![rejected,approval,blocked].every(n => Number.isSafeInteger(n) && n >= 0) ||
+    rejected > 1 || completed + rejected !== 6 || approval + blocked > completed) return false
+  const expected = ['no_final_reply']
+  if (approval) expected.push('approval_required')
+  if (blocked) expected.push('blocked_previews')
+  return Array.isArray(unresolved) && unresolved.length === expected.length &&
+    expected.every((reason,i) => unresolved[i] === reason)
+}
+
 export function ollamaAskMatches(data, fields) {
-  return renewedOllamaReview(data, fields) && Object.keys(data).length === 10 &&
-    data.scope === fields.scope && ollamaAskPhrase(fields.scope) !== null &&
-    (data.kind === 'limit' ? data.text === '' :
-      ['answer','question'].includes(data.kind) && ollamaAskValid(data.text)) &&
-    Array.isArray(data.inspections) && data.inspections.length <= (fields.scope === 'inventory' ? 6 : 0) &&
-    data.inspections.every(a => typeof a === 'string' && Object.hasOwn(askLabels,a))
+  if (!renewedOllamaReview(data, fields) || data.scope !== fields.scope || !ollamaAskPhrase(fields.scope) ||
+    !Array.isArray(data.inspections) || data.inspections.length > (fields.scope === 'inventory' ? 6 : 0) ||
+    !data.inspections.every(a => typeof a === 'string' && Object.hasOwn(askLabels,a))) return false
+  if (data.kind === 'limit') return Object.keys(data).length === 11 && data.text === '' &&
+    askSummaryMatches(data.summary, data.inspections.length)
+  return Object.keys(data).length === 10 && ['answer','question'].includes(data.kind) && ollamaAskValid(data.text)
 }
 
 // Escape stops either pending provider request via the dialog's dismiss handler.
@@ -259,6 +271,15 @@ function ollamaAskReview(model, candidate, context, inquiry, cancel) {
   back.focus({preventScroll:true})
 }
 
+function ollamaAskSummary(summary) {
+  return el('section', 'workItem ollamaAskSummary', el('h3', '', w.askSummaryTitle),
+    fact(w.askCompleted, summary.completed_inspections), fact(w.askRejected, summary.rejected_replies),
+    fact(w.askApproval, summary.approval_previews), fact(w.askBlocked, summary.blocked_previews),
+    summary.approval_previews ? el('p', '', w.askReviewPreview) : null,
+    summary.blocked_previews ? el('p', '', w.askBlockedPreview) : null,
+    el('p', '', w.askNarrow))
+}
+
 function ollamaAskResult(model, candidate, context, result, cancel) {
   reviewing = true
   const next = result.inquiry
@@ -268,7 +289,8 @@ function ollamaAskResult(model, candidate, context, result, cancel) {
     result.kind === 'limit' ? w.ollamaAsk : w.ollamaAskAnswer
   const inspections = result.inspections.map(a => el('li', 'ollamaAskInspection', w[askLabels[a]]))
   const panel = el('div', 'ollamaAskResult', modelInfo(model), fact(w.providerAddress, next.address),
-    el('section', 'workItem', answer, el('p', 'muted', w.ollamaAskAdvisory)),
+    el('section', 'workItem', answer, result.kind === 'limit' ? ollamaAskSummary(result.summary)
+      : el('p', 'muted', w.ollamaAskAdvisory)),
     el('section', 'workItem', el('h3', '', w.ollamaAskChecks),
       inspections.length ? el('ol', '', ...inspections) : el('p', 'muted', w.ollamaAskNone)))
   // A dismissed native dialog otherwise retains its contents while hidden.
@@ -283,6 +305,7 @@ function ollamaAskResult(model, candidate, context, result, cancel) {
   }
   dialog.addEventListener('close', clear, {once:true})
   sheet(title, panel, actions(close(),
+    button(w.ollamaAskAgain, () => proceed(ollamaAskReview), 'ollamaAskAgain'),
     button(w.ollamaManage, () => proceed(ollamaMemoryReview), 'ollamaMemoryManage'),
     button(w.ollamaChatTitle, () => proceed(ollamaChatReview), 'ollamaChat')))
 }

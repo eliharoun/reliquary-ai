@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.4 • Explain the six-step Ask limit and reset consent for another question · 29 December 2026
+
+D626 updates the shared helper summary, Mac worker and screen, English messages, tests and guides. The mixed scripted run recorded five inspections and one rejected request including a removal preview and a blocked shrink preview. The signed local provider with generated weights passed Ask again, Chrome, terminal and native chat checks. Clippy caught unchecked test slices and passed after correction. Storage pressure stopped gallery cache and recovery checks and a workspace import test failed before the expected file swap. Removed unused generated compiler artifacts and reran sequentially with the reserve unchanged. Native gallery and the import test passed, locked workspace passed 472 with 45 ignored. All 59 Node tests, formatting, policy, schemas, language, dependency checks and diff checks exited 0. No third-party generation, hosted CI or gate claims.
+
 ## 4.4 • Ask a verified loaded Ollama import from the Mac gallery · 29 December 2026
 
 D625 adds Ask Ollama to provider and load results in the Apple silicon gallery, updates the action, worker, native bridge, English controls, guides and tests. Signed Ollama with generated weights passed the ordinary question, fresh chat and unload sequence. The full native suite passed with scripted inventory, literal markup, chat and memory. Worker tests passed scope, replay, changed inputs, service mismatch, refusal of apply, six-step limit and no mutation. Live Chrome and CLI checks, both local ask provider contracts, 58 Node tests, formatting, Clippy, cargo-deny, policy, schemas, language and diff checks exited 0. Locked workspace passed 472 with 45 ignored. Live inventory reasoning, representative third-party weights, hosted CI and gates remain pending.

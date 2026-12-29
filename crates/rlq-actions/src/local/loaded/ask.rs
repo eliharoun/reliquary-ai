@@ -78,6 +78,7 @@ impl DesktopLoaded {
             },
             &mut inspections,
         )?;
+        let limited = answer.is_none();
         let (kind, text) = match answer {
             Some(Reply::Answer { answer }) => ("answer", answer),
             Some(Reply::Question { question }) => ("question", question),
@@ -99,9 +100,16 @@ impl DesktopLoaded {
         rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
         self.id = Uuid::now_v7().to_string();
         self.created = Instant::now();
-        let report = json!({"id":id,"vault_id":drive,"model_id":model,
+        let mut report = json!({"id":id,"vault_id":drive,"model_id":model,
             "context":self.context,"history":false,"scope":scope,"kind":kind,
             "text":text,"inspections":names,"inquiry":{"id":self.id,"address":self.address()}});
+        if limited {
+            let (summary, _) = crate::brain::limit_guidance(&inspections)?;
+            report
+                .as_object_mut()
+                .ok_or(Fault::Invalid)?
+                .insert("summary".into(), summary);
+        }
         Ok((self, report))
     }
 }

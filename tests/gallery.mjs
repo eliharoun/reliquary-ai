@@ -1028,7 +1028,7 @@ test('Ask binds a fresh review to one scope and rejects added capabilities or hi
   const valid = (change, request=fields) => ollamaAskMatches({...base,...change},request)
   assert.ok(valid({}))
   assert.ok(valid({kind:'question'}))
-  assert.ok(valid({kind:'limit',text:''}))
+  assert.equal(valid({kind:'limit',text:''}),false)
   for (const change of [{history:true},{vault_id:'wrong'},{model_id:'wrong'},{context:513},{id:inquiry.id},
     {inquiry:{...inquiry,id}},{inquiry:{...inquiry,address:'127.0.0.1:1234'}},{inquiry:{...inquiry,token:'x'}},
     {execution:false},{prompt:'secret'},{kind:'limit'},{kind:'action'},{text:''},{text:' '},{text:'a\nb'},
@@ -1042,6 +1042,35 @@ test('Ask binds a fresh review to one scope and rejects added capabilities or hi
     assert.equal(valid({scope,inspections},request),false)
   assert.equal(valid({scope:'all'},{...fields,scope:'all'}),false)
   assert.equal(ollamaAskMatches(null,fields),false)
+})
+
+test('Ask limits account for every step and only display consistent host summaries', () => {
+  const id = '0193a000-1111-7000-8000-1111ccdd1234'
+  const inquiry = {id:id.replace('1234','abcd'),address:'127.0.0.1:11434'}
+  const fields = {drive:'vault',model:'model',id,context:512,scope:'inventory'}
+  const summary = {completed_inspections:5,rejected_replies:1,approval_previews:1,blocked_previews:1,
+    unresolved:['no_final_reply','approval_required','blocked_previews']}
+  const result = {id,inquiry,vault_id:'vault',model_id:'model',history:false,context:512,scope:'inventory',
+    kind:'limit',text:'',inspections:['list_drives','list_models','plan_remove','plan_shrink','check_fit'],summary}
+  const valid = (patch,change={}) => ollamaAskMatches({...result,summary:{...summary,...patch},...change},fields)
+  assert.ok(valid({}))
+  assert.ok(valid({rejected_replies:0,completed_inspections:6},{inspections:[...result.inspections,'plan_set']}))
+  assert.ok(valid({approval_previews:0,unresolved:['no_final_reply','blocked_previews']}))
+  assert.ok(valid({blocked_previews:0,unresolved:['no_final_reply','approval_required']}))
+  assert.ok(valid({approval_previews:0,blocked_previews:0,unresolved:['no_final_reply']}))
+  const {summary:ignored,...missing} = result
+  assert.equal(ollamaAskMatches(missing,fields),false)
+  for (const change of [{kind:'question',text:'why?'},{kind:'answer',text:'yes'},{text:'extra'},{summary:null},
+    {next:['command']},{inspections:[...result.inspections,'list_models']}]) assert.equal(valid({},change),false)
+  assert.equal(valid({completed_inspections:4,rejected_replies:2},{inspections:result.inspections.slice(1)}),false)
+  for (const patch of [{completed_inspections:6},{rejected_replies:0},{rejected_replies:true},
+    {approval_previews:5},{blocked_previews:-1},{approval_previews:1.5},{approval_previews:'1'},
+    {approval_previews:0},{blocked_previews:0},{next:['command']},{unresolved:null},{unresolved:[]},
+    {unresolved:['no_final_reply','blocked_previews','approval_required']},
+    {unresolved:['no_final_reply','approval_required','approval_required']},
+    {unresolved:['no_final_reply','approval_required','run_command']},
+    {unresolved:['no_final_reply']},{unresolved:[...summary.unresolved,'untrusted']}])
+    assert.equal(valid(patch),false)
 })
 
 test('ending a chat consumes its current ticket and issues only a fresh memory review', () => {

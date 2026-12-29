@@ -509,7 +509,22 @@ func smoke(_ host: Host) {
         }
         click('.ollamaAskSend')
         await wait(()=>one('.ollamaAskResult')||one('.ollamaAskError'))
-        if(one('.ollamaAskText')?.textContent!==(inspect?'<b>only text</b>':'A')||one('.ollamaAskText b')||
+        if(inspect&&(!one('.ollamaAskSummary')||document.querySelectorAll('.ollamaAskInspection').length!==6))
+          throw Error('missing step limit details')
+        if(!inspect&&one('.ollamaAskText')?.textContent!=='A')throw Error('missing initial answer')
+        const earlier=one('.ollamaAskResult')
+        click('.ollamaAskAgain')
+        await wait(()=>one('.ollamaAskReview'))
+        if(earlier.textContent||document.activeElement!==one('.ollamaAskCancel')||
+          one('.ollamaAskInventory').checked||one('.ollamaAskConfirmation').value||
+          one('.ollamaAskPrompt').value||!one('.ollamaAskSend').disabled)
+          throw Error('new question retained the earlier exchange or consent')
+        enter('.ollamaAskPrompt','another question')
+        if(inspect)click('.ollamaAskInventory')
+        enter('.ollamaAskConfirmation',(inspect?'INVENTORY ':'ASK ')+address)
+        click('.ollamaAskSend')
+        await wait(()=>one('.ollamaAskResult')||one('.ollamaAskError'))
+        if(one('.ollamaAskSummary')||one('.ollamaAskText')?.textContent!==(inspect?'<b>only text</b>':'A')||one('.ollamaAskText b')||
           document.querySelectorAll('.ollamaAskInspection').length!==(inspect?1:0)||!one('.ollamaMemoryManage'))
           throw Error('unexpected Ask result')
       }
@@ -544,7 +559,7 @@ func smoke(_ host: Host) {
         host.process.waitUntilExit()
         guard host.process.terminationStatus == 0, picks == 2,
           observedOperations == ["list", "discoverfolder", "providercheck", "cancel",
-            "discoverfolder", "providercheck", "ollamamemory", "ollamaask",
+            "discoverfolder", "providercheck", "ollamamemory", "ollamaask", "ollamaask",
             "ollamachat", "ollamaturn", "ollamaend", "ollamamemory", "cancel"]
         else { print(observedOperations); exit(10) }
         print("Ollama load, private turn, end and separate unload consent passed")
