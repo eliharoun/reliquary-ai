@@ -116,7 +116,7 @@ mod prepare;
 #[cfg(target_os = "linux")]
 use namespace::native::Boundary;
 #[cfg(feature = "gateway-http")]
-pub use prepare::{OfflineDiagnostic, ReviewedDiagnostic};
+pub use prepare::{ClientLaunch, OfflineDiagnostic, ReviewedClient, ReviewedDiagnostic};
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "gateway-http"))]
 mod ollama;

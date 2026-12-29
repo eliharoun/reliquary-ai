@@ -127,6 +127,7 @@ fn no_credit_for_ambiguous_or_incomplete_tokens() {
 #[test]
 #[ignore = "requires disposable TLS Hub, fixture CLI, Python cryptography and clang"]
 fn signed_generation_handoff() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::gateway::TextClient;
     use rlq_vault::{disk, layout::Vault};
     use std::{fs, path::Path};
     let tmp = std::env::temp_dir().canonicalize()?;
@@ -296,6 +297,58 @@ print(key,cache)
     let session_dir = Directory::absolute(&short)?.mkdir(&session_name)?;
     session_dir.mkdir("work")?;
     session_dir.mkdir("keys")?;
+    // Binding a client prepares one text route. It does not start a
+    // listener, issue an access file or run any of the fixture programs.
+    let before_clients = home.entries()?;
+    let session_entries = session_dir.entries()?;
+    let mut stale_clients = Vec::new();
+    for (protocol, route) in [
+        (TextClient::Codex, "/v1/responses"),
+        (TextClient::ClaudeCode, "/v1/messages"),
+    ] {
+        let port = 8642;
+        assert!(ReviewedClient::review(select()?.0, &state, version, key, protocol, port).is_err());
+        let client = |inputs, port, release| {
+            ReviewedClient::fixture(inputs, &state, version, key, protocol, port, release)
+        };
+        assert!(client(select()?.0, 0, approve(server.clone())).is_err());
+        assert!(client(select()?.0, port, approve("0".repeat(64))).is_err());
+        let wrong_manifest = owner_release::Approved::fixture_metal(
+            signer.clone(),
+            "0".repeat(64),
+            source.clone(),
+            server.clone(),
+            "a".repeat(40),
+        );
+        assert!(client(select()?.0, port, wrong_manifest).is_err());
+        let reviewed_client = client(select()?.0, port, approve(server.clone()))?;
+        reviewed_client.verify()?;
+        let runtime = reviewed_client.candidate();
+        assert!(runtime.pinned && runtime.cache_verified && runtime.local_space_sufficient);
+        assert_eq!(runtime.version, version);
+        assert_eq!(runtime.signer, signer);
+        assert_eq!(runtime.manifest_sha256, manifest);
+        assert_eq!(runtime.source_manifest_sha256, source);
+        assert_eq!(runtime.server_sha256, server);
+        assert_eq!(home.entries()?, before_clients);
+        let launch = reviewed_client.bind(&session)?.into_launch();
+        assert!(launch.application_offline);
+        assert_eq!(launch.routes, [route]);
+        assert_eq!(launch.payload, payload);
+        launch
+            .prepared
+            .as_ref()
+            .ok_or("client preparation")?
+            .verify(&launch)?;
+        assert_eq!(home.entries()?, before_clients);
+        assert_eq!(session_dir.entries()?, session_entries);
+        for leaf in ["keys", "work"] {
+            assert!(session_dir.child(leaf)?.entries()?.is_empty());
+        }
+        let pending = client(select()?.0, port, approve(server.clone()))?;
+        pending.verify()?;
+        stale_clients.push(pending);
+    }
     let mut spec = decision.bind(&session)?.into_launch();
     assert!(spec.application_offline && spec.routes == [ROUTE]);
     assert_eq!(spec.payload, payload);
@@ -357,6 +410,11 @@ print(key,cache)
     assert!(binding.verify(&spec).is_err());
     assert!(stale_review.verify().is_err());
     assert!(stale_review.bind(&session).is_err());
+    for client in stale_clients {
+        assert!(client.verify().is_err());
+        assert!(client.bind(&session).is_err());
+    }
+    assert_eq!(session_dir.entries()?, session_entries);
     assert!(session_dir.child("work")?.entries()?.is_empty());
     assert!(session_dir.child("keys")?.entries()?.is_empty());
     fs::remove_dir_all(&session)?;

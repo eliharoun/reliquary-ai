@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.3 • Bind a dedicated client watcher to independent release and protocol approvals · 29 December 2026
+
+D650 adds watcher preparation, client-specific pins, bounded notification, runtime documentation and tests. Workspace passed 528 with 57 ignored. Explicit signed fixture handoff, consent binding and all 27 loopback checks passed including cleanup on broken notification. Formatting, Clippy, dependency, policy, schema, language and diff checks exited 0. Tests exercised review with inert signed material and delivery with a synthetic child separately. No qualified bundled runtime was executed. The shared serving consent action, parent handoff, multi-watcher orchestration and live client qualification remain pending.
+
 ## 4.3 • Route signed text clients through the model scheduler · 29 December 2026
 
 D649 updates gateway authorization, scheduled delivery, watcher session restrictions, client fixtures, tests and runtime notes. Signed Codex 0.138.0 and Claude Code 2.1.358 streamed synthetic replies in isolated profiles. All 27 explicit socket checks passed, including rejection and retirement on wrong-model Messages. A separate live test with two generated models and sandboxed Ollama passed with a queued client and verified exits. Workspace passed 527 with 57 ignored. Formatting, Clippy, dependency, policy, schema, language and diff checks exited 0. Live client inference and production switching remain pending.
@@ -1329,7 +1333,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-### Engineering review through D649
+### Engineering review through D650
 
 All four acceptance gates remain open. The following describes the local development branch. See [ordered tasks](BUILD.md) and [qualification cases](ACCEPTANCE.md) for the full requirements.
 

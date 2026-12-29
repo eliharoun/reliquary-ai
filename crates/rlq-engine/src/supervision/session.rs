@@ -91,7 +91,7 @@ impl Session {
             .map_err(|_| io::ErrorKind::PermissionDenied)?;
         Ok(None)
     }
-    async fn serve(&self) -> io::Result<SessionEnd> {
+    async fn serve(&self, ready: impl Future<Output = io::Result<()>>) -> io::Result<SessionEnd> {
         let routes = self
             .job
             .scope
@@ -100,7 +100,7 @@ impl Session {
             .map(String::as_str)
             .collect::<Vec<_>>();
         let generation = tokio::sync::Semaphore::new(1);
-        let serving = crate::gateway::http::connections(|| async {
+        let connections = crate::gateway::http::connections(|| async {
             // One request per connection. Hold the permit through backpressure.
             let permit = std::sync::OnceLock::new();
             self.listener
@@ -124,6 +124,17 @@ impl Session {
         // Keep a single periodic inspection alive across control ticks, even
         // while a stream is backpressured or no requests arrive. Dropping the
         // session cancels the inspector along with every connection.
+        let serving = async {
+            // A stalled owner must never disable control or mapping checks.
+            // Accept no request until the private announcement succeeds.
+            timeout(Duration::from_secs(2), ready)
+                .await
+                .map_err(|_| io::ErrorKind::TimedOut)??;
+            if self.ended()?.is_some() {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            connections.await
+        };
         let monitor = self.job.monitor_mappings();
         let mut serving = std::pin::pin!(futures_util::future::try_join(monitor, serving));
         loop {
@@ -139,8 +150,25 @@ impl Session {
             }
         }
     }
-    pub async fn run(mut self) -> io::Result<SessionEnd> {
-        let result = self.serve().await;
+    pub async fn run(self) -> io::Result<SessionEnd> {
+        self.run_after(async { Ok(()) }).await
+    }
+
+    pub(super) async fn announce_and_run(
+        self,
+        file: PathBuf,
+        notify: impl AsyncFnOnce(SocketAddrV4, PathBuf) -> io::Result<()>,
+    ) -> io::Result<SessionEnd> {
+        let address = self.address();
+        self.run_after(async move { notify(address, file).await })
+            .await
+    }
+
+    async fn run_after(
+        mut self,
+        ready: impl Future<Output = io::Result<()>>,
+    ) -> io::Result<SessionEnd> {
+        let result = self.serve(ready).await;
         self.listener.gateway.revoke();
         drop(self.listener);
         let mut job = Arc::try_unwrap(self.job).map_err(|_| io::ErrorKind::ResourceBusy)?;

@@ -523,6 +523,31 @@ loss, cancellation during startup, retained work and retries after timeout.
 No CLI execution is enabled by this interface. The production supervisor must still verify installation,
 model inputs, backend, isolation and process lifetime.
 
+### Dedicated client watcher on Unix
+
+`ReviewedClient::review` takes selected inputs, a private profile, an exact
+release and key, a text client and a nonzero port. The release must pass
+the native qualification check and have one separate approval for that
+protocol with all the same pins. Neither table currently grants production
+access. A diagnostic review cannot be converted into a client launch.
+
+After separate owner consent, binding consumes the review and checks the
+original profile, pinned model, cache and empty workspace again. The watcher
+fixes one internal route and spawns the isolated runtime before creating the
+async event loop. It reopens the original vault and requires authenticated
+readiness, enforced isolation and the retained model and code checks before
+issuing a private gateway file.
+
+The owner callback must send only the loopback address and private file
+location on an authenticated local channel. Keep it nonblocking. The watcher
+monitors cancellation, access and image mappings while waiting up to two
+seconds for notification. It accepts requests only after success. Failure
+revokes the file, closes the listener and stops the child.
+
+This engine interface does not supply owner consent, start a client, or
+orchestrate multiple watcher processes. The CLI and Mac app remain in preview
+until those integrations and release qualification are complete.
+
 ### Watcher readiness on Unix
 
 The dedicated Unix watcher reviews an offline chat diagnostic with

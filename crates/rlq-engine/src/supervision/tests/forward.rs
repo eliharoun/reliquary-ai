@@ -242,12 +242,31 @@ pub(super) async fn session(mut job: Job) -> Test {
     if unmapped {
         job.assets.require_unmapped_fixture();
     }
+    let handoff = root.join("handoff").exists();
+    if handoff {
+        job.scope.routes = vec!["/v1/responses".into()];
+    }
     let engine_key = job.credential.as_ref().ok_or("credential")?.key.clone();
     let (gateway, file) =
         Session::bind(job, 0, &root.join("profile"), &root.join("vault"), vault).await?;
     let address = gateway.address();
     let key = Zeroizing::new(fs::read_to_string(&file)?);
     assert!(key.as_str() != engine_key.as_str());
+    if handoff {
+        let gateway = gateway.for_client(crate::gateway::TextClient::Codex)?;
+        let failed = gateway
+            .announce_and_run(file.clone(), async |endpoint, path| {
+                assert_eq!(endpoint, address);
+                assert_eq!(path, file);
+                assert!(file.try_exists()?);
+                Err(io::ErrorKind::BrokenPipe.into())
+            })
+            .await;
+        assert!(matches!(failed, Err(e) if e.kind() == io::ErrorKind::BrokenPipe));
+        assert!(!file.try_exists()?);
+        assert!(TcpStream::connect(address).await.is_err());
+        return Ok(());
+    }
     if unmapped {
         // No authenticated request triggers another preflight.
         let _stalled = TcpStream::connect(address).await?;
@@ -359,7 +378,15 @@ pub(super) async fn session(mut job: Job) -> Test {
         }
         Ok::<_, Box<dyn std::error::Error>>(())
     };
-    let (result, served) = futures_util::future::join(client, gateway.run()).await;
+    let announced = std::cell::Cell::new(false);
+    let serving = gateway.announce_and_run(file.clone(), async |endpoint, location| {
+        assert_eq!(endpoint, address);
+        assert_eq!(location, file);
+        assert!(!announced.replace(true));
+        Ok(())
+    });
+    let (result, served) = futures_util::future::join(client, serving).await;
+    assert!(announced.get());
     result?;
     assert_eq!(served?, SessionEnd::Revoked);
     assert!(TcpStream::connect(address).await.is_err());

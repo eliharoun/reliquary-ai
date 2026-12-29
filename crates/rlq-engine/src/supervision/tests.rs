@@ -576,6 +576,7 @@ fn socket_policy_supervised_gateway() -> Test {
     run_cases(&[
         ("rekey", "rekey"),
         ("foreign", "session"),
+        ("handoff", "session"),
         ("session", "session"),
         ("unlisted", "session"),
         ("unmapped", "session"),
@@ -621,7 +622,7 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
         if !matches!(mode, "cancel" | "crash") {
             dir.put_new(mode, b"flag")?;
         }
-        if matches!(mode, "foreign" | "unmapped" | "unlisted") {
+        if matches!(mode, "foreign" | "unmapped" | "unlisted" | "handoff") {
             dir.put_new("session", b"flag")?;
         }
         if mode == "crash" {
@@ -738,6 +739,7 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
                     | "rebind"
                     | "rekey"
                     | "foreign"
+                    | "handoff"
                     | "session"
                     | "unlisted"
                     | "unmapped"
@@ -750,8 +752,8 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
         } else {
             assert_eq!(stopped, expected);
             match mode {
-                "health" | "session" | "foreign" | "unmapped" | "unlisted" | "stalled"
-                | "partial_body" | "redirect" | "bad200" | "bad503" => {
+                "health" | "session" | "foreign" | "handoff" | "unmapped" | "unlisted"
+                | "stalled" | "partial_body" | "redirect" | "bad200" | "bad503" => {
                     assert!(!socket.try_exists()?, "left socket for {mode}")
                 }
                 "impostor" | "rebind" => {

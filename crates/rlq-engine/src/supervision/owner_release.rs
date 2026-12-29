@@ -1,12 +1,15 @@
 //! Independent owner input. Never deserialize this from a candidate,
 //! portable records, the model, or the cache.
 use super::valid_key;
+#[cfg(feature = "gateway-http")]
+use crate::gateway::TextClient;
 use crate::{
     isolation::Method,
     release::{Candidate, Qualification},
 };
 use std::io;
 
+#[derive(PartialEq, Eq)]
 pub(super) struct Approved {
     version: String,
     commit: String,
@@ -17,6 +20,53 @@ pub(super) struct Approved {
     source: String,
     server: String,
     method: Method,
+}
+
+#[cfg(feature = "gateway-http")]
+impl Approved {
+    // A release qualified for diagnostics still needs independent approval
+    // for each client protocol. Never derive these rows from qualified().
+    fn clients() -> impl Iterator<Item = (TextClient, Self)> {
+        std::iter::empty()
+    }
+
+    pub(super) fn for_client(
+        version: &str,
+        target: &str,
+        method: &Method,
+        client: TextClient,
+    ) -> io::Result<Self> {
+        Self::for_host(version, target, method, false)?.require_client(
+            (std::env::consts::OS, std::env::consts::ARCH),
+            client,
+            Self::clients(),
+        )
+    }
+
+    fn require_client(
+        self,
+        host: (&str, &str),
+        client: TextClient,
+        approvals: impl Iterator<Item = (TextClient, Self)>,
+    ) -> io::Result<Self> {
+        if !strict_target(host)
+            .is_some_and(|(target, method)| target == self.target && method == self.method)
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let release = Self::select(
+            approvals.filter_map(|(mode, pin)| (mode == client).then_some(pin)),
+            host,
+            &self.version,
+            &self.target,
+            &self.method,
+            false,
+        )?;
+        if self != release {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(self)
+    }
 }
 
 // Qualification describes the signed release only. It grants no capability.
@@ -265,6 +315,75 @@ fn owner_table_requires_one_exact_independent_release() {
     let mut malformed = Approved::fixture();
     malformed.source.clear();
     assert!(select(vec![Approved::fixture(), malformed]).is_err());
+}
+
+#[cfg(feature = "gateway-http")]
+#[test]
+fn client_requires_one_matching_native_release_for_that_protocol() {
+    use TextClient::{ClaudeCode, Codex};
+    let linux = ("linux", "x86_64");
+    let pin = Approved::fixture;
+    let approved = |client, rows: Vec<(TextClient, Approved)>| {
+        pin().require_client(linux, client, rows.into_iter())
+    };
+    assert!(Approved::clients().next().is_none());
+    for (client, other) in [(Codex, ClaudeCode), (ClaudeCode, Codex)] {
+        assert!(
+            Approved::for_client("v1.2.3", "linux-x64-cpu", &Method::Namespace, client).is_err()
+        );
+        assert!(approved(client, vec![]).is_err());
+        assert!(approved(client, vec![(other, pin())]).is_err());
+        assert!(approved(client, vec![(client, pin()), (client, pin())]).is_err());
+        assert!(
+            approved(client, vec![(other, pin()), (client, pin())])
+                .is_ok_and(|release| release.preflight(&fixture_candidate(), linux, false))
+        );
+        for field in 0..5 {
+            let mut changed = pin();
+            match field {
+                0 => changed.commit = "f".repeat(40),
+                1 => changed.signer = "9".repeat(64),
+                2 => changed.manifest = "9".repeat(64),
+                3 => changed.source = "9".repeat(64),
+                _ => changed.server = "9".repeat(64),
+            }
+            assert!(changed.valid_for(linux, false));
+            assert!(approved(client, vec![(client, changed)]).is_err());
+        }
+    }
+    let gpu = || Approved {
+        target: "linux-x64-cuda".into(),
+        ..pin()
+    };
+    assert!(gpu().valid_for(linux, false));
+    assert!(
+        gpu()
+            .require_client(linux, Codex, std::iter::once((Codex, gpu())))
+            .is_err()
+    );
+    let metal = || {
+        Approved::fixture_metal(
+            "1".repeat(64),
+            "2".repeat(64),
+            "3".repeat(64),
+            "4".repeat(64),
+            "e".repeat(40),
+        )
+    };
+    let mut wrong_team = metal();
+    wrong_team.developer_team = Some("Z9Y8X7W6V5".into());
+    let mac = ("macos", "aarch64");
+    assert!(wrong_team.valid_for(mac, false));
+    assert!(
+        metal()
+            .require_client(mac, ClaudeCode, std::iter::once((ClaudeCode, wrong_team)))
+            .is_err()
+    );
+    assert!(
+        metal()
+            .require_client(mac, ClaudeCode, std::iter::once((ClaudeCode, metal())))
+            .is_ok()
+    );
 }
 
 #[test]

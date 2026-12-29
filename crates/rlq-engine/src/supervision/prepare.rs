@@ -3,6 +3,8 @@
 use super::*;
 use crate::archive::stored::selection::select_files;
 use owner_release::Approved;
+mod client;
+pub use client::{ClientLaunch, ReviewedClient};
 use std::{io::ErrorKind::PermissionDenied as DENY, path::Path};
 
 #[derive(PartialEq, Eq)]
@@ -189,6 +191,12 @@ impl ReviewedDiagnostic {
     /// Consume this review after approval. Require a fresh private session
     /// with empty work and keys directories on both sides of verification.
     pub fn bind(self, session: &Path) -> io::Result<OfflineDiagnostic> {
+        self.prepare(session, generation::ROUTE)
+            .map(OfflineDiagnostic)
+    }
+
+    // Private to the two sealed review paths. Neither public API accepts routes.
+    fn prepare(self, session: &Path, route: &'static str) -> io::Result<Launch> {
         let dirs = SessionDirs::capture(session)?;
         self.verify()?;
         let spec = Launch {
@@ -198,7 +206,7 @@ impl ReviewedDiagnostic {
             #[cfg(all(test, target_os = "linux"))]
             lifecycle_only: false,
             application_offline: true,
-            routes: vec![generation::ROUTE.into()],
+            routes: vec![route.into()],
             inputs: self.inputs,
             code: self.code,
             payload: self.payload,
@@ -211,7 +219,7 @@ impl ReviewedDiagnostic {
             }),
         };
         spec.prepared.as_ref().ok_or(DENY)?.verify(&spec)?;
-        Ok(OfflineDiagnostic(spec))
+        Ok(spec)
     }
 }
 
