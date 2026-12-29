@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.1 • Download signed runtime archives from the Mac gallery · 29 December 2026
+
+D608 adds the worker, Mac controls, guides and CI coverage. Signed loopback fixtures passed fresh and resumed acquisition, renderer contract checks, offline refusal, stale approval, replay and separate installation. CLI fetch, gallery inventory, installation, vault picker, 48 Node tests and the focused HTTPS test passed. Native gallery initially hit the storage reserve during removal. After reclaiming generated compiler objects the full native run passed with the same reserve. Workspace passed 455 with 41 ignored. Builds, formatting, Clippy, schema generation and checks, policy, language, cargo-deny and diff checks passed. No production archive was downloaded or launched. Hosted verification, hardware and gates remain pending.
+
 ## 2.1 • Bind runtime downloads to reviewed records and protected destinations · 29 December 2026
 
 D607 updates engine, actions, vault promotion, runtime guides and transfer tests. Old fixture accepted a disconnected path and a replaced signed input directory. New loopback tests stop on path, permission, marker and identical record changes, including before delivery. The anonymous public metadata check still found v1.2.0 missing all five standard and seventeen extended assets. No runtime qualified. Workspace passed 454 with 41 ignored. Signed fetch, interrupted install and removal matrix, runtime inventory, Mach-O and cache checks, provider review with runtime selection, builds, formatting, Clippy, policy, schema regeneration and comparison, language, cargo-deny and diff checks exited 0. Intel macOS HTTPS actions and Linux x64 and ARM64 engine and vault tests compiled only. Actual publisher, native loader, live inference, hosted CI, hardware and gates remain pending.

@@ -465,7 +465,20 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
   private var emergency = EmergencySelection()
   private var kitFolder: String?
   private var enginePick: (fields: [String: String], folder: String)?
+  private var fetchPick: (fields: [String: String], folder: String, output: String)?
+  private var fetchPrompts: (records: String, output: String)?
   private var ollamaPick: (fields: [String: String], folder: String)?
+  var pickFetch: (String) -> String? = { message in
+    let panel = NSOpenPanel()
+    panel.message = message
+    panel.canChooseFiles = false
+    panel.canChooseDirectories = true
+    panel.canCreateDirectories = false
+    panel.allowsMultipleSelection = false
+    panel.resolvesAliases = false
+    guard panel.runModal() == .OK, let url = panel.url, url.isFileURL else { return nil }
+    return url.path
+  }
   var pick: () -> String? = {
     let panel = NSOpenPanel()
     panel.canChooseFiles = false
@@ -498,10 +511,12 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
   func start() throws {
     struct MenuLabels: Decodable {
       let brand, aboutApp, hideApp, quitApp: String
+      let fetchRecordsPrompt, fetchOutputPrompt: String
     }
     let labels = try JSONDecoder().decode(
       MenuLabels.self, from: Data(contentsOf: asset("locales/en/gallery.json")))
     let brand = labels.brand
+    fetchPrompts = (labels.fetchRecordsPrompt, labels.fetchOutputPrompt)
     let menuBar = NSMenu()
     let appMenu = NSMenu(title: brand)
     menuBar.addItem(withTitle: brand, action: nil, keyEquivalent: "").submenu = appMenu
@@ -567,7 +582,9 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     _ controller: WKUserContentController, didReceive message: WKScriptMessage,
     replyHandler: @escaping (Any?, String?) -> Void
   ) {
-    // A provider store selection is single-use, even across malformed requests.
+    // These selections are single-use, even across malformed requests.
+    let fetch = fetchPick
+    fetchPick = nil
     let store = ollamaPick
     ollamaPick = nil
     if busy, message.frameInfo.isMainFrame, let stop = message.body as? [String: String],
@@ -590,6 +607,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     enginePick = nil
     var pickedPath: String?
     var selectedEngine: [String: String]?
+    var selectedFetch: (fields: [String: String], folder: String, output: String)?
     if op == "diagnostic" {
       // A renderer may only identify a selection for a fresh native review.
       guard Set(request.keys) == ["op", "drive", "model", "version", "key", "context", "inputs", "manifest"],
@@ -607,7 +625,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       }
     }
     let runtimeSigner: String?
-    if ["enginefolder", "repairengine", "removeengine", "cacheengine"].contains(op) || (op == "runcheck" && request["key"] != nil) {
+    if ["enginefolder", "fetchfolders", "repairengine", "removeengine", "cacheengine"].contains(op) || (op == "runcheck" && request["key"] != nil) {
       var fields: Set<String> = ["op", "drive", "key", "version"]
       if op == "runcheck" {
         fields = ["op", "drive", "model", "key"]
@@ -615,6 +633,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         if request["context"] != nil { fields.insert("context") }
       }
       if op == "enginefolder" { fields.insert("selection") }
+      if op == "fetchfolders" { fields.formUnion(["selection", "resume"]) }
       if op == "removeengine" { fields.insert("retention") }
       if op == "cacheengine" { fields.formUnion(["target", "mode"]) }
       guard Set(request.keys) == fields,
@@ -626,8 +645,40 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         return
       }
       let fingerprint = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-      runtimeSigner = op == "enginefolder" ? nil : fingerprint
-      if op == "enginefolder" {
+      runtimeSigner = ["enginefolder", "fetchfolders"].contains(op) ? nil : fingerprint
+      if op == "fetchfolders" {
+        let id = "[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}"
+        func valid(_ field: String, _ pattern: String) -> Bool {
+          guard let text = request[field], text.utf8.count <= 64 else { return false }
+          return text.range(of: "\\A(?:" + pattern + ")\\z", options: .regularExpression) != nil
+        }
+        guard let prompts = fetchPrompts, !prompts.records.isEmpty, !prompts.output.isEmpty,
+          prompts.records != prompts.output, valid("drive", id),
+          request["resume"] == "" || valid("resume", "\\.fetch-" + id + "\\.partial"),
+          valid("selection", "standard|extended|macos-arm64-metal|(?:linux|windows)-(?:x64|arm64)-(?:cpu|vulkan|cuda)"),
+          let version = request["version"], version.hasPrefix("v"), version.utf8.count <= 33
+        else {
+          replyHandler(["error": "INVALID_INPUT"], nil)
+          return
+        }
+        let parts = version.dropFirst().split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts.allSatisfy({ part in
+          guard let value = UInt32(part) else { return false }
+          return String(value) == part
+        }) else {
+          replyHandler(["error": "INVALID_INPUT"], nil)
+          return
+        }
+        busy = true
+        if let records = pickFetch(prompts.records), records.hasPrefix("/"),
+          let output = pickFetch(prompts.output), output.hasPrefix("/")
+        {
+          request["op"] = "fetchengine"
+          selectedFetch = (request, records, output)
+          selectedEngine = ["folder": records, "output": output, "signer": fingerprint]
+        }
+        busy = false
+      } else if op == "enginefolder" {
         busy = true
         let path = pick()
         busy = false
@@ -669,6 +720,13 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         return
       }
       request["folder"] = grant.folder
+    case "fetchengine":
+      guard let fetch, request == fetch.fields else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+      request["folder"] = fetch.folder
+      request["output"] = fetch.output
     case "kitfolder":
       guard request.count == 1 else {
         replyHandler(["error": "INVALID_INPUT"], nil)
@@ -721,10 +779,11 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     default: break
     }
     // Editing a selection also retires any previous worker approval.
-    let edited = ["enginefolder", "kitfolder", "ollamafolder", "emergencyPick", "emergencyRemove", "emergencyReset"].contains(op)
+    let edited = ["enginefolder", "fetchfolders", "kitfolder", "ollamafolder", "emergencyPick", "emergencyRemove", "emergencyReset"].contains(op)
     if edited { request = ["op": "cancel"] }
     let chosenPath = pickedPath
     let chosenEngine = selectedEngine
+    let chosenFetch = selectedFetch
     if op == "openpack" {
       guard request.count == 1, let path = pickPack() else {
         replyHandler(["result": false], nil)
@@ -854,8 +913,11 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
                   let kind = op == "runcheck" ? "check" : "plan"
                   replyHandler(["result": [kind: plan, "signer": runtimeSigner]], nil)
                 } else if edited && response["error"] == nil {
+                  self.fetchPick = chosenFetch
                   if let chosenEngine {
                     replyHandler(["result": chosenEngine], nil)
+                  } else if op == "fetchfolders" {
+                    replyHandler(["result": false], nil)
                   } else if let chosenPath {
                     replyHandler(["result": chosenPath], nil)
                   } else {

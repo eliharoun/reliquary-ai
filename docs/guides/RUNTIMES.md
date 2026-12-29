@@ -178,7 +178,22 @@ offline recovery media even when every model passes verification.
 
 This development workflow needs an eligible **latest stable** release and
 independently signed inventories. The last public check found no eligible
-archives. The command stops when the selected files are unavailable.
+archives. Both interfaces stop when the selected files are unavailable.
+
+### On macOS
+
+1. Open **Drives → Manage → Local runtimes → Download runtime**. Enter the stable version, the publisher’s independently verified public key and the platforms you need.
+2. Choose the signed records folder, then a separate private download location outside your vaults and profile. The app will create a new folder such as `llama-v1.2.3` there.
+3. Check both paths and the signer fingerprint. **Check release** contacts GitHub for the latest release and tag. It sends the requested version and leaves the archives untouched.
+4. Review the commit, file sizes, signed hashes and any missing GitHub checksums. Save the displayed staging folder name if you might need to resume. **Download runtime** rechecks the release, downloads the archives and verifies them against the signed records.
+5. To install offline, choose **Add signed runtime** and select the verified folder. Installation has a separate review. Neither action launches a model.
+
+After an interruption, repeat the same choices and enter the earlier
+`.fetch-….partial` folder name in the optional field before choosing
+folders. Only complete, verified archives can be reused. The old folder
+stays intact.
+
+### At the command line
 
 With a vault selected, provide absolute paths. RECORDS contains
 `source.json` and `source.json.sig`, plus `engine.json` and

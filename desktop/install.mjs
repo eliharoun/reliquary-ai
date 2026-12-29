@@ -1,8 +1,12 @@
-// One picker selection grants one offline review, never a launch.
-function runtimeInstall(d) {
+// Folder selections grant one review. Downloads and local installation are separate.
+function runtimeInstall(d, download = false, defaults = {}) {
+  if (download && offline) return
   const version = el('input', 'rename installVersion')
   const key = el('input', 'rename installKey')
-  for (const input of [version, key]) {
+  const resume = el('input', 'rename fetchResume')
+  version.value = defaults.version || ''
+  key.value = defaults.key || ''
+  for (const input of [version, key, resume]) {
     input.autocomplete = 'off'
     input.spellcheck = false
   }
@@ -13,6 +17,7 @@ function runtimeInstall(d) {
     option.value = id
     select.append(option)
   }
+  select.value = defaults.selection || 'standard'
   const selected = el('p', 'muted')
   select.onchange = () => { selected.textContent = installTargets(select.value).join(' · ') }
   select.onchange()
@@ -23,23 +28,32 @@ function runtimeInstall(d) {
     error.textContent = message
     field.focus()
   }
-  for (const field of [key, version, select]) field.oninput = () => {
+  for (const field of [key, version, select, resume]) field.oninput = () => {
     field.removeAttribute('aria-invalid')
     error.textContent = ''
   }
-  const show = () => sheet(w.installRuntime, fact(w.drive, driveInfo(d)),
-    el('p', '', w.installScope),
+  const show = () => sheet(download ? w.fetchRuntime : w.installRuntime, fact(w.drive, driveInfo(d)),
+    el('p', '', download ? w.fetchScope : w.installScope),
+    defaults.folder ? fact(w.source, defaults.folder) : null,
     el('label', '', w.installRelease, version),
     el('label', '', w.installSelection, select), selected,
-    el('label', '', w.runtimeKey, key), el('p', 'muted', w.installKeyHint),
+    el('label', '', w.runtimeKey, key), el('p', 'muted', download ? w.fetchKeyHint : w.installKeyHint),
+    download ? el('label', '', w.fetchResume, resume) : null,
+    download ? el('p', 'muted', w.fetchResumeHint) : null,
     error, actions(close(), choose))
-  const choose = primary(w.chooseRuntime, async () => {
+  const choose = primary(download ? w.chooseFetch : w.chooseRuntime, async () => {
+    if (busy || !choose.isConnected || (download && offline)) return
     const tag = version.value.trim()
     if (!stableRuntime(tag) || tag.slice(1).split('.').some((n) => Number(n) > 4294967295))
       return invalid(version, w.installVersionInvalid)
     const publicKey = kitPublicKey(key.value)
     if (!publicKey) return invalid(key, w.kitKeyInvalid)
     const requestFields = { drive: d.id, version: tag, key: publicKey, selection: select.value }
+    if (download) {
+      const prior = resume.value.trim()
+      if (prior && !fetchPartial(prior)) return invalid(resume, w.fetchResumeInvalid)
+      return runtimeFetchFolders(d, {...requestFields, resume:prior}, show)
+    }
     const pick = await request('enginefolder', requestFields, null)
     if (!pick) return
     const plan = await request('addengine', requestFields, w.installChecking, (reply) => {
@@ -53,8 +67,87 @@ function runtimeInstall(d) {
     }
     runtimeInstallReview(d, plan, pick.folder, publicKey, show)
   })
-  choose.classList.add('chooseRuntime')
+  choose.classList.add(download ? 'chooseFetch' : 'chooseRuntime')
   show()
+}
+
+async function runtimeFetchFolders(d, fields, edit) {
+  const pick = await request('fetchfolders', fields, null)
+  if (pick === undefined || pick === false) return
+  const reject = async () => {
+    reviewing = false
+    await request('cancel', {}, null)
+    problem('PLAN_CHANGED')
+  }
+  if (offline || typeof pick?.folder !== 'string' || !pick.folder.startsWith('/') ||
+    typeof pick.output !== 'string' || !pick.output.startsWith('/') || !runtimeDigest(pick.signer)) return reject()
+  const cancel = cls => button(w.cancel, async () => {
+    if (busy || !reviewing) return
+    reviewing = false
+    if (await request('cancel', {}, null) !== undefined) edit()
+  }, cls)
+  const check = primary(w.confirmFetchOnline, async () => {
+    if (busy || !reviewing || !check.isConnected || offline) return
+    reviewing = false
+    const plan = await request('fetchengine', fields, w.runtimeContact, edit)
+    if (plan === undefined) return
+    if (offline || !fetchMatches(plan, {...fields, output:pick.output, signer:pick.signer}) ||
+      plan.version !== 1 || !savedID(plan.plan_id) || !runtimeDigest(plan.plan_hash) ||
+      !Number.isSafeInteger(plan.created_at) || plan.expires_at !== plan.created_at + 1800)
+      return reject()
+    runtimeFetchReview(d, plan, fields, pick.folder, cancel('cancelFetch'), edit)
+  })
+  check.classList.add('confirmFetchOnline')
+  reviewing = true
+  sheet(w.fetchReviewOnline, fact(w.drive, driveInfo(d)), fact(w.fetchRecords, pick.folder),
+    fact(w.destination, fetchDestination(pick.output, fields.version)),
+    fact(w.runtimeTag, fields.version), fact(w.installSelection, installTargets(fields.selection).join(' · ')),
+    fact(w.installSigner, pick.signer), fields.resume ? fact(w.fetchPrior, fields.resume) : null,
+    el('p', '', w.fetchDisclosure), actions(cancel('cancelFetchOnline'), check))
+}
+
+function runtimeFetchReview(d, p, fields, folder, cancel, edit) {
+  const i = p.input
+  const reused = new Set(i.reused_archives)
+  const archives = p.files.filter(file => /\.(tar\.gz|zip)$/.test(file.path))
+  const copied = archives.reduce((total, file) => total + (reused.has(file.path) ? file.size : 0), 0)
+  const stage = '.fetch-' + p.plan_id + '.partial'
+  const approve = primary(w.fetchRuntime, async () => {
+    if (busy || offline || !reviewing || !approve.isConnected || Date.now() >= p.expires_at * 1000) return
+    reviewing = false
+    approve.disabled = true
+    sequence = -1
+    operation = {id:p.plan_id, online:true, summary:el('div', '',
+      fact(w.destination, p.destination), fact(w.installStage, stage))}
+    const out = await request('approve', {hash:p.plan_hash, confirmation:i.signer}, w.downloading, edit)
+    operation = null
+    if (out === undefined) return
+    if (out?.operation_id !== p.plan_id || out.vault_id !== d.id || out.reused_bytes !== copied ||
+      out.model_id !== null || Object.keys(out).some(key => !['operation_id','vault_id','model_id','reused_bytes'].includes(key)))
+      return problem('CHECK_INCOMPLETE')
+    const add = primary(w.installRuntime, () => runtimeInstall(d, false, {...fields, folder:p.destination}))
+    add.classList.add('addFetched')
+    sheet(w.fetchRuntime, el('div', 'runtimeFetched', success(w.runtimeFetched)),
+      fact(w.destination, p.destination), fact(w.runtimeTag, i.version), fact(w.receipt, out.operation_id),
+      el('p', '', w.fetchNext), actions(close(), add))
+  })
+  approve.classList.add('approveFetch')
+  reviewing = true
+  sheet(w.fetchReview, fact(w.drive, driveInfo(d)), fact(w.fetchRecords, folder), fact(w.destination, p.destination),
+    fact(w.runtimeTag, i.version), fact(w.runtimeCommit, i.commit),
+    i.annotation ? fact(w.runtimeAnnotation, i.annotation) : null,
+    fact(w.runtimeKey, fields.key), fact(w.installSigner, i.signer),
+    fact(w.downloadSize, bytes(p.download_bytes)), fact(w.installCopy, bytes(p.copy_bytes)),
+    fact(w.peak, bytes(p.peak_bytes)), fact(w.available, bytes(p.free_bytes)), el('p', 'muted', w.reserve),
+    i.resume_from ? fact(w.fetchPrior, i.resume_from) : null, fact(w.installStage, stage),
+    el('p', '', w.fetchOrigins), warning(w.fetchDigestWarning),
+    ...archives.map(file => el('section', 'workItem fetchArchive',
+      fact(reused.has(file.path) ? w.fetchReused : w.fetchArchive, file.path),
+      fact(w.kitArchive, bytes(file.size)), fact(w.kitHash, file.sha256),
+      i.missing_digests.includes(file.path.split('/').pop()) ? el('p', 'muted', w.runtimeNoDigest) : null)),
+    raw(w.technical, p.files), warning(w.fetchConsent),
+    fact(w.expiry, new Date(p.expires_at * 1000).toLocaleString('en-GB')), actions(cancel, approve))
+  expireReview(approve, p.expires_at)
 }
 
 function runtimeInstallReview(d, p, folder, key, edit) {

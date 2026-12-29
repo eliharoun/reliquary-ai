@@ -402,11 +402,12 @@ def exercise(root,s):
     assert (vault/"engines/llama.cpp"/VERSION/TARGET/"payload/bin/llama-server").is_file()
     print("Signed fetch, gates, tampering, replay, exclusive publication and separate offline install passed")
 
-with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
-    root=Path(tmp).resolve()
-    server.socket=tls(root).wrap_socket(server.socket,server_side=True)
-    threading.Thread(target=server.serve_forever,daemon=True).start()
-    try:
-        exercise(root,server)
-    finally:
-        server.shutdown()
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
+        root=Path(tmp).resolve()
+        server.socket=tls(root).wrap_socket(server.socket,server_side=True)
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        try:
+            exercise(root,server)
+        finally:
+            server.shutdown()

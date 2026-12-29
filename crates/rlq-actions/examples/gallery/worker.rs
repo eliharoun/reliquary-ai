@@ -108,6 +108,16 @@ enum Request {
         drive: String,
         key: Option<String>,
     },
+    #[cfg(feature = "https")]
+    Fetchengine {
+        drive: String,
+        version: String,
+        folder: String,
+        output: String,
+        key: String,
+        selection: String,
+        resume: String,
+    },
     Addengine {
         drive: String,
         version: String,
@@ -793,6 +803,35 @@ impl Session {
             Request::Checkengines { drive, key } => {
                 return self.engines(&drive, true, key.as_deref());
             }
+            #[cfg(feature = "https")]
+            Request::Fetchengine {
+                drive,
+                version,
+                folder,
+                output,
+                key,
+                selection,
+                resume,
+            } => {
+                let (target, all) = match selection.as_str() {
+                    "standard" => (None, false),
+                    "extended" => (None, true),
+                    _ => (Some(selection), false),
+                };
+                let review = DesktopReview::fetch_engine(
+                    self.connected_context(&drive)?,
+                    EngineRequest {
+                        version,
+                        key,
+                        from: Some(folder.into()),
+                        target,
+                        all,
+                    },
+                    output.into(),
+                    (!resume.is_empty()).then_some(resume),
+                )?;
+                return self.present_for_drive(&drive, review);
+            }
             Request::Addengine {
                 drive,
                 version,
@@ -1229,6 +1268,7 @@ impl Session {
                     review.plan().input,
                     Input::AddKit
                         | Input::AddEngine { .. }
+                        | Input::FetchEngine { .. }
                         | Input::RepairEngine { .. }
                         | Input::RemoveEngine { .. }
                         | Input::CacheEngine { .. }

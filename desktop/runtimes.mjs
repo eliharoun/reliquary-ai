@@ -123,6 +123,9 @@ async function runtimeInventory(d, key, online = false) {
       actions(button(w.cancel, show), confirm))
   }, 'runtimeOnline')
   check.disabled = offline
+  const download = button(w.fetchRuntime, () => runtimeInstall(d, true,
+    {version:data.latest?.tag, key}), 'fetchRuntime')
+  download.disabled = offline
   const show = () => sheet(w.runtimeInventory, fact(w.drive, driveInfo(d)),
     data.latest ? runtimeReleaseView(data.latest) : null,
     count === 0 ? el('p', '', w.runtimeEmpty) :
@@ -134,7 +137,7 @@ async function runtimeInventory(d, key, online = false) {
     ...data.conversion_kits.map((k) => el('section', 'workItem', el('h3', '', w.runtimeConversion),
       fact(w.runtimeChecked, k.release), k.evidence ? runtimeEvidence(k.evidence) : fact(w.runtimeUnverified, k.target))),
     offline ? el('p', 'muted', w.offline) : null,
-    actions(close(), button(w.installRuntime, () => runtimeInstall(d), 'installRuntime'), check,
+    actions(close(), button(w.installRuntime, () => runtimeInstall(d), 'installRuntime'), download, check,
       count ? button(w.verifyRuntime, () => runtimeKeyForm(d), 'verifyRuntime') : null))
   show()
 }
@@ -169,6 +172,66 @@ export function installTargets(selection) {
   if (selection === 'extended') return [...extendedTargets]
   if (!extendedTargets.includes(selection) || selection.endsWith('-cudart')) return []
   return selection.endsWith('-cuda') ? [selection, selection + 'rt'] : [selection]
+}
+
+const fetchPartial = (name) => typeof name === 'string' &&
+  /^\.fetch-[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.partial$/.test(name)
+const fetchDestination = (output, version) => (output === '/' ? '' : output) + '/llama-' + version
+
+// Match release.rs, including the separately named CUDA runtime companion.
+function fetchAsset(target, version) {
+  const [os, arch, backend] = target.split('-')
+  const companion = backend === 'cudart'
+  const prefix = companion && os === 'windows' ? 'cudart-llama-bin-' :
+    (companion ? 'cudart-' : '') + 'llama-' + version + '-bin-'
+  if (os === 'macos') return prefix + 'macos-arm64.tar.gz'
+  const kind = backend.startsWith('cuda') ? 'cuda-13.5-' :
+    backend === 'cpu' && os === 'linux' ? '' : backend + '-'
+  return os === 'windows' ? prefix + 'win-' + kind + arch + '.zip' :
+    prefix + 'ubuntu-' + kind + arch + '.tar.gz'
+}
+
+export function fetchMatches(p, {drive, version, selection, signer, output, resume}) {
+  const i = p?.input
+  const targets = installTargets(selection)
+  if (!targets.length || !stableRuntime(version) || version.slice(1).split('.').some(n => Number(n) > 4294967295) ||
+    !runtimeDigest(signer) || !drive || typeof output !== 'string' || !output.startsWith('/') ||
+    (resume !== '' && !fetchPartial(resume)) || !i || p.caller !== 'desktop' || p.effect !== 'costly' ||
+    p.vault_id !== drive || p.offline !== false || p.network !== true || p.trust_change !== true ||
+    ['remote','deletions','pack_items','batch','kit','inverse','backup','removal','engine_damage',
+      'adoption','vault_contents','removal_history','evidence_storage','web_retry_bytes'].some(key => Object.hasOwn(p,key)) ||
+    p.disclosure !== false || p.execution !== false || p.permanent !== false ||
+    p.destination !== fetchDestination(output, version) || i.to !== p.destination ||
+    i.action !== 'fetch_engine' || i.version !== version || i.signer !== signer ||
+    i.target !== (['standard','extended'].includes(selection) ? null : selection) ||
+    i.all !== (selection === 'extended') || !runtimeCommit(i.commit) ||
+    (i.annotation !== null && !runtimeCommit(i.annotation)) ||
+    i.resume_from !== (resume || undefined) ||
+    (resume ? !Array.isArray(i.reused_archives) || !i.reused_archives.length : 'reused_archives' in i) ||
+    !Array.isArray(i.missing_digests) || !i.missing_digests.includes('source.tar.gz') ||
+    !Array.isArray(p.files) || p.files.length !== 3 * (targets.length + 1)) return false
+  const records = new Set(['source.json','source.json.sig'])
+  const archives = new Set(['source.tar.gz'])
+  for (const id of targets) {
+    records.add(id + '/engine.json')
+    records.add(id + '/engine.json.sig')
+    archives.add(id + '/' + fetchAsset(id, version))
+  }
+  const names = new Set([...archives].map(path => path.split('/').pop()))
+  if (!i.missing_digests.every(name => names.delete(name))) return false
+  const reused = new Set(i.reused_archives)
+  if (resume && reused.size !== i.reused_archives.length) return false
+  let copy = 0, download = 0
+  for (const file of p.files) {
+    if (!runtimeDigest(file?.sha256) || !Number.isSafeInteger(file.size) || file.size <= 0) return false
+    if (records.delete(file.path)) copy += file.size
+    else if (!archives.delete(file.path)) return false
+    else if (reused.delete(file.path)) copy += file.size
+    else download += file.size
+  }
+  return !reused.size && !records.size && !archives.size && copy === p.copy_bytes && download === p.download_bytes &&
+    Number.isSafeInteger(p.peak_bytes) && p.peak_bytes >= copy + download &&
+    Number.isSafeInteger(p.free_bytes) && p.free_bytes >= p.peak_bytes
 }
 
 export function installMatches(p, {drive, version, selection, signer}) {

@@ -1168,6 +1168,9 @@ impl Approval {
                 && plan.is_engine_cache() => {}
             Input::AddEngine { signer, .. }
                 if typed == Some(signer.as_str()) && plan.is_desktop_engine() => {}
+            #[cfg(feature = "https")]
+            Input::FetchEngine { signer, .. }
+                if typed == Some(signer.as_str()) && plan.is_desktop_fetch() => {}
             Input::RepairEngine { signer, .. }
                 if typed == Some(signer.as_str()) && plan.is_desktop_engine_repair() =>
             {
@@ -1201,6 +1204,7 @@ impl Approval {
                 plan.input,
                 Input::AddKit
                     | Input::ImportOllama { .. }
+                    | Input::FetchEngine { .. }
                     | Input::AddEngine { .. }
                     | Input::RepairEngine { .. }
                     | Input::RemoveEngine { .. }

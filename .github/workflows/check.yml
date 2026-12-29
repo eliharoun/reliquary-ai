@@ -123,6 +123,7 @@ jobs:
           cargo build --offline --locked -p rlq-actions -p rlq-source --features rlq-actions/https,rlq-source/fixture-hub --example gallery
           cp target/debug/examples/gallery target/fixture-gallery
           cargo build --offline --locked -p rlq-actions --features https --example gallery
+          python3 -B tests/gallery_fetch.py
           python3 -B tests/gallery_sources.py
       - name: Test offline agents and runtime inventories
         if: ${{ runner.os != 'Windows' && !cancelled() && steps.workspace_build.outcome == 'success' && steps.offline_build.outcome == 'success' }}

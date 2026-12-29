@@ -6,6 +6,8 @@ pub use emergency::DesktopEmergency;
 mod engine_add;
 mod engine_repair_local;
 mod engines;
+#[cfg(feature = "https")]
+mod fetch;
 pub(super) use engines::ENGINE_LIMIT;
 mod kits;
 mod ollama_import;
@@ -427,6 +429,7 @@ impl DesktopReview {
                 if matches!(
                     p.input,
                     Input::AddEngine { .. }
+                        | Input::FetchEngine { .. }
                         | Input::RepairEngine { .. }
                         | Input::CacheEngine { clear: false, .. }
                 ) =>

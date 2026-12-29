@@ -200,15 +200,28 @@ fn publisher(
 
 impl Context {
     fn fetch_allowed(&self) -> Result<()> {
-        if self.caller != "cli" || self.kit.is_some() {
+        if !matches!(self.caller.as_str(), "cli" | "desktop") || self.kit.is_some() {
             return Err(Fault::Restricted);
         }
-        if self.offline {
+        if self.offline || std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1") {
             return Err(Fault::Offline);
         }
         Ok(())
     }
     pub fn select_engine_fetch(
+        &mut self,
+        request: EngineRequest,
+        to: String,
+        resume_from: Option<String>,
+        saved: Option<&Input>,
+    ) -> Result<Input> {
+        if self.caller != "cli" {
+            return Err(Fault::Restricted);
+        }
+        self.select_fetch_records(request, to, resume_from, saved)
+    }
+
+    pub(super) fn select_fetch_records(
         &mut self,
         request: EngineRequest,
         to: String,
@@ -314,6 +327,9 @@ impl Context {
         apply: Option<EngineApproval<'_>>,
     ) -> Result<Fetch> {
         self.fetch_allowed()?;
+        if self.caller == "desktop" && self.desktop_engine_action.as_deref() != Some(input) {
+            return Err(Fault::Restricted);
+        }
         let Input::FetchEngine {
             resume_from,
             reused_archives,

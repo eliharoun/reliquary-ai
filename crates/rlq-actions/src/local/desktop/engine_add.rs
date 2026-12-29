@@ -3,7 +3,7 @@
 use super::*;
 use rlq_engine::release::{EXTRA, STANDARD};
 
-fn valid_selection(target: Option<&str>, all: bool) -> bool {
+pub(super) fn valid_selection(target: Option<&str>, all: bool) -> bool {
     target.is_none_or(|name| {
         !all && !name.ends_with("-cudart")
             && STANDARD.iter().chain(EXTRA).any(|(id, _)| *id == name)

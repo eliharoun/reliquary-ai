@@ -1258,7 +1258,43 @@ func smoke(_ host: Host) {
     check(openRuntimes + """
 
       const {key,version,target,commit,signer,assets,manifests}=JSON.parse(installation)
-      if(!one('.runtimeOnline').disabled)throw Error('online lookup enabled during offline install')
+      if(!one('.runtimeOnline').disabled||!one('.fetchRuntime')?.disabled)
+        throw Error('online runtime actions enabled during offline install')
+      // This valid but absent drive stops the one authorized submission before
+      // any network operation, even independently of the offline profile.
+      const drive='019246fc-8dd0-7a40-8c0e-b878580cd080'
+      const fields={key,version,drive,selection:target,resume:''}
+      const post=(op,extra={})=>window.webkit.messageHandlers.library.postMessage({op,...fields,...extra})
+      const refused=async(op,extra={})=>{
+        const reply=await post(op,extra).catch(error=>{
+          if(!String(error).includes('INVALID_INPUT'))throw error
+          return {error:'INVALID_INPUT'}
+        })
+        if(reply.error!=='INVALID_INPUT')throw Error('unexpected native grant for '+op)
+      }
+      await refused('fetchfolders',{resume:'../outside'})
+      await refused('fetchfolders',{output:outputPath})
+      await refused('fetchengine')
+      for(let step=0;step<2;step++){
+        if((await post('fetchfolders')).result!==false)throw Error('picker cancellation ignored')
+        await refused('fetchengine')
+      }
+      const chooseFetch=async()=>{
+        const {result}=await post('fetchfolders')
+        if(result?.folder!==sourcePath||result.output!==outputPath||result.signer!==signer)
+          throw Error('wrong native runtime selection')
+      }
+      for(const extra of [{folder:sourcePath},{output:outputPath},{resume:'.fetch-'+drive+'.partial'}]){
+        await chooseFetch()
+        await refused('fetchengine',extra)
+        await refused('fetchengine')
+      }
+      await chooseFetch()
+      await window.webkit.messageHandlers.library.postMessage({op:'cancel'})
+      await refused('fetchengine')
+      await chooseFetch()
+      if((await post('fetchengine')).error!=='NOT_FOUND')throw Error('matched grant did not reach drive check')
+      await refused('fetchengine')
       click('.installRuntime')
       await wait(()=>one('.installSelection'))
       if(one('.installSelection').value!=='standard')throw Error('unexpected default runtime selection')
@@ -1291,10 +1327,12 @@ func smoke(_ host: Host) {
         if(!report.includes(item))throw Error('missing installed runtime detail '+item)
       }
       if(report.includes(key))throw Error('runtime key retained in inventory')
-      """, arguments: ["installation": CommandLine.arguments[4]]) {
+      """, arguments: ["installation": CommandLine.arguments[4], "sourcePath": CommandLine.arguments[3],
+        "outputPath": CommandLine.arguments[1]]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        guard host.process.terminationStatus == 0, picks == 2,
+        guard host.process.terminationStatus == 0, picks == 2, fetchMessages.count == 13,
+          observedOperations.filter({ $0 == "fetchengine" }).count == 1,
           !observedOperations.contains("checkengines")
         else { exit(10) }
         print("Offline runtime installation, cancellation and verification passed")
@@ -2188,6 +2226,25 @@ final class Resize: NSObject, WKScriptMessageHandlerWithReply {
 host.web.configuration.userContentController.addScriptMessageHandler(
   Resize(), contentWorld: .page, name: "resize")
 var picks = 0
+var fetchMessages = [String]()
+host.pickFetch = { message in
+  guard CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--install-runtime",
+    !message.isEmpty else { exit(10) }
+  fetchMessages.append(message)
+  switch fetchMessages.count {
+  case 1: return nil
+  case 2:
+    guard message == fetchMessages[0] else { exit(10) }
+    return CommandLine.arguments[3]
+  case 3:
+    guard message != fetchMessages[0] else { exit(10) }
+    return nil
+  default:
+    let records = fetchMessages.count.isMultiple(of: 2)
+    guard message == fetchMessages[records ? 0 : 2] else { exit(10) }
+    return CommandLine.arguments[records ? 3 : 1]
+  }
+}
 var comparisonPicks = 0
 host.pickComparison = {
   comparisonPicks += 1
