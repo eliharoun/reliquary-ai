@@ -1087,11 +1087,12 @@ async function choose(op, mode) {
     }, path)
   show()
 }
-async function plan(op, fields, m, d, donors, edit, folder) {
+async function plan(op, fields, m, d, donors, edit, folder, helper) {
   const retry = donors ? (reply) => recoveryProblem(m, donors, reply) : edit ? () => edit(fields.name ?? '') : null
   const p = await request(op, fields, w.pending, retry)
   if (!p) return
   if ((op === 'save' && !folderSaveMatches(p, fields, folder, active?.id)) ||
+      (op === 'helperdownload' && (offline || !drives.includes(d) || !helperDownloadMatches(p,fields,d,helper))) ||
       (donors && !rescueMatches(p, m, active, d, donors))) {
     await request('cancel', {}, null)
     return problem('PLAN_CHANGED')
@@ -1099,8 +1100,8 @@ async function plan(op, fields, m, d, donors, edit, folder) {
   reviewing = true
   const exporting = op === 'evidence'
   const chatFolder = op === 'save' && fields.mode === 'chat'
-  const saving = ['save', 'hub', 'recommend', 'direct', 'import'].includes(op)
-  const saveDrive = op === 'recommend' ? d : active
+  const saving = ['save', 'hub', 'recommend', 'helperdownload', 'direct', 'import'].includes(op)
+  const saveDrive = op === 'recommend' || op === 'helperdownload' ? d : active
   if (saving) fields.name = p.input.name
   const remote = p.remote
   const plannedFiles = remote?.selected ?? p.files
@@ -1129,6 +1130,10 @@ async function plan(op, fields, m, d, donors, edit, folder) {
     if (busy || !approve.isConnected) return
     reviewing = false
     approve.disabled = true
+    if (op === 'helperdownload' && (offline || !drives.includes(d) || !helperDownloadMatches(p,fields,d,helper))) {
+      await request('cancel', {}, null)
+      return problem('PLAN_CHANGED')
+    }
     sequence = -1
     operation = {
       id: p.plan_id,
@@ -1237,6 +1242,8 @@ async function plan(op, fields, m, d, donors, edit, folder) {
         )
       : null,
     remote ? fact(w.revision, remote.revision) : null,
+    helper ? el('section', 'workItem helperDownloadPlan', fact(w.digest,helper.sha256),
+      fact(w.weightSize,bytes(helper.weight_bytes)), el('p', 'muted', w.helperDownloadScope)) : null,
     remote ? fact(w.license, remote.licence || w.unknown) : null,
     remote ? el('p', 'muted', safe(remote.licence_review.summary)) : null,
     pendingTemplate ? el('p', 'muted', w.pendingTemplate) : null,

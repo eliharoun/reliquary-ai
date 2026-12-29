@@ -36,7 +36,7 @@ const catalog = [
 let offline = true,
   browseQuery = '',
   listing = null
-const onlineOps = new Set(['checkengines', 'fetchengine', 'hub', 'recommend', 'reviewpack', 'direct', 'search', 'repository', 'browse'])
+const onlineOps = new Set(['checkengines', 'fetchengine', 'hub', 'recommend', 'helperdownload', 'reviewpack', 'direct', 'search', 'repository', 'browse'])
 function interruptButton(checking = false) {
   const stop = button(
     checking ? w.stopCheck : w.stopRequest,

@@ -207,6 +207,15 @@ enum Request {
         between: Option<String>,
     },
     #[cfg(feature = "https")]
+    Helperdownload {
+        drive: String,
+        digest: String,
+        #[serde(default, deserialize_with = "selected_value")]
+        limit: Option<String>,
+        #[serde(default, deserialize_with = "selected_value")]
+        between: Option<String>,
+    },
+    #[cfg(feature = "https")]
     Recommend {
         repo: String,
         revision: String,
@@ -1094,6 +1103,17 @@ impl Session {
                 return self.present(review);
             }
             #[cfg(feature = "https")]
+            Request::Helperdownload {
+                drive,
+                digest,
+                limit,
+                between,
+            } => {
+                let cx = self.connected_context(&drive)?;
+                let review = DesktopReview::helper_download(cx, &digest, limit, between)?;
+                return self.present_for_drive(&drive, review);
+            }
+            #[cfg(feature = "https")]
             Request::Recommend {
                 repo,
                 revision,
@@ -1549,7 +1569,8 @@ impl Session {
                 }
                 if matches!(
                     review.plan().input,
-                    Input::AddKit
+                    Input::Hub { .. }
+                        | Input::AddKit
                         | Input::AddEngine { .. }
                         | Input::AddConversion { .. }
                         | Input::FetchEngine { .. }

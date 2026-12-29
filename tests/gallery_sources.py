@@ -30,9 +30,75 @@ resume = threading.Event()
 # Exercise the same pinned weights, projector and Git card as the offline
 # planner. This fixture serves metadata only, never synthetic weight bytes.
 with Path("data/models.toml").open("rb") as source:
-    vision = next(m for m in tomllib.load(source)["models"] if m["reason"] == "vision")
+    models = tomllib.load(source)["models"]
+vision = next(m for m in models if m["reason"] == "vision")
 pin = dict(repo=vision["repo"], revision=vision["revision"])
 metadata_path = f"/api/models/{pin['repo']}/revision/{pin['revision']}?blobs=true"
+helpers = json.loads(Path("data/helpers.json").read_bytes())["candidates"]
+helper_paths = {f"/api/models/{h['repo']}/revision/{h['revision']}?blobs=true": h for h in helpers}
+helper = helpers[0]
+helper_path = next(iter(helper_paths))
+helper_card = next(f for m in models if m["repo"] == helper["repo"] and m["revision"] == helper["revision"]
+                   for f in m["files"] if f["role"] == "card")
+
+
+def helper_metadata(entry, drift):
+    size = entry["weight_bytes"] + int(drift == "size")
+    digest = "0"*64 if drift == "hash" else entry["sha256"]
+    licence = "custom" if drift == "licence" else entry["licence"]
+    siblings = [dict(rfilename=entry["path"], size=size, lfs=dict(size=size, sha256=digest))]
+    if entry == helper:
+        siblings.append(dict(rfilename=helper_card["path"], size=helper_card["size"],
+                             blobId="0"*40 if drift == "card" else helper_card["hash"]))
+    return json.dumps(dict(id=entry["repo"], sha=entry["revision"], private=False, gated=False,
+                           cardData=dict(license=licence), siblings=siblings)).encode()
+
+
+def helper_reviews(send, approve, active, other, controls, root, server):
+    fields = dict(drive=other, digest=helper["sha256"])
+    snapshot = {p: p.stat().st_mtime_ns for p in root.rglob("*")}
+    before = len(requests)
+    send("helperdownload", drive=other, error="INVALID_INPUT")
+    send("helperdownload", digest=helper["sha256"], error="INVALID_INPUT")
+    for bad in (dict(digest="0"*64), dict(digest=None), dict(drive="invalid"), dict(use_hf_token=True),
+                dict(variant="archive"), dict(repo=REPO), dict(revision=REV), dict(target=active),
+                dict(limit=None), dict(between=None), dict(limit="0MB/s"), dict(between="09:00-09:00")):
+        send("helperdownload", **dict(fields, **bad), error="INVALID_INPUT")
+    assert len(requests) == before
+    for drift in ("hash", "size", "licence", "card"):
+        server.helper_drift = drift
+        send("helperdownload", **fields, error="PLAN_CHANGED")
+    server.helper_drift = None
+    assert requests[before:] == [(helper_path, None)]*4
+    weight = dict(path=helper["path"], size=helper["weight_bytes"], algorithm="sha256",
+                  hash=helper["sha256"], role="weights")
+    for drive, options in [(active, {}), (other, controls)]:
+        before = len(requests)
+        plan = send("helperdownload", drive=drive, digest=helper["sha256"], **options)
+        assert requests[before:] == [(helper_path, None)]
+        assert plan["vault_id"] == drive and plan["caller"] == "desktop"
+        assert plan["network"] and not plan["offline"] and not plan["disclosure"] and not plan["execution"]
+        source, remote = plan["input"], plan["remote"]
+        assert source["repo"] == helper["repo"] and source["variant"] == helper["path"]
+        assert source["revision"] == remote["revision"] == helper["revision"]
+        assert remote["source_url"] == f"https://huggingface.co/{helper['repo']}/tree/{helper['revision']}"
+        assert remote["uploader"] == helper["repo"].split("/")[0]
+        assert not any(source.get(k) for k in ("include", "exclude", "expected", "cached_token", "use_hf_token"))
+        assert all(source.get(k) == options.get(k) for k in controls)
+        assert remote["licence"] == helper["licence"] == "apache-2.0" and remote["variant"] == "gguf"
+        assert sorted(remote["selected"], key=lambda f: f["path"]) == sorted([weight, helper_card], key=lambda f: f["path"])
+        assert plan["download_bytes"] == weight["size"] + helper_card["size"]
+        send("cancel")
+        approve(plan, error="PLAN_USED")
+        assert requests[before:] == [(helper_path, None)]
+    stale = send("helperdownload", **fields)
+    before = len(requests)
+    server.helper_drift = "card"
+    approve(stale, error="PLAN_CHANGED")
+    server.helper_drift = None
+    approve(stale, error="PLAN_USED")
+    assert requests[before:] == [(helper_path, None)] and not payloads
+    assert snapshot == {p: p.stat().st_mtime_ns for p in root.rglob("*")}
 
 
 def recommendation_metadata(changed_role):
@@ -101,6 +167,9 @@ class Source(BaseHTTPRequestHandler):
             self.send_response(200)
         elif self.path == metadata_path:
             data = recommendation_metadata(self.server.changed_role)
+            self.send_response(200)
+        elif self.path in helper_paths:
+            data = helper_metadata(helper_paths[self.path], self.server.helper_drift)
             self.send_response(200)
         elif self.path == f"/api/models/{REPO}/revision/{SECOND_REV}?blobs=true":
             weight = dict(size=len(chat_body), sha256=hashlib.sha256(chat_body).hexdigest())
@@ -245,6 +314,7 @@ def trial(root, server):
         (other,) = (
             d["id"] for d in send("list", drive=active)["drives"] if d["id"] != active
         )
+        helper_reviews(send, approve, active, other, controls, root, server)
         before = len(requests)
         send("recommend", repo=REPO, revision=REV, error="INVALID_INPUT")
         send("recommend", repo=pin["repo"], revision=REV, error="PLAN_CHANGED")
@@ -397,6 +467,7 @@ def trial(root, server):
         dict(op="search", term="demo"),
         dict(op="repository", repo=REPO, revision="main"),
         dict(op="recommend", **pin),
+        dict(op="helperdownload", drive=active, digest=helper["sha256"]),
         dict(op="checksources"),
         dict(op="sourcehistory"),
     ]
@@ -412,7 +483,8 @@ def trial(root, server):
     first, *rest, history = map(json.loads, offline.stdout.splitlines())
     assert len(history["result"]) == 2
     assert first["result"]["offline"] and len(requests) == count
-    assert len(rest) == 5 and all("error" in row for row in rest)
+    assert len(rest) == 6 and all("error" in row for row in rest)
+    assert rest[4]["error"] == "SOURCE_RESTRICTED"
     if "--native" in sys.argv:
         requests.clear()
         payloads.clear()
@@ -433,6 +505,7 @@ def trial(root, server):
             "/api/models?sort=downloads&limit=50",
         ]
         assert requests.count((metadata_path, None)) == 1
+        assert requests.count((helper_path, None)) == 1
         assert payloads == [f"/{REPO}/resolve/{REV}/file.bin", "/desktop.bin"]
         assert all(auth is None for _, auth in requests)
 
@@ -443,6 +516,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(
     root = Path(tmp).resolve()
     server.socket = tls(root).wrap_socket(server.socket, server_side=True)
     server.changed_role = None
+    server.helper_drift = None
     server.pack_changed = False
     server.fixture_root = root
     server.source_restricted = False

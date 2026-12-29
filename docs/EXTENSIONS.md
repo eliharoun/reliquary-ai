@@ -341,6 +341,8 @@ Warn below 64,000 usable tokens. Verify that requests actually reach the selecte
 
 The Mac gallery can review the bundled candidates and signed CPU histories on a connected drive. The native picker supplies a single evaluation directory. Do not accept a path from the renderer or return the directory, signing keys or raw observations. Reconfirm the connected drive after the shared offline review. A ranked history and a matching runtime inventory confer no execution authority.
 
+Helper downloads require a separate online request. Use the candidate digest to look up the bundled repository, revision and GGUF. Validate the publisher SHA-256, size, licence and any matching model guide pins before showing a standard Hub plan. Display all selected files and the specific connected destination. Reconfirm the drive and recheck the entire plan on approval. No evaluation evidence is sent to the Hub.
+
 The public helper loop and offline evaluation adapter use the same provider
 identity checks as the local CLI. Accept only a look session without delegated
 changes or network tools. Verify the vault generation and all granted locations

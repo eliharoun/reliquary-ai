@@ -86,6 +86,58 @@ func smoke(_ host: Host) {
       next()
     }
   }
+  if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--download-qwen" {
+    guard let drive = UUID(uuidString: CommandLine.arguments[3]) else { exit(10) }
+    check(
+      """
+      await wait(()=>one('[data-page=drives]'))
+      click('[data-page=drives]')
+      await wait(()=>one('.manageDrive'))
+      click('.manageDrive')
+      click('.helpers')
+      await wait(()=>one('.helperDownload'))
+      const candidate=()=>Array.from(document.querySelectorAll('.helperCandidate'))
+        .find(row=>row.innerText.includes('unsloth/Qwen3.5-2B-GGUF'))
+      candidate().querySelector('.helperDownload').click()
+      click('.reviewHelperDownload')
+      await wait(()=>one('.helperDownloadPlan') || one('dialog .error'),1200)
+      if(!one('.helperDownloadPlan'))throw Error('helper metadata unavailable')
+      click('dialog details details summary')
+      await wait(()=>one('dialog details pre'))
+      const plan=JSON.parse(one('dialog details pre').textContent)
+      const weight=plan.remote.selected.find(f=>f.role==='weights')
+      const card=plan.remote.selected.find(f=>f.role==='card')
+      if(plan.vault_id!==expectedDrive || plan.execution!==false || plan.disclosure!==false ||
+         plan.remote.selected.length!==2 || plan.download_bytes!==1280899899 ||
+         plan.input.repo!=='unsloth/Qwen3.5-2B-GGUF' ||
+         plan.input.revision!=='f6d5376be1edb4d416d56da11e5397a961aca8ae' ||
+         weight?.path!=='Qwen3.5-2B-Q4_K_M.gguf' || weight.size!==1280835840 ||
+         weight.hash!=='aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223' ||
+         card?.path!=='README.md'||card.size!==64059||card.hash!=='2780db422ff7e0da439d56b040e67cd53d931222')
+        throw Error('unexpected helper download')
+      click('dialog .primary')
+      await wait(()=>one('.openSaved') || one('dialog .error'),24000)
+      if(!one('.openSaved'))throw Error('helper download failed')
+      click('dialog .actions button')
+      await wait(()=>one('.tile'))
+      click('[data-page=drives]')
+      click('.manageDrive')
+      click('.helpers')
+      await wait(()=>one('.helperInventory'),3600)
+      if(candidate().querySelector('.helperDownload') ||
+         !candidate().innerText.includes('Verified') || candidate().innerText.includes('Not verified'))
+        throw Error('helper file or entry unverified')
+      """, arguments: ["expectedDrive": drive.uuidString.lowercased()]
+    ) {
+      guard observedOperations.filter({ $0 == "approve" }).count == 1 else { exit(10) }
+      try? host.input.fileHandleForWriting.close()
+      host.process.waitUntilExit()
+      guard host.process.terminationStatus == 0 else { exit(4) }
+      print("Live Qwen gallery approval, receipt and helper inventory passed")
+      exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 2 {
     guard NSApp.applicationIconImage != nil else { exit(5) }
     let browse = """
@@ -206,6 +258,30 @@ func smoke(_ host: Host) {
     check(
       """
       await wait(()=>document.querySelectorAll('.tile').length===4)
+      click('[data-page=drives]')
+      click('.manageDrive')
+      click('.helpers')
+      await wait(()=>one('.helperDownload'))
+      const qwenDownload=()=>Array.from(document.querySelectorAll('.helperCandidate'))
+        .find(row=>row.innerText.includes('Qwen')).querySelector('.helperDownload').click()
+      qwenDownload()
+      if(document.activeElement!==one('.helperDownloadCancel')||
+         !one('.helperDownloadReview').innerText.includes('Hugging Face'))throw Error('helper consent')
+      click('.helperDownloadCancel')
+      qwenDownload()
+      click('.transferSettings summary')
+      one('.speedLimit').value='4'
+      click('.reviewHelperDownload')
+      await wait(()=>one('.helperDownloadPlan'))
+      for(const term of ['Qwen3.5-2B-Q4_K_M.gguf','README.md','4MB/s','Download to Travel',
+                         'aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223'])
+        if(!one('dialog').textContent.includes(term))throw Error('missing helper detail '+term)
+      click('dialog .actions button:nth-child(2)')
+      await wait(()=>one('.helperDownloadReview'))
+      if(one('.speedLimit').value!=='4')throw Error('lost helper limits')
+      click('.helperDownloadCancel')
+      click('dialog .actions button')
+      await wait(()=>!one('dialog[open]'))
       click('[data-page=sources]')
       click('.spacePlan')
       for(const box of document.querySelectorAll('.spaceUses input'))box.checked=box.value==='vision'

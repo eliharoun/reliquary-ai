@@ -72,12 +72,18 @@ async function helpers(d) {
   const data = await request('helpers', {drive:d.id}, w.helperWorking)
   if (data === undefined) return
   if (!drives.includes(d) || !helperMatches(data)) return problem('CHECK_INCOMPLETE')
+  helperInventory(d,data)
+}
+
+function helperInventory(d, data) {
   const candidates = data.inventory.candidates.map(c => el('section', 'workItem helperCandidate',
     el('h3', '', safe(c.repo)), fact(w.weightSize,bytes(c.weight_bytes)), helperLocal(c),
     el('details', '', el('summary', '', w.technical), fact(w.file,c.path), fact(w.licence,c.licence),
       fact(w.helperRevision,c.revision), fact(w.digest,c.sha256), fact(w.repairBytes,bytes(c.minimum_repair_bytes)),
       fact(w.helperMinimum,bytes(c.minimum_free_bytes)),
-      c.minimum_shortfall_bytes ? fact(w.shortfall,bytes(c.minimum_shortfall_bytes)) : null)))
+      c.minimum_shortfall_bytes ? fact(w.shortfall,bytes(c.minimum_shortfall_bytes)) : null),
+    canDownloadHelper(c,offline) ? button(w.helperDownload, () => helperDownload(d,c,() => helperInventory(d,data)),
+      'link helperDownload','arrow') : null))
   sheet(w.helpers, el('div', 'helperInventory', fact(w.drive,driveInfo(d)),
     el('p', '', w.helperScope), fact(w.helperDate,data.inventory.observed_utc), ...candidates,
     el('p', 'muted', w.helperPinHint), fact(w.helperSuite,data.suite_sha256)),
@@ -157,4 +163,71 @@ function helperEvaluation(d, data, again) {
       fact(w.helperRuntimeHash,e.ranked_runtime_sha256)) : null,
     warning(w.helperBoundary), ...scores),
     actions(close(), button(w.helperReviewAgain, again, 'helperReviewAgain')))
+}
+
+export function canDownloadHelper(c, offline) {
+  return offline === false && c?.pinned_entry_verified === false && c.qualified === false && helperHash(c.sha256)
+}
+
+export function helperDownloadMatches(p, fields, d, c) {
+  const i = p?.input, r = p?.remote
+  const uuid = id => typeof id === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)
+  if (!canDownloadHelper(c,false) || fields.digest !== c.sha256 || fields.drive !== d.id || !uuid(d.id) ||
+    p?.vault_id !== d.id || p.destination !== d.path || !uuid(p.plan_id) || !helperHash(p.plan_hash) ||
+    p.version !== 1 || p.caller !== 'desktop' || p.effect !== 'costly' || p.offline !== false ||
+    p.network !== true || p.disclosure !== false || p.execution !== false || p.permanent !== false ||
+    p.trust_change !== false || !Array.isArray(p.files) || p.files.length ||
+    ['deletions','pack_items','batch','kit','inverse','backup','removal','engine_damage','adoption',
+      'vault_contents','removal_history','evidence_storage','web_retry_bytes'].some(k => k in p) ||
+    i?.action !== 'hub' || i.repo !== c.repo || i.revision !== c.revision || i.variant !== c.path ||
+    i.limit !== fields.limit || i.between !== fields.between ||
+    !Array.isArray(i.include) || i.include.length || !Array.isArray(i.exclude) || i.exclude.length ||
+    typeof i.name !== 'string' || !i.name || Object.keys(i).some(k =>
+      !['action','repo','revision','name','variant','include','exclude','limit','between'].includes(k)) ||
+    r?.revision !== c.revision || r.variant !== 'gguf' || r.licence !== c.licence ||
+    r.source_url !== 'https://huggingface.co/'+c.repo+'/tree/'+c.revision || r.uploader !== c.repo.split('/')[0] ||
+    !Array.isArray(r.missing) || typeof r.licence_review?.summary !== 'string' ||
+    !Array.isArray(r.selected) || !helperCount(r.bytes) ||
+    ('reuse' in r && !uuid(r.reuse?.model_id)) || p.copy_bytes !== p.download_bytes ||
+    p.download_bytes !== (r.reuse ? 0 : r.bytes)) return false
+  const seen = new Set()
+  let total = 0, weights = 0
+  for (const f of r.selected) {
+    if (!f || typeof f.path !== 'string' || !f.path || seen.has(f.path) || !helperCount(f.size) ||
+      !['sha256','git-blob-sha1','git-blob-sha256'].includes(f.algorithm) ||
+      (f.algorithm === 'git-blob-sha1' ? !/^[0-9a-f]{40}$/.test(f.hash) : !helperHash(f.hash))) return false
+    seen.add(f.path)
+    total += f.size
+    if (f.role === 'weights') {
+      if (f.path !== c.path || f.size !== c.weight_bytes || f.algorithm !== 'sha256' || f.hash !== c.sha256)
+        return false
+      weights++
+    } else if (!['licence','card','config','tokenizer','template'].includes(f.role)) return false
+  }
+  return weights === 1 && total === r.bytes
+}
+
+function helperDownload(d, c, back) {
+  const settings = transferSettings()
+  const cancel = button(w.cancel, back, 'helperDownloadCancel')
+  const review = primary(w.reviewDownload, () => {
+    if (busy || !review.isConnected) return
+    if (!drives.includes(d) || !canDownloadHelper(c,offline)) return problem('PLAN_CHANGED')
+    const limits = settings.read()
+    if (limits) return plan('helperdownload', {drive:d.id,digest:c.sha256,...limits}, null,d,null,show,null,c)
+  })
+  review.classList.add('reviewHelperDownload')
+  async function show() {
+    if (reviewing) {
+      reviewing = false
+      if (await request('cancel', {}, null) === undefined) return
+    }
+    sheet(w.helperDownload, el('section', 'helperDownloadReview',
+      fact(w.source,c.repo), fact(w.drive,driveInfo(d)), fact(w.revision,c.revision), fact(w.file,c.path),
+      fact(w.digest,c.sha256), fact(w.weightSize,bytes(c.weight_bytes)), fact(w.licence,c.licence),
+      el('p', '', w.pinnedHint), el('p', 'muted', w.helperDownloadScope)),
+      settings.details, actions(cancel,review))
+    cancel.focus({preventScroll:true})
+  }
+  show()
 }

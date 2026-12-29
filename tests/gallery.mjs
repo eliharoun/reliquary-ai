@@ -1454,3 +1454,43 @@ test('helper rankings require signed-review scope and stay separate from local e
     {recent:[recent[0],recent[1],{...recent[2],unsafe:1}]}])
     assert.ok(!valid({results:[{...results[0],...change},results[1]]}))
 })
+
+import { canDownloadHelper, helperDownloadMatches } from '../desktop/helpers.mjs'
+
+test('helper download binds both the selected drive and catalog file, with optional Hub companions', () => {
+  const catalog = JSON.parse(readFileSync(new URL('../data/helpers.json', import.meta.url)))
+  const c = {...catalog.candidates[0],pinned_entry_verified:false,qualified:false}
+  const d = {id:'0193a000-1111-7000-8000-1111ccdd1234',path:'/fixture/Travel'}
+  const fields = {drive:d.id,digest:c.sha256,limit:'5MB/s',between:'10:00-12:00'}
+  const input = {action:'hub',repo:c.repo,revision:c.revision,name:'qwen3.5-2b',variant:c.path,
+    limit:fields.limit,between:fields.between,include:[],exclude:[]}
+  const weight = {role:'weights',path:c.path,size:c.weight_bytes,algorithm:'sha256',hash:c.sha256}
+  const card = {role:'card',path:'README.md',size:50,algorithm:'git-blob-sha1',hash:'a'.repeat(40)}
+  const remote = {revision:c.revision,variant:'gguf',licence:c.licence,licence_review:{summary:'licence'},
+    source_url:'https://huggingface.co/'+c.repo+'/tree/'+c.revision,uploader:'unsloth',
+    selected:[card,weight],bytes:weight.size+card.size,missing:['config']}
+  const plan = {version:1,plan_id:'0193a000-1111-7000-8000-1111ccdd1235',plan_hash:'b'.repeat(64),
+    vault_id:d.id,destination:d.path,caller:'desktop',effect:'costly',offline:false,network:true,execution:false,
+    disclosure:false,permanent:false,trust_change:false,files:[],copy_bytes:remote.bytes,download_bytes:remote.bytes,
+    input,remote}
+  const ok = patch => helperDownloadMatches({...plan,...patch},fields,d,c)
+  assert.ok(canDownloadHelper(c,false))
+  assert.equal(canDownloadHelper(c,true),false)
+  assert.equal(canDownloadHelper({...c,pinned_entry_verified:true},false),false)
+  assert.ok(canDownloadHelper({...c,minimum_shortfall_bytes:10**10},false))
+  assert.ok(ok({}))
+  assert.ok(ok({download_bytes:0,copy_bytes:0,remote:{...remote,reuse:{model_id:d.id}}}))
+  assert.equal(helperDownloadMatches(plan,{...fields,digest:'0'.repeat(64)},d,c),false)
+  for (const change of [{vault_id:plan.plan_id},{destination:'/elsewhere'},{caller:'cli'},{execution:true},
+    {trust_change:true},{permanent:true},{disclosure:true},{network:false},{copy_bytes:0},{batch:[]},{deletions:[]}])
+    assert.equal(ok(change),false)
+  for (const change of [{repo:'different'},{revision:'0'.repeat(40)},{variant:'gguf'},{use_hf_token:true},
+    {include:['other']},{cached_token:true},{expected:[]},{limit:'1MB/s'},{between:undefined}])
+    assert.equal(ok({input:{...input,...change}}),false)
+  for (const change of [{licence:'changed'},{source_url:'other'},{revision:'other'},{variant:'archive'},
+    {selected:[weight,weight]},{selected:[card]},{selected:[{...card,role:'weights'},weight]},
+    {selected:[weight,{...card,path:weight.path}]}])
+    assert.equal(ok({remote:{...remote,...change}}),false)
+  for (const change of [{hash:'0'.repeat(64)},{algorithm:'git-blob-sha256'},{size:1},{role:'card'},{path:'other'}])
+    assert.equal(ok({remote:{...remote,selected:[card,{...weight,...change}]}}),false)
+})

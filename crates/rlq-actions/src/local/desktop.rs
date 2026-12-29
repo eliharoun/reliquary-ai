@@ -320,6 +320,74 @@ impl DesktopReview {
         Self::checked(context, plan)
     }
 
+    /// Only a bundled digest can select the repository and filename. Companion
+    /// metadata remains part of the exact Hub plan rechecked on approval.
+    #[cfg(feature = "https")]
+    pub fn helper_download(
+        context: Context,
+        digest: &str,
+        limit: Option<String>,
+        between: Option<String>,
+    ) -> Result<Self> {
+        #[derive(serde::Deserialize)]
+        struct Candidate {
+            repo: String,
+            revision: String,
+            path: String,
+            weight_bytes: u64,
+            sha256: String,
+            licence: String,
+        }
+        #[derive(serde::Deserialize)]
+        struct Catalog {
+            version: u8,
+            candidates: Vec<Candidate>,
+        }
+        let catalog: Catalog =
+            serde_json::from_slice(include_bytes!("../../../../data/helpers.json"))
+                .map_err(|_| Fault::Invalid)?;
+        let mut matches = catalog
+            .candidates
+            .into_iter()
+            .filter(|c| c.sha256 == digest);
+        let c = matches.next().ok_or(Fault::Invalid)?;
+        if catalog.version != 1 || matches.next().is_some() || !crate::catalogue::hex(digest, 64) {
+            return Err(Fault::Invalid);
+        }
+        let review = Self::hub(
+            context,
+            c.repo.clone(),
+            c.revision.clone(),
+            c.path.clone(),
+            limit,
+            between,
+        )?;
+        let plan = review.plan.remote.as_ref().ok_or(Fault::Changed)?;
+        let mut weights = plan.selected.iter().filter(|file| file.role == "weights");
+        let file = weights.next().ok_or(Fault::Changed)?;
+        if weights.next().is_some()
+            || file.path != c.path
+            || file.size != c.weight_bytes
+            || file.algorithm != "sha256"
+            || file.hash != digest
+            || plan.variant != "gguf"
+            || plan.licence.as_deref() != Some(c.licence.as_str())
+            || plan.source_url != format!("https://huggingface.co/{}/tree/{}", c.repo, c.revision)
+            || c.repo
+                .split_once('/')
+                .is_none_or(|(owner, _)| owner != plan.uploader)
+        {
+            return Err(Fault::Changed);
+        }
+        // Preserve any additional companion pins in the bundled model guide.
+        for entry in crate::catalogue::Guide::load()?.models {
+            if entry.repo == c.repo && entry.revision == c.revision {
+                entry.verify_recommendation(plan)?;
+            }
+        }
+        Ok(review)
+    }
+
     #[cfg(feature = "https")]
     pub fn sources(context: Context) -> Result<Self> {
         // Resolve the complete scope locally. The UI may neither supply a

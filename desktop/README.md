@@ -25,7 +25,7 @@ Use **Drives → Create a vault** to choose a parent folder and name a new vault
 - **Ollama → Compare with an existing model → Ask Ollama** lets you [ask the loaded model one question](../docs/guides/INTEGRATIONS.md#ask-one-question-in-the-mac-gallery). Inventory access starts off. You can allow read-only checks for that question and see which checks ran.
 - **Ollama → Compare with an existing model → Chat with Ollama** opens a [memory-only conversation](../docs/guides/INTEGRATIONS.md#chat-in-the-mac-app) with a matching, already loaded import. Confirm the local address before sending messages. Stop or close to clear this window. The service may keep what it received.
 - **My models → Compare** opens a [private comparison preview](../docs/guides/PLANNING.md#preview-a-model-comparison) when the vault has at least two distinct models. Choose a local YAML file to check the response budget without starting a model.
-- **Drives → Manage → Local AI helpers** checks which candidate files are already on a connected drive. You can [review a signed evaluation](../docs/guides/INTEGRATIONS.md#review-signed-helper-evaluations) and compare a local runtime without downloading or running a model.
+- **Drives → Manage → Local AI helpers** checks which candidate files are already on a connected drive. For a missing copy, **Review helper download** shows the exact file before you contact Hugging Face. You can also [review a signed evaluation](../docs/guides/INTEGRATIONS.md#review-signed-helper-evaluations) and compare a local runtime without downloading or running a model.
 - **Drives → Manage → Local runtimes** [lists and verifies runtime files offline](../docs/guides/RUNTIMES.md#inspect-an-engine-inventory). Choose [Download runtime](../docs/guides/RUNTIMES.md#fetch-a-runtime-for-a-separate-offline-installation) to review a GitHub release and save verified archives in a separate folder. Use [Add signed runtime](../docs/guides/RUNTIMES.md#store-an-independently-signed-runtime-set-offline) to store a bundle from a local folder. Use [Export recovery records](../docs/guides/RUNTIMES.md#prepare-a-second-computer-for-offline-runtime-recovery) while the version is intact and keep the displayed SHA-256 separately. For a release with a stored source archive, [Add conversion kit](../docs/guides/RUNTIMES.md#store-a-conversion-kit-offline) stores signed tools for a selected platform without running them. Choose [Check and repair runtime](../docs/guides/RUNTIMES.md#repair-a-stored-runtime-version) on a version to inspect damage and repair it with the original installation profile. On a different Mac, choose **Use exported recovery records** and provide the separately saved SHA-256 and runtime public key. Use [Manage private cache](../docs/guides/RUNTIMES.md#manage-private-runtime-copies) to prepare, verify or clear a copy on this computer. [Remove runtime…](../docs/guides/RUNTIMES.md#remove-an-installed-runtime) permanently removes one version after typed confirmation. Choose **Check GitHub release → Check online** for an anonymous metadata check. No runtime is downloaded or launched.
 - **Drives → Manage → Recovery kits** lets you [store and verify signed offline media](../docs/guides/RECOVERY.md#store-a-signed-offline-recovery-kit) using a separately obtained public key. No archive is extracted or executed.
 - **Drives → Restore to a folder** [checks a sealed model and recovers a separate copy](../docs/guides/RECOVERY.md#in-the-mac-app). Use the exported records and separately retained SHA-256. No registered drive or original profile is needed.
@@ -115,6 +115,16 @@ cargo build --locked -p rlq-actions -p rlq-source --features rlq-actions/https,r
 ```
 
 The tests use temporary homes and vaults. The worker test deliberately damages one fixture. The UI smoke test exercises layout and workflows against local data. Physical drive independence, manual picker interaction, VoiceOver, human usability and non-macOS delivery remain unqualified.
+
+## Optional live helper download
+
+This separate Mac test contacts Hugging Face anonymously and downloads about 1.28 GB. Use Python 3.11 or newer and allow at least 7 GiB of free space on the temporary volume after building. The ordinary HTTPS worker must be in place. The embedded candidate and model guide fix the Qwen revision and both file hashes. The test approves only that pair through the native window, checks the saved entry offline and deletes its temporary vault when finished. It never runs the model.
+
+```sh
+cargo build --locked -p rlq-cli --bin rlq
+cargo build --locked -p rlq-actions --features https --example gallery
+python3 -B tests/gallery_helper_live.py --download aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223
+```
 
 ## Large gallery rehearsal
 
