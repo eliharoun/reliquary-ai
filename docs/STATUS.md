@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.2 • Estimate model and whole-vault memory needs in the gallery · 29 December 2026
+
+D549 reproduced missing fit support and a native numeric-field rejection. Protocol and native checks passed whole-vault estimates, invalid contexts, hypothetical hardware, the 4096-token header limit and a 2048-token GGUF estimate. The profile and model snapshot stayed unchanged. See [Planning](guides/PLANNING.md).
+
 ## 1.8 • Show recovery block damage and window shortages in standalone verification · 29 December 2026
 
 D548 reproduced missing standalone recovery counts. Static and portable checks, independent verification and the 288-block donor trial passed on macOS. No-default-feature Windows MSVC Clippy passed. Default-feature cross compilation stopped at aws-lc-sys native C compilation. Native Windows remains pending.

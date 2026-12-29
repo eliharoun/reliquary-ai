@@ -48,6 +48,11 @@ enum Request {
     Import {
         index: String,
     },
+    Fit {
+        model: Option<String>,
+        on: Option<String>,
+        context: Option<u64>,
+    },
     Specs {
         model: String,
     },
@@ -307,6 +312,11 @@ impl Session {
                 let review = DesktopReview::import_candidate(self.current()?, candidate)?;
                 return self.present(review);
             }
+            Request::Fit { model, on, context } => {
+                let cx = self.current()?;
+                let report = cx.fit(model.as_deref(), on.as_deref(), context)?;
+                return Ok(json!(report));
+            }
             Request::Specs { model } => return self.current()?.desktop_specs(&model),
             Request::Organize { revision, change } => {
                 return self.current()?.organize(&revision, change);
@@ -518,6 +528,9 @@ pub fn run() -> io::Result<()> {
             ) => json!({
                 "error":e.status().1, "needed_bytes":needed_bytes, "free_bytes":free_bytes,
                 "shortfall_bytes":needed_bytes.saturating_sub(free_bytes)
+            }),
+            Err(Fault::ContextExceeded(limit)) => json!({
+                "error":Fault::Invalid.status().1, "context_exceeded":limit
             }),
             Err(e) => json!({"error":e.status().1}),
         })?;

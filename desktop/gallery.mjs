@@ -171,6 +171,10 @@ async function request(op, fields = {}, text = w.working, edit) {
     }
     const reply = await window.webkit.messageHandlers.library.postMessage({ op, ...fields })
     if (reply.error) {
+      if (op === 'fit' && edit && reply.error === 'INVALID_INPUT') {
+        edit(reply.context_exceeded)
+        return
+      }
       problem(reply.error, edit, reply, online)
       return
     }
@@ -653,6 +657,7 @@ function details(m) {
     fact(w.fileCount, collection.evidence?.[m.id]?.files ?? w.unknown),
     fact(w.purpose, collection.evidence?.[m.id]?.purpose ?? w.unknown),
     fact(w.runs, w.untested),
+    button(w.memoryFit, () => memoryReview(m), 'link memoryFit', 'arrow'),
     m.confirmed ? button(w.modelSettings, () => modelSettings(m), 'link') : null,
     m.confirmed && collection.organizer
       ? button(w.rename, () => editLabel(m), 'link renameModel')

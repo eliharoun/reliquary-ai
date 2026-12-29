@@ -254,7 +254,24 @@ with tempfile.TemporaryDirectory() as tmp:
         (folder / "model.gguf").write_bytes(example)
         choices = send("discover", kind="lmstudio", folder=str(library))["candidates"]
         assert len(choices) == 1 and choices[0]["folder"] == str(folder)
-        assert approve(send("import", index="0"))["model_id"]
+        gguf_id = approve(send("import", index="0"))["model_id"]
+        assert gguf_id
+        def saved_state():
+            return {f: f.stat().st_mtime_ns for f in root.rglob("*")}
+        unchanged = saved_state()
+        send("fit", model=gguf_id, context=0, error="INVALID_INPUT")
+        send("fit", model=gguf_id, probe_nvidia="unused", error="INVALID_INPUT")
+        result = send("fit", model=gguf_id, on="32GB Mac", context=2048)
+        assert result["hypothetical"] and not result["measured"]
+        row, = result["estimates"]
+        assert row["model_id"] == gguf_id and row["estimate"]["context"] == 2048
+        assert row["estimate"]["kv_bytes"] > 0 and row["estimate"]["rating"] == "graphics"
+        rows = send("fit")["estimates"]
+        assert len(rows) == 3
+        assert next(r for r in rows if r["model_id"] == gguf_id)["estimate"]["context"] == 4096
+        send("fit", model=gguf_id, context=8192, error="INVALID_INPUT")
+        send("fit", on="invalid", error="INVALID_INPUT")
+        assert unchanged == saved_state()
         assert (folder / "model.gguf").read_bytes() == example
         send("import", index="0", error="PLAN_CHANGED")
         approve(send("wish", repo="example/first"))

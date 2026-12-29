@@ -237,6 +237,16 @@ func smoke(_ host: Host) {
       await wait(()=>one('dialog .success') && !one('dialog .primary'))
       click('dialog .actions button')
       await wait(()=>document.querySelectorAll('.tile').length===7)
+      Array.from(document.querySelectorAll('.model')).find(b=>b.innerText.includes('native-sample')).click()
+      click('.memoryFit')
+      one('.machine').value='32GB Mac'
+      one('.tokens').value='8192'
+      click('dialog .primary')
+      await wait(()=>one('dialog .error')?.textContent.includes('4096'))
+      one('.tokens').value='2048'
+      click('dialog .primary')
+      await wait(()=>one('.fitRow'))
+      if(!one('.fitRow').innerText.includes('2048') || !one('.fitRow').innerText.includes('graphics memory'))throw Error('fit data')
       """
     ) {
       try? host.input.fileHandleForWriting.close()
@@ -454,6 +464,16 @@ func smoke(_ host: Host) {
     }
     visibleButton('.manageDrive')
     const travel=()=>Array.from(document.querySelectorAll('.driveRow')).find(d=>d.innerText.includes('Travel'))
+    travel().querySelector('.manageDrive').click()
+    visibleButton('.fitAll')
+    click('.fitAll')
+    one('.tokens').value='0'
+    click('dialog .primary')
+    if(!one('dialog .error').textContent)throw Error('context validation')
+    one('.tokens').value=''
+    click('dialog .primary')
+    await wait(()=>document.querySelectorAll('.fitRow').length===5)
+    click('dialog .actions button')
     travel().querySelector('.manageDrive').click()
     visibleButton('.backupAll')
     visibleButton('.verifyAll')

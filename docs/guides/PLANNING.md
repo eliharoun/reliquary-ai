@@ -24,6 +24,8 @@ Use these previews before downloading another copy or choosing a smaller file. M
 
 ## Estimate memory without starting a model
 
+On macOS, open a saved model and choose **Estimate memory**. For the whole vault, open **Drives → Manage → Estimate memory for all models**. Leave the computer field blank for this Mac or enter a description from the examples below. Choose a context length in tokens or leave it blank for the automatic limit. **Calculate estimate** reads the saved metadata and supported GGUF headers offline. A lower bound means the context cache could require more memory. The check never runs a model.
+
 Run `rlq fit` to review this vault or `rlq fit MODEL --context 4096` for a
 specific model. Use `--on "32GB Mac"`, `--on "16GB laptop"` or
 `--on "RTX 4090 + 64GB"` for a hypothetical computer. These memory labels

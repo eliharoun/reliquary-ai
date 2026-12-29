@@ -45,6 +45,7 @@ func document() throws -> String {
     \(try read("desktop/artwork.mjs"))
     \(try read("desktop/organize.mjs"))
     \(try read("desktop/sources.mjs"))
+    \(try read("desktop/readiness.mjs"))
     \(try read("desktop/manage.mjs"))
     \(try read("desktop/gallery.mjs"))
     </script></body></html>
@@ -190,6 +191,13 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     if ["cancel", "approve", "list"].contains(op) { folder = nil }
     var payload: [String: Any] = request
+    if op == "fit", let text = request["context"] {
+      guard let tokens = UInt64(text), tokens > 0, String(tokens) == text else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+      payload["context"] = tokens
+    }
     if op == "organize", let revision = request.removeValue(forKey: "revision") {
       request.removeValue(forKey: "op")
       payload = ["op": op, "revision": revision, "change": request]
