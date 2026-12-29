@@ -661,6 +661,69 @@ impl RemotePlan {
     }
 }
 impl Plan {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn desktop_install_phrase(&self) -> Result<&'static str> {
+        let Input::InstallClient { registration } = &self.input else {
+            return Err(Fault::Restricted);
+        };
+        if self.caller != "desktop"
+            || self.effect != Effect::Change
+            || !self.offline
+            || !self.trust_change
+            || !self.disclosure
+            || self.permanent
+            || self.network
+            || self.execution
+            || self.download_bytes != 0
+            || self.copy_bytes != 0
+            || !(1..=1 << 20).contains(&self.peak_bytes)
+            || self
+                .vault_id
+                .as_deref()
+                .is_none_or(|id| records::id(id).is_err())
+            || self.inverse.is_some()
+            || self.remote.is_some()
+            || self.adoption.is_some()
+            || self.kit.is_some()
+            || self.kit_removal.is_some()
+            || self.removal.is_some()
+            || self.backup.is_some()
+            || self.evidence_storage.is_some()
+            || self.web_retry_bytes.is_some()
+            || !self.files.is_empty()
+            || !self.deletions.is_empty()
+            || !self.removal_history.is_empty()
+            || !self.vault_contents.is_empty()
+            || !self.engine_damage.is_empty()
+            || !self.batch.is_empty()
+            || !self.pack_items.is_empty()
+        {
+            return Err(Fault::Restricted);
+        }
+        let inventory = registration.inventory;
+        match self.destination.as_str() {
+            "CODEX_HOME/config.toml"
+                if *registration == crate::Client::Codex.registration(inventory) =>
+            {
+                Ok(if inventory {
+                    "INSTALL codex INVENTORY"
+                } else {
+                    "INSTALL codex"
+                })
+            }
+            "HOME/.claude.json" | "CLAUDE_CONFIG_DIR/.claude.json"
+                if *registration == crate::Client::ClaudeCode.registration(inventory) =>
+            {
+                Ok(if inventory {
+                    "INSTALL claude-code INVENTORY"
+                } else {
+                    "INSTALL claude-code"
+                })
+            }
+            _ => Err(Fault::Restricted),
+        }
+    }
+
     #[cfg(unix)]
     pub(crate) fn is_desktop_adoption(&self) -> bool {
         let Input::Adopt {
@@ -1094,6 +1157,17 @@ pub struct Approval {
     pub(crate) hash: String,
 }
 impl Approval {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn desktop_install(plan: &Plan, typed: Option<&str>) -> Result<Self> {
+        if typed != Some(plan.desktop_install_phrase()?) {
+            return Err(Fault::Restricted);
+        }
+        Ok(Self {
+            permanent: false,
+            hash: plan.plan_hash.clone(),
+        })
+    }
+
     pub fn matches(&self, p: &Plan) -> bool {
         self.hash == p.plan_hash && self.permanent == p.permanent
     }
@@ -1332,6 +1406,7 @@ impl Approval {
             || matches!(
                 plan.input,
                 Input::AddKit
+                    | Input::InstallClient { .. }
                     | Input::ImportOllama { .. }
                     | Input::FetchEngine { .. }
                     | Input::AddEngine { .. }

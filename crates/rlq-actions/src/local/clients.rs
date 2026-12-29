@@ -286,6 +286,40 @@ pub(super) struct Install {
     original: Option<(String, rlq_vault::fsx::Stamp)>,
     proposed: String,
 }
+
+#[cfg(target_os = "macos")]
+pub(super) struct DesktopInstall {
+    registration: Registration,
+    drive: ConnectedVault,
+    generation: rlq_vault::layout::Generation,
+}
+
+#[cfg(target_os = "macos")]
+impl DesktopInstall {
+    pub(super) fn select(cx: &Context, registration: &Registration) -> Result<Self> {
+        let vault = cx.open()?;
+        let generation = vault.generation(&cx.vault)?;
+        let drive = ConnectedVault::inspect(&cx.raw_catalogue()?, &vault.id.to_string())?;
+        let selected = Self {
+            registration: registration.clone(),
+            drive,
+            generation,
+        };
+        selected.verify(cx, registration)?;
+        Ok(selected)
+    }
+
+    fn verify(&self, cx: &Context, registration: &Registration) -> Result<()> {
+        if !cx.offline_desktop() || registration != &self.registration {
+            return Err(Fault::Restricted);
+        }
+        if self.drive.confirm(&cx.home)? != cx.vault {
+            return Err(Fault::Changed);
+        }
+        self.generation.verify().map_err(|_| Fault::Changed)
+    }
+}
+
 impl Install {
     pub fn apply(&self, authorize: impl FnOnce() -> Result<()>) -> Result<()> {
         self.dir.append_client_config(
@@ -318,9 +352,29 @@ impl Context {
             } else {
                 return Err(Fault::Restricted);
             };
-        if self.caller != "cli" {
+        // The desktop worker cannot serve MCP. Only a separately pinned CLI
+        // can be written to a client profile, never a renderer-provided path.
+        let pinned = if self.caller == "cli" {
+            None
+        } else {
+            #[cfg(not(target_os = "macos"))]
             return Err(Fault::Restricted);
-        }
+            #[cfg(target_os = "macos")]
+            {
+                let selected = self.desktop_install.as_ref().ok_or(Fault::Restricted)?;
+                selected.verify(self, r)?;
+                let pin = option_env!("RLQ_CLIENT_PROGRAM_SHA256").ok_or(Fault::Unsupported)?;
+                validate_identity_digest(pin).map_err(|_| Fault::UnknownIdentity)?;
+                let program = rlq_vault::fsx::trusted_client_program(pin).map_err(|e| {
+                    if e.0 == ErrorKind::NotFound {
+                        Fault::Unsupported
+                    } else {
+                        Fault::UnknownIdentity
+                    }
+                })?;
+                Some(program)
+            }
+        };
         let explicit = std::env::var_os(variable);
         let default_home = explicit.is_none() && default.is_none();
         let path = host_path(match explicit {
@@ -350,9 +404,21 @@ impl Context {
             separate(&self.home, &path)?;
             destination
         };
+        if pinned.is_some() {
+            let leaf = match config {
+                ClientConfig::Codex => "config.toml",
+                ClientConfig::Claude => ".claude.json",
+            };
+            outside_remembered(&self.raw_catalogue()?, &path.join(leaf))?;
+            dir.require_restore_location(leaf)
+                .map_err(|_| Fault::Invalid)?;
+        }
         let original = dir.client_config(config)?;
         let v = self.open()?;
-        let (program, hash, folder, stamp) = rlq_vault::fsx::trusted_program()?;
+        let (program, hash, folder, stamp) = match pinned {
+            Some(program) => program,
+            None => rlq_vault::fsx::trusted_program()?,
+        };
         let parent = program.parent().ok_or(Fault::Invalid)?;
         separate(&self.vault, parent)?;
         let program = program.to_str().ok_or(Fault::Invalid)?;
@@ -391,6 +457,15 @@ impl Context {
             v.root.identity().device,
             v.root.identity().inode,
         ))?;
+        #[cfg(target_os = "macos")]
+        if let Some(selected) = &self.desktop_install {
+            selected.verify(self, r)?;
+            if Directory::absolute(&path)?.identity() != dir.identity()
+                || dir.client_config(config)? != original
+            {
+                return Err(Fault::Changed);
+            }
+        }
         Ok(Install {
             config,
             destination,

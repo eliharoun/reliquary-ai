@@ -3,7 +3,54 @@ import assert from 'node:assert/strict'
 import { folderSaveMatches, inventory, search, notice, safe, savedReceiptMatches, savedModel } from '../desktop/library.mjs'
 import { inspectAllScope, inspectAllResults, inspectAllCurrent, backupSummary } from '../desktop/library.mjs'
 import { adoptionMatches, adoptionReceiptMatches } from '../desktop/library.mjs'
-import { approvalPageMatches } from '../desktop/jobs.mjs'
+import { approvalPageMatches, clientInstallMatches, clientInstallPhrase, clientInstallReceipt } from '../desktop/jobs.mjs'
+
+test('client setup binds one client, user profile, look-only arguments and explicit inventory permission', () => {
+  const drive = '0193a000-1111-7000-8000-1111ccdd1234'
+  const planId = drive.replace('1234','abcd')
+  const base = {version:1,plan_id:planId,created_at:1700000000,expires_at:1700001800,caller:'desktop',
+    private_context:'a'.repeat(64),vault_id:drive,device:1,directory:2,baseline:'b'.repeat(64),
+    effect:'change',offline:true,network:false,execution:false,disclosure:true,trust_change:true,
+    permanent:false,download_bytes:0,copy_bytes:0,peak_bytes:256,free_bytes:2**32,files:[],plan_hash:'0'.repeat(64)}
+  for (const [client, program, version, destination] of [
+    ['codex','codex','0.138.0','CODEX_HOME/config.toml'],
+    ['claude-code','claude','2.1.358','CLAUDE_CONFIG_DIR/.claude.json'],
+    ['claude-code','claude','2.1.358','HOME/.claude.json'],
+  ]) for (const enabled of [false,true]) {
+    const fields = {drive,client,inventory:String(enabled)}
+    const prefix = program === 'claude' ? ['--scope','user','--transport','stdio'] : []
+    const args = ['mcp','add',...prefix,'reliquary','--','<program>','mcp','--vault','<vault>','--level','look']
+    if (enabled) args.push('--allow-inventory')
+    const registration = {adapter_version:1,client:program,tested_version:version,arguments:args,
+      client_scope:'user',inventory:enabled,installed:false,execution:false}
+    const input = {action:'install_client',registration}
+    const plan = {...base,input,destination}
+    const valid = patch => clientInstallMatches({...plan,...patch},fields)
+    assert.ok(valid({}))
+    assert.equal(clientInstallPhrase(client,fields.inventory),'INSTALL '+client+(enabled?' INVENTORY':''))
+    assert.ok(!clientInstallMatches(plan,{...fields,inventory:String(!enabled)}))
+    for (const prop of Object.keys(plan)) {
+      const partial = {...plan}
+      delete partial[prop]
+      assert.ok(!clientInstallMatches(partial,fields),prop)
+    }
+    for (const patch of [{vault_id:planId},{plan_id:drive},{effect:'costly'},{caller:'cli'},
+      {offline:false},{network:true},{execution:true},{trust_change:false},{disclosure:false},{permanent:true},
+      {files:[{}]},{download_bytes:1},{copy_bytes:1},{peak_bytes:0},{peak_bytes:2**20+1},{free_bytes:42},
+      {destination:'/private/config.toml'},{destination:program==='claude'?'CODEX_HOME/config.toml':'HOME/.claude.json'},
+      {input:{...input,action:'other'}},{expires_at:1700001801},{plan_hash:'0'},{remote:null}]) assert.ok(!valid(patch))
+    for (const patch of [{client:'other'},{tested_version:'latest'},{adapter_version:2},{client_scope:'project'},
+      {execution:true},{installed:true},{inventory:!enabled},{env:{}},{arguments:[...args,'--allow-inventory']},
+      {arguments:args.map(x=>x==='look'?'save':x)},{arguments:args.map(x=>x==='<vault>'?'/private':x)}])
+      assert.ok(!valid({input:{...input,registration:{...registration,...patch}}}))
+    const receipt = {operation_id:planId,vault_id:drive,model_id:null}
+    assert.ok(clientInstallReceipt(receipt,plan))
+    for (const patch of [{operation_id:drive},{vault_id:planId},{model_id:planId},{settings:'private'}])
+      assert.ok(!clientInstallReceipt({...receipt,...patch},plan))
+  }
+  for (const client of ['',null,'claude','codex INVENTORY']) assert.equal(clientInstallPhrase(client,'false'),null)
+  for (const permission of [true,false,null,'1','']) assert.equal(clientInstallPhrase('codex',permission),null)
+})
 
 test('pending approvals expose only bounded read-only summaries with exact scoped effects', () => {
   const page = {approvals:[],unavailable:0,next_offset:null}

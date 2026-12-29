@@ -221,6 +221,23 @@ impl DesktopReview {
         Ok(Self { context, plan })
     }
 
+    /// Install only the built-in look adapter. No program or configuration
+    /// path, argument list or caller identity comes from the web view.
+    #[cfg(target_os = "macos")]
+    pub fn install_client(mut context: Context, client: &str, inventory: bool) -> Result<Self> {
+        if !context.offline_desktop() || context.desktop_install.is_some() {
+            return Err(Fault::Restricted);
+        }
+        let registration = Client::parse(client)?.registration(inventory);
+        context.desktop_install = Some(Box::new(clients::DesktopInstall::select(
+            &context,
+            &registration,
+        )?));
+        let plan = context.plan(Input::InstallClient { registration })?;
+        plan.desktop_install_phrase()?;
+        Ok(Self { context, plan })
+    }
+
     /// Restore one local pin from an independently identified export.
     pub fn adopt(
         mut context: Context,
@@ -518,6 +535,10 @@ impl DesktopReview {
             return Err(Fault::Changed);
         }
         let approval = match typed {
+            #[cfg(target_os = "macos")]
+            confirmation if matches!(p.input, Input::InstallClient { .. }) => {
+                Approval::desktop_install(p, confirmation)?
+            }
             confirmation if matches!(p.input, Input::Adopt { .. }) => {
                 Approval::desktop_adoption(p, confirmation)?
             }
@@ -689,6 +710,119 @@ fn desktop_fixture() -> Result<PathBuf> {
     let hash = create.plan().plan_hash.clone();
     create.approve(&hash, |_| {})?;
     Ok(root)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn desktop_client_install_requires_exact_offline_selection() -> Result<()> {
+    let root = desktop_fixture()?;
+    let desktop = || Context::desktop(root.join("private"), root.join("vault"));
+    let cli = Context::new(root.join("private"), root.join("vault"), true)?;
+    let mut online = desktop()?;
+    online.offline = false;
+    for context in [cli, online] {
+        assert!(matches!(
+            DesktopReview::install_client(context, "codex", false),
+            Err(Fault::Restricted)
+        ));
+    }
+    assert!(matches!(
+        DesktopReview::install_client(desktop()?, "claude", false),
+        Err(Fault::Invalid)
+    ));
+    let registration = Client::Codex.registration(false);
+    let input = Input::InstallClient {
+        registration: registration.clone(),
+    };
+    assert!(matches!(
+        desktop()?.plan(input.clone()),
+        Err(Fault::Restricted)
+    ));
+    assert!(matches!(
+        DesktopReview::prepare(desktop()?, input),
+        Err(Fault::Restricted)
+    ));
+    // No test here should read a real client profile even on a pinned build.
+    if option_env!("RLQ_CLIENT_PROGRAM_SHA256").is_none() {
+        assert!(matches!(
+            DesktopReview::install_client(desktop()?, "codex", false),
+            Err(Fault::Unsupported)
+        ));
+    }
+    let mut context = desktop()?;
+    context.desktop_install = Some(Box::new(clients::DesktopInstall::select(
+        &context,
+        &registration,
+    )?));
+    assert!(matches!(
+        context.install_review(&Client::Codex.registration(true)),
+        Err(Fault::Restricted)
+    ));
+    drop(context.open()?.writer(Uuid::now_v7())?);
+    assert!(matches!(
+        context.install_review(&registration),
+        Err(Fault::Changed)
+    ));
+    std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn desktop_client_install_binds_exact_adapter_and_disclosure() -> Result<()> {
+    let root = desktop_fixture()?;
+    let mut plan =
+        Context::desktop(root.join("private"), root.join("vault"))?.plan(Input::Register)?;
+    plan.trust_change = true;
+    plan.disclosure = true;
+    plan.peak_bytes = 256;
+    for (client, name, destination) in [
+        (Client::Codex, "codex", "CODEX_HOME/config.toml"),
+        (Client::ClaudeCode, "claude-code", "HOME/.claude.json"),
+        (
+            Client::ClaudeCode,
+            "claude-code",
+            "CLAUDE_CONFIG_DIR/.claude.json",
+        ),
+    ] {
+        for inventory in [false, true] {
+            let mut registration = client.registration(inventory);
+            plan.input = Input::InstallClient {
+                registration: registration.clone(),
+            };
+            plan.destination = destination.to_owned();
+            let basic = format!("INSTALL {name}");
+            let expanded = format!("{basic} INVENTORY");
+            let (typed, wrong) = if inventory {
+                (expanded, basic)
+            } else {
+                (basic, expanded)
+            };
+            assert!(matches!(Approval::desktop(&plan), Err(Fault::Restricted)));
+            for phrase in [
+                None,
+                Some(""),
+                Some(wrong.as_str()),
+                Some(plan.plan_id.as_str()),
+            ] {
+                assert!(matches!(
+                    Approval::desktop_install(&plan, phrase),
+                    Err(Fault::Restricted)
+                ));
+            }
+            let approve = |p: &Plan| Approval::desktop_install(p, Some(&typed));
+            assert!(approve(&plan)?.matches(&plan));
+            plan.network = true;
+            assert!(matches!(approve(&plan), Err(Fault::Restricted)));
+            plan.network = false;
+            plan.destination = "/tmp/profile".into();
+            assert!(matches!(approve(&plan), Err(Fault::Restricted)));
+            plan.destination = destination.into();
+            registration.arguments.push("--level".into());
+            plan.input = Input::InstallClient { registration };
+            assert!(matches!(approve(&plan), Err(Fault::Restricted)));
+        }
+    }
+    std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
 }
 
 #[test]

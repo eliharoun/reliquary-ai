@@ -33,9 +33,15 @@ unlink "$stage/main.swift"
 # Only this exact native build can ask for runtime or report approval.
 RLQ_NATIVE_CONSENT_SHA256=$(shasum -a 256 "$stage/ReliquaryGallery" | cut -d ' ' -f 1)
 [ "${#RLQ_NATIVE_CONSENT_SHA256}" -eq 64 ]
-RLQ_NATIVE_CONSENT_SHA256="$RLQ_NATIVE_CONSENT_SHA256" cargo build --locked -p rlq-actions --example gallery --features https
+# Client registration must point to the MCP CLI, never the gallery worker.
+# Copy first so Cargo's build aliases cannot become trusted sibling links.
+cargo build --locked -p rlq-cli --bin rlq --features mcp
+cp target/debug/rlq "$stage/rlq"
+RLQ_CLIENT_PROGRAM_SHA256=$(shasum -a 256 "$stage/rlq" | cut -d ' ' -f 1)
+[ "${#RLQ_CLIENT_PROGRAM_SHA256}" -eq 64 ]
+RLQ_CLIENT_PROGRAM_SHA256="$RLQ_CLIENT_PROGRAM_SHA256" RLQ_NATIVE_CONSENT_SHA256="$RLQ_NATIVE_CONSENT_SHA256" cargo build --locked -p rlq-actions --example gallery --features https
 cp target/debug/examples/gallery "$stage/"
-mv -f "$stage/gallery" "$stage/ReliquaryGallery" "$contents/MacOS/"
+mv -f "$stage/rlq" "$stage/gallery" "$stage/ReliquaryGallery" "$contents/MacOS/"
 rmdir "$stage"
 # Check the bundled worker starts, without requesting any vault operation.
 "$contents/MacOS/gallery" </dev/null

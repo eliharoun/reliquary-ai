@@ -2039,6 +2039,70 @@ pub fn trusted_program() -> Result<(std::path::PathBuf, String, Object, Stamp)> 
     ensure(Stamp::read(&file)? == stamp)?;
     Ok((path, hash, folder.identity(), stamp))
 }
+
+/// Client registrations from the desktop must start the bundled CLI. The
+/// gallery worker is a different program and must never be registered itself.
+#[cfg(target_os = "macos")]
+pub fn trusted_client_program(pin: &str) -> Result<(std::path::PathBuf, String, Object, Stamp)> {
+    ensure(crate::records::hex(pin, 64))?;
+    let worker = trusted_worker_path()?;
+    ensure(worker.ends_with("Contents/MacOS/gallery"))?;
+    let app = worker.ancestors().nth(3).ok_or(INVALID)?;
+    ensure(app.extension() == Some(std::ffi::OsStr::new("app")))?;
+    let open = || Directory::absolute(app)?.child("Contents")?.child("MacOS");
+    let folder = open()?;
+    let gallery = folder.read("gallery")?;
+    let worker_stamp = client_executable(&gallery)?;
+    let file = folder.read("rlq")?;
+    let stamp = client_executable(&file)?;
+    let hash = crate::records::hex_digest(crate::disk::sha(file.try_clone()?)?);
+    ensure(hash == pin && trusted_worker_path()? == worker)?;
+    let current = open()?;
+    ensure(current.identity() == folder.identity())?;
+    current.same("gallery", &gallery)?;
+    current.same("rlq", &file)?;
+    ensure(client_executable(&gallery)? == worker_stamp && client_executable(&file)? == stamp)?;
+    Ok((worker.with_file_name("rlq"), hash, folder.identity(), stamp))
+}
+
+#[cfg(target_os = "macos")]
+fn client_executable(file: &File) -> Result<Stamp> {
+    let stamp = Stamp::read(file)?;
+    let meta = file.metadata()?;
+    let me = rustix::process::geteuid().as_raw();
+    ensure(
+        (1..=1 << 30).contains(&stamp.len)
+            && meta.mode() & 0o7122 == 0o100
+            && (meta.uid() == me || (meta.uid() == 0 && meta.mode() & 0o001 != 0)),
+    )?;
+    Ok(stamp)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn client_executable_requires_one_safe_executable_link() -> Result<()> {
+    use std::fs::{Permissions, hard_link, remove_file};
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = std::env::temp_dir().join(uuid::Uuid::now_v7().to_string());
+    let mut inert = File::create_new(&path)?;
+    inert.set_permissions(Permissions::from_mode(0o700))?;
+    assert!(client_executable(&inert).is_err());
+    inert.write_all(b"inert")?;
+    for mode in [0o600, 0o720, 0o702, 0o1700] {
+        inert.set_permissions(Permissions::from_mode(mode))?;
+        assert!(client_executable(&inert).is_err());
+    }
+    inert.set_permissions(Permissions::from_mode(0o755))?;
+    assert_eq!(client_executable(&inert)?, Stamp::read(&inert)?);
+    let alias = path.with_extension("link");
+    hard_link(&path, &alias)?;
+    assert!(client_executable(&inert).is_err());
+    remove_file(alias)?;
+    remove_file(path)?;
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
 pub enum ClientConfig {
     Codex,

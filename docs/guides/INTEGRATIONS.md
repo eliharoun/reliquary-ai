@@ -263,6 +263,18 @@ For Claude Code, run `rlq mcp --install claude-code --vault /absolute/test/vault
 
 Isolated registration tests covered Claude Code 2.1.358, earlier Claude Code 2.1.153 and Codex 0.138.0 on Apple Silicon. The installer edits the settings directly without starting the client. It reports the tested version and cannot establish which version you run. The installed Codex app-server and Claude Code 2.1.358 also exercised read-only planning and separately approved local folder imports in disposable profiles. These tests used scripted inputs and a test terminal. The installer always registers look access.
 
+### Connect a client from the Mac gallery
+
+This connects a client to a single vault through MCP. The client can inspect what you allow. It cannot apply changes, approve requests or run models through this connection.
+
+1. Put **Reliquary AI.app** in the location where you intend to keep it. The client will use the `rlq` command inside the app. Close Codex or Claude Code and any editors using its settings.
+2. Open **Drives → Manage → Connect an AI client** on the connected vault. Select the client.
+3. Leave **Allow read-only inventory access** off to register an empty tool list. Enable it if you want the client to see model IDs, sizes, estimates and previews. The client receives the program and vault paths in either case and may transmit information to its service.
+4. Select **Review connection**. Check the vault ID, destination, permissions and proposed arguments. The version shown is the version tested with this adapter. Setup does not start the client or detect its installed version.
+5. Type the displayed confirmation exactly and choose **Add connection**. Reopen the client and check its MCP settings for `reliquary`.
+
+Setup changes the user profile, so the connection can be available across projects. An existing entry is never overwritten. If setup fails, check the profile permissions described above and look for an existing entry before retrying. If you move the app or vault, remove the old entry in the client’s MCP settings and review a new connection.
+
 ### Preview local client connections
 
 In the Mac app, open a model and choose **Check offline chat readiness**.

@@ -201,6 +201,7 @@ jobs:
             python3 -B tests/gallery_run.py --runtime
             CARGO_NET_OFFLINE=true sh desktop/run --build-only
             python3 -B tests/diagnostic_bundle.py
+            python3 -B tests/gallery_clients.py
             cargo test --offline --locked -p rlq-actions --features https --lib comparison_sealed_handoff -- --ignored
           fi
   dependency-probe:

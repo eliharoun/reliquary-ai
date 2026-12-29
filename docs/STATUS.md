@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.2 • Connect Codex and Claude Code from the Mac gallery · 29 December 2026
+
+D667 The original bundle lacked rlq. Added a pinned executable, Mac controls, integration guide and CI exercise. Disposable registrations and native Mac installation passed, including startup of each configured command and verification of tools. Corrected a test expecting PLAN_CHANGED instead of NOT_FOUND after detachment. Workspace passed 588 with 65 ignored. Passed 80 JS tests, CLI installer, helper tamper, schema, language, policy, dependency and diff checks. After simplifying a boolean flagged by Clippy, reran formatting, Clippy, focused approvals, final bundle and both registration trials successfully. No personal settings, credentials or client accounts used. Remote CI, hardware and gates remain pending.
+
 ## 4.4 • Ask LM Studio one question from a verified Mac gallery comparison · 29 December 2026
 
 D666 The Apple silicon native gallery passed with one synthetic question, inventory consent cancellation, pending agent requests and the full walkthrough. Worker fixtures passed changed instance, wrong recipient, scope, stale file, replay and retry scenarios. Ollama controls, provider CLI parity, 79 JS tests, offline builds, bundle tamper, formatting, Clippy, dependencies, schema, policy, language and diff checks passed. Workspace exited 0 with 585 passed and 65 ignored. No live inference or provider qualification. Hardware, remote CI and gates remain pending.

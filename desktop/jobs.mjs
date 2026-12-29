@@ -1,3 +1,134 @@
+// A client can learn these paths when it reads its own settings. The gallery
+// receives only the redacted arguments for the exact look-only adapter.
+const clientID = value => typeof value === 'string' &&
+  /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value)
+
+export function clientInstallPhrase(client, inventory) {
+  if (!['codex','claude-code'].includes(client) || !['true','false'].includes(inventory)) return null
+  return 'INSTALL ' + client + (inventory === 'true' ? ' INVENTORY' : '')
+}
+
+export function clientInstallMatches(p, {drive, client, inventory}) {
+  const codex = client === 'codex', allowed = inventory === 'true'
+  const input = p?.input, r = input?.registration
+  if (!clientInstallPhrase(client,inventory) || !clientID(drive) || p?.vault_id !== drive ||
+      !clientID(p.plan_id) || p.plan_id === drive || p.version !== 1 || p.caller !== 'desktop' ||
+      p.effect !== 'change' || p.trust_change !== true || p.disclosure !== true || p.offline !== true ||
+      p.permanent !== false || p.execution !== false || p.network !== false ||
+      p.copy_bytes !== 0 || p.download_bytes !== 0 || !Array.isArray(p.files) || p.files.length ||
+      !Number.isSafeInteger(p.peak_bytes) || p.peak_bytes < 1 || p.peak_bytes > 2 ** 20 ||
+      !Number.isSafeInteger(p.free_bytes) || p.free_bytes < p.peak_bytes + 2 ** 31 ||
+      !Number.isInteger(p.device) || p.device < 0 || p.device >= 2 ** 64 ||
+      !Number.isInteger(p.directory) || p.directory <= 0 || p.directory >= 2 ** 64 ||
+      !Number.isSafeInteger(p.created_at) || p.created_at <= 0 || !Number.isSafeInteger(p.expires_at) ||
+      p.expires_at - p.created_at !== 1800 || p.expires_at > 8640000000000 ||
+      ![p.private_context,p.baseline,p.plan_hash].every(s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s)) ||
+      Object.keys(p).length !== 25 || input?.action !== 'install_client' || Object.keys(input).length !== 2 ||
+      r?.adapter_version !== 1 || r.client_scope !== 'user' || r.inventory !== allowed ||
+      r.installed !== false || r.execution !== false || r.client !== (codex ? 'codex' : 'claude') ||
+      r.tested_version !== (codex ? '0.138.0' : '2.1.358') || Object.keys(r).length !== 8 ||
+      (codex ? p.destination !== 'CODEX_HOME/config.toml' :
+        !['CLAUDE_CONFIG_DIR/.claude.json','HOME/.claude.json'].includes(p.destination))) return false
+  const expected = ['mcp','add',...(codex ? [] : ['--scope','user','--transport','stdio']),
+    'reliquary','--','<program>','mcp','--vault','<vault>','--level','look']
+  if (allowed) expected.push('--allow-inventory')
+  return Array.isArray(r.arguments) && r.arguments.length === expected.length &&
+    expected.every((arg, i) => r.arguments[i] === arg)
+}
+
+export function clientInstallReceipt(out, p) {
+  return clientID(out?.operation_id) && out.operation_id === p?.plan_id &&
+    clientID(out.vault_id) && out.vault_id === p.vault_id && out.model_id === null &&
+    Object.keys(out).length === 3
+}
+
+function clientSetupFailure({error}) {
+  const hint = ['PLAN_CHANGED','INVALID_INPUT'].includes(error) ? w.clientConflict : w.clientSetupFailed
+  const message = el('p', 'error clientError', hint)
+  message.role = 'alert'
+  sheet(w.connectClient, message, el('p', 'muted', safe(error)), actions(close()))
+}
+
+function clientWriteFailure({error}) {
+  const message = el('p', 'error clientError', w.clientWriteFailed)
+  message.role = 'alert'
+  sheet(w.connectClient, message, el('p', 'muted', safe(error)), actions(close()))
+}
+
+function connectClient(d) {
+  const client = el('select', 'clientChoice', new Option(w.clientChoose, ''),
+    new Option(w.clientCodex, 'codex'), new Option(w.clientClaude, 'claude-code'))
+  const inventory = el('input', 'clientInventory')
+  inventory.type = 'checkbox'
+  inventory.autocomplete = client.autocomplete = 'off'
+  const connected = () => drives.includes(d) && !d.trashed && d.free != null
+  const submit = primary(w.reviewClient, async () => {
+    if (busy || !submit.isConnected || submit.disabled || !connected()) return
+    const fields = {drive:d.id, client:client.value, inventory:String(inventory.checked)}
+    const phrase = clientInstallPhrase(fields.client, fields.inventory)
+    if (!phrase) return
+    const p = await request('installclient', fields, w.clientChecking, clientSetupFailure)
+    if (p === undefined) return
+    const current = () => connected() && clientInstallMatches(p, fields) &&
+      p.created_at <= Date.now()/1000 && Date.now()/1000 < p.expires_at
+    async function discard(expired) {
+      reviewing = false
+      const result = await request('cancel', {}, null)
+      if (result === undefined) return
+      if (expired || !connected()) return clientSetupFailure({error:'PLAN_CHANGED'})
+      show()
+    }
+    if (!current()) return discard(true)
+    reviewing = true
+    const cancel = button(w.cancel, () => {
+      if (!busy && reviewing && cancel.isConnected) return discard(false)
+    }, 'cancelClient')
+    const r = p.input.registration
+    const typed = el('input', 'rename clientConfirmation')
+    typed.autocomplete = 'off'
+    typed.autocapitalize = 'off'
+    typed.spellcheck = false
+    const approve = primary(w.approveClient, async () => {
+      if (busy || !reviewing || !approve.isConnected || approve.disabled || typed.value !== phrase) return
+      if (!current()) return discard(true)
+      reviewing = false
+      approve.disabled = true
+      const out = await request('approve', {hash:p.plan_hash,confirmation:typed.value}, w.clientWriting, clientWriteFailure)
+      if (out === undefined) return
+      if (!clientInstallReceipt(out,p)) return clientWriteFailure({error:'CHECK_INCOMPLETE'})
+      const receipt = success(w.clientInstalled)
+      receipt.classList.add('clientInstalled')
+      sheet(w.connectClient, receipt, fact(w.clientName, name), fact(w.id, out.vault_id),
+        fact(w.destination, p.destination), fact(w.receipt, out.operation_id),
+        el('p', '', w.clientNext), actions(button(w.done, dismiss)))
+    })
+    const name = fields.client === 'codex' ? w.clientCodex : w.clientClaude
+    approve.classList.add('approveClient')
+    approve.disabled = true
+    typed.oninput = () => { approve.disabled = typed.value !== phrase || !current() }
+    sheet(w.reviewClient, el('section', 'clientReview',
+      fact(w.drive, label(d)), fact(w.id, d.id), fact(w.clientName, name), fact(w.clientTested, r.tested_version),
+      fact(w.destination, p.destination), el('p', '', w.clientScope),
+      el('p', 'muted', w.clientEquivalent), el('pre', 'clientArguments', [r.client,...r.arguments].join(' ')),
+      warning(w.clientPrivacy), r.inventory ? warning(w.clientInventoryScope) : el('p', '', w.clientEmpty),
+      fact(w.expiry, new Date(p.expires_at * 1000).toLocaleString('en-GB')),
+      el('label', '', format('clientType', {phrase}), typed)),
+      actions(cancel, approve))
+    expireReview(approve,p.expires_at)
+    cancel.focus({preventScroll:true})
+  })
+  submit.classList.add('reviewClient')
+  submit.disabled = true
+  client.onchange = () => { inventory.checked = false; submit.disabled = !client.value }
+  function show() {
+    sheet(w.connectClient, fact(w.drive, label(d)), fact(w.id, d.id), el('p', '', w.clientIntro),
+      el('label', 'filterField', w.clientName, client),
+      el('label', 'option', inventory, el('strong', '', w.clientInventory)),
+      el('p', 'muted', w.clientInventoryHint), actions(button(w.back, () => manageDrive(d)), submit))
+  }
+  show()
+}
+
 // Only signed job summaries reach this list. Read detailed status on demand.
 async function agentJobs(offset = 0) {
   reviewing = false

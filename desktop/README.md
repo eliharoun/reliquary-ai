@@ -1,6 +1,6 @@
 # Reliquary AI gallery for macOS
 
-From the repository root, run `./desktop/run` with Rust, Cargo and Apple's Swift compiler installed. The launcher builds the locked worker and AppKit host under `target/debug`. The first build may need cached crates or a package download. The running preview uses local assets and private pipes. It opens no listening ports. The launcher produces `target/debug/Reliquary AI.app`. Its internal executable stays separate from the `reliquary` CLI on case-insensitive volumes. Rebuild with `./desktop/run` after changes. This local development bundle is for local testing. It has not been signed for distribution or notarized.
+From the repository root, run `./desktop/run` with Rust, Cargo and Apple's Swift compiler installed. The launcher builds the locked worker, MCP command and AppKit host under `target/debug`. The first build may need cached crates or a package download. The running preview uses local assets and private pipes. It opens no listening ports. The launcher produces `target/debug/Reliquary AI.app`. Its internal executable stays separate from the `reliquary` CLI on case-insensitive volumes. Rebuild with `./desktop/run` after changes. This local development bundle is for local testing. It has not been signed for distribution or notarized.
 
 **The preview can change real files after approval.** It reads registrations in the CLI's default home or the absolute physical path in `RELIQUARY_HOME`. Select drives in the window. The preview does not use the CLI's `--vault` flag or `RELIQUARY_VAULT` environment variable.
 
@@ -33,6 +33,7 @@ Use **Drives → Create a vault** to choose a parent folder and name a new vault
 - **Drives → Manage → View history** shows [saved model checks and vault activity](../docs/guides/BACKUPS.md#check-history-while-a-drive-is-offline) from this computer, even when the drive is disconnected.
 - **My models → Unfinished operations** lets you [review an interrupted permanent deletion](../docs/guides/LIBRARY.md#finish-an-interrupted-deletion-on-mac). You need the original profile and the full model ID.
 - **My models → select a model → Check files** lets you [save extra bytes before recovery](../docs/guides/RECOVERY.md#preserve-extra-bytes-before-recovery). Removing those bytes requires a separate review and the full model ID.
+- **Drives → Manage → Connect an AI client** [registers Codex or Claude Code](../docs/guides/INTEGRATIONS.md#connect-a-client-from-the-mac-gallery) for one vault. The client gets read-only inventory access only if you select it. Close the client before approving any change.
 - **Drives → Agent jobs** shows [verified job progress across connected vaults](../docs/guides/INTEGRATIONS.md#local-mcp-inspection-and-offline-jobs). Stopping work requires the displayed job ID. Choose **Pending approvals** to find a submitted plan ID offline. Approval requires a separate review in a trusted terminal.
 - **Drives → Saved chats** reviews clearing saved history across all vaults on this computer. It requires the confirmation ID. Vault removal leaves saved chats alone.
 - **My models → select a model** to rename it locally, edit backup priority or copy goal, or move that copy to Trash. Open **Model Trash** on the same drive to restore or permanently delete the selected copy. A permanent review shows the ID you must enter. Cancel to leave the files alone.
@@ -84,6 +85,8 @@ python3 tests/gallery_install.py
 python3 tests/gallery_cache.py
 RLQ_FINISH_SMOKE=1 python3 tests/gallery-smoke.py "$(mktemp -d)/screens"
 ```
+
+After `./desktop/run --build-only`, run `python3 -B tests/gallery_clients.py` and `python3 -B tests/gallery_clients.py --window` to check registration in disposable client profiles and start the saved MCP commands. These checks use no client accounts.
 
 For the optional inventory checks, use a Mac where ports 1234 and 11434 are free. Run `python3 -B tests/gallery_loaded.py` for the worker and `RLQ_LOADED_SMOKE=1 python3 -B tests/gallery-smoke.py "$(mktemp -d)/screens"` for the LM Studio window check. The fixtures bind their own loopback listeners before launching the client. An occupied port stops that test.
 

@@ -329,6 +329,12 @@ enum Request {
     Reviewpack {
         index: Option<String>,
     },
+    #[cfg(target_os = "macos")]
+    Installclient {
+        drive: String,
+        client: String,
+        inventory: String,
+    },
     Approvals {
         offset: Option<String>,
     },
@@ -1573,6 +1579,17 @@ impl Session {
                     .transpose()?;
                 return self.present(pack.review(self.current()?, index)?);
             }
+            #[cfg(target_os = "macos")]
+            Request::Installclient {
+                drive,
+                client,
+                inventory,
+            } => {
+                let context = self.connected_context(&drive)?;
+                let inventory = inventory.parse::<bool>().map_err(|_| Fault::Invalid)?;
+                let review = DesktopReview::install_client(context, &client, inventory)?;
+                return self.present_for_drive(&drive, review);
+            }
             Request::Approvals { offset } => {
                 let raw = offset.as_deref().unwrap_or("0");
                 let offset = raw
@@ -2083,6 +2100,7 @@ impl Session {
                 if matches!(
                     review.plan().input,
                     Input::Hub { .. }
+                        | Input::InstallClient { .. }
                         | Input::RemoveKit { .. }
                         | Input::AddKit
                         | Input::AddEngine { .. }

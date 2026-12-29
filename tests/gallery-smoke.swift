@@ -77,6 +77,67 @@ func smoke(_ host: Host) {
       }
     }
   }
+  if CommandLine.arguments.count == 3, CommandLine.arguments[2] == "--client-install" {
+    check("""
+      click('[data-page=drives]')
+      for(const client of ['codex','claude-code']){
+        await wait(()=>one('.manageDrive'))
+        click('.manageDrive')
+        click('.connectClient')
+        const select=one('.clientChoice'), inventory=one('.clientInventory')
+        const choose=value=>{select.value=value;select.dispatchEvent(new Event('change'))}
+        if(select.value||inventory.checked||!one('.reviewClient').disabled)
+          throw Error('client must be explicit')
+        choose('codex')
+        click('.clientInventory')
+        choose('claude-code')
+        if(inventory.checked)throw Error('permission moved between clients')
+        choose(client)
+        const allow=client==='claude-code'
+        if(allow)click('.clientInventory')
+        for(const cancel of [true,false]){
+          click('.reviewClient')
+          await wait(()=>one('.clientReview,.clientError'))
+          const details=one('.clientReview')
+          if(!details)throw Error(one('dialog').innerText)
+          if(document.activeElement!==one('.cancelClient')||!one('.approveClient').disabled||
+             details.innerText.includes('private-sentinel')||
+             !details.innerText.includes('--level look')||
+             details.innerText.includes('--allow-inventory')!==allow)
+            throw Error('incorrect client registration review')
+          const type=text=>{
+            const field=one('.clientConfirmation')
+            field.value=text
+            field.dispatchEvent(new Event('input'))
+          }
+          const prefix='INSTALL '+client
+          type(prefix+(allow?'':' INVENTORY'))
+          if(!one('.approveClient').disabled)throw Error('scope mix-up')
+          type(prefix+(allow?' INVENTORY':''))
+          if(one('.approveClient').disabled)throw Error('matching consent refused')
+          if(cancel){
+            click('.cancelClient')
+            await wait(()=>one('.reviewClient'))
+          }else{
+            click('.approveClient')
+            await wait(()=>one('.clientInstalled,.clientError'))
+            if(!one('.clientInstalled'))throw Error(one('dialog').innerText)
+            click('dialog .actions button')
+            await wait(()=>!one('dialog[open]'))
+          }
+        }
+      }
+      """) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        let installs = ["installclient", "cancel", "installclient", "approve"]
+        guard host.process.terminationStatus == 0, observedOperations == ["list"] + installs + installs
+        else { print(observedOperations); exit(10) }
+        print("Client review, scope, cancellation and typed approvals passed")
+        exit(0)
+    }
+    return
+  }
   func snapshot(_ name: String, _ next: @escaping () -> Void) {
     web.takeSnapshot(with: nil) { image, _ in
       guard let tiff = image?.tiffRepresentation,

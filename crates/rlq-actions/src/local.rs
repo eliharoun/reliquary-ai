@@ -103,6 +103,8 @@ pub struct Context {
     provider_folder: Option<PathBuf>,
     desktop_candidate: Option<String>,
     desktop_adoption: Option<Box<Input>>,
+    #[cfg(target_os = "macos")]
+    desktop_install: Option<Box<clients::DesktopInstall>>,
     engine_evidence: Option<PathBuf>,
     engine_source: Option<PathBuf>,
     removal_key: Option<(String, String)>,
@@ -595,6 +597,8 @@ impl Context {
             provider_folder: None,
             desktop_candidate: None,
             desktop_adoption: None,
+            #[cfg(target_os = "macos")]
+            desktop_install: None,
             engine_evidence: None,
             engine_source: None,
             removal_key: None,
@@ -1083,6 +1087,10 @@ impl Context {
             return Err(Fault::Restricted);
         }
         if self.desktop_engine_selection.is_some() && !matches!(input, Input::AddEngine { .. }) {
+            return Err(Fault::Restricted);
+        }
+        #[cfg(target_os = "macos")]
+        if self.desktop_install.is_some() && !matches!(input, Input::InstallClient { .. }) {
             return Err(Fault::Restricted);
         }
         if self.kit.is_some()
