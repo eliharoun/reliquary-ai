@@ -358,4 +358,4 @@ mod tests {
 }
 
 #[cfg(all(test, unix))]
-mod client_fixture;
+pub(crate) mod client_fixture;

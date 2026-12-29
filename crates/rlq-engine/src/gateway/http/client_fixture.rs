@@ -144,7 +144,7 @@ fn exercise(route: &'static str) -> io::Result<()> {
         })
 }
 
-pub(super) const EVENTS: &str = r#"event: message_start
+pub(crate) const EVENTS: &str = r#"event: message_start
 data: {"type":"message_start","message":{"id":"msg_fixture","type":"message","role":"assistant","model":"sample","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":2,"output_tokens":0}}}
 
 event: content_block_start

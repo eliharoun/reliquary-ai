@@ -60,7 +60,7 @@ impl Drop for Ticket {
 #[derive(Clone)]
 pub struct Lease(Arc<Ticket>);
 impl Lease {
-    fn retire(&self) {
+    pub(crate) fn retire(&self) {
         if let Ok(mut state) = lock(&self.0.state) {
             state.pool.retire(self.id());
         }
@@ -164,6 +164,35 @@ impl<S: Supervisor> Router<S> {
             .gateway
             .issue_file(home, path, vault)
     }
+    /// Warm only a target in this listener's approved map. The owner must
+    /// keep this listener private until the checked file has been issued.
+    pub async fn warm(&self, name: &str) -> Result<(), Denied> {
+        let target = self.targets.get(name).ok_or(Denied::Forbidden)?;
+        let gateway = &self.listener.as_ref().ok_or(Denied::Forbidden)?.gateway;
+        let key = gateway.upstream.get(name).ok_or(Denied::Forbidden)?;
+        let lease = timeout(Duration::from_secs(60), self.acquire(target, key))
+            .await
+            .map_err(|_| Denied::Unavailable)??;
+        self.private_key().ok_or(Denied::Forbidden)?;
+        drop(lease);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    pub fn issue_checked(
+        &mut self,
+        home: &std::path::Path,
+        path: &std::path::Path,
+        vault: rlq_vault::layout::Vault,
+        verify: impl FnOnce(&rlq_vault::layout::Vault, &rlq_vault::fsx::Directory) -> Result<(), Denied>,
+    ) -> Result<std::path::PathBuf, Denied> {
+        self.listener
+            .as_mut()
+            .ok_or(Denied::Forbidden)?
+            .gateway
+            .issue_checked(home, path, vault, verify)
+    }
+
     pub fn revoke(&mut self) {
         if let Some(mut listener) = self.listener.take() {
             listener.gateway.revoke()

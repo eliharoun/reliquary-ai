@@ -29,6 +29,10 @@ mod generation;
 #[cfg(feature = "gateway-http")]
 pub use generation::{ChatMeasurement, PendingChat};
 #[cfg(feature = "gateway-http")]
+pub mod coordinator;
+#[cfg(feature = "gateway-http")]
+pub mod relay;
+#[cfg(feature = "gateway-http")]
 mod session;
 #[cfg(feature = "gateway-http")]
 pub use session::{Session, SessionEnd};
@@ -509,6 +513,12 @@ impl Watcher {
     #[cfg(feature = "gateway-http")]
     pub fn ensure_owner(&self) -> io::Result<()> {
         self.check()
+    }
+    /// A closed control pipe or lost parent ends the session normally.
+    /// Data on the control pipe is a protocol error.
+    #[cfg(feature = "gateway-http")]
+    pub fn owner_closed(&self) -> io::Result<bool> {
+        Ok(self.control(0)? == Some(End::OwnerLost))
     }
     pub fn spawn(mut self, mut spec: Launch) -> io::Result<Job> {
         self.check()?;

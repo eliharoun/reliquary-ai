@@ -13,15 +13,15 @@ import tempfile
 from runtime_inventory import KEY, OTHER, sha
 
 
-def serving_worker(root, env):
+def private_worker(root, env, switch):
     # This private entry point must never interpret ordinary gallery input or
     # CLI arguments as authority to bind a listener or write to the profile.
     for binary in ("target/debug/rlq", "target/debug/examples/gallery"):
-        command = [Path(binary).resolve(), "--runtime-serving-worker"]
+        command = [Path(binary).resolve(), switch]
         refused = subprocess.run(command, cwd=root, env=env, input=b'{"op":"list"}\n',
                                  capture_output=True, timeout=10)
         assert refused.returncode == 10 and not refused.stdout and not refused.stderr, (
-            binary, refused.returncode)
+            binary, switch, refused.returncode)
         # Even with the expected private channel, an incomplete frame or
         # malformed request must fail before the worker answers a challenge.
         for frame, status in [(b"\x00\x02{", 10), (b"\x00\x02{}", 2)]:
@@ -33,7 +33,7 @@ def serving_worker(root, env):
                 refused = subprocess.run(command, cwd=root, env=env, stdin=subprocess.DEVNULL,
                                          stdout=child, stderr=subprocess.PIPE, timeout=10)
                 child.close()
-                assert refused.returncode == status and not refused.stderr, (binary, refused.returncode)
+                assert refused.returncode == status and not refused.stderr, (binary, switch, refused.returncode)
                 assert not parent.recv(1)
 
 
@@ -90,8 +90,9 @@ def exercise(root, runtime=False):
     # Empty, non-pipe stdin fails before any control ports can be supplied.
     before = snapshot()
     if sys.platform in ("darwin", "linux"):
-        serving_worker(root, env)
-        assert snapshot() == before
+        for switch in ("--runtime-serving-worker", "--runtime-relay-worker"):
+            private_worker(root, env, switch)
+            assert snapshot() == before
     for switch, status in [("--runtime-network-probe", 1), ("--runtime-diagnostic-worker", 10)]:
         refused = subprocess.run(
             [Path("target/debug/examples/gallery").resolve(), switch],

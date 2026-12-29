@@ -520,8 +520,29 @@ The two-client loopback trial uses inert child processes and synthetic replies.
 It observes a queued request during streaming, then verifies process exit before
 the next start and again on owner cancellation. Separate tests cover credential
 loss, cancellation during startup, retained work and retries after timeout.
-No CLI execution is enabled by this interface. The production supervisor must still verify installation,
-model inputs, backend, isolation and process lifetime.
+The scheduler alone grants no permission to execute a model.
+
+### Coordinating runtime watchers
+
+The outer process owns the loopback listener. Each resident model has a
+separate watcher, with an owner pipe for cancellation and an anonymous
+socket for requests and replies. The watcher verifies a fresh parent proof
+bound to the relay role and the approved plan. It checks the installation,
+model, vault generation, offline protection and runtime readiness before
+sending the plan hash and protocol back. The outer process verifies these
+before issuing a client credential.
+
+The relay carries validated text requests and bounded replies. Client
+headers and credentials stay outside it. Each watcher supplies its own
+runtime credential. Cancelling a partial exchange retires the watcher.
+The scheduler keeps the memory reservation until the watcher exits
+successfully. Shutdown revokes listener access first. If a stop times out,
+cleanup can outlast the drain deadline.
+
+The coordinator tests use disposable watcher processes and synthetic replies.
+With capacity for one model they verify exit before replacement. With room
+for two they verify reuse. An unconfirmed stop keeps its reservation.
+These tests do not qualify a runtime for real inference.
 
 ### Dedicated client watcher on Unix
 
@@ -602,8 +623,10 @@ Standard input from a script, a saved plan, a diagnostic approval and
 the gallery renderer cannot supply that decision. The CLI accepts an exact
 hash and a question in the same interactive terminal. See the
 [one-turn guide](guides/INTEGRATIONS.md#ask-through-a-local-client).
-No bundled runtime has the required independent approvals yet. Multi-model
-switching also needs a parent that coordinates individual watchers.
+No bundled runtime has the required independent approvals yet. The
+[coordinator](#coordinating-runtime-watchers) takes one plan in this flow.
+A session that can switch models needs separate consent covering the full
+set of targets.
 
 ### Watcher readiness on Unix
 
@@ -824,7 +847,7 @@ request locally without consuming a generation slot.
 
 With gateway-http, a dedicated watcher can own a ready job and a loopback listener for that job alone. Session::bind requires a reviewed vault and separate private local home. It returns the client key file path through the private delivery channel. Session::run accepts up to sixteen simultaneous connections. A single permit covers engine forwarding through response completion or connection cancellation. Competing generation requests receive HTTP 503 and Retry-After while authenticated model listing stays available. The model list comes from the approved scope. Other requests require a permitted route, matching model and current credentials. While accepting or serving, the watcher rechecks the owner, child, working directory and keys every 100 ms. Revocation closes all connections and the listener and stops the supervised process group.
 
-The ignored socket_policy_supervised_gateway test runs a loopback client, a temporary vault, a watcher, a test child and a descendant. It exercises the transport and lifecycle only. The separate multi-model router still requires an integrated verified supervisor. The CLI cannot launch a model through this test.
+The ignored socket_policy_supervised_gateway test runs a loopback client, a temporary vault, a watcher, a test child and a descendant. It exercises the transport and lifecycle only. The separate coordinator trials exercise multiple watchers with synthetic replies. The CLI cannot launch a model through this test.
 
 ### Local runtime archive staging
 

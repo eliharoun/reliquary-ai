@@ -3,11 +3,12 @@
 use super::*;
 use rlq_engine::{
     release::{Candidate, Qualification},
-    supervision::{End, ReviewedClient, SessionEnd},
+    supervision::ReviewedClient,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+mod scheduled;
 #[cfg(test)]
 pub(super) mod tests;
 
@@ -19,7 +20,7 @@ pub struct ServingSelection {
     pub verification_key: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
     parent: u32,
@@ -442,7 +443,7 @@ impl ServingReview {
         answer.ok_or(Fault::Changed)
     }
 
-    fn execute(self, watcher: Watcher) -> Result<()> {
+    fn execute_relay(self, watcher: Watcher) -> Result<()> {
         let Self {
             cx,
             approval,
@@ -462,41 +463,21 @@ impl ServingReview {
             let launch = review.bind(session.path()).map_err(|_| Fault::Changed)?;
             session.verify()?;
             confirm(&watcher)?;
-            let result = launch
-                .run(watcher, &cx.vault, async |address, file, fingerprint| {
-                    let deny = std::io::ErrorKind::PermissionDenied;
-                    if !address.ip().is_loopback()
-                        || address.port() != scope.port
-                        || file.parent() != Some(cx.home.as_path())
-                    {
-                        return Err(deny.into());
-                    }
-                    let file = file
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .ok_or(deny)?
-                        .to_owned();
-                    let ready = Ready {
-                        hash: approval.hash.clone(),
-                        port: address.port(),
-                        file,
-                        fingerprint,
-                    };
-                    handoff::serving_ready(&ready).map_err(|_| deny.into())
-                })
-                .map_err(|_| Fault::Restricted)?;
-            match result {
-                SessionEnd::Engine(End::OwnerLost) => Ok(()),
-                _ => Err(Fault::Cancelled),
-            }
+            launch
+                .run_relay(watcher, &cx.vault, &request.hash)
+                .map_err(|_| Fault::Restricted)
         })();
         session.remove()?;
         attempt
     }
 }
 
-fn worker(desktop: bool) -> Result<()> {
-    let (socket, request) = handoff::serving_channel::<Request>()?;
+fn worker(desktop: bool, relay: bool) -> Result<()> {
+    let (socket, request) = if relay {
+        handoff::relay::channel::<Request>()?
+    } else {
+        handoff::serving_channel::<Request>()?
+    };
     if request.hash.is_empty() {
         return Err(Fault::Invalid);
     }
@@ -507,6 +488,16 @@ fn worker(desktop: bool) -> Result<()> {
     };
     let owner = request.parent;
     let review = cx.prepare_serving(request)?;
+    if relay {
+        let watcher = handoff::relay::authenticate(
+            socket,
+            &review.cx,
+            &review.signer,
+            owner,
+            &review.approval.hash,
+        )?;
+        return review.execute_relay(watcher);
+    }
     let watcher = handoff::serving_authenticate(
         socket,
         &review.cx,
@@ -514,11 +505,11 @@ fn worker(desktop: bool) -> Result<()> {
         owner,
         &review.approval.hash,
     )?;
-    review.execute(watcher)
+    scheduled::execute(review, watcher)
 }
 
 pub fn serving_worker(desktop: bool) -> u8 {
-    match worker(desktop) {
+    match worker(desktop, false) {
         Ok(()) => 0,
         Err(f) => f.status().0,
     }
@@ -567,4 +558,11 @@ fn launch(
     _: &dyn Fn() -> bool,
 ) -> Result<String> {
     Err(Fault::Unsupported)
+}
+
+pub fn relay_worker(desktop: bool) -> u8 {
+    match worker(desktop, true) {
+        Ok(()) => 0,
+        Err(f) => f.status().0,
+    }
 }
