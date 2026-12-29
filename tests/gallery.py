@@ -109,6 +109,26 @@ with tempfile.TemporaryDirectory() as tmp:
             not report["independence_confirmed"] and report["copy_counts"][0]["at_risk"]
         )
         payload = next((root / "Travel").rglob("weights.bin"))
+        folder = payload.parent.parent
+        indexes = [folder / "repair" / name for name in ("index.bin", "index.copy.bin")]
+        saved = [path.read_bytes() for path in indexes]
+        for path in indexes:
+            path.write_bytes(b"invalid")
+        scan = send("inspect", model=model)["scan"]
+        assert scan["damaged_blocks"] is None and scan["missing_blocks"] is None
+        assert scan["repair_blocks_damaged"] is None and scan["repair_candidate"]
+        assert scan["seal_issues"] == [
+            dict(path="repair/index.bin", status="failed"),
+            dict(path="repair/index.copy.bin", status="failed"),
+            dict(path="repair/recovery.bin", status="unverified"),
+        ]
+        payload.write_bytes(b"bad")
+        scan = send("inspect", model=model)["scan"]
+        assert not scan["repair_candidate"] and scan["affected_files"][0]["reason"] == "changed"
+        payload.write_bytes(b"two")
+        for path, original in zip(indexes, saved):
+            path.write_bytes(original)
+        assert not send("inspect", model=model)["scan"]["seal_issues"]
         for value, reason in (
             (None, "missing"), (b"x", "short"), (b"two!", "long"), (b"bad", "changed")
         ):

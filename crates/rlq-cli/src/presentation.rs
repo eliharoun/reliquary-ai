@@ -866,6 +866,20 @@ pub(super) fn render(data: &Value, details: bool) -> String {
                 rows.push(t("file-unexpected"));
             }
         }
+        if let Some(issues) = data.get("seal_issues").and_then(Value::as_array) {
+            for issue in issues {
+                let key = match issue.get("status").and_then(Value::as_str) {
+                    Some("missing") => "file-missing",
+                    Some("altered") => "seal-file-altered",
+                    Some("failed") => "seal-file-failed",
+                    Some("unverified") => "seal-file-unverified",
+                    _ => continue,
+                };
+                if let Some(path) = issue.get("path").and_then(Value::as_str) {
+                    field(&mut rows, key, path);
+                }
+            }
+        }
         if data.get("external_index") == Some(&Value::Bool(true)) {
             rows.push(t("kit-external-index"));
         } else if data.get("damaged_blocks") == Some(&Value::Null)

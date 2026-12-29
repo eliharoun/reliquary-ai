@@ -176,7 +176,7 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
     assert_eq!(quick()?.status, Health::Changed);
     let check = portable_inspect(&root, id).map_err(|_| "damage")?;
     assert!(matches!(check.fault(), Some(Fault::Damage)));
-    assert_eq!(check.damaged_blocks, 1);
+    assert_eq!(check.damaged_blocks, Some(1));
     assert_eq!(fs::metadata(payload)?.len(), 65536);
     let before = rlq_vault::inventory_unconfirmed(&root)?;
     let held = root.join("held");

@@ -820,7 +820,24 @@ pub enum FileReason {
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
+pub struct SealIssue {
+    pub path: &'static str,
+    pub status: SealStatus,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SealStatus {
+    Missing,
+    Altered,
+    Failed,
+    Unverified,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
 pub struct Inspection {
+    pub seal_issues: Vec<SealIssue>,
+    pub index_valid: [bool; 2],
     /// The scan permits a repair preview. Space, permissions and approval still apply.
     pub repair_candidate: bool,
     pub affected_files: Vec<AffectedFile>,
@@ -832,12 +849,12 @@ pub struct Inspection {
     pub integrity_matches: bool,
     pub model: Model,
     pub intact: bool,
-    pub damaged_blocks: u64,
-    pub missing_blocks: u64,
+    pub damaged_blocks: Option<u64>,
+    pub missing_blocks: Option<u64>,
     pub long_files: u64,
     pub altered: bool,
     pub lengths_changed: u64,
-    pub repair_blocks_damaged: u64,
+    pub repair_blocks_damaged: Option<u64>,
 }
 
 #[derive(Serialize, JsonSchema)]

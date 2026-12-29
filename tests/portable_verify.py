@@ -242,6 +242,10 @@ def exercise(root, build):
     assert not damage["intact"] and damage["damaged_blocks"] == 1 and damage["deficit"] == 0
     fallback = run("verify", model, code=6)["inspection"]
     assert fallback["damaged_blocks"] is None and not fallback["identity_confirmed"]
+    assert fallback["seal_issues"] == damage["seal_issues"] + [
+        dict(path="repair/recovery.bin", status="unverified")
+    ]
+    assert len(damage["seal_issues"]) == 2
     assert fallback["affected_files"] == damage["affected_files"] == [
         dict(path="files/payload", expected_bytes=65537, actual_bytes=65537, reason="changed")
     ]

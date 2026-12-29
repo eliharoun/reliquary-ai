@@ -971,3 +971,6 @@ file-long = File with extra bytes
 file-changed = Changed content
 file-omitted = Additional affected files
 file-unexpected = Unlisted files are present.
+seal-file-altered = Altered record or signature
+seal-file-failed = Failed verification
+seal-file-unverified = Could not verify

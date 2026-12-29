@@ -68,6 +68,19 @@ def exercise(root):
     assert "Changed content  files/weights" in call(*cli,code=6,plain=True)
     drill("failed_verification")
     assert snapshot()==before and not home.exists()
+    indexes = [folder/"repair"/name for name in ("index.bin", "index.copy.bin")]
+    originals = [index.read_bytes() for index in indexes]
+    for index in indexes:
+        index.write_bytes(b"invalid")
+    before = snapshot()
+    unindexed = call(*cli,code=6)["inspection"]
+    assert unindexed["damaged_blocks"] is None and unindexed["missing_blocks"] is None
+    assert unindexed["repair_blocks_damaged"] is None and not unindexed["repair_candidate"]
+    text = call(*cli,code=6,plain=True)
+    assert "Block counts are unknown" in text and "repair/index.copy.bin" in text
+    assert snapshot() == before
+    for index, raw in zip(indexes, originals):
+        index.write_bytes(raw)
     payload.write_bytes(original)
     sig=folder/"model.json.sig"
     signed=sig.read_bytes()

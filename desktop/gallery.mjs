@@ -641,6 +641,8 @@ async function inspect(m) {
     w.report,
     modelInfo(m),
     issue ? warning(w[issue] || w.damaged) : success(w.checkedHere),
+    ...scan.seal_issues.map((file) => fact(w['seal_' + file.status], file.path)),
+    scan.damaged_blocks == null ? el('p', '', w.unknownBlocks) : null,
     ...files.slice(0, 3),
     more.length
       ? el('details', '', el('summary', '', format('otherFiles', { count: more.length })), ...more)

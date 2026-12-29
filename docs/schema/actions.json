@@ -3389,6 +3389,30 @@
           "confirmed"
         ],
         "type": "object"
+      },
+      "SealIssue": {
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/$defs/SealStatus"
+          }
+        },
+        "required": [
+          "path",
+          "status"
+        ],
+        "type": "object"
+      },
+      "SealStatus": {
+        "enum": [
+          "missing",
+          "altered",
+          "failed",
+          "unverified"
+        ],
+        "type": "string"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3405,10 +3429,21 @@
       "damaged_blocks": {
         "format": "uint64",
         "minimum": 0,
-        "type": "integer"
+        "type": [
+          "integer",
+          "null"
+        ]
       },
       "fingerprint": {
         "type": "string"
+      },
+      "index_valid": {
+        "items": {
+          "type": "boolean"
+        },
+        "maxItems": 2,
+        "minItems": 2,
+        "type": "array"
       },
       "intact": {
         "type": "boolean"
@@ -3429,7 +3464,10 @@
       "missing_blocks": {
         "format": "uint64",
         "minimum": 0,
-        "type": "integer"
+        "type": [
+          "integer",
+          "null"
+        ]
       },
       "model": {
         "$ref": "#/$defs/Model"
@@ -3445,11 +3483,20 @@
       "repair_blocks_damaged": {
         "format": "uint64",
         "minimum": 0,
-        "type": "integer"
+        "type": [
+          "integer",
+          "null"
+        ]
       },
       "repair_candidate": {
         "description": "The scan permits a repair preview. Space, permissions and approval still apply.",
         "type": "boolean"
+      },
+      "seal_issues": {
+        "items": {
+          "$ref": "#/$defs/SealIssue"
+        },
+        "type": "array"
       },
       "unexpected_files": {
         "type": "boolean"
@@ -3459,6 +3506,8 @@
       }
     },
     "required": [
+      "seal_issues",
+      "index_valid",
       "repair_candidate",
       "affected_files",
       "omitted_files",
@@ -3469,12 +3518,9 @@
       "integrity_matches",
       "model",
       "intact",
-      "damaged_blocks",
-      "missing_blocks",
       "long_files",
       "altered",
-      "lengths_changed",
-      "repair_blocks_damaged"
+      "lengths_changed"
     ],
     "title": "Inspection",
     "type": "object"

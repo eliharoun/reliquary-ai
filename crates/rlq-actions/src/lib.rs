@@ -258,6 +258,7 @@ pub fn independent_check(
         "pin":c.pin,"identity_sha256":identity_sha256,"intact":c.intact(),
         "altered":c.replicas.contains(&rlq_vault::inspect::Replica::Altered),
         "index_valid":c.report.index_valid,"external_index":external,
+        "seal_issues":seal_issues(&c, indexed),
         "affected_files":affected_files(&c),
         "omitted_files":c.report.omitted_files,
         "unexpected_files":c.report.extra,
@@ -282,6 +283,7 @@ pub fn inspect_unconfirmed_model(model: &str) -> Result<serde_json::Value> {
         "integrity_matches":c.integrity_matches(),
         "altered":c.replicas.contains(&rlq_vault::inspect::Replica::Altered),
         "index_valid":c.report.index_valid,"external_index":false,
+        "seal_issues":seal_issues(&c, indexed),
         "affected_files":affected_files(&c),
         "omitted_files":c.report.omitted_files,
         "unexpected_files":c.report.extra,
@@ -467,6 +469,54 @@ pub fn portable_inspect(path: &std::path::Path, selector: &str) -> Result<Inspec
 }
 
 #[cfg(any(unix, windows))]
+fn seal_issues(c: &rlq_vault::Check, indexed: bool) -> Vec<SealIssue> {
+    use rlq_vault::inspect::{RECOVERY, Replica};
+    let mut issues = Vec::new();
+    for (path, state) in [
+        "model.json",
+        "model.json.sig",
+        "repair/model.json.copy",
+        "repair/model.json.sig.copy",
+    ]
+    .into_iter()
+    .zip(c.replicas)
+    {
+        let status = match state {
+            Replica::Valid => continue,
+            Replica::Absent => SealStatus::Missing,
+            Replica::Altered => SealStatus::Altered,
+        };
+        issues.push(SealIssue { path, status });
+    }
+    let r = &c.report;
+    let [primary, backup] = r.index_valid;
+    for (path, valid) in [
+        ("SHA256SUMS", r.sums_match),
+        ("repair/index.bin", primary),
+        ("repair/index.copy.bin", backup),
+    ] {
+        if !valid {
+            issues.push(SealIssue {
+                path,
+                status: SealStatus::Failed,
+            });
+        }
+    }
+    if r.recovery_length_changed || r.damaged_recovery > 0 {
+        issues.push(SealIssue {
+            path: RECOVERY,
+            status: SealStatus::Failed,
+        });
+    } else if !indexed {
+        issues.push(SealIssue {
+            path: RECOVERY,
+            status: SealStatus::Unverified,
+        });
+    }
+    issues
+}
+
+#[cfg(any(unix, windows))]
 fn affected_files(c: &rlq_vault::Check) -> Vec<AffectedFile> {
     c.report
         .affected_files
@@ -508,7 +558,10 @@ fn check_repair_inputs(c: &rlq_vault::Check) -> Result<()> {
 
 #[cfg(any(unix, windows))]
 fn inspection(model: Model, c: &rlq_vault::Check) -> Inspection {
+    let indexed = c.report.index_valid.contains(&true);
     Inspection {
+        seal_issues: seal_issues(c, indexed),
+        index_valid: c.report.index_valid,
         repair_candidate: cfg!(unix) && !c.intact() && check_repair_inputs(c).is_ok(),
         affected_files: affected_files(c),
         omitted_files: c.report.omitted_files,
@@ -519,11 +572,11 @@ fn inspection(model: Model, c: &rlq_vault::Check) -> Inspection {
         integrity_matches: c.integrity_matches(),
         model,
         intact: c.intact(),
-        damaged_blocks: c.report.damaged_blocks,
-        missing_blocks: c.report.deficit,
+        damaged_blocks: indexed.then_some(c.report.damaged_blocks),
+        missing_blocks: indexed.then_some(c.report.deficit),
         long_files: c.report.long_files,
         altered: c.replicas.contains(&rlq_vault::inspect::Replica::Altered),
         lengths_changed: c.report.lengths_changed,
-        repair_blocks_damaged: c.report.damaged_recovery,
+        repair_blocks_damaged: indexed.then_some(c.report.damaged_recovery),
     }
 }
