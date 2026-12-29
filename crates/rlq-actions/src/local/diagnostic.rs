@@ -1,6 +1,8 @@
 //! A live review is owned by the dedicated watcher. Presentation data,
 //! including a copied plan hash, can never recreate its selected inputs.
+mod handoff;
 use super::*;
+pub use handoff::diagnostic_worker;
 use rlq_engine::supervision::{ReviewedDiagnostic, Watcher};
 use rlq_vault::fsx::{DiagnosticSession, Stamp};
 use std::time::{Duration, Instant};
@@ -183,6 +185,8 @@ pub struct DiagnosticReview {
     cx: Context,
     consent: Consent,
     reviewed: ReviewedDiagnostic,
+    verification_key: String,
+    signer: String,
 }
 
 impl Context {
@@ -305,6 +309,8 @@ impl Context {
             cx: self,
             consent,
             reviewed,
+            verification_key: key.into(),
+            signer: v.public_key.clone(),
         })
     }
 }
@@ -316,20 +322,16 @@ impl DiagnosticReview {
 
     /// Called only inside a dedicated watcher after the trusted caller has
     /// obtained separate consent for executing and saving the measurement.
-    pub fn approve(
-        self,
-        displayed: &str,
-        record: bool,
-        parent_pid: u32,
-    ) -> Result<DiagnosticReceipt> {
+    fn execute(self, displayed: &str, record: bool, watcher: Watcher) -> Result<DiagnosticReceipt> {
         let Self {
             cx,
             consent,
             reviewed,
+            ..
         } = self;
         let confirm = || consent.confirm(displayed, record, Timestamp::now().as_second());
         confirm()?;
-        let watcher = Watcher::arm(parent_pid).map_err(|_| Fault::Restricted)?;
+
         consent.verify(&cx)?;
         reviewed.verify().map_err(|_| Fault::Changed)?;
         confirm()?;
@@ -459,6 +461,7 @@ print(trial(Path(sys.argv[1]),generation=True)[0])
             )
         };
         let mut consent = prepare()?;
+        handoff::exercise(&local, &consent, prepare()?)?;
         let hash = consent.plan.plan_hash.clone();
         let time = consent.plan.created_at;
         let presentation = serde_json::to_string(&consent.plan).map_err(|_| Fault::Invalid)?;

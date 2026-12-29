@@ -58,6 +58,10 @@ help = Reliquary AI · Local model archives
     import-ollama MODEL --provider-folder PATH --dry-run
                                Review an import to local Ollama.
     run MODEL --dry-run        Verify the model and inspect launch eligibility.
+    run MODEL_ID --diagnostic --offline --vault PATH --context N
+        --verify-key KEY --engine-version TAG [--dry-run]
+                               Review a fixed test on a registered vault.
+                               No bundled runtime is qualified to run it yet.
     run MODEL --engine lmstudio --provider-folder PATH --check-loaded
                                Check a publisher/model folder with one GGUF.
                                Ask before reading the service list. No chat.
@@ -744,6 +748,30 @@ run-release-mismatch = Launch is blocked. The signed files differ from the indep
 run-release-matched = The files match the independently approved release. Launch is still blocked pending loader and isolation checks.
 run-release-auto = The version was selected automatically. An explicit version is required with --engine-version.
 run-release-no-cache = This computer needs a verified private cache copy of the runtime.
+diagnostic-review = Offline diagnostic review. Nothing has run yet.
+diagnostic-effects = Start the runtime in isolation and ask the model to double
+    the numbers 1 to 10, with a limit of 64 output tokens. No network access
+    or chat history. Temporary files use local storage. The vault will store
+    a signed result with runtime and model details, date, memory class, speed,
+    token count and arithmetic outcome. No prompt or response will be saved.
+diagnostic-type = Type the full plan hash to approve this test once. Enter cancels.
+diagnostic-record = Save the signed measurement in this vault? Choosing No cancels the test. [y/N]
+diagnostic-blocked = This diagnostic requires an approved release, a verified
+    private runtime copy and a trusted terminal for execution. Check the
+    selected model and runtime with run --dry-run. No release is qualified yet.
+diagnostic-source = Source manifest SHA-256
+diagnostic-runtime = Runtime manifest SHA-256
+diagnostic-isolation = Required isolation
+diagnostic-state = Vault state budget in bytes
+diagnostic-profile = Local profile budget in bytes
+diagnostic-workspace = Temporary workspace budget in bytes
+diagnostic-reserve = Reserve per volume in bytes
+diagnostic-hash = Plan hash
+diagnostic-saved = The diagnostic finished and saved a signed measurement.
+diagnostic-pass = Arithmetic check passed.
+diagnostic-fail = Arithmetic check failed.
+diagnostic-tokens = Visible tokens
+diagnostic-rate = Speed in thousandths of a token per second
 space-guide = Editorial estimates as of
 space-guide-note = Refresh the pinned files, access terms and engine cost before saving. Memory estimates exclude context and can be too low. No model has been tested by this plan.
 space-new-peak = Peak storage for new models

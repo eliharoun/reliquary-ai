@@ -66,6 +66,7 @@ jobs:
           python3 -B tests/portable_archive.py
           python3 -B tests/deep_paths.py
           python3 -B tests/fit.py
+          python3 -B tests/diagnostic_cli.py
           python3 -B tests/planner.py
           python3 -B tests/backup_check.py
           python3 -B tests/device_access.py

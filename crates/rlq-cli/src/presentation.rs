@@ -753,8 +753,71 @@ fn summary(p: &Plan) -> String {
     rows.push(t("plan-details"));
     rows.join("\n")
 }
+fn diagnostic(data: &Value) -> String {
+    let mut rows = vec![];
+    let fields: &[(&str, &str)] =
+        if let Some(passed) = data.get("chat_passed").and_then(Value::as_bool) {
+            rows.push(t("diagnostic-saved"));
+            rows.push(t(if passed {
+                "diagnostic-pass"
+            } else {
+                "diagnostic-fail"
+            }));
+            &[
+                ("diagnostic-tokens", "/visible_tokens"),
+                ("diagnostic-rate", "/measured_millitokens_per_second"),
+            ]
+        } else {
+            rows.push(t("diagnostic-review"));
+            rows.push(t("diagnostic-effects"));
+            &[
+                ("backup-content", "/content_id"),
+                ("fit-context", "/inputs/context"),
+                ("run-weight-count", "/inputs/weight_files"),
+                ("run-weight-size", "/inputs/weight_bytes"),
+                ("run-input-digest", "/inputs/inputs_sha256"),
+                ("run-template-digest", "/inputs/template_sha256"),
+                ("engine-release", "/runtime/version"),
+                ("engine-target", "/runtime/target"),
+                ("engine-commit", "/runtime/commit"),
+                ("engine-signer", "/runtime/signer"),
+                ("diagnostic-source", "/runtime/source_manifest_sha256"),
+                ("diagnostic-runtime", "/runtime/manifest_sha256"),
+                ("run-server-hash", "/runtime/server_sha256"),
+                ("diagnostic-isolation", "/isolation"),
+                ("diagnostic-state", "/state_budget_bytes"),
+                ("diagnostic-profile", "/profile_budget_bytes"),
+                ("diagnostic-workspace", "/workspace_budget_bytes"),
+                ("diagnostic-reserve", "/reserve_bytes"),
+                ("agent-expiry", "/expires_at"),
+            ]
+        };
+    for &(key, path) in [
+        ("vault-id", "/vault_id"),
+        ("copy-id", "/model_id"),
+        ("agent-plan-id", "/plan_id"),
+    ]
+    .iter()
+    .chain(fields)
+    .chain([("diagnostic-hash", "/plan_hash")].iter())
+    {
+        if let Some(value) = data.pointer(path) {
+            match value {
+                Value::String(s) => field(&mut rows, key, s),
+                Value::Number(n) => field(&mut rows, key, &n.to_string()),
+                _ => (),
+            }
+        }
+    }
+    rows.join("\n")
+}
+
 pub(super) fn render(data: &Value, details: bool) -> String {
-    let mut out = if data.get("default_vault").is_some() {
+    let mut out = if data.get("action").and_then(Value::as_str) == Some("diagnostic.chat-v1")
+        || (data.get("plan_hash").is_some() && data.get("chat_passed").is_some())
+    {
+        diagnostic(data)
+    } else if data.get("default_vault").is_some() {
         settings_text(data)
     } else if data.get("plan_hash").is_some() {
         match serde_json::from_value::<Plan>(data.clone()) {

@@ -3,6 +3,59 @@ use super::*;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+fn diagnostic_message(binding: &[u8; 32]) -> Vec<u8> {
+    [b"rlq-diagnostic-approval-v1\0".as_slice(), binding].concat()
+}
+
+impl Directory {
+    fn with_diagnostic_identity<T>(
+        &self,
+        action: impl FnOnce(&Identity) -> Result<T>,
+    ) -> Result<T> {
+        // Keep the original file pinned through the operation. read_identity
+        // rechecks its stamp, name, private owner and profile on both sides.
+        self.private()?;
+        let file = self.read("identity.key")?;
+        self.read_identity("identity.key", file, 32, |file, len| {
+            ensure(len == 32)?;
+            self.check_private_file("identity.key", file)?;
+            let identity = self.identity_key(false)?;
+            self.same("identity.key", file)?;
+            let result = action(&identity);
+            ensure(self.identity_key(false)?.0.verifying_key() == identity.0.verifying_key())?;
+            self.check_private_file("identity.key", file)?;
+            result
+        })
+    }
+
+    /// Sign only the fixed-size diagnostic handoff digest with an existing profile.
+    pub fn sign_diagnostic(&self, binding: &[u8; 32]) -> Result<[u8; 64]> {
+        use ed25519_dalek::Signer;
+        self.with_diagnostic_identity(|identity| {
+            Ok(identity.0.sign(&diagnostic_message(binding)).to_bytes())
+        })
+    }
+
+    pub fn verify_diagnostic(
+        &self,
+        expected: &str,
+        binding: &[u8; 32],
+        proof: &[u8; 64],
+    ) -> Result<()> {
+        self.with_diagnostic_identity(|identity| {
+            ensure(identity.public_key() == expected)?;
+            identity
+                .0
+                .verifying_key()
+                .verify_strict(
+                    &diagnostic_message(binding),
+                    &ed25519_dalek::Signature::from_bytes(proof),
+                )
+                .map_err(|_| INVALID)
+        })
+    }
+}
+
 // Inodes can be recycled between calls. Refuse a filesystem without birth times.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct IdentityStamp(Object, SystemTime);
@@ -159,6 +212,79 @@ mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn diagnostic_proofs_require_existing_identity_and_exact_domain() -> Result<()> {
+        use ed25519_dalek::Signer;
+        let mut session = DiagnosticSession::create()?;
+        let root = Directory::absolute(session.path())?;
+        let profile = root.child("work")?;
+        let other = root.child("keys")?;
+        let binding = [43; 32];
+        let expected = String::new();
+        assert!(profile.sign_diagnostic(&binding).is_err());
+        assert!(
+            profile
+                .verify_diagnostic(&expected, &binding, &[0; 64])
+                .is_err()
+        );
+        session.verify()?;
+        let identity = profile.identity_key(true)?;
+        let expected = identity.public_key();
+        let wrong = other.identity_key(true)?.public_key();
+        let proof = profile.sign_diagnostic(&binding)?;
+        profile.verify_diagnostic(&expected, &binding, &proof)?;
+        assert!(profile.verify_diagnostic(&wrong, &binding, &proof).is_err());
+        assert!(
+            other
+                .verify_diagnostic(&expected, &binding, &proof)
+                .is_err()
+        );
+        assert!(
+            profile
+                .verify_diagnostic(&expected, &[44; 32], &proof)
+                .is_err()
+        );
+        let raw = identity.0.sign(&binding).to_bytes();
+        assert!(
+            profile
+                .verify_diagnostic(&expected, &binding, &raw)
+                .is_err()
+        );
+        assert!(
+            identity
+                .0
+                .verifying_key()
+                .verify_strict(&binding, &ed25519_dalek::Signature::from_bytes(&proof))
+                .is_err()
+        );
+        let work = session.path().join("work");
+        fs::set_permissions(&work, fs::Permissions::from_mode(0o750))?;
+        assert!(profile.sign_diagnostic(&binding).is_err());
+        assert!(
+            profile
+                .verify_diagnostic(&expected, &binding, &proof)
+                .is_err()
+        );
+        fs::set_permissions(&work, fs::Permissions::from_mode(0o700))?;
+        let key = work.join("identity.key");
+        let saved = work.join("saved");
+        let changed = profile.with_diagnostic_identity(|_| {
+            fs::rename(&key, &saved)?;
+            profile.identity_key(true)?;
+            Ok(())
+        });
+        assert!(changed.is_err());
+        assert!(
+            profile
+                .verify_diagnostic(&expected, &binding, &proof)
+                .is_err()
+        );
+        fs::remove_file(saved)?;
+        fs::remove_file(key)?;
+        fs::remove_file(session.path().join("keys/identity.key"))?;
+        session.remove()
+    }
 
     #[test]
     fn create_remove_and_interrupted_setup() -> Result<()> {

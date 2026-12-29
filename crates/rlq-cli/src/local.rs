@@ -1,6 +1,11 @@
+#[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+mod diagnostic;
 mod resume;
 use super::*;
 fn line(prompt: &str) -> Result<String> {
+    Ok(exact_line(prompt)?.trim().to_owned())
+}
+fn exact_line(prompt: &str) -> Result<String> {
     emit(true, &t(prompt))?;
     let mut s = String::new();
     if io::stdin()
@@ -16,7 +21,8 @@ fn line(prompt: &str) -> Result<String> {
     if s.len() > 4096 || !s.ends_with('\n') {
         return Err(Fault::Invalid);
     }
-    Ok(s.trim().to_owned())
+    s.pop();
+    Ok(s)
 }
 use std::io::BufRead;
 fn drive_history(home: &std::path::Path, c: Catalogue) -> Result<Value> {
@@ -539,6 +545,21 @@ pub(super) fn load(path: &str) -> Result<Plan> {
 }
 pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8, Value)> {
     let interactive = !o.json && io::stdin().is_terminal() && io::stderr().is_terminal();
+    // A diagnostic review belongs to its live watcher. Never read a generic
+    // plan or enter the ordinary run or provider paths for this operation.
+    if matches!(
+        o.command,
+        Some(Cmd::Run {
+            diagnostic: true,
+            ..
+        })
+    ) {
+        *action = "diagnostic.chat-v1";
+        #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+        return diagnostic::run(o, interactive);
+        #[cfg(not(all(feature = "https", any(target_os = "macos", target_os = "linux"))))]
+        return Err(Fault::Unsupported);
+    }
     if o.kit.is_some()
         && !matches!(
             o.command,
@@ -1208,6 +1229,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }
         Some(Cmd::Run {
             model,
+            diagnostic: _,
             verify_key,
             engine_version,
             engine,

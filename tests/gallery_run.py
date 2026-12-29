@@ -28,11 +28,12 @@ def exercise(root, runtime=False):
     # A re-exec for the watcher probe must never enter the gallery protocol.
     # Empty, non-pipe stdin fails before any control ports can be supplied.
     before = snapshot()
-    refused = subprocess.run(
-        [Path("target/debug/examples/gallery").resolve(), "--runtime-network-probe"],
-        cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
-    )
-    assert refused.returncode == 1 and not refused.stdout, (refused.returncode, refused.stdout[:120])
+    for switch, status in [("--runtime-network-probe", 1), ("--runtime-diagnostic-worker", 10)]:
+        refused = subprocess.run(
+            [Path("target/debug/examples/gallery").resolve(), switch],
+            cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
+        )
+        assert refused.returncode == status and not refused.stdout, (refused.returncode, refused.stdout[:120])
     assert snapshot() == before
 
     if runtime:

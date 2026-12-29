@@ -451,7 +451,7 @@ cannot add a release to it. Qualifying a new release requires independent
 review of the pins below and the platform evidence in [RELEASE.md](RELEASE.md).
 The watcher derives the payload directory from the verified cache snapshot,
 retains the original local model pin and limits requests to the chat route.
-The production CLI and gallery still stop at review.
+No runtime is qualified for production use. Ordinary run previews and the gallery stop at review.
 
 The shared `Context::review_diagnostic` action accepts only offline CLI and
 desktop contexts with an exact vault, confirmed model ID, context and version.
@@ -465,10 +465,28 @@ A changed hash, a clock rollback before issue or withheld recording consent
 stops the action. The watcher consumes the review once and checks the state
 and witness again under the writer before journal intent.
 
-There is no public execution entry point for this action. An authenticated
-handoff from the trusted interface to the dedicated process is still required.
-The parent PID and control pipe establish liveness only. Neither a copied plan
-nor an IPC request from a renderer can grant execution permission.
+For a terminal diagnostic, the trusted owner retains the initial review
+through explicit approval. The dedicated child of the same executable
+reconstructs the selection independently, using only the original plan ID
+and issue time to reproduce the plan digest. It must match the exact original
+hash. The CLI and gallery entry points set their own caller roles. The
+gallery has no public approval control yet.
+
+The private stdout socket pair carries a length-prefixed selection, a fresh
+64-byte challenge, a 64-byte Ed25519 proof followed by owner write shutdown,
+and finally a length-prefixed receipt. JSON messages are limited to 65,535
+bytes each. The profile signature covers a domain-separated digest of both
+process IDs, the challenge, the approved plan hash and a fingerprint of the
+fresh engine credential. Verify with the identity matching the reviewed
+vault. The credential travels only on the separate stdin pipe. Release the
+duplicate socket descriptor before running the watcher. The parent retains
+the sole pipe writer through receipt validation and child exit. A missing
+receipt cannot prove that no state was written. Inspect the vault before
+retrying an interrupted action.
+
+This protocol assumes a trusted local profile and executable. It does not
+protect against software already controlling the signing key or terminal.
+No handoff evidence substitutes for independent release qualification.
 
 The session root must be canonical, private and short enough for the Unix
 socket. It must contain only empty private `work` and `keys` directories.

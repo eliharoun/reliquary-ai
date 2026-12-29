@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Authenticate terminal approval for the offline diagnostic watcher · 29 December 2026
+
+D601 updates actions, vault, engine, CLI, gallery worker, locales, schema, CI, guides and fixtures. Workspace passed 446 with 41 ignored. Engine passed 107 with 28 ignored, then the opt-in signed handoff and 19 socket tests passed. A private subprocess accepted the signed exchange and observed cancellation. It refused another credential, a wrong process ID and extra proof bytes. The opt-in signed consent fixture, both CLI aliases, terminal, gallery and signed runtime trials passed on Apple silicon. Format, Clippy for workspace, HTTPS actions and gateway, build, schema, policy, language, cargo-deny and diff checks exited 0. Gateway tests compiled for Intel Mac and both Linux architectures. CLI checks passed for Intel Mac and offline Windows x64. No runtime qualifies and no inference ran. Native gallery consent, host loss handling, real release and loader evidence, hosted CI, hardware trials and all gates remain pending.
+
 ## 2.3 • Bind offline diagnostic consent to the reviewed model and runtime · 29 December 2026
 
 D600 updates actions, engine supervision, vault, gallery worker, schemas, documentation, CI and fixtures. Workspace passed 440 with 41 ignored. Engine passed 106 with 28 ignored. The opt-in Apple silicon signed handoff, 19 socket tests, signed diagnostic consent, gallery preview and signed runtime checks passed. CLI and desktop contexts rejected an unqualified runtime. Format, workspace and feature Clippy, build, policy, schema, language, cargo-deny and diff checks exited 0. Gateway tests compiled for Intel Mac and Linux x64 and arm64. No real inference ran. Authenticated caller handoff, release qualification, hosted CI, hardware trials and all gates remain pending.

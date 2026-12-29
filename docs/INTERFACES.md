@@ -19,13 +19,24 @@ pub enum Effect { Look, Change, Costly, Permanent }
 
 Context contains authenticated caller, policy, selected vault handles, clock, filesystem and network capabilities, settings snapshot, cancellation and bounded event delivery. EFFECT is the maximum mutation/cost class. Each invocation derives its actual effect and independent flags for source network, local listener, program execution, sending private context, changing trust and permanent loss. A read label cannot grant these capabilities. Make network-free local inspection the default. Do not let clients provide their own principal, level, approval or byte counts.
 
-The internal `diagnostic.chat-v1` review uses the `diagnostic_plan` and
-`diagnostic_receipt` output schemas. The trusted watcher retains the selected
-files and identity observations. It accepts an exact displayed hash and
-explicit recording consent only for its live review. Generic plan replay,
-agent calls and raw renderer requests cannot start this diagnostic. The
-[watcher contract](RUNTIME.md#watcher-readiness-on-unix) describes remaining
-launch prerequisites.
+The Unix HTTPS build offers an offline diagnostic for a registered vault.
+
+```sh
+rlq --offline --vault PATH run MODEL_ID --diagnostic --context N --verify-key KEY --engine-version TAG --dry-run
+```
+
+Use the complete model UUID and a separately verified runtime public key.
+A successful preview would return the `diagnostic_plan` output schema.
+No release currently qualifies. A signed inventory alone cannot enable it.
+Ordinary `run --dry-run` can explain an unavailable runtime.
+
+Without `--dry-run`, `diagnostic.chat-v1` requires all three streams to be
+terminals. Review the effects, type the complete displayed hash and separately
+agree to record the signed measurement. The action uses the `diagnostic_receipt`
+schema only after the watcher exits successfully. A failed arithmetic check
+can be a valid measurement. Generic plan replay, `--yes`, agent requests,
+provider modes and raw gallery requests cannot approve this action.
+See the [watcher contract](RUNTIME.md#watcher-readiness-on-unix).
 
 ## Plans and approval
 

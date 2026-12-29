@@ -1,0 +1,87 @@
+"""Disposable offline CLI trials. The application has no qualified runtime."""
+import json
+import os
+from pathlib import Path
+import pty
+import shutil
+import subprocess
+import tempfile
+
+from provider_review import gguf
+from runtime_inventory import KEY
+
+
+def exercise(root, binary):
+    vault = root / "vault"
+    profile = root / "profile"
+    env = dict(HOME=str(root), RELIQUARY_HOME=str(profile), NO_COLOR="1")
+
+    def snapshot():
+        return {p: (p.lstat().st_ino, p.lstat().st_mtime_ns) for p in root.rglob("*")}
+
+    def call(*args, status=0, offline=True, path=vault, setup=False):
+        command = [binary, "--json"]
+        if offline:
+            command.append("--offline")
+        if path is not None:
+            command.extend(["--vault", path])
+        before = snapshot()
+        result = subprocess.run([*command, *args], env=env, input=b"", capture_output=True, timeout=30)
+        assert result.returncode == status, (args[:3], result.returncode, result.stdout[:200])
+        reply = json.loads(result.stdout)
+        assert reply["ok"] == (status == 0) and reply["schema"] == 1
+        if not setup:
+            assert KEY.encode() not in result.stdout + result.stderr
+            assert not result.stderr and snapshot() == before
+        return reply
+
+    source = root / "fixture"
+    source.mkdir()
+    (source / "model.gguf").write_bytes(gguf())
+    call("vault", "create", "--yes", setup=True)
+    model = call("add", source, "--source", "folder-chat", "--yes", setup=True)["data"]["model_id"]
+    ordinary = call("run", model, "--dry-run")
+    assert ordinary["action"] == "run" and not ordinary["data"]["execution"]
+    fields = ["--diagnostic", "--engine-version", "v1.10.0", "--verify-key", KEY, "--context", "512"]
+    run = ["run", model, *fields]
+    for flags in (["--yes"], ["--permanently"], ["--browser"], ["--engine", "ollama"],
+                  ["--provider-folder", source], ["--connected-drive"], ["--check-loaded"]):
+        call(*run, *flags, status=2)
+    call("--apply-plan", "-", "--yes", *run, status=2)
+    call(*run, "--dry-run", offline=False, status=2)
+    call(*run, "--dry-run", path=None, status=2)
+    clone = root / "clone"
+    shutil.copytree(vault, clone)
+    call(*run, "--dry-run", path=clone, status=3)
+    call("run", "fixture", *fields, "--dry-run", status=2)
+    for tokens in ["0", "4294967296"]:
+        call(*run[:-1], tokens, "--dry-run", status=2)
+    for index in (1, 3, 5):
+        call("run", model, *fields[:index], *fields[index + 2:], "--dry-run", status=2)
+    call(*run, status=10)
+    blocked = call(*run, "--dry-run", status=10)
+    assert blocked["action"] == "diagnostic.chat-v1"
+    assert "plan" not in blocked["error"]
+    before = snapshot()
+    # Terminal presence cannot turn an ineligible selection into a review.
+    master, slave = pty.openpty()
+    try:
+        result = subprocess.run(
+            [binary, "--plain", "--offline", "--vault", vault, *run],
+            env=env, stdin=slave, stdout=slave, stderr=slave, timeout=30,
+        )
+        assert result.returncode == 10
+    finally:
+        os.close(master)
+        os.close(slave)
+    worker = subprocess.run([binary, "--runtime-diagnostic-worker"], env=env,
+                            stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+    assert worker.returncode > 0 and not worker.stdout
+    assert snapshot() == before
+
+
+if __name__ == "__main__":
+    for alias in ("rlq", "reliquary"):
+        with tempfile.TemporaryDirectory() as tmp:
+            exercise(Path(tmp).resolve(), Path("target/debug", alias).resolve())
+    print("Both aliases refused unauthorised diagnostic execution and preserved offline previews")

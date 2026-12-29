@@ -188,6 +188,9 @@ enum Cmd {
     },
     Run {
         model: String,
+        #[arg(long, requires_all = ["verify_key", "engine_version", "context"],
+            conflicts_with_all = ["provider_folder", "provider_item", "check_loaded", "connected_drive", "browser"])]
+        diagnostic: bool,
         #[arg(long)]
         verify_key: Option<String>,
         #[arg(long, requires = "verify_key")]
@@ -2321,6 +2324,8 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
     let msg =
         if action == "ask" && !matches!(f, Fault::Unsupported | Fault::Damage | Fault::Cancelled) {
             t("ask-stop")
+        } else if action == "diagnostic.chat-v1" && f == Fault::Restricted {
+            t("diagnostic-blocked")
         } else if action == "recovery.verify" && f == Fault::Altered {
             t("proof-mismatch")
         } else if action == "recovery.verify" && f == Fault::Unsupported {
@@ -2477,6 +2482,13 @@ fn search_request(
 }
 
 fn run_cli() -> ExitCode {
+    #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from("--runtime-diagnostic-worker")])
+    {
+        return ExitCode::from(rlq_actions::diagnostic_worker(false));
+    }
     let help = if cfg!(windows) {
         "help-windows"
     } else {

@@ -1493,7 +1493,8 @@ pub struct DiagnosticPlan {
     pub workspace_budget_bytes: u64,
 }
 
-#[derive(Serialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct DiagnosticReceipt {
     pub plan_id: String,
     pub plan_hash: String,

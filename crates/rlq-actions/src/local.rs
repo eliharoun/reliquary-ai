@@ -6,7 +6,7 @@ mod desktop;
 mod diagnostic;
 mod inspect_all;
 #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
-pub use diagnostic::DiagnosticReview;
+pub use diagnostic::{DiagnosticReview, diagnostic_worker};
 mod organizer;
 mod vault_trash;
 pub use desktop::{DesktopEmergency, DesktopPack, DesktopReview, desktop_history};

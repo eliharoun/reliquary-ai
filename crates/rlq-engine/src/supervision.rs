@@ -244,6 +244,54 @@ pub struct Watcher {
     lost: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
+#[test]
+fn diagnostic_key_binds_watcher_without_disclosing_secret() -> io::Result<()> {
+    let key = DiagnosticKey::generate()?;
+    let other = DiagnosticKey::generate()?;
+    let watcher = Watcher {
+        key: key.0.clone(),
+        owner: process::getpid(),
+        #[cfg(target_os = "linux")]
+        lost: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    };
+    let fingerprint = key.fingerprint();
+    assert!(valid_key(key.0.as_bytes()) && valid_key(fingerprint.as_bytes()));
+    assert!(fingerprint != key.0.as_str());
+    assert_ne!(fingerprint, rlq_vault::records::digest(key.0.as_bytes()));
+    assert_ne!(fingerprint, other.fingerprint());
+    assert_eq!(fingerprint, watcher.credential_fingerprint());
+    Ok(())
+}
+
+/// Private upstream credential for one diagnostic. Only the fingerprint
+/// belongs in the review. Provision the credential over the watcher pipe.
+pub struct DiagnosticKey(Zeroizing<String>);
+
+impl DiagnosticKey {
+    pub fn generate() -> io::Result<Self> {
+        // The gateway generator uses 32 fresh getrandom bytes and clears them.
+        let secret = crate::gateway::secret().map_err(|_| io::ErrorKind::Other)?;
+        Ok(Self(Zeroizing::new(secret)))
+    }
+
+    pub fn provision(&self, input: &mut std::process::ChildStdin) -> io::Result<()> {
+        provision(input, &self.0)
+    }
+
+    pub fn fingerprint(&self) -> String {
+        diagnostic_fingerprint(&self.0)
+    }
+}
+
+fn diagnostic_fingerprint(key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::new()
+        .chain_update(b"reliquary-diagnostic-credential-v1\0")
+        .chain_update(key.as_bytes())
+        .finalize();
+    rlq_vault::records::hex_digest(digest.into())
+}
+
 // The engine is a Unix listener. It needs no outbound socket permission.
 // Keep the socket name out of profile syntax and never fall back to a bare
 // launch if the system sandbox tool or profile is unavailable.
@@ -338,6 +386,11 @@ fn before_staging(
 }
 
 impl Watcher {
+    /// Compare to the review binding before creating the private workspace.
+    pub fn credential_fingerprint(&self) -> String {
+        diagnostic_fingerprint(&self.key)
+    }
+
     pub fn arm(expected: u32) -> io::Result<Self> {
         let owner = process::getppid()
             .filter(|pid| pid.as_raw_pid() as u32 == expected && !pid.is_init())

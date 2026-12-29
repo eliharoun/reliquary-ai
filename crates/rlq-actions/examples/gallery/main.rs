@@ -21,6 +21,15 @@ fn main() -> std::io::Result<std::process::ExitCode> {
             rlq_actions::network_probe_exit(),
         ));
     }
+    #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from("--runtime-diagnostic-worker")])
+    {
+        return Ok(std::process::ExitCode::from(
+            rlq_actions::diagnostic_worker(true),
+        ));
+    }
     worker::run()?;
     Ok(std::process::ExitCode::SUCCESS)
 }
