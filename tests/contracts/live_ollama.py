@@ -7,6 +7,7 @@ import signal
 import socket
 import subprocess
 import time
+from uuid import UUID
 
 from contracts.ollama_import import BIN, DIGEST, REQUIREMENT
 
@@ -43,11 +44,11 @@ def own(server):
     raise TimeoutError("No private provider listener")
 
 
-def import_copy(root, vault, models, model, data, server):
+def import_copy(root, vault, models, model, data, server, *, by_id=False):
     env = dict(HOME=str(root), RELIQUARY_HOME=str(root / "state"))
     def cli(*flags):
         result = subprocess.run(["target/debug/rlq", "--json", "--vault", vault, *flags,
-                                 "import-ollama", "sample", "--provider-folder", models],
+                                 "import-ollama", model if by_id else "sample", "--provider-folder", models],
                                 env=env, capture_output=True, timeout=60)
         assert result.returncode == 0, (result.returncode, result.stdout[:280])
         return json.loads(result.stdout)["data"]
@@ -56,7 +57,7 @@ def import_copy(root, vault, models, model, data, server):
     digest = sha256(data).hexdigest()
     assert plan["input"]["model"] == model and plan["destination"] == ADDRESS + "/" + tag
     assert plan["files"] == [dict(path="weights.gguf", size=len(data), sha256=digest)]
-    saved = root / "review.json"
+    saved = root / ("second-review.json" if by_id else "review.json")
     saved.write_text(json.dumps(plan))
     own(server)
     receipt = cli("--apply-plan", saved, "--yes")
@@ -70,6 +71,27 @@ def import_copy(root, vault, models, model, data, server):
     return item
 
 
+def second_archive(root, vault, model):
+    from contracts.tiny_llama import gguf
+    data = gguf("B")
+    if sha256(data).hexdigest() != "f936470313e80bb347382b332dc65d03fc6137d4dc453c050ae0b965532de66b":
+        raise RuntimeError("Unexpected second synthetic model")
+    folder = root / "second"
+    folder.mkdir(mode=0o700)
+    file = folder / "tiny-b-F32.gguf"
+    file.write_bytes(data)
+    env = dict(HOME=str(root), RELIQUARY_HOME=str(root / "state"), RELIQUARY_OFFLINE="1")
+    result = subprocess.run(["target/debug/rlq", "--json", "--vault", vault, "add", folder,
+                             "--source", "folder-chat", "--yes"], env=env,
+                            stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    assert result.returncode == 0, (result.returncode, result.stdout[:280])
+    second = json.loads(result.stdout)["data"]["model_id"]
+    assert UUID(second).version == 7 and str(UUID(second)) == second and second != model
+    archived, = vault.glob("models/*/*/files/" + file.name)
+    assert not archived.samefile(file) and archived.read_bytes() == file.read_bytes() == data
+    return second, data, archived
+
+
 def exercise(root, vault, model, name, data):
     if sha256(data).hexdigest() != "1d1bb7c3399aa31f54284aa4d68bba1ffe42f5e924e1e49d2841bbf3c90f3d42":
         raise RuntimeError("Expected only the deterministic test model")
@@ -81,7 +103,7 @@ def exercise(root, vault, model, name, data):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", PORT))
     source, = vault.glob("models/*/*/files/" + name)
-    original = source.stat()
+    originals = [(source, source.stat(), data)]
     assert source.read_bytes() == data
     home = root / "private-provider"
     home.mkdir(mode=0o700)
@@ -113,6 +135,17 @@ def exercise(root, vault, model, name, data):
             from contracts.live_gallery import exercise as gallery
             own(server)
             gallery(root, vault, models, PORT, model, item, server, own)
+            if os.environ.get("RLQ_LIVE_SWITCH") == "1":
+                from contracts.live_switch import exercise as switch
+                own(server)
+                second_model, second_data, second_source = second_archive(root, vault, model)
+                originals.append((second_source, second_source.stat(), second_data))
+                own(server)
+                second_item = import_copy(root, vault, models, second_model, second_data, server, by_id=True)
+                assert second_item != item
+                own(server)
+                switch(root, vault, models, server, own, [(model, item), (second_model, second_item)])
+                own(server)
         finally:
             try:
                 if server.poll() is None:
@@ -124,6 +157,7 @@ def exercise(root, vault, model, name, data):
             except ProcessLookupError:
                 server.wait(timeout=5)
     verify()
-    assert source.stat() == original and source.read_bytes() == data
+    for path, original, weights in originals:
+        assert path.stat() == original and path.read_bytes() == weights
     assert not list((root / "state").glob("session-*"))
     print("Original weight and provider executable unchanged, private session closed")

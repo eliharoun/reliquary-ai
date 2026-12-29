@@ -230,6 +230,31 @@ The test generates a two-layer F32 model with a fixed response, serves it over l
 
 The CLI reviews and imports the file. The gallery worker verifies the tag and context, loads the model, streams one answer and closes the conversation. The terminal checks two replies. The test model has a second output token for a complete JSON answer. An ordinary conversation selects the plain answer. Ollama’s schema constraint selects the JSON answer for `rlq ask`. The test checks the structured response, absence of inventory permissions, unchanged 512-token context and successful unload. The native window repeats the load, chat and unload cycle, including cancellation and separate confirmations. The test checks the empty running-model list, unchanged profile and store snapshots, original file and session cleanup. This demonstrates real inference on generated weights. It cannot establish language quality, large model capacity, public Hub availability or the bundled engine’s offline isolation.
 
+#### Queue a second client against a different model
+
+After the same builds, run the two-model trial on Apple silicon.
+
+```sh
+RLQ_LIVE_SWITCH=1 python3 -B tests/provider_review.py --ollama-inference
+```
+
+This adds a second generated GGUF with a different digest and answer. Each
+model has a separate vault ID, import review, provider tag and load approval.
+The scheduled gateway admits one model at a time. Two authenticated clients
+request the same short prompt using the exact vault model IDs. The first
+receives A as a stream. The test holds its final event, checks that the
+second request is queued and rechecks the first tag, digest, context and
+runner PID. After the stream completes, the gallery worker unloads the
+first model. Both an empty inventory and confirmed runner exit are required
+before admitting the second model. The second client receives B. Shutdown
+must revoke access, unload B and leave the saved files, provider store and
+profile unchanged.
+
+The test adapter exchanges fixed commands and single-token replies over a
+private socket. Its one-slot limit exercises scheduling under contention.
+It does not measure RAM, grant a client permission to load models, or
+qualify the production multi-model supervisor.
+
 #### Include a real browser session
 
 With Playwright available to Node and Chrome installed, add the following environment variables to the signed provider trial. The script uses two disposable Chrome profiles. The gallery loads the tag first. Each browser session requires a separate terminal review.

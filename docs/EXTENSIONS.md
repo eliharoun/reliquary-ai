@@ -73,7 +73,7 @@ The Hub and resumable direct HTTPS readers poll the schedule during pending payl
 
 Route by authorised model identity. Keep one runtime per loaded model while resources allow. Account for active requests, compatible context and backend. Use least-recently-used eviction among idle instances only. Default idle timeout ten minutes, configurable. Queue within a bound, cancel disconnected work, emit protocol-valid keep-alives, never unload mid-reply and use 503 with Retry-After when a model cannot fit or the queue is full. Never silently substitute a model.
 
-The [scheduled gateway](RUNTIME.md) supports owner cancellation and bounded shutdown. A model stays charged until its supervisor confirms exit. A timed-out shutdown can be retried with access already revoked. Real generation and runtime switching remain unqualified.
+The [scheduled gateway](RUNTIME.md) supports owner cancellation and bounded shutdown. A model stays charged until its supervisor confirms exit. A timed-out shutdown can be retried with access already revoked. The [two-client Ollama trial](RUNTIME.md#queue-a-second-client-against-a-different-model) uses generated weights, a test adapter and explicit gallery approvals. Production switching remains unqualified.
 
 ### 3.6 Shrink and conversion
 

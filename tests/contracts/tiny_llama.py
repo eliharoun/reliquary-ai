@@ -8,14 +8,15 @@ def _text(value):
     return pack("<Q", len(raw)) + raw
 
 
-def gguf():
-    """Return a GGUF v3 whose intended response to 'hello' is A followed by EOS.
+def gguf(letter="A"):
+    """Return a GGUF v3 whose response to 'hello' is the chosen letter then EOS.
 
-    Every input token except the bare A has embedding +e0. A has embedding
-    -e0. The residual path preserves this sign, so the two nonzero rows of
-    the output projection select A or EOS. A prompt ending in the bare A
-    token can therefore produce immediate EOS.
+    The letter and its structured answer have embedding -e0. Other tokens
+    have embedding +e0. The residual path preserves the sign, so generating
+    either answer selects EOS on the next step.
     """
+    if letter not in ("A", "B"):
+        raise ValueError("Expected synthetic answer A or B")
     width, heads, layers, hidden = 128, 2, 2, 384
     # SentencePiece vocabulary with all byte fallbacks, a space marker,
     # printable ASCII and a few ordinary merged pieces.
@@ -24,14 +25,14 @@ def gguf():
     tokens.append("▁")
     tokens.extend(chr(i) for i in range(33, 127))
     tokens.extend("▁" + c for c in "abcdefghijklmnopqrstuvwxyzABCD")
-    # Unconstrained chat chooses A. A JSON grammar masks that token, leaving
+    # Unconstrained chat chooses the letter. A JSON grammar masks that token, leaving
     # the complete structured reply as the second-highest scoring token.
     structured = len(tokens) - 1
-    tokens[structured] = '{"answer":"A"}'
+    tokens[structured] = '{"answer":"' + letter + '"}'
     vocab = len(tokens)
     kinds = [2, 3, 3] + [6] * 256 + [1] * (vocab - 259)
     scores = [-100.0] * 259 + [-1.0] * (vocab - 259)
-    answer, eos = tokens.index("A"), tokens.index("</s>")
+    answer, eos = tokens.index(letter), tokens.index("</s>")
     template = (
         "{% for message in messages %}"
         "{{ message['role'] + ': ' + message['content'] + '\\n' }}"

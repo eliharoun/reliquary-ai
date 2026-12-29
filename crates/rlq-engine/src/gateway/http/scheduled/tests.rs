@@ -547,6 +547,8 @@ fn socket_policy_shutdown_waits_for_leases_and_retries_uncertain_stops() -> io::
         })
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod live;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod processes;
 
