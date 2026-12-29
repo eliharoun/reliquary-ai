@@ -24,6 +24,10 @@ def gguf():
     tokens.append("▁")
     tokens.extend(chr(i) for i in range(33, 127))
     tokens.extend("▁" + c for c in "abcdefghijklmnopqrstuvwxyzABCD")
+    # Unconstrained chat chooses A. A JSON grammar masks that token, leaving
+    # the complete structured reply as the second-highest scoring token.
+    structured = len(tokens) - 1
+    tokens[structured] = '{"answer":"A"}'
     vocab = len(tokens)
     kinds = [2, 3, 3] + [6] * 256 + [1] * (vocab - 259)
     scores = [-100.0] * 259 + [-1.0] * (vocab - 259)
@@ -91,7 +95,7 @@ def gguf():
 
     norm = pack("<f", 1) * width
     tensor("token_embd", (width, vocab),
-           b"".join(row(-1 if i == answer else 1) for i in range(vocab)))
+           b"".join(row(-1 if i in (answer, structured) else 1) for i in range(vocab)))
     for i in range(layers):
         prefix = f"blk.{i}."
         tensor(prefix + "attn_norm", (width,), norm)
@@ -102,7 +106,7 @@ def gguf():
         tensor(prefix + "ffn_up", (width, hidden))
         tensor(prefix + "ffn_down", (hidden, width))
     tensor("output_norm", (width,), norm)
-    logits = {answer: 16, eos: -16}
+    logits = {answer: 16, structured: 8, eos: -16}
     tensor("output", (width, vocab), b"".join(row(logits.get(i, 0)) for i in range(vocab)))
     header = pack("<4sIQQ", b"GGUF", 3, len(table), len(meta)) + b"".join(meta + table)
     return header + bytes(-len(header) % 32) + body

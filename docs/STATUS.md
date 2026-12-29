@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.4 • Preserve the loaded Ollama context across local ask requests · 29 December 2026
+
+D624 updates helper selection and requests, test weights, live gallery and local ask checks, runtime and integration guides. The signed Ollama 0.35.1 trial reproduced an unrequested switch from 512 to 4096 tokens. With the fix, the generated model answered the JSON request without inventory access, retained 512 tokens and unloaded. Chrome, terminal and native Mac checks passed. Ollama and LM Studio contract tests passed, including changed context before retry. Locked workspace passed 471 with 45 ignored. Formatting, Clippy, cargo-deny, schemas, policy, language and diff checks exited 0. The public SmolLM2 metadata and size preview passed without downloading weights. Third-party inference, installed LM Studio, hosted CI and gates remain pending.
+
 ## 2.7 • Exercise live Chrome chat and explicit history approval on the loaded Ollama tag · 29 December 2026
 
 D623 updates the live gallery harness, browser checks and runtime guide. The first snapshot check caught the expected writer update. The final trial checked the existing lock identity and saving CLI PID. Live Chrome, terminal, native Mac window, confirmed unload and unchanged original passed with generated weights. The synthetic browser check initially failed below the 2 GiB reserve and passed after clearing generated compiler files. Node chat, formatting, Clippy, dependency policy, schemas, language and diff checks exited 0. Locked workspace passed 471 with 45 ignored. No language quality, third-party weight execution, hosted CI or acceptance claims.
@@ -1225,7 +1229,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-### Engineering review through D623
+### Engineering review through D624
 
 All four acceptance gates remain open. The following describes the local development branch. See [ordered tasks](BUILD.md) and [qualification cases](ACCEPTANCE.md) for the full requirements.
 
@@ -1234,9 +1238,9 @@ All four acceptance gates remain open. The following describes the local develop
 | 1 • Safe vault | Browse, download, resume, verify, back up and recover models. The Mac gallery handles interrupted changes and recovery records. | Rehearse a clean install and independent recovery on separate drives, including interrupted writes and fault trials on the supported systems. |
 | 2 • Run offline | Check memory, inspect signed runtimes and review offline readiness. The Mac gallery supports verified Ollama imports, load, chat and unload. | Verify a representative open-weight chat model. Obtain independently approved runtime material for bundled generation, then verify offline operation and recovery on each target. |
 | 3 • Simpler use | Plan storage, manage packs and transfer settings, and inspect conversion tools, matrices and candidate outputs offline. | Finish bounded sizing, conversion and sealing with verified tools. Exercise live switching, sustained transfers, sleep and clock changes, accessibility and five independent usability sessions. |
-| 4 • Agents | Inspect and stop jobs, review provider metadata and preview comparisons. | Finish live routing and approved helper and comparison runs. Demonstrate both clients with loaded providers and pass the 100-case CPU evaluation three consecutive times. |
+| 4 • Agents | Inspect and stop jobs, review provider metadata, ask a loaded local model and preview comparisons. | Finish live routing and approved helper and comparison runs. Demonstrate both clients with loaded providers and pass the 100-case CPU evaluation three consecutive times. |
 
-The [live Ollama trial](RUNTIME.md#live-ollama-smoke-test-on-apple-silicon) passed with a generated two-layer model, the installed signed provider, the CLI and the native Mac gallery. It used a disposable vault and no external downloads. Chrome also used the same loaded tag with history disabled and with an explicitly approved local save. Next run the provider workflow on representative open weights. Real-world language quality and bundled offline generation require separate evidence.
+The [live Ollama trial](RUNTIME.md#live-ollama-smoke-test-on-apple-silicon) passed with a generated two-layer model, the installed signed provider, the CLI and the native Mac gallery. It used a disposable vault and no external downloads. Chrome also used the same loaded tag with history disabled and with an explicitly approved local save. A structured ask with inventory disabled returned a valid JSON answer and retained the 512-token loaded context. Next run the provider workflow on representative open weights. Real-world language quality and bundled offline generation require separate evidence.
 
 ### Earlier detailed review
 

@@ -71,7 +71,7 @@ def import_copy(root, vault, models, model, data, server):
 
 
 def exercise(root, vault, model, name, data):
-    if sha256(data).hexdigest() != "123e1cb0114f7c7487f0864f26a18e35ade42d1b5f073b4788f8e500bb6c3c43":
+    if sha256(data).hexdigest() != "1d1bb7c3399aa31f54284aa4d68bba1ffe42f5e924e1e49d2841bbf3c90f3d42":
         raise RuntimeError("Expected only the deterministic test model")
     if not __debug__:
         raise RuntimeError("Smoke checks require assertions")

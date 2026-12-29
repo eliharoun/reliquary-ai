@@ -38,6 +38,14 @@ def trial(root,provider,port,inventory,chat):
             key="other" if mode=="unknown" else model
             item={"model":key,"size":200,"digest":"a"*64} if provider=="ollama" else {
                 "type":"llm","key":key,"loaded_instances":[{"id":key}]}
+            if provider == "ollama" and mode.startswith("context-"):
+                n = {"context-zero": 0, "context-negative": -1, "context-string": "512",
+                     "context-overflow": 1 << 32, "context-null": None}.get(mode, 512)
+                if ((mode == "context-changed" and len(requests) > 1)
+                        or (mode == "context-retry-change" and len(requests) == 4)):
+                    n = 4096
+                if mode != "context-lost" or len(requests) == 1:
+                    item["context_length"] = n
             if mode=="changed" and len(requests)>1:
                 item.update(digest="b"*64,key="changed")
             if mode=="remote":
@@ -64,6 +72,11 @@ def trial(root,provider,port,inventory,chat):
             doc=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             assert doc["model"]==model and doc["stream"] is False
             assert (doc.get("options") or doc)["temperature"]==0
+            if provider == "ollama":
+                options = {"temperature": 0}
+                if mode.startswith("context-"):
+                    options["num_ctx"] = 512
+                assert doc["options"] == options
             assert doc.get("format") or doc["response_format"]["type"]=="json_schema"
             ctx=json.loads(doc["messages"][1]["content"])
             assert ctx["request"]=="sentinel" and str(root) not in str(doc)
@@ -108,7 +121,7 @@ def trial(root,provider,port,inventory,chat):
                 msg["metadata"]={"source":[{"remote_host":"external"}]}
             if mode=="ordinary-text":
                 msg["content"]=json.dumps({"answer":"remote_host cloud"})
-            if mode=="malformed-reply" and len(requests)==2:
+            if mode in ("malformed-reply", "context-retry", "context-retry-change") and len(requests)==2:
                 msg["content"]="{"
             envelope={"model":model,"done":True,"message":msg} if provider=="ollama" else {
                 "model":model,"choices":[{"finish_reason":"stop","message":msg}]}
@@ -237,7 +250,19 @@ def trial(root,provider,port,inventory,chat):
         assert run()["reply"]=={"answer":"ok"}
         assert [r[0] for r in requests]==[inventory,chat,inventory]*2
         if provider=="ollama":
-            for mode in ("name-conflict","ambiguous-name"):
+            mode = "context-stable"
+            assert run()["reply"] == {"answer": "ok"}
+            mode = "context-retry"
+            assert run()["reply"] == {"answer": "ok"}
+            assert [r[0] for r in requests] == [inventory, chat, inventory] * 2
+            mode = "context-retry-change"
+            run(code=4)
+            assert [r[0] for r in requests] == [inventory, chat, inventory, inventory]
+            for mode in ("context-changed", "context-lost"):
+                run(code=4)
+                assert [r[0] for r in requests] == [inventory, chat, inventory]
+            for mode in ("context-negative", "context-string", "context-overflow", "context-zero",
+                         "context-null", "name-conflict", "ambiguous-name"):
                 run(code=10)
                 assert requests==[(inventory,None)]
         mode="answer"

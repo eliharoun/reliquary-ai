@@ -257,23 +257,33 @@ impl Context {
         let mut inspections = vec![];
         let verify = || scope.verify_scope().map_err(|_| Fault::Changed);
         let mut identity = None;
-        let mut verify_provider = || -> Result<()> {
+        let mut verify_provider = || -> Result<Option<std::num::NonZeroU32>> {
             verify()?;
             let raw = exchange(endpoint, None).map_err(|_| Fault::Offline)?;
             let doc = records::parse(&raw).map_err(|_| Fault::Invalid)?;
-            let current = loaded(provider, model, &doc)?;
+            let current = loaded_selection(provider, model, &doc)?;
             if identity.get_or_insert_with(|| current.clone()) != &current {
                 return Err(Fault::Changed);
             }
-            verify()
+            verify()?;
+            Ok(current.1)
         };
         let reply = dialogue(
             &scope,
             brain,
             model,
             prompt,
-            |request| {
-                verify_provider()?;
+            |mut request| {
+                // An omitted num_ctx can cause Ollama to reload a small
+                // resident model with its larger service-wide default.
+                if let Some(context) = verify_provider()? {
+                    request
+                        .body
+                        .get_mut("options")
+                        .and_then(Value::as_object_mut)
+                        .ok_or(Fault::Invalid)?
+                        .insert("num_ctx".into(), json!(context));
+                }
                 let bytes =
                     exchange(request.endpoint, Some(&request.body)).map_err(|_| Fault::Offline)?;
                 verify_provider()?;
@@ -293,6 +303,15 @@ impl Context {
 pub(super) use crate::brain::remote;
 #[cfg(feature = "https")]
 pub(super) fn loaded(provider: &str, model: &str, doc: &Value) -> Result<String> {
+    loaded_selection(provider, model, doc).map(|(identity, _)| identity)
+}
+
+#[cfg(feature = "https")]
+fn loaded_selection(
+    provider: &str,
+    model: &str,
+    doc: &Value,
+) -> Result<(String, Option<std::num::NonZeroU32>)> {
     if remote(doc) || doc.get("error").is_some() || !matches!(provider, "ollama" | "lmstudio") {
         return Err(Fault::Restricted);
     }
@@ -350,7 +369,20 @@ pub(super) fn loaded(provider: &str, model: &str, doc: &Value) -> Result<String>
                 .filter(|s| !s.is_empty())
                 .ok_or(Fault::Restricted)?
         };
-        if found.replace(identity.to_owned()).is_some() {
+        let context = if provider == "ollama" {
+            item.get("context_length")
+                .map(|value| {
+                    value
+                        .as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .and_then(std::num::NonZeroU32::new)
+                        .ok_or(Fault::Restricted)
+                })
+                .transpose()?
+        } else {
+            None
+        };
+        if found.replace((identity.to_owned(), context)).is_some() {
             return Err(Fault::Restricted);
         }
     }

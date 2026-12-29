@@ -39,6 +39,25 @@ def terminal(env, vault, models, item, server):
     print("Two live CLI replies passed without saving history", flush=True)
 
 
+def ask(env, vault, tag, server):
+    cmd = ["target/debug/rlq", "--vault", vault, "--json", "ask", "sample", "--with", "ollama",
+           "--local-model", tag, "--disclose-to", "127.0.0.1:11434"]
+    for preview in (True, False):
+        assert server.poll() is None
+        result = subprocess.run(cmd + (["--dry-run"] if preview else []),
+                                env=env, capture_output=True, timeout=60)
+        assert result.returncode == 0, (result.returncode, result.stdout[:300])
+        report = json.loads(result.stdout)["data"]
+        assert report["model"] == tag and report["provider"] == "ollama"
+        assert report["untrusted"] and not report["qualified"]
+        assert not report["inventory"] and report["permitted"] == []
+        assert report["execution"] is not preview and report["disclosed"] is not preview
+        if not preview:
+            assert report["reply"] == {"answer": "A"} and not report["step_limit"]
+            assert report["inspections"] == []
+    print("Scoped local ask returned the expected structured answer without inventory", flush=True)
+
+
 def exercise(root, vault, models, port, model, item, server, own):
     # The production gallery cannot be redirected. The caller must verify
     # ownership of the listener before handing us its live child process.
@@ -164,6 +183,10 @@ def exercise(root, vault, models, port, model, item, server, own):
                 assert snapshot() == before
                 browse(root, vault, models, item, server, own, snapshot)
                 before = snapshot()
+            own(server)
+            ask(env, vault, tag, server)
+            current, = inventory("/api/ps")
+            assert exact(current) and current["context_length"] == 512, current["context_length"]
             change(inquiry(end), "unload")
             assert inventory("/api/ps") == []
             assert send("cancel") is None
