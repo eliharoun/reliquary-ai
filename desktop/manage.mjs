@@ -152,7 +152,7 @@ async function managementReview(op, d, m, extra = {}) {
       p.destination === 'RELIQUARY_HOME/drives.json' ? w.vaultRemoved : w.eraseVaultHint,
     ],
     forget: [w.forget, w.forgetHint],
-    defaultvault: [d.default ? w.clearDefault : w.setDefault, w.defaultReview],
+    defaultvault: [d?.default ? w.clearDefault : w.setDefault, w.defaultReview],
   }[op]
   const target = chats ? p.plan_id : (m?.id ?? d.id)
   const input = el('input', 'rename confirmation')
@@ -176,7 +176,7 @@ async function managementReview(op, d, m, extra = {}) {
         actions(button(w.done, dismiss)),
       )
       afterReceipt = () =>
-        extra.repo ? reload(d.id, 'sources') : reload(m ? d.id : undefined, m ? 'models' : 'drives')
+        extra.repo ? reload(d.id, 'sources') : reload(m ? d.id : chats ? active?.id : undefined, m ? 'models' : 'drives')
     },
     p.permanent ? 'danger confirmAction' : 'primary confirmAction',
   )

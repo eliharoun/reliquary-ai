@@ -413,6 +413,15 @@ func smoke(_ host: Host) {
     await review()
     if(!one('main').innerText.includes('New display name'))throw Error('name lost')
     click('[data-page=drives]')
+    click('.localData')
+    click('dialog .danger')
+    await wait(()=>one('dialog .confirmation') || window.smokeIssue)
+    if(window.smokeIssue)throw Error(window.smokeIssue)
+    if(!one('dialog .confirmAction').disabled || one('dialog').textContent.includes('private sentinel'))throw Error('chat disclosure')
+    const chatID=Array.from(document.querySelectorAll('dialog bdi')).find(n=>/^[a-f0-9-]{36}$/.test(n.textContent)).textContent
+    one('.confirmation').value=chatID
+    one('.confirmation').dispatchEvent(new Event('input'))
+    await review()
     const archive=()=>Array.from(document.querySelectorAll('.driveRow')).find(d=>d.innerText.includes('Archive'))
     const manage=()=>archive().querySelector('.manageDrive').click()
     const visibleButton=selector=>{

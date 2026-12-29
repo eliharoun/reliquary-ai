@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.8 • Fix saved chat review without a drive argument · 29 December 2026
+
+D543 reproduced an undefined drive exception in WebKit. The native macOS window then confirmed deletion of a disposable chat with the full confirmation ID, without displaying its contents.
+
 ## 1.4 • Include signed save-time evidence in portable vault lists · 29 December 2026
 
 D542 reproduced empty portable evidence. Both portable list tests passed including missing payload and changed records. MSVC cross-target Clippy passed for actions and vault. The native Windows alias checks remain pending.
