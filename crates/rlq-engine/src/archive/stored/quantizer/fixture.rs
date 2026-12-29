@@ -75,6 +75,22 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
     assert_eq!(plan.build(), "b1234");
     assert_eq!(plan.manifest_sha256(), signed.manifest_sha256);
     assert_eq!(Some(plan.peak_bytes()), signed.session_peak_bytes);
+    if std::env::var("RLQ_STAGE_CHANGE").as_deref() == Ok("invalid-library") {
+        // The inventory, cache, graph and file digests are internally
+        // consistent. A broken platform signature must still be rejected.
+        let session = plan.copy_data(base, || false)?;
+        session.verify_data()?;
+        let result = crate::supervision::verify_fixture_images(
+            &session.tree,
+            &session.path,
+            &session.plan.selection.files,
+            || Ok(()),
+        );
+        assert!(matches!(result,Err(e) if e.kind()==std::io::ErrorKind::PermissionDenied));
+        session.remove()?;
+        assert_eq!(home.entries()?, before);
+        return Ok(());
+    }
     if let Ok(mode) = std::env::var("RLQ_STAGE_CHANGE") {
         use std::io::Write;
         let changed = || -> Result<(), crate::archive::stored::Failure> {
@@ -91,12 +107,12 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
         match mode.as_str() {
             "before" => {
                 changed()?;
-                assert!(plan.stage(base, || false).is_err());
+                assert!(matches!(plan.stage(base, || false), Err(Payload)));
             }
             "after" => {
-                let session = plan.stage(base, || false)?;
+                let session = plan.copy_data(base, || false)?;
                 changed()?;
-                assert!(session.verify().is_err());
+                assert!(matches!(session.verify(), Err(Payload)));
                 session.remove()?;
             }
             _ => return Err(Payload),
@@ -128,8 +144,15 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
     });
     assert!(interrupted && attempt.is_err());
     assert_eq!(home.entries()?, before);
+    // Ad hoc signatures satisfy integrity checks but cannot establish
+    // Developer ID ownership. Failure must retire the temporary files.
+    assert!(matches!(
+        review()?.stage(base, || false),
+        Err(super::Authentication)
+    ));
+    assert_eq!(home.entries()?, before);
     for explicit in [true, false] {
-        let session = review()?.stage(base, || false)?;
+        let session = review()?.copy_data(base, || false)?;
         let dir = current()?;
         let payload = root.child(target)?.child("payload")?;
         let expected = ["leaf.dylib", "llama-quantize", "tool.dylib"];
@@ -141,7 +164,16 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
             dir.require_private_data(name)?;
             assert_eq!(digest(dir.read(name)?)?, digest(payload.read(name)?)?);
         }
-        session.verify()?;
+        session.verify_data()?;
+        crate::supervision::verify_fixture_images(
+            &session.tree,
+            &session.path,
+            &session.plan.selection.files,
+            || Ok(()),
+        )
+        .map_err(|_| Payload)?;
+        assert!(matches!(session.verify(), Err(super::Authentication)));
+        session.verify_data()?;
         if explicit {
             session.remove()?
         } else {

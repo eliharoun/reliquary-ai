@@ -21,7 +21,8 @@ def signed_tools(root, run, public, signature):
     data = {
         "leaf.dylib":build("leaf.dylib",b"int leaf(void){return 1;}"),
         "middle.dylib":build("middle.dylib",b"int leaf(void); int middle(void){return leaf();}", "leaf.dylib"),
-        "tool.dylib":build("tool.dylib",b"int leaf(void); int tool(void){return leaf()+1;}", "leaf.dylib"),
+        "tool.dylib":build("tool.dylib",b'const char marker[]="RLQ_INERT_DATA_A"; '
+                           b"int leaf(void); int tool(void){return leaf()+1;}", "leaf.dylib"),
         "llama-server":build("llama-server",b"int middle(void); int main(void){return middle();}", "middle.dylib"),
         "llama-cli":build("llama-cli",b"int tool(void); int main(void){return tool();}", "tool.dylib"),
         "llama-quantize":build("llama-quantize",b"int tool(void); int main(void){return tool()+1;}", "tool.dylib"),
@@ -29,14 +30,16 @@ def signed_tools(root, run, public, signature):
     }
     roles={"llama-quantize":"quantizer","llama-server":"server","llama-cli":"cli","leaf.dylib":"library",
            "middle.dylib":"library","tool.dylib":"library","LICENSE":"notice"}
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.USTAR_FORMAT) as archive:
-        for name, value in data.items():
-            entry = tarfile.TarInfo(name)
-            entry.size = len(value)
-            entry.mode = 0o755 if name in ("llama-server","llama-cli","llama-quantize") else 0o644
-            archive.addfile(entry, io.BytesIO(value))
-    body = buf.getvalue()
+    def bundle(files):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.USTAR_FORMAT) as archive:
+            for name, value in files.items():
+                entry = tarfile.TarInfo(name)
+                entry.size = len(value)
+                entry.mode = 0o755 if name in ("llama-server","llama-cli","llama-quantize") else 0o644
+                archive.addfile(entry, io.BytesIO(value))
+        return buf.getvalue()
+    original = bundle(data)
     target = "macos-arm64-metal"
 
     def sign(path, record):
@@ -44,7 +47,8 @@ def signed_tools(root, run, public, signature):
         path.write_bytes(raw)
         path.with_suffix(".json.sig").write_bytes(b64encode(signature(b"Reliquary-ai runtime inventory v1\n"+raw)))
 
-    def install(version, minimum):
+    def install(version, minimum, *, files=data):
+        body = original if files is data else bundle(files)
         source = root/version
         folder = source/target
         folder.mkdir(parents=True)
@@ -57,7 +61,7 @@ def signed_tools(root, run, public, signature):
         record.update(release=version, asset=asset, minimum_os=minimum, asset_bytes=len(body),
                       publisher_sha256=sha(body), asset_sha256=sha(body),
                       files=[dict(path=k, role=roles[k], size=len(v),
-                                  sha256=sha(v)) for k,v in data.items()])
+                                  sha256=sha(v)) for k,v in files.items()])
         sign(folder/"engine.json", record)
         run("engines","add",version,"--target",target,"--from",source,"--verify-key",public,"--yes")
 
@@ -425,12 +429,14 @@ tasks:
                    and item["target"]["name"]=="rlq_engine")
         stage = [binary,"--exact","archive::stored::quantizer::fixture::signed_quantizer_stage",
                  "--ignored","--nocapture"]
-        origin = root/proof["release"]
-        inputs = [str(vault/"engines/llama.cpp"/proof["release"]), str(root/"state"),
-                  proof["release"], target, public, sha(b64decode(public.split(":")[1])),
-                  sha((origin/"source.json").read_bytes()), sha((origin/target/"engine.json").read_bytes()),
-                  sha(data["llama-quantize"])]
-        env = dict(os.environ,RLQ_STAGE_INPUT=json.dumps(inputs))
+        def stage_inputs(release):
+            origin = root/release
+            return json.dumps([str(vault/"engines/llama.cpp"/release), str(root/"state"),
+                               release, target, public, sha(b64decode(public.split(":")[1])),
+                               sha((origin/"source.json").read_bytes()),
+                               sha((origin/target/"engine.json").read_bytes()),
+                               sha(data["llama-quantize"])])
+        env = dict(os.environ,RLQ_STAGE_INPUT=stage_inputs(proof["release"]))
         env.pop("RLQ_STAGE_CHANGE",None)
         assert b"1 passed" in subprocess.check_output(stage,env=env,timeout=60)
         assert inventory() == before_stage
@@ -455,6 +461,29 @@ tasks:
                         child.kill()
             assert not list((root/"state").glob("session-*"))
             quantizer(ready)
+        # Change only inert data after platform signing and before inventory
+        # signing. File digests and the startup dependency graph still match.
+        release = "v1.8.0"
+        lib = data["tool.dylib"]
+        assert lib.count(b"RLQ_INERT_DATA_A") == 1
+        altered = lib.replace(b"RLQ_INERT_DATA_A", b"RLQ_INERT_DATA_B")
+        install(release, "13.3", files={**data, "tool.dylib":altered})
+        changed = vault/"engines/llama.cpp"/release/target/"payload/tool.dylib"
+        assert changed.read_bytes() == altered
+        verify = ["/usr/bin/codesign","--verify"]
+        subprocess.run([*verify, installed/"tool.dylib"],check=True,timeout=30)
+        assert subprocess.run([*verify, changed],capture_output=True,timeout=30).returncode != 0
+        run("engines","cache",release,target,"--verify-key",public,"--yes")
+        negative = unqualified(run("shrink",parent_id,"--dry-run","--quantizer",release,
+                                   "--target",target,"--verify-key",public))
+        assert negative["imports_matched"] and negative["cache_verified"]
+        assert negative["startup_library_count"] == 2
+        assert negative["manifest_sha256"] == sha((root/release/target/"engine.json").read_bytes())
+        before_invalid = inventory()
+        invalid = dict(env,RLQ_STAGE_INPUT=stage_inputs(release),RLQ_STAGE_CHANGE="invalid-library")
+        assert b"1 passed" in subprocess.check_output(stage,env=invalid,timeout=60)
+        assert inventory() == before_invalid
+        quantizer(ready)
         print("Quantizer staging preserved the private profile and vault inventory")
     # Check both sides independently. A good private copy must never mask
     # changed installed files, and a damaged private copy is not a cache miss.

@@ -175,6 +175,16 @@ impl SessionTree {
         path: &std::path::Path,
         expected: &BTreeMap<String, (u64, String)>,
     ) -> Result<()> {
+        self.verify_data_guarded(path, expected, || Ok(()))
+    }
+
+    pub fn verify_data_guarded(
+        &self,
+        path: &std::path::Path,
+        expected: &BTreeMap<String, (u64, String)>,
+        mut check: impl FnMut() -> io::Result<()>,
+    ) -> Result<()> {
+        check()?;
         self.verify(path)?;
         ensure(self.files.len() == expected.len())?;
         self.root.checked_data_tree(&self.files)?;
@@ -183,8 +193,10 @@ impl SessionTree {
             ensure(*size == stamp.len)?;
             let file = self.root.read_path(name)?;
             ensure(Stamp::read(&file)? == *stamp)?;
-            ensure(crate::records::hex_digest(crate::disk::sha(file)?) == *digest)?;
+            let hash = crate::disk::digest_prefix_guarded(file, *stamp, *size, &mut check)?;
+            ensure(crate::records::hex_digest(hash) == *digest)?;
         }
+        check()?;
         self.root.checked_data_tree(&self.files)?;
         self.verify(path)
     }
@@ -254,6 +266,19 @@ fn staged_copy_cleanup() -> std::result::Result<(), Box<dyn std::error::Error>> 
         expected.insert("bin/library".to_owned(), (stamp.len, "0".repeat(64)));
         assert!(stage.verify_data(&root, &expected).is_err());
         expected.insert("bin/library".to_owned(), (stamp.len, sha.clone()));
+        stage.verify_data(&root, &expected)?;
+        let mut calls = 0;
+        let stopped = stage.verify_data_guarded(&root, &expected, || {
+            calls += 1;
+            if calls == 2 {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            Ok(())
+        });
+        assert!(matches!(
+            stopped,
+            Err(Failure(io::ErrorKind::Interrupted, ..))
+        ));
         stage.verify_data(&root, &expected)?;
         let server = root.join("bin/server");
         assert_eq!(server.metadata()?.mode() & 0o7777, 0o600);

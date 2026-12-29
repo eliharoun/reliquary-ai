@@ -120,6 +120,8 @@ Quantizer release qualification is independent of runtime approval and the signe
 
 A separate engine staging plan requires an exact independent quantizer release match and the existing verified private copy. Bind source, runtime and cache identities, recheck both signed inventories and repair data, and copy only the quantizer and its startup libraries into an exclusive private session. Check space with the 2 GiB reserve. Require exact non-executable permissions, names, stamps and independently recomputed digests. A changed tree cannot be trusted or recursively discarded. No executable permission, model access, launch or conversion is granted by staging. A normal shrink check remains read-only.
 
+On macOS, staging and subsequent verification require offline Developer ID checks for the quantizer and every bundled library in its transitive import graph. The approved team comes from the independent quantizer pin. A valid archive signature alone cannot satisfy this check. Cancellation, timeout or any failed check prevents staging from returning a session.
+
 ### Conversion kit storage
 
 The Mac gallery offers offline storage for missing targets on releases with a stored source. Bind a single native directory selection to the drive, version, target and independently confirmed signer. Require explicit review of the destination, space and signed file list. The worker accepts only its own plan with matching signer confirmation. Both interfaces bind the installed source archive, manifest and signature to their reviewed file identities. A separate inventory check after storage compares the manifest digest with the approved kit. No storage approval authorizes conversion.

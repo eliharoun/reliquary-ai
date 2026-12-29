@@ -171,6 +171,17 @@ impl<'a> QuantizerPlan<'a> {
         home_path: &Path,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<QuantizerSession<'a>, Failure> {
+        let session = self.copy_data(home_path, &mut cancelled)?;
+        session.verify_while(cancelled)?;
+        Ok(session)
+    }
+
+    // Kept private so that a staged session cannot escape platform checks.
+    fn copy_data(
+        self,
+        home_path: &Path,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<QuantizerSession<'a>, Failure> {
         if cancelled() || Directory::absolute(home_path)?.identity() != self.home.identity() {
             return Err(Payload);
         }
@@ -209,16 +220,11 @@ impl<'a> QuantizerPlan<'a> {
         if cancelled() {
             return Err(Payload);
         }
-        let session = QuantizerSession {
+        Ok(QuantizerSession {
             tree,
             path,
             plan: self,
-        };
-        session.verify()?;
-        if cancelled() {
-            return Err(Payload);
-        }
-        Ok(session)
+        })
     }
 }
 
@@ -230,6 +236,59 @@ pub struct QuantizerSession<'a> {
 }
 impl QuantizerSession<'_> {
     pub fn verify(&self) -> Result<(), Failure> {
+        self.verify_while(|| false)
+    }
+    fn verify_while(&self, mut cancelled: impl FnMut() -> bool) -> Result<(), Failure> {
+        if cancelled() {
+            return Err(Payload);
+        }
+        #[cfg(not(target_os = "macos"))]
+        self.verify_data()?;
+        #[cfg(target_os = "macos")]
+        {
+            use std::{cell::RefCell, io};
+            self.plan.current()?;
+            let team = self.plan.approval.team.as_deref().ok_or(Authentication)?;
+            let cancel = RefCell::new(&mut cancelled);
+            crate::supervision::verify_quantizer_images(
+                &self.tree,
+                &self.path,
+                &self.plan.selection.files,
+                team,
+                || {
+                    if cancel.borrow_mut()() {
+                        return Err(io::ErrorKind::Interrupted.into());
+                    }
+                    self.plan
+                        .home
+                        .verify()
+                        .map_err(|_| io::ErrorKind::PermissionDenied)?;
+                    self.plan
+                        .root
+                        .verify()
+                        .map_err(|_| io::ErrorKind::PermissionDenied)?;
+                    Ok(())
+                },
+            )
+            .map_err(|e| {
+                if e.kind() == io::ErrorKind::Interrupted {
+                    Payload
+                } else {
+                    Authentication
+                }
+            })?;
+            // The OS verifier opened the images by name. Recheck the vault,
+            // profile, pinned inputs and exact temporary tree after it exits.
+            self.plan.current()?;
+            self.tree.verify(&self.path)?;
+        }
+        if cancelled() {
+            return Err(Payload);
+        }
+        Ok(())
+    }
+    #[cfg(any(not(target_os = "macos"), all(test, target_arch = "aarch64")))]
+    fn verify_data(&self) -> Result<(), Failure> {
         self.plan.current()?;
         self.tree
             .verify_data(&self.path, &self.plan.selection.files)?;

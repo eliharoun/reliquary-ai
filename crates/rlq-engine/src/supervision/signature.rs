@@ -2,6 +2,7 @@
 //! Application team. Neither check grants permission to execute.
 use super::*;
 use rlq_vault::fsx::{SessionTree, Stamp};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 const DENY: io::ErrorKind = io::ErrorKind::PermissionDenied;
@@ -145,6 +146,63 @@ fn verify_set(
     check()
 }
 
+pub(crate) fn verify_quantizer_images(
+    tree: &SessionTree,
+    root: &Path,
+    files: &BTreeMap<String, (u64, String)>,
+    team: &str,
+    check: impl Fn() -> io::Result<()>,
+) -> io::Result<()> {
+    verify_images(tree, root, files, &developer_requirement(team)?, check)
+}
+
+#[cfg(test)]
+pub(crate) fn verify_fixture_images(
+    tree: &SessionTree,
+    root: &Path,
+    files: &BTreeMap<String, (u64, String)>,
+    check: impl Fn() -> io::Result<()>,
+) -> io::Result<()> {
+    verify_images(tree, root, files, "always", check)
+}
+
+fn verify_images(
+    tree: &SessionTree,
+    root: &Path,
+    files: &BTreeMap<String, (u64, String)>,
+    requirement: &str,
+    check: impl Fn() -> io::Result<()>,
+) -> io::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let guard = || {
+        check()?;
+        if Instant::now() >= deadline {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(())
+    };
+    guard()?;
+    if files.is_empty() {
+        return Err(DENY.into());
+    }
+    // Only join names after exact membership in the path-validated private
+    // session tree, file modes, sizes and digests have been established.
+    let verify_data = || {
+        tree.verify_data_guarded(root, files, guard)
+            .map_err(|e| match e.0 {
+                io::ErrorKind::Interrupted | io::ErrorKind::TimedOut => io::Error::from(e.0),
+                _ => io::Error::from(DENY),
+            })
+    };
+    verify_data()?;
+    for name in files.keys() {
+        check_file(&root.join(name), &guard, deadline, requirement)?;
+    }
+    guard()?;
+    verify_data()?;
+    guard()
+}
+
 #[test]
 #[ignore = "local macOS compiler and sandbox signature contract, no image execution"]
 fn offline_signature_contract() -> Result<(), Box<dyn std::error::Error>> {
@@ -191,14 +249,40 @@ fn offline_signature_contract() -> Result<(), Box<dyn std::error::Error>> {
                 digest,
             })
         };
-        let code = SelectedCode::fixture(
-            stage(server, "bin/llama-server")?,
-            vec![stage(library, "lib/leaf.dylib")?],
-        );
+        let program = stage(server, "bin/llama-server")?;
+        let leaf = stage(library, "lib/leaf.dylib")?;
+        let files = BTreeMap::from([
+            (
+                "bin/llama-server".to_owned(),
+                (program.size, program.digest.clone()),
+            ),
+            (
+                "lib/leaf.dylib".to_owned(),
+                (leaf.size, leaf.digest.clone()),
+            ),
+        ]);
+        let code = SelectedCode::fixture(program, vec![leaf]);
+        let images = verify_fixture_images(&tree, &root, &files, || Ok(()));
         let result = verify_set(&code, &tree, &root, "always", || Ok(()));
         if library == "changed" || server != "server" {
+            assert!(matches!(images,Err(e) if e.kind()==DENY));
             assert!(matches!(result,Err(e) if e.kind()==DENY));
         } else {
+            images?;
+            let mut subset = files.clone();
+            subset.remove("lib/leaf.dylib");
+            assert!(verify_fixture_images(&tree, &root, &subset, || Ok(())).is_err());
+            let rejected = verify_quantizer_images(&tree, &root, &files, "A1B2C3D4E5", || Ok(()));
+            assert!(matches!(rejected,Err(e) if e.kind()==DENY));
+            let polls = Cell::new(0);
+            let stopped = verify_fixture_images(&tree, &root, &files, || {
+                polls.set(polls.get() + 1);
+                if polls.get() >= 3 {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                Ok(())
+            });
+            assert!(matches!(stopped,Err(e) if e.kind()==io::ErrorKind::Interrupted));
             result?;
             assert!(verify_set(&code, &tree, &root, "never", || Ok(())).is_err());
             // A syntax error in the real expression must not masquerade

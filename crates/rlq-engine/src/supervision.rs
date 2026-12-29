@@ -88,6 +88,10 @@ mod probe;
 #[cfg(target_os = "macos")]
 mod signature;
 pub use probe::network_probe_exit;
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+pub(crate) use signature::verify_fixture_images;
+#[cfg(target_os = "macos")]
+pub(crate) use signature::verify_quantizer_images;
 
 #[cfg(target_os = "linux")]
 mod landlock;

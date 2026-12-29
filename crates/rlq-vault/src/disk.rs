@@ -57,13 +57,28 @@ pub fn checked_digest(file: File, stamp: Stamp) -> Result<String> {
     Ok(hex_digest(digest_prefix(file, stamp, stamp.len)?))
 }
 
-fn digest_prefix(mut file: File, stamp: Stamp, mut remaining: u64) -> Result<[u8; 32]> {
+fn digest_prefix(file: File, stamp: Stamp, remaining: u64) -> Result<[u8; 32]> {
+    digest_prefix_guarded(file, stamp, remaining, || Ok(()))
+}
+
+pub(crate) fn digest_prefix_guarded(
+    mut file: File,
+    stamp: Stamp,
+    mut remaining: u64,
+    mut check: impl FnMut() -> io::Result<()>,
+) -> Result<[u8; 32]> {
     ensure(remaining <= stamp.len)?;
     ensure(Stamp::read(&file)? == stamp)?;
     file.rewind()?;
     let mut hash = Sha256::new();
     let mut buf = [0; 65536];
+    let mut until_check = 0;
     while remaining > 0 {
+        if until_check == 0 {
+            check()?;
+            until_check = 128; // 128 full 64 KiB reads per 8 MiB.
+        }
+        until_check -= 1;
         let n = remaining.min(buf.len() as u64) as usize;
         let part = buf.get_mut(..n).ok_or(BAD)?;
         file.read_exact(part)?;

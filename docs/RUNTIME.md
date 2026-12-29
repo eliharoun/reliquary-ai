@@ -660,6 +660,8 @@ StagePlan::review expects a caller-confirmed independent signer, a local source 
 
 A signed server target may include one file with role quantizer and exact leaf llama-quantize (llama-quantize.exe on Windows). Companion archives cannot contain one. The role goes through the executable mode, hash, repair and static import checks. It cannot substitute for the server or CLI. The JSON inventory returns the optional SHA-256 independently of dependency status. The server code selection excludes the quantizer and calculates required libraries from server imports alone. No sizing invocation, executable qualification or conversion permission follows from this digest.
 
+On macOS the quantizer staging verifier checks the exact private tree and hashes each file before and after signature verification. For each image, sandboxed system codesign first verifies the designated signature strictly across all architectures, then checks the pinned Developer ID Application team. The two calls share ten seconds per image, subject to a sixty-second budget for the set including hashing. The verifier polls for cancellation during hashing and while waiting for codesign. It rechecks source and cache identities before returning. Files stay non-executable. Fixture signatures exercise integrity and rejection only. Publisher qualification still requires a real approved release.
+
 The tar and ZIP fixtures under archive/stored/stage use an ephemeral test signer whose private key was discarded. Both contain inert text. The ZIP fixture also carries a simulated publisher digest. Neither fixture describes an actual upstream release.
 
 ### Staged target recovery

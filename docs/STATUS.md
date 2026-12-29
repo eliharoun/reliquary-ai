@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.6 • Verify every staged Mac quantizer image against the approved developer team · 29 December 2026
+
+D617 adds offline signature checks and cancellation during hashing. Apple silicon tests passed for offline signatures and signed runtime selection including an inventory-valid library with damaged code signature, ad hoc team rejection, no launch and unchanged inventory. Workspace 465 passed and 42 ignored. Separately all 19 socket policy tests passed. Workspace build, formatting, Clippy including gateway and HTTPS, dependencies, schema, language, policy and diff checks passed. Positive publisher evidence, isolation, real conversion, hosted CI, hardware and gates remain pending.
+
 ## 3.6 • Require independent quantizer release approval before private staging · 29 December 2026
 
 D616 updates engine staging, action schema, CLI, Mac gallery, guide, English copy, CI and fixtures. Moved the staging harness from an example to an explicit test-only target. The signed Mac fixture refused staging with no approval and with the wrong executable digest. Test-only approval preserved staging, cancellation and replacement checks. The CLI and native gallery showed unqualified with and without a verified cache. Fixed a large enum Clippy finding. Native smoke, 55 Node tests, 465 workspace tests with 42 ignored, separately exercised signed staging test, repeated runtime selection fixture, locked builds, formatting, Clippy, schema, policy, language, cargo-deny and diff checks exited 0. No production approvals, execution or conversion. Platform signature checks for staged quantizers, process isolation, real build qualification, hosted CI, hardware and gates remain pending.
