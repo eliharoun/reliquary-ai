@@ -1307,12 +1307,16 @@ test('private cache review binds the original, target, signer, action and destin
 
 import {ollamaContinuationMatches, providerLoadedMatches, providerMatches, runMatches} from '../desktop/run-check.mjs'
 import {canImportOllama, ollamaImportMatches, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
-import {canChatOllama, ollamaAskMatches, ollamaAskPhrase, ollamaAskValid, ollamaEndMatches, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
+import {canChatOllama, lmstudioAskMatches, ollamaAskMatches, ollamaAskPhrase, ollamaAskValid, ollamaEndMatches, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
   ollamaSessionMatches, ollamaStream} from '../desktop/ollama-chat.mjs'
 
 test('Ask requires scope-specific approval and a bounded single-line question', () => {
   assert.equal(ollamaAskPhrase('question'), 'ASK 127.0.0.1:11434')
   assert.equal(ollamaAskPhrase('inventory'), 'INVENTORY 127.0.0.1:11434')
+  assert.equal(ollamaAskPhrase('question','lmstudio'), 'ASK 127.0.0.1:1234')
+  assert.equal(ollamaAskPhrase('inventory','lmstudio'), 'INVENTORY 127.0.0.1:1234')
+  assert.equal(ollamaAskPhrase('chat','lmstudio'), null)
+  assert.equal(ollamaAskPhrase('question','127.0.0.1:1234'), null)
   for (const invalid of ['chat', 'all', '', null, '__proto__']) assert.equal(ollamaAskPhrase(invalid), null)
   assert.ok(ollamaAskValid('🌗'.repeat(2000)))
   assert.ok(ollamaAskValid('模型é'))
@@ -1320,6 +1324,31 @@ test('Ask requires scope-specific approval and a bounded single-line question', 
     assert.equal(ollamaAskValid(invalid),false)
   for (const code of [0,9,10,13,31,127,159,0x061c,0x200e,0x200f,0x2028,0x2029,0x202e,0x2066,0x2069])
     assert.equal(ollamaAskValid('a'+String.fromCodePoint(code)+'b'),false)
+})
+
+test('LM Studio answers consume the single comparison with no followup grant or instance ID', () => {
+  const id = '0193a000-1111-7000-8000-1111ccdd1234'
+  const fields = {drive:'vault',model:'model',id,context:512,scope:'question'}
+  const base = {id,vault_id:'vault',model_id:'model',context:512,history:false,
+    kind:'answer',scope:'question',text:'<script>plain text</script>',inspections:[]}
+  assert.ok(lmstudioAskMatches(base,fields))
+  assert.ok(lmstudioAskMatches({...base,kind:'question'},fields))
+  assert.ok(!ollamaAskMatches(base,fields))
+  assert.ok(!lmstudioAskMatches(null,fields))
+  for (const change of [{history:true},{vault_id:'wrong'},{model_id:'wrong'},{context:128},
+    {id:id.replace('1234','abcd')},{instance_id:'private'},{inquiry:null},
+    {inquiry:{id:id.replace('1234','abcd'),address:'127.0.0.1:1234'}},{execution:true},
+    {kind:'action'},{text:''},{text:'two\nlines'},{scope:'inventory'},{inspections:['list_models']}])
+    assert.ok(!lmstudioAskMatches({...base,...change},fields))
+  const inventory = {...fields,scope:'inventory'}
+  const checked = {...base,scope:'inventory',inspections:['list_drives']}
+  assert.ok(lmstudioAskMatches(checked,inventory))
+  assert.ok(!lmstudioAskMatches({...checked,inspections:['apply_plan']},inventory))
+  const limited = {...checked,kind:'limit',text:'',inspections:Array(6).fill('check_fit'),
+    summary:{completed_inspections:6,rejected_replies:0,approval_previews:0,blocked_previews:0,
+      unresolved:['no_final_reply']}}
+  assert.ok(lmstudioAskMatches(limited,inventory))
+  assert.ok(!lmstudioAskMatches({...limited,summary:{...limited.summary,completed_inspections:5}},inventory))
 })
 
 test('Ask binds a fresh review to one scope and rejects added capabilities or hidden inspections', () => {
@@ -1534,6 +1563,12 @@ test('running app inventory is bound to the matched comparison and exact loopbac
     const inquiry = {id,address}
     const match = {...result,inquiry}
     assert.ok(providerMatches(match,fields))
+    const ask = {...match,can_ask_lm:true}
+    assert.equal(providerMatches(ask,{...fields,offline:false}),engine === 'lmstudio')
+    assert.ok(!providerMatches(ask,{...fields,offline:true}))
+    assert.ok(!providerMatches({...result,can_ask_lm:true},{...fields,offline:false}))
+    for (const value of [null,'true',false,1])
+      assert.ok(!providerMatches({...match,can_ask_lm:value},{...fields,offline:false}))
     assert.ok(providerMatches(result,{...fields,offline:true}))
     assert.ok(!providerMatches(match,{...fields,offline:true}))
     for (const bad of [null,{}, {...inquiry,url:'other'}, {...inquiry,id:id.replace('-7000','-4000')},

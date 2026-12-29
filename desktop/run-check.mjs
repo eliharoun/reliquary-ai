@@ -195,6 +195,8 @@ export function providerMatches(result, {drive, model, engine, mode, context, in
   if (typeof context === 'string' && /^[1-9]\d*$/.test(context)) context = Number(context)
   if (!runMatches(result, {drive, model, context}) || context > 4294967295) return false
   const {status, inputs, provider:p} = result.report
+  if ('can_ask_lm' in result && (result.can_ask_lm !== true || engine !== 'lmstudio' ||
+    offline !== false || index === undefined || !result.inquiry)) return false
   if ('inquiry' in result) {
     const offer = result.inquiry
     const address = engine === 'ollama' ? '127.0.0.1:11434' : '127.0.0.1:1234'

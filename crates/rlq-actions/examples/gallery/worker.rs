@@ -115,6 +115,15 @@ enum Request {
         confirmation: String,
     },
     #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    Lmstudioask {
+        id: String,
+        drive: String,
+        model: String,
+        prompt: String,
+        scope: String,
+        confirmation: String,
+    },
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
     Ollamaask {
         id: String,
         drive: String,
@@ -1003,6 +1012,13 @@ impl Session {
                         "inquiry".into(),
                         json!({"id":token.id(), "address":token.address()}),
                     );
+                    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                    if token.can_ask_lm() {
+                        response
+                            .as_object_mut()
+                            .ok_or(Fault::Invalid)?
+                            .insert("can_ask_lm".into(), Value::Bool(true));
+                    }
                     self.inquiry = Some(token);
                     return Ok(response);
                 }
@@ -1076,6 +1092,26 @@ impl Session {
                 self.active_model_context(&drive, &model)?;
                 self.inquiry = Some(token);
                 return Ok(report);
+            }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+            Request::Lmstudioask {
+                id,
+                drive,
+                model,
+                prompt,
+                scope,
+                confirmation,
+            } => {
+                let cx = self.active_model_context(&drive, &model)?;
+                let result = inquiry.ok_or(Fault::Replay)?.ask_lm(
+                    &cx,
+                    (&id, &drive, &model),
+                    &prompt,
+                    &scope,
+                    &confirmation,
+                )?;
+                self.active_model_context(&drive, &model)?;
+                return Ok(result);
             }
             #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
             Request::Ollamaask {

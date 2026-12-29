@@ -1,16 +1,16 @@
-//! A single reviewed question for a verified loaded tag. Do not export
+//! A single reviewed question for a verified loaded model. Do not export
 //! tool inputs, preview plans or raw inspection results to the web view.
 use super::*;
 use crate::brain::{Provider, dialogue};
 use crate::{Look, Reply, clean_field};
 
-fn validate(prompt: &str, scope: &str, confirmation: &str) -> Result<bool> {
+fn validate(prompt: &str, scope: &str, confirmation: &str, address: &str) -> Result<bool> {
     if prompt.trim().is_empty() || clean_field(prompt) != prompt {
         return Err(Fault::Invalid);
     }
-    match (scope, confirmation) {
-        ("question", "ASK 127.0.0.1:11434") => Ok(false),
-        ("inventory", "INVENTORY 127.0.0.1:11434") => Ok(true),
+    match scope {
+        "question" if confirmation == format!("ASK {address}") => Ok(false),
+        "inventory" if confirmation == format!("INVENTORY {address}") => Ok(true),
         _ => Err(Fault::Restricted),
     }
 }
@@ -37,14 +37,54 @@ impl DesktopLoaded {
         scope: &str,
         confirmation: &str,
     ) -> Result<(Self, Value)> {
-        let (id, drive, model) = selection;
-        if self.id != id || self.drive != drive || self.model != model || ollama::port() != 11434 {
+        if !matches!(self.target, Target::Ollama { .. }) || ollama::port() != 11434 {
             return Err(Fault::Restricted);
         }
-        let Target::Ollama { tag, .. } = &self.target else {
+        let mut report = self.question(cx, selection, prompt, scope, confirmation)?;
+        self.id = Uuid::now_v7().to_string();
+        self.created = Instant::now();
+        report.as_object_mut().ok_or(Fault::Invalid)?.insert(
+            "inquiry".into(),
+            json!({"id":self.id,"address":self.address()}),
+        );
+        Ok((self, report))
+    }
+
+    pub fn can_ask_lm(&self) -> bool {
+        matches!(self.target, Target::Lm { .. })
+            && !self.inventory_used
+            && self.root.require_local_write().is_ok()
+    }
+
+    /// Consume the original local comparison. No LM Studio routing identity
+    /// or authority survives the question, even on a successful exchange.
+    pub fn ask_lm(
+        self,
+        cx: &Context,
+        selection: (&str, &str, &str),
+        prompt: &str,
+        scope: &str,
+        confirmation: &str,
+    ) -> Result<Value> {
+        if !self.can_ask_lm() {
             return Err(Fault::Restricted);
-        };
-        let inventory = validate(prompt, scope, confirmation)?;
+        }
+        self.question(cx, selection, prompt, scope, confirmation)
+    }
+
+    fn question(
+        &self,
+        cx: &Context,
+        selection: (&str, &str, &str),
+        prompt: &str,
+        scope: &str,
+        confirmation: &str,
+    ) -> Result<Value> {
+        let (id, drive, model) = selection;
+        if self.id != id || self.drive != drive || self.model != model {
+            return Err(Fault::Restricted);
+        }
+        let inventory = validate(prompt, scope, confirmation, self.address())?;
         self.verify(cx)?;
         let look = Look::new(cx.home.clone(), cx.vault.clone(), inventory)?.bind_helper()?;
         if look
@@ -54,23 +94,72 @@ impl DesktopLoaded {
         {
             return Err(Fault::Restricted);
         }
-        let check = || -> Result<()> {
+        let local = || -> Result<()> {
             rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
-            self.verify_deadline()?;
-            self.verified_tag(cx)?;
-            self.verify_deadline()?;
+            self.verify(cx)?;
+            self.root.require_local_write()?;
             look.verify_scope()?;
             rlq_source::hub::poll().map_err(|_| Fault::Cancelled)
         };
+        let loaded = || -> Result<(String, String)> {
+            let Target::Lm {
+                publisher,
+                key,
+                size,
+            } = &self.target
+            else {
+                return Err(Fault::Restricted);
+            };
+            local()?;
+            let raw = rlq_source::local_chat::exchange("http://127.0.0.1:1234/api/v1/models", None)
+                .map_err(|_| Fault::Offline)?;
+            let doc = records::parse(&raw).map_err(|_| Fault::Invalid)?;
+            let identity = lmstudio::ask_identity(&doc, publisher, key, *size, self.context)?;
+            local()?;
+            Ok(identity)
+        };
+        // The first inventory read supplies the exact request model. Check it
+        // again after the reply, and on both sides of every subsequent turn.
+        let (provider, recipient, proof) = match &self.target {
+            Target::Ollama { tag, .. } => (Provider::Ollama, tag.clone(), None),
+            Target::Lm { .. } => {
+                let (instance, proof) = loaded()?;
+                (Provider::LmStudio, instance, Some(proof))
+            }
+        };
+        let check = || -> Result<()> {
+            if let Some(expected) = &proof {
+                let (instance, current) = loaded()?;
+                if instance != recipient || current != *expected {
+                    return Err(Fault::Changed);
+                }
+            } else {
+                rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
+                self.verify_deadline()?;
+                self.verified_tag(cx)?;
+                self.verify_deadline()?;
+                look.verify_scope()?;
+                rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
+            }
+            Ok(())
+        };
+        let mut first_lm = proof.is_some();
         let mut inspections = vec![];
         let answer = dialogue(
             &look,
-            Provider::Ollama,
-            tag,
+            provider,
+            &recipient,
             prompt,
             |mut request| {
-                check()?;
-                request.ollama_context(self.context)?;
+                if first_lm {
+                    first_lm = false;
+                    local()?;
+                } else {
+                    check()?;
+                }
+                if matches!(provider, Provider::Ollama) {
+                    request.ollama_context(self.context)?;
+                }
                 let raw = rlq_source::local_chat::exchange(request.endpoint, Some(&request.body))
                     .map_err(|_| Fault::Offline)?;
                 check()?;
@@ -98,11 +187,9 @@ impl DesktopLoaded {
         self.verify(cx)?;
         self.root.require_local_write()?;
         rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
-        self.id = Uuid::now_v7().to_string();
-        self.created = Instant::now();
         let mut report = json!({"id":id,"vault_id":drive,"model_id":model,
             "context":self.context,"history":false,"scope":scope,"kind":kind,
-            "text":text,"inspections":names,"inquiry":{"id":self.id,"address":self.address()}});
+            "text":text,"inspections":names});
         if limited {
             let (summary, _) = crate::brain::limit_guidance(&inspections)?;
             report
@@ -110,12 +197,79 @@ impl DesktopLoaded {
                 .ok_or(Fault::Invalid)?
                 .insert("summary".into(), summary);
         }
-        Ok((self, report))
+        Ok(report)
     }
 }
 
 #[test]
+fn lm_question_requires_its_own_recipient_and_scope() -> Result<()> {
+    let address = "127.0.0.1:1234";
+    let question = "ASK 127.0.0.1:1234";
+    let inventory = "INVENTORY 127.0.0.1:1234";
+    assert!(!validate("hello", "question", question, address)?);
+    assert!(validate("hello", "inventory", inventory, address)?);
+    for (scope, typed) in [
+        ("question", inventory),
+        ("inventory", question),
+        ("question", "ASK 127.0.0.1:11434"),
+        ("inventory", "INVENTORY 127.0.0.1:11434"),
+        ("inventory", address),
+    ] {
+        assert_eq!(
+            validate("hello", scope, typed, address),
+            Err(Fault::Restricted)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn lm_ask_binds_single_instance_context_and_selected_metadata() -> Result<()> {
+    let row = |instance: &str, context: u32, variant: &str| {
+        json!({
+            "type":"llm", "publisher":"publisher", "key":"publisher/model",
+            "format":"gguf", "size_bytes":42, "variants":[variant], "selected_variant":variant,
+            "loaded_instances":[{"id":instance,"config":{"context_length":context}}]
+        })
+    };
+    let identify = |rows| {
+        lmstudio::ask_identity(
+            &json!({"models":rows}),
+            "publisher",
+            "publisher/model",
+            42,
+            512,
+        )
+    };
+    let original = row("instance-1", 512, "one");
+    let selected = identify(vec![original.clone()])?;
+    assert_eq!(selected.0, "instance-1");
+    assert_ne!(selected, identify(vec![row("instance-2", 512, "one")])?);
+    assert_ne!(selected, identify(vec![row("instance-1", 512, "two")])?);
+    assert!(identify(vec![row("instance-1", 1024, "one")]).is_err());
+    assert!(identify(vec![original.clone(), original.clone()]).is_err());
+    let alias = json!({"key":"instance-1","loaded_instances":[]});
+    assert!(identify(vec![original.clone(), alias]).is_err());
+    let mut remote = original;
+    remote
+        .as_object_mut()
+        .ok_or(Fault::Invalid)?
+        .insert("extra".into(), json!([{"remoteHost":"example"}]));
+    assert!(identify(vec![remote]).is_err());
+    let request = Provider::LmStudio.request(&selected.0, &json!({}))?;
+    assert_eq!(
+        request.endpoint,
+        "http://127.0.0.1:1234/v1/chat/completions"
+    );
+    assert_eq!(request.body.get("model"), Some(&json!("instance-1")));
+    assert!(request.body.get("options").is_none() && request.body.get("format").is_none());
+    Ok(())
+}
+
+#[test]
 fn question_and_inventory_are_separate_decisions() {
+    let validate =
+        |prompt: &str, scope: &str, typed: &str| validate(prompt, scope, typed, "127.0.0.1:11434");
     let question = "ASK 127.0.0.1:11434";
     let inventory = "INVENTORY 127.0.0.1:11434";
     assert!(matches!(validate("hello", "question", question), Ok(false)));

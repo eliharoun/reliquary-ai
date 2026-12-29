@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.4 • Ask LM Studio one question from a verified Mac gallery comparison · 29 December 2026
+
+D666 The Apple silicon native gallery passed with one synthetic question, inventory consent cancellation, pending agent requests and the full walkthrough. Worker fixtures passed changed instance, wrong recipient, scope, stale file, replay and retry scenarios. Ollama controls, provider CLI parity, 79 JS tests, offline builds, bundle tamper, formatting, Clippy, dependencies, schema, policy, language and diff checks passed. Workspace exited 0 with 585 passed and 65 ignored. No live inference or provider qualification. Hardware, remote CI and gates remain pending.
+
 ## 4.1 • Find pending agent requests offline in the CLI and Mac gallery · 29 December 2026
 
 D665 The old gallery worker rejected the new request. After implementation, workspace exited 0 with 583 passed and 65 ignored. Passed 78 JavaScript tests, the native Mac walkthrough with a pending request and cancelled job, CLI delegation, gallery jobs and the loopback pinned save test including unchanged request count and files during listing. Formatting, Clippy, offline builds, helper tamper checks, dependency, policy, schema, language and diff checks passed. Remote CI, hardware and gates remain pending.

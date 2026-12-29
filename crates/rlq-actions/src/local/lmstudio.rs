@@ -25,6 +25,16 @@ pub(super) fn loaded(
     size: u64,
     context: u32,
 ) -> Result<()> {
+    instance(doc, publisher, key, size, context).map(|_| ())
+}
+
+fn instance<'a>(
+    doc: &'a Value,
+    publisher: &str,
+    key: &str,
+    size: u64,
+    context: u32,
+) -> Result<(&'a str, &'a Value)> {
     let mut rows = doc
         .get("models")
         .and_then(Value::as_array)
@@ -68,7 +78,21 @@ pub(super) fn loaded(
     {
         return Err(Fault::Unsupported);
     }
-    Ok(())
+    Ok((id, row))
+}
+
+/// Ephemeral routing identity for a single, explicitly disclosed question.
+/// Neither the identifier nor the service's metadata goes to the renderer.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub(super) fn ask_identity(
+    doc: &Value,
+    publisher: &str,
+    key: &str,
+    size: u64,
+    context: u32,
+) -> Result<(String, String)> {
+    let (id, row) = instance(doc, publisher, key, size, context)?;
+    Ok((id.to_owned(), digest(row)?))
 }
 
 impl Context {

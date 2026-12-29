@@ -67,7 +67,7 @@ After [comparing the local weights](#compare-a-provider-weight-without-importing
 
 If the option is missing, check that offline mode is off, the weights match and the selected library entry meets the requirements above. The choice expires after five minutes or when you cancel, change the selection or try to use it. Repeat the comparison to try again.
 
-On Apple silicon with a matching Ollama 0.35.1 import, you can choose **Manage Ollama memory**, **Ask Ollama** or **Chat with Ollama** directly from the result. Confirm the new action separately. You have the remainder of the original five minutes to continue. Closing the result or choosing **Change selection** clears the selection. For LM Studio, the check ends at the inventory report.
+On Apple silicon with a matching Ollama 0.35.1 import, you can choose **Manage Ollama memory**, **Ask Ollama** or **Chat with Ollama** directly from the result. Confirm the new action separately. You have the remainder of the original five minutes to continue. Closing the result or choosing **Change selection** clears the selection. For LM Studio, the check ends at the inventory report. To [ask LM Studio a question](#ask-lm-studio-on-apple-silicon), start again from a file comparison.
 
 A successful response describes what the service reports. It cannot prove which bytes are loaded, where the model runs or whether chat works. Reliquary AI does not start a provider, load a model or open a chat during this check.
 
@@ -195,6 +195,19 @@ clears the displayed conversation.
 ## Ask a local provider
 
 ### Ask one question in the Mac gallery
+
+#### Ask LM Studio on Apple silicon
+
+Start LM Studio yourself and load the local model. **Check the service before sharing anything.** LM Link can forward requests to another computer and the service can log them. A loopback address alone cannot prove where the model runs.
+
+1. In **My models**, open the saved GGUF. Choose **Check Ollama or LM Studio**, select **LM Studio**, enter the loaded context length and [compare the library folder](#compare-a-provider-weight-without-importing-it).
+2. From the matching result, choose **Ask LM Studio**. This requires a private model folder owned by you, with no group or other access, and a single matching GGUF. Offline mode disables Ask.
+3. Enter one question. Leave inventory access off for a general question and type `ASK 127.0.0.1:1234`. To let the model request read-only inspections of your vault, select the inventory option and type `INVENTORY 127.0.0.1:1234`. This can share drive and model IDs, sizes, estimates and previews with the service.
+4. Choose **Send question**. Reliquary AI checks the loaded instance before and after each exchange, including retries. If the instance changes, the reply is discarded. Stopping cannot recall data already sent.
+
+Each question uses a fresh comparison. The app keeps no chat history, grants no permission to apply changes and offers no LM Studio memory controls.
+
+#### Ask Ollama
 
 1. [Load your verified Ollama import](#load-or-unload-an-ollama-import) and choose **Ask Ollama**. If the model is already loaded, you can also start from a matching **Check Ollama or LM Studio** result.
 2. Enter a single line of up to 2,000 characters. For a general question such as “What is GGUF?”, leave **Allow read-only inventory checks for this question** off. Type `ASK 127.0.0.1:11434`.

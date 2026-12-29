@@ -4,6 +4,7 @@ from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,8 @@ from local_chat import weights
 
 
 ENDPOINTS = {"lmstudio": (1234, "/api/v1/models"), "ollama": (11434, "/api/ps")}
+LM_CHAT = "/v1/chat/completions"
+LM_ASK_SUPPORTED = sys.platform == "darwin" and platform.machine() == "arm64"
 CHAT_CHECKS = ("/api/version", "/api/tags", "/api/ps")
 
 
@@ -39,7 +42,7 @@ def write_loaded_ollama(root, model_id, payload, context=4096):
 
 
 @contextmanager
-def inventory_server(engine, row):
+def inventory_server(engine, row, *, lm_ask=False):
     """Fail before starting any client if the provider's fixed port is already in use."""
     port, path = ENDPOINTS[engine]
     address = f"127.0.0.1:{port}"
@@ -66,6 +69,9 @@ def inventory_server(engine, row):
             if self.server.during:
                 self.server.during()
             doc = dict(version="0.35.1") if self.path == "/api/version" else dict(models=self.server.rows)
+            self.reply(doc)
+
+        def reply(self, doc):
             payload = json.dumps(doc).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -74,12 +80,34 @@ def inventory_server(engine, row):
             self.wfile.write(payload)
 
         def do_POST(self):
-            self.server.calls.append("POST")
-            self.send_error(405)
+            if not (engine == "lmstudio" and lm_ask and self.path == LM_CHAT and self.server.answers):
+                self.server.calls.append("unexpected POST")
+                self.send_error(405)
+                return
+            self.server.calls.append(self.path)
+            assert self.headers.get("Host") == address
+            assert not any(k in self.headers for k in ("Authorization", "Proxy-Authorization", "Cookie",
+                                                       "X-Api-Key", "Transfer-Encoding"))
+            size = int(self.headers["Content-Length"])
+            assert 0 < size < 65536
+            body = json.loads(self.rfile.read(size))
+            assert set(body) == {"model", "messages", "temperature", "stream", "response_format"}
+            assert body["model"] == row["loaded_instances"][0]["id"]
+            assert body["temperature"] == 0 and body["stream"] is False
+            assert body["response_format"]["type"] == "json_schema"
+            assert body["response_format"]["json_schema"]["strict"] is True
+            self.server.asks.append(body)
+            answer = self.server.answers.pop(0)
+            if self.server.after_post:
+                self.server.after_post()
+            message = dict(role="assistant", content=json.dumps(answer), reasoning_content="hidden-sentinel")
+            self.reply(dict(model=body["model"], choices=[dict(finish_reason="stop", message=message)]))
 
     with Listener(("127.0.0.1", port), Handler) as server:
         server.calls = []
         server.rows = [row]
+        server.answers, server.asks = [], []
+        server.after_post = None
         server.during = None
         server.chat_check = False
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -89,7 +117,7 @@ def inventory_server(engine, row):
         finally:
             server.shutdown()
             thread.join()
-            allowed = CHAT_CHECKS if engine == "ollama" else (path,)
+            allowed = CHAT_CHECKS if engine == "ollama" else ((path, LM_CHAT) if lm_ask else (path,))
             assert all(call in allowed for call in server.calls), "Unexpected provider traffic"
 
 
@@ -116,7 +144,9 @@ def exercise(root, expiry=False):
     pin, = state.glob(f"*-{model}.pin")
     lm = root / "library"
     folder = lm / "publisher" / "sample"
-    folder.mkdir(parents=True)
+    folder.mkdir(parents=True, mode=0o700)
+    lm.chmod(0o700)
+    folder.parent.chmod(0o700)
     weight = folder / "sample.gguf"
     weight.write_bytes(payload)
     ollama = root / "ollama"
@@ -127,7 +157,8 @@ def exercise(root, expiry=False):
             "ollama": write_loaded_ollama(ollama, model, payload, context)}
 
     # Acquire both ports before any worker starts. Never fall back to a running service.
-    with inventory_server("lmstudio", rows["lmstudio"]) as studio, inventory_server("ollama", rows["ollama"]) as local:
+    with inventory_server("lmstudio", rows["lmstudio"], lm_ask=LM_ASK_SUPPORTED) as studio, \
+            inventory_server("ollama", rows["ollama"]) as local:
         servers = {"lmstudio": studio, "ollama": local}
         seen = set()
 
@@ -140,9 +171,12 @@ def exercise(root, expiry=False):
                 ["target/debug/examples/gallery"], env=child_env, text=True,
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             ) as worker:
-                def send(op, *, refuse=False, contact=None, mutation=False, **fields):
+                def send(op, *, refuse=False, contact=None, mutation=False, asks=0, **fields):
                     before, expected = snapshot(), traffic()
-                    if contact == "chat":
+                    if asks:
+                        path = ENDPOINTS["lmstudio"][1]
+                        expected["lmstudio"].extend([path, LM_CHAT, path] * asks)
+                    elif contact == "chat":
                         expected["ollama"].extend(CHAT_CHECKS)
                     elif contact:
                         expected[contact].append(ENDPOINTS[contact][1])
@@ -151,9 +185,10 @@ def exercise(root, expiry=False):
                     assert traffic() == expected, (op, contact, traffic())
                     if not mutation:
                         assert snapshot() == before
-                    if op in ("providercheck", "providerloaded"):
+                    if op in ("providercheck", "providerloaded", "lmstudioask"):
                         assert all(word not in line for word in (
                             str(root), "fixture-loaded-id", "hidden-sentinel", "publisher/sample",
+                            "private-prompt", "replacement-instance",
                             rows["ollama"]["digest"], "registry.ollama.ai", "sample.gguf",
                         ))
                     result = json.loads(line)
@@ -182,8 +217,12 @@ def exercise(root, expiry=False):
                     assert report["provider"]["weight_match"] is match
                     assert not report["provider"]["import_approved"] and not report["execution"] and not report["history"]
                     if offline or not match or not eligible:
-                        assert "inquiry" not in result
+                        assert "inquiry" not in result and "can_ask_lm" not in result
                         return None
+                    if LM_ASK_SUPPORTED and engine == "lmstudio" and folder.stat().st_mode & 0o077 == 0:
+                        assert result["can_ask_lm"] is True
+                    else:
+                        assert "can_ask_lm" not in result
                     offer = result["inquiry"]
                     address = f"127.0.0.1:{port}"
                     assert set(offer) == {"id", "address"} and offer["address"] == address
@@ -193,7 +232,7 @@ def exercise(root, expiry=False):
                     assert send("providerloaded", refuse=True, **fields) == "PLAN_USED"
 
                 def followup(engine, tested):
-                    for invalid in (None, True, "memory", "", "Ollama"):
+                    for invalid in (None, True, "memory", "", "Ollama", "lmstudio"):
                         fields = preview(engine)
                         send("providerloaded", followup=invalid, refuse=True, **fields)
                         spent(fields)
@@ -279,8 +318,10 @@ def exercise(root, expiry=False):
                     port, _ = ENDPOINTS[engine]
                     address = f"127.0.0.1:{port}"
                     unchecked = send("providercheck", drive=drive, model=model, engine=engine, mode="copy")
-                    assert "inquiry" not in unchecked
+                    assert "inquiry" not in unchecked and "can_ask_lm" not in unchecked
                     if offline:
+                        send("lmstudioask", id=model, drive=drive, model=model, scope="question",
+                             confirmation="ASK 127.0.0.1:1234", prompt="private-prompt", refuse=True)
                         preview(engine)
                         send("providerloaded", id=model, drive=drive, model=model, engine=engine,
                              confirmation=address, refuse=True)
@@ -292,6 +333,22 @@ def exercise(root, expiry=False):
                         send("ollamaturn", id=model, drive=drive, model=model, prompt="private", refuse=True)
                         continue
                     followup(engine, unchecked["report"]["provider"].get("tested_cli_version"))
+                    if engine == "lmstudio" and LM_ASK_SUPPORTED:
+                        from gallery_lm_ask import exercise as ask_lm
+                        ask_lm(root, studio, send, preview, drive, model, context, pin, weight)
+                        folder.chmod(0o755)
+                        try:
+                            token = preview(engine)
+                            send("lmstudioask", id=token["id"], drive=drive, model=model, scope="question",
+                                 confirmation="ASK 127.0.0.1:1234", prompt="private-prompt", refuse=True)
+                            spent(token)
+                        finally:
+                            folder.chmod(0o700)
+                    else:
+                        token = preview(engine)
+                        send("lmstudioask", id=token["id"], drive=drive, model=model, scope="question",
+                             confirmation="ASK 127.0.0.1:1234", prompt="private-prompt", refuse=True)
+                        spent(token)
                     # No chat may start from another provider or from an
                     # inventory form that includes a prompt in its approval.
                     fields = preview(engine)

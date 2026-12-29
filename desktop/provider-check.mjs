@@ -124,7 +124,7 @@ function providerForm(model) {
   show()
 }
 
-function showProviderReport(model, {engine, mode, report, inquiry}, candidate, edit) {
+function showProviderReport(model, {engine, mode, report, inquiry, can_ask_lm}, candidate, edit) {
   const {inputs, provider:p} = report
   const status = !p ? w['drill_' + report.status] : p.weight_match === null ? w.providerEstimateOnly :
     p.weight_match ? w.providerMatch : w.providerMismatch
@@ -154,6 +154,7 @@ function showProviderReport(model, {engine, mode, report, inquiry}, candidate, e
     edit()
   }
   const chat = candidate && engine === 'ollama' && canChatOllama(p, inquiry, offline)
+  const askLM = can_ask_lm === true && engine === 'lmstudio' && candidate && inquiry && !offline
   const review = () => providerInquiry(model, engine, inputs.context, inquiry, adjust, edit, chat ? candidate : null)
   const offer = !candidate && !inquiry && canImportOllama(p, offline)
   sheet(w.providerCheck, section, warning(w.providerLimit), raw(w.technical, report),
@@ -161,6 +162,8 @@ function showProviderReport(model, {engine, mode, report, inquiry}, candidate, e
     actions(close(), button(w.adjust, adjust, 'providerAdjust'),
       offer ? button(w.ollamaImport, () => planOllama(model, report, edit), 'ollamaImport') : null,
       inquiry ? button(w.providerLoaded, review, 'providerLoaded') : null,
+      askLM ? button(w.lmstudioAsk, () => providerAskReview(model, candidate, inputs.context,
+        inquiry, adjust, 'lmstudio'), 'lmstudioAsk') : null,
       ...(chat ? ollamaReviewButtons(model, candidate, inputs.context, inquiry, adjust) : [])))
 }
 

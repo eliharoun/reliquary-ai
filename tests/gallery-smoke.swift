@@ -848,6 +848,11 @@ func smoke(_ host: Host) {
     return
   }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--provider-loaded" {
+    #if arch(arm64)
+    let askLM = true
+    #else
+    let askLM = false
+    #endif
     check("""
       await wait(()=>one('.tile'))
       click('.cover')
@@ -860,7 +865,7 @@ func smoke(_ host: Host) {
         field.dispatchEvent(new Event('change'))
       }
       const address='127.0.0.1:1234'
-      for(const approve of [false,true]){
+      for(const step of askLM ? ['cancel','inventory','back','send'] : ['cancel','inventory']){
         setField('.providerEngine','lmstudio')
         setField('.providerMode','copy')
         setField('.providerTokens','4096')
@@ -870,6 +875,38 @@ func smoke(_ host: Host) {
         click('.providerCandidate')
         await wait(()=>one('.providerLoaded'))
         if(!one('.providerMatch'))throw Error('offered inquiry before a weight match')
+        if(!!one('.lmstudioAsk')!==askLM)throw Error('wrong LM Ask availability')
+        if(step==='back' || step==='send'){
+          click('.lmstudioAsk')
+          await wait(()=>one('.lmstudioAskReview'))
+          const field=one('.ollamaAskConfirmation'), prompt=one('.ollamaAskPrompt')
+          const send=one('.ollamaAskSend')
+          if(!one('.lmstudioAskReview').innerText.includes('LM Link') ||
+            !send.disabled || field.value || prompt.value || one('.ollamaAskInventory').checked)
+            throw Error('missing disclosure or prefilled LM consent')
+          setField('.ollamaAskPrompt','Sample question')
+          setField('.ollamaAskConfirmation','ASK 127.0.0.1:11434')
+          if(!send.disabled)throw Error('wrong address allowed')
+          setField('.ollamaAskConfirmation','ASK '+address)
+          if(send.disabled)throw Error('LM question not enabled')
+          if(step==='back'){
+            click('.ollamaAskInventory')
+            if(field.value || !send.disabled)throw Error('inventory reused question consent')
+            setField('.ollamaAskConfirmation','INVENTORY '+address)
+            if(send.disabled)throw Error('inventory refused')
+            click('.ollamaAskCancel')
+            await wait(()=>one('.providerSubmit'))
+          }else{
+            click('.ollamaAskSend')
+            await wait(()=>one('.lmstudioAskResult')||one('.ollamaAskError'))
+            if(!one('.lmstudioAskResult')?.innerText.includes('Sample answer')||
+              one('.ollamaAskAgain,.ollamaChat,.ollamaMemoryManage')||
+              ['hidden-sentinel','fixture-loaded-id'].some(x=>one('dialog').innerText.includes(x)))
+              throw Error('wrong LM result or retained provider authority')
+          }
+          if(field.value||prompt.value)throw Error('LM form data retained')
+          continue
+        }
         click('.providerLoaded')
         await wait(()=>one('.providerInquiry')&&one('.providerConfirmation'))
         const text=one('.providerInquiry').textContent
@@ -878,7 +915,7 @@ func smoke(_ host: Host) {
         if(document.activeElement!==one('.providerCancel'))throw Error('inquiry must default to cancel')
         if(!one('.providerConfirm').disabled||one('.providerConfirmation').value)
           throw Error('confirmation must start empty')
-        if(!approve){
+        if(step==='cancel'){
           click('.providerCancel')
           await wait(()=>one('.providerSubmit'))
           continue
@@ -891,17 +928,22 @@ func smoke(_ host: Host) {
         if(one('.providerConfirm').disabled)throw Error('refused exact endpoint')
         click('.providerConfirm')
         await wait(()=>one('.providerInventoryMatch'))
-        if(one('.providerFollowup')||one('.ollamaMemoryManage')||one('.ollamaAsk')||one('.ollamaChat'))
+        if(one('.lmstudioAsk')||one('.providerFollowup')||one('.ollamaMemoryManage')||one('.ollamaAsk')||one('.ollamaChat'))
           throw Error('LM Studio inventory offered an Ollama operation')
         click('.providerAdjust')
         await wait(()=>one('.providerSubmit'))
       }
-      """, arguments: ["modelID": CommandLine.arguments[4]]) {
+      """, arguments: ["modelID": CommandLine.arguments[4], "askLM": askLM]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        guard host.process.terminationStatus == 0, picks == 2,
-          observedOperations == ["list", "discoverfolder", "providercheck", "cancel",
-            "discoverfolder", "providercheck", "providerloaded"]
+        var expected = ["list", "discoverfolder", "providercheck", "cancel",
+          "discoverfolder", "providercheck", "providerloaded"]
+        if askLM {
+          expected += ["discoverfolder", "providercheck", "cancel",
+            "discoverfolder", "providercheck", "lmstudioask"]
+        }
+        guard host.process.terminationStatus == 0, picks == (askLM ? 4 : 2),
+          observedOperations == expected
         else { print(observedOperations); exit(10) }
         print("LM Studio inquiry cancellation, exact address confirmation and inventory match passed")
         exit(0)
@@ -3252,7 +3294,7 @@ host.pick = {
     return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--provider-loaded" {
-    guard picks <= 2 else { return nil }
+    guard picks <= 4 else { return nil }
     return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--providers" {

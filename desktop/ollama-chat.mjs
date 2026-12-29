@@ -16,12 +16,16 @@ export function ollamaMemoryPhrase(action) {
   return null
 }
 
-function renewedOllamaReview(data, {id, drive, model, context}) {
-  const next = data?.inquiry
+function providerReceipt(data, {id, drive, model, context}) {
   return chatTicket(id) && data?.id === id && data.history === false &&
     !!drive && data.vault_id === drive && !!model && data.model_id === model &&
-    Number.isSafeInteger(context) && context > 0 && data.context === context &&
-    chatTicket(next?.id) && next.id !== id && next.address === '127.0.0.1:11434' &&
+    Number.isSafeInteger(context) && context > 0 && data.context === context
+}
+
+function renewedOllamaReview(data, fields) {
+  const next = data?.inquiry
+  return providerReceipt(data, fields) &&
+    chatTicket(next?.id) && next.id !== fields.id && next.address === '127.0.0.1:11434' &&
     Object.keys(next).length === 2
 }
 
@@ -71,9 +75,13 @@ const askLabels = {
   plan_check:'askPlanCheck', plan_remove:'askPlanRemove', plan_set:'askPlanSet', plan_shrink:'askPlanShrink',
 }
 
-export function ollamaAskPhrase(scope) {
-  if (scope === 'question') return 'ASK 127.0.0.1:11434'
-  if (scope === 'inventory') return 'INVENTORY 127.0.0.1:11434'
+const lmAskAddress = '127.0.0.1:1234'
+
+export function ollamaAskPhrase(scope, engine = 'ollama') {
+  if (engine !== 'ollama' && engine !== 'lmstudio') return null
+  const address = engine === 'lmstudio' ? lmAskAddress : '127.0.0.1:11434'
+  if (scope === 'question') return 'ASK ' + address
+  if (scope === 'inventory') return 'INVENTORY ' + address
   return null
 }
 
@@ -97,12 +105,21 @@ function askSummaryMatches(summary, completed) {
 }
 
 export function ollamaAskMatches(data, fields) {
-  if (!renewedOllamaReview(data, fields) || data.scope !== fields.scope || !ollamaAskPhrase(fields.scope) ||
+  return renewedOllamaReview(data, fields) && askReplyMatches(data, fields, 10)
+}
+
+// LM Studio consumes the comparison. A response can never issue another grant.
+export function lmstudioAskMatches(data, fields) {
+  return providerReceipt(data, fields) && !('inquiry' in data) && askReplyMatches(data, fields, 9)
+}
+
+function askReplyMatches(data, fields, count) {
+  if (data.scope !== fields.scope || !ollamaAskPhrase(fields.scope) ||
     !Array.isArray(data.inspections) || data.inspections.length > (fields.scope === 'inventory' ? 6 : 0) ||
     !data.inspections.every(a => typeof a === 'string' && Object.hasOwn(askLabels,a))) return false
-  if (data.kind === 'limit') return Object.keys(data).length === 11 && data.text === '' &&
+  if (data.kind === 'limit') return Object.keys(data).length === count + 1 && data.text === '' &&
     askSummaryMatches(data.summary, data.inspections.length)
-  return Object.keys(data).length === 10 && ['answer','question'].includes(data.kind) && ollamaAskValid(data.text)
+  return Object.keys(data).length === count && ['answer','question'].includes(data.kind) && ollamaAskValid(data.text)
 }
 
 // Escape stops either pending provider request via the dialog's dismiss handler.
@@ -127,7 +144,7 @@ function ollamaMemoryReview(model, candidate, context, inquiry, cancel) {
     apply.disabled = true
     const fields = {id:inquiry.id, drive:drive.id, model:model.id, action, confirmation:typed.value}
     typed.value = ''
-    const result = await ollamaRequest('ollamamemory', fields, context, drive)
+    const result = await providerActionRequest('ollamamemory', fields, context, drive)
     if (!result) return
     // The result is another short-lived review. Neither a new memory change
     // nor a chat inherits consent from the operation that just finished.
@@ -170,10 +187,11 @@ function ollamaMemoryReview(model, candidate, context, inquiry, cancel) {
   back.focus({preventScroll:true})
 }
 
-async function ollamaRequest(op, fields, context, drive) {
+async function providerActionRequest(op, fields, context, drive) {
   const bridge = window.webkit.messageHandlers.library
-  const ask = op === 'ollamaask'
-  const matches = ask ? ollamaAskMatches : ollamaMemoryMatches
+  const lm = op === 'lmstudioask'
+  const ask = lm || op === 'ollamaask'
+  const matches = lm ? lmstudioAskMatches : ask ? ollamaAskMatches : ollamaMemoryMatches
   let interrupted = false, interrupt
   const stop = button(w.ollamaStopMemory, () => {
     if (interrupted || !stop.isConnected) return
@@ -184,8 +202,8 @@ async function ollamaRequest(op, fields, context, drive) {
   }, ask ? 'ollamaAskStop' : 'ollamaMemoryStop')
   interruptOllamaMemory = () => stop.click()
   busy = true
-  sheet(ask ? w.ollamaAsking : fields.action === 'load' ? w.ollamaLoading : w.ollamaUnloading,
-    fact(w.providerAddress, ollamaAddress), el('progress', ''), actions(stop))
+  sheet(lm ? w.lmstudioAsking : ask ? w.ollamaAsking : fields.action === 'load' ? w.ollamaLoading : w.ollamaUnloading,
+    fact(w.providerAddress, lm ? lmAskAddress : ollamaAddress), el('progress', ''), actions(stop))
   try {
     const reply = await bridge.postMessage({op, ...fields})
     if (!interrupted && !offline && active === drive && reply && Object.keys(reply).length === 1 &&
@@ -198,6 +216,8 @@ async function ollamaRequest(op, fields, context, drive) {
     busy = false
   }
   await request('cancel', {}, null)
+  if (lm) return sheet(w.lmstudioAsk, el('p', 'error ollamaAskError lmstudioAskError',
+    interrupted ? w.lmstudioAskInterrupted : w.lmstudioAskFailed), actions(close()))
   if (ask) return sheet(w.ollamaAsk, el('p', 'error ollamaAskError',
     interrupted ? w.ollamaAskInterrupted : w.ollamaAskFailed), actions(close()))
   sheet(w.ollamaManage, el('p', 'error ollamaMemoryError',
@@ -206,11 +226,14 @@ async function ollamaRequest(op, fields, context, drive) {
 }
 
 function ollamaAskButton(model, candidate, context, inquiry, cancel) {
-  return button(w.ollamaAsk, () => ollamaAskReview(model, candidate, context, inquiry, cancel), 'ollamaAsk')
+  return button(w.ollamaAsk, () => providerAskReview(model, candidate, context, inquiry, cancel), 'ollamaAsk')
 }
 
-function ollamaAskReview(model, candidate, context, inquiry, cancel) {
+function providerAskReview(model, candidate, context, inquiry, cancel, engine = 'ollama') {
   const drive = active
+  const lm = engine === 'lmstudio'
+  if (busy || !reviewing || offline || !chatTicket(inquiry?.id) ||
+      inquiry.address !== (lm ? lmAskAddress : ollamaAddress)) return cancel()
   const prompt = el('textarea', 'ollamaAskPrompt')
   prompt.rows = 3
   prompt.setAttribute('aria-describedby', 'askInvalid')
@@ -234,7 +257,7 @@ function ollamaAskReview(model, candidate, context, inquiry, cancel) {
     dialog.removeEventListener('close', clear)
   }
   const back = button(w.cancel, () => { clear(); return cancel() }, 'ollamaAskCancel')
-  const valid = () => ollamaAskValid(prompt.value) && typed.value === ollamaAskPhrase(scope())
+  const valid = () => ollamaAskValid(prompt.value) && typed.value === ollamaAskPhrase(scope(), engine)
   const send = primary(w.ollamaAskSend, async () => {
     if (busy || !reviewing || !send.isConnected || send.disabled || !valid()) return
     if (offline || active !== drive) return back.click()
@@ -243,8 +266,8 @@ function ollamaAskReview(model, candidate, context, inquiry, cancel) {
     const fields = {id:inquiry.id, drive:drive.id, model:model.id, prompt:prompt.value,
       scope:scope(), confirmation:typed.value}
     clear()
-    const result = await ollamaRequest('ollamaask', fields, context, drive)
-    if (result) ollamaAskResult(model, candidate, context, result, cancel)
+    const result = await providerActionRequest(lm ? 'lmstudioask' : 'ollamaask', fields, context, drive)
+    if (result) providerAskResult(model, candidate, context, result, cancel, lm)
   })
   send.classList.add('ollamaAskSend')
   function validate() {
@@ -256,41 +279,43 @@ function ollamaAskReview(model, candidate, context, inquiry, cancel) {
   prompt.oninput = typed.oninput = validate
   inventory.onchange = () => {
     typed.value = ''
-    instruction.textContent = format('ollamaMemoryType', {phrase:ollamaAskPhrase(scope())})
+    instruction.textContent = format('ollamaMemoryType', {phrase:ollamaAskPhrase(scope(), engine)})
     validate()
   }
   inventory.onchange()
   dialog.addEventListener('close', clear, {once:true})
-  sheet(w.ollamaAsk, el('div', 'ollamaAskReview', modelInfo(model),
-    fact(w.ollamaFolder, candidate.folder), fact(w.item, candidate.item),
+  sheet(lm ? w.lmstudioAsk : w.ollamaAsk, el('div', lm ? 'ollamaAskReview lmstudioAskReview' : 'ollamaAskReview', modelInfo(model),
+    fact(lm ? w.source : w.ollamaFolder, candidate.folder), lm ? null : fact(w.item, candidate.item),
     fact(w.providerAddress, inquiry.address), fact(w.fitContext, context),
-    el('p', '', w.ollamaAskScope), el('label', '', w.ollamaAskPrompt, prompt), error,
+    el('p', '', lm ? w.lmstudioAskScope : w.ollamaAskScope), el('label', '', w.ollamaAskPrompt, prompt), error,
     el('label', 'option', inventory, el('div', '', el('strong', '', w.ollamaAskInventory),
       el('div', 'muted', w.ollamaAskPermissions))),
-    warning(w.ollamaAskPrivacy), el('label', '', instruction, typed)), actions(back, send))
+    warning(lm ? w.lmstudioAskPrivacy : w.ollamaAskPrivacy), el('label', '', instruction, typed)), actions(back, send))
   back.focus({preventScroll:true})
 }
 
-function ollamaAskSummary(summary) {
+function ollamaAskSummary(summary, lm) {
   return el('section', 'workItem ollamaAskSummary', el('h3', '', w.askSummaryTitle),
     fact(w.askCompleted, summary.completed_inspections), fact(w.askRejected, summary.rejected_replies),
     fact(w.askApproval, summary.approval_previews), fact(w.askBlocked, summary.blocked_previews),
     summary.approval_previews ? el('p', '', w.askReviewPreview) : null,
     summary.blocked_previews ? el('p', '', w.askBlockedPreview) : null,
-    el('p', '', w.askNarrow))
+    el('p', '', lm ? w.lmstudioAskFresh : w.askNarrow))
 }
 
-function ollamaAskResult(model, candidate, context, result, cancel) {
-  reviewing = true
+function providerAskResult(model, candidate, context, result, cancel, lm) {
+  reviewing = !lm
   const next = result.inquiry
-  const answer = el('p', 'ollamaAskText', result.kind === 'limit' ? w.ollamaAskLimit : result.text)
+  const answer = el('p', 'ollamaAskText', result.kind === 'limit' ?
+    (lm ? w.lmstudioAskLimit : w.ollamaAskLimit) : result.text)
   answer.dir = 'auto'
-  const title = result.kind === 'question' ? w.ollamaAskQuestion :
-    result.kind === 'limit' ? w.ollamaAsk : w.ollamaAskAnswer
+  const title = result.kind === 'question' ? (lm ? w.lmstudioAskQuestion : w.ollamaAskQuestion) :
+    result.kind === 'limit' ? (lm ? w.lmstudioAsk : w.ollamaAsk) : (lm ? w.lmstudioAskAnswer : w.ollamaAskAnswer)
   const inspections = result.inspections.map(a => el('li', 'ollamaAskInspection', w[askLabels[a]]))
-  const panel = el('div', 'ollamaAskResult', modelInfo(model), fact(w.providerAddress, next.address),
-    el('section', 'workItem', answer, result.kind === 'limit' ? ollamaAskSummary(result.summary)
-      : el('p', 'muted', w.ollamaAskAdvisory)),
+  const panel = el('div', lm ? 'ollamaAskResult lmstudioAskResult' : 'ollamaAskResult',
+    modelInfo(model), fact(w.providerAddress, lm ? lmAskAddress : next.address),
+    el('section', 'workItem', answer, result.kind === 'limit' ? ollamaAskSummary(result.summary, lm)
+      : el('p', 'muted', lm ? w.lmstudioAskAdvisory : w.ollamaAskAdvisory)),
     el('section', 'workItem', el('h3', '', w.ollamaAskChecks),
       inspections.length ? el('ol', '', ...inspections) : el('p', 'muted', w.ollamaAskNone)))
   // A dismissed native dialog otherwise retains its contents while hidden.
@@ -304,8 +329,9 @@ function ollamaAskResult(model, candidate, context, result, cancel) {
     review(model, candidate, context, next, cancel)
   }
   dialog.addEventListener('close', clear, {once:true})
+  if (lm) return sheet(title, panel, actions(close()))
   sheet(title, panel, actions(close(),
-    button(w.ollamaAskAgain, () => proceed(ollamaAskReview), 'ollamaAskAgain'),
+    button(w.ollamaAskAgain, () => proceed(providerAskReview), 'ollamaAskAgain'),
     button(w.ollamaManage, () => proceed(ollamaMemoryReview), 'ollamaMemoryManage'),
     button(w.ollamaChatTitle, () => proceed(ollamaChatReview), 'ollamaChat')))
 }
