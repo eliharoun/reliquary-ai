@@ -10,7 +10,11 @@ function bytes(n) {
   const unit = Math.min(4, Math.floor(Math.log10(Math.max(n, 1)) / 3))
   return (n / 1000 ** unit).toLocaleString('en', { maximumFractionDigits: 1 }) + ' ' + w.units[unit]
 }
-const calendar = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+const calendar = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+})
 const date = (n) => (n == null ? w.never : calendar.format(n * 1000))
 const label = (d) => safe(d?.label || d?.id || w.choose)
 function el(tag, cls, ...children) {
@@ -80,11 +84,11 @@ dialog.oncancel = (e) => {
 document.addEventListener('pointerdown', (e) => {
   if (!dialog.open) e.target.closest('button')?.focus({ preventScroll: true })
 })
-function dismiss() {
+async function dismiss() {
   if (busy) return
   if (reviewing) {
     reviewing = false
-    void request('cancel', {}, null)
+    await request('cancel', {}, null)
   }
   dialog.close()
   if (trigger?.isConnected) trigger.focus({ preventScroll: true })
@@ -106,7 +110,7 @@ function sheet(title, ...body) {
 }
 const actions = (...buttons) => el('div', 'actions', ...buttons)
 const close = () => button(w.close, dismiss)
-function problem(code, edit, detail) {
+function problem(code, edit, detail, online = false) {
   const advice =
     {
       NOT_ENOUGH_SPACE: w.spaceHint,
@@ -115,12 +119,20 @@ function problem(code, edit, detail) {
       VAULT_BUSY: w.busyHint,
       PLAN_CHANGED: w.sourceHint,
       PLAN_EXPIRED: w.sourceHint,
-    }[code] || w.again
+    }[code] || (online ? w.retrySource : w.again)
   const recover =
-    code === 'INVALID_INPUT' && edit
-      ? button(w.fixName, edit, 'link')
-      : button(w.refreshDrives, () => reload(active?.id, 'drives'), 'link')
-  const msg = el('div', 'error', w[code] || w.wrong)
+    online && code !== 'NOT_ENOUGH_SPACE'
+      ? edit
+        ? button(w.adjust, edit, 'link')
+        : null
+      : code === 'INVALID_INPUT' && edit
+        ? button(w.fixName, edit, 'link')
+        : button(w.refreshDrives, () => reload(active?.id, 'drives'), 'link')
+  const msg = el(
+    'div',
+    'error',
+    online && code === 'INVALID_INPUT' ? w.invalidSource : w[code] || w.wrong,
+  )
   msg.role = 'alert'
   const space =
     code === 'NOT_ENOUGH_SPACE' && detail?.shortfall_bytes > 0
@@ -130,20 +142,28 @@ function problem(code, edit, detail) {
           fact(w.shortfall, bytes(detail.shortfall_bytes)),
         ]
       : []
-  sheet(w.failed, msg, ...space, el('p', '', advice), el('p', 'muted', safe(code)), actions(close(), recover))
+  sheet(
+    w.failed,
+    msg,
+    ...space,
+    el('p', '', advice),
+    el('p', 'muted', safe(code)),
+    actions(close(), recover),
+  )
 }
 async function request(op, fields = {}, text = w.working, edit) {
   if (busy) return
   busy = true
+  const online = onlineOps.has(op) || (op === 'approve' && operation?.online)
   try {
     if (text) {
-      const status = el('div', 'progress', w.wait, el('progress', ''))
+      const status = el('div', 'progress', online ? w.contact : w.wait, el('progress', ''))
       status.role = 'status'
-      sheet(text, operation?.summary, status)
+      sheet(text, operation?.summary, status, online ? actions(interruptButton()) : null)
     }
     const reply = await window.webkit.messageHandlers.library.postMessage({ op, ...fields })
     if (reply.error) {
-      problem(reply.error, edit, reply)
+      problem(reply.error, edit, reply, online)
       return
     }
     return reply.result
@@ -203,11 +223,14 @@ function menuButton(text, title, options, selected, cls = '') {
       document.body.append(menu)
       const rect = b.getBoundingClientRect()
       menu.style.left =
-        Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, rect.right - menu.offsetWidth)) + 'px'
+        Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, rect.right - menu.offsetWidth)) +
+        'px'
       menu.style.top =
         Math.max(
           8,
-          rect.bottom + menu.offsetHeight > innerHeight ? rect.top - menu.offsetHeight : rect.bottom,
+          rect.bottom + menu.offsetHeight > innerHeight
+            ? rect.top - menu.offsetHeight
+            : rect.bottom,
         ) + 'px'
       b.setAttribute('aria-expanded', 'true')
       popup = { menu, anchor: b }
@@ -274,6 +297,10 @@ scheme.onchange = () => {
   if (mode === 'system') theme()
 }
 function go(key) {
+  if (key === 'sources') {
+    browseQuery = ''
+    listing = null
+  }
   page = key
   render()
   main.querySelector('h1').focus()
@@ -281,8 +308,9 @@ function go(key) {
 }
 function render() {
   const nav = el('nav', '')
-  for (const key of ['models', 'drives', 'checks']) {
+  for (const key of ['models', 'sources', 'drives', 'checks']) {
     const tab = button(w[key], () => go(key))
+    tab.dataset.page = key
     if (page === key) tab.setAttribute('aria-current', 'page')
     nav.append(tab)
   }
@@ -304,6 +332,7 @@ function render() {
   h.tabIndex = -1
   const title = el('div', 'title', h)
   main.replaceChildren(title)
+  if (page === 'sources') return sourcePage(title)
   if (page === 'drives' || !active) {
     title.append(button(w.refresh, () => reload(active?.id)))
     if (!active) main.append(el('h2', '', drives.length ? w.choose : w.where), el('p', '', w.first))
@@ -360,7 +389,7 @@ function render() {
       'tools',
       el('label', 'search', icon('search'), field),
       page === 'models'
-        ? primary(w.save, () => choose('save'), 'plus')
+        ? primary(w.save, () => go('sources'), 'plus')
         : button(w.refresh, () => reload(active.id)),
     ),
   )
@@ -452,12 +481,12 @@ function render() {
                   },
                   'link',
                 )
-              : button(w.save, () => choose('save'), 'link', 'plus'),
+              : button(w.save, () => go('sources'), 'link', 'plus'),
         ),
       )
   }
   draw()
-  main.append(el('footer', '', w.offline, el('span', '', w.dates)))
+  main.append(el('footer', '', offline ? w.offline : w.localLibrary, el('span', '', w.dates)))
 }
 // One decoded resource per illustration for the lifetime of this document.
 // Short URLs keep base64 data out of every tile and search redraw.
@@ -472,7 +501,8 @@ function cover(m) {
   img.alt = ''
   img.loading = 'lazy'
   const key = m.name.toLowerCase()
-  if (Object.hasOwn(assets.covers, key) && artURLs.has(key) && !m.duplicate) img.src = artURLs.get(key)
+  if (Object.hasOwn(assets.covers, key) && artURLs.has(key) && !m.duplicate)
+    img.src = artURLs.get(key)
   else {
     if (!artURLs.has(m.content_id))
       artURLs.set(
@@ -559,6 +589,7 @@ async function reload(drive, next = page) {
     }
     return
   }
+  offline = data.offline !== false
   drives = data.drives
   if (collection?.id !== data.collection?.id) {
     filters = {}
@@ -664,7 +695,9 @@ async function inspect(m) {
     issue ? button(w.restore, () => destinations(m, 'donor'), 'link') : null,
     actions(
       close(),
-      scan.repair_candidate ? primary(w.reviewRepair, () => plan('repair', { model: m.id }, m)) : null,
+      scan.repair_candidate
+        ? primary(w.reviewRepair, () => plan('repair', { model: m.id }, m))
+        : null,
     ),
   )
 }
@@ -749,7 +782,9 @@ function verifyReview(m, d) {
           w.report,
           modelInfo(m),
           fact(w.destination, driveInfo(d)),
-          row?.source === 'verified' && row.backup === 'verified' ? success(w.both) : warning(w.notBoth),
+          row?.source === 'verified' && row.backup === 'verified'
+            ? success(w.both)
+            : warning(w.notBoth),
           fact(w.source, w[row?.source] || w.unknown),
           fact(w.target, w[row?.backup] || w.unknown),
           fact(w.count, count?.verified_vaults ?? w.unknown),
@@ -812,7 +847,10 @@ async function plan(op, fields, m, d, donor, edit) {
   const p = await request(op, fields, w.pending, edit ? () => edit(fields.name ?? '') : null)
   if (!p) return
   reviewing = true
-  if (op === 'save') fields.name = p.input.name
+  const saving = ['save', 'hub', 'direct', 'import'].includes(op)
+  if (saving) fields.name = p.input.name
+  const remote = p.remote
+  const plannedFiles = remote?.selected ?? p.files
   const b = p.backup
   const title =
     b?.mode === 'create'
@@ -820,8 +858,9 @@ async function plan(op, fields, m, d, donor, edit) {
       : b
         ? w['copy_' + b.mode]
         : w[op + 'Review'] || w[op]
-  const caption =
-    op === 'save'
+  const caption = p.network
+    ? format(remote?.reuse ? 'reuseOn' : 'downloadTo', { drive: label(active) })
+    : saving
       ? format('start', { drive: label(active) })
       : b?.mode === 'create'
         ? format('to', { drive: label(d) })
@@ -835,12 +874,19 @@ async function plan(op, fields, m, d, donor, edit) {
     sequence = -1
     operation = {
       id: p.plan_id,
+      online: p.network,
       summary: el('p', '', title, ' · ', safe(fields.name || m?.name), ' · ', safe(p.destination)),
     }
     const out = await request(
       'approve',
       { hash: p.plan_hash },
-      op === 'save' ? w.saveWorking : b?.mode === 'create' ? w.copyWorking : w.working,
+      p.network
+        ? w.downloading
+        : saving
+          ? w.saveWorking
+          : b?.mode === 'create'
+            ? w.copyWorking
+            : w.working,
     )
     operation = null
     if (!out) return
@@ -858,7 +904,7 @@ async function plan(op, fields, m, d, donor, edit) {
         })
     }
     sheet(
-      op === 'save'
+      saving
         ? format('savedOk', { drive: label(active) })
         : b?.mode === 'create'
           ? format('copiedOk', { drive: label(d) })
@@ -878,20 +924,52 @@ async function plan(op, fields, m, d, donor, edit) {
     title,
     m ? modelInfo(m) : null,
     fields.name ? fact(w.name, fields.name) : null,
-    op === 'save' ? el('p', 'muted', w.saveInfo) : null,
-    op === 'save' ? fact(w.source, p.input.source) : null,
-    d ? fact(w.drive, label(d)) : op === 'save' ? fact(w.drive, label(active)) : null,
+    saving && !p.network ? el('p', 'muted', w.saveInfo) : null,
+    saving && !p.network ? fact(w.source, p.input.source) : null,
+    op === 'import' && p.input.item ? fact(w.item, p.input.item) : null,
+    p.network ? fact(w.source, remote?.source_url ?? fields.url) : null,
+    remote?.creator ? fact(w.creator, remote.creator) : null,
+    remote ? fact(w.uploader, remote.uploader) : null,
+    remote
+      ? fact(
+          w.variant,
+          fields.variant === 'original'
+            ? w.originalFiles
+            : fields.variant === 'archive'
+              ? w.allFormats
+              : fields.variant,
+        )
+      : null,
+    remote ? fact(w.revision, remote.revision) : null,
+    remote ? fact(w.license, remote.licence || w.unknown) : null,
+    remote ? el('p', 'muted', safe(remote.licence_review.summary)) : null,
+    remote?.missing?.length
+      ? warning(w.incompleteSource + ' ' + safe(remote.missing.join(', ')))
+      : null,
+    remote
+      ? fact(
+          w.sourceChecks,
+          format('checksByType', {
+            sha: remote.selected.filter((f) => f.algorithm === 'sha256').length,
+            git: remote.selected.filter((f) => f.algorithm.startsWith('git-')).length,
+          }),
+        )
+      : null,
+    remote?.reuse ? success(w.reusing) : null,
+    op === 'direct' ? fact(w.checksum, fields.sha256 || w.noChecksum) : null,
+    p.network ? fact(w.downloadSize, bytes(p.download_bytes)) : null,
+    d ? fact(w.drive, label(d)) : saving ? fact(w.drive, label(active)) : null,
     donor ? fact(w.donor, driveInfo(donor)) : null,
     fact(w.destination, p.destination),
     p.vault_id ? fact(w.id, p.vault_id) : null,
-    op === 'save' ? fact(w.fileCount, p.files.length) : null,
+    saving ? fact(w.fileCount, op === 'direct' ? 1 : plannedFiles.length) : null,
     fact(w.bytes, bytes(p.copy_bytes)),
     fact(w.peak, bytes(p.peak_bytes)),
     fact(w.available, bytes(p.free_bytes)),
-    el('p', 'muted', w.reserve + ' ' + w.local),
+    el('p', 'muted', w.reserve + ' ' + (p.network ? w.remoteReview : w.local)),
     b ? warning(b.same_volume || b.shared_backing_detected ? w.same : w.uncertain) : null,
     op === 'repair' || ['repair', 'reconcile'].includes(b?.mode) ? warning(w.repairRisk) : null,
-    op === 'save' ? warning(w.personal + ' ' + w.archive) : null,
+    saving && !p.network ? warning(w.personal + ' ' + w.archive) : null,
     ['create', 'register'].includes(op) ? el('p', '', w[op + 'Info']) : null,
     fact(w.expiry, new Date(p.expires_at * 1000).toLocaleString('en-GB')),
     el(
@@ -901,11 +979,20 @@ async function plan(op, fields, m, d, donor, edit) {
       fact(w.bytes, p.copy_bytes),
       fact(w.peak, p.peak_bytes),
       fact(w.available, p.free_bytes),
-      ...p.files.slice(0, 100).map((f) => fact(safe(f.path), bytes(f.size))),
-      p.files.length > 100 ? el('p', 'muted', w.allFiles) : null,
+      op === 'direct' ? fact(w.name, p.input.file) : null,
+      remote ? fact(w.repairBytes, bytes(remote.recovery_bytes + remote.index_bytes)) : null,
+      p.network
+        ? fact(w.retryBytes, bytes(remote?.retry_allowance_bytes ?? p.web_retry_bytes))
+        : null,
+      ...plannedFiles.slice(0, 100).map((f) => fact(safe(f.path), bytes(f.size))),
+      plannedFiles.length > 100 ? el('p', 'muted', w.allFiles) : null,
       raw(w.technical, p),
     ),
-    actions(button(w.cancel, dismiss), edit ? button(w.edit, () => edit(fields.name)) : null, approve),
+    actions(
+      button(w.cancel, dismiss),
+      edit ? button(p.network ? w.adjust : w.edit, () => edit(fields.name)) : null,
+      approve,
+    ),
   )
   const timer = setInterval(() => {
     if (!approve.isConnected) {

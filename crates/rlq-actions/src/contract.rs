@@ -733,7 +733,26 @@ impl Approval {
     }
     #[cfg(unix)]
     pub(crate) fn desktop(plan: &Plan) -> Result<Self> {
-        if plan.caller != "desktop" || !plan.offline || plan.permanent || plan.network {
+        let download = matches!(
+            &plan.input,
+            Input::Hub {
+                use_hf_token: false,
+                cached_token: false,
+                ..
+            } | Input::Web {
+                alternative: None,
+                ..
+            }
+        );
+        if plan.caller != "desktop"
+            || plan.offline == download
+            || plan.network != download
+            || plan.permanent
+            || plan.execution
+            || plan.disclosure
+            || plan.trust_change
+            || !plan.deletions.is_empty()
+        {
             return Err(Fault::Restricted);
         }
         Ok(Self {

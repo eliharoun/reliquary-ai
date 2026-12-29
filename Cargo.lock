@@ -1901,6 +1901,7 @@ dependencies = [
  "serde",
  "serde-saphyr",
  "serde_json",
+ "signal-hook",
  "tokio",
  "toml",
  "uuid",

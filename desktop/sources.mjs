@@ -1,0 +1,370 @@
+// Bundled recommendations. Opening Browse never contacts the Hub.
+const catalog = [
+  [
+    'Qwen 2.5',
+    '1.5B · Q4_K_M',
+    'Qwen/Qwen2.5-1.5B-Instruct-GGUF',
+    '91cad51170dc346986eccefdc2dd33a9da36ead9',
+    'q4_k_m',
+    'chatUse',
+  ],
+  [
+    'DeepSeek R1 Distill',
+    '1.5B · Q4_K_M',
+    'unsloth/DeepSeek-R1-Distill-Qwen-1.5B-GGUF',
+    '3cb4d15544a2a5e07439592b9a0965b6445fbd34',
+    'q4_k_m',
+    'reasonUse',
+  ],
+  [
+    'Qwen Coder',
+    '1.5B · Q4_K_M',
+    'Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF',
+    'f86cb2c1fa58255f8052cc32aeede1b7482d4361',
+    'q4_k_m',
+    'codeUse',
+  ],
+  [
+    'SmolLM2',
+    '135M · Safetensors',
+    'HuggingFaceTB/SmolLM2-135M-Instruct',
+    '12fd25f77366fa6b3b4b768ec3050bf629380bac',
+    'original',
+    'smallUse',
+  ],
+]
+let offline = true,
+  browseQuery = '',
+  listing = null
+const onlineOps = new Set(['hub', 'direct', 'search', 'repository', 'browse'])
+function interruptButton() {
+  const stop = button(
+    w.stopRequest,
+    async () => {
+      stop.disabled = true
+      try {
+        await window.webkit.messageHandlers.library.postMessage({ op: 'interrupt' })
+        stop.textContent = w.stopping
+      } catch {
+        stop.disabled = false
+      }
+    },
+    'link',
+  )
+  return stop
+}
+function pickDestination() {
+  dismiss()
+  go('drives')
+}
+function sourcePage(title) {
+  const local = button(w.addFolder, () => choose('save'), 'link folderSource', 'plus')
+  local.disabled = !active
+  title.append(
+    el(
+      'div',
+      'tools',
+      button(w.directLink, () => directForm(), 'link webSource'),
+      local,
+    ),
+  )
+  if (!active)
+    main.append(
+      el(
+        'div',
+        'notice',
+        icon('drive'),
+        el('strong', '', w.needVault),
+        button(w.drives, pickDestination, 'link', 'arrow'),
+      ),
+    )
+  const field = el('input', '')
+  field.type = 'search'
+  field.autocomplete = 'off'
+  field.spellcheck = false
+  field.placeholder = w.findOnline
+  field.value = browseQuery
+  field.maxLength = 4096
+  field.setAttribute('aria-label', w.findOnline)
+  const alert = el('p', 'error')
+  alert.role = 'alert'
+  const submitLabel = el('span', '')
+  const submit = primary(
+    submitLabel,
+    () => {
+      const intent = sourceIntent(field.value)
+      if (!intent) {
+        alert.textContent = w.badSearch
+        field.focus()
+      } else if (intent.url) {
+        field.value = ''
+        browseQuery = ''
+        drawSources()
+        directForm(intent.url)
+      } else if (intent.repo) repository(intent)
+      else loadListing({ term: intent.term })
+    },
+    'search',
+  )
+  const online = button(w.online, () => loadListing({ order: 'downloads' }), 'link online', 'arrow')
+  submit.disabled = online.disabled = offline
+  field.oninput = () => {
+    alert.textContent = ''
+    listing = null
+    browseQuery = field.value
+    drawSources()
+  }
+  field.onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.isComposing) submit.click()
+  }
+  const list = el('section', 'sourceList')
+  main.append(
+    el('div', 'sourceFind', el('label', 'search', icon('search'), field), submit, online),
+    el('p', 'muted', offline ? w.offlineSources : w.hubPrivacy),
+    alert,
+    list,
+  )
+  function drawSources() {
+    const intent = sourceIntent(field.value)
+    submitLabel.textContent = intent?.url ? w.openLink : intent?.repo ? w.openRepo : w.searchHub
+    const heading = el('div', 'subhead')
+    const content = el('div', '')
+    list.replaceChildren(heading, content)
+    if (listing) {
+      const back = button(
+        w.catalog,
+        () => {
+          listing = null
+          browseQuery = field.value = ''
+          drawSources()
+          field.focus()
+        },
+        'link',
+      )
+      const sort = el('div', 'sourceTabs')
+      if (!listing.term)
+        for (const order of ['downloads', 'recent']) {
+          const tab = button(
+            w[order === 'recent' ? 'recentListings' : order],
+            () => loadListing({ order }),
+            'link',
+          )
+          tab.setAttribute('aria-pressed', String(listing.order === order))
+          sort.append(tab)
+        }
+      heading.append(
+        el('h2', '', listing.term ? format('foundOnHub', { term: listing.term }) : w.hubNow),
+        sort,
+        back,
+      )
+      const results = listing.rows
+      if (!results.length) content.append(el('p', 'muted', w.noResults))
+      for (const result of results) {
+        const [owner, name] = result.repo.split('/')
+        const view = button(
+          result.restricted ? w.gated : w.viewFiles,
+          () => repository({ repo: result.repo, revision: 'main' }),
+          'link',
+          'arrow',
+        )
+        view.disabled = result.restricted || offline
+        view.setAttribute('aria-label', view.textContent + ' · ' + safe(result.repo))
+        content.append(
+          el(
+            'article',
+            'driveRow',
+            el(
+              'div',
+              '',
+              el('h3', '', safe(name)),
+              el(
+                'p',
+                'muted',
+                safe(owner),
+                result.downloads == null
+                  ? ''
+                  : ' · ' + format('hubCount', { count: result.downloads.toLocaleString('en') }),
+              ),
+            ),
+            view,
+          ),
+        )
+      }
+    } else {
+      heading.append(el('h2', '', w.curated), el('span', 'muted', w.bundled))
+      const grid = el('div', 'grid sourceGrid')
+      content.append(grid)
+      for (const [name, variant, repo, revision, preferred, use] of catalog) {
+        const match = field.value
+          .trim()
+          .toLowerCase()
+          .split(/\s+/)
+          .every((s) => [name, variant, repo, w[use]].join(' ').toLowerCase().includes(s))
+        if (!match) continue
+        const open = button(
+          cover({ name, content_id: revision }),
+          () => repository({ repo, revision, preferred }),
+          'sourceCard',
+        )
+        open.append(
+          el('span', 'sourceName', name, icon('arrow')),
+          el('span', 'muted', w[use] + ' · ' + variant),
+          el('span', 'muted', repo.split('/')[0]),
+        )
+        open.setAttribute('aria-label', name + ' · ' + variant + ' · ' + w.viewFiles)
+        open.disabled = offline
+        grid.append(open)
+      }
+      if (!grid.childElementCount) grid.append(el('p', 'empty muted', w.noLocalMatch))
+    }
+  }
+  drawSources()
+  const tools = el('div', 'cacheTools')
+  for (const kind of ['ollama', 'lmstudio', 'hf_cache']) {
+    const tool = button(w[kind], () => librarySource(kind), 'link', 'layers')
+    tool.disabled = !active
+    tools.append(tool)
+  }
+  main.append(el('div', 'subhead', el('h2', '', w.localLibraries)), tools)
+}
+async function loadListing(fields) {
+  const rows = await request(fields.term ? 'search' : 'browse', fields, w.searching)
+  if (!rows) return
+  browseQuery = fields.term ? browseQuery : ''
+  listing = { ...fields, rows }
+  dismiss()
+  render()
+  const heading = main.querySelector('.sourceList h2')
+  heading.tabIndex = -1
+  heading.focus()
+  live.textContent = format('resultCount', { count: rows.length })
+}
+async function repository({ repo, revision, file, preferred }) {
+  const info = await request('repository', { repo, revision }, w.fetchFiles)
+  if (!info) return
+  const options = modelOptions(info.files)
+  const picker = el('select', 'rename variant')
+  const initial = initialOption(options, file, preferred)
+  if (!initial) {
+    const placeholder = el('option', '', w.selectVariant)
+    placeholder.value = ''
+    placeholder.disabled = placeholder.selected = true
+    picker.append(placeholder)
+  }
+  for (const option of options) {
+    const name = option.name || w[option.value === 'original' ? 'originalFiles' : 'allFormats']
+    const item = el('option', '', safe(name) + ' · ' + bytes(option.size))
+    item.value = option.value
+    item.selected = option === initial
+    picker.append(item)
+  }
+  const note = el('p', 'muted')
+  const review = primary(w.reviewDownload, () =>
+    plan(
+      'hub',
+      { repo: info.repo, revision: info.revision, variant: picker.value },
+      null,
+      null,
+      null,
+      show,
+    ),
+  )
+  picker.onchange = () => {
+    review.disabled = !picker.value
+    note.textContent = !picker.value
+      ? w.missingVariant
+      : picker.value === 'archive'
+        ? w.wholeWarning
+        : w.variantNote
+  }
+  picker.onchange()
+  const show = () =>
+    sheet(
+      w.selectFiles,
+      fact(w.repository, info.repo),
+      fact(w.revision, info.revision),
+      fact(w.license, info.licence || w.unknown),
+      !info.creator ? el('p', 'muted', w.creatorUnknown) : fact(w.creator, info.creator),
+      el('label', '', w.variant, picker),
+      note,
+      el(
+        'details',
+        '',
+        el('summary', '', format('inRepo', { count: info.files.length })),
+        ...info.files.slice(0, 100).map((f) => fact(safe(f.path), bytes(f.size))),
+        raw(w.technical, info.files),
+      ),
+      actions(close(), active ? review : primary(w.drives, pickDestination)),
+    )
+  show()
+}
+function directForm(url = '') {
+  const link = el('input', 'rename')
+  link.type = 'url'
+  link.autocomplete = 'off'
+  link.placeholder = 'https://…'
+  link.value = url
+  const digest = el('input', 'rename')
+  digest.autocomplete = 'off'
+  digest.spellcheck = link.spellcheck = false
+  const error = el('p', 'error')
+  error.role = 'alert'
+  const next = primary(w.reviewDownload, () => {
+    const value = link.value.trim()
+    const sha = digest.value.trim().toLowerCase()
+    if (!sourceIntent(value)?.url || (sha && !/^[a-f0-9]{64}$/.test(sha))) {
+      error.textContent = w.badLink
+      return
+    }
+    plan('direct', { url: value, ...(sha ? { sha256: sha } : {}) }, null, null, null, show)
+  })
+  next.disabled = offline
+  const show = () =>
+    sheet(
+      w.directLink,
+      el('p', 'muted', w.anonymous),
+      el('label', '', w.fileUrl, link),
+      el('label', '', w.optionalHash, digest),
+      error,
+      actions(close(), active ? next : primary(w.drives, pickDestination)),
+    )
+  show()
+  link.focus()
+}
+function librarySource(kind) {
+  async function scan(custom) {
+    if (custom && !(await request('choose', {}, null))) return
+    const data = await request(custom ? 'discoverfolder' : 'discover', { kind }, w.scanning)
+    if (!data) return
+    const entries = data.candidates.map((c, i) =>
+      button(
+        el(
+          'span',
+          '',
+          el('bdi', '', safe(c.item || c.folder.split('/').pop())),
+          el('span', 'muted', safe(c.folder)),
+        ),
+        () => plan('import', { index: String(i) }),
+        'candidate',
+      ),
+    )
+    sheet(
+      w[kind],
+      entries.length ? el('p', 'muted', w.localReview) : el('p', '', w.noCandidates),
+      ...entries,
+      actions(
+        close(),
+        button(w.customRoot, () => scan(true), 'link'),
+      ),
+    )
+  }
+  sheet(
+    w[kind],
+    el('p', '', w.localRead),
+    actions(
+      close(),
+      button(w.customRoot, () => scan(true), 'link'),
+      primary(w.scanLocal, () => scan(false)),
+    ),
+  )
+}

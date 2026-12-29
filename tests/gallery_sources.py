@@ -1,0 +1,246 @@
+"""Disposable desktop source browsing, review and download over local TLS."""
+
+import hashlib
+import json
+import os
+import signal
+import sys
+import subprocess
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from https_gate import REPO, REV, tls
+
+body = b"desktop source"
+requests = []
+payloads = []
+denied = False
+changed = False
+stall = False
+started = threading.Event()
+resume = threading.Event()
+
+
+class Source(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_HEAD(self):
+        assert self.path == "/desktop.bin"
+        requests.append((self.path, self.headers.get("Authorization")))
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.direct_headers()
+        self.end_headers()
+
+    def direct_headers(self):
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("ETag", '"desktop"')
+        self.send_header("Accept-Ranges", "bytes")
+
+    def do_GET(self):
+        requests.append((self.path, self.headers.get("Authorization")))
+        if denied:
+            self.send_error(403)
+            return
+        if self.path in (
+            "/api/models?sort=downloads&limit=50",
+            "/api/models?sort=lastModified&limit=50",
+        ):
+            data = json.dumps(
+                [
+                    dict(id=REPO, downloads=32),
+                    dict(id="gated/" + "m" * 100, gated="auto"),
+                ]
+            ).encode()
+            self.send_response(200)
+        elif self.path.startswith("/api/models?search=demo"):
+            data = json.dumps(
+                [dict(id=f"synthetic/item{i}") for i in range(8)]
+                + [dict(id="../bad"), dict(id="synthetic/item1")]
+            ).encode()
+            self.send_response(200)
+        elif self.path.startswith(f"/api/models/{REPO}/revision/"):
+            sha = "e" * 64 if changed else hashlib.sha256(body).hexdigest()
+            data = json.dumps(
+                dict(
+                    id=REPO,
+                    sha=REV,
+                    private=False,
+                    gated=False,
+                    cardData=dict(license="custom"),
+                    siblings=[
+                        dict(
+                            rfilename="file.bin",
+                            size=len(body),
+                            lfs=dict(size=len(body), sha256=sha),
+                        )
+                    ],
+                )
+            ).encode()
+            self.send_response(200)
+        else:
+            assert self.path in (f"/{REPO}/resolve/{REV}/file.bin", "/desktop.bin")
+            payloads.append(self.path)
+            data = body
+            if self.headers.get("Range"):
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes 0-{len(body)-1}/{len(body)}")
+            else:
+                assert self.path == "/desktop.bin"
+                self.send_response(200)
+            if self.path == "/desktop.bin":
+                self.direct_headers()
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if stall and self.path.endswith("file.bin"):
+            started.set()
+            resume.wait(15)
+        self.wfile.write(data)
+
+
+def trial(root, server):
+    global denied, changed, stall
+    env = dict(
+        HOME=str(root),
+        RELIQUARY_HOME=str(root / "home"),
+        HF_TOKEN="unused",
+        RLQ_FIXTURE_PORT=str(server.server_port),
+        RLQ_FIXTURE_CA=(root / "ca.pem").read_text(),
+    )
+    binary = "target/fixture-gallery"
+    assert b"RLQ_FIXTURE_PORT" in Path(binary).read_bytes()
+    with subprocess.Popen(
+        [binary], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    ) as worker:
+
+        def send(op, error=None, **fields):
+            print(json.dumps(dict(op=op, **fields)), file=worker.stdin, flush=True)
+            while True:
+                reply = json.loads(worker.stdout.readline())
+                if "event" not in reply:
+                    assert reply.get("error") == error, (op, reply)
+                    return reply.get("result")
+
+        def approve(plan, **kwargs):
+            return send("approve", hash=plan["plan_hash"], **kwargs)
+
+        assert not send("list")["drives"] and not requests
+        send("browse", order="invalid", error="INVALID_INPUT")
+        assert not requests
+        for order in ("downloads", "recent"):
+            public, gated = send("browse", order=order)
+            assert (
+                public["repo"] == REPO
+                and public["downloads"] == 32
+                and gated["restricted"]
+            )
+        assert len(send("search", term="demo")) == 8
+        info = send("repository", repo=REPO, revision="main")
+        assert info["revision"] == REV and info["files"][0]["path"] == "file.bin"
+        approve(send("create", folder=str(root), name="Travel"))
+        send("list")
+        choice = dict(repo=REPO, revision=REV, variant="archive")
+        send("hub", **choice, use_hf_token=True, error="INVALID_INPUT")
+        send(
+            "hub", repo=REPO, revision="main", variant="archive", error="INVALID_INPUT"
+        )
+        send("direct", url="http://localhost/a.bin", error="SOURCE_RESTRICTED")
+        plan = send("hub", **choice)
+        assert plan["network"] and not plan["offline"] and plan["caller"] == "desktop"
+        assert not plan["disclosure"] and not plan["execution"] and not payloads
+        send("cancel")
+        approve(plan, error="PLAN_USED")
+        plan = send("hub", **choice)
+        changed = True
+        approve(plan, error="PLAN_CHANGED")
+        changed = False
+        denied = True
+        send("hub", **choice, error="SOURCE_RESTRICTED")
+        denied = False
+        assert not payloads
+        plan = send("hub", **choice)
+        stall = True
+
+        def interrupt():
+            if started.wait(15):
+                worker.send_signal(signal.SIGUSR1)
+
+        thread = threading.Thread(target=interrupt)
+        thread.start()
+        try:
+            approve(plan, error="CANCELLED")
+        finally:
+            resume.set()
+            thread.join()
+        assert started.is_set() and not list((root / "Travel" / "models").glob("*/*"))
+        stall = False
+        plan = send("hub", **choice)
+        receipt = approve(plan)
+        assert (
+            receipt["model_id"]
+            and not send("inspect", model=receipt["model_id"])["issue"]
+        )
+        assert next((root / "Travel").rglob("file.bin")).read_bytes() == body
+        link = "https://fixture.invalid/desktop.bin"
+        plan = send("direct", url=link, sha256=hashlib.sha256(body).hexdigest())
+        assert link not in json.dumps(plan) and "/desktop.bin" not in payloads
+        assert approve(plan)["model_id"]
+        assert next((root / "Travel").rglob("files/desktop.bin")).read_bytes() == body
+        assert all(auth is None for _, auth in requests)
+        worker.stdin.close()
+        assert worker.wait(timeout=10) == 0
+    count = len(requests)
+    sequence = [
+        dict(op="list"),
+        dict(op="browse", order="recent"),
+        dict(op="search", term="demo"),
+        dict(op="repository", repo=REPO, revision="main"),
+    ]
+    offline = subprocess.run(
+        [binary],
+        env=dict(env, RELIQUARY_OFFLINE="1"),
+        input="".join(json.dumps(row) + "\n" for row in sequence),
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=15,
+    )
+    first, *rest = map(json.loads, offline.stdout.splitlines())
+    assert first["result"]["offline"] and len(requests) == count
+    assert len(rest) == 3 and all("error" in row for row in rest)
+    if "--native" in sys.argv:
+        requests.clear()
+        payloads.clear()
+        subprocess.run(
+            [sys.executable, "-B", "tests/gallery-smoke.py", str(root / "screens")],
+            env={
+                **os.environ,
+                "RLQ_FIXTURE_PORT": env["RLQ_FIXTURE_PORT"],
+                "RLQ_FIXTURE_CA": env["RLQ_FIXTURE_CA"],
+            },
+            check=True,
+            timeout=180,
+        )
+        assert [path for path, _ in requests if path.startswith("/api/models?")] == [
+            "/api/models?sort=downloads&limit=50",
+            "/api/models?sort=lastModified&limit=50",
+            "/api/models?search=demo&sort=downloads&limit=50",
+            "/api/models?sort=downloads&limit=50",
+        ]
+        assert payloads == [f"/{REPO}/resolve/{REV}/file.bin", "/desktop.bin"]
+        assert all(auth is None for _, auth in requests)
+
+
+with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(
+    ("127.0.0.1", 0), Source
+) as server:
+    root = Path(tmp).resolve()
+    server.socket = tls(root).wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        trial(root, server)
+    finally:
+        server.shutdown()
+print("Gallery source search, snapshot, consent, cancellation and seal checks passed")

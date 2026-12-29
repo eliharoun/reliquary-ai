@@ -87,12 +87,72 @@ test('exact identifiers cannot pick a lookalike name or a different saved copy',
     { ...model, name: digest, id: 'd', content_id: 'D' },
   ]
   const rows = inventory({ models, groups: [] })
-  assert.deepEqual(search(rows, id.toUpperCase(), 'needs').map((m) => m.id), [id])
-  assert.deepEqual(search(rows, digest, 'needs').map((m) => m.id), [id])
+  assert.deepEqual(
+    search(rows, id.toUpperCase(), 'needs').map((m) => m.id),
+    [id],
+  )
+  assert.deepEqual(
+    search(rows, digest, 'needs').map((m) => m.id),
+    [id],
+  )
   const removed = inventory({ models: models.slice(1), groups: [] })
   assert.deepEqual(search(removed, id, 'needs'), [])
   assert.deepEqual(search(removed, digest, 'needs'), [])
   const duplicates = search(rows, 'cedar', 'name')
   assert.equal(duplicates.length, 2)
   assert.notEqual(duplicates[0].shortId, duplicates[1].shortId)
+})
+
+test('source entry separates public searches, repository links and file links', async () => {
+  const { sourceIntent } = await import('../desktop/library.mjs')
+  assert.deepEqual(sourceIntent(' DeepSeek R1 '), { term: 'DeepSeek-R1' })
+  assert.deepEqual(sourceIntent('Qwen/test'), { repo: 'Qwen/test', revision: 'main' })
+  assert.deepEqual(sourceIntent('https://huggingface.co/user/repo/tree/v1'), {
+    repo: 'user/repo',
+    revision: 'v1',
+  })
+  assert.deepEqual(
+    sourceIntent('https://huggingface.co/a/b/resolve/main/model.gguf?download=true'),
+    { repo: 'a/b', revision: 'main', file: 'model.gguf' },
+  )
+  assert.deepEqual(sourceIntent('https://models.example.org/a.gguf'), {
+    url: 'https://models.example.org/a.gguf',
+  })
+  for (const invalid of [
+    'hf_' + 'x'.repeat(34),
+    'file:///tmp/a',
+    'https://a:b@test.com/file',
+    'https://test.com/a?key=secret',
+    'https://huggingface.co/x',
+    '../x',
+    '/private/models',
+    'http://test.com/a',
+    '',
+  ]) {
+    assert.equal(sourceIntent(invalid), null)
+  }
+})
+
+test('one option for each GGUF shard set and no separate projectors', async () => {
+  const { modelOptions, initialOption } = await import('../desktop/library.mjs')
+  const files = [
+    { path: 'part-00001-of-00002.gguf', role: 'weights', size: 7 },
+    { path: 'part-00002-of-00002.gguf', role: 'weights', size: 2 },
+    { path: 'mmproj.gguf', role: 'projector', size: 3 },
+    { path: 'a.safetensors', role: 'weights', size: 12 },
+  ]
+  const options = modelOptions(files)
+  assert.equal(initialOption(options, 'part-00002-of-00002.gguf'), options[0])
+  assert.equal(initialOption(options, 'a.safetensors'), options[1])
+  assert.equal(initialOption(options, 'absent.safetensors'), undefined)
+  assert.equal(initialOption(options, 'absent.gguf'), undefined)
+  assert.equal(initialOption(options, null, 'q4_k_m'), undefined)
+  assert.deepEqual(
+    options.map((o) => [o.value, o.size]),
+    [
+      ['part-00001-of-00002.gguf', 9],
+      ['original', 12],
+      ['archive', 24],
+    ],
+  )
 })

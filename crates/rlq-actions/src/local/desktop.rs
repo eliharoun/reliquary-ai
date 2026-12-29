@@ -50,6 +50,94 @@ impl DesktopReview {
         }
         Ok(Self { context, plan })
     }
+    // Keep this entry point separate from local reviews. Construct the
+    // anonymous request here, never accept a serialized plan from WebKit.
+    #[cfg(feature = "https")]
+    fn online(mut context: Context) -> Result<Context> {
+        if context.caller != "desktop"
+            || !context.offline
+            || context.kit.is_some()
+            || std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1")
+        {
+            return Err(Fault::Restricted);
+        }
+        context.offline = false;
+        Ok(context)
+    }
+
+    #[cfg(feature = "https")]
+    pub fn hub(context: Context, repo: String, revision: String, variant: String) -> Result<Self> {
+        if !rlq_source::hub::valid_repo(&repo)
+            || !crate::catalogue::hex(&revision, 40)
+            || variant.is_empty()
+            || variant.len() > 4096
+        {
+            return Err(Fault::Invalid);
+        }
+        let context = Self::online(context)?;
+        let plan = context.plan(Input::Hub {
+            name: crate::archive_name(&repo)?,
+            repo,
+            revision,
+            variant: Some(variant),
+            use_hf_token: false,
+            cached_token: false,
+            include: vec![],
+            exclude: vec![],
+            expected: vec![],
+            limit: None,
+            between: None,
+        })?;
+        if plan.remote.as_ref().is_none_or(
+            |r| !matches!(&plan.input, Input::Hub {revision,..} if revision == &r.revision),
+        ) {
+            return Err(Fault::Changed);
+        }
+        Self::checked(context, plan)
+    }
+
+    #[cfg(feature = "https")]
+    pub fn direct(context: Context, url: String, sha256: Option<String>) -> Result<Self> {
+        let mut context = Self::online(context)?;
+        let input = context.web_input(url, None, sha256, None, None, None)?;
+        let plan = context.plan(input)?;
+        Self::checked(context, plan)
+    }
+
+    pub fn import_candidate(context: Context, candidate: &LocalCandidate) -> Result<Self> {
+        if context.caller != "desktop"
+            || !context.offline
+            || context.kit.is_some()
+            || !matches!(
+                candidate.source.as_str(),
+                "ollama" | "lmstudio" | "hf_cache"
+            )
+        {
+            return Err(Fault::Restricted);
+        }
+        let plan = context.plan(Input::Add {
+            name: crate::archive_name(candidate.item.as_ref().unwrap_or(&candidate.folder))?,
+            source: candidate.folder.clone(),
+            kind: candidate.source.clone(),
+            item: candidate.item.clone(),
+        })?;
+        Self::checked(context, plan)
+    }
+
+    fn checked(context: Context, plan: Plan) -> Result<Self> {
+        if context.offline != plan.offline
+            || plan.network == context.offline
+            || plan.permanent
+            || plan.execution
+            || plan.disclosure
+            || plan.trust_change
+            || !plan.deletions.is_empty()
+        {
+            return Err(Fault::Restricted);
+        }
+        Ok(Self { context, plan })
+    }
+
     pub fn plan(&self) -> &Plan {
         &self.plan
     }
@@ -96,4 +184,44 @@ fn preview_rejects_other_principals_and_effects_before_planning() -> Result<()> 
     }
     assert!(!home.exists() && !drive.exists());
     Ok(())
+}
+
+#[cfg(feature = "https")]
+pub fn desktop_search(term: Option<&str>, recent: bool) -> Result<Vec<serde_json::Value>> {
+    rlq_source::hub::Hub::scoped(false)
+        .map_err(crate::remote::fault)?
+        .browse(term, recent)
+        .map_err(crate::remote::fault)
+        .map(|items| {
+            items
+                .into_iter()
+                .map(|m| {
+                    serde_json::json!({
+                        "repo":m.repo, "downloads":m.downloads,"restricted":m.restricted,
+                    })
+                })
+                .collect()
+        })
+}
+
+#[cfg(feature = "https")]
+pub fn desktop_repository(repo: &str, revision: &str) -> Result<serde_json::Value> {
+    let snapshot = rlq_source::hub::Hub::scoped(false)
+        .map_err(crate::remote::fault)?
+        .resolve(repo, revision)
+        .map_err(crate::remote::fault)?;
+    let commit = &snapshot.files.first().ok_or(Fault::Missing)?.revision;
+    let files = snapshot
+        .files
+        .iter()
+        .map(|f| {
+            serde_json::json!({
+                "path":f.path, "size":f.size, "role":rlq_model::role(&f.path,None).label()
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(
+        serde_json::json!({"repo":repo, "revision":commit, "licence":snapshot.licence,
+        "creator":crate::catalogue::Guide::load()?.creator(repo, commit), "files":files}),
+    )
 }

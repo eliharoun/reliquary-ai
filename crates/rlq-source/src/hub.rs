@@ -292,6 +292,12 @@ impl Drop for Screening<'_> {
     }
 }
 
+pub struct Listing {
+    pub repo: String,
+    pub downloads: Option<u64>,
+    pub restricted: bool,
+}
+
 pub struct Hub {
     screening: Cell<usize>,
     retry_window: Cell<RetryWindow>,
@@ -1010,6 +1016,54 @@ impl Hub {
     ) -> Result<Vec<String>> {
         self.ranked_guarded(term, gguf, preferred, &|| true)
     }
+    /// Anonymous bounded Hub browsing. Only download file metadata on selection.
+    pub fn browse(&self, term: Option<&str>, recent: bool) -> Result<Vec<Listing>> {
+        let path = match term {
+            Some(q) if identifier(q) && !recent => {
+                format!("/api/models?search={q}&sort=downloads&limit=50")
+            }
+            Some(_) => return Err(Error::Invalid),
+            None if recent => "/api/models?sort=lastModified&limit=50".into(),
+            None => "/api/models?sort=downloads&limit=50".into(),
+        };
+        let rows = self.listings(&path, &|| true)?;
+        let mut seen = std::collections::BTreeSet::new();
+        Ok(rows
+            .into_iter()
+            .filter(|m| seen.insert(m.repo.to_ascii_lowercase()))
+            .collect())
+    }
+    fn listings(&self, path: &str, permitted: &dyn Fn() -> bool) -> Result<Vec<Listing>> {
+        let response = drive_payload(
+            &self.runtime,
+            None,
+            permitted,
+            self.fetch_inner(path, None, &RefCell::default(), false, permitted),
+        )?
+        .ok_or(Error::Restricted)?;
+        let raw = self.read_json(response, permitted)?;
+        let wrapper = [b"{\"results\":".as_slice(), &raw, b"}"].concat();
+        let doc = records::parse(&wrapper).map_err(|_| Error::Invalid)?;
+        let rows = doc
+            .get("results")
+            .and_then(|v| v.as_array())
+            .filter(|a| a.len() <= 50)
+            .ok_or(Error::Invalid)?;
+        Ok(rows
+            .iter()
+            .filter_map(|row| {
+                let repo = row.get("id")?.as_str().filter(|id| valid_repo(id))?;
+                Some(Listing {
+                    repo: repo.to_owned(),
+                    downloads: row.get("downloads").and_then(|n| n.as_u64()),
+                    restricted: row
+                        .get("private")
+                        .is_some_and(|v| v.as_bool() != Some(false))
+                        || row.get("gated").is_some_and(|v| v.as_bool() != Some(false)),
+                })
+            })
+            .collect())
+    }
     fn ranked_guarded(
         &self,
         term: &str,
@@ -1022,37 +1076,14 @@ impl Hub {
         }
         let filter = if gguf { "&filter=gguf" } else { "" };
         let path = format!("/api/models?search={term}{filter}&sort=downloads&limit=50");
-        let response = drive_payload(
-            &self.runtime,
-            None,
-            permitted,
-            self.fetch_inner(&path, None, &RefCell::default(), false, permitted),
-        )?
-        .ok_or(Error::Restricted)?;
-        let raw = self.read_json(response, permitted)?;
-        let wrapper = [b"{\"results\":".as_slice(), &raw, b"}"].concat();
-        let doc = records::parse(&wrapper).map_err(|_| Error::Invalid)?;
-        let rows = doc
-            .get("results")
-            .and_then(|v| v.as_array())
-            .filter(|a| a.len() <= 50)
-            .ok_or(Error::Invalid)?;
+        let rows = self.listings(&path, permitted)?;
         let mut ranked = Vec::new();
-        for row in rows {
-            let Some(id) = row
-                .get("id")
-                .and_then(|v| v.as_str())
-                .filter(|id| valid_repo(id))
-            else {
-                continue;
-            };
+        for row in &rows {
+            let id = &row.repo;
             let Some((owner, name)) = id.split_once('/') else {
                 continue;
             };
-            let downloads = row
-                .get("downloads")
-                .and_then(|n| n.as_u64())
-                .unwrap_or_default();
+            let downloads = row.downloads.unwrap_or_default();
             ranked.push((
                 !name.eq_ignore_ascii_case(term),
                 !preferred(owner),

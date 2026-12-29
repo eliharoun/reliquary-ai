@@ -4,6 +4,8 @@ mod conversion;
 mod desktop;
 mod organizer;
 pub use desktop::DesktopReview;
+#[cfg(feature = "https")]
+pub use desktop::{desktop_repository, desktop_search};
 pub use organizer::Organization;
 mod engine_add;
 pub use engine_add::EngineRequest;
@@ -2597,8 +2599,15 @@ impl Context {
                     tx.record(download_id, Phase::Intent, "download")?;
                     let budget = if self.caller != "cli" {
                         Some(
-                            hub.limit_payload(agent::allowance(p)?)
-                                .map_err(crate::remote::fault)?,
+                            hub.limit_payload(if self.caller == "desktop" {
+                                reviewed
+                                    .download_bytes()
+                                    .checked_add(reviewed.retry_allowance_bytes)
+                                    .ok_or(Fault::Invalid)?
+                            } else {
+                                agent::allowance(p)?
+                            })
+                            .map_err(crate::remote::fault)?,
                         )
                     } else {
                         None

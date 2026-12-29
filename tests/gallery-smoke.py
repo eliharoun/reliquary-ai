@@ -6,6 +6,9 @@ import subprocess
 import sys
 import tempfile
 
+# Keep both CLI spellings usable on case-insensitive macOS volumes.
+launcher = Path("desktop/run").read_text().casefold().split()
+assert "target/debug/reliquary" not in launcher
 output = Path(sys.argv[1]).resolve()
 output.mkdir(exist_ok=False)
 with tempfile.TemporaryDirectory() as tmp:
@@ -53,18 +56,29 @@ with tempfile.TemporaryDirectory() as tmp:
             apply("save", folder=str(source), name=name)
         worker.stdin.close()
         assert worker.wait() == 0
-        luna, = (file for file in (root / "Travel").rglob("weights.bin")
-                 if file.read_bytes() == b"luna" * 1024)
+        (luna,) = (
+            file
+            for file in (root / "Travel").rglob("weights.bin")
+            if file.read_bytes() == b"luna" * 1024
+        )
         luna.write_bytes(b"luna" * 1023)
         chosen = root / "Silver Pine"
         chosen.mkdir()
         (chosen / "weights.bin").write_bytes(b"local smoke test")
+        if "RLQ_FIXTURE_PORT" in env:
+            from shrink import gguf
+
+            chosen = root / "Local"
+            repo = chosen / "publisher" / "native-sample"
+            repo.mkdir(parents=True)
+            (repo / "model.gguf").write_bytes(gguf("sample", attention=True))
         picker = [str(chosen)]
     test = root / "main.swift"
+    host = Path("desktop/Host.swift").read_text()
+    if "RLQ_FIXTURE_PORT" in env:
+        host = host.replace("target/debug/examples/gallery", "target/fixture-gallery")
     test.write_text(
-        Path("desktop/Host.swift")
-        .read_text()
-        .replace(
+        host.replace(
             "app.run()", Path("tests/gallery-smoke.swift").read_text() + "\napp.run()"
         )
     )
@@ -86,5 +100,5 @@ with tempfile.TemporaryDirectory() as tmp:
         check=True,
     )
 
-    if picker:
+    if picker and "RLQ_FIXTURE_PORT" not in env:
         assert luna.read_bytes() == b"luna" * 1024

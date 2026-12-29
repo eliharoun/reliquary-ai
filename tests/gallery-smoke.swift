@@ -5,12 +5,14 @@ func smoke(_ host: Host) {
   func check(_ body: String, _ next: @escaping () -> Void) {
     web.callAsyncJavaScript(
       """
+      window.onunhandledrejection=e=>window.smokeIssue=String(e.reason)
+      window.onerror=m=>window.smokeIssue=m
       const wait=async f=>{
           for(let i=0;i<500;i++){
               if(f())return
               await new Promise(r=>setTimeout(r,50))
           }
-          throw Error(document.body.innerText.slice(0,300))
+          throw Error(String(f)+' '+(document.querySelector('dialog')?.innerText??'')+' '+window.smokeIssue)
       }
       const one=s=>document.querySelector(s)
       const click=s=>one(s).click()
@@ -135,6 +137,91 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if ProcessInfo.processInfo.environment["RLQ_FIXTURE_PORT"] != nil {
+    check(
+      """
+      await wait(()=>document.querySelectorAll('.tile').length===4)
+      click('[data-page=sources]')
+      const enter=term=>{
+        const field=one('.sourceFind input')
+        field.value=term
+        field.dispatchEvent(new Event('input'))
+      }
+      enter('DeepSeek')
+      if(document.querySelectorAll('.sourceCard').length!==1)throw Error('local filter')
+      click('.online')
+      await wait(()=>one('.sourceTabs button'))
+      if(!one('.sourceList article:last-child button').disabled)throw Error('restricted')
+      await window.webkit.messageHandlers.resize.postMessage(360)
+      await wait(()=>innerWidth===360)
+      if(document.documentElement.scrollWidth>360)throw Error('online overflow')
+      click('.sourceTabs button:last-child')
+      await wait(()=>one('.sourceTabs button:last-child[aria-pressed=true]'))
+      await window.webkit.messageHandlers.resize.postMessage(1440)
+      await wait(()=>innerWidth===1440)
+      click('.sourceList article button')
+      await wait(()=>one('dialog .variant'))
+      click('dialog .primary')
+      await wait(()=>one('dialog .actions button:nth-child(3)'))
+      if(!one('dialog').textContent.includes('file.bin'))throw Error('review')
+      click('dialog .actions button')
+      await wait(()=>!one('dialog[open]'))
+      click('[data-page=models]')
+      click('[data-page=sources]')
+      if(document.querySelectorAll('.sourceCard').length!==4)throw Error('reset')
+      enter('demo')
+      click('.sourceFind .primary')
+      await wait(()=>document.querySelectorAll('.sourceList article').length===8)
+      click('.online')
+      await wait(()=>one('.sourceTabs button'))
+      click('.sourceList .subhead > button')
+      if(document.querySelectorAll('.sourceCard').length!==4)throw Error('catalog return')
+      enter('https://huggingface.co/synthetic/input/resolve/main/missing.gguf')
+      click('.sourceFind .primary')
+      await wait(()=>one('dialog .variant'))
+      if(!one('dialog .primary').disabled)throw Error('unrequested fallback')
+      click('dialog .actions button')
+      enter('synthetic/input')
+      click('.sourceFind .primary')
+      await wait(()=>one('dialog[open] .variant'))
+      click('dialog .primary')
+      await wait(()=>one('dialog .actions button:nth-child(3)'))
+      click('dialog .primary')
+      await wait(()=>one('dialog .success') && !one('dialog .primary'))
+      click('dialog .actions button')
+      await wait(()=>document.querySelectorAll('.tile').length===5)
+      click('[data-page=sources]')
+      enter('https://fixture.invalid/desktop.bin')
+      click('.sourceFind .primary')
+      await wait(()=>one('dialog[open] input[type=url]'))
+      click('dialog .primary')
+      await wait(()=>one('dialog .actions button:nth-child(3)'))
+      if(!one('dialog').textContent.includes('desktop.bin'))throw Error('direct review')
+      click('dialog .primary')
+      await wait(()=>one('dialog .success') && !one('dialog .primary'))
+      click('dialog .actions button')
+      await wait(()=>document.querySelectorAll('.tile').length===6)
+      click('[data-page=sources]')
+      click('.cacheTools button:nth-child(2)')
+      click('dialog .actions button:nth-child(2)')
+      await wait(()=>one('dialog .candidate'))
+      click('dialog .candidate')
+      await wait(()=>one('dialog details') && one('dialog .primary'))
+      if(!one('dialog').textContent.includes('native-sample'))throw Error('library selection')
+      click('dialog .primary')
+      await wait(()=>one('dialog .success') && !one('dialog .primary'))
+      click('dialog .actions button')
+      await wait(()=>document.querySelectorAll('.tile').length===7)
+      """
+    ) {
+      try? host.input.fileHandleForWriting.close()
+      host.process.waitUntilExit()
+      guard host.process.terminationStatus == 0 else { exit(4) }
+      print("Native online gallery checks passed")
+      exit(0)
+    }
+    return
+  }
   let flows = """
     for(const width of [1440,1024,768,360]) {
         await window.webkit.messageHandlers.resize.postMessage(width)
@@ -189,22 +276,43 @@ func smoke(_ host: Host) {
     click('dialog .primary')
     await wait(()=>one('dialog .success') && one('dialog details'))
     click('dialog .actions button')
-    click('nav button:nth-child(2)')
+    click('[data-page=drives]')
     await wait(()=>one('.driveRow'))
     click('nav button:first-child')
     click('.title .primary')
+    await wait(()=>one('.sourceGrid'))
+    if(document.querySelectorAll('.sourceCard').length!==4)throw Error('catalog')
+    const term=one('.sourceFind input')
+    term.value='deepseek'
+    term.dispatchEvent(new Event('input'))
+    if(document.querySelectorAll('.sourceCard').length!==1)throw Error('catalog filter')
+    term.value=''
+    term.dispatchEvent(new Event('input'))
+    for(const width of [1440,1024,768,360]) {
+      await window.webkit.messageHandlers.resize.postMessage(width)
+      await wait(()=>innerWidth===width)
+      if(document.documentElement.scrollWidth>width)throw Error('browse overflow '+width)
+    }
+    await window.webkit.messageHandlers.resize.postMessage(1440)
+    await wait(()=>innerWidth===1440)
+    click('.webSource')
+    one('dialog input').value='http://localhost/a'
+    click('dialog .primary')
+    if(!one('dialog .error').textContent)throw Error('link validation')
+    click('dialog .actions button')
+    click('.folderSource')
     await wait(()=>one('dialog details') && one('dialog .primary'))
     if(!one('dialog').innerText.includes('silver-pine'))throw Error('review')
     click('dialog .actions button:first-child')
     await wait(()=>!one('dialog[open]'))
     await new Promise(r=>setTimeout(r,150))
-    click('.title .primary')
+    click('.folderSource')
     await wait(()=>one('dialog[open] details') && one('dialog .primary'))
     click('dialog .primary')
     await wait(()=>one('dialog[open] details') && !one('dialog .primary'))
     click('dialog .actions button')
     await wait(()=>document.querySelectorAll('.tile').length===5 && !one('dialog[open]'))
-    click('nav button:nth-child(2)')
+    click('[data-page=drives]')
     click('main .actions .primary')
     await wait(()=>one('dialog .rename'))
     click('dialog .primary')
@@ -216,7 +324,7 @@ func smoke(_ host: Host) {
     await wait(()=>one('dialog[open] details') && !one('dialog .primary'))
     click('dialog .actions button')
     await wait(()=>one('.empty') && !one('dialog[open]'))
-    click('nav button:nth-child(2)')
+    click('[data-page=drives]')
     Array.from(document.querySelectorAll('.driveRow')).find(d=>d.innerText.includes('Travel')).querySelector('button').click()
     await wait(()=>one('.notice') && !one('dialog[open]'))
     click('.notice button:last-child')
@@ -253,12 +361,18 @@ func smoke(_ host: Host) {
         "click('.theme');click('.menu button:nth-child(3)');await new Promise(r=>setTimeout(r,250))"
       ) {
         snapshot("dark") {
-          check(flows) {
-            try? host.input.fileHandleForWriting.close()
-            host.process.waitUntilExit()
-            guard host.process.terminationStatus == 0 else { exit(4) }
-            print("Native gallery checks passed")
-            exit(0)
+          check(
+            "click('[data-page=sources]');await Promise.all(Array.from(document.images).map(i=>i.decode()))"
+          ) {
+            snapshot("browse") {
+              check("click('[data-page=models]');" + flows) {
+                try? host.input.fileHandleForWriting.close()
+                host.process.waitUntilExit()
+                guard host.process.terminationStatus == 0 else { exit(4) }
+                print("Native gallery checks passed")
+                exit(0)
+              }
+            }
           }
         }
       }

@@ -55,7 +55,7 @@ A file match confirms the bytes in that copy. It says nothing about whether a se
 
 ## 8. Save a new folder
 
-1. Click **Save a model**. In the macOS picker press **Command-Shift-G**, paste the full demo path ending in `Samples/silver-pine`, press **Return** and choose **Open**.
+1. Click **Save a model**. Browse opens the bundled catalog without a network request. Type `deepseek` to filter the cards locally. Clear the field and choose **Import folder**. In the macOS picker press **Command-Shift-G**, paste the full demo path ending in `Samples/silver-pine`, press **Return** and choose **Open**.
 2. Expand **Files and space**. Check the source, destination and two files.
 3. Try **Edit name**. Clear the name and click **Review** to see the inline message. Enter `silver-pine` and review again.
 4. Select **Save to Travel**. Wait for the receipt and click **Done**. Expect **109** models. Search for `silver-pine` to find it.

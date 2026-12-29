@@ -32,6 +32,7 @@ func document() throws -> String {
     \(try read("desktop/library.mjs"))
     \(try read("desktop/artwork.mjs"))
     \(try read("desktop/organize.mjs"))
+    \(try read("desktop/sources.mjs"))
     \(try read("desktop/gallery.mjs"))
     </script></body></html>
     """
@@ -123,6 +124,13 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     _ controller: WKUserContentController, didReceive message: WKScriptMessage,
     replyHandler: @escaping (Any?, String?) -> Void
   ) {
+    if busy, message.frameInfo.isMainFrame, let stop = message.body as? [String: String],
+      stop == ["op": "interrupt"], process.isRunning
+    {
+      kill(process.processIdentifier, SIGUSR1)
+      replyHandler(["result": true], nil)
+      return
+    }
     guard !busy, message.frameInfo.isMainFrame, var request = message.body as? [String: String],
       let op = request["op"], request["folder"] == nil
     else {
@@ -134,12 +142,16 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       replyHandler(["result": folder ?? ""], nil)
       return
     }
-    if ["register", "save", "create"].contains(op) {
+    if ["register", "save", "create", "discoverfolder"].contains(op) {
       guard let chosen = folder else {
         replyHandler(nil, "INVALID_INPUT")
         return
       }
       request["folder"] = chosen
+      if op == "discoverfolder" {
+        request["op"] = "discover"
+        folder = nil
+      }
     }
     if ["cancel", "approve", "list"].contains(op) { folder = nil }
     var payload: [String: Any] = request

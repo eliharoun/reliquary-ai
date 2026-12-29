@@ -2,5 +2,5 @@
 set -eu
 cd "$(dirname "$0")/.."
 cargo build --locked -p rlq-actions --example gallery --features https
-swiftc -module-cache-path target/swift-cache desktop/Host.swift -o target/debug/Reliquary
-exec target/debug/Reliquary
+swiftc -module-cache-path target/swift-cache desktop/Host.swift -o target/debug/ReliquaryGallery
+exec target/debug/ReliquaryGallery

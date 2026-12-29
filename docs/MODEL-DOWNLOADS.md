@@ -1,8 +1,25 @@
 # Download and store models on macOS
 
-Use Terminal to download from Hugging Face. The [gallery](../desktop/README.md) opens the same registered vaults for browsing, checking files and making backups. Keep the same private profile in both apps. This build is still under qualification. Keep another copy of anything irreplaceable.
+The [gallery](../desktop/README.md) and CLI share the same registered vaults. Keep the same private profile in both apps. This build is still under qualification. Keep another copy of anything irreplaceable.
 
-## Set up once
+## Use the gallery
+
+1. From the repository root, run `./desktop/run`. The first build may need to fetch dependencies. In **Drives**, select a vault or choose **Create a vault**. Check the destination and free space.
+2. Open **Browse** or **Save a model**. The four starter models and their artwork are bundled. Typing filters them on this Mac. Reopening Browse always returns to this catalog.
+3. Pick a starter such as **Qwen 2.5** or **DeepSeek R1 Distill** to request files for a pinned Hugging Face revision. The DeepSeek card uses an Unsloth conversion. For original weights, enter `deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B` and choose **Open repository**.
+4. Choose the desired file set. A GGUF selection includes all required shards. **Original Safetensors** can be much larger. **Entire repository** can include multiple copies in different formats.
+5. Choose **Review download**. Check the uploader, license, revision, selected files, estimated transfer and peak space. The drive must retain an additional 2 GiB. Choose **Download to** followed by the drive name to approve. Wait for the receipt and choose **Done** to return to **My models**. Run **Check files** and make a separate backup.
+
+### Discover other models
+
+- Type a model name and choose **Search Hugging Face** or press Return. You can also paste a public repository URL or an owner/model ID.
+- Choose **Browse online** with no search term. Switch between **Most downloaded** and **Recently updated** for up to 50 current repositories per request. Choose **View files** to inspect one. **Back to catalog** is local.
+- For another public file host, choose **Direct link**. Enter an HTTPS file URL without credentials or query parameters. Supply a trusted SHA-256 when available. Review contacts the host. A file link saves one file, so use a repository or local folder for models needing companions.
+- Choose **Import folder** for local files. Under **On this Mac**, choose Ollama, LM Studio or the Hugging Face cache to inspect a library before copying a model.
+
+Online actions use anonymous requests. Restricted repositories may require separate access through the publisher. The gallery does not send a saved token or execute downloaded files. `RELIQUARY_OFFLINE=1 ./desktop/run` disables online actions in the app. The bundled catalog, local folders and local library imports remain available.
+
+## Set up the CLI once
 
 Run these commands in the repository root. They build the CLI and show registered vaults.
 

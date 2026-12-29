@@ -166,5 +166,16 @@ with tempfile.TemporaryDirectory() as tmp:
             payload.read_bytes() == b"two" and not send("inspect", model=model)["issue"]
         )
         send("destroy", model=model, error="INVALID_INPUT")
+        from shrink import gguf
+        library = root / "Local"
+        folder = library / "publisher" / "repo"
+        folder.mkdir(parents=True)
+        example = gguf("sample", attention=True)
+        (folder / "model.gguf").write_bytes(example)
+        choices = send("discover", kind="lmstudio", folder=str(library))["candidates"]
+        assert len(choices) == 1 and choices[0]["folder"] == str(folder)
+        assert approve(send("import", index="0"))["model_id"]
+        assert (folder / "model.gguf").read_bytes() == example
+        send("import", index="0", error="PLAN_CHANGED")
         process.stdin.close()
         assert process.wait(timeout=5) == 0

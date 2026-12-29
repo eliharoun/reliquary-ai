@@ -99,3 +99,62 @@ export function filterModels(models, filters, organizer) {
     return true
   })
 }
+
+// Classify input locally. The worker revalidates every repository, revision and URL.
+export function sourceIntent(raw) {
+  const text = raw.trim()
+  // A pasted access token must never become a search term.
+  if (/\bhf_[a-z0-9]{20,}/i.test(text)) return null
+  const link = text.match(
+    /^(?:https:\/\/(?:huggingface\.co|hf\.co)\/)?([\w.-]+\/[\w.-]+)(?:\/(?:tree|resolve|blob)\/([\w.-]+)(?:\/([\w./-]+))?)?\/?(?:\?download=true)?$/,
+  )
+  if (link) {
+    const [, repo, revision = 'main', file] = link
+    if (
+      [...repo.split('/'), revision, ...(file ? file.split('/') : [])].some(
+        (s) => !s || s === '.' || s === '..',
+      )
+    )
+      return null
+    return { repo, revision, ...(file ? { file } : {}) }
+  }
+  if (/^https:\/\/[a-z0-9.-]+\/[^@%?#\\\s]+$/.test(text)) {
+    if (/^https:\/\/(?:huggingface\.co|hf\.co)\//.test(text)) return null
+    return { url: text }
+  }
+  const term = text.replace(/ +/g, '-')
+  return /^[\w.-]{1,128}$/.test(term) && term !== '.' && term !== '..' ? { term } : null
+}
+
+// Weights are estimates. The reviewed selection includes required companions.
+export function modelOptions(files) {
+  const groups = new Map()
+  let original = 0,
+    total = 0
+  const originals = []
+  for (const file of files) {
+    total += file.size
+    if (file.role !== 'weights') continue
+    if (file.path.endsWith('.safetensors')) {
+      original += file.size
+      originals.push(file.path)
+    }
+    if (!/\.gguf$/i.test(file.path)) continue
+    const name = file.path.replace(/-\d{5}-of-(\d{5})\.gguf$/i, ' · $1 GGUF')
+    if (!groups.has(name)) groups.set(name, { name, value: file.path, size: 0, paths: [] })
+    const option = groups.get(name)
+    option.size += file.size
+    option.paths.push(file.path)
+  }
+  const list = [...groups.values()].sort((a, b) => a.size - b.size)
+  if (original) list.push({ value: 'original', size: original, paths: originals })
+  list.push({ value: 'archive', size: total })
+  return list
+}
+
+// Never substitute a different model or the whole repository for a missing file.
+export function initialOption(options, file, preferred) {
+  if (file) return options.find((o) => o.paths?.includes(file))
+  const match = options.find((o) => o.value.toLowerCase().includes(preferred || 'q4_k_m'))
+  return match || (preferred ? undefined : options[0])
+}

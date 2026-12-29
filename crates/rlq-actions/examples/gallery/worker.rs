@@ -13,6 +13,37 @@ enum Request {
     List {
         drive: Option<String>,
     },
+    #[cfg(feature = "https")]
+    Browse {
+        order: String,
+    },
+    #[cfg(feature = "https")]
+    Search {
+        term: String,
+    },
+    #[cfg(feature = "https")]
+    Repository {
+        repo: String,
+        revision: String,
+    },
+    #[cfg(feature = "https")]
+    Hub {
+        repo: String,
+        revision: String,
+        variant: String,
+    },
+    #[cfg(feature = "https")]
+    Direct {
+        url: String,
+        sha256: Option<String>,
+    },
+    Discover {
+        kind: String,
+        folder: Option<String>,
+    },
+    Import {
+        index: String,
+    },
     Specs {
         model: String,
     },
@@ -56,6 +87,7 @@ struct Session {
     drives: Vec<ConnectedVault>,
     selected: Option<String>,
     review: Option<DesktopReview>,
+    candidates: Vec<LocalCandidate>,
 }
 impl Session {
     fn path(&self, id: &str) -> Result<PathBuf> {
@@ -100,7 +132,9 @@ impl Session {
                 _ => None,
             },
         };
-        let mut data = json!({"drives":rows});
+        let offline =
+            !cfg!(feature = "https") || env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1");
+        let mut data = json!({"offline":offline, "drives":rows});
         if let Some(id) = &self.selected {
             let inventory = || -> Result<Value> {
                 let cx = self.current()?;
@@ -113,16 +147,75 @@ impl Session {
                 )
             };
             data = match inventory() {
-                Ok(collection) => json!({"drives":rows,"collection":collection}),
-                Err(f) => json!({"drives":rows,"issue":f.status().1}),
+                Ok(collection) => {
+                    json!({"offline":offline, "drives":rows,"collection":collection})
+                }
+                Err(f) => {
+                    json!({"offline":offline, "drives":rows,"issue":f.status().1})
+                }
             };
         }
         Ok(data)
     }
+    fn present(&mut self, review: DesktopReview) -> Result<Value> {
+        let plan = json!(review.plan());
+        self.review = Some(review);
+        Ok(plan)
+    }
     fn handle(&mut self, req: Request) -> Result<Value> {
         let pending = self.review.take();
+        let candidates = std::mem::take(&mut self.candidates);
         let (cx, input) = match req {
             Request::List { drive } => return self.list(drive),
+            #[cfg(feature = "https")]
+            Request::Browse { order } => {
+                let recent = match order.as_str() {
+                    "downloads" => false,
+                    "recent" => true,
+                    _ => return Err(Fault::Invalid),
+                };
+                return Ok(json!(desktop_search(None, recent)?));
+            }
+            #[cfg(feature = "https")]
+            Request::Search { term } => return Ok(json!(desktop_search(Some(&term), false)?)),
+            #[cfg(feature = "https")]
+            Request::Repository { repo, revision } => return desktop_repository(&repo, &revision),
+            #[cfg(feature = "https")]
+            Request::Hub {
+                repo,
+                revision,
+                variant,
+            } => {
+                let review = DesktopReview::hub(self.current()?, repo, revision, variant)?;
+                return self.present(review);
+            }
+            #[cfg(feature = "https")]
+            Request::Direct { url, sha256 } => {
+                let review = DesktopReview::direct(self.current()?, url, sha256)?;
+                return self.present(review);
+            }
+            Request::Discover { kind, folder } => {
+                let vault = self
+                    .selected
+                    .as_deref()
+                    .map(|id| self.path(id))
+                    .transpose()?;
+                let found = discover_providers(
+                    &self.home,
+                    vault.as_deref(),
+                    Some(&kind),
+                    folder.as_deref(),
+                )?;
+                let response = json!(found);
+                self.candidates = found.candidates;
+                return Ok(response);
+            }
+            Request::Import { index } => {
+                let i: usize = index.parse().map_err(|_| Fault::Invalid)?;
+                let candidate = candidates.get(i).ok_or(Fault::Changed)?;
+                let review = DesktopReview::import_candidate(self.current()?, candidate)?;
+                return self.present(review);
+            }
             Request::Specs { model } => return self.current()?.desktop_specs(&model),
             Request::Organize { revision, change } => {
                 return self.current()?.organize(&revision, change);
@@ -188,10 +281,7 @@ impl Session {
                 return Ok(json!(self.current()?.verify_backup(Some(&model), &target)?));
             }
         };
-        let review = DesktopReview::prepare(cx, input)?;
-        let plan = json!(review.plan());
-        self.review = Some(review);
-        Ok(plan)
+        self.present(DesktopReview::prepare(cx, input)?)
     }
 }
 fn emit(value: &Value) -> io::Result<()> {
@@ -210,9 +300,14 @@ pub fn run() -> io::Result<()> {
         drives: vec![],
         selected: None,
         review: None,
+        candidates: Vec::new(),
     };
+    #[cfg(feature = "https")]
+    signal_hook::flag::register(signal_hook::consts::SIGUSR1, transfer_cancellation())?;
     let mut input = io::stdin().lock();
     loop {
+        #[cfg(feature = "https")]
+        transfer_cancellation().store(false, std::sync::atomic::Ordering::SeqCst);
         let mut line = Vec::new();
         if input.by_ref().take(65536).read_until(b'\n', &mut line)? == 0 {
             return Ok(());

@@ -30,6 +30,9 @@ tokio = {version="1",features=["rt","net","time"],optional=true}
 [features]
 https = ["dep:tokio", "rlq-source/https", "rlq-engine/gateway-http"]
 
+[target.'cfg(unix)'.dev-dependencies]
+signal-hook = "0.3"
+
 [dev-dependencies]
 tokio = {version="1",features=["net","rt","time"]}
 futures-util = {version="0.3",default-features=false,features=["std"]}

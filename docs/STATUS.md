@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.8 • Browse and save models on macOS · 28 December 2026
+
+The [gallery](../desktop/README.md) now opens a bundled catalog, with separate actions for searching Hugging Face and browsing current repositories. The [download walkthrough](MODEL-DOWNLOADS.md) covers file selection, review, direct links and local sources. See D525 and the test record below. Hardware qualification and all four acceptance gates remain pending.
+
 ## 3.8 • Model details and local organization · 28 December 2026
 
 The [macOS walkthrough](../desktop/WALKTHROUGH.md) covers local collections, favorites, combined filters and technical details. D520 records persistence and the display boundary. The gallery uses individual landscape covers and a custom AppKit Dock icon.
@@ -2302,3 +2306,11 @@ After ee4a5b5 the new gallery assertion caught a zero damaged-block count withou
 ### 1.7 Explain storage shortfalls and document verified model previews
 
 After 92e9683, a live public dry run gave exit 8 without the required and available byte counts. The updated CLI showed both counts and the deficit. After compiler cache cleanup and a rebuild, anonymous previews of Qwen chat, the pinned Unsloth DeepSeek R1 Distill Q4_K_M and SmolLM2 original all exited 0 separately on an empty temporary vault. They required 6,684,726,684, 6,684,765,884 and 3,308,013,068 free bytes respectively. No model weights downloaded or executed. The guide’s local save, check, copy and verification flow passed with a disposable payload and correctly reported shared storage. Seven Node tests, native gallery smoke, gallery worker, no-default MSVC actions and CLI Clippy passed. The earlier private TLS fixture passed real UTC scheduling, checkpoint gap and cancellation tests. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (380 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Hardware, live inference, usability and all stage gates remain pending.
+
+### 3.8 Browse and download public models from the macOS gallery
+
+After 2e351f2, Browse opens locally. Explicit search and online browsing use separate Hub requests. A native test exposed a race between cancel and the next search. Closing a review now waits for the worker. A pasted missing file requires an explicit new selection. The CLI language test timed out after Swift overwrote the case-insensitive reliquary filename. Renaming the host to ReliquaryGallery and rebuilding restored both CLI spellings.
+
+- Both native macOS smoke runs exited 0. Local tests covered filtering and widths from 360 to 1440 pixels, folder review, backup and repair. The loopback TLS run checked request order, both listing sorts, explicit search, back navigation, restricted entries, missing files, review cancellation, Hub and direct downloads into a disposable vault, and an LM Studio import. Worker tests checked offline refusal, changed metadata, stale approvals, interruption, sealed bytes and absent credentials. The rebuilt normal worker excludes fixture routing. Nine Node tests, Swift compilation with warnings denied and the local worker test exited 0.
+- Anonymous live metadata requests returned 50 results each for most downloaded, recently updated and DeepSeek search. Three initial plans reported insufficient space. After regenerating the Cargo debug build, all four pinned plans reached review with the reserve unchanged. Qwen 2.5, DeepSeek R1 Distill, Qwen Coder and SmolLM2 showed 1,117,336,935, 1,117,346,735, 1,117,337,103 and 272,503,171 download bytes respectively. Each was cancelled before transfer.
+- Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (380 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Hardware, real model transfers through the UI, manual accessibility and usability checks and all stage gates remain pending.

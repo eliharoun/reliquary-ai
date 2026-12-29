@@ -4,7 +4,7 @@ This development build saves local folders, checks signed archives and repairs r
 
 Start with [Download and store Qwen, DeepSeek and other public models](docs/MODEL-DOWNLOADS.md).
 
-On macOS, launch the [optional desktop gallery](desktop/README.md) with `./desktop/run`. Start with disposable copies. Saving, copying and repairing use real vault actions after review.
+On macOS, launch the [optional desktop gallery](desktop/README.md) with `./desktop/run`. Open **Browse** for the bundled catalog. **Search Hugging Face** looks up a name, and **Browse online** shows popular or recently updated repositories without requiring a query. Start with disposable copies. Saving, copying and repairing use real vault actions after review.
 
 Use `rlq vault list` to see remembered locations without selecting a vault.
 On Unix, `--vault` takes precedence over `RELIQUARY_VAULT`. With neither set,

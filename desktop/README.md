@@ -1,6 +1,6 @@
 # Reliquary-ai gallery for macOS
 
-From the repository root, run `./desktop/run` with Rust, Cargo and Apple's Swift compiler installed. The launcher builds the locked worker and AppKit host under `target/debug`. The first build may need cached crates or a package download. The running preview uses local assets, private pipes and offline actions. It opens no listening ports.
+From the repository root, run `./desktop/run` with Rust, Cargo and Apple's Swift compiler installed. The launcher builds the locked worker and AppKit host under `target/debug`. The first build may need cached crates or a package download. The running preview uses local assets and private pipes. It opens no listening ports. The host executable is named `ReliquaryGallery` to keep the `reliquary` CLI separate on case-insensitive volumes.
 
 **The preview can change real files after approval.** It reads registrations in the CLI's default home or the absolute physical path in `RELIQUARY_HOME`. Select drives in the window. The preview does not use the CLI's `--vault` flag or `RELIQUARY_VAULT` environment variable.
 
@@ -16,7 +16,10 @@ Use **Drives → Create a vault** to choose a parent folder and name a new vault
 - **My models** groups copies by content. Search by name or exact ID. Use Command-F to focus search, Escape to clear it or close a sheet and the sun or moon to switch appearance. Theme changes last until the window closes.
 - **Technical specifications** opens the saved manifest and reads the first supported weights header when available. It shows file sizes and recorded SHA-256 hashes, declared capabilities and available Safetensors or GGUF facts. The first 100 file entries are listed. Unknown values stay unknown. Run **Check files** for a full integrity check.
 - **Favorites** and **Collections** organize models across drives by content ID. Click the star to toggle a favorite. Choose **Add to collection** on a model to change its memberships. **Filters** combines file status, recorded copies and size with the current search, collection and favorites. The warning above the grid still refers to the entire drive.
-- **Save a model** opens the native folder picker. Review the archive name, paths, costs, personal files and selected contents. Editing the name requires a new plan. Cancel before approval or wait for the receipt after approving. Local writes have no mid-operation Stop control.
+- **Browse** or **Save a model** opens the bundled catalog. Typing stays local. **Search Hugging Face** submits a term. **Browse online** fetches the most downloaded or recently updated repositories. Selecting a card or opening a repository requests file metadata. See the [download walkthrough](../docs/MODEL-DOWNLOADS.md) for Qwen and DeepSeek.
+- **Direct link** accepts a public HTTPS file link and optional SHA-256. Review the source, size and available space. Downloading requires a separate approval. You can cancel an online transfer and review the same selection again. Set `RELIQUARY_OFFLINE=1` to disable online actions.
+- **On this Mac** offers local Ollama, LM Studio and Hugging Face cache discovery. Choose a library before scanning. Choose a candidate to review the copy.
+- **Import folder** opens the native folder picker. Review the archive name, paths, costs, personal files and selected contents. Editing the name requires a new plan. Cancel before approval or wait for the receipt after approving. Local writes have no mid-operation Stop control.
 - **Make a backup** requires an explicit destination. Review whether the action would create, verify, repair or reconcile. **Check both copies** separately reads both sides. The gallery treats remembered copies as unconfirmed. Only a current verification report can confirm independent storage.
 - **Check and repair** starts with read-only inspection. The report identifies missing, truncated, oversized or changed payload files. It displays three paths first, with up to 29 more under disclosure and a count for any remaining files. It also names problems with records, signatures, checksums, indexes or recovery data. If both indexes fail, the report explains why block counts are unknown. If the scan permits an in-place repair preview, review it separately. You can also select a donor and a different spare. Recovery requires a new copy at the destination. Check the result separately. Never use real data for fault tests.
 
@@ -26,7 +29,7 @@ The [design reference](../docs/ui/HANDOFF.md) supplies both palettes, covers and
 
 [Organization actions](../crates/rlq-actions/src/local/organizer.rs) write names and content IDs to a private, bounded `organizer.json` in the local profile through the filesystem writer. Revision checks reject stale edits. Refresh Drives if another window has changed the profile. These edits never modify a model or its recovery data. Removing a collection removes only the list.
 
-The [worker](../crates/rlq-actions/examples/gallery/worker.rs) accepts a closed set of JSON messages on standard input. Only the native picker supplies a folder to the worker. The [desktop review](../crates/rlq-actions/src/local/desktop.rs) holds the original plan in memory and consumes it on approval. No arbitrary commands, serialized approval plans, execution, network, model deletion or trust changes are available. The shared action implementation rechecks the plan and owns all product writes. Never use the worker as a public service.
+The [worker](../crates/rlq-actions/examples/gallery/worker.rs) accepts a closed set of JSON messages on standard input. Only the native picker supplies a folder to the worker. The [desktop review](../crates/rlq-actions/src/local/desktop.rs) holds the original plan in memory and consumes it on approval. The worker permits anonymous Hub metadata and reviewed Hub or direct HTTPS downloads through the shared source controls. WebKit has no network access. No arbitrary commands, serialized approval plans, model execution, model deletion or trust changes are available. The shared action implementation rechecks the plan and owns all product writes. Never use the worker as a public service.
 
 ## Local verification
 
@@ -37,6 +40,15 @@ cargo build --locked -p rlq-actions --example gallery --features https
 node --test tests/gallery.mjs
 python3 tests/gallery.py
 python3 tests/gallery-smoke.py "$(mktemp -d)/screens"
+```
+
+For the online UI test, use a disposable loopback TLS server. The test requires a fixture worker. Restore the ordinary worker before opening the test window.
+
+```sh
+cargo build --locked -p rlq-actions -p rlq-source --features rlq-actions/https,rlq-source/fixture-hub --example gallery &&
+  cp target/debug/examples/gallery target/fixture-gallery &&
+  cargo build --locked -p rlq-actions --features https --example gallery &&
+  python3 -B tests/gallery_sources.py --native
 ```
 
 The tests use temporary homes and vaults. The worker test deliberately damages one fixture. The UI smoke test exercises layout and workflows against local data. Physical drive independence, manual picker interaction, VoiceOver, human usability and non-macOS delivery remain unqualified.
