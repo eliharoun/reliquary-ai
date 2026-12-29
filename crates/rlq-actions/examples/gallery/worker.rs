@@ -70,6 +70,15 @@ enum Request {
     Reviewpack {
         index: Option<String>,
     },
+    Jobs {
+        offset: Option<String>,
+    },
+    Job {
+        plan: String,
+    },
+    Stopjob {
+        confirmation: String,
+    },
     Sourcehistory {},
     #[cfg(feature = "https")]
     Checksources {},
@@ -190,6 +199,7 @@ struct Session {
     drives: Vec<ConnectedVault>,
     selected: Option<String>,
     review: Option<DesktopReview>,
+    job: Option<(String, String, String)>,
     pack: Option<DesktopPack>,
     sealed: Vec<String>,
     chat_clear: Option<Plan>,
@@ -289,6 +299,7 @@ impl Session {
     }
     fn handle(&mut self, req: Request) -> Result<Value> {
         let pending = self.review.take();
+        let job = self.job.take();
         let _opened = self.pack.take();
         let chat = self.chat_clear.take();
         let candidates = std::mem::take(&mut self.candidates);
@@ -396,6 +407,38 @@ impl Session {
                     })
                     .transpose()?;
                 return self.present(pack.review(self.current()?, index)?);
+            }
+            Request::Jobs { offset } => {
+                let offset = offset
+                    .as_deref()
+                    .unwrap_or("0")
+                    .parse::<usize>()
+                    .map_err(|_| Fault::Invalid)?;
+                return Review::list_jobs(self.home.clone(), offset);
+            }
+            Request::Job { plan } => {
+                let status = Review::desktop_job(self.home.clone(), &plan)?;
+                let field = |name| {
+                    status
+                        .get(name)
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .ok_or(Fault::Damage)
+                };
+                self.job = Some((plan, field("caller")?, field("job_id")?));
+                return Ok(status);
+            }
+            Request::Stopjob { confirmation } => {
+                let (plan, caller, expected) = job.ok_or(Fault::Changed)?;
+                if confirmation != expected {
+                    return Err(Fault::Cancelled);
+                }
+                return Review::cancel_job(self.home.clone(), &plan, |current, id| {
+                    if current != caller || id != expected {
+                        return Err(Fault::Changed);
+                    }
+                    Ok(confirmation)
+                });
             }
             Request::Sourcehistory {} => return Ok(json!(history(&self.home)?.notices)),
             #[cfg(feature = "https")]
@@ -623,6 +666,7 @@ pub fn run() -> io::Result<()> {
         drives: vec![],
         selected: None,
         review: None,
+        job: None,
         pack: None,
         sealed: vec![],
         chat_clear: None,
@@ -646,6 +690,7 @@ pub fn run() -> io::Result<()> {
             Ok(request) => session.handle(request),
             Err(_) => {
                 session.review = None;
+                session.job = None;
                 session.pack = None;
                 session.chat_clear = None;
                 Err(Fault::Invalid)

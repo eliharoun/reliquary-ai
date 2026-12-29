@@ -93,6 +93,22 @@ files = [{{ path = "file.bin", size = {len(payload)}, sha256 = "{sha256(payload)
             repo.mkdir(parents=True)
             (repo / "model.gguf").write_bytes(gguf("sample", attention=True))
         else:
+            if "RLQ_JOB_SMOKE" in env:
+                from delegation import client, approve, wait_for_worker_exit
+
+                source = root / "job-source"
+                source.mkdir()
+                (source / "note").write_bytes(b"agent fixture")
+                job_env = dict(HOME=str(root), RELIQUARY_HOME=str(root / "home"),
+                               RELIQUARY_OFFLINE="1", NO_COLOR="1")
+                with client(job_env, root / "Travel", "--level", "save",
+                            "--add-from", source) as (call, _):
+                    plan = call("plan_add", {})["plan_id"]
+                    call("request_approval", dict(plan_id=plan))
+                    approve(job_env, plan, plan, 0)
+                    job = call("apply_plan", dict(plan_id=plan))
+                    assert call("cancel_job", job)["state"] == "cancelled"
+                    wait_for_worker_exit(root / "home", plan)
             history = root / "home" / "chat-history"
             history.mkdir(mode=0o700)
             saved = history / "chat-019246fc-8dd0-7a40-8c0e-b878580cd080.json"

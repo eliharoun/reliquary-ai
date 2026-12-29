@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.1 • Review and stop agent jobs from the macOS gallery · 29 December 2026
+
+D563 adds Drives → Agent jobs, documentation and a CI test. A same-vault second plan was refused once and passed on retry, cause unconfirmed. Separate disposable vaults now cover independent cancellation and completion, one or both drives disconnected, stale or forged requests and wrong confirmations. Three consecutive runs passed. Offline gallery tests and the rebuilt native app smoke with a required cancelled job passed. D559 checks passed locally. Hosted CI, hardware and gates remain pending.
+
 ## 4.1 • Verify the signed request before reporting or stopping agent jobs · 29 December 2026
 
 D562 fixes single-job status for disconnected drives and adds verified owner detail for the gallery. Two delegation runs covered disconnection, reconnection, copied profiles, missing or incorrect requests, quotas, replay and cancellation. Four focused tests including removal during confirmation, CLI Clippy and D559 workspace checks passed.

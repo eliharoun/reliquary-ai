@@ -324,6 +324,7 @@ func smoke(_ host: Host) {
     }
     return
   }
+  let requireJob = ProcessInfo.processInfo.environment["RLQ_JOB_SMOKE"] != nil
   let flows = """
     for(const width of [1440,1024,768,360]) {
         await window.webkit.messageHandlers.resize.postMessage(width)
@@ -537,6 +538,18 @@ func smoke(_ host: Host) {
     await review()
     if(!one('main').innerText.includes('New display name'))throw Error('name lost')
     click('[data-page=drives]')
+    click('.agentJobs')
+    await wait(()=>one('.jobsPage'))
+    if(\(requireJob) && !one('.jobDetails'))throw Error('missing cancelled job')
+    if(one('.jobDetails')){
+      click('.jobDetails')
+      await wait(()=>one('.jobInfo'))
+      if(!one('.jobInfo').innerText.includes('Cancelled')||one('.stopJob'))throw Error('job status')
+      click('.jobRefresh')
+      await wait(()=>one('.jobInfo'))
+    }
+    click('dialog .actions button')
+    await wait(()=>!one('dialog[open]'))
     click('.localData')
     click('dialog .danger')
     await wait(()=>one('dialog .confirmation') || window.smokeIssue)

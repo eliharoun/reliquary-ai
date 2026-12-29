@@ -171,6 +171,11 @@ async function request(op, fields = {}, text = w.working, edit) {
     }
     const reply = await window.webkit.messageHandlers.library.postMessage({ op, ...fields })
     if (reply.error) {
+      if (op === 'stopjob') {
+        sheet(w.stopUnavailable, el('p', '', w.stopUnavailableHint),
+          actions(close(), button(w.agentJobs, () => agentJobs())))
+        return
+      }
       if (operation?.packCount && reply.sealed?.length) {
         interruptedPack(reply, operation.packCount)
         return
@@ -368,7 +373,10 @@ function render() {
   if (page === 'sources') return sourcePage(title)
   if (page === 'drives' || !active) {
     title.append(button(w.refresh, () => reload(active?.id)))
-    main.append(button(w.localData, localData, 'link localData'))
+    main.append(el('div', 'sourceTools',
+      button(w.localData, localData, 'link localData'),
+      button(w.agentJobs, () => agentJobs(), 'link agentJobs'),
+    ))
     if (!active) main.append(el('h2', '', drives.length ? w.choose : w.where), el('p', '', w.first))
     for (const d of drives) {
       const row = el(

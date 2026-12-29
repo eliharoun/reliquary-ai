@@ -175,6 +175,38 @@
   "wait": "Keep the drives connected until this finishes.",
   "unfinished": "Unfinished operations",
   "history": "Check the drive first. Keep the original files and use the same profile when you retry.",
+  "agentJobs": "Agent jobs",
+  "jobsScope": "Jobs from this profile across connected vaults. Checking a job does not restart it.",
+  "jobsEmpty": "No verified jobs on this page.",
+  "jobsHidden": "Couldn’t verify {count} job records. Reconnect the original drives and refresh.",
+  "jobDetails": "View job",
+  "planID": "Plan ID",
+  "jobAction": "Action",
+  "jobCaller": "Caller",
+  "jobPhase": "Phase",
+  "jobTransferred": "Transferred",
+  "jobPlanned": "Planned bytes",
+  "jobEarlier": "Older jobs",
+  "jobLater": "Newer jobs",
+  "jobActions": {
+    "add": "Import folder", "check": "Check files", "copy": "Back up model",
+    "remove": "Move to Trash", "remove.now": "Delete permanently", "save": "Download model"
+  },
+  "jobStates": {
+    "preflight": "Preparing", "applying": "In progress", "succeeded": "Completed",
+    "cancelling": "Stopping", "cancelled": "Cancelled", "failed": "Failed",
+    "needs_review": "Needs review"
+  },
+  "jobPhases": {
+    "started": "Starting", "copying": "Transferring", "repairing": "Repairing",
+    "checking": "Checking", "sealing": "Sealing", "finished": "Finished"
+  },
+  "jobReview": "Check the vault and any unfinished work before starting another job.",
+  "stopJob": "Stop job",
+  "stopJobHint": "Check the caller and plan. Stopping cannot undo completed work. Once sealing begins, let it finish.",
+  "typeStopJob": "Enter the full job ID to stop this job",
+  "stopUnavailable": "Couldn’t confirm the stop",
+  "stopUnavailableHint": "The job may have finished or started sealing. Reconnect the original vault and check its current status.",
   "jobID": "Job ID",
   "work_staging": "Unverified temporary files",
   "work_copy": "Interrupted backup",
