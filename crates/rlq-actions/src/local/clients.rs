@@ -70,9 +70,15 @@ fn mcp_installer_review() {
 }
 
 impl Client {
-    /// The returned preview contains no credential. The caller cannot select a
-    /// URL or an executable. Usable context remains subject to live qualification.
-    pub fn routing(self, slug: &str, port: u16, context: u64) -> Result<Value> {
+    fn endpoint(self, port: u16) -> String {
+        let suffix = match self {
+            Self::Codex => "/v1/",
+            Self::ClaudeCode => "",
+        };
+        format!("http://127.0.0.1:{port}{suffix}")
+    }
+
+    fn check_route(slug: &str, port: u16, context: u64) -> Result<()> {
         if port == 0
             || context == 0
             || slug.is_empty()
@@ -81,14 +87,21 @@ impl Client {
         {
             return Err(Fault::Invalid);
         }
-        let origin = format!("http://127.0.0.1:{port}");
+        Ok(())
+    }
+
+    /// The returned preview contains no credential. The caller cannot select a
+    /// URL or an executable. Usable context remains subject to live qualification.
+    pub fn routing(self, slug: &str, port: u16, context: u64) -> Result<Value> {
+        Self::check_route(slug, port, context)?;
+        let origin = self.endpoint(port);
         let (program, args, env, key) = match self {
             Self::Codex => {
                 let mut args = vec!["-m".to_owned(), slug.to_owned()];
                 for setting in [
                     "model_provider=\"reliquary\"".to_owned(),
                     "model_providers.reliquary.name=\"Reliquary AI\"".to_owned(),
-                    format!("model_providers.reliquary.base_url=\"{origin}/v1/\""),
+                    format!("model_providers.reliquary.base_url=\"{origin}\""),
                     "model_providers.reliquary.wire_api=\"responses\"".into(),
                     "model_providers.reliquary.env_key=\"RELIQUARY_API_KEY\"".into(),
                 ] {
@@ -152,6 +165,60 @@ impl Client {
     }
 }
 impl Context {
+    // A preview is only a snapshot. Do not combine one inspection with a
+    // different vault generation, renamed model or newly configured port.
+    fn checked_routing<T>(
+        &self,
+        selector: &str,
+        override_port: Option<u16>,
+        preview: impl FnOnce(&Model, u16) -> Result<T>,
+    ) -> Result<T> {
+        let profile = Profile::capture(self)?;
+        let binding = profile.binding(self)?;
+        let generation = self.open()?.generation(&self.vault)?;
+        let port = self.gateway_port(override_port)?;
+        let (_, dir, model) = self.resolve(selector)?;
+        let result = preview(&model, port)?;
+        if self.resolve(selector)?.2 != model || self.gateway_port(override_port)? != port {
+            return Err(Fault::Changed);
+        }
+        dir.verify()?;
+        generation.verify().map_err(|_| Fault::Changed)?;
+        profile.verify(self, &binding)?;
+        Ok(result)
+    }
+
+    /// The gallery receives only the endpoints for the inspected weights.
+    /// No process arguments, environment, credentials or launch authority.
+    pub fn desktop_client_check(
+        &self,
+        id: &str,
+        context: Option<u64>,
+        key: Option<&str>,
+        pin: Option<&str>,
+    ) -> Result<(RunCheck, Option<Value>)> {
+        if !self.offline_desktop() {
+            return Err(Fault::Restricted);
+        }
+        records::id(id).map_err(|_| Fault::Invalid)?;
+        self.checked_routing(id, None, |model, port| {
+            let report = self.desktop_run_check(id, context, key, pin)?;
+            let Some(inputs) = &report.inputs else {
+                return Ok((report, None));
+            };
+            let tokens = u64::from(inputs.context);
+            Client::check_route(&model.name, port, tokens)?;
+            let preview = json!({
+                "model_id":model.id, "inputs_sha256":inputs.inputs_sha256,
+                "context":tokens, "port":port, "context_warning":tokens < 64000,
+                "codex":Client::Codex.endpoint(port),
+                "claude_code":Client::ClaudeCode.endpoint(port),
+                "execution":false, "proven":false
+            });
+            Ok((report, Some(preview)))
+        })
+    }
+
     pub fn serve_preview(
         &self,
         selector: &str,
@@ -159,19 +226,20 @@ impl Context {
         port: Option<u16>,
         context: Option<u64>,
     ) -> Result<Value> {
-        let port = self.gateway_port(port)?;
-        let report = self.run_check(selector, context)?;
-        let model = self.resolve(&report.model_id)?.2;
-        let fit = self.fit(Some(&model.id), None, context)?;
-        let context = fit
-            .estimates
-            .iter()
-            .filter_map(|e| e.estimate.as_ref().map(|f| f.context))
-            .min()
-            .ok_or(Fault::Unsupported)?;
-        Ok(
-            json!({"routing":client.routing(&model.name,port,context)?,"inspection":report,"estimated_context":context}),
-        )
+        self.checked_routing(selector, port, |model, port| {
+            let report = self.run_check(&model.id, context)?;
+            if report.model_id != model.id {
+                return Err(Fault::Changed);
+            }
+            let context = match &report.inputs {
+                Some(inputs) => u64::from(inputs.context),
+                None => self.fit(Some(&model.id), None, context)?
+                    .estimates.iter()
+                    .filter_map(|e| e.estimate.as_ref().map(|f| f.context))
+                    .min().ok_or(Fault::Unsupported)?,
+            };
+            Ok(json!({"routing":client.routing(&model.name,port,context)?,"inspection":report,"estimated_context":context}))
+        })
     }
 }
 #[test]

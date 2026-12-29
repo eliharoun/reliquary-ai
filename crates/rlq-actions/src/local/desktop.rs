@@ -1177,6 +1177,10 @@ fn desktop_run_check_requires_exact_offline_selection_and_is_read_only() -> Resu
     online.offline = false;
     for invalid in [&cli, &online] {
         assert!(matches!(
+            invalid.desktop_client_check(&id, None, None, None),
+            Err(Fault::Restricted)
+        ));
+        assert!(matches!(
             invalid.desktop_run_check(&id, None, None, None),
             Err(Fault::Restricted)
         ));
@@ -1217,7 +1221,8 @@ fn desktop_run_check_requires_exact_offline_selection_and_is_read_only() -> Resu
     let expected =
         serde_json::to_value(cli.run_check("sample", None)?).map_err(|_| Fault::Invalid)?;
     for (key, version) in [(None, None), (Some(key), None), (Some(key), Some(pin))] {
-        let row = cx.desktop_run_check(&id, Some(2048), key, version)?;
+        let (row, preview) = cx.desktop_client_check(&id, Some(2048), key, version)?;
+        assert!(preview.is_none());
         assert_eq!(row.model_id, id);
         assert!(matches!(row.status, RunStatus::ArchiveOnly));
         assert!(!row.execution && !row.history && row.runtime.is_none());

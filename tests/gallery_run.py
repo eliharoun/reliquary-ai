@@ -114,18 +114,41 @@ def exercise(root, runtime=False):
             assert snapshot() == before
             return reply.get("result")
 
-        def review(**options):
-            args = ["run", model, "--no-history", "--dry-run"]
+        def review(*, selected=model, port=8642, **options):
+            args = ["run", selected, "--no-history", "--dry-run"]
             for field, flag in (("context", "--context"), ("key", "--verify-key"), ("version", "--engine-version")):
                 if field in options:
                     args += [flag, str(options[field])]
             before = snapshot()
             expected = cli(vault, *args)
             assert snapshot() == before
-            request = dict(fields, **options)
+            request = dict(drive=drive, model=selected, **options)
             result = send("runcheck", **request)
-            assert result == dict(vault_id=drive, report=expected)
-            assert expected["model_id"] == model and not expected["execution"] and not expected["history"]
+            response = dict(vault_id=drive, report=expected)
+            assert expected["model_id"] == selected and not expected["execution"] and not expected["history"]
+            if "inputs" in expected:
+                inputs = expected["inputs"]
+                context = inputs["context"]
+                origin = f"http://127.0.0.1:{port}"
+                preview = dict(model_id=selected, inputs_sha256=inputs["inputs_sha256"],
+                               context=context, port=port, codex=origin + "/v1/", claude_code=origin,
+                               context_warning=context < 64000, execution=False, proven=False)
+                response["client_preview"] = preview
+                for client in ("codex", "claude-code"):
+                    serve = cli(vault, "serve", selected, "--for", client, "--context", str(context), "--dry-run")
+                    assert snapshot() == before
+                    assert serve["inspection"]["model_id"] == selected and serve["inspection"]["inputs"] == inputs
+                    assert serve["estimated_context"] == context
+                    route = serve["routing"]
+                    for flag in ("context_warning", "execution", "proven"):
+                        assert route[flag] is preview[flag] is result["client_preview"][flag]
+                    if client == "codex":
+                        setting = f'model_providers.reliquary.base_url="{preview["codex"]}"'
+                        assert setting in route["arguments"]
+                    else:
+                        assert route["child_environment"]["ANTHROPIC_BASE_URL"] == preview["claude_code"]
+                        assert route["child_environment"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == str(context)
+            assert result == response
             if "key" in request:
                 request["signer"] = sha(b64decode(request["key"].split(":")[1]))
             subprocess.run(["node", "--input-type=module", "-e", """
@@ -144,6 +167,7 @@ def exercise(root, runtime=False):
                         dict(key=None), dict(version=None), dict(version="v1.9.0"),
                         dict(key=key, version="latest"), dict(key=key, version="v1.9.0-beta"),
                         dict(history="true"), dict(execution="true"), dict(engine="ollama"),
+                        dict(port=9123), dict(client_preview={}),
                         dict(prompt="hello"), dict(folder=str(vault))):
             send("runcheck", error="INVALID_INPUT", **dict(fields, **invalid))
         for bad in ("", "bad", key + " "):
@@ -186,8 +210,7 @@ def exercise(root, runtime=False):
             send("runcheck", **fields, context=4097, error="INVALID_INPUT")
             send("runcheck", **fields, key=OTHER, error="IDENTITY_UNCONFIRMED")
             assert review() == base  # verification keys never persist
-            local_report = send("runcheck", drive=drive, model=local_id, key=key)["report"]
-            assert local_report == cli(vault, "run", local_id, "--verify-key", key, "--no-history", "--dry-run")
+            local_report = review(selected=local_id, key=key)
             assert local_report["status"] == "runtime_checks_pending"
             assert local_report["inputs"]["inputs_sha256"] != base["inputs"]["inputs_sha256"]
             assert local_report["runtime"] == current
@@ -219,6 +242,19 @@ def exercise(root, runtime=False):
             send("save", **choice, mode="chat", error="INVALID_INPUT")
             assert send("save", **choice)["input"]["kind"] == "folder"
             send("cancel")
+            # An approved profile change must be reflected by the same live
+            # worker. Neither preview may open a listener or alter the files.
+            (chat / "second.gguf").unlink()
+            weights.write_bytes(gguf(layers=1, limit=64000))
+            chat_id = cli(vault, "add", chat, "--source", "folder-chat", "--yes")["model_id"]
+            assert review(selected=chat_id, context=63999)["inputs"]["context"] == 63999
+            long_context = review(selected=chat_id, context=64000)
+            assert long_context["inputs"]["context"] == 64000
+            cli(vault, "settings", "set", "port", "9123", "--yes")
+            assert review(selected=chat_id, port=9123, context=64000) == long_context
+            assert review(port=9123) == base
+            cli(vault, "settings", "set", "port", "default", "--yes")
+            assert review(selected=chat_id, context=512)["inputs"]["context"] == 512
             cli(vault, "settings", "set", "history", "on", "--yes")
             assert cli(vault, "run", model, "--dry-run")["history"]
             assert review() == base

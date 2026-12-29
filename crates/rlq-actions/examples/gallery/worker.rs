@@ -762,14 +762,19 @@ impl Session {
                 key,
                 version,
             } => {
-                let report = self
+                let (report, preview) = self
                     .active_model_context(&drive, &model)?
-                    .desktop_run_check(&model, context, key.as_deref(), version.as_deref())?;
+                    .desktop_client_check(&model, context, key.as_deref(), version.as_deref())?;
                 self.connected_context(&drive)?;
                 if report.model_id != model || report.execution || report.history {
                     return Err(Fault::Changed);
                 }
-                return Ok(json!({"vault_id":drive,"report":report}));
+                return Ok(match preview {
+                    Some(routes) => {
+                        json!({"vault_id":drive,"report":report,"client_preview":routes})
+                    }
+                    None => json!({"vault_id":drive,"report":report}),
+                });
             }
             Request::Providercheck {
                 drive,

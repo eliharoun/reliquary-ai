@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.3 • Preview local client connections in the Mac gallery · 29 December 2026
+
+D648 updates shared actions, gallery worker, readiness view, English labels, integration guide and regression tests. Removed unchecked indexing identified by Clippy. Workspace passed 526 with 56 ignored. All 66 Node tests passed. Default and custom gateway ports, fit, signed fixture preview parity, 63999 and 64000 token warnings, native Mac window, bundle build and approval tamper tests passed. Formatting, Clippy, dependency, policy, schema, language and diff checks exited 0. Production serving and qualification of both clients with loaded models remain pending.
+
 ## 3.5 • Retire failed runtimes before routing fresh work · 29 December 2026
 
 D647 updates the scheduler, pool, tests and runtime notes. The failing stream regression first observed data after a broken pipe. Both JSON and events now terminate and keep the reservation through delivery. All 26 explicit loopback checks passed locally including rekey, restart without replay and uncertain stop retry. Workspace passed 526 with 56 ignored. Six pool tests, formatting, Clippy, policy, schema, language, dependency and diff checks exited 0. Intel CI and production runtime qualification remain pending.
@@ -1321,7 +1325,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-### Engineering review through D647
+### Engineering review through D648
 
 All four acceptance gates remain open. The following describes the local development branch. See [ordered tasks](BUILD.md) and [qualification cases](ACCEPTANCE.md) for the full requirements.
 
@@ -1330,7 +1334,7 @@ All four acceptance gates remain open. The following describes the local develop
 | 1 • Safe vault | Browse, download, resume, verify, back up and recover models. The Mac gallery handles interrupted changes and recovery records. | Rehearse a clean install and independent recovery on separate drives, including interrupted writes and fault trials on the supported systems. |
 | 2 • Run offline | Check memory, inspect signed runtimes and review offline readiness. The Mac gallery supports verified Ollama imports, load, chat and unload. A matching inventory check can lead to a separate confirmation without repeating folder selection. | Verify a representative open-weight chat model. Obtain independently approved runtime material for bundled generation, then verify offline operation and recovery on each target. |
 | 3 • Simpler use | Plan storage, rule out impossible GGUF sizes, manage packs and transfer settings, inspect conversion tools, [review offline sizing](guides/PLANNING.md#review-offline-sizing) and check candidate outputs. The CLI and Mac gallery compare signed calibrated children and can [review a separate conversion](guides/PLANNING.md#review-an-offline-conversion). A disposable Mac worker exercises signed storage, exact reuse, Undo and restore with a synthetic output. A [two-client trial](RUNTIME.md#queue-a-second-client-against-a-different-model) switches generated models through the scheduler and a private Ollama test adapter. | Verify the Mac sizing process with an independently approved release. Add native conversion consent in the Mac gallery. Exercise the [supervised writer](EXTENSIONS.md#supervised-quantizer-writer-on-macos) with an independently qualified release. Verify live approval, conversion, measured fit and sealing. Exercise live switching, sustained transfers, sleep and clock changes, accessibility and five independent usability sessions. |
-| 4 • Agents | Inspect and stop jobs, review provider metadata, ask a loaded local model, save pinned helper candidates and [review signed helper evaluations](guides/INTEGRATIONS.md#review-signed-helper-evaluations) and preview comparisons. | Finish live routing and approved helper and comparison runs. Demonstrate both clients with loaded providers and pass the 100-case CPU evaluation three consecutive times. |
+| 4 • Agents | [Preview local client connections](guides/INTEGRATIONS.md#preview-local-client-connections) in the Mac gallery and CLI, inspect and stop jobs, review provider metadata, ask a loaded local model, save pinned helper candidates and [review signed helper evaluations](guides/INTEGRATIONS.md#review-signed-helper-evaluations) and preview comparisons. | Finish live routing and approved helper and comparison runs. Demonstrate both clients with loaded providers and pass the 100-case CPU evaluation three consecutive times. |
 
 The [live Ollama trial](RUNTIME.md#live-ollama-smoke-test-on-apple-silicon) passed with a generated two-layer model, the installed signed provider, the CLI and the native Mac gallery. It used a disposable vault and no external downloads. Chrome also used the same loaded tag with history disabled and with an explicitly approved local save. The CLI and gallery each returned a structured answer with inventory disabled and retained the 512-token context. The native window also showed the read-only inspection list with a scripted service. Next run the provider workflow on representative open weights. Real-world language quality and bundled offline generation require separate evidence.
 

@@ -1024,6 +1024,10 @@ func smoke(_ host: Host) {
         click('.runSubmit')
         await wait(()=>one('.runResults'))
         const report=one('.runResults').textContent
+        const routes=one('.runResults .clientPreview')?.textContent
+        if(!routes?.includes('http://127.0.0.1:8642/v1/') || !routes.includes('Claude Code') ||
+           !routes.includes('Codex') || one('.clientPreview a'))
+          throw Error('missing or actionable client preview')
         if(one('.reviewDiagnostic')||!report.includes(modelID)||one('dialog').textContent.includes(publicKey))
           throw Error('incorrect signed report identity')
         if(expected){

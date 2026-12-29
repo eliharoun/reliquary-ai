@@ -244,6 +244,19 @@ For Claude Code, run `rlq mcp --install claude-code --vault /absolute/test/vault
 
 Isolated registration tests covered Claude Code 2.1.358, earlier Claude Code 2.1.153 and Codex 0.138.0 on Apple Silicon. The installer edits the settings directly without starting the client. It reports the tested version and cannot establish which version you run. The installed Codex app-server and Claude Code 2.1.358 also exercised read-only planning and separately approved local folder imports in disposable profiles. These tests used scripted inputs and a test terminal. The installer always registers look access.
 
+### Preview local client connections
+
+In the Mac app, open a model and choose **Check offline chat readiness**.
+When the check can select chat weights and a context window, the results
+show the proposed local addresses for Codex and Claude Code. Both use the
+gateway port in your settings. A warning appears below 64,000 tokens because
+client instructions and conversation history also use that space.
+
+You can review these addresses even if the runtime is missing. The preview
+does not open a port, contact a client, create a key or change settings.
+Repeat the check after changing the port or model. Live serving remains
+unavailable.
+
 For Claude Code, `rlq serve MODEL --for claude-code --dry-run` previews a text-only session with tools, MCP configuration and slash commands disabled. The isolated 2.1.358 and 2.1.153 clients received synthetic streamed answers through the local gateway. It discards the additional environment message sent by 2.1.358 in a single print request. The main prompt can still contain client instructions and local information. The text adapter checks the streamed reply against the requested model and token limit. Tool events, extra fields or incomplete streams interrupt the reply. Any text already displayed may be partial. Actual generation and interactive tool use remain unverified. This preview never launches a client or creates a credential.
 
 Use `rlq serve MODEL --for codex --dry-run` to inspect the Codex routing arguments. An isolated Codex 0.138.0 client received a single synthetic streamed answer with a read-only sandbox and a disposable profile. The text adapter strips the three remaining built-in tool definitions and rejects tool calls. The client can include its instructions and working directory in the local prompt. Never treat the preview as proof of client isolation or model compatibility.

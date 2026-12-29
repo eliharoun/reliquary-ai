@@ -50,6 +50,16 @@ export function drillRuntimeMatches(report, fields) {
     })
 }
 
+function validClientPreview(preview, model, inputs) {
+  if (!preview || !inputs || Object.keys(preview).length !== 9 ||
+    !Number.isInteger(preview.port) || preview.port < 1 || preview.port > 65535) return false
+  const origin = 'http://127.0.0.1:' + preview.port
+  return preview.model_id === model && preview.inputs_sha256 === inputs.inputs_sha256 &&
+    preview.context === inputs.context && preview.context_warning === (inputs.context < 64000) &&
+    preview.codex === origin + '/v1/' && preview.claude_code === origin &&
+    preview.execution === false && preview.proven === false
+}
+
 export function runMatches(result, {drive, model, context, key, version, signer}) {
   const row = result?.report
   const count = n => Number.isSafeInteger(n) && n >= 0
@@ -59,11 +69,12 @@ export function runMatches(result, {drive, model, context, key, version, signer}
     (context !== undefined && (!count(context) || !context)) || (version && !key)) return false
   const {status, inputs, runtime:r, drive_read:read} = row
   if (['archive_only','incomplete','too_large','unsupported'].includes(status))
-    return !('inputs' in row || 'runtime' in row || 'drive_read' in row)
+    return !('inputs' in row || 'runtime' in row || 'drive_read' in row || 'client_preview' in result)
   if (!['missing_runtime','runtime_checks_pending'].includes(status) ||
     !inputs || ![inputs.context, inputs.weight_files, inputs.weight_bytes].every(n => count(n) && n > 0) ||
     (context !== undefined && context !== inputs.context) || !digest(inputs.inputs_sha256) ||
     !digest(inputs.template_sha256)) return false
+  if ('client_preview' in result && !validClientPreview(result.client_preview, model, inputs)) return false
   if (status === 'missing_runtime') {
     if ('runtime' in row) return false
   } else {
@@ -219,12 +230,13 @@ function runCheckForm(model) {
     const selection = {...fields, context, signer:response.signer}
     if (active !== drive || !runMatches(data, selection))
       return problem('CHECK_INCOMPLETE')
-    showRunCheck(drive, model, data.report, selection, show)
+    showRunCheck(drive, model, data, selection, show)
   }
   show()
 }
 
-function showRunCheck(drive, model, row, fields, edit) {
+function showRunCheck(drive, model, data, fields, edit) {
+  const {report:row, client_preview:preview} = data
   const {runtime:r, inputs, drive_read:read, status} = row
   const section = el('div', 'runResults',
     el('strong', 'runStatus', w['drill_' + status]), modelInfo(model),
@@ -261,7 +273,12 @@ function showRunCheck(drive, model, row, fields, edit) {
       !r ? el('p', 'muted', w.runCostUnknown) : null,
       read.same_volume ? warning(w.runSameVolume) : null,
       read.local_shortfall_bytes ? fact(w.shortfall, bytes(read.local_shortfall_bytes)) : null) : null))
-  const diagnostic = model.confirmed === true && diagnosticFields({vault_id:drive.id,report:row}, fields)
+  if (preview) section.append(el('section', 'workItem clientPreview',
+    el('h3', '', w.clientPreview),
+    el('p', 'muted', w.clientPreviewScope),
+    fact(w.clientCodex, preview.codex), fact(w.clientClaude, preview.claude_code),
+    preview.context_warning ? warning(w.clientShortContext) : null))
+  const diagnostic = model.confirmed === true && diagnosticFields(data, fields)
   if (diagnostic) {
     const review = button(w.reviewDiagnostic, async () => {
       if (busy || !dialog.open || !review.isConnected) return
@@ -275,7 +292,7 @@ function showRunCheck(drive, model, row, fields, edit) {
       sheet(w.reviewDiagnostic, status, actions(stop))
       const receipt = await request('diagnostic', diagnostic, null)
       if (receipt === false && active === drive)
-        return showRunCheck(drive, model, row, fields, edit)
+        return showRunCheck(drive, model, data, fields, edit)
       if (active !== drive || !diagnosticReceiptMatches(receipt, diagnostic)) {
         const error = el('p', 'error diagnosticUncertain', w.diagnosticUncertain)
         error.role = 'alert'

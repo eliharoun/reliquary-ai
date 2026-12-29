@@ -1409,6 +1409,40 @@ test('offline readiness only displays results for the selected model, context an
 import { qualificationNotes, drillRuntimeMatches } from '../desktop/run-check.mjs'
 import { diagnosticFields, diagnosticReceiptMatches } from '../desktop/run-check.mjs'
 
+function clientPreview({model_id, inputs}, port = 8642) {
+  const origin = 'http://127.0.0.1:' + port
+  return {model_id, inputs_sha256:inputs.inputs_sha256, context:inputs.context, port,
+    codex:origin + '/v1/', claude_code:origin, context_warning:inputs.context < 64000,
+    execution:false, proven:false}
+}
+
+test('client preview binds both loopback routes to one offline check and port', () => {
+  const drive = '0193a000-1111-7000-8000-1111ccdd1234'
+  const model = '0193a000-1111-7000-8000-2222ccdd1234'
+  for (const context of [63999,64000]) {
+    const inputs = {context,weight_files:1,weight_bytes:800,inputs_sha256:'a'.repeat(64),template_sha256:'b'.repeat(64)}
+    const report = {model_id:model,status:'missing_runtime',execution:false,history:false,inputs}
+    const valid = client_preview => runMatches({vault_id:drive,report,client_preview},{drive,model,context})
+    const preview = clientPreview(report)
+    for (const port of [1,8642,18777,65535]) assert.ok(valid(clientPreview(report,port)))
+    for (const port of [0,-1,1.5,'8642',true,65536]) assert.equal(valid(clientPreview(report,port)),false)
+    for (const value of [null,undefined,[],false]) assert.equal(valid(value),false)
+    for (const key of Object.keys(preview)) {
+      const broken = {...preview}
+      delete broken[key]
+      assert.equal(valid(broken),false,key)
+    }
+    for (const change of [{execution:true},{proven:true},{model_id:drive},{inputs_sha256:inputs.template_sha256},
+      {port:18777},{context:context+1},{context_warning:!preview.context_warning},{context_warning:0},
+      {credential:'unexpected'},{codex:preview.claude_code + '/v1'},{claude_code:preview.codex},
+      {codex:'http://127.0.0.1:8642@other/v1/'},{claude_code:'http://localhost:8642'},
+      {codex:'http://127.0.0.1:18777/v1/'},{claude_code:preview.claude_code + '?redirect'}])
+      assert.equal(valid({...preview,...change}),false,JSON.stringify(change))
+    const archive = {model_id:model,status:'archive_only',execution:false,history:false}
+    assert.equal(runMatches({vault_id:drive,report:archive,client_preview:preview},{drive,model}),false)
+  }
+})
+
 test('native diagnostic review forwards only the exact matched offline selection', () => {
   const drive = '0193a000-1111-7000-8000-1111ccdd1234'
   const model = '0193a000-1111-7000-8000-2222ccdd1234'
@@ -1425,6 +1459,9 @@ test('native diagnostic review forwards only the exact matched offline selection
     diagnosticFields({vault_id:drive,report:{...report,...changes}}, selection)
   assert.deepEqual(check({}, {...fields,hash:'ignored',record:true,approval:true}),
     {drive,model,key,version,context:'512',inputs:inputs.inputs_sha256,manifest:runtime.manifest_sha256})
+  const client_preview = clientPreview(report)
+  assert.deepEqual(diagnosticFields({vault_id:drive,report,client_preview}, fields), check({}))
+  assert.equal(diagnosticFields({vault_id:drive,report,client_preview:{...client_preview,execution:true}}, fields),null)
   for (const change of [{target:'linux-arm64-cpu'},{pinned:false},{qualification:'unqualified'},
       {qualification:'mismatch'},{local_space_sufficient:false},{cache_space_sufficient:false},
       {cache_verified:false,cache_copy_bytes:100,cache_peak_bytes:150},{launch_authorized:true}])
