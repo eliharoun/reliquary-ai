@@ -2395,7 +2395,42 @@ impl Proof {
 }
 fn verify_export_parent(parent: &Directory, path: &std::path::Path) -> Result<()> {
     parent.require_local_write()?;
+    parent.require_restore_location(path.file_name().and_then(|name| name.to_str()).ok_or(BAD)?)?;
     ensure(Directory::absolute(path.parent().ok_or(BAD)?)?.identity() == parent.identity())
+}
+
+// Recheck the named parent before each 8 MiB of a large export, even
+// when a single index or untrusted suffix spans many write buffers.
+fn export_progress<'a>(
+    parent: &'a Directory,
+    path: &'a std::path::Path,
+) -> impl FnMut(u64) -> Result<()> + 'a {
+    let mut remaining = 0;
+    move |bytes| {
+        if bytes > remaining {
+            verify_export_parent(parent, path)?;
+            remaining = 8 * 1024 * 1024;
+        }
+        remaining = remaining.checked_sub(bytes).ok_or(BAD)?;
+        Ok(())
+    }
+}
+
+#[test]
+fn export_rechecks_ancestors_when_a_single_member_crosses_the_limit() -> Result<()> {
+    let root = std::env::temp_dir()
+        .canonicalize()?
+        .join(Uuid::now_v7().to_string());
+    std::fs::create_dir(&root)?;
+    let parent = Directory::absolute(&root)?.mkdir("parent")?;
+    let path = root.join("parent/export");
+    let mut progress = export_progress(&parent, &path);
+    progress(8 * 1024 * 1024)?;
+    std::fs::create_dir(root.join(".reliquary"))?;
+    assert!(progress(1).is_err());
+    assert!(parent.entries()?.is_empty());
+    std::fs::remove_dir_all(root)?;
+    Ok(())
 }
 
 mod evidence;

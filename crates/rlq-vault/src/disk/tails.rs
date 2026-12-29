@@ -27,6 +27,7 @@ fn stream(
     stamp: Stamp,
     offset: u64,
     mut sink: Option<crate::fsx::Incoming>,
+    mut progress: impl FnMut(u64) -> Result<()>,
 ) -> Result<String> {
     let mut source = dir.read_path(path)?;
     ensure(Stamp::read(&source)? == stamp)?;
@@ -41,6 +42,7 @@ fn stream(
         source.read_exact(bytes)?;
         hash.update(&*bytes);
         if let Some(out) = sink.as_mut() {
+            progress(n)?;
             out.append(pos, bytes)?;
         }
         pos += n;
@@ -116,7 +118,7 @@ impl Tails {
                     path: path.to_owned(),
                     offset,
                     size: stamp.len - offset,
-                    sha256: stream(dir, path, stamp, offset, None)?,
+                    sha256: stream(dir, path, stamp, offset, None, |_| Ok(()))?,
                     file: format!("tail-{:06}.bin", items.len() + 1),
                 });
             }
@@ -180,12 +182,22 @@ impl Tails {
         let _lock = parent.creation_lock()?;
         let stage_name = job.to_string();
         ensure(!stage_name.eq_ignore_ascii_case(name) && maybe(parent.child(name))?.is_none())?;
+        verify_export_parent(parent, path)?;
         let stage = parent.mkdir(&stage_name)?;
         let mut stamps = BTreeMap::new();
         for item in &self.items {
             verify_export_parent(parent, path)?;
             let sink = stage.private_member(&item.file, item.size)?;
-            ensure(stream(dir, &item.path, item.stamp, item.offset, Some(sink))? == item.sha256)?;
+            ensure(
+                stream(
+                    dir,
+                    &item.path,
+                    item.stamp,
+                    item.offset,
+                    Some(sink),
+                    export_progress(parent, path),
+                )? == item.sha256,
+            )?;
             stamps.insert(item.file.clone(), Stamp::read(&stage.read(&item.file)?)?);
         }
         verify_export_parent(parent, path)?;
@@ -197,6 +209,7 @@ impl Tails {
         self.verify(&stage, &stamps)?;
         current()?;
         stage.checked_tree(&stamps)?;
+        verify_export_parent(parent, path)?;
         parent.promote(&stage_name, stage.identity(), parent, name)?;
         let result = parent.child(name)?;
         ensure(result.identity() == stage.identity())?;

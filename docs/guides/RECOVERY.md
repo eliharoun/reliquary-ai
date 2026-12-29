@@ -24,6 +24,8 @@
 
 Export recovery evidence for each model while its files still pass a full check. This includes the signed record, recovery instructions and, with `--with-index`, a copy of the repair index. The export can identify the archive even if you lose your computer. You still need a separate copy of the weights.
 
+For recovery records and extra bytes, pick a private folder outside all vaults, sealed models, previous exports and your Reliquary AI profile. A disconnected vault’s remembered location is still protected. If the app refuses a destination, choose a different folder and review a new preview. Leave existing records in place.
+
 **On macOS**, open a confirmed model in **My models** and choose **Export recovery records**. Choose a private folder on another physical drive. Review the new destination, storage warning and file list before approving. Keep the SHA-256 from the receipt somewhere separate.
 
 To verify, open **Drives → Verify recovery records**. Paste the SHA-256 you kept and select the new folder containing `identity.json`. If you leave the field empty, you can check the signature but cannot compare against your saved reference. Verification does not establish local trust or require the original drive.

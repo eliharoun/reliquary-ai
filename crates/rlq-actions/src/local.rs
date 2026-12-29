@@ -227,6 +227,21 @@ fn kit_device_faults_do_not_hide_behind_identity_or_plan_errors() {
     }
 }
 
+fn outside_remembered(catalogue: &Catalogue, to: &Path) -> Result<()> {
+    // Compare remembered paths as data, including alternate case and Unicode
+    // spellings on portable media. Never open disconnected drive paths.
+    let output = PathBuf::from(rlq_vault::paths::comparison_key(
+        to.to_str().ok_or(Fault::Invalid)?,
+    ));
+    for drive in catalogue.drives.values() {
+        let path = host_path(rlq_vault::paths::comparison_key(&drive.path).into())?;
+        if output.starts_with(&path) || path.starts_with(&output) {
+            return Err(Fault::Invalid);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn separate(a: &Path, b: &Path) -> Result<()> {
     for (ancestor, child) in [(a, b), (b, a)] {
         if child.starts_with(ancestor) {
@@ -1099,6 +1114,22 @@ impl Context {
         #[cfg(not(feature = "https"))]
         let remote: Option<RemotePlan> = None;
         let mut catalogue = self.catalogue()?;
+        if let Input::Export { to, .. } | Input::ExportTails { to, .. } = &input {
+            let path = host_path(to.into())?;
+            outside_remembered(&catalogue, &path)
+                .and_then(|()| {
+                    let (dest, leaf) = parent(&path)?;
+                    dest.require_restore_location(leaf)
+                        .map_err(|_| Fault::Invalid)
+                })
+                .map_err(|error| {
+                    if approval.is_some() {
+                        Fault::Changed
+                    } else {
+                        error
+                    }
+                })?;
+        }
         if matches!(input, Input::Undo) {
             let vault = self.open()?;
             if let Some(inverse) = catalogue.inverse.get(&vault.id.to_string()) {
@@ -3193,6 +3224,10 @@ impl Context {
                     || review.peak(&dest)? != p.peak_bytes
                 {
                     return Err(Fault::Changed);
+                }
+                verify_profile()?;
+                if Timestamp::now().as_second() >= p.expires_at {
+                    return Err(Fault::Expired);
                 }
                 identity_sha256 = Some(review.export(&dest, Path::new(to), id)?);
                 (v.id, Some(c.pin.model.to_string()))

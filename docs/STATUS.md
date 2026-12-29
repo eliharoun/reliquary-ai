@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.8 • Keep recovery records and extra bytes outside protected folders · 29 December 2026
+
+D604 updates actions, vault, guides and CLI and Mac regression tests. Old binaries accepted unregistered vault destinations. New checks rejected damaged and detached folders, remembered paths and late markers before and during export. Workspace passed 451 with 41 ignored on Apple silicon. Evidence verification, tail export, gallery, desktop tails, emergency, portable verification and 288-block donor restore passed. Format, workspace and feature Clippy, builds, policy, schema regeneration and comparison, language, dependency and diff checks exited 0. Offline actions compile checks passed on both Linux targets and Intel macOS. HTTPS compiled for Intel macOS. The Linux HTTPS cross-check stopped at aws-lc-sys with missing x86_64-linux-gnu-gcc, before ARM64. Native matrix, hardware and gates remain pending.
+
 ## 1.12 • Keep standalone recovery outside existing vaults and sealed copies · 29 December 2026
 
 D603 updates vault, actions, recovery fixtures and guides. The previous standalone CLI accepted a destination under vault models. Both preview and execution now refuse protected destinations without writes. Desktop approval rejected a newly marked parent. A marker introduced during reconstruction prevented promotion and left staging intact. Portable verification, desktop emergency recovery and the 288-block donor restore passed. On Apple silicon the workspace passed 450 with 41 ignored. Workspace and recovery builds, formatting, Clippy, schema regeneration and comparison, policy, language, cargo-deny, diff and vault compile checks for Intel macOS and both Linux targets exited 0. Hardware, native matrix, hosted CI and acceptance gates remain pending.

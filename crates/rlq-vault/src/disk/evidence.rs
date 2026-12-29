@@ -139,6 +139,7 @@ impl<'a> EvidenceExport<'a> {
         destination()?;
         self.peak(parent)?;
         let temp = job.to_string();
+        ensure(!temp.eq_ignore_ascii_case(name))?;
         let stage = parent.mkdir(&temp)?;
         let mut stamps = BTreeMap::new();
         for (leaf, member) in &self.members {
@@ -151,7 +152,7 @@ impl<'a> EvidenceExport<'a> {
                     *stamp,
                     member.size,
                     &member.digest,
-                    |_| Ok(()),
+                    export_progress(parent, path),
                 )?,
             }
             stamps.insert((*leaf).to_owned(), Stamp::read(&stage.read(leaf)?)?);

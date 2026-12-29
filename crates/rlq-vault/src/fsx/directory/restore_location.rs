@@ -1,4 +1,4 @@
-//! Standalone restoration must not write into another managed tree. A
+//! Recovery exports and standalone restoration must not write into another managed tree. A
 //! damaged or unregistered vault cannot be ruled out by consulting a catalogue.
 use super::*;
 
@@ -9,6 +9,7 @@ const RESERVED: &[&str] = &[
     "identity.key",
     "host.id",
     "drives.json",
+    "tails.json",
 ];
 const REPAIR: &[&str] = &[
     "model.json.copy",
@@ -82,10 +83,15 @@ fn check(folder: &File) -> Result<()> {
 }
 
 impl Directory {
-    /// Called for the held parent, never for the completed model itself.
+    /// Called for the held parent, never for the completed output itself.
     pub fn require_restore_location(&self, leaf: &str) -> Result<()> {
+        ensure(paths::component(leaf))?;
+        // Do not let publication itself create a marker. For example, an
+        // indexed evidence export named repair would create repair/index.bin.
+        let key = paths::comparison_key(leaf);
         ensure(
-            paths::component(leaf) && !RESERVED.contains(&paths::comparison_key(leaf).as_str()),
+            !RESERVED.contains(&key.as_str())
+                && !matches!(key.as_str(), "repair" | "identity.json" | "sha256sums"),
         )?;
         self.verify()?;
         self.walk_ancestors(|dir, _| check(dir))?;
@@ -104,6 +110,9 @@ fn restore_location_protects_damaged_trees_without_following_markers() -> Result
     let parent = Directory::absolute(&nested)?;
     let check = || parent.require_restore_location("new");
     check()?;
+    for leaf in ["Repair", "identity.json", "SHA256SUMS"] {
+        assert!(parent.require_restore_location(leaf).is_err());
+    }
     for name in RESERVED {
         assert!(
             parent

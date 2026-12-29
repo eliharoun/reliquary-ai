@@ -3,6 +3,7 @@ from hashlib import sha256
 import fcntl
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import time
@@ -30,6 +31,16 @@ def exercise(root):
     run("vault", "create", "--yes")
     mid = run("add", source, "--yes")["model_id"]
     model, = (vault/"models/sample").iterdir()
+    # No record of the second vault in the exporting profile. The detached
+    # model has lost both primary seals and retains only its backup pair.
+    other = root/"other"
+    subprocess.run(["target/debug/rlq", "--json", "--vault", other, "vault", "create", "--yes"],
+                   env=dict(env, RELIQUARY_HOME=str(root/"other-home")), check=True,
+                   capture_output=True, timeout=45, stdin=subprocess.DEVNULL)
+    detached = shutil.copytree(model, root/"detached")
+    for name in ("model.json", "model.json.sig"):
+        (detached/name).unlink()
+        assert (detached/"repair"/(name+".copy")).is_file()
     args = ["recovery", "export-tails", mid, "--to", dest]
     run(*args, "--dry-run", code=2)
     tails = {"files/data": bytes(range(256))*4100, "files/empty": b"unexpected"}
@@ -51,6 +62,11 @@ def exercise(root):
     assert plan["copy_bytes"] > sum(map(len, tails.values()))
     assert {f["path"]: f["sha256"] for f in plan["files"]} == {n: sha256(t).hexdigest() for n,t in tails.items()}
     assert before == snapshot(root)
+    for parent in (other/"models", detached/"files"):
+        for mode in ("--dry-run", "--yes"):
+            error = run(*args[:-1], parent/"extra", mode, code=2)
+            assert error["code"] == "INVALID_INPUT", error
+            assert before == snapshot(root), (parent, mode)
     saved.write_text(json.dumps(plan))
     with (model/"files/empty").open("wb") as f:
         f.write(b"substitute")
@@ -59,7 +75,7 @@ def exercise(root):
     (model/"files/empty").write_bytes(tails["files/empty"])
     before = snapshot(vault)
     run(*args[:-1], model/"new", "--yes", code=2)
-    for change in ("move-parent","executable"):
+    for change in ("move-parent","new-vault","executable"):
         folder=root/change
         folder.mkdir(mode=0o700)
         output=folder/"extra"
@@ -80,6 +96,8 @@ def exercise(root):
                     folder.rename(root/"moved")
                     folder.mkdir(mode=0o700)
                     stage=root/"moved"/approved["plan_id"]
+                elif change=="new-vault":
+                    (folder/".reliquary").mkdir()
                 else:
                     first.chmod(0o700)
                 stdout,_=proc.communicate(timeout=45)

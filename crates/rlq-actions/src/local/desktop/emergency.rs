@@ -65,17 +65,6 @@ impl DesktopEmergency {
 
     pub(in crate::local) fn destination(home: &Path, to: &Path) -> Result<()> {
         separate(home, to)?;
-        // Compare remembered paths as data, including alternate case and Unicode
-        // spellings on portable media. Never open disconnected drive paths.
-        let output = PathBuf::from(rlq_vault::paths::comparison_key(
-            to.to_str().ok_or(Fault::Invalid)?,
-        ));
-        for drive in history(home)?.drives.values() {
-            let path = host_path(rlq_vault::paths::comparison_key(&drive.path).into())?;
-            if output.starts_with(&path) || path.starts_with(&output) {
-                return Err(Fault::Invalid);
-            }
-        }
-        Ok(())
+        outside_remembered(&history(home)?, to)
     }
 }

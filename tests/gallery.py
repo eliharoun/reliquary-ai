@@ -171,6 +171,39 @@ with tempfile.TemporaryDirectory() as tmp:
         other = next(
             d["id"] for d in send("list", drive=drive)["drives"] if d["id"] != drive
         )
+        # The picker can point inside any vault, even one not registered at
+        # that path. A disconnected drive's remembered path stays protected
+        # when an ordinary folder appears in its place.
+        archive = root / "Archive"
+        moved = root / "Unregistered"
+        archive.rename(moved)
+        archive.mkdir(mode=0o700)
+        alternate = root / "ARCHIVE"
+        alternate.mkdir(mode=0o700, exist_ok=True)
+        protected = (root / "home", root / "Travel", moved, moved / "models", archive, alternate)
+        before = {p: p.stat().st_mtime_ns for p in root.rglob("*")}
+        for parent in protected:
+            send("evidence", model=model, folder=str(parent), error="INVALID_INPUT")
+        assert before == {p: p.stat().st_mtime_ns for p in root.rglob("*")}
+        if not alternate.samefile(archive):
+            alternate.rmdir()
+        archive.rmdir()
+        moved.rename(archive)
+
+        # Keep the picked directory and its inode intact. A newly detected
+        # vault ancestor must still invalidate the approved destination.
+        incoming = root / "incoming"
+        picked = incoming / "exports"
+        picked.mkdir(mode=0o700, parents=True)
+        plan = send("evidence", folder=str(picked), model=model)
+        assert Path(plan["destination"]).parent == picked
+        (incoming / ".reliquary").mkdir(mode=0o700)
+        grant = dict(hash=plan["plan_hash"], confirmation=plan["destination"])
+        send("approve", **grant, error="PLAN_CHANGED")
+        send("approve", **grant, error="PLAN_USED")
+        assert not list(picked.iterdir())
+        send("evidence", folder=str(picked), model=model, error="INVALID_INPUT")
+
         options = dict(size="250GB", uses="coding,vision", priority="backups")
         before = {p: p.stat().st_mtime_ns for p in root.rglob("*")}
         forecast = send("spaceplan", **options)
