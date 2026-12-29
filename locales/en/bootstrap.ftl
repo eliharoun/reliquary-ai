@@ -65,6 +65,12 @@ help = Reliquary AI · Local model archives
         --model-sha256 HASH --imatrix-sha256 HASH [--on DEVICE] [--context N]
                                Add --dry-run to review without launching.
                                Sizing requires approval in a terminal.
+    shrink MODEL --convert-with-matrix DIR --offline --quantizer VERSION
+        --target TARGET --verify-key KEY --manifest-sha256 HASH
+        --model-sha256 HASH --imatrix-sha256 HASH [--on DEVICE] [--context N]
+                               Review a smaller copy with --dry-run.
+                               Saving requires a qualified writer and full
+                               plan hash approval in a terminal.
     import-ollama MODEL --provider-folder PATH --dry-run
                                Review an import to local Ollama.
     run MODEL --dry-run        Verify the model and inspect launch eligibility.
@@ -520,6 +526,30 @@ sizing-type = Type the full plan ID to approve this estimate once. Press Enter t
 sizing-result = Estimated tensor data only. The range accounts for rounding and excludes GGUF headers and padding. No model was created or changed.
 sizing-minimum = Lower bound in bytes
 sizing-maximum = Upper bound in bytes
+convert-review = Offline conversion review. The quantizer has not run.
+convert-build = Quantizer build
+convert-original = Original model size in bytes
+convert-temporary = Temporary bytes for the tool, private matrix and output, excluding reserve
+convert-vault = Vault peak bytes including retained files, repair data and a 2 GiB reserve
+convert-shared = The temporary files and vault share a volume. Add both amounts together. The vault peak already includes the shared reserve.
+convert-separate = The temporary files and vault use separate volumes. Leave another 2 GiB free on the temporary volume.
+convert-effects = Approval runs the quantizer offline in isolation with a temporary matrix stripped of dataset names. Reliquary AI keeps the original and saves a smaller version alongside it in the same vault, with its own repair data and copies of the licence files and model cards.
+convert-requantize = The original weights are already quantized. Reducing their precision again can cause further quality loss.
+convert-quality = Reducing precision can lower quality. Keep both versions until you test the smaller one. Conversion cannot guarantee the model will load or run.
+convert-ready = Ready for one-time approval in this terminal.
+convert-writer = This build lacks independent approval to write a smaller model. No launch is authorized.
+convert-no-space = There is too little space for conversion, storage and the required reserve.
+convert-unsupported = Offline conversion is unavailable for this configuration.
+convert-blocked = Conversion requires a ready plan and terminal approval. Use --dry-run to review without launching.
+convert-cancelled = Conversion cancelled. Check the vault before starting a fresh review.
+convert-type = Type the full plan hash to approve this conversion once. Press Enter to cancel.
+convert-created = Saved a smaller model alongside the original. The original is unchanged.
+convert-reused = Verified an existing smaller version. The original is unchanged.
+convert-parent = Original model ID
+convert-child = Smaller model ID
+convert-content = Smaller model content ID
+convert-digest = Smaller GGUF SHA-256
+convert-bytes = Smaller GGUF size in bytes
 shrink-projected = Projected content ID including licences and cards
 shrink-reviewed = The candidate structure matches and fits the estimate. Origin, quality, speed and tool workspace remain unverified. No model was run or saved.
 shrink-actual = Candidate weight size

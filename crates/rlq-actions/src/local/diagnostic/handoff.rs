@@ -74,23 +74,45 @@ fn control() -> Result<UnixStream> {
     Ok(socket)
 }
 
-fn binding(
-    parent: u32,
-    child: u32,
-    nonce: &[u8; 64],
-    hash: &str,
-    fingerprint: &str,
-) -> Result<[u8; 32]> {
-    let bytes = serde_json::to_vec(&(
-        "diagnostic.execute-and-record.v1",
-        parent,
-        child,
-        nonce.as_slice(),
-        hash,
-        fingerprint,
-    ))
-    .map_err(|_| Fault::Invalid)?;
-    Ok(records::digest_bytes(&bytes))
+#[derive(Clone, Copy)]
+enum Purpose {
+    Diagnostic,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    Conversion,
+}
+
+impl Purpose {
+    fn switch(self) -> &'static str {
+        match self {
+            Self::Diagnostic => "--runtime-diagnostic-worker",
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            Self::Conversion => "--quantize-worker",
+        }
+    }
+
+    fn binding(
+        self,
+        parent: u32,
+        child: u32,
+        nonce: &[u8; 64],
+        hash: &str,
+        fingerprint: &str,
+    ) -> Result<[u8; 32]> {
+        let bytes = serde_json::to_vec(&(
+            match self {
+                Self::Diagnostic => "diagnostic.execute-and-record.v1",
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                Self::Conversion => "quantizer.convert-and-seal.v1",
+            },
+            parent,
+            child,
+            nonce.as_slice(),
+            hash,
+            fingerprint,
+        ))
+        .map_err(|_| Fault::Invalid)?;
+        Ok(records::digest_bytes(&bytes))
+    }
 }
 
 impl Consent {
@@ -235,62 +257,175 @@ impl DiagnosticReview {
             created_at: plan.created_at,
             hash: displayed.into(),
         };
-        let (socket, peer) = UnixStream::pair().map_err(channel)?;
-        socket
-            .set_read_timeout(Some(Duration::from_secs(LIFETIME as u64)))
-            .map_err(channel)?;
-        socket
-            .set_write_timeout(Some(Duration::from_secs(5)))
-            .map_err(channel)?;
-        #[cfg(target_os = "linux")]
-        let executable = PathBuf::from("/proc/self/exe");
-        #[cfg(target_os = "macos")]
-        let executable = rlq_vault::fsx::trusted_worker_path()?;
-        confirm()?;
-        let mut child = Command::new(executable)
-            .arg("--runtime-diagnostic-worker")
-            .env_clear()
-            .env("RELIQUARY_OFFLINE", "1")
-            .current_dir("/")
-            .process_group(0)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::from(std::os::fd::OwnedFd::from(peer)))
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(channel)?;
-        let pid = child.id();
-        supervise(&mut child, &socket, live, |owner| {
-            let mut socket = &socket;
-            send(&mut socket, &request)?;
-            let mut nonce = [0; 64];
-            socket.read_exact(&mut nonce).map_err(channel)?;
-            owner.check()?;
-            let key = DiagnosticKey::generate().map_err(channel)?;
-            let bound = binding(request.parent, pid, &nonce, displayed, &key.fingerprint())?;
-            let local = self.cx.local(false)?.ok_or(Fault::Changed)?;
-            owner.check()?;
-            let proof = local.sign_diagnostic(&bound)?;
-            local.verify_diagnostic(&self.signer, &bound, &proof)?;
-            local.verify()?;
-            confirm()?;
-            owner.check()?;
-            socket.write_all(&proof).map_err(channel)?;
-            socket.shutdown(Shutdown::Write).map_err(channel)?;
-            owner.provision(&key)?;
-            drop(key);
-            let receipt: DiagnosticReceipt = receive(&mut socket)?;
-            end(&mut socket)?;
-            if receipt.plan_id != plan.plan_id
-                || receipt.plan_hash != displayed
-                || receipt.vault_id != plan.vault_id
-                || receipt.model_id != plan.model_id
-                || receipt.visible_tokens > plan.max_tokens
-            {
-                return Err(Fault::Changed);
-            }
-            Ok(receipt)
-        })
+        exchange(
+            Grant {
+                purpose: Purpose::Diagnostic,
+                cx: &self.cx,
+                signer: &self.signer,
+                hash: displayed,
+            },
+            &request,
+            live,
+            confirm,
+            |receipt: DiagnosticReceipt| {
+                if receipt.plan_id != plan.plan_id
+                    || receipt.plan_hash != displayed
+                    || receipt.vault_id != plan.vault_id
+                    || receipt.model_id != plan.model_id
+                    || receipt.visible_tokens > plan.max_tokens
+                {
+                    return Err(Fault::Changed);
+                }
+                Ok(receipt)
+            },
+        )
     }
+}
+
+struct Grant<'a> {
+    purpose: Purpose,
+    cx: &'a Context,
+    signer: &'a str,
+    hash: &'a str,
+}
+
+fn exchange<R: serde::de::DeserializeOwned>(
+    grant: Grant<'_>,
+    request: &impl serde::Serialize,
+    live: &(dyn Fn() -> bool + Sync),
+    confirm: impl Fn() -> Result<()>,
+    validate: impl FnOnce(R) -> Result<R>,
+) -> Result<R> {
+    let (socket, peer) = UnixStream::pair().map_err(channel)?;
+    socket
+        .set_read_timeout(Some(Duration::from_secs(LIFETIME as u64)))
+        .map_err(channel)?;
+    socket
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .map_err(channel)?;
+    #[cfg(target_os = "linux")]
+    let executable = PathBuf::from("/proc/self/exe");
+    #[cfg(target_os = "macos")]
+    let executable = rlq_vault::fsx::trusted_worker_path()?;
+    confirm()?;
+    let mut child = Command::new(executable)
+        .arg(grant.purpose.switch())
+        .env_clear()
+        .env("RELIQUARY_OFFLINE", "1")
+        .current_dir("/")
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::from(std::os::fd::OwnedFd::from(peer)))
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(channel)?;
+    let pid = child.id();
+    supervise(&mut child, &socket, live, |owner| {
+        let mut socket = &socket;
+        send(&mut socket, request)?;
+        let mut nonce = [0; 64];
+        socket.read_exact(&mut nonce).map_err(channel)?;
+        owner.check()?;
+        let key = DiagnosticKey::generate().map_err(channel)?;
+        let bound =
+            grant
+                .purpose
+                .binding(process::id(), pid, &nonce, grant.hash, &key.fingerprint())?;
+        let local = grant.cx.local(false)?.ok_or(Fault::Changed)?;
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if matches!(grant.purpose, Purpose::Conversion) {
+            confirm()?;
+        }
+        owner.check()?;
+        let proof = local.sign_diagnostic(&bound)?;
+        local.verify_diagnostic(grant.signer, &bound, &proof)?;
+        local.verify()?;
+        confirm()?;
+        owner.check()?;
+        socket.write_all(&proof).map_err(channel)?;
+        socket.shutdown(Shutdown::Write).map_err(channel)?;
+        owner.provision(&key)?;
+        drop(key);
+        let receipt: R = receive(&mut socket)?;
+        end(&mut socket)?;
+        validate(receipt)
+    })
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn conversion_policy(cx: &Context, hash: &str) -> Result<()> {
+    if !cx.offline || cx.kit.is_some() || !matches!(cx.caller.as_str(), "cli" | "desktop") {
+        return Err(Fault::Restricted);
+    }
+    if hash.len() != 64
+        || !hash
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return Err(Fault::Invalid);
+    }
+    Ok(())
+}
+
+/// The caller owns the live plan and compares the typed receipt to it.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub(in crate::local) fn convert<R: serde::de::DeserializeOwned>(
+    cx: &Context,
+    signer: &str,
+    request: &impl serde::Serialize,
+    hash: &str,
+    live: &(dyn Fn() -> bool + Sync),
+    confirm: impl Fn() -> Result<()>,
+) -> Result<R> {
+    conversion_policy(cx, hash)?;
+    let check = || {
+        if !live() {
+            return Err(Fault::Cancelled);
+        }
+        confirm()?;
+        if !live() {
+            return Err(Fault::Cancelled);
+        }
+        Ok(())
+    };
+    exchange(
+        Grant {
+            purpose: Purpose::Conversion,
+            cx,
+            signer,
+            hash,
+        },
+        request,
+        live,
+        check,
+        Ok,
+    )
+}
+
+/// The worker reconstructs the reviewed hash before requesting its watcher.
+/// Only the first authentication attempt may read the proof. Even a handler
+/// that ignores a failed or repeated attempt cannot send a success reply.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub(in crate::local) fn conversion_worker<Q: serde::de::DeserializeOwned, R: serde::Serialize>(
+    handle: impl FnOnce(Q, &mut dyn FnMut(&Context, &str, u32, &str) -> Result<Watcher>) -> Result<R>,
+) -> Result<()> {
+    let mut socket = control()?;
+    let request = receive(&mut socket)?;
+    let mut challenge = Some(socket);
+    let mut authorized = false;
+    let receipt = handle(request, &mut |cx, signer, parent, hash| {
+        authorized = false;
+        let socket = challenge.take().ok_or(Fault::Replay)?;
+        conversion_policy(cx, hash)?;
+        let watch = authenticate(Purpose::Conversion, socket, cx, signer, parent, hash)?;
+        watch.ensure_owner().map_err(channel)?;
+        authorized = true;
+        Ok(watch)
+    })?;
+    if !authorized {
+        return Err(Fault::Restricted);
+    }
+    send(&mut control()?, &receipt)
 }
 
 fn worker(desktop: bool) -> Result<()> {
@@ -312,6 +447,7 @@ fn worker(desktop: bool) -> Result<()> {
         .consent
         .match_original(&request.plan_id, request.created_at, &request.hash)?;
     let watcher = authenticate(
+        Purpose::Diagnostic,
         socket,
         &review.cx,
         &review.signer,
@@ -323,12 +459,21 @@ fn worker(desktop: bool) -> Result<()> {
 }
 
 fn authenticate(
+    purpose: Purpose,
     mut socket: UnixStream,
     cx: &Context,
     signer: &str,
     parent: u32,
     hash: &str,
 ) -> Result<Watcher> {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    if matches!(purpose, Purpose::Conversion) {
+        // The owner checks the complete reviewed snapshot on removable
+        // storage before signing. The original approval deadline still applies.
+        socket
+            .set_read_timeout(Some(Duration::from_secs(300)))
+            .map_err(channel)?;
+    }
     let challenge = DiagnosticKey::generate().map_err(channel)?.fingerprint();
     let nonce: &[u8; 64] = challenge
         .as_bytes()
@@ -340,7 +485,7 @@ fn authenticate(
     end(&mut socket)?;
     drop(socket);
     let watcher = Watcher::arm(parent).map_err(channel)?;
-    let bound = binding(
+    let bound = purpose.binding(
         parent,
         process::id(),
         nonce,
@@ -366,16 +511,17 @@ pub(super) fn exercise(local: &Directory, original: &Consent, mut second: Consen
     second.match_original(&p.plan_id, p.created_at, &p.plan_hash)?;
     let hash = &p.plan_hash;
     let nonce = [1; 64];
-    let bound = binding(5, 6, &nonce, hash, "first")?;
+    let bound = Purpose::Diagnostic.binding(5, 6, &nonce, hash, "first")?;
     let proof = local.sign_diagnostic(&bound)?;
     let expected = local.identity_key(false)?.public_key();
     local.verify_diagnostic(&expected, &bound, &proof)?;
     for different in [
-        binding(4, 6, &nonce, hash, "first")?,
-        binding(5, 7, &nonce, hash, "first")?,
-        binding(5, 6, &[2; 64], hash, "first")?,
-        binding(5, 6, &nonce, hash, "second")?,
-        binding(5, 6, &nonce, "other", "first")?,
+        Purpose::Conversion.binding(5, 6, &nonce, hash, "first")?,
+        Purpose::Diagnostic.binding(4, 6, &nonce, hash, "first")?,
+        Purpose::Diagnostic.binding(5, 7, &nonce, hash, "first")?,
+        Purpose::Diagnostic.binding(5, 6, &[2; 64], hash, "first")?,
+        Purpose::Diagnostic.binding(5, 6, &nonce, hash, "second")?,
+        Purpose::Diagnostic.binding(5, 6, &nonce, "other", "first")?,
     ] {
         assert!(
             local
@@ -488,7 +634,14 @@ fn diagnostic_private_channel() -> std::result::Result<(), Box<dyn std::error::E
             receive(&mut socket).map_err(|f| format!("{f:?}"))?;
         let cx = Context::new(home.clone(), home.with_file_name("vault"), true)
             .map_err(|f| format!("{f:?}"))?;
-        let result = authenticate(socket, &cx, &signer, parent, "test-plan");
+        let result = authenticate(
+            Purpose::Diagnostic,
+            socket,
+            &cx,
+            &signer,
+            parent,
+            "test-plan",
+        );
         assert_eq!(result.is_ok(), expected);
         if let Ok(watch) = result {
             watch.ensure_owner()?;
@@ -543,7 +696,8 @@ fn diagnostic_private_channel() -> std::result::Result<(), Box<dyn std::error::E
         } else {
             child.id()
         };
-        let bound = binding(process::id(), pid, &nonce, "test-plan", &key.fingerprint())
+        let bound = Purpose::Diagnostic
+            .binding(process::id(), pid, &nonce, "test-plan", &key.fingerprint())
             .map_err(|f| format!("{f:?}"))?;
         channel.write_all(&local.sign_diagnostic(&bound)?)?;
         if case == "different-key" {
@@ -560,6 +714,107 @@ fn diagnostic_private_channel() -> std::result::Result<(), Box<dyn std::error::E
             assert_eq!(marker, [42]);
             pipe.write_all(&[0])?;
         }
+        assert!(child.wait()?.success(), "{case}");
+    }
+    std::fs::remove_file(home.join("identity.key"))?;
+    session.remove()?;
+    Ok(())
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn conversion_private_channel() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    const CHILD: &str = "RLQ_CONVERSION_TEST_CHILD";
+    let hash = records::digest(b"inert conversion plan");
+    if let Ok(case) = std::env::var(CHILD) {
+        control().map_err(|f| format!("{f:?}"))?.write_all(&[255])?;
+        let result = conversion_worker(|(home, parent, signer): (PathBuf, u32, String), auth| {
+            let cx = Context::new(home.clone(), home.with_file_name("vault"), true)?;
+            if case != "skip" {
+                let watcher = auth(&cx, &signer, parent, &hash);
+                assert_eq!(watcher.is_ok(), matches!(case.as_str(), "valid" | "twice"));
+                if case == "twice" {
+                    assert!(matches!(
+                        auth(&cx, &signer, parent, &hash),
+                        Err(Fault::Replay)
+                    ));
+                }
+            }
+            // Ignore a missing, failed or repeated authentication. The worker
+            // must independently prevent this apparent success from escaping.
+            Ok(42u8)
+        });
+        if case == "valid" {
+            assert_eq!(result, Ok(()));
+        } else {
+            assert_eq!(result, Err(Fault::Restricted));
+        }
+        // Leave stdout entirely to the private channel, not the test harness.
+        std::process::exit(0);
+    }
+    let mut session = DiagnosticSession::create()?;
+    let home = session.path().join("work");
+    let local = Directory::absolute(&home)?;
+    let signer = local.identity_key(true)?.public_key();
+    for case in ["valid", "skip", "twice", "diagnostic", "other-plan"] {
+        let (mut socket, peer) = UnixStream::pair()?;
+        socket.set_read_timeout(Some(Duration::from_secs(10)))?;
+        let mut child = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "local::diagnostic::handoff::conversion_private_channel",
+                "--nocapture",
+            ])
+            .env_clear()
+            .env(CHILD, case)
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::from(std::os::fd::OwnedFd::from(peer)))
+            .spawn()?;
+        let mut pipe = child.stdin.take().ok_or("no pipe")?;
+        let mut marker = [0];
+        for _ in 0..1024 {
+            socket.read_exact(&mut marker)?;
+            if marker == [255] {
+                break;
+            }
+        }
+        assert_eq!(marker, [255]);
+        send(&mut socket, &(&home, process::id(), &signer)).map_err(|f| format!("{f:?}"))?;
+        if case != "skip" {
+            let mut nonce = [0; 64];
+            socket.read_exact(&mut nonce)?;
+            let key = DiagnosticKey::generate()?;
+            let purpose = if case == "diagnostic" {
+                Purpose::Diagnostic
+            } else {
+                Purpose::Conversion
+            };
+            let approved = if case == "other-plan" {
+                records::digest(b"another plan")
+            } else {
+                hash.clone()
+            };
+            let bound = purpose
+                .binding(
+                    process::id(),
+                    child.id(),
+                    &nonce,
+                    &approved,
+                    &key.fingerprint(),
+                )
+                .map_err(|f| format!("{f:?}"))?;
+            socket.write_all(&local.sign_diagnostic(&bound)?)?;
+            socket.shutdown(Shutdown::Write)?;
+            key.provision(&mut pipe)?;
+        }
+        if case == "valid" {
+            assert_eq!(
+                receive::<u8>(&mut socket).map_err(|f| format!("{f:?}"))?,
+                42
+            );
+        }
+        end(&mut socket).map_err(|f| format!("{f:?}"))?;
         assert!(child.wait()?.success(), "{case}");
     }
     std::fs::remove_file(home.join("identity.key"))?;

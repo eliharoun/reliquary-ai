@@ -1516,7 +1516,7 @@ pub struct DiagnosticReceipt {
 }
 
 pub fn schemas() -> serde_json::Value {
-    serde_json::json!({"backup_report":schemars::schema_for!(BackupReport),"journal":schemars::schema_for!(JournalReport),"evidence":schemars::schema_for!(BTreeMap<String,FileEvidence>),"ask_reply":crate::reply_schema(),"shrink":schemars::schema_for!(ShrinkCheck),"sizing_plan":schemars::schema_for!(SizingPlan),"sizing_receipt":schemars::schema_for!(SizingReceipt),"space_plan":schemars::schema_for!(SpacePlan),"drill":schemars::schema_for!(Drill),"provider_review":schemars::schema_for!(ProviderReview),"diagnostic_plan":schemars::schema_for!(DiagnosticPlan),"diagnostic_receipt":schemars::schema_for!(DiagnosticReceipt),"run":schemars::schema_for!(RunCheck),"device_inventory":schemars::schema_for!(DeviceInventory),"fit":schemars::schema_for!(FitReport),"checks":schemars::schema_for!(Vec<HistoricalCheck>),"unfinished":schemars::schema_for!(Vec<Unfinished>),"discovery":schemars::schema_for!(Discovery),"protection":schemars::schema_for!(Vec<Protection>),"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection_report":schemars::schema_for!(InspectionReport),"inspection":schemars::schema_for!(Inspection)})
+    serde_json::json!({"backup_report":schemars::schema_for!(BackupReport),"journal":schemars::schema_for!(JournalReport),"evidence":schemars::schema_for!(BTreeMap<String,FileEvidence>),"ask_reply":crate::reply_schema(),"shrink":schemars::schema_for!(ShrinkCheck),"sizing_plan":schemars::schema_for!(SizingPlan),"sizing_receipt":schemars::schema_for!(SizingReceipt),"quantize_plan":schemars::schema_for!(QuantizePlan),"conversion_receipt":schemars::schema_for!(ConversionReceipt),"space_plan":schemars::schema_for!(SpacePlan),"drill":schemars::schema_for!(Drill),"provider_review":schemars::schema_for!(ProviderReview),"diagnostic_plan":schemars::schema_for!(DiagnosticPlan),"diagnostic_receipt":schemars::schema_for!(DiagnosticReceipt),"run":schemars::schema_for!(RunCheck),"device_inventory":schemars::schema_for!(DeviceInventory),"fit":schemars::schema_for!(FitReport),"checks":schemars::schema_for!(Vec<HistoricalCheck>),"unfinished":schemars::schema_for!(Vec<Unfinished>),"discovery":schemars::schema_for!(Discovery),"protection":schemars::schema_for!(Vec<Protection>),"search":schemars::schema_for!(Search),"quick":schemars::schema_for!(QuickInspection),"catalogue":schemars::schema_for!(Catalogue),"input":schemars::schema_for!(Input),"plan":schemars::schema_for!(Plan),"output":schemars::schema_for!(Output),"event":schemars::schema_for!(Event),"error":schemars::schema_for!(Fault),"list":schemars::schema_for!(Vec<Model>),"inspection_report":schemars::schema_for!(InspectionReport),"inspection":schemars::schema_for!(Inspection)})
 }
 
 use std::collections::BTreeMap;
@@ -2095,6 +2095,33 @@ pub struct SizingReceipt {
     pub target_bytes: u64,
     pub minimum_tensor_bytes: u64,
     pub maximum_tensor_bytes: u64,
+}
+
+/// Presentation only. The approval is bound to the original owner process.
+#[derive(Serialize, JsonSchema)]
+pub struct QuantizePlan {
+    pub sizing: SizingPlan,
+    pub status: String,
+    pub hash: String,
+    pub original_bytes: u64,
+    pub requantize: bool,
+    pub build: Option<String>,
+    pub temporary_bytes: Option<u64>,
+    pub vault_bytes: Option<u64>,
+    pub shared_volume: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConversionReceipt {
+    pub id: String,
+    pub drive: String,
+    pub parent: String,
+    pub model: String,
+    pub content_id: String,
+    pub sha256: String,
+    pub bytes: u64,
+    pub created: bool,
 }
 
 pub struct KitSelection<'a> {

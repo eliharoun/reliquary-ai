@@ -231,6 +231,13 @@ impl SizingMatrix {
         Ok(tree)
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn handoff_digest(&self) -> Result<String> {
+        self.verify()?;
+        Ok(records::digest(
+            &serde_json::to_vec(&(self.folder.identity(), self.stamp)).map_err(|_| BAD)?,
+        ))
+    }
     pub fn digest(&self) -> &str {
         &self.digest
     }

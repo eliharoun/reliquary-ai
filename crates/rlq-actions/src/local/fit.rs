@@ -1,7 +1,9 @@
 mod generation;
 mod matrix;
 mod sizing;
-pub use sizing::SizingReview;
+#[cfg(all(feature = "https", target_os = "macos", target_arch = "aarch64"))]
+pub use sizing::quantize_worker;
+pub use sizing::{ConversionReview, SizingReview};
 mod output;
 use super::*;
 use rlq_fit::{Hardware, estimate};

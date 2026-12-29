@@ -69,7 +69,9 @@ pub use agent::{Look, Reservation, Review, ToolSpec};
 mod disposal;
 mod file_limits;
 mod fit;
-pub use fit::SizingReview;
+#[cfg(all(feature = "https", target_os = "macos", target_arch = "aarch64"))]
+pub use fit::quantize_worker;
+pub use fit::{ConversionReview, SizingReview};
 mod pack;
 pub use pack::pack_input;
 pub(crate) mod planner;

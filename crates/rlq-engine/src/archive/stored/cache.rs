@@ -14,6 +14,10 @@ pub(super) struct Snapshot {
 }
 
 impl Snapshot {
+    #[cfg(target_os = "macos")]
+    pub(super) fn installation(&self) -> (Object, Object, Object) {
+        (self.home, self.folder, self.payload)
+    }
     pub(super) fn open_payload(&self, home: &Directory) -> Result<Directory, Failure> {
         self.check_home(home)?;
         let dir = home.child(&self.name)?.child("payload")?;

@@ -543,17 +543,37 @@ pub(super) fn load(path: &str) -> Result<Plan> {
         .map_err(|_| Fault::Invalid)?;
     Plan::parse(&bytes)
 }
+#[cfg(feature = "https")]
+fn conversion_consent(hash: &str, ask: impl FnOnce(&str) -> Result<String>) -> Result<String> {
+    if hash.len() != 64
+        || !hash
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    {
+        return Err(Fault::Invalid);
+    }
+    let answer = ask("convert-type")?;
+    if answer != hash {
+        return Err(Fault::Cancelled);
+    }
+    Ok(answer)
+}
+
 pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8, Value)> {
     let interactive = !o.json && io::stdin().is_terminal() && io::stderr().is_terminal();
-    // Never load a saved plan, including one supplied on stdin, for live sizing.
-    if matches!(
-        o.command,
-        Some(Cmd::Shrink {
-            size_with_matrix: Some(_),
-            ..
-        })
-    ) {
-        *action = "shrink.sizing";
+    // Both reviews require a live terminal. Reject saved plans before reading stdin.
+    if let Some(Cmd::Shrink {
+        size_with_matrix,
+        convert_with_matrix,
+        ..
+    }) = &o.command
+        && (size_with_matrix.is_some() || convert_with_matrix.is_some())
+    {
+        *action = if convert_with_matrix.is_some() {
+            "shrink.convert"
+        } else {
+            "shrink.sizing"
+        };
         if !offline_mode(o.offline) || o.apply_plan.is_some() || o.yes || o.permanently {
             return Err(Fault::Invalid);
         }
@@ -1164,6 +1184,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             check_output,
             check_imatrix,
             size_with_matrix,
+            convert_with_matrix,
             manifest_sha256,
             model_sha256,
             imatrix_sha256,
@@ -1173,10 +1194,10 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             target,
             verify_key,
         }) => {
-            if let Some(folder) = size_with_matrix {
-                let review = cx.review_sizing(SizingSelection {
+            if let Some(folder) = convert_with_matrix.as_ref().or(size_with_matrix.as_ref()) {
+                let selection = SizingSelection {
                     model: &model,
-                    folder: &folder,
+                    folder,
                     on: on.as_deref(),
                     context,
                     kit: KitSelection {
@@ -1187,7 +1208,32 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     manifest: manifest_sha256.as_deref().ok_or(Fault::Invalid)?,
                     model_sha256: model_sha256.as_deref().ok_or(Fault::Invalid)?,
                     imatrix_sha256: imatrix_sha256.as_deref().ok_or(Fault::Invalid)?,
-                })?;
+                };
+                if convert_with_matrix.is_some() {
+                    let review = cx.review_conversion(selection)?;
+                    let plan = review.plan();
+                    let data = json!(plan);
+                    if o.dry_run {
+                        return Ok((0, success("shrink.convert", data, &[])));
+                    }
+                    emit(true, &conversion_text(&data))?;
+                    if plan.status != "ready" || plan.sizing.status != "ready" {
+                        return Err(Fault::Restricted);
+                    }
+                    #[cfg(not(feature = "https"))]
+                    return Err(Fault::Unsupported);
+                    #[cfg(feature = "https")]
+                    {
+                        let answer = conversion_consent(&plan.hash, exact_line)?;
+                        install_interrupt()?;
+                        let stop = transfer_cancellation();
+                        let receipt = review.approve(&answer, &|| {
+                            !stop.load(std::sync::atomic::Ordering::Acquire)
+                        })?;
+                        return Ok((0, success("shrink.convert", json!(receipt), &[])));
+                    }
+                }
+                let review = cx.review_sizing(selection)?;
                 let plan = review.plan();
                 let data = json!(plan);
                 if o.dry_run {
@@ -2433,6 +2479,80 @@ fn install_interrupt() -> Result<()> {
 
 #[cfg(test)]
 mod confirmation {
+    #[test]
+    fn conversion_stops_scripts_before_opening_saved_plans_or_the_vault() -> super::Result<()> {
+        use super::{Fault, Options, Parser, dispatch};
+        for (flags, expected) in [
+            (&["--json"][..], Fault::Restricted),
+            (&["--yes"][..], Fault::Invalid),
+            (&["--apply-plan", "-", "--yes"][..], Fault::Invalid),
+            (&["--permanently"][..], Fault::Invalid),
+        ] {
+            let options = Options::try_parse_from(
+                ["rlq", "--offline"]
+                    .into_iter()
+                    .chain(flags.iter().copied())
+                    .chain([
+                        "shrink",
+                        "model",
+                        "--convert-with-matrix",
+                        "folder",
+                        "--verify-key",
+                        "key",
+                        "--quantizer",
+                        "v1.2.3",
+                        "--target",
+                        "macos-arm64-metal",
+                        "--manifest-sha256",
+                        "manifest",
+                        "--model-sha256",
+                        "model",
+                        "--imatrix-sha256",
+                        "matrix",
+                    ]),
+            )
+            .map_err(|_| Fault::Invalid)?;
+            let mut action = "";
+            assert_eq!(dispatch(options, &mut action), Err(expected));
+            assert_eq!(action, "shrink.convert");
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "https")]
+    #[test]
+    fn conversion_approval_binds_the_full_displayed_hash() {
+        use super::{Fault, conversion_consent};
+        let hash = "ab".repeat(32);
+        for answer in [
+            String::new(),
+            "yes".into(),
+            "ab".repeat(31),
+            "cd".repeat(32),
+            hash.to_uppercase(),
+            format!(" {hash}"),
+            format!("{hash} "),
+        ] {
+            assert_eq!(
+                conversion_consent(&hash, |_| Ok(answer)),
+                Err(Fault::Cancelled)
+            );
+        }
+        for bad in ["", &"x".repeat(64), &"A".repeat(64)] {
+            assert_eq!(
+                conversion_consent(bad, |_| panic!("invalid plan prompted")),
+                Err(Fault::Invalid)
+            );
+        }
+        assert_eq!(
+            conversion_consent(&hash, |prompt| {
+                assert_eq!(prompt, "convert-type");
+                Ok(hash.clone())
+            }),
+            Ok(hash.clone())
+        );
+    }
+
     #[test]
     fn disclosure_requires_a_positive_choice() {
         for value in ["", " ", "n", "no", "maybe"] {

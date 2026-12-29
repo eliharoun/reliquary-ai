@@ -174,6 +174,24 @@ impl<'a> QuantizerPlan<'a> {
             snapshot: tool.snapshot.ok_or(Payload)?,
         })
     }
+    /// Local identity evidence for the two independent reviews. Signed
+    /// release identity and target approval must also match separately.
+    #[cfg(target_os = "macos")]
+    pub fn handoff_digest(&self) -> Result<String, Failure> {
+        self.snapshot.check_home(self.home)?;
+        let s = &self.selection;
+        let bytes = serde_json::to_vec(&(
+            self.root.identity(),
+            s.directory,
+            &s.source,
+            &s.installed,
+            &s.files,
+            self.snapshot.installation(),
+            &self.snapshot.stamps,
+        ))
+        .map_err(|_| Payload)?;
+        Ok(rlq_vault::records::digest(&bytes))
+    }
     pub fn manifest_sha256(&self) -> &str {
         &self.selection.identity.manifest
     }

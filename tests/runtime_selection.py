@@ -64,6 +64,27 @@ def sizing_reviews(root, vault, public, proof, parent_id, folder, sanitized, can
     assert (plan["private_sha256"], plan["private_bytes"]) == (sha(sanitized), len(sanitized))
     unit = os.statvfs(root/"state").f_frsize
     assert plan["temporary_bytes"] == proof["session_peak_bytes"] + unit * (1 + (len(sanitized)+unit-1)//unit)
+    convert = ["--convert-with-matrix", *options[1:]]
+    conversion = cli("--offline", "--dry-run", *convert, action="shrink.convert")
+    assert conversion["status"] == "unqualified" and not conversion["hash"]
+    assert conversion["original_bytes"] == len(original) and not conversion["requantize"]
+    sizing = conversion["sizing"]
+    assert sizing["id"] != plan["id"] and dict(sizing,id=plan["id"]) == plan
+    shown = b" ".join(plain(*source, "--dry-run", *convert).split())
+    assert b"Offline conversion review." in shown and b"No launch is authorized." in shown
+    assert all(s.encode() not in shown for s in forbidden)
+    assert cli("--offline", *convert, code=10, action="shrink.convert") == "SOURCE_RESTRICTED"
+    # --apply-plan is a top-level option. The parser rejects it after shrink.
+    assert cli("--offline","--apply-plan","-", *convert, code=2, action="cli") == "INVALID_INPUT"
+    for bad in (["--dry-run"], ["--offline","--yes"]):
+        assert cli(*bad, *convert, code=2, action="shrink.convert") == "INVALID_INPUT"
+    for digest in (model_hash, matrix_hash, proof["manifest_sha256"]):
+        changed = ["0"*64 if item == digest else item for item in convert]
+        assert cli("--offline", "--dry-run", *changed, code=4, action="shrink.convert") == "PLAN_CHANGED"
+    for executable in ("target/debug/reliquary","target/debug/examples/gallery"):
+        denied = subprocess.run([executable,"--quantize-worker"],input=b"{}",env=env,
+                                capture_output=True, timeout=10)
+        assert denied.returncode != 0 and not denied.stdout and not denied.stderr
     shown = b" ".join(plain(*source, "--dry-run", *options).split())
     assert b"Offline sizing review." in shown and b"No launch is authorized." in shown
     assert all(s.encode() not in shown for s in forbidden)

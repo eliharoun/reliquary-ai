@@ -250,6 +250,30 @@ verified prefixes against the space required for a retry. The seal authenticates
 The calling worker must establish tool provenance, user consent and fit
 independently. No CLI or gallery command can request this seal directly.
 
+### Offline conversion approval
+
+The CLI accepts `--convert-with-matrix` as a separate offline operation.
+Require the same exact input hashes and installed tool selection as sizing.
+Reject generic plans and unattended writes. Require explicit confirmation
+of the full conversion hash in a live terminal. The worker independently
+reconstructs the plan, including the original review ID, issue time,
+profile, vault generation, parent observations, matrix identity, release,
+cache stamps, requested hardware, context and space. Compare the plan hash
+before requesting a signed one-time challenge. Bind the proof to both
+processes, a fresh nonce and the owner pipe secret under a distinct
+conversion purpose. Refuse a diagnostic proof. Expire approval after five
+minutes and limit execution to thirty minutes.
+
+Reserve both the private output and vault copy, including retained files
+and repair data. Retain 2 GiB per volume. The writer retains its kernel
+file-size limit through publication. Require room for the bounded 64 MiB
+journal, each retained file, metadata and each repair stream. Check fit
+again using the measured output length and parsed model facts. Refuse
+unknown cache geometry, unsupported contexts and over-budget results.
+An estimate confers no execution or quality qualification. Claim the
+reviewed vault generation under the owner guard and recheck authority
+through the final save. No conversion release is approved in this build.
+
 ### Conversion kit storage
 
 The Mac gallery offers offline storage for missing targets on releases with a stored source. Bind a single native directory selection to the drive, version, target and independently confirmed signer. Require explicit review of the destination, space and signed file list. The worker accepts only its own plan with matching signer confirmation. Both interfaces bind the installed source archive, manifest and signature to their reviewed file identities. A separate inventory check after storage compares the manifest digest with the approved kit. No storage approval authorizes conversion.

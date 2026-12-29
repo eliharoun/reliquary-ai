@@ -1,6 +1,6 @@
 //! A live review is owned by the dedicated watcher. Presentation data,
 //! including a copied plan hash, can never recreate its selected inputs.
-mod handoff;
+pub(super) mod handoff;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod native;
 use super::*;

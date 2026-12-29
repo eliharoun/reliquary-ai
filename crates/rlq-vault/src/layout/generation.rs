@@ -66,11 +66,37 @@ impl Vault {
     }
 }
 impl Generation {
+    /// Compare two live observations across a private worker handoff.
+    /// No path or raw marker is returned. Never persist this comparison.
+    #[cfg(target_os = "macos")]
+    pub fn handoff_digest(&self) -> Result<String> {
+        self.verify()?;
+        let bytes = serde_json::to_vec(&(
+            self.root,
+            self.control,
+            &self.descriptor.stamp,
+            &self.descriptor.digest,
+            self.writer.as_ref().map(|m| (&m.stamp, &m.digest)),
+            self.journal,
+            &self.entries,
+        ))
+        .map_err(|_| INVALID)?;
+        Ok(records::digest(&bytes))
+    }
     /// Acquiring our own writer replaces its marker. Check every other
     /// observation again after the lock and before accepting any evidence.
     pub fn claim<'a>(&self, vault: &'a Vault, path: &Path, host: Uuid) -> Result<Transaction<'a>> {
+        self.claim_guarded(vault, path, host, &|| Ok(()))
+    }
+    pub fn claim_guarded<'a>(
+        &self,
+        vault: &'a Vault,
+        path: &Path,
+        host: Uuid,
+        authority: &'a dyn Fn() -> Result<()>,
+    ) -> Result<Transaction<'a>> {
         self.verify_vault(vault, path)?;
-        let tx = vault.writer(host)?;
+        let tx = vault.guarded_writer(host, authority)?;
         let mut held = self.clone();
         held.writer = writer(&vault.control)?;
         held.verify_vault(vault, path)?;

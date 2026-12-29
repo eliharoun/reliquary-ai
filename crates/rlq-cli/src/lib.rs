@@ -173,7 +173,16 @@ enum Cmd {
             "quantizer", "target", "verify_key", "model_sha256", "imatrix_sha256", "manifest_sha256"
         ], conflicts_with_all = ["check_output", "check_derived", "convert_kit"])]
         size_with_matrix: Option<PathBuf>,
-        #[arg(long, value_name = "HASH", requires = "size_with_matrix")]
+        #[arg(long, value_name = "DIR", group = "matrix_source", requires_all = [
+            "quantizer", "target", "verify_key", "model_sha256", "imatrix_sha256", "manifest_sha256"
+        ], conflicts_with_all = ["check_output", "check_derived", "convert_kit"])]
+        convert_with_matrix: Option<PathBuf>,
+        #[arg(
+            long,
+            value_name = "HASH",
+            requires = "matrix_source",
+            conflicts_with = "check_imatrix"
+        )]
         manifest_sha256: Option<String>,
         #[arg(long, value_name = "HASH", requires = "matrix_source")]
         model_sha256: Option<String>,
@@ -2547,7 +2556,11 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
             t("sizing-blocked")
         } else if action == "shrink.sizing" && f == Fault::Cancelled {
             t("sizing-cancelled")
-        } else if action == "shrink.sizing" && f == Fault::Invalid {
+        } else if action == "shrink.convert" && f == Fault::Restricted {
+            t("convert-blocked")
+        } else if action == "shrink.convert" && f == Fault::Cancelled {
+            t("convert-cancelled")
+        } else if matches!(action, "shrink.sizing" | "shrink.convert") && f == Fault::Invalid {
             t("sizing-invalid")
         } else if action == "recovery.verify" && f == Fault::Altered {
             t("proof-mismatch")
@@ -2604,38 +2617,45 @@ fn sizing_needs_all_inputs_and_is_separate_from_static_checks() {
         ["--imatrix-sha256", "matrix"],
         ["--manifest-sha256", "manifest"],
     ];
-    let parse = |omit: &str, extra: &[&str]| {
+    let parse = |mode: &str, omit: &str, extra: &[&str]| {
         Options::try_parse_from(
-            [
-                "rlq",
-                "shrink",
-                "model",
-                "--offline",
-                "--size-with-matrix",
-                "folder",
-            ]
-            .into_iter()
-            .chain(
-                required
-                    .into_iter()
-                    .filter(|[flag, _]| *flag != omit)
-                    .flatten(),
-            )
-            .chain(extra.iter().copied()),
+            ["rlq", "shrink", "model", "--offline", mode, "folder"]
+                .into_iter()
+                .chain(
+                    required
+                        .into_iter()
+                        .filter(|[flag, _]| *flag != omit)
+                        .flatten(),
+                )
+                .chain(extra.iter().copied()),
         )
     };
-    assert!(parse("", &[]).is_ok());
-    assert!(parse("", &["--dry-run", "--on", "4GB", "--context", "512"]).is_ok());
-    for [flag, _] in required {
-        assert!(parse(flag, &[]).is_err(), "{flag}");
-    }
-    for flag in [
-        "--check-imatrix",
-        "--check-output",
-        "--check-derived",
-        "--convert-kit",
-    ] {
-        assert!(parse("", &[flag, "other"]).is_err(), "{flag}");
+    for mode in ["--size-with-matrix", "--convert-with-matrix"] {
+        assert!(parse(mode, "", &[]).is_ok());
+        assert!(
+            parse(
+                mode,
+                "",
+                &["--dry-run", "--json", "--on", "4GB", "--context", "512"]
+            )
+            .is_ok()
+        );
+        for [flag, _] in required {
+            assert!(parse(mode, flag, &[]).is_err(), "{mode} needs {flag}");
+        }
+        for flag in [
+            "--check-imatrix",
+            "--check-output",
+            "--check-derived",
+            "--convert-kit",
+            "--size-with-matrix",
+            "--convert-with-matrix",
+        ] {
+            assert!(
+                parse(mode, "", &[flag, "other"]).is_err(),
+                "{mode} conflicts with {flag}"
+            );
+        }
     }
     let check = [
         "rlq",
@@ -2683,6 +2703,83 @@ fn sizing_review_and_estimate_show_different_effects() {
     assert!(!result.contains(&t("sizing-review")));
 }
 
+#[test]
+fn conversion_review_distinguishes_storage_from_sizing_and_receipts() -> Result<()> {
+    let mut plan = json!({
+        "sizing": {"status":"ready", "id":"ticket", "model":"original", "drive":"vault",
+                   "target_bytes":9999, "temporary_bytes":4444, "model_sha256":"model-hash",
+                   "imatrix_sha256":"matrix-hash", "manifest_sha256":"manifest-hash"},
+        "status":"ready", "hash":"a".repeat(64), "original_bytes":12345, "requantize":true,
+        "build":"b1234", "temporary_bytes":22222, "vault_bytes":33333, "shared_volume":true
+    });
+    let render = |data| output(&success("shrink.convert", data, &[]), false, false);
+    let shown = render(plan.clone());
+    for value in [
+        "ticket",
+        "original",
+        "vault",
+        "9999",
+        "model-hash",
+        "matrix-hash",
+        "manifest-hash",
+        "12345",
+        "b1234",
+        "22222",
+        "33333",
+    ] {
+        assert!(shown.contains(value), "{value}");
+    }
+    assert!(shown.contains(&"a".repeat(64)) && !shown.contains("4444"));
+    for label in [
+        "convert-review",
+        "convert-shared",
+        "convert-quality",
+        "convert-requantize",
+        "convert-ready",
+    ] {
+        assert!(!t(label).is_empty() && shown.contains(&t(label)));
+    }
+    assert!(!shown.contains(&t("sizing-effects")));
+    *plan.get_mut("shared_volume").ok_or(Fault::Invalid)? = json!(false);
+    *plan.get_mut("requantize").ok_or(Fault::Invalid)? = json!(false);
+    *plan.get_mut("hash").ok_or(Fault::Invalid)? = json!("");
+    for (status, label) in [
+        ("unqualified", "shrink-release-unqualified"),
+        ("mismatch", "shrink-release-mismatch"),
+        ("cache_missing", "run-release-no-cache"),
+        ("writer_unqualified", "convert-writer"),
+        ("no_budget", "shrink-no-budget"),
+        ("no_space", "convert-no-space"),
+        ("unsupported", "convert-unsupported"),
+    ] {
+        *plan.get_mut("status").ok_or(Fault::Invalid)? = json!(status);
+        let blocked = render(plan.clone());
+        assert!(!t(label).is_empty() && blocked.contains(&t(label)));
+        assert!(blocked.contains(&t("convert-separate")));
+        for hidden in ["convert-ready", "convert-requantize", "diagnostic-hash"] {
+            assert!(!blocked.contains(&t(hidden)));
+        }
+    }
+    for (created, label) in [(true, "convert-created"), (false, "convert-reused")] {
+        let receipt = render(json!({"id":"ticket","drive":"vault","parent":"parent-id",
+            "model":"smaller-id","content_id":"saved-content","sha256":"output-digest",
+            "bytes":1234,"created":created}));
+        assert!(receipt.contains(&t(label)) && !receipt.contains(&t("convert-review")));
+        for value in [
+            "ticket",
+            "vault",
+            "parent-id",
+            "smaller-id",
+            "saved-content",
+            "output-digest",
+            "1234",
+        ] {
+            assert!(receipt.contains(value));
+        }
+    }
+    Ok(())
+}
+
 fn sizing_text(data: &Value) -> String {
     let preview = data.get("status").is_some();
     let mut lines = vec![t(if preview {
@@ -2690,6 +2787,29 @@ fn sizing_text(data: &Value) -> String {
     } else {
         "sizing-result"
     })];
+    sizing_fields(&mut lines, data, false);
+    if preview {
+        lines.push(t(match data.get("status").and_then(Value::as_str) {
+            Some("ready") => "sizing-effects",
+            Some("no_space") => "sizing-no-space",
+            Some(other) => quantizer_blocker(other),
+            None => "sizing-unsupported",
+        }));
+    }
+    lines.join("\n")
+}
+
+fn quantizer_blocker(status: &str) -> &'static str {
+    match status {
+        "unqualified" => "shrink-release-unqualified",
+        "mismatch" => "shrink-release-mismatch",
+        "cache_missing" => "run-release-no-cache",
+        "no_budget" => "shrink-no-budget",
+        _ => "sizing-unsupported",
+    }
+}
+
+fn sizing_fields(lines: &mut Vec<String>, data: &Value, conversion: bool) {
     for (field, label) in [
         ("drive", "vault-id"),
         ("model", "copy-id"),
@@ -2710,25 +2830,78 @@ fn sizing_text(data: &Value) -> String {
         ("maximum_tensor_bytes", "sizing-maximum"),
         ("id", "agent-plan-id"),
     ] {
-        if let Some(value) = data.get(field).filter(|v| !v.is_null()) {
-            let shown = value
-                .as_str()
-                .map(safe)
-                .unwrap_or_else(|| value.to_string());
-            lines.push(format!("{}  {shown}", t(label)));
+        if !conversion || field != "temporary_bytes" {
+            quantizer_field(lines, data, field, label);
         }
     }
-    if preview {
-        lines.push(t(match data.get("status").and_then(Value::as_str) {
-            Some("ready") => "sizing-effects",
-            Some("unqualified") => "shrink-release-unqualified",
-            Some("mismatch") => "shrink-release-mismatch",
-            Some("cache_missing") => "run-release-no-cache",
-            Some("no_budget") => "shrink-no-budget",
-            Some("no_space") => "sizing-no-space",
-            _ => "sizing-unsupported",
-        }));
+}
+
+fn quantizer_field(lines: &mut Vec<String>, data: &Value, field: &str, label: &str) {
+    if let Some(value) = data
+        .get(field)
+        .filter(|v| !v.is_null() && v.as_str() != Some(""))
+    {
+        let shown = value
+            .as_str()
+            .map(safe)
+            .unwrap_or_else(|| value.to_string());
+        lines.push(format!("{}  {shown}", t(label)));
     }
+}
+
+fn conversion_text(data: &Value) -> String {
+    let mut lines = Vec::new();
+    if let Some(sizing) = data.get("sizing") {
+        lines.push(t("convert-review"));
+        sizing_fields(&mut lines, sizing, true);
+        for (field, label) in [
+            ("build", "convert-build"),
+            ("original_bytes", "convert-original"),
+            ("temporary_bytes", "convert-temporary"),
+            ("vault_bytes", "convert-vault"),
+            ("hash", "diagnostic-hash"),
+        ] {
+            quantizer_field(&mut lines, data, field, label);
+        }
+        if let Some(shared) = data.get("shared_volume").and_then(Value::as_bool) {
+            lines.push(t(if shared {
+                "convert-shared"
+            } else {
+                "convert-separate"
+            }));
+        }
+        lines.push(t("convert-effects"));
+        if data.get("requantize").and_then(Value::as_bool) == Some(true) {
+            lines.push(t("convert-requantize"));
+        }
+        lines.push(t(match data.get("status").and_then(Value::as_str) {
+            Some("ready") => "convert-ready",
+            Some("writer_unqualified") => "convert-writer",
+            Some("no_space") => "convert-no-space",
+            Some("unsupported") | None => "convert-unsupported",
+            Some(other) => quantizer_blocker(other),
+        }));
+    } else {
+        lines.push(t(
+            if data.get("created").and_then(Value::as_bool) == Some(true) {
+                "convert-created"
+            } else {
+                "convert-reused"
+            },
+        ));
+        for (field, label) in [
+            ("id", "agent-plan-id"),
+            ("drive", "vault-id"),
+            ("parent", "convert-parent"),
+            ("model", "convert-child"),
+            ("content_id", "convert-content"),
+            ("sha256", "convert-digest"),
+            ("bytes", "convert-bytes"),
+        ] {
+            quantizer_field(&mut lines, data, field, label);
+        }
+    }
+    lines.push(t("convert-quality"));
     lines.join("\n")
 }
 
@@ -2744,6 +2917,8 @@ fn output(value: &Value, json: bool, details: bool) -> String {
             lines.push(
                 if value.get("action").and_then(Value::as_str) == Some("shrink.sizing") {
                     sizing_text(v)
+                } else if value.get("action").and_then(Value::as_str) == Some("shrink.convert") {
+                    conversion_text(v)
                 } else {
                     presentation::render(v, details)
                 },
@@ -2850,6 +3025,13 @@ fn search_request(
 }
 
 fn run_cli() -> ExitCode {
+    #[cfg(all(feature = "https", target_os = "macos", target_arch = "aarch64"))]
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from("--quantize-worker")])
+    {
+        return std::process::ExitCode::from(rlq_actions::quantize_worker(false));
+    }
     #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
     if std::env::args_os()
         .skip(1)

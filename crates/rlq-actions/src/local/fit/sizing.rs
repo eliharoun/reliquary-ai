@@ -138,8 +138,20 @@ fn status(
     }
 }
 
+mod convert;
+pub use convert::ConversionReview;
+#[cfg(all(feature = "https", target_os = "macos", target_arch = "aarch64"))]
+pub use convert::quantize_worker;
+#[cfg(all(feature = "https", target_os = "macos", target_arch = "aarch64"))]
+mod seal;
+#[cfg(all(feature = "https", target_os = "macos", target_arch = "aarch64"))]
+mod space;
+
 impl Context {
-    pub fn review_sizing(self, request: SizingSelection<'_>) -> Result<SizingReview> {
+    fn sizing_evidence(
+        &self,
+        request: &SizingSelection<'_>,
+    ) -> Result<(SizingPlan, Observation, Profile, String)> {
         if !self.offline || self.kit.is_some() || !(self.caller == "cli" || self.offline_desktop())
         {
             return Err(Fault::Restricted);
@@ -155,8 +167,8 @@ impl Context {
         }
         validate_identity_digest(request.manifest)?;
         Self::validate_runtime_key(request.kit.key, Some(request.kit.release))?;
-        let profile = Profile::capture(&self)?;
-        let binding = profile.binding(&self)?;
+        let profile = Profile::capture(self)?;
+        let binding = profile.binding(self)?;
         let selection = matrix::Selection::new(
             request.folder,
             Some((request.model_sha256, request.imatrix_sha256)),
@@ -174,9 +186,15 @@ impl Context {
         }
         let matrix = report.importance_matrix.ok_or(Fault::Unsupported)?;
         let budget = report.target.ok_or(Fault::Unsupported)?;
-        #[cfg(target_os = "macos")]
-        let key = request.kit.key;
-        let proof = conversion::quantizer_proof(&observed.v.root, &observed.local, request.kit)?;
+        let proof = conversion::quantizer_proof(
+            &observed.v.root,
+            &observed.local,
+            KitSelection {
+                release: request.kit.release,
+                target: request.kit.target,
+                key: request.kit.key,
+            },
+        )?;
         if !matrix.hashes_matched || proof.manifest_sha256 != request.manifest {
             return Err(Fault::Changed);
         }
@@ -202,16 +220,23 @@ impl Context {
             temporary_bytes,
             status: state.into(),
         };
-        observed.verify(&self)?;
-        profile.verify(&self, &binding)?;
+        observed.verify(self)?;
+        profile.verify(self, &binding)?;
+        Ok((plan, observed, profile, binding))
+    }
+
+    pub fn review_sizing(self, request: SizingSelection<'_>) -> Result<SizingReview> {
+        let (plan, observed, profile, binding) = self.sizing_evidence(&request)?;
+        #[cfg(not(target_os = "macos"))]
+        let _ = (observed, profile, binding);
         #[cfg(target_os = "macos")]
-        let run = if state == "ready" {
+        let run = if plan.status == "ready" {
             let live = Live {
                 cx: self,
                 observed,
                 profile,
                 binding,
-                key: key.to_owned(),
+                key: request.kit.key.to_owned(),
                 folder: request.folder.to_owned(),
                 on: request.on.map(str::to_owned),
             };
@@ -355,7 +380,7 @@ impl Live {
 mod tests {
     use super::*;
 
-    fn review() -> SizingReview {
+    pub(super) fn review() -> SizingReview {
         SizingReview {
             plan: SizingPlan {
                 id: "ticket".into(),

@@ -381,6 +381,43 @@ Saved plans, JSON input and `--yes` cannot approve it. Use **Stop** or
 Ctrl-C to cancel. The time limit is 30 minutes. The result bounds tensor
 bytes only. It excludes headers and padding and creates no smaller model.
 
+### Review an offline conversion
+
+**No conversion tool is approved in this build.** You can check the files
+and see why conversion is blocked. A successful sizing check gives no
+permission to create a model.
+
+For the [sizing example](#review-offline-sizing), replace
+`--size-with-matrix` with `--convert-with-matrix`. Keep `--dry-run`
+to inspect the request without starting a tool or changing the vault.
+
+```sh
+rlq --offline --vault "/path/to/vault" shrink MODEL --dry-run \
+  --convert-with-matrix "/path/to/calibration" --quantizer VERSION \
+  --target macos-arm64-metal --verify-key KEY \
+  --model-sha256 MODEL_HASH --imatrix-sha256 MATRIX_HASH \
+  --manifest-sha256 MANIFEST_HASH --on 4GB --context 512
+```
+
+Compare the release and file digests against independent records. A ready
+review also shows the original weight size, the output limit, temporary
+storage and vault space. When both copies share a volume, add the two
+storage amounts together. On separate volumes, allow another 2 GiB
+on the temporary volume. The vault figure already includes its reserve.
+
+Only an independently approved writer on Apple silicon can proceed.
+Omitting `--dry-run` starts a new interactive review. Type the full
+conversion hash within five minutes to approve that review once.
+A sizing ID, a saved plan, JSON input and `--yes` cannot approve it.
+Press Enter to decline or Ctrl-C to stop. After an interruption, check
+the vault before retrying. A save may already have completed.
+
+The original stays in place. A successful save reports a separate model
+ID and whether the copy already existed. Lower precision can affect
+quality, especially when reducing precision a second time. The memory
+estimate uses the actual output file but cannot guarantee that the
+model will run or give good answers.
+
 ### Estimate a target and compare an output
 
 Check an output folder separately. Its provenance cannot be inferred from
