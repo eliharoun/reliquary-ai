@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.11 • Invalidate direct download reviews on weak ETag changes · 29 December 2026
+
+D539 reproduced the stale weak validator issue. Direct HTTPS and range resume TLS tests passed with changed metadata and GET headers, stable weak tags with and without an independent hash and strong range resumes.
+
 ## 1.8 • Review and verify all model backups in the gallery · 29 December 2026
 
 D538 passed nine Node tests and the worker protocol including a canceled batch and an existing copy. The native macOS gallery copied and verified five disposable models and reported shared storage. Independent media trials remain pending. See [Backups](guides/BACKUPS.md).

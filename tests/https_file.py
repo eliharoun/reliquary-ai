@@ -78,12 +78,20 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("X-Error-Code", "GatedRepo")
         if not self.path.endswith("unbounded"):
             self.send_header("Content-Length", str(len(body)))
-        if not self.path.endswith("absent.bin"):
-            self.send_header("ETag", 'W/"weak"' if self.path.endswith("weak.bin") else ('"changed"' if not send and previous and self.path.endswith("drift.bin") else etag))
+        weak = self.path.startswith("/private-segment/weak")
+        if weak:
+            self.send_header("Accept-Ranges", "bytes")
+            changed = (send and self.path.endswith("weak-get.bin")) or (
+                not send and previous and self.path.endswith("weak-drift.bin"))
+            self.send_header("ETag", 'W/"weak-changed"' if changed else 'W/"weak-private"')
+        elif not self.path.endswith("absent.bin"):
+            self.send_header("ETag", '"changed"' if not send and previous and self.path.endswith("drift.bin") else etag)
         self.end_headers()
         if send:
-            if self.path.endswith(("weak.bin","absent.bin")):
-                assert "If-Match" not in self.headers
+            if weak or etag.startswith("W/") or self.path.endswith("absent.bin"):
+                assert "If-Match" not in self.headers and "If-Range" not in self.headers
+                if self.path.endswith("weak-get.bin"):
+                    return  # The changed validator must stop the client before reading the body.
             else:
                 assert self.headers["If-Match"] == etag
             data = body
@@ -93,7 +101,7 @@ class Handler(BaseHTTPRequestHandler):
                 data = b"\xef\xbb\xbf  <html>sign in</html>".ljust(4096, b" ")
             if cut and self.path.endswith("file.bin"):
                 data=data[:len(data)*3//4]
-            if previous==1 and self.path.endswith(("short.bin","weak.bin","blocked.bin","drift.bin")):
+            if previous==1 and self.path.endswith(("short.bin","weak.bin","weak-pin.bin","blocked.bin","drift.bin")):
                 data=b"!"*(1024 if self.path.endswith("short.bin") else 8192)
             if previous==2 and self.path.endswith("mixed.bin"):
                 data=b"!"*8192
@@ -111,6 +119,7 @@ def run(base, port):
                            capture_output=True, timeout=60)
         assert b"synthetic-sentinel" not in p.stdout+p.stderr
         assert b"private-segment" not in p.stdout+p.stderr
+        assert b"weak-private" not in p.stdout+p.stderr
         result = json.loads(p.stdout)
         assert p.returncode == expected, (p.returncode, result.get("error", {}).get("code"))
         if expected == 4:
@@ -134,6 +143,11 @@ def run(base, port):
     assert all(method == "HEAD" for method, _ in requests)
     for etag in ['"first", "second"', '"first", *', 'bare', '"bad space"']:
         invoke(*args, "--dry-run", expected=2)
+    etag = 'W/"weak-private"'
+    weak_preview = base/"weak-preview"
+    weak_preview.write_text(json.dumps(invoke(*args, "--dry-run")))
+    etag = 'W/"weak-changed"'
+    invoke("--apply-plan", weak_preview, "--yes", *args, expected=4)
     etag = '"first"'
     plan = invoke(*args, "--dry-run")
     limited=invoke(*args,"--limit","1MB/s","--dry-run")
@@ -150,7 +164,7 @@ def run(base, port):
     assert requests.count(("GET","/private-segment/file.bin"))==2
     assert times[-1]-times[-2]>=1
     cut = False
-    for label, status in (("blocked",10),("drift",4)):
+    for label, status in (("blocked",10),("drift",4),("weak-get",4),("weak-drift",4)):
         invoke("save",url+label+".bin","--yes",expected=status)
         assert requests.count(("GET","/private-segment/"+label+".bin"))==1
     invoke("save", url+"challenge.bin", "--yes", expected=10)
@@ -179,10 +193,12 @@ def run(base, port):
     assert invoke("--offline", "check", "other", "--no-repair")["intact"]
     assert requests.count(("GET","/private-segment/wrong.bin")) == 2
     assert unsigned["web_retry_bytes"]==len(body)
-    for label in ("weak","absent","short"):
-        invoke("save",url+label+".bin","--name",label,"--yes")
+    for label in ("weak","weak-pin","absent","short"):
+        pin = ["--sha256", digest] if label == "weak-pin" else []
+        invoke("save",url+label+".bin","--name",label,"--yes",*pin)
         assert invoke("--offline","check",label,"--no-repair")["intact"]
         folder,=(vault/"models"/label).iterdir()
+        assert b"weak-private" not in (folder/"model.json").read_bytes()
         assert (folder/"files"/(label+".bin")).read_bytes()==body
         assert requests.count(("GET","/private-segment/"+label+".bin"))==(1 if label=="absent" else 2)
     for phase in ("head", "get"):

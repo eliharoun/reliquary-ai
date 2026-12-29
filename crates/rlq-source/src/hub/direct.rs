@@ -135,11 +135,11 @@ fn representation(r: &reqwest::Response) -> Result<(u64, Option<String>)> {
         .and_then(|s| s.parse::<u64>().ok())
         .filter(|n| *n > 0)
         .ok_or(Error::Invalid)?;
-    let etag = header(r, h::ETAG)?.map(single_tag).transpose()?.flatten();
+    let etag = header(r, h::ETAG)?.map(single_tag).transpose()?;
     Ok((size, etag))
 }
 // An If-Match list could admit a representation other than the reviewed one.
-fn single_tag(raw: String) -> Result<Option<String>> {
+fn single_tag(raw: String) -> Result<String> {
     let tag = raw.strip_prefix("W/").unwrap_or(&raw);
     let opaque = tag
         .strip_prefix('"')
@@ -148,7 +148,11 @@ fn single_tag(raw: String) -> Result<Option<String>> {
     if raw.len() > 256 || !opaque.bytes().all(|b| b.is_ascii_graphic() && b != b'"') {
         return Err(Error::Invalid);
     }
-    Ok((raw == tag).then_some(raw))
+    Ok(raw)
+}
+// A changed weak tag invalidates a review. A matching one never proves byte identity.
+fn strong_tag(tag: Option<&str>) -> Option<&str> {
+    tag.filter(|tag| !tag.starts_with("W/"))
 }
 fn screened(body: impl Read, size: u64) -> Result<impl Read> {
     super::access::inspect(body, size, true)
@@ -353,7 +357,7 @@ impl<'a> FileSource<'a> {
             permitted,
         )?;
         let (size, etag) = validate(&head)?;
-        let ranges = etag.is_some()
+        let ranges = strong_tag(etag.as_deref()).is_some()
             && header(&head, h::ACCEPT_RANGES)?.is_some_and(|v| v.eq_ignore_ascii_case("bytes"));
         if between.is_some() && !ranges {
             return Err(Error::Invalid);
@@ -398,7 +402,7 @@ impl<'a> FileSource<'a> {
             .client
             .get(self.url)
             .header(h::ACCEPT_ENCODING, "identity");
-        if let Some(tag) = &self.etag {
+        if let Some(tag) = strong_tag(self.etag.as_deref()) {
             request = request.header(h::IF_MATCH, tag);
         }
         let r = send_once(

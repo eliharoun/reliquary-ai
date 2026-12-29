@@ -75,7 +75,7 @@ impl RangeSource<()> for Ranges<'_> {
                 }
             }
         }
-        let tag = s.etag.as_ref().ok_or(Error::Invalid)?;
+        let tag = strong_tag(s.etag.as_deref()).ok_or(Error::Invalid)?;
         let request = s
             .client
             .get(s.url.clone())
