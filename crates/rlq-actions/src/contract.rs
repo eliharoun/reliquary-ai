@@ -649,6 +649,37 @@ impl RemotePlan {
 }
 impl Plan {
     #[cfg(unix)]
+    pub(crate) fn is_desktop_adoption(&self) -> bool {
+        let Input::Adopt {
+            initialize: false,
+            model,
+            evidence,
+            identity_sha256,
+        } = &self.input
+        else {
+            return false;
+        };
+        self.is_desktop_local_change(true)
+            && records::id(model).is_ok()
+            && self
+                .vault_id
+                .as_deref()
+                .is_some_and(|id| records::id(id).is_ok())
+            && std::path::Path::new(evidence).is_absolute()
+            && crate::validate_identity_digest(identity_sha256).is_ok()
+            && self.destination == "RELIQUARY_HOME"
+            && self.adoption.is_some()
+            && self.inverse.is_none()
+            && self.removal.is_none()
+            && self.backup.is_none()
+            && self.evidence_storage.is_none()
+            && self.vault_contents.is_empty()
+            && self.engine_damage.is_empty()
+            && self.removal_history.is_empty()
+            && self.web_retry_bytes.is_none()
+    }
+
+    #[cfg(unix)]
     pub(crate) fn is_desktop_tails(&self) -> bool {
         let (model, export) = match &self.input {
             Input::ExportTails { model, to } => {
@@ -1120,6 +1151,19 @@ impl Approval {
         }
         if !plan.trust_change && typed.is_some() {
             return Err(Fault::Invalid);
+        }
+        Ok(Self {
+            permanent: false,
+            hash: plan.plan_hash.clone(),
+        })
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn desktop_adoption(plan: &Plan, typed: Option<&str>) -> Result<Self> {
+        if !plan.is_desktop_adoption()
+            || !matches!(&plan.input, Input::Adopt { model, .. } if typed == Some(model.as_str()))
+        {
+            return Err(Fault::Restricted);
         }
         Ok(Self {
             permanent: false,

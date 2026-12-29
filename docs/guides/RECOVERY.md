@@ -94,6 +94,17 @@ model files, adopt a signer or restore a model.
 A hash obtained only from the folder you are checking cannot establish its
 origin. If you lost the independent reference, leave the identity unconfirmed.
 
+### In the Mac app
+
+1. Choose **Open an existing vault** and register the original vault. Registration alone leaves the models unconfirmed.
+2. Open the intact model in **My models** and choose **Confirm model identity**.
+3. Enter the SHA-256 you saved separately when you exported the records. Choose the recovery folder containing `identity.json`. Keep the drive connected while the app reads the model and checks the signed evidence.
+4. Compare the vault and model IDs, signer fingerprint and record digest with your saved records. If anything differs, cancel. Otherwise type the model ID exactly and choose **Confirm model identity**.
+
+This updates the local profile for one model. It leaves the vault and recovery folder unchanged. Repeat with a separate export and reference for each additional model. If your copy is damaged, see [Recover to a separate folder](#recover-to-a-separate-folder).
+
+### In the terminal
+
 For an intact model, replace the placeholders with the exact model ID,
 absolute paths and your previously retained 64-character lowercase hash.
 

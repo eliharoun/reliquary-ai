@@ -76,6 +76,40 @@ export function savedModel(rows, modelID) {
   return selected
 }
 
+// Only a registered vault and an existing profile can confirm a single
+// missing local pin. The chosen export is a source, never a destination.
+export function adoptionMatches(plan, drive, model, folder, expected) {
+  const digest = s => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s)
+  const path = s => typeof s === 'string' && s.startsWith('/') && s.length > 1 &&
+    !s.includes('\0') && !s.split('/').some(part => part === '.' || part === '..')
+  const input = plan?.input, proof = plan?.adoption
+  return savedID(drive?.id) && savedID(model?.id) && drive.id !== model.id && model.confirmed === false &&
+    path(drive.path) && path(folder) && drive.path !== folder &&
+    !folder.startsWith(drive.path + '/') && !drive.path.startsWith(folder + '/') &&
+    digest(expected) && digest(model.content_id) && input?.action === 'adopt' &&
+    Object.keys(input).length === 5 && input.model === model.id && input.initialize === false &&
+    input.evidence === folder && input.identity_sha256 === expected &&
+    proof?.source_vault === drive.path && Object.keys(proof).length === 4 &&
+    proof.content_id === model.content_id && digest(proof.record) && digest(proof.fingerprint) &&
+    plan.vault_id === drive.id && plan.destination === 'RELIQUARY_HOME' && plan.caller === 'desktop' &&
+    plan.version === 1 && plan.effect === 'change' && plan.offline === true && plan.trust_change === true &&
+    plan.network === false && plan.execution === false && plan.permanent === false && plan.disclosure === false &&
+    plan.copy_bytes === 0 && plan.download_bytes === 0 && plan.peak_bytes === 65536 &&
+    Number.isSafeInteger(plan.free_bytes) && plan.free_bytes >= plan.peak_bytes + 2 ** 31 &&
+    Array.isArray(plan.files) && !plan.files.length && Number.isInteger(plan.device) && plan.device >= 0 &&
+    Number.isInteger(plan.directory) && plan.directory > 0 && plan.device < 2 ** 64 && plan.directory < 2 ** 64 &&
+    savedID(plan.plan_id) && ![model.id,drive.id].includes(plan.plan_id) &&
+    Number.isSafeInteger(plan.created_at) && plan.created_at > 0 && Number.isSafeInteger(plan.expires_at) &&
+    plan.expires_at - plan.created_at === 1800 && digest(plan.plan_hash) && digest(plan.baseline) &&
+    digest(plan.private_context) && Object.keys(plan).length === 26
+}
+
+export function adoptionReceiptMatches(out, plan) {
+  return savedID(out?.operation_id) && out.operation_id === plan?.plan_id &&
+    savedID(out.vault_id) && out.vault_id === plan.vault_id &&
+    savedID(out.model_id) && out.model_id === plan.input?.model && Object.keys(out).length === 3
+}
+
 // Review every physical copy, including copies hidden by filters or a shared content ID.
 export function inspectAllScope(driveID, models) {
   if (!savedID(driveID) || !Array.isArray(models) || !models.length) return null

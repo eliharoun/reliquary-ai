@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.8 • Confirm one model from independent recovery records in the Mac gallery · 29 December 2026
+
+D661 adds model identity confirmation in the actions layer, worker, Mac app, guides and tests. Disposable cancellation preserved the profile. Approval confirmed one of two models without a signing key or changes to the vault or records. Both native trials passed twice. The first full walkthrough timed out later in its final section. Added operation-name diagnostics and the full rerun passed under the same timeout. Workspace passed 576 with 65 ignored. Gallery worker, 74 JavaScript tests, CLI adoption, first encounter, vault picker, bundle tamper checks, builds, fmt, Clippy, cargo deny, schema, language, policy and diff checks passed. Actual clean-host trials, remote CI and gates remain pending.
+
 ## 1.8 • Verify up to eight backup vaults together in the Mac gallery · 29 December 2026
 
 D660 adds multi-vault verification for one model or a whole collection. On Apple silicon the native walkthrough checked five models against two destinations, including five missing copies, shared storage and a three-copy goal with two still needed. Worker protocol, 73 JavaScript tests, workspace (575 passed, 65 ignored), bundle and helper tamper, offline builds, formatting, Clippy, dependency, schema, policy, language and diff checks exited 0. Separate physical drives, remote CI and acceptance gates remain pending.

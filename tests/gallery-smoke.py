@@ -497,6 +497,48 @@ tasks:
         recovered, = (fixture / "d/models/sample").iterdir()
         assert (recovered / "files/weights").read_bytes() == (source / "weights").read_bytes() == payload
 
+        # Registration on a different computer must not confirm any model.
+        # Only one exact export and its independent reference can create a pin.
+        issuer = root / "adoption-issuer"
+        issuer.mkdir(mode=0o700)
+        cli(issuer, "vault", "create", "--yes")
+        ids = []
+        for name in ("first", "second"):
+            folder = issuer / name
+            folder.mkdir()
+            (folder / "weights").write_bytes(name.encode() * 4096)
+            ids.append(cli(issuer, "add", folder, "--yes")["model_id"])
+        model, unrelated = ids
+        proof = issuer / "independent-proof"
+        receipt = cli(issuer, "recovery", "export", model, "--to", proof, "--with-index", "--yes")
+        digest = receipt["identity_sha256"]
+        assert digest == sha256((proof / "identity.json").read_bytes()).hexdigest()
+        receiver = root / "adoption-receiver"
+        receiver.mkdir(mode=0o700)
+        vault = receiver / "vault"
+        (issuer / "vault").rename(vault)
+        cli(receiver, "vault", "register", vault, "--yes")
+        profile = receiver / "local"
+
+        def confirmed_models():
+            return {m["id"]: m["confirmed"] for m in cli(receiver, "list")["models"]}
+
+        assert confirmed_models() == {model: False, unrelated: False}
+        before_adoption = originals_snapshot(issuer, vault)
+        before_profile = originals_snapshot(profile)
+        for decision in ("cancel", "approve"):
+            subprocess.run(
+                [str(root / "preview"), str(output), "--adopt", decision, model, digest, str(proof)],
+                env={**env, **environment(receiver)}, timeout=60, check=True,
+            )
+            assert originals_snapshot(issuer, vault) == before_adoption
+            if decision == "cancel":
+                assert originals_snapshot(profile) == before_profile
+            assert confirmed_models() == {model: decision == "approve", unrelated: False}
+        assert not (profile / "identity.key").exists()
+        assert len(list(profile.glob("*.pin"))) == 1
+        assert cli(receiver, "check", model, "--no-repair")["intact"]
+
         # Detached recovery must work without any drive registration or local pin.
         fixture = root / "emergency"
         fixture.mkdir(mode=0o700)

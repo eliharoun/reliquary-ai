@@ -293,6 +293,64 @@ with tempfile.TemporaryDirectory() as tmp:
         payload = next((root / "Travel").rglob("weights.bin"))
         file.write_bytes(b"another model")
         willow = approve(send("save", folder=str(source), name="willow"))["model_id"]
+        # Registration in another profile must not trust the model. Only
+        # the selected model can be confirmed from independent evidence.
+        fresh = root / "new-profile"
+        vault = root / "Travel"
+        with subprocess.Popen(
+            [worker], env={**os.environ, "RELIQUARY_HOME": str(fresh), "RELIQUARY_OFFLINE": "1"},
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        ) as peer:
+            def local(op, **fields):
+                return send(op, client=peer, **fields)
+
+            def identities():
+                rows = local("list", drive=drive)["collection"]["models"]
+                return {row["id"]: row["confirmed"] for row in rows}
+
+            def unchanged_files():
+                return {f: (f.stat().st_ino, f.stat().st_mtime_ns, f.read_bytes())
+                        for tree in (vault, dest) for f in tree.rglob("*") if f.is_file()}
+
+            fields = dict(folder=str(dest), model=model, drive=drive, expected=digest)
+            local("adopt", **fields, error="NOT_FOUND")
+            assert not fresh.exists()
+            register = local("register", folder=str(vault))
+            local("approve", hash=register["plan_hash"])
+            unknown = {model: False, willow: False}
+            assert identities() == unknown
+            for change, code in [
+                (dict(expected=""), "INVALID_INPUT"), (dict(expected="0"*64), "DAMAGED"),
+                (dict(model=willow), "DAMAGED"), (dict(model="cedar"), "INVALID_INPUT"),
+                (dict(drive=other), "PLAN_CHANGED"), (dict(initialize=True), "INVALID_INPUT"),
+                (dict(confirmation=model), "INVALID_INPUT"),
+            ]:
+                local("adopt", **dict(fields, **change), error=code)
+            for confirmation in (None, "", willow):
+                proposed = local("adopt", **fields)
+                assert proposed["trust_change"] and not proposed["input"]["initialize"]
+                assert not any(proposed[k] for k in ("network","execution","permanent","disclosure"))
+                assert proposed["adoption"]["content_id"] == content
+                local("approve", hash=proposed["plan_hash"], confirmation=confirmation, error="SOURCE_RESTRICTED")
+                local("approve", hash=proposed["plan_hash"], confirmation=model, error="PLAN_USED")
+            assert identities() == unknown
+            proposed = local("adopt", **fields)
+            replacement = root / "replacement"
+            shutil.copyfile(dest / "identity.json", replacement)
+            replacement.chmod(0o600)
+            replacement.replace(dest / "identity.json")
+            local("approve", hash=proposed["plan_hash"], confirmation=model, error="PLAN_CHANGED")
+            assert identities() == unknown
+            initial_files = unchanged_files()
+            proposed = local("adopt", **fields)
+            answer = local("approve", hash=proposed["plan_hash"], confirmation=model)
+            assert answer["model_id"] == model and answer["vault_id"] == drive
+            local("approve", hash=proposed["plan_hash"], confirmation=model, error="PLAN_USED")
+            assert identities() == {model: True, willow: False}
+            local("adopt", **fields, error="PLAN_CHANGED")
+            assert unchanged_files() == initial_files
+            peer.stdin.close()
+            assert peer.wait(timeout=10) == 0
         send("copyall", target=other, model=model, error="INVALID_INPUT")
         send("verifyall", target=drive, error="INVALID_INPUT")
         batch = send("copyall", target=other)

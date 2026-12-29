@@ -221,6 +221,33 @@ impl DesktopReview {
         Ok(Self { context, plan })
     }
 
+    /// Restore one local pin from an independently identified export.
+    pub fn adopt(
+        mut context: Context,
+        model: String,
+        evidence: PathBuf,
+        identity_sha256: String,
+    ) -> Result<Self> {
+        if !context.offline_desktop() || context.desktop_adoption.is_some() {
+            return Err(Fault::Restricted);
+        }
+        let input = Input::Adopt {
+            initialize: false,
+            model,
+            evidence: evidence
+                .into_os_string()
+                .into_string()
+                .map_err(|_| Fault::Invalid)?,
+            identity_sha256,
+        };
+        context.desktop_adoption = Some(Box::new(input.clone()));
+        let plan = context.plan(input)?;
+        if !plan.is_desktop_adoption() {
+            return Err(Fault::Restricted);
+        }
+        Ok(Self { context, plan })
+    }
+
     pub fn export_tails(context: Context, model: String, folder: PathBuf) -> Result<Self> {
         if !context.offline_desktop() {
             return Err(Fault::Restricted);
@@ -491,6 +518,9 @@ impl DesktopReview {
             return Err(Fault::Changed);
         }
         let approval = match typed {
+            confirmation if matches!(p.input, Input::Adopt { .. }) => {
+                Approval::desktop_adoption(p, confirmation)?
+            }
             confirmation if matches!(p.input, Input::ImportOllama { .. }) => {
                 Approval::desktop_ollama(p, confirmation)?
             }
@@ -658,6 +688,97 @@ fn desktop_fixture() -> Result<PathBuf> {
     let hash = create.plan().plan_hash.clone();
     create.approve(&hash, |_| {})?;
     Ok(root)
+}
+
+#[test]
+fn desktop_adoption_binds_one_registered_model_and_independent_proof() -> Result<()> {
+    let root = desktop_fixture()?;
+    let owner = || Context::desktop(root.join("private"), root.join("vault"));
+    let fresh = || Context::desktop(root.join("fresh"), root.join("vault"));
+    let base = Directory::absolute(&root)?;
+    base.mkdir("sample")?.put_new("file.bin", b"abc")?;
+    let add = DesktopReview::prepare(
+        owner()?,
+        Input::Add {
+            name: "sample".into(),
+            source: root.join("sample").to_str().ok_or(Fault::Invalid)?.into(),
+            kind: "folder".into(),
+            item: None,
+        },
+    )?;
+    let hash = add.plan().plan_hash.clone();
+    let id = add.approve(&hash, |_| {})?.model_id.ok_or(Fault::Missing)?;
+    let exports = base.mkdir("exports")?;
+    let export = DesktopReview::evidence(owner()?, root.join("exports"), id.clone())?;
+    let hash = export.plan().plan_hash.clone();
+    let to = export.plan().destination.clone();
+    let digest = export
+        .approve_typed(&hash, Some(&to), |_| {})?
+        .identity_sha256
+        .ok_or(Fault::Missing)?;
+    let review = || DesktopReview::adopt(fresh()?, id.clone(), to.clone().into(), digest.clone());
+    assert!(matches!(review(), Err(Fault::Missing)));
+    assert!(!root.join("fresh").exists());
+    let register = DesktopReview::prepare(fresh()?, Input::Register)?;
+    let hash = register.plan().plan_hash.clone();
+    register.approve(&hash, |_| {})?;
+    let generation = fresh()?.open()?.generation(&root.join("vault"))?;
+    assert!(matches!(
+        DesktopReview::adopt(fresh()?, id.clone(), to.clone().into(), "0".repeat(64)),
+        Err(Fault::Damage)
+    ));
+    let pending = review()?;
+    let p = pending.plan().clone();
+    assert!(p.is_desktop_adoption());
+    assert!(matches!(
+        fresh()?.plan(p.input.clone()),
+        Err(Fault::Restricted)
+    ));
+    assert!(matches!(
+        DesktopReview::prepare(fresh()?, p.input.clone()),
+        Err(Fault::Restricted)
+    ));
+    assert!(matches!(Approval::desktop(&p), Err(Fault::Restricted)));
+    assert!(matches!(
+        pending.approve(&p.plan_hash, |_| {}),
+        Err(Fault::Restricted)
+    ));
+    let wrong = review()?;
+    let hash = wrong.plan().plan_hash.clone();
+    assert!(matches!(
+        wrong.approve_typed(&hash, Some(&p.plan_id), |_| {}),
+        Err(Fault::Restricted)
+    ));
+    let stale = review()?;
+    let hash = stale.plan().plan_hash.clone();
+    let folder = Path::new(&to)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or(Fault::Invalid)?;
+    let original = exports.child(folder)?;
+    exports.promote(folder, original.identity(), &exports, "old")?;
+    let replacement = exports.mkdir(folder)?;
+    let old = exports.child("old")?;
+    for (name, _) in old.entries()? {
+        let mut bytes = Vec::new();
+        old.read(&name)?
+            .read_to_end(&mut bytes)
+            .map_err(Failure::from)?;
+        replacement.put_new(&name, &bytes)?;
+    }
+    assert!(matches!(
+        stale.approve_typed(&hash, Some(&id), |_| {}),
+        Err(Fault::Changed)
+    ));
+    assert!(fresh()?.list()?.iter().all(|m| !m.confirmed));
+    let ready = review()?;
+    let hash = ready.plan().plan_hash.clone();
+    let output = ready.approve_typed(&hash, Some(&id), |_| {})?;
+    assert_eq!(output.model_id.as_deref(), Some(id.as_str()));
+    assert!(fresh()?.list()?.iter().any(|m| m.id == id && m.confirmed));
+    assert!(matches!(review(), Err(Fault::Changed)));
+    generation.verify()?;
+    std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
 }
 
 #[test]

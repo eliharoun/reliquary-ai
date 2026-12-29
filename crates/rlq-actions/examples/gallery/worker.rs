@@ -500,6 +500,12 @@ enum Request {
         folder: String,
         model: String,
     },
+    Adopt {
+        drive: String,
+        model: String,
+        folder: String,
+        expected: String,
+    },
     Verifyrecords {
         folder: String,
         expected: Option<String>,
@@ -1898,6 +1904,10 @@ impl Session {
                     return clear_history(&self.home, &plan, grant);
                 }
                 let review = pending.ok_or(Fault::Replay)?;
+                if let Input::Adopt { model, .. } = &review.plan().input {
+                    let id = review.plan().vault_id.as_deref().ok_or(Fault::Changed)?;
+                    self.active_model_context(id, model)?;
+                }
                 if let Input::ImportOllama { model, .. } = &review.plan().input {
                     if !cfg!(feature = "https")
                         || env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1")
@@ -1981,6 +1991,16 @@ impl Session {
                         item: None,
                     },
                 )
+            }
+            Request::Adopt {
+                drive,
+                model,
+                folder,
+                expected,
+            } => {
+                let context = self.active_model_context(&drive, &model)?;
+                let review = DesktopReview::adopt(context, model, folder.into(), expected)?;
+                return self.present_for_drive(&drive, review);
             }
             Request::Verifyrecords { folder, expected } => {
                 return verify_evidence_against(&folder, expected.as_deref());

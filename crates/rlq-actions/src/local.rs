@@ -101,6 +101,7 @@ use uuid::Uuid;
 pub struct Context {
     provider_folder: Option<PathBuf>,
     desktop_candidate: Option<String>,
+    desktop_adoption: Option<Box<Input>>,
     engine_evidence: Option<PathBuf>,
     engine_source: Option<PathBuf>,
     engine_key: Option<String>,
@@ -591,6 +592,7 @@ impl Context {
             caller: "cli".into(),
             provider_folder: None,
             desktop_candidate: None,
+            desktop_adoption: None,
             engine_evidence: None,
             engine_source: None,
             engine_key: None,
@@ -1944,6 +1946,7 @@ impl Context {
                 | Input::RememberFit => "RELIQUARY_HOME/drives.json".into(),
                 Input::DiscardRepair { job } => format!("VAULT/.reliquary/staging/{job}"),
                 Input::DiscardTails { .. } if self.offline_desktop() => "VAULT".into(),
+                Input::Adopt { .. } if self.offline_desktop() => "RELIQUARY_HOME".into(),
                 Input::Adopt { .. } => self.home.to_str().ok_or(Fault::Invalid)?.into(),
                 Input::TrashVault { .. }
                 | Input::RestoreVault { .. }

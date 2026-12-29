@@ -1271,6 +1271,71 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 7, CommandLine.arguments[2] == "--adopt" {
+    let approving = CommandLine.arguments[3] == "approve"
+    check("""
+      const tile=()=>Array.from(document.querySelectorAll('.tile')).find(t=>t.dataset.id===modelID)
+      const input=(field,value)=>{
+        field.value=value
+        field.dispatchEvent(new Event('input'))
+      }
+      await wait(()=>tile() && !one('dialog[open]'))
+      tile().querySelector('.cover').click()
+      await wait(()=>one('.adoptRecords'))
+      if(one('.exportRecords'))throw Error('unexpected confirmed model before adoption')
+      click('.adoptRecords')
+      await wait(()=>one('.adoptReference'))
+      if(one('.adoptReference').value)throw Error('pre-filled reference')
+      input(one('.adoptReference'),digest.slice(1))
+      click('.chooseAdopt')
+      if(one('.adoptReference').getAttribute('aria-invalid')!=='true'||!one('.adoptError').textContent)
+        throw Error('invalid adoption digest accepted')
+      input(one('.adoptReference'),digest)
+      const previous=one('.chooseAdopt')
+      previous.click()
+      await wait(()=>!previous.isConnected&&one('.chooseAdopt'))
+      if(one('.adoptReference').value!==digest)throw Error('lost adoption reference on picker cancellation')
+      click('.chooseAdopt')
+      await wait(()=>one('.adoptReview')&&one('.adoptConfirmation'))
+      if(![digest,modelID].every(value=>one('dialog').textContent.includes(value)))
+        throw Error('adoption review missing independent evidence')
+      const field=one('.adoptConfirmation')
+      if(field.value||!one('.approveAdopt').disabled)throw Error('implicit adoption approval')
+      for(const wrong of ['yes',digest,' '+modelID,modelID+' ']){
+        input(field,wrong)
+        if(!one('.approveAdopt').disabled)throw Error('inexact adoption approval')
+      }
+      input(field,modelID)
+      if(one('.approveAdopt').disabled)throw Error('exact adoption confirmation refused')
+      if(!approving){
+        click('.cancelAdopt')
+        await wait(()=>one('.adoptReference')&&!one('.adoptReview'))
+        if(one('.adoptReference').value!==digest)throw Error('cancelled adoption lost reference')
+      }else{
+        const oldModel=tile()
+        click('.approveAdopt')
+        await wait(()=>one('.adopted'))
+        if(!one('dialog').textContent.includes(modelID))throw Error('adoption receipt missing model')
+        await done()
+        await wait(()=>!oldModel.isConnected&&tile()&&!one('dialog[open]'))
+        tile().querySelector('.cover').click()
+        await wait(()=>one('.exportRecords'))
+        if(one('.adoptRecords'))throw Error('confirmed model still offered adoption')
+      }
+      """, arguments: ["modelID": CommandLine.arguments[4], "digest": CommandLine.arguments[5],
+                        "approving": approving]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 2,
+          observedOperations.filter({ $0 == "adopt" }).count == 1,
+          observedOperations.filter({ $0 == "approve" }).count == (approving ? 1 : 0),
+          approving || observedOperations.contains("cancel")
+        else { print(observedOperations); exit(10) }
+        print("Independent record adoption passed", CommandLine.arguments[3])
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 8, CommandLine.arguments[2] == "--emergency" {
     check("""
       click('[data-page=drives]')
@@ -2894,6 +2959,12 @@ func smoke(_ host: Host) {
     click('.restoreVault')
     await review()
     """
+  // Preserve a narrow diagnostic before the outer walkthrough timeout.
+  // Never record model details, input values or filesystem paths.
+  DispatchQueue.main.asyncAfter(deadline: .now() + 105) {
+    let recent = observedOperations.suffix(12).joined(separator: ", ")
+    FileHandle.standardError.write(Data("Gallery operations before timeout: \(recent)\n".utf8))
+  }
   check(
     """
     await wait(()=>document.querySelectorAll('.tile').length===4)
@@ -3063,6 +3134,10 @@ host.pick = {
   }
   if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--kits" {
     return CommandLine.arguments[3]
+  }
+  if CommandLine.arguments.count == 7, CommandLine.arguments[2] == "--adopt" {
+    guard picks <= 2 else { exit(10) }
+    return picks == 1 ? nil : CommandLine.arguments[6]
   }
   if CommandLine.arguments.count == 8, CommandLine.arguments[2] == "--emergency" {
     guard picks <= 5 else { return nil }

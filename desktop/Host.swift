@@ -1622,6 +1622,17 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       replyHandler(["result": folder ?? ""], nil)
       return
     }
+    if op == "adopt" {
+      // Only the native picker supplies the evidence path. Consume the
+      // selection even when the review request is malformed.
+      let selected = folder
+      folder = nil
+      guard let selected, Set(request.keys) == ["op", "drive", "model", "expected"] else {
+        replyHandler(nil, "INVALID_INPUT")
+        return
+      }
+      request["folder"] = selected
+    }
     if ["register", "save", "create", "discoverfolder", "evidence", "verifyrecords", "packexport", "exporttails"].contains(op) {
       guard let chosen = folder else {
         replyHandler(nil, "INVALID_INPUT")

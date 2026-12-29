@@ -2,6 +2,45 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { folderSaveMatches, inventory, search, notice, safe, savedReceiptMatches, savedModel } from '../desktop/library.mjs'
 import { inspectAllScope, inspectAllResults, inspectAllCurrent, backupSummary } from '../desktop/library.mjs'
+import { adoptionMatches, adoptionReceiptMatches } from '../desktop/library.mjs'
+
+test('confirming identity binds one unconfirmed copy, independent evidence and only a local trust change', () => {
+  const id = i => '0193a000-1111-7000-8000-1111ccdd123' + i
+  const drive = {id:id(1),path:'/tmp/vault'}
+  const model = {id:id(2),confirmed:false,content_id:'c'.repeat(64)}
+  const expected = 'd'.repeat(64), folder = '/tmp/proof'
+  const input = {action:'adopt',initialize:false,model:model.id,evidence:folder,identity_sha256:expected}
+  const adoption = {source_vault:drive.path,content_id:model.content_id,fingerprint:'e'.repeat(64),record:'f'.repeat(64)}
+  const plan = {version:1,plan_id:id(3),created_at:1700000000,expires_at:1700001800,caller:'desktop',
+    private_context:'a'.repeat(64),input,destination:'RELIQUARY_HOME',vault_id:drive.id,device:1,directory:2,
+    baseline:'b'.repeat(64),effect:'change',offline:true,network:false,execution:false,disclosure:false,
+    trust_change:true,permanent:false,download_bytes:0,copy_bytes:0,peak_bytes:65536,free_bytes:2**32,
+    files:[],plan_hash:'0'.repeat(64),adoption}
+  const check = p => adoptionMatches(p,drive,model,folder,expected)
+  assert.equal(check(plan),true)
+  for (const key of Object.keys(plan)) {
+    const partial = {...plan}
+    delete partial[key]
+    assert.equal(check(partial),false,key)
+  }
+  for (const change of [{caller:'cli'},{version:2},{vault_id:id(4)},{destination:drive.path},
+    {plan_id:model.id},{effect:'costly'},{offline:false},{network:true},{execution:true},{disclosure:true},
+    {trust_change:false},{permanent:true},{files:[{}]},{free_bytes:65536},{peak_bytes:0},{copy_bytes:1},
+    {download_bytes:1},{deletions:[]},{expires_at:plan.expires_at+1},{plan_hash:'invalid'}])
+    assert.equal(check({...plan,...change}),false)
+  for (const change of [{model:id(4)},{initialize:true},{evidence:'/tmp/elsewhere'},
+    {identity_sha256:model.content_id},{action:'backup'},{extra:true}])
+    assert.equal(check({...plan,input:{...input,...change}}),false)
+  for (const change of [{content_id:expected},{source_vault:folder},{fingerprint:null},{record:''},{extra:true}])
+    assert.equal(check({...plan,adoption:{...adoption,...change}}),false)
+  for (const evidence of [drive.path,drive.path+'/export','/tmp','relative','/tmp/proof/../other'])
+    assert.equal(adoptionMatches({...plan,input:{...input,evidence}},drive,model,evidence,expected),false)
+  assert.equal(adoptionMatches(plan,drive,{...model,confirmed:true},folder,expected),false)
+  const receipt = {operation_id:plan.plan_id,vault_id:drive.id,model_id:model.id}
+  assert.equal(adoptionReceiptMatches(receipt,plan),true)
+  for (const change of [{operation_id:id(9)},{model_id:id(4)},{vault_id:id(5)},{model_ids:[id(2)]}])
+    assert.equal(adoptionReceiptMatches({...receipt,...change},plan),false)
+})
 
 test('backup verification binds the ordered vaults, source states and exact single-model request', () => {
   const id = i => '0193a000-1111-7000-8000-1111ccdd123' + i

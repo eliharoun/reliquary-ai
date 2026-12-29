@@ -835,7 +835,8 @@ function details(m) {
     warning(format('consequence', { drive: label(active) })),
     button(w.backup, () => destinations(m), 'link'),
     button(w.checkBackups, () => destinations(m, 'verify'), 'link'),
-    m.confirmed ? button(w.evidence, () => exportRecords(m), 'link exportRecords') : null,
+    m.confirmed ? button(w.evidence, () => exportRecords(m), 'link exportRecords')
+      : m.confirmed === false ? button(w.adoptRecords, () => adoptRecords(m), 'link adoptRecords', 'arrow') : null,
     el('p', 'muted', w.checkRead),
     actions(
       close(),
@@ -1034,6 +1035,99 @@ function exportRecords(m) {
       if (await request('choose', {}, null)) await plan('evidence', { model: m.id }, m)
     })),
   )
+}
+
+function adoptRecords(model) {
+  const drive = active, held = collection
+  function current() {
+    if (!drive || active !== drive || collection !== held || held.id !== drive.id) return false
+    const copy = savedModel(rows, model.id)
+    return copy?.confirmed === false && copy.content_id === model.content_id && copy.location === model.location
+  }
+  function begin(value = '') {
+    if (!current()) return problem('PLAN_CHANGED')
+    const reference = el('input', 'rename adoptReference')
+    reference.autocomplete = 'off'
+    reference.spellcheck = false
+    reference.value = value
+    const error = el('p', 'error adoptError')
+    error.id = 'adoptError'
+    error.role = 'alert'
+    reference.setAttribute('aria-describedby', error.id)
+    reference.oninput = () => {
+      reference.removeAttribute('aria-invalid')
+      error.textContent = ''
+    }
+    const choose = primary(w.chooseRecords, async () => {
+      if (busy || !dialog.open || !choose.isConnected) return
+      const expected = reference.value.trim().toLowerCase()
+      if (!/^[a-f0-9]{64}$/.test(expected)) {
+        reference.setAttribute('aria-invalid', 'true')
+        error.textContent = w.digestRequired
+        reference.focus()
+        return
+      }
+      if (!current()) return problem('PLAN_CHANGED')
+      const folder = await request('choose', {}, null)
+      if (folder === undefined) return
+      if (!folder) return begin(expected)
+      if (!current() || !choose.isConnected) return problem('PLAN_CHANGED')
+      const plan = await request('adopt', {drive:drive.id,model:model.id,expected}, w.adoptChecking)
+      if (plan === undefined) return
+      review(plan, folder, expected)
+    })
+    choose.classList.add('chooseAdopt')
+    sheet(w.adoptRecords, modelInfo(model), el('p', '', w.adoptHelp), warning(w.adoptIndependent),
+      el('label', '', w.identityDigest, reference), error,
+      actions(button(w.back, () => details(model)), choose))
+    reference.focus()
+  }
+  async function reject() {
+    reviewing = false
+    await request('cancel', {}, null)
+    problem('PLAN_CHANGED')
+  }
+  function review(plan, folder, expected) {
+    const matches = () => current() && adoptionMatches(plan, drive, model, folder, expected)
+    if (!matches()) return reject()
+    reviewing = true
+    const cancel = button(w.cancel, async () => {
+      if (busy || !reviewing || !cancel.isConnected) return
+      reviewing = false
+      await request('cancel', {}, null)
+      if (cancel.isConnected) begin(expected)
+    }, 'cancelAdopt')
+    const typed = el('input', 'rename confirmation adoptConfirmation')
+    typed.autocomplete = 'off'
+    typed.spellcheck = false
+    const fresh = () => plan.created_at <= Date.now()/1000 && Date.now()/1000 < plan.expires_at
+    const approve = primary(w.adoptApprove, async () => {
+      if (busy || !reviewing || !approve.isConnected || approve.disabled || typed.value !== model.id) return
+      if (!matches() || !fresh()) return reject()
+      reviewing = false
+      const out = await request('approve', {hash:plan.plan_hash, confirmation:typed.value}, w.adoptWorking)
+      if (out === undefined) return
+      if (!current() || !adoptionReceiptMatches(out, plan)) return problem('CHECK_INCOMPLETE')
+      const receipt = success(w.adoptDone)
+      receipt.classList.add('adopted')
+      sheet(w.adoptApprove, receipt, fact(w.identity, out.model_id), fact(w.id, out.vault_id),
+        fact(w.content, model.content_id), fact(w.receipt, out.operation_id), actions(button(w.done, dismiss)))
+      afterReceipt = () => reload(drive.id, 'models')
+    })
+    approve.classList.add('approveAdopt')
+    approve.disabled = true
+    typed.oninput = () => { approve.disabled = typed.value !== model.id || !fresh() }
+    sheet(w.adoptReview, el('section', 'adoptReview',
+      modelInfo(model), fact(w.content, model.content_id), fact(w.evidenceFolder, folder),
+      fact(w.identityDigest, expected), fact(w.installSigner, plan.adoption.fingerprint),
+      fact(w.adoptRecordHash, plan.adoption.record), fact(w.destination, w.adoptDestination),
+      fact(w.peak, bytes(plan.peak_bytes)), fact(w.convertHash, plan.plan_hash),
+      warning(w.adoptScope), el('label', '', w.adoptType, typed)),
+      actions(cancel, approve))
+    expireReview(approve, plan.expires_at)
+    cancel.focus({preventScroll:true})
+  }
+  begin()
 }
 
 function verifyRecords() {

@@ -75,11 +75,35 @@ impl Context {
         else {
             return Err(Fault::Invalid);
         };
-        if self.caller != "cli" {
+        if self.caller != "cli"
+            && (!self.offline_desktop()
+                || *initialize
+                || self.desktop_adoption.as_deref() != Some(input))
+        {
             return Err(Fault::Restricted);
         }
         let mid = records::id(model).map_err(|_| Fault::Invalid)?;
         validate_identity_digest(identity_sha256)?;
+        // Desktop can only restore trust on an already registered drive.
+        // Hold its binding across the full scan and repeat on every replan.
+        let connected = if self.offline_desktop() {
+            let id = self.open()?.id.to_string();
+            let known = self.raw_catalogue()?;
+            if known.vault_trash.contains_key(&id) || !known.drives.contains_key(&id) {
+                return Err(Fault::Missing);
+            }
+            if known.pending.contains_key(&id) || known.retiring.contains_key(&id) {
+                return Err(Fault::Changed);
+            }
+            self.local(false)?.ok_or(Fault::Changed)?.local_id(false)?;
+            let drive = ConnectedVault::inspect(&known, &id)?;
+            if drive.path != self.vault {
+                return Err(Fault::Changed);
+            }
+            Some(drive)
+        } else {
+            None
+        };
         let path = host_path(evidence.into())?;
         separate(&path, &self.vault)?;
         separate(&path, &self.home)?;
@@ -149,6 +173,11 @@ impl Context {
                 .map_err(evidence_error)?
                 .identity_sha256
                 != *identity_sha256
+        {
+            return Err(Fault::Changed);
+        }
+        if let Some(drive) = connected
+            && (drive.id != v.id.to_string() || drive.confirm(&self.home)? != self.vault)
         {
             return Err(Fault::Changed);
         }
