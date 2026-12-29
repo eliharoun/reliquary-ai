@@ -1,5 +1,11 @@
 # Implementation status
 
+## 3.8 • Finder metadata and rebuilt macOS workers · 29 December 2026
+
+D529 fixes a vault trash preview that failed with CHECK_INCOMPLETE after Finder added .DS_Store. The original CLI failed the disposable regression. The rebuilt CLI passed trash, restore and purge with Finder metadata and rejected group or world writable metadata and ordinary 0644 files. The same registered vault preview that failed before the fix now lists all five files. Only preview and cancellation were used with the registered vault. Its data was never moved or deleted.
+
+The native test initially passed with the development worker while the previously launched bundle's replaced worker exited on SIGKILL. After staging fresh executables, two consecutive local builds started the bundled worker and the bundled offline review succeeded. The native window using the bundled worker passed the Finder metadata review, move and restore on a disposable vault. Formatting, policy, schema comparison, Clippy, locked build, cargo-deny, archive, Homebrew, Swift lint, shell syntax, language and diff checks passed. Locked workspace tests exited 0 with 381 passed and 39 ignored. Hardware qualification and acceptance gates remain pending.
+
 ## 3.8 • Library management in the gallery and CLI · 29 December 2026
 
 D528 adds [vault and model management](../README.md#manage-a-library), single-model restoration, reviewed whole-vault trash, restore and permanent removal. The private catalogue tracks pending cleanup. The actions schema includes the new reviews and optional fields. The portable vault format is unchanged. The CLI now shares the gallery’s local names, favorites and collection membership. Both interfaces can change repository bookmarks, backup preferences and the default vault, and clear all local chats. A display name follows the content across vaults on this computer. The original signed name remains available.

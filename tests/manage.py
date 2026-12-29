@@ -27,6 +27,19 @@ with tempfile.TemporaryDirectory() as tmp:
 
     vault = root / "Drive"
     id = run("vault", "create", vault, "--yes")["vault_id"]
+    finder = vault / ".DS_Store"
+    finder.write_bytes(b"Finder metadata")
+    finder.chmod(0o644)
+    preview = run("vault", "trash", id, "--dry-run")
+    assert preview["vault_contents"][".DS_Store"] == finder.stat().st_size
+    finder.chmod(0o666)
+    run("vault", "trash", id, "--dry-run", ok=False)
+    finder.chmod(0o644)
+    extra = vault / "ordinary"
+    extra.write_bytes(b"unrelated")
+    extra.chmod(0o644)
+    run("vault", "trash", id, "--dry-run", ok=False)
+    extra.unlink()
     run("vault", "rename", id, "Office", "--yes")
     assert run("vault", "list")["drives"][id]["display_name"] == "Office"
     source = root / "source"
@@ -69,6 +82,7 @@ with tempfile.TemporaryDirectory() as tmp:
     run("vault", "restore", id, "--yes", ok=False)
     vault.rmdir()
     run("vault", "restore", id, "--yes")
+    assert finder.read_bytes() == b"Finder metadata"
     assert next(vault.rglob("weights.bin")).read_bytes() == b"sample"
     run("vault", "trash", id, "--yes")
     preview = run("vault", "purge", id, "--dry-run")

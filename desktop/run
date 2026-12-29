@@ -10,7 +10,10 @@ cp desktop/*.mjs desktop/gallery.css desktop/Reliquary.png "$resources/desktop/"
 cp docs/ui/tokens.json "$resources/docs/ui/"
 cp -R docs/ui/icons docs/ui/covers "$resources/docs/ui/"
 cp locales/en/gallery.json "$resources/locales/en/"
-cp target/debug/examples/gallery "$contents/MacOS/"
+# Replace executable files by rename. Overwriting a previously launched
+# executable in place can leave macOS using its old code signature.
+stage=$(mktemp -d target/debug/gallery-build.XXXXXXXX)
+cp target/debug/examples/gallery "$stage/"
 if [ ! -f "$resources/Reliquary.icns" ] || [ desktop/Reliquary.png -nt "$resources/Reliquary.icns" ]; then
   icons=$(mktemp -d target/debug/icons.XXXXXXXX)/Reliquary.iconset
   mkdir "$icons"
@@ -26,7 +29,11 @@ if [ ! -f "$resources/Reliquary.icns" ] || [ desktop/Reliquary.png -nt "$resourc
   }
   unlink_icons
 fi
-swiftc -module-cache-path target/swift-cache desktop/Host.swift -o "$contents/MacOS/ReliquaryGallery"
+swiftc -module-cache-path target/swift-cache desktop/Host.swift -o "$stage/ReliquaryGallery"
+mv -f "$stage/gallery" "$stage/ReliquaryGallery" "$contents/MacOS/"
+rmdir "$stage"
+# Check the bundled worker starts, without requesting any vault operation.
+"$contents/MacOS/gallery" </dev/null
 if [ "${1:-}" != --build-only ]; then
   exec "$contents/MacOS/ReliquaryGallery"
 fi

@@ -413,6 +413,15 @@ func smoke(_ host: Host) {
     type(vaultId)
     await review()
     if(archive())throw Error('vault remains')
+    click('.manageDrive')
+    click('.trashVault')
+    await wait(()=>one('.confirmAction'))
+    click('dialog details summary')
+    await wait(()=>one('dialog pre')?.innerText.includes('.DS_Store'))
+    await review()
+    click('.manageDrive')
+    click('.restoreVault')
+    await review()
     """
   check(
     """

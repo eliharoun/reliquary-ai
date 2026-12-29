@@ -48,6 +48,9 @@ with tempfile.TemporaryDirectory() as tmp:
             send("approve", hash=plan["plan_hash"])
 
         apply("create", folder=str(root), name="Travel")
+        finder = root / "Travel" / ".DS_Store"
+        finder.write_bytes(b"Finder metadata")
+        finder.chmod(0o644)
         send("list")
         for name in ("cedar", "dune", "luna", "estuary"):
             source = root / name
@@ -77,6 +80,11 @@ with tempfile.TemporaryDirectory() as tmp:
     host = Path("desktop/Host.swift").read_text()
     if "RLQ_FIXTURE_PORT" in env:
         host = host.replace("target/debug/examples/gallery", "target/fixture-gallery")
+    elif "RLQ_SMOKE_BUNDLE" in env:
+        host = host.replace(
+            "target/debug/examples/gallery",
+            "target/debug/Reliquary AI.app/Contents/MacOS/gallery",
+        )
     test.write_text(
         host.replace(
             "app.run()", Path("tests/gallery-smoke.swift").read_text() + "\napp.run()"

@@ -23,7 +23,14 @@ impl VaultTree {
             } else {
                 let f = root.read(&name)?;
                 let m = f.metadata()?;
-                ensure(m.uid() == rustix::process::geteuid().as_raw() && m.mode() & 0o077 == 0)?;
+                // Finder adds 0644 metadata inside private vault directories.
+                // Review and stamp it like every other file, without changing
+                // its permissions or following links.
+                let finder = name == ".DS_Store" && m.mode() & 0o7777 == 0o644;
+                ensure(
+                    m.uid() == rustix::process::geteuid().as_raw()
+                        && (m.mode() & 0o077 == 0 || finder),
+                )?;
                 self.files.insert(path, Stamp::read(&f)?);
             }
         }
