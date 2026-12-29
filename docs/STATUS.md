@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.8 • Review and finish interrupted model deletions in the Mac gallery · 29 December 2026
+
+D573 adds My models → Unfinished operations → Review interrupted deletion, library instructions and CI coverage. Before enablement desktop review returned Restricted. Five move tests and eight desktop tests passed. Real disposable child exits before and after retirement and after final unlink verified CLI and desktop interoperability. Worker tests covered empty staging, wrong vault, replay, cancellation, stale inventory, replacement, signed ticket and source preservation. Both native window cases passed, including record-only cleanup. Gallery protocol, history, undo, management, removal, 15 Node tests and locked workspace exited 0 with 403 workspace tests passed and 40 ignored. Clippy, formatting, schema, language, policy, cargo-deny and diff checks passed. Hosted CI, physical interruption, Windows writes and acceptance gates remain pending.
+
 ## 1.8 • Preserve maximum-depth model paths through whole-vault Trash and purge · 29 December 2026
 
 D572 reproduced CHECK_INCOMPLETE on whole-vault Trash with a valid 64-component model path. CLI tests under a 256 descriptor ceiling passed both live and trashed model round trips, permanent removal and purge with the original intact. Gallery worker covered deep save, Trash, restore, exact review, wrong ID, replay, changed contents and successful purge. Management, removal, interrupted restore, gallery undo and history passed. Native smoke initially hit the reserve. Removing stale compiler objects restored space and the unchanged bundled tests passed. Locked workspace exited 0 with 401 passed and 40 ignored. Formatting, Clippy, policy, schema, language, cargo-deny and diff checks passed. Windows writes, hosted CI, physical drive qualification and gates remain pending.

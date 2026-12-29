@@ -228,3 +228,26 @@ test('saved activity labels cover the action contract without rendering arbitrar
   for (const id of ['constructor', '__proto__', '/private/path'])
     assert.equal(savedAction(id, words), words.unknown)
 })
+
+import { deletionReviewKind } from '../desktop/manage.mjs'
+test('interrupted deletion distinguishes staged files, empty folders and local records', () => {
+  const model = '01900000-0000-7000-8000-000000000001'
+  const vault = '01900000-0000-7000-8000-000000000002'
+  const plan = {
+    input: { action: 'finish_deletion', model }, vault_id: vault, caller: 'desktop',
+    permanent: true, offline: true, network: false, execution: false, disclosure: false,
+    trust_change: false, destination: 'VAULT/.reliquary/staging/delete-' + vault + '-' + model,
+    files: [{ path: 'files/weights', size: 7, sha256: 'a'.repeat(64) }],
+  }
+  const kind = (extra) => deletionReviewKind({ ...plan, ...extra }, vault, model)
+  assert.equal(kind({}), 'files')
+  assert.equal(kind({ files: [] }), 'folder')
+  const destination = 'RELIQUARY_HOME/drives.json'
+  assert.equal(kind({ destination, files: [] }), 'record')
+  for (const extra of [
+    { destination }, { destination: plan.destination + '/other' }, { files: null },
+    { vault_id: model }, { input: { action: 'remove', model } },
+    { input: { ...plan.input, model: vault } }, { permanent: false }, { caller: 'cli' },
+    { offline: false }, { network: true }, { execution: true }, { disclosure: true }, { trust_change: true },
+  ]) assert.equal(kind(extra), null)
+})

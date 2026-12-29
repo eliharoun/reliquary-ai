@@ -137,6 +137,9 @@ enum Request {
     Discardrepair {
         job: String,
     },
+    Finishdeletion {
+        model: String,
+    },
     Purge {
         model: String,
     },
@@ -303,9 +306,17 @@ impl Session {
                 let (models, evidence) = cx.inventory()?;
                 let groups = cx.protection(&models, &catalogue)?;
                 let unfinished = cx.unfinished()?;
+                // An interrupted unlink may have already removed its staging
+                // directory. These profile hints never authorize cleanup.
+                let interrupted_deletions = catalogue
+                    .interrupted_deletions()
+                    .into_iter()
+                    .filter_map(|(vault, model)| (vault == id).then_some(model))
+                    .collect::<Vec<_>>();
                 self.path(id)?;
                 Ok(
                     json!({"id":id,"capacity_saved":catalogue.capacity_saved(id),
+                    "interrupted_deletions":interrupted_deletions,
                     "wishes":catalogue.wishes,"trash":catalogue.trash.iter().filter(|x|x.vault==*id).map(|x|&x.original).collect::<Vec<_>>(),"organizer":cx.organizer().ok(),"evidence":evidence,"models":models,"groups":groups,"unfinished":unfinished}),
                 )
             };
@@ -624,6 +635,12 @@ impl Session {
                 return self.present(DesktopReview::purge(
                     self.current()?,
                     Input::DiscardRepair { job },
+                )?);
+            }
+            Request::Finishdeletion { model } => {
+                return self.present(DesktopReview::purge(
+                    self.current()?,
+                    Input::FinishDeletion { model },
                 )?);
             }
             Request::Purge { model } => {

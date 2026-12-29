@@ -624,3 +624,171 @@ fn permanent_batch_crashes() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn desktop_interrupted_deletion() -> Result<()> {
+    const CHILD: &str = "RLQ_TEST_DESKTOP_DELETE_CHILD";
+    let io = |_: std::io::Error| Fault::Storage;
+    if let Some(path) = std::env::var_os(CHILD) {
+        let root = std::path::PathBuf::from(path);
+        let model = std::env::var("RLQ_TEST_DELETE_MODEL").map_err(|_| Fault::Invalid)?;
+        let phase = std::env::var("RLQ_TEST_PHASE").map_err(|_| Fault::Invalid)?;
+        let input = match phase.as_str() {
+            "delete-staged" | "delete-retired" => Input::EmptyTrash {
+                model: Some(model.clone()),
+            },
+            "delete-finished" => Input::FinishDeletion {
+                model: model.clone(),
+            },
+            _ => return Err(Fault::Invalid),
+        };
+        let desktop = Context::desktop(root.join("local"), root.join("vault"))?;
+        let review = DesktopReview::purge(desktop, input)?;
+        let hash = review.plan().plan_hash.clone();
+        review.approve_typed(&hash, Some(&model), |event| {
+            if event.phase == phase {
+                std::process::exit(77);
+            }
+        })?;
+        return Err(Fault::Invalid);
+    }
+
+    for interrupted in ["delete-staged", "delete-retired"] {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .map_err(io)?
+            .join(uuid::Uuid::now_v7().to_string());
+        let source = root.join("source");
+        fs::create_dir_all(&source).map_err(io)?;
+        fs::write(source.join("payload"), b"original").map_err(io)?;
+        let cx = context(&root)?;
+        let vault = apply(
+            &cx,
+            Input::Create {
+                name: "vault".into(),
+            },
+        )?
+        .vault_id;
+        let model = apply(
+            &cx,
+            Input::Add {
+                name: "sample".into(),
+                source: source.to_string_lossy().into(),
+                kind: "folder".into(),
+                item: None,
+            },
+        )?
+        .model_id
+        .ok_or(Fault::Missing)?;
+        apply(
+            &cx,
+            Input::Remove {
+                model: model.clone(),
+            },
+        )?;
+
+        let crash = |phase: &str| -> Result<()> {
+            let status = Command::new(std::env::current_exe().map_err(io)?)
+                .args(["--exact", "desktop_interrupted_deletion"])
+                .env(CHILD, &root)
+                .env("RLQ_TEST_DELETE_MODEL", &model)
+                .env("RLQ_TEST_PHASE", phase)
+                .status()
+                .map_err(io)?;
+            assert_eq!(status.code(), Some(77));
+            Ok(())
+        };
+        let finish = Input::FinishDeletion {
+            model: model.clone(),
+        };
+        let desktop = || Context::desktop(root.join("local"), root.join("vault"));
+        let review = || DesktopReview::purge(desktop()?, finish.clone());
+        let confirm = |r: DesktopReview| {
+            let hash = r.plan().plan_hash.clone();
+            r.approve_typed(&hash, Some(&model), |_| {})
+        };
+        let refusals = || -> Result<()> {
+            let r = review()?;
+            let hash = r.plan().plan_hash.clone();
+            assert_eq!(r.approve(&hash, |_| {}).err(), Some(Fault::Restricted));
+            let r = review()?;
+            let hash = r.plan().plan_hash.clone();
+            assert_eq!(
+                r.approve_typed(&hash, Some(&vault), |_| {}).err(),
+                Some(Fault::Invalid)
+            );
+            assert_eq!(
+                review()?.approve_typed("wrong", Some(&model), |_| {}).err(),
+                Some(Fault::Changed)
+            );
+            // A consumed plan is refused even with the correct hash and model ID.
+            let r = review()?;
+            let receipt = root
+                .join("local")
+                .join(format!("{}.receipt", r.plan().plan_id));
+            fs::write(&receipt, r.plan().plan_hash.as_bytes()).map_err(io)?;
+            assert_eq!(confirm(r).err(), Some(Fault::Replay));
+            Ok(())
+        };
+        assert!(review().is_err());
+        crash(interrupted)?;
+        let state = root.join("local/drives.json");
+        let before = fs::read(&state).map_err(io)?;
+        let r = review()?;
+        let plan = r.plan();
+        assert_eq!(plan.confirmation()?, model);
+        assert_eq!(plan.vault_id.as_ref(), Some(&vault));
+        assert!(plan.permanent && !plan.clears_deletion_hint());
+        assert_eq!(plan.files, cx.plan(finish.clone())?.files);
+        let pending = cx.unfinished()?;
+        let operation = pending
+            .iter()
+            .find(|j| j.action == "delete")
+            .ok_or(Fault::Missing)?;
+        let job = uuid::Uuid::parse_str(&operation.operation_id).map_err(|_| Fault::Invalid)?;
+        let relative = format!(".reliquary/staging/delete-{job}-{model}");
+        assert_eq!(plan.destination, format!("VAULT/{relative}"));
+        let stage = root.join("vault").join(relative);
+        let payload = stage.join("files/payload");
+        refusals()?;
+        assert_eq!(fs::read(&state).map_err(io)?, before);
+        assert_eq!(fs::read(&payload).map_err(io)?, b"original");
+        let receipt = root.join("local").join(format!("{job}.receipt"));
+        let original = fs::read(&receipt).map_err(io)?;
+        fs::write(&receipt, b"bad").map_err(io)?;
+        assert!(review().is_err());
+        assert!(confirm(r).is_err());
+        fs::write(&receipt, original).map_err(io)?;
+        let r = review()?;
+        fs::write(stage.join("extra"), b"preserve").map_err(io)?;
+        assert!(review().is_err());
+        assert!(confirm(r).is_err());
+        assert_eq!(fs::read(stage.join("extra")).map_err(io)?, b"preserve");
+        fs::remove_file(stage.join("extra")).map_err(io)?;
+        // Unlinks can begin only after the catalogue retires the original.
+        if interrupted == "delete-retired" {
+            let stale = review()?;
+            fs::remove_file(&payload).map_err(io)?;
+            assert!(confirm(stale).is_err());
+            assert!(stage.join("model.json").exists());
+        }
+        assert_eq!(fs::read(&state).map_err(io)?, before);
+        crash("delete-finished")?;
+        assert!(!stage.exists());
+        let r = review()?;
+        assert!(r.plan().clears_deletion_hint() && r.plan().files.is_empty());
+        assert_eq!(r.plan().destination, "RELIQUARY_HOME/drives.json");
+        refusals()?;
+        fs::create_dir(&stage).map_err(io)?;
+        fs::write(stage.join("extra"), b"replacement").map_err(io)?;
+        assert!(confirm(r).is_err());
+        assert_eq!(fs::read(stage.join("extra")).map_err(io)?, b"replacement");
+        fs::rename(&stage, root.join("replacement")).map_err(io)?;
+        confirm(review()?)?;
+        assert!(cx.catalogue()?.interrupted_deletions().is_empty());
+        assert!(review().is_err());
+        assert_eq!(fs::read(source.join("payload")).map_err(io)?, b"original");
+        fs::remove_dir_all(root).map_err(io)?;
+    }
+    Ok(())
+}

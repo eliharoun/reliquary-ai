@@ -218,6 +218,7 @@ impl DesktopReview {
                 input,
                 Input::PurgeVault { .. }
                     | Input::EmptyTrash { model: Some(_) }
+                    | Input::FinishDeletion { .. }
                     | Input::DiscardRepair { .. }
             )
         {
@@ -229,7 +230,7 @@ impl DesktopReview {
             || plan.execution
             || plan.disclosure
             || plan.trust_change
-            || matches!(&plan.input, Input::DiscardRepair {job} if plan.confirmation()? != job)
+            || matches!(&plan.input, Input::DiscardRepair {job} | Input::FinishDeletion { model: job } if plan.confirmation()? != job)
             || matches!(&plan.input,Input::EmptyTrash{model:Some(m)} if plan.deletions.len()!=1 || plan.confirmation()?!=m)
         {
             return Err(Fault::Restricted);
@@ -407,6 +408,7 @@ impl DesktopReview {
                     p.input,
                     Input::PurgeVault { .. }
                         | Input::EmptyTrash { model: Some(_) }
+                        | Input::FinishDeletion { .. }
                         | Input::DiscardRepair { .. }
                 ) =>
             {
@@ -475,6 +477,9 @@ fn preview_rejects_other_principals_and_effects_before_planning() -> Result<()> 
             index: true,
         },
         Input::ClearHistory,
+        Input::FinishDeletion {
+            model: Uuid::now_v7().to_string(),
+        },
         Input::Undo,
         Input::ChatHistory {
             enabled: Some(true),
@@ -517,6 +522,48 @@ fn desktop_fixture() -> Result<PathBuf> {
     let hash = create.plan().plan_hash.clone();
     create.approve(&hash, |_| {})?;
     Ok(root)
+}
+
+#[test]
+fn desktop_finish_deletion_requires_a_ticket_and_typed_model_id() -> Result<()> {
+    let root = desktop_fixture()?;
+    let desktop = || Context::desktop(root.join("private"), root.join("vault"));
+    let model = Uuid::now_v7().to_string();
+    let input = Input::FinishDeletion {
+        model: model.clone(),
+    };
+    let mut online = desktop()?;
+    online.offline = false;
+    assert!(matches!(online.plan(input.clone()), Err(Fault::Invalid)));
+    assert!(matches!(
+        DesktopReview::purge(online, input.clone()),
+        Err(Fault::Restricted)
+    ));
+    assert!(matches!(
+        DesktopReview::purge(desktop()?, input.clone()),
+        Err(Fault::Missing)
+    ));
+    // Exercise the consent checks without manufacturing a deletion ticket.
+    let mut plan = desktop()?.plan(Input::Register)?;
+    plan.input = input;
+    plan.effect = Effect::Permanent;
+    plan.permanent = true;
+    plan.destination = "RELIQUARY_HOME/drives.json".into();
+    assert!(plan.clears_deletion_hint());
+    assert!(matches!(Approval::desktop(&plan), Err(Fault::Restricted)));
+    assert!(matches!(
+        Approval::permanent(&plan, &plan.plan_id),
+        Err(Fault::Invalid)
+    ));
+    assert_eq!(plan.confirmation()?, model);
+    plan.destination = format!("VAULT/.reliquary/staging/delete-{}-{model}", Uuid::now_v7());
+    assert_eq!(plan.confirmation()?, model);
+    plan.network = true;
+    assert!(matches!(plan.confirmation(), Err(Fault::Invalid)));
+    plan.network = false;
+    plan.destination.push_str("-other");
+    assert!(matches!(plan.confirmation(), Err(Fault::Invalid)));
+    std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
 }
 
 #[test]

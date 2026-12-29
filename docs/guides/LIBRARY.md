@@ -89,6 +89,22 @@ reading the catalogue. Preview the remaining trash again and approve the new
 selection separately. Leave staged files alone if any evidence conflicts.
 
 Resolve interrupted moves and permanent deletions before forgetting a vault.
+
+### Finish an interrupted deletion on Mac
+
+1. Connect the original vault and open **My models → Unfinished operations**
+   on the computer that started the deletion.
+2. Match the model ID and choose **Review interrupted deletion**. Check
+   the drive, destination, remaining filenames, sizes and SHA-256 values.
+   A job ID by itself cannot authorize cleanup. If you see a job without
+   a matching review, leave its files in place.
+3. Check that you still have any copies you want to keep. Enter the full
+   model ID and choose **Finish permanent deletion**. Cancelling leaves
+   the remaining files alone. If the folder is already gone, **Clear
+   deletion record** removes only this profile’s reminder.
+
+### Finish an interrupted deletion in the terminal
+
 For new removals, `trash list` includes local interrupted deletion hints by
 vault and model ID. A hint can survive a completed unlink. On the original
 host, select that vault and run `trash finish --model ID --dry-run`. Review

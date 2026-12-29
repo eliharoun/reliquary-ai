@@ -126,6 +126,14 @@ function modelTrash() {
 }
 function unfinishedWork() {
   const entries = el('div', '')
+  for (const model of collection.interrupted_deletions) {
+    entries.append(el('section', 'workItem deletionHint',
+      el('h3', '', w.work_delete),
+      fact(w.identity, model),
+      el('p', 'muted', w.deletionHint),
+      button(w.reviewDeletion, () => finishDeletion(active, model), 'reviewDeletion'),
+    ))
+  }
   for (const { operation_id, action } of collection.unfinished) {
     const item = el(
       'section', 'workItem',
@@ -141,6 +149,69 @@ function unfinishedWork() {
   }
   sheet(w.unfinished, fact(w.drive, driveInfo(active)), warning(w.history), entries, actions(close()))
 }
+// A folder name alone never establishes an eligible deletion. The worker
+// must rederive the selection and bind the model to the current vault.
+export function deletionReviewKind(plan, vault, model) {
+  if (!model || !vault || plan?.vault_id !== vault || plan.input?.action !== 'finish_deletion' ||
+      plan.input.model !== model || plan.caller !== 'desktop' || plan.permanent !== true ||
+      plan.offline !== true || plan.network !== false || plan.execution !== false ||
+      plan.disclosure !== false || plan.trust_change !== false || !Array.isArray(plan.files)) return null
+  if (plan.destination === 'RELIQUARY_HOME/drives.json')
+    return plan.files.length ? null : 'record'
+  const match = /^VAULT\/\.reliquary\/staging\/delete-([a-f0-9-]{36})-([a-f0-9-]{36})$/.exec(plan.destination)
+  if (match?.[2] !== model) return null
+  return plan.files.length ? 'files' : 'folder'
+}
+
+async function finishDeletion(drive, model) {
+  const p = await request('finishdeletion', { model }, w.pending)
+  if (!p) return
+  const kind = deletionReviewKind(p, drive.id, model)
+  if (!kind || drive !== active) {
+    await request('cancel', {}, null)
+    return problem('PLAN_CHANGED')
+  }
+  reviewing = true
+  const record = kind === 'record'
+  const title = record ? w.clearDeletion : w.finishDeletion
+  const input = el('input', 'rename confirmation')
+  input.autocomplete = 'off'
+  input.spellcheck = false
+  const apply = button(title, async () => {
+    if (busy || !apply.isConnected || input.value !== model) return
+    apply.disabled = true
+    reviewing = false
+    const out = await request('approve', { hash: p.plan_hash, confirmation: input.value })
+    if (!out) return
+    sheet(w.managementDone, success(title), fact(w.identity, model), fact(w.receipt, out.operation_id),
+      actions(button(w.done, dismiss)))
+    afterReceipt = () => reload(drive.id, page)
+  }, 'danger confirmAction')
+  apply.disabled = true
+  input.oninput = () => { apply.disabled = input.value !== model }
+  function show(start) {
+    const files = p.files.slice(start, start + 32)
+    const end = start + files.length
+    sheet(title,
+      fact(w.drive, driveInfo(drive)),
+      fact(w.identity, model),
+      fact(w.destination, p.destination),
+      warning(w['deletion_' + kind]),
+      files.length ? fact(w.fileCount, format('savedRange', { start: start + 1, end, total: p.files.length })) : null,
+      ...files.map((f) => el('section', 'workItem deletionFile',
+        fact(w.name, f.path), fact(w.size, bytes(f.size)), fact(w.checksum, f.sha256))),
+      p.files.length > 32 ? actions(
+        start ? button(w.savedPrevious, () => show(start - 32)) : null,
+        end < p.files.length ? button(w.savedNext, () => show(end)) : null,
+      ) : null,
+      raw(w.technical, p),
+      el('label', '', record ? w.typeClearDeletion : w.typeModel, input),
+      actions(button(w.cancel, dismiss), apply),
+    )
+  }
+  show(0)
+}
+
 function localData() {
   sheet(
     w.localData,

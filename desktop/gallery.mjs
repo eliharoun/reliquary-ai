@@ -457,8 +457,8 @@ function render() {
     main.append(
       button(w.modelTrash + ' · ' + collection.trash.length, modelTrash, 'link openTrash'),
     )
-  if (collection.unfinished.length)
-    main.append(button(w.unfinished + ' · ' + collection.unfinished.length, unfinishedWork, 'unfinished', 'warning'))
+  if (collection.unfinished.length || collection.interrupted_deletions.length)
+    main.append(button(w.unfinished, unfinishedWork, 'unfinished', 'warning'))
   const issue = notice(rows)
   if (issue && page === 'models') {
     const { model, action } = issue

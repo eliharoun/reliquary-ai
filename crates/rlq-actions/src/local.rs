@@ -1137,10 +1137,13 @@ impl Context {
                 (v.root, Some(v.id.to_string()), review.binding()?, 0)
             }
             Input::FinishDeletion { model } => {
-                if self.caller != "cli" {
+                if !self.can_finish_deletion() {
                     return Err(Fault::Invalid);
                 }
                 let v = self.open()?;
+                if self.caller == "desktop" {
+                    file_limits::writer(&v)?;
+                }
                 let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
                 let review = disposal::review(&v, &local, &catalogue, model)?;
                 cleanup_destination = Some(review.destination);
@@ -2189,7 +2192,7 @@ impl Context {
                 let verify = || vault_authority(&v);
                 let tx = v.guarded_writer(host, &verify)?;
                 let review = disposal::review(&v, &local, &catalogue, model)?;
-                if self.caller != "cli"
+                if !self.can_finish_deletion()
                     || !p.permanent
                     || p.effect != Effect::Permanent
                     || p.confirmation()? != model
@@ -3601,6 +3604,9 @@ impl Context {
         }
         v.unchanged()?;
         Ok(c)
+    }
+    fn can_finish_deletion(&self) -> bool {
+        self.caller == "cli" || (self.caller == "desktop" && self.offline && self.kit.is_none())
     }
     fn raw_catalogue(&self) -> Result<Catalogue> {
         match self.local(false)? {

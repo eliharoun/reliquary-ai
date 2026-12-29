@@ -345,6 +345,48 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--finish" {
+    guard let model = UUID(uuidString: CommandLine.arguments[3]) else { exit(9) }
+    let absent = CommandLine.arguments[4] == "delete-finished"
+    check("""
+      const model='\(model.uuidString.lowercased())'
+      const absent=\(absent)
+      const review=async()=>{
+        await wait(()=>one('.unfinished'))
+        click('.unfinished')
+        if(!one('.deletionHint').innerText.includes(model))throw Error('wrong cleanup hint')
+        click('.reviewDeletion')
+        await wait(()=>one('.confirmation'))
+        const text=one('dialog').innerText
+        if(!text.includes(model)||text.includes('private-sentinel'))throw Error('cleanup disclosure')
+        if(absent){
+          if(one('.deletionFile') || !text.includes('RELIQUARY_HOME/drives.json') ||
+              !text.includes('No model files will be removed'))throw Error('missing record-only review')
+        }else if(document.querySelectorAll('.deletionFile').length!==10 ||
+            !text.includes('files/weights.bin') || !text.includes('SHA-256'))throw Error('incomplete cleanup list')
+        const type=v=>{one('.confirmation').value=v;one('.confirmation').dispatchEvent(new Event('input'))}
+        if(!one('.confirmAction').disabled)throw Error('empty confirmation')
+        type(model+'x')
+        if(!one('.confirmAction').disabled)throw Error('wrong model')
+        type(model)
+        if(one('.confirmAction').disabled)throw Error('model confirmation')
+      }
+      await review()
+      click('dialog .actions button:first-child')
+      await wait(()=>!one('dialog[open]'))
+      await review()
+      click('.confirmAction')
+      await done()
+      await wait(()=>!one('.unfinished')&&!one('dialog[open]'))
+      """) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0 else { exit(4) }
+        print("Interrupted deletion review passed, record only = \(absent)")
+        exit(0)
+    }
+    return
+  }
   let inspectHistory = """
     const inspectHistory=async(count,operation)=>{
       click('.driveHistory')

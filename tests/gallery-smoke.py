@@ -160,6 +160,23 @@ tasks:
         check=True,
     )
     if picker and "RLQ_FIXTURE_PORT" not in env:
+        if "RLQ_FINISH_SMOKE" in env:
+            from gallery_finish import environment, interrupted, moves_binary
+
+            moves = moves_binary()
+            for phase in ("delete-retired", "delete-finished"):
+                fixture = root / phase
+                fixture.mkdir()
+                drive, model, stage = interrupted(fixture, moves, phase=phase)
+                subprocess.run(
+                    [str(root / "preview"), str(output), "--finish", model, phase],
+                    env={**env, **environment(fixture)}, timeout=60, check=True,
+                )
+                assert not stage.exists()
+                assert (fixture / "sample/weights.bin").read_bytes() == b"private-sentinel"
+                state = json.loads((fixture / "local/drives.json").read_bytes())
+                assert not state.get("model_removals")
+                assert state["history"][-1][1:] == ["trash.finish", drive]
         # A fresh process must be able to read remembered history with no mounted vault.
         catalogue = root / "home" / "drives.json"
         before = catalogue.read_bytes()

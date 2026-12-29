@@ -736,12 +736,35 @@ impl Plan {
             return Ok(vault);
         }
         if let Input::FinishDeletion { model } | Input::DiscardRepair { job: model } = &self.input {
-            let desktop_repair =
-                self.caller == "desktop" && matches!(self.input, Input::DiscardRepair { .. });
-            if (self.caller != "cli" && !desktop_repair) || !self.deletions.is_empty() {
+            if !matches!(self.caller.as_str(), "cli" | "desktop") || !self.deletions.is_empty() {
                 return Err(Fault::Invalid);
             }
             records::id(model).map_err(|_| Fault::Invalid)?;
+            if self.caller == "desktop" && matches!(self.input, Input::FinishDeletion { .. }) {
+                // A signed cleanup may leave an empty staging directory. Only
+                // the explicit profile destination means it was already absent.
+                let staged = self
+                    .destination
+                    .strip_prefix("VAULT/.reliquary/staging/delete-")
+                    .and_then(|leaf| leaf.strip_suffix(&format!("-{model}")))
+                    .is_some_and(|operation| records::id(operation).is_ok());
+                if !self.offline
+                    || self.network
+                    || self.execution
+                    || self.disclosure
+                    || self.trust_change
+                    || !self.permanent
+                    || self.effect != Effect::Permanent
+                    || self.vault_id.is_none()
+                    || self.inverse.is_some()
+                    || self.kit.is_some()
+                    || self.copy_bytes != 0
+                    || self.download_bytes != 0
+                    || !(staged || self.clears_deletion_hint())
+                {
+                    return Err(Fault::Invalid);
+                }
+            }
             return Ok(model);
         }
         if let Input::DiscardTails { model } = &self.input {
