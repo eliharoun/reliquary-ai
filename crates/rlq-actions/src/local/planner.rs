@@ -21,6 +21,8 @@ fn can_reserve(volume: Option<&VolumeBudget>) -> bool {
 }
 const GB: u64 = 1_000_000_000;
 const RESERVE: u64 = 2 << 30;
+#[cfg(test)]
+mod presence_tests;
 pub(crate) mod ratings;
 
 fn fresh_candidate(item: &CopyEstimate) -> bool {
@@ -143,13 +145,24 @@ impl Context {
         to: Option<&str>,
         request: Option<EngineRequest>,
     ) -> Result<SpacePlan> {
+        self.plan_from_guide(size, uses, broad, to, request, ratings::Guide::load()?)
+    }
+
+    fn plan_from_guide(
+        &self,
+        size: &str,
+        uses: &str,
+        broad: bool,
+        to: Option<&str>,
+        request: Option<EngineRequest>,
+        guide: ratings::Guide,
+    ) -> Result<SpacePlan> {
         let capacity_bytes = size
             .strip_suffix("GB")
             .and_then(|n| n.parse::<u64>().ok())
             .filter(|n| (1..=4096).contains(n))
             .ok_or(Fault::Invalid)?
             * GB;
-        let guide = ratings::Guide::load()?;
         let uses = guide.goals(uses)?;
         let observed_utc = guide.observed_utc.clone();
         let source = self.open()?;
@@ -211,8 +224,10 @@ impl Context {
         let mut copies = vec![];
         let mut costs = std::collections::BTreeMap::new();
         let mut snapshots = vec![];
+        let mut protected = BTreeSet::new();
         for group in protection {
             if !group.at_risk {
+                protected.insert(group.content_id);
                 continue;
             }
             let id = &group.current_models.first().ok_or(Fault::Damage)?.model_id;
@@ -294,6 +309,26 @@ impl Context {
             });
         }
         copies.sort_by(|a, b| a.content_id.cmp(&b.content_id));
+        // The backup pass already checked one source seal per at-risk content
+        // ID. Also consider protected source models and the selected target,
+        // which can hold unrelated seals absent from the source inventory.
+        let source_matches = ratings::Matches::scan(
+            &source,
+            &local,
+            models.iter().filter(|m| protected.contains(&m.content_id)),
+            &mut recommendations,
+        )?;
+        let target_matches = if let Some((dst, _, _, path)) = &destination
+            && recommendations.iter().any(|r| !r.present)
+        {
+            let catalogue = self.other(path)?.list()?;
+            Some((
+                dst,
+                ratings::Matches::scan(dst, &local, catalogue.iter(), &mut recommendations)?,
+            ))
+        } else {
+            None
+        };
         for (location, check, peer, history) in snapshots {
             if disk::GenerationCopy::source_summary(&source, &local, &check.pin)? != history {
                 return Err(Fault::Changed);
@@ -308,6 +343,10 @@ impl Context {
                     .map_err(|_| Fault::Changed)?;
                 disk::recovery_acceptance(dst, &c.pin)?.ok_or(Fault::Changed)?;
             }
+        }
+        source_matches.verify(&source, &local)?;
+        if let Some((dst, matches)) = target_matches {
+            matches.verify(dst, &local)?;
         }
         let mut volume = if let Some((dst, unit, free, _)) = destination {
             let (generation, before) = observation.ok_or(Fault::Changed)?;

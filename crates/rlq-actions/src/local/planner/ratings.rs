@@ -98,25 +98,81 @@ impl Guide {
     }
 }
 
-pub(super) fn mark_checked(rows: &mut [Recommendation], doc: &serde_json::Value) {
+fn matches_inputs(r: &Recommendation, doc: &serde_json::Value) -> bool {
     let Some(files) = doc.get("files").and_then(|v| v.as_array()) else {
-        return;
+        return false;
     };
-    for r in rows {
-        // Match verified model inputs as a set within one seal. This conveys
-        // neither a runtime capability nor an independent second copy.
-        if r.files
-            .iter()
-            .filter(|f| matches!(f.role.as_str(), "weights" | "projector"))
-            .all(|f| {
-                files.iter().any(|item| {
-                    item.get("sha256").and_then(|v| v.as_str()) == Some(f.hash.as_str())
-                        && item.get("size").and_then(|v| v.as_u64()) == Some(f.size)
-                })
+    // All inputs must be in the same seal. Separate files on different
+    // volumes cannot establish a match, even if both volumes are checked.
+    r.files
+        .iter()
+        .filter(|f| matches!(f.role.as_str(), "weights" | "projector"))
+        .all(|f| {
+            files.iter().any(|item| {
+                item.get("sha256").and_then(|v| v.as_str()) == Some(f.hash.as_str())
+                    && item.get("size").and_then(|v| v.as_u64()) == Some(f.size)
             })
-        {
-            r.present = true;
+        })
+}
+
+pub(super) fn mark_checked(rows: &mut [Recommendation], doc: &serde_json::Value) {
+    for r in rows {
+        r.present |= matches_inputs(r, doc);
+    }
+}
+
+/// Extra evidence for seals outside the backup loop. At most one retained
+/// scan per newly matched recommendation. This never grants backup credit.
+pub(super) struct Matches(Vec<(String, Check, Option<Vec<u8>>)>);
+
+impl Matches {
+    pub(super) fn scan<'a>(
+        vault: &Vault,
+        local: &Directory,
+        models: impl Iterator<Item = &'a Model>,
+        rows: &mut [Recommendation],
+    ) -> Result<Self> {
+        let mut scans = Vec::new();
+        for model in models.filter(|m| m.confirmed) {
+            if rows.iter().all(|r| r.present) {
+                break;
+            }
+            let (group, leaf) = model.location.split_once('/').ok_or(Fault::Damage)?;
+            let dir = vault.models.child(group)?.child(leaf)?;
+            let (reference, _) = disk::metadata(vault, &dir)?;
+            let pin = reference.pin();
+            if pin.model.to_string() != model.id || pin.content != model.content_id {
+                return Err(Fault::Changed);
+            }
+            let doc = &reference.manifest().data;
+            if !rows.iter().any(|r| !r.present && matches_inputs(r, doc)) {
+                continue;
+            }
+            let check = disk::inspect(vault, local, &dir)?;
+            if &check.pin != pin || !check.report.identity_confirmed {
+                return Err(Fault::Changed);
+            }
+            if check.intact() {
+                let acceptance = disk::recovery_acceptance(vault, pin)?;
+                scans.push((model.location.clone(), check, acceptance));
+                mark_checked(rows, doc);
+            }
         }
+        Ok(Self(scans))
+    }
+
+    pub(super) fn verify(self, vault: &Vault, local: &Directory) -> Result<()> {
+        for (location, check, acceptance) in self.0 {
+            let (group, leaf) = location.split_once('/').ok_or(Fault::Changed)?;
+            let dir = vault.models.child(group)?.child(leaf)?;
+            check
+                .verify_snapshot(vault, local, &dir)
+                .map_err(|_| Fault::Changed)?;
+            if disk::recovery_acceptance(vault, &check.pin)? != acceptance {
+                return Err(Fault::Changed);
+            }
+        }
+        Ok(())
     }
 }
 

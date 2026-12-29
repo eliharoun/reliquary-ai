@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.1 • Recognize intact catalog models already on the destination · 29 December 2026
+
+D554 corrects duplicate download estimates. A disposable target-only vision fixture reproduced missing coverage and now passes with zero usable budget. Split components, absent pins and altered payloads do not qualify. Five focused planner tests and tests/planner.py passed. Combined D554–D555 workspace tests exited 0 with 385 passed and 39 ignored. Clippy, format, policy, schemas, deny, packaging, language and diff checks passed. Real independent devices remain pending.
+
 ## 3.1 • Plan storage offline from the macOS gallery · 29 December 2026
 
 D553 adds Browse → Plan storage with dated choices, capacity and priority controls, current disk risk, peak costs and exact file inventories. The gallery excludes engines and does not apply pinned downloads. Gallery protocol checks passed for unchanged files, same-volume exclusion, invalid input and tight budgets. The local TLS fixture observed no planner requests. Native gallery checks passed for adjustment, cancellation and budget gaps. A first online UI rerun exposed a shared tab selector. Separate toolbar markup fixed it and both native suites passed on rerun. Workspace tests exited 0 with 383 passed and 39 ignored. Formatting, Clippy, policy, schemas, packaging, language, cargo-deny and nine Node tests passed. Physical media and acceptance remain pending.
