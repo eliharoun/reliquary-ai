@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.3 • Route signed text clients through the model scheduler · 29 December 2026
+
+D649 updates gateway authorization, scheduled delivery, watcher session restrictions, client fixtures, tests and runtime notes. Signed Codex 0.138.0 and Claude Code 2.1.358 streamed synthetic replies in isolated profiles. All 27 explicit socket checks passed, including rejection and retirement on wrong-model Messages. A separate live test with two generated models and sandboxed Ollama passed with a queued client and verified exits. Workspace passed 527 with 57 ignored. Formatting, Clippy, dependency, policy, schema, language and diff checks exited 0. Live client inference and production switching remain pending.
+
 ## 4.3 • Preview local client connections in the Mac gallery · 29 December 2026
 
 D648 updates shared actions, gallery worker, readiness view, English labels, integration guide and regression tests. Removed unchecked indexing identified by Clippy. Workspace passed 526 with 56 ignored. All 66 Node tests passed. Default and custom gateway ports, fit, signed fixture preview parity, 63999 and 64000 token warnings, native Mac window, bundle build and approval tamper tests passed. Formatting, Clippy, dependency, policy, schema, language and diff checks exited 0. Production serving and qualification of both clients with loaded models remain pending.
@@ -1325,7 +1329,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-### Engineering review through D648
+### Engineering review through D649
 
 All four acceptance gates remain open. The following describes the local development branch. See [ordered tasks](BUILD.md) and [qualification cases](ACCEPTANCE.md) for the full requirements.
 

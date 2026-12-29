@@ -24,8 +24,22 @@ struct Authorized<'a> {
     length: Option<usize>,
     claude_text: bool,
 }
+/// Restrict an entire listener to one reviewed text protocol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextClient {
+    Codex,
+    ClaudeCode,
+}
+impl TextClient {
+    pub(crate) fn route(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "/v1/messages",
+            Self::Codex => "/v1/responses",
+        }
+    }
+}
 pub struct Gateway {
-    codex_text: bool,
+    text_client: Option<TextClient>,
     #[cfg(unix)]
     access: Option<access::Access>,
     port: u16,
@@ -69,7 +83,7 @@ impl Gateway {
             upstream.insert(model.to_owned(), private);
         }
         Ok(Self {
-            codex_text: false,
+            text_client: None,
             #[cfg(unix)]
             access: None,
             port,
@@ -175,7 +189,14 @@ impl Gateway {
         .into_iter()
         .find(|p| *p == path)
         .ok_or(Unsupported)?;
-        if (self.codex_text && route != "/v1/responses") || !supported.contains(&route) {
+        // The beta query selects the strict Claude input and output filters.
+        // A plain messages request has the same backend route but no filters.
+        let permitted = match self.text_client {
+            Some(client @ TextClient::Codex) => route == client.route(),
+            Some(TextClient::ClaudeCode) => claude_text,
+            None => true,
+        };
+        if !permitted || !supported.contains(&route) {
             return Err(Unsupported);
         }
         let length = length
@@ -230,7 +251,7 @@ impl<'a> Authorized<'a> {
             if self.claude_text {
                 claude::normalize(&mut data)?;
             }
-            if self.gateway.codex_text {
+            if self.gateway.text_client == Some(TextClient::Codex) {
                 codex::normalize(&mut data)?;
             } else {
                 validate_plain_text(route, &data)?;
@@ -243,6 +264,72 @@ impl<'a> Authorized<'a> {
             upstream_key,
         })
     }
+}
+#[test]
+fn text_clients_restrict_routes_before_body_decoding() -> Result<(), Denied> {
+    let mut gateway = Gateway::new(8642, "demo")?;
+    let key = gateway.private_key().ok_or(Entropy)?.to_owned();
+    let headers = [
+        ("host", "localhost:8642"),
+        ("X-Api-Key", key.as_str()),
+        ("Content-Type", "application/json"),
+    ];
+    let routes = [
+        "/v1/models",
+        "/v1/chat/completions",
+        "/v1/completions",
+        "/v1/embeddings",
+        "/v1/responses",
+        "/v1/messages",
+        "/v1/messages/count_tokens",
+    ];
+    let beta = "/v1/messages?beta=true";
+    let plain = br#"{"model":"demo","messages":[{"role":"user","content":"hello"}]}"#;
+    gateway.validate("POST", "/v1/messages", &headers, plain, &routes)?;
+    for (mode, allowed) in [
+        (TextClient::Codex, "/v1/responses"),
+        (TextClient::ClaudeCode, beta),
+    ] {
+        gateway.text_client = Some(mode);
+        for path in routes.into_iter().chain([
+            beta,
+            "/v1/messages?beta=true&x=1",
+            "/v1/messages?beta=%74rue",
+            "/v1/responses?beta=true",
+        ]) {
+            let method = if path == "/v1/models" { "GET" } else { "POST" };
+            assert_eq!(
+                gateway.authorize(method, path, &headers, &routes).is_ok(),
+                path == allowed,
+                "{mode:?} {path}"
+            );
+        }
+        assert!(gateway.authorize("POST", allowed, &headers, &[]).is_err());
+        assert!(gateway.authorize("POST", allowed, &[], &routes).is_err());
+        assert!(
+            gateway
+                .validate("POST", "/v1/messages", &headers, plain, &routes)
+                .is_err()
+        );
+        assert!(
+            gateway
+                .validate("POST", beta, &headers, plain, &routes)
+                .is_err()
+        );
+    }
+    let body = br#"{"model":"demo","tools":[],"metadata":{"user_id":"private"},"max_tokens":16,
+        "stream":true,"system":[{"type":"text","text":"sys"}],
+        "messages":[{"role":"user","content":[{"type":"text","text":"hello"}]}]}"#;
+    let dispatch = gateway.validate("POST", beta, &headers, body, &routes)?;
+    assert_eq!(dispatch.route, "/v1/messages");
+    assert_eq!(
+        dispatch.body,
+        Some(
+            serde_json::json!({"model":"demo","max_tokens":16,"stream":true,
+            "system":"sys","messages":[{"role":"user","content":"hello"}]})
+        )
+    );
+    Ok(())
 }
 #[test]
 fn gateway_rejects_rebinding_and_ambiguous_authority() -> Result<(), Denied> {

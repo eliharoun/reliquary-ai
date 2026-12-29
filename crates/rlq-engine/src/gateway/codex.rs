@@ -129,7 +129,7 @@ fn no_default_access_or_nested_tools() -> Result<(), Denied> {
             .is_ok()
     };
     assert!(!send(&gateway, &doc));
-    gateway.codex_text = true;
+    gateway.text_client = Some(super::TextClient::Codex);
     assert!(!send(&gateway, &doc));
     assert!(!send(&gateway, &json!({"model":"demo","input":"hello"})));
     for (pointer, value) in [

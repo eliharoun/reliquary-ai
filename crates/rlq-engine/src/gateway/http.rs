@@ -1,5 +1,6 @@
 //! One HTTP/1 connection per serving future. Dropping the serving future cancels the
 //! connection and the owned backend response stream. No detached workers.
+pub use super::TextClient;
 use super::{Denied, Dispatch, Gateway};
 use axum::body::{Body, to_bytes};
 use hyper::{
@@ -52,10 +53,14 @@ pub struct Listener {
     pub gateway: Gateway,
 }
 impl Listener {
-    /// Restrict this listener to the pinned Codex text protocol in both directions.
-    pub fn codex_text(mut self) -> Self {
-        self.gateway.codex_text = true;
+    /// Accept only the selected client's exact text route and protocol.
+    pub fn for_client(mut self, client: TextClient) -> Self {
+        self.gateway.text_client = Some(client);
         self
+    }
+    /// Restrict this listener to the pinned Codex text protocol in both directions.
+    pub fn codex_text(self) -> Self {
+        self.for_client(TextClient::Codex)
     }
     pub async fn bind(port: u16, model: &str) -> std::io::Result<Self> {
         Self::bind_scoped(port, &[model]).await
@@ -85,6 +90,18 @@ impl Listener {
         supported: &[&str],
         backend: impl AsyncFn(Dispatch<'_>) -> Result<Reply, Denied>,
     ) -> std::io::Result<()> {
+        self.serve_one_with(supported, backend, std::convert::identity)
+            .await
+    }
+
+    // The scheduler retains the filtered stream so protocol errors also
+    // retire the instance, and keepalives never enter the upstream decoder.
+    async fn serve_one_with(
+        &self,
+        supported: &[&str],
+        backend: impl AsyncFn(Dispatch<'_>) -> Result<Reply, Denied>,
+        delivery: impl Fn(Reply) -> Reply,
+    ) -> std::io::Result<()> {
         let (socket, peer) = self.socket.accept().await?;
         if peer.ip() != Ipv4Addr::LOCALHOST {
             return Err(std::io::ErrorKind::PermissionDenied.into());
@@ -104,13 +121,14 @@ impl Listener {
                     Ok(Ok((dispatch, Some(turn)))) => backend(dispatch)
                         .await
                         .and_then(|reply| text_stream::filter(reply, turn)),
-                    Ok(Ok((dispatch, None))) if gateway.codex_text => {
+                    Ok(Ok((dispatch, None))) if gateway.text_client == Some(TextClient::Codex) => {
                         backend(dispatch).await.and_then(codex_stream::filter)
                     }
                     Ok(Ok((dispatch, None))) => backend(dispatch).await,
                     Ok(Err(error)) => Err(error),
                     Err(_) => Err(Denied::Limit),
                 };
+            let result = result.map(&delivery);
             if result.is_ok() {
                 protected.store(true, std::sync::atomic::Ordering::Release);
             }

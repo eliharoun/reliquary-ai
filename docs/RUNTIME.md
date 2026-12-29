@@ -499,6 +499,23 @@ The router returns HTTP 503
 with Retry-After on exhausted capacity or queue limits. It inserts SSE comments
 only before the first event or after complete event boundaries. Track the blank line across transport chunks, including empty chunks and split CRLF. A single line ending, partial UTF-8 character or pending carriage return does not permit a comment. This tracking stores no model text and never inserts a comment in JSON.
 
+For a text-only client, call `Router::for_client` before handing out
+access. Each target must grant exactly the same route. Codex uses
+`/v1/responses`. Claude Code grants `/v1/messages` internally and accepts
+only `/v1/messages?beta=true` from the client. Plain Messages would omit
+the client filters and is refused. A dedicated watcher can apply the same
+restriction with `Session::for_client`.
+
+The scheduler now holds the filtered response. This keeps its own heartbeat
+comments outside client event validation. If a stream violates the client
+protocol, stop assigning the responder new work even when the transport is
+healthy. A Messages response naming a different approved model fails before
+its first event is forwarded. Do not retire that other model.
+
+The signed client trials use the scheduled router with one synthetic target.
+They check separate upstream and downstream credentials, one text request
+and confirmed shutdown. These trials do not run an inference engine.
+
 The two-client loopback trial uses inert child processes and synthetic replies.
 It observes a queued request during streaming, then verifies process exit before
 the next start and again on owner cancellation. Separate tests cover credential

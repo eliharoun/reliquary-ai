@@ -130,6 +130,21 @@ impl<S: Supervisor> Router<S> {
             state: Arc::new(Mutex::new(State { pool, next: 0 })),
         })
     }
+    /// Bind every target to the same reviewed text protocol before serving.
+    /// Never silently discard a wider grant or translate between protocols.
+    pub fn for_client(mut self, client: super::TextClient) -> io::Result<Self> {
+        let route = client.route();
+        if self
+            .targets
+            .values()
+            .any(|target| target.routes.as_slice() != [route])
+        {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let listener = self.listener.take().ok_or(io::ErrorKind::NotConnected)?;
+        self.listener = Some(listener.for_client(client));
+        Ok(self)
+    }
     pub fn address(&self) -> SocketAddrV4 {
         self.address
     }
@@ -262,10 +277,7 @@ impl<S: Supervisor> Router<S> {
         // Hyper may finish polling the body while the last bytes are still
         // buffered. Keep this one-request connection charged through flush,
         // disconnect or timeout, independently of the upstream body lease.
-        delivery
-            .set(lease.clone())
-            .map_err(|_| Denied::Unavailable)?;
-        let body = held(body, lease, events, Duration::from_secs(10));
+        delivery.set(lease).map_err(|_| Denied::Unavailable)?;
         Ok(if events {
             Reply::Events(body)
         } else {
@@ -389,7 +401,22 @@ impl<S: Supervisor> Router<S> {
         self.listener
             .as_ref()
             .ok_or(io::ErrorKind::PermissionDenied)?
-            .serve_one(&routes, async |call| self.route(call, &delivery).await)
+            .serve_one_with(
+                &routes,
+                async |call| self.route(call, &delivery).await,
+                |reply| {
+                    let Some(lease) = delivery.get() else {
+                        // Model listings do not use an upstream runtime.
+                        return reply;
+                    };
+                    let hold =
+                        |body, events| held(body, lease.clone(), events, Duration::from_secs(10));
+                    match reply {
+                        Reply::Json(body) => Reply::Json(hold(body, false)),
+                        Reply::Events(body) => Reply::Events(hold(body, true)),
+                    }
+                },
+            )
             .await
     }
 }
@@ -455,3 +482,6 @@ mod tests;
 
 #[cfg(test)]
 mod failure;
+
+#[cfg(all(test, unix))]
+mod client_tests;

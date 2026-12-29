@@ -1,6 +1,6 @@
 //! A single-model gateway running in the dedicated watcher process.
 use super::*;
-use crate::gateway::http::{Listener, Reply};
+use crate::gateway::http::{Listener, Reply, TextClient};
 use rlq_vault::layout::Vault;
 use std::{net::SocketAddrV4, path::Path, sync::Arc};
 use tokio::time::timeout;
@@ -57,6 +57,15 @@ impl Session {
             file,
         ))
     }
+    /// A dedicated client session requires an exact grant from the watcher.
+    pub fn for_client(mut self, client: TextClient) -> io::Result<Self> {
+        if self.job.scope.routes.as_slice() != [client.route()] {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        self.listener = self.listener.for_client(client);
+        Ok(self)
+    }
+
     /// Restrict this session to one protocol. A missing Responses route
     /// still fails authorization against the verified job scope.
     pub fn codex_text(mut self) -> Self {

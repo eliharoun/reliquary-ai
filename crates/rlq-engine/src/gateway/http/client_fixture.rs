@@ -18,66 +18,112 @@ fn codex() -> io::Result<()> {
 }
 
 fn exercise(route: &'static str) -> io::Result<()> {
+    use scheduled::{Lease, Router, Supervisor, Target};
+    use std::cell::{Cell, OnceCell};
+    use zeroize::Zeroizing;
+
+    struct Synthetic {
+        route: &'static str,
+        started: OnceCell<Zeroizing<String>>,
+        called: Cell<bool>,
+        stopped: Cell<bool>,
+    }
+    impl Supervisor for &Synthetic {
+        async fn start(&self, target: &Target, key: &str) -> Result<(), Denied> {
+            assert_eq!(target.content, "sample");
+            assert_eq!(target.routes, [self.route]);
+            assert!(!self.stopped.get() && !key.is_empty());
+            assert!(self.started.set(Zeroizing::new(key.to_owned())).is_ok());
+            Ok(())
+        }
+        async fn stop(&self, content: &str) -> Result<(), Denied> {
+            assert_eq!(content, "sample");
+            assert!(self.called.get() && !self.stopped.replace(true));
+            Ok(())
+        }
+        async fn dispatch(
+            &self,
+            target: &Target,
+            call: Dispatch<'_>,
+            _lease: Lease,
+        ) -> Result<Reply, Denied> {
+            assert_eq!(target.content, "sample");
+            assert_eq!(call.route, self.route);
+            assert!(
+                self.started
+                    .get()
+                    .is_some_and(|key| key.as_str() == call.upstream_key)
+            );
+            let doc = call.body.ok_or(Denied::BadRequest)?;
+            assert!(!self.stopped.get() && !self.called.replace(true));
+            assert!(doc.get("metadata").is_none() && doc.get("tools").is_none());
+            assert!(doc.get("model").is_some_and(|v| v == "sample"));
+            assert!(doc.get("stream").is_some_and(|v| v == true));
+            if self.route == "/v1/responses" {
+                assert!(doc.get("client_metadata").is_none());
+                assert!(doc.get("prompt_cache_key").is_none());
+                assert!(
+                    doc.pointer("/input/2/content/0/text")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|v| v.ends_with("Return the fixture marker."))
+                );
+                return Ok(Reply::Events(Body::from(RESPONSES)));
+            }
+            assert!(doc.get("max_tokens").is_some_and(|v| v == 2048));
+            assert!(doc.get("system").is_some_and(|v| v.is_string()));
+            assert!(
+                doc.get("messages")
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|rows| rows.len() == 1)
+            );
+            assert!(
+                doc.pointer("/messages/0/content")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|v| v.ends_with("Return the fixture marker."))
+            );
+            Ok(Reply::Events(Body::from(EVENTS)))
+        }
+    }
+
     let path = std::env::var_os("RLQ_TEST_CHANNEL").ok_or(io::ErrorKind::InvalidInput)?;
+    let protocol = match route {
+        "/v1/responses" => TextClient::Codex,
+        "/v1/messages" => TextClient::ClaudeCode,
+        _ => return Err(io::ErrorKind::InvalidInput.into()),
+    };
+    let target = Target {
+        content: "sample".into(),
+        runtime: "synthetic".into(),
+        context: 4096,
+        bytes: 1,
+        parallelism: 1,
+        routes: vec![route.into()],
+    };
+    let backend = Synthetic {
+        route,
+        started: OnceCell::new(),
+        called: Cell::new(false),
+        stopped: Cell::new(false),
+    };
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
         .block_on(async {
-            let listener = Listener::bind(0, "sample").await?;
-            let listener = if route == "/v1/responses" {
-                listener.codex_text()
-            } else {
-                listener
-            };
-            let key = listener
-                .gateway
-                .private_key()
-                .ok_or(io::ErrorKind::InvalidData)?;
+            let mut router = Router::bind(0, vec![target], 1, 1, None, &backend)
+                .await?
+                .for_client(protocol)?;
+            let key = router.private_key().ok_or(io::ErrorKind::InvalidData)?;
             writeln!(
                 UnixStream::connect(path)?,
                 "{} {key}",
-                listener.gateway.bind_address().port()
+                router.address().port()
             )?;
-            let called = std::cell::Cell::new(false);
             // The client can probe the origin without a credential first.
             // Keep the rejection intact and serve the subsequent authenticated call.
             timeout(Duration::from_secs(25), async {
                 for _ in 0..4 {
-                    listener
-                        .serve_one(&[route], async |call| {
-                            let doc = call.body.ok_or(Denied::BadRequest)?;
-                            assert!(call.route == route && call.upstream_key != key);
-                            assert!(doc.get("metadata").is_none() && doc.get("tools").is_none());
-                            assert!(doc.get("model").is_some_and(|v| v == "sample"));
-                            assert!(doc.get("stream").is_some_and(|v| v == true));
-                            if route == "/v1/responses" {
-                                assert!(doc.get("client_metadata").is_none());
-                                assert!(doc.get("prompt_cache_key").is_none());
-                                assert!(
-                                    doc.pointer("/input/2/content/0/text")
-                                        .and_then(|v| v.as_str())
-                                        .is_some_and(|v| v.ends_with("Return the fixture marker."))
-                                );
-                                called.set(true);
-                                return Ok(Reply::Events(Body::from(RESPONSES)));
-                            }
-                            assert!(doc.get("max_tokens").is_some_and(|v| v == 2048));
-                            assert!(doc.get("system").is_some_and(|v| v.is_string()));
-                            assert!(
-                                doc.get("messages")
-                                    .and_then(serde_json::Value::as_array)
-                                    .is_some_and(|rows| rows.len() == 1)
-                            );
-                            assert!(
-                                doc.pointer("/messages/0/content")
-                                    .and_then(|v| v.as_str())
-                                    .is_some_and(|v| v.ends_with("Return the fixture marker."))
-                            );
-                            called.set(true);
-                            Ok(Reply::Events(Body::from(EVENTS)))
-                        })
-                        .await?;
-                    if called.get() {
+                    router.serve_one().await?;
+                    if backend.called.get() {
                         break;
                     }
                 }
@@ -85,7 +131,15 @@ fn exercise(route: &'static str) -> io::Result<()> {
             })
             .await
             .map_err(|_| io::ErrorKind::TimedOut)??;
-            assert!(called.get());
+            assert!(backend.called.get());
+            assert!(
+                backend
+                    .started
+                    .get()
+                    .is_some_and(|upstream| upstream.as_str() != key)
+            );
+            router.shutdown(Duration::from_secs(2)).await?;
+            assert!(backend.stopped.get() && router.private_key().is_none());
             Ok(())
         })
 }
