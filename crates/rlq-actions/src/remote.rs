@@ -142,16 +142,46 @@ pub(crate) fn resolve_guarded(
     let mut s = hub
         .resolve_guarded(repo, revision, permitted)
         .map_err(fault)?;
-    let plan = select(
+    let plan = select_reviewed(
         &mut s,
         include,
         exclude,
-        variant.as_deref().unwrap_or("archive"),
+        variant.as_deref(),
+        revision,
+        expected,
     )?;
+    Ok((hub, s, plan))
+}
+
+fn select_reviewed(
+    s: &mut Snapshot,
+    include: &[String],
+    exclude: &[String],
+    variant: Option<&str>,
+    revision: &str,
+    expected: &[PackFile],
+) -> Result<RemotePlan> {
+    // A filename-based save records the portable label "gguf". Use an
+    // exact weight path from the pack to select its complete shard group;
+    // ranking the repository again could choose another quantisation.
+    let selector = if variant == Some("gguf") && !expected.is_empty() {
+        expected
+            .iter()
+            .map(|f| f.path.as_str())
+            .find(|path| {
+                path.rsplit_once('.')
+                    .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("gguf"))
+                    && role(path, None) == Role::Weights
+            })
+            .ok_or(Fault::Changed)?
+    } else {
+        variant.unwrap_or("archive")
+    };
+    let plan = select(s, include, exclude, selector)?;
     if !expected.is_empty()
         && (expected.len() != plan.selected.len()
-            || plan.revision != *revision
-            || Some(&plan.variant) != variant.as_ref()
+            || plan.revision != revision
+            || Some(plan.variant.as_str()) != variant
             || !rlq_vault::paths::distinct(expected.iter().map(|f| f.path.as_str()))
             || expected.iter().any(|e| {
                 !plan.selected.iter().any(|f| {
@@ -163,7 +193,7 @@ pub(crate) fn resolve_guarded(
     {
         return Err(Fault::Changed);
     }
-    Ok((hub, s, plan))
+    Ok(plan)
 }
 
 fn filters(patterns: &[String]) -> Result<Vec<(&str, bool)>> {
@@ -470,6 +500,86 @@ mod variant_tests {
             })
             .collect(),
         }
+    }
+    #[test]
+    fn exported_gguf_keeps_the_exact_nondefault_weights_and_all_shards() -> Result<()> {
+        for split in [false, true] {
+            let source = || {
+                let mut snapshot = sample();
+                if split {
+                    for file in &mut snapshot.files {
+                        file.path = match file.path.as_str() {
+                            "a-Q8.gguf" => "a-Q4_K_M.gguf".into(),
+                            path => path.replace("a-Q4_K_M-", "sub/a-Q8-"),
+                        };
+                    }
+                }
+                snapshot
+            };
+            let chosen = if split {
+                "sub/a-Q8-00002-of-00002.gguf"
+            } else {
+                "a-Q8.gguf"
+            };
+            let exported = select(&mut source(), &["mmproj-F16.gguf".into()], &[], chosen)?;
+            assert_eq!(exported.variant, "gguf");
+            let files = exported
+                .selected
+                .iter()
+                .rev()
+                .map(|f| PackFile {
+                    path: f.path.clone(),
+                    size: f.size,
+                    sha256: f.hash.clone(),
+                })
+                .collect::<Vec<_>>();
+            let revision = &exported.revision;
+            let restore = |s: &mut Snapshot, expected: &[PackFile]| {
+                let include = expected.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
+                select_reviewed(s, &include, &[], Some("gguf"), revision, expected)
+            };
+            // Ordinary automatic selection still prefers Q4. Re-running it
+            // with the exported inventory used to reject the requested Q8.
+            let auto = restore(&mut source(), &[])?;
+            assert!(
+                auto.selected
+                    .iter()
+                    .any(|file| file.path.contains("Q4_K_M"))
+            );
+            let include = files.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
+            assert_eq!(
+                select(&mut source(), &include, &[], "gguf"),
+                Err(Fault::Invalid)
+            );
+            assert_eq!(restore(&mut source(), &files)?, exported);
+
+            let mut changed = files.clone();
+            changed
+                .iter_mut()
+                .find(|f| f.path == chosen)
+                .ok_or(Fault::Invalid)?
+                .sha256 = "c".repeat(64);
+            assert_eq!(restore(&mut source(), &changed), Err(Fault::Changed));
+            let mut missing = source();
+            missing.files.retain(|f| f.path != chosen);
+            assert!(restore(&mut missing, &files).is_err());
+            let mut partial = files.clone();
+            partial.retain(|f| f.path != chosen);
+            assert_eq!(restore(&mut source(), &partial), Err(Fault::Changed));
+            let mut mixed = files;
+            mixed.extend(
+                auto.selected
+                    .into_iter()
+                    .filter(|f| f.role == "weights")
+                    .map(|f| PackFile {
+                        path: f.path,
+                        size: f.size,
+                        sha256: f.hash,
+                    }),
+            );
+            assert!(restore(&mut source(), &mixed).is_err());
+        }
+        Ok(())
     }
     #[test]
     fn selected_paths_must_fit_the_sealed_tree() -> Result<()> {

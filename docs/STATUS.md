@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.3 • Keep exported GGUF weight selections when importing packs · 29 December 2026
+
+D557 reproduced a non-default Q8 import failing when a Q4 model was available. Six focused remote tests passed, including single and split GGUF selections and refusal of mixed or changed inputs. Combined D557–D558 workspace tests passed with 390 passed and 39 ignored. The CLI pack batch and public README round trip passed. A family dry run initially refused insufficient disk space and passed after clearing generated debug artifacts with the reserve unchanged.
+
 ## 3.2 • Review and check public sources in the gallery with explicit consent · 29 December 2026
 
 D556 adds Browse → Source changes including private history, reviewed checks and Stop. The disposable TLS and native tests covered exact scope, stale approval, injection refusal, interruption, restoration, deduplication, offline history and review before lookup. CLI alerts and pinned alerts passed. Workspace tests exited 0 with 386 passed and 39 ignored. Native gallery, desktop protocol, Node, formatting, Clippy, policy, schemas, cargo deny, packaging and language passed. No automatic gallery checks. Hosted CI and live public source qualification remain pending.
