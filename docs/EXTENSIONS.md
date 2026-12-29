@@ -272,7 +272,13 @@ conversion purpose. Refuse a diagnostic proof. Expire approval after five
 minutes and limit execution to thirty minutes.
 
 Reserve both the private output and vault copy, including retained files
-and repair data. Retain 2 GiB per volume. The writer retains its kernel
+and repair data. Retain 2 GiB per volume. Before approval, choose the
+largest byte limit within the memory and vault ceiling that covers the
+minimum layout and fits both copies. Use fixed allocation units and free
+space observations throughout the search. Carry the approved byte limit
+into the worker and recheck that exact limit against the fresh ceiling,
+storage requirements and plan hash. Never renegotiate it during execution.
+The writer retains its kernel
 file-size limit through publication. Require room for the bounded 64 MiB
 journal, each retained file, metadata and each repair stream. Check fit
 again using the measured output length and parsed model facts. Refuse

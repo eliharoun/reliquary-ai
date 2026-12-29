@@ -58,6 +58,7 @@ struct Request {
     matrix: String,
     id: String,
     created: i64,
+    target_bytes: u64,
     hash: String,
 }
 
@@ -80,7 +81,7 @@ impl Ready {
     pub(super) fn review(
         live: Live,
         mut plan: QuantizePlan,
-        original: Option<(&str, i64)>,
+        original: Option<(&str, i64, u64)>,
     ) -> Result<ConversionReview> {
         let p = &mut plan.sizing;
         let obs = &live.observed;
@@ -95,7 +96,8 @@ impl Ready {
             plan.status = "writer_unqualified".into();
             return Ok(ConversionReview { plan, ready: None });
         }
-        let space = space::review(obs, p)?;
+        let (target, space) = space::select(obs, p, original.map(|(_, _, target)| target))?;
+        p.target_bytes = target;
         plan.temporary_bytes = Some(space.temporary);
         plan.vault_bytes = Some(space.vault);
         plan.shared_volume = Some(space.shared);
@@ -147,7 +149,7 @@ impl Ready {
         live.verify()?;
         let started = Instant::now();
         let mut created = Timestamp::now().as_second();
-        if let Some((id, time)) = original {
+        if let Some((id, time, _)) = original {
             records::id(id).map_err(|_| Fault::Invalid)?;
             p.id = id.to_owned();
             created = time;
@@ -203,6 +205,7 @@ impl Ready {
             matrix: p.imatrix_sha256.clone(),
             id: p.id.clone(),
             created: self.created,
+            target_bytes: p.target_bytes,
             hash: plan.hash.clone(),
         };
         let receipt: ConversionReceipt =
@@ -340,7 +343,7 @@ pub fn quantize_worker(desktop: bool) -> u8 {
                 model_sha256: &q.weights,
                 imatrix_sha256: &q.matrix,
             },
-            Some((&q.id, q.created)),
+            Some((&q.id, q.created, q.target_bytes)),
         )?;
         let ready = review.ready.ok_or(Fault::Restricted)?;
         if review.plan.hash != q.hash {

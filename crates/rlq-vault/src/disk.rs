@@ -857,21 +857,50 @@ pub fn shrink_budget(
             u64::MAX,
         )
     };
-    let (mut low, mut high) = (0, limit.min(free.saturating_sub(2 << 30)));
-    while low < high {
-        let mid = low + (high - low).div_ceil(2);
-        if peak(mid)? <= free {
-            low = mid
-        } else {
-            high = mid - 1
-        }
-    }
-    if low == 0 {
+    let mut high = limit.min(free.saturating_sub(2 << 30));
+    if high == 0 {
         return Ok((0, 0, 0));
     }
-    let bytes = peak(low)?;
+    // An outer budget search asks for the exact cost at each candidate.
+    // A representable peak always fits u64::MAX. For overflow, retain the
+    // bounded search's original validation order and error classification.
+    let (weight, bytes) = if free == u64::MAX
+        && let Ok(bytes) = peak(high)
+    {
+        (high, bytes)
+    } else {
+        let mut low = 0;
+        while low < high {
+            let mid = low + (high - low).div_ceil(2);
+            if peak(mid)? <= free {
+                low = mid
+            } else {
+                high = mid - 1
+            }
+        }
+        if low == 0 {
+            return Ok((0, 0, 0));
+        }
+        (low, peak(low)?)
+    };
     let (recovery, indices) = protection(&sizes)?;
-    Ok((low, recovery.checked_add(indices).ok_or(BAD)?, bytes))
+    Ok((weight, recovery.checked_add(indices).ok_or(BAD)?, bytes))
+}
+
+#[test]
+fn exact_shrink_cost_matches_bounded_search() -> Result<()> {
+    let retained = [("docs/notice", 65537), ("LICENSE", 13), ("docs/card", 4095)];
+    for n in [0, 1, 4095, 4097, 65537, 1 << 40] {
+        let exact = shrink_budget(n, &retained, 4096, u64::MAX)?;
+        assert_eq!(exact.0, n);
+        assert_eq!(exact, shrink_budget(n, &retained, 4096, u64::MAX - 1)?);
+        assert_eq!(exact, shrink_budget(n, &retained, 4096, exact.2)?);
+    }
+    assert_eq!(shrink_budget(0, &[], 4096, u64::MAX)?, (0, 0, 0));
+    assert!(shrink_budget(0, &[], 0, u64::MAX).is_err());
+    assert!(shrink_budget(1, &[("LICENSE", u64::MAX)], 4096, u64::MAX).is_err());
+    assert!(shrink_budget(1, &[], u64::MAX, u64::MAX).is_err());
+    Ok(())
 }
 
 #[test]

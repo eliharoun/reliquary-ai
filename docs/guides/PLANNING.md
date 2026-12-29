@@ -413,6 +413,11 @@ storage and vault space. When both copies share a volume, add the two
 storage amounts together. On separate volumes, allow another 2 GiB
 on the temporary volume. The vault figure already includes its reserve.
 
+The output limit can be lower than the earlier estimate because the
+temporary file and the saved copy must fit at the same time. Check that
+limit before approving. More free space after approval won’t increase it.
+If the approved size no longer fits, start a new review.
+
 Only an independently approved writer on Apple silicon can proceed.
 Omitting `--dry-run` starts a new interactive review. Type the full
 conversion hash within five minutes to approve that review once.

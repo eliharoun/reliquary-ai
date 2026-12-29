@@ -146,7 +146,7 @@ def sizing_reviews(root, vault, public, proof, parent_id, folder, sanitized, can
         send(dict(prompt, folder=str(folder)), "INVALID_INPUT")
         send(dict(convert_request, id=conversion_id), "INVALID_INPUT")
         for extra in (dict(hash="a"*64), dict(confirmation="a"*64),
-                      dict(output="model.gguf"), dict(convert=True)):
+                      dict(output="model.gguf"), dict(convert=True), dict(target_bytes=64 << 20)):
             send(dict(prompt, **extra), "INVALID_INPUT")
             send(dict(convert_request, **extra), "INVALID_INPUT")
         for field in ("manifest", "model_sha256", "imatrix_sha256"):

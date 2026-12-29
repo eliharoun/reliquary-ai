@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.6 • Budget both conversion copies before fixing the approved size · 29 December 2026
+
+D642 updates conversion review, worker, vault cost estimation, planning guide, extension rules and tests. Builds, formatting, Clippy, dependency checks, policy, schema, language and diff checks exited 0. Workspace passed 523 with 51 ignored. Two vault budget tests, 14 sizing tests, 65 gallery tests, disposable Mac window trials and signed inert selection checks passed, including refusal of a renderer-supplied target. No real writer approval or production conversion. Gates pending.
+
 ## 3.6 • Require native Mac approval for gallery conversion · 29 December 2026
 
 D641 updates gallery worker, actions, Mac host, dialog labels, desktop build, fixtures, CI and guides. Corrected a negative test that resubmitted the required folder on review. Builds, formatting, Clippy, dependency policy, schema, language, policy and whitespace checks exited 0. Workspace tests passed 520 with 51 ignored. All 65 gallery tests, seven native Rust tests, 458 synthetic Swift cases, eight AppKit decisions and disconnects, disposable gallery checks before and after caching, bundle tamper checks and signed inert selection tests passed. The gallery correctly refused conversion with an unapproved tool. No production writer was launched. Acceptance remains pending.
@@ -1297,7 +1301,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-### Engineering review through D641
+### Engineering review through D642
 
 All four acceptance gates remain open. The following describes the local development branch. See [ordered tasks](BUILD.md) and [qualification cases](ACCEPTANCE.md) for the full requirements.
 

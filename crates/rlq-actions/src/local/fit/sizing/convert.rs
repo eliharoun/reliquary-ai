@@ -46,7 +46,8 @@ impl Context {
     fn quantization_review(
         self,
         request: SizingSelection<'_>,
-        original: Option<(&str, i64)>,
+        // Restore the review ID, issue time and approved ceiling in the worker.
+        original: Option<(&str, i64, u64)>,
     ) -> Result<ConversionReview> {
         let (sizing, observed, profile, binding) = self.sizing_evidence(&request)?;
         let input = observed

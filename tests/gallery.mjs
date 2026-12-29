@@ -1630,6 +1630,9 @@ test('conversion requires separate writer approval and space for both copies', (
   const valid = (patch, check=checked) => conversionReviewMatches({...plan,...patch}, fields, check)
   assert.equal(valid({}),true)
   assert.equal(valid({shared_volume:false,requantize:true}),true)
+  // Conversion can have a tighter cap than the earlier archive-only estimate.
+  assert.equal(valid({}, {...checked,target:{...checked.target,weight_ceiling_bytes:cap+4096}}),true)
+  assert.equal(valid({}, {...checked,target:{...checked.target,weight_ceiling_bytes:cap-1}}),false)
   for (const change of [{sizing:null},{sizing:{...sizing,drive:model}},{sizing:{...sizing,target_bytes:cap-1}},
     {sizing:{...sizing,manifest_sha256:q.signer_sha256}},{status:'no_budget'},{build:'b124'},{build:null},
     {hash:''},{hash:'1'.repeat(63)},{requantize:0},{original_bytes:checked.original_bytes},{shared_volume:null},
