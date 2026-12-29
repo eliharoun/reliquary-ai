@@ -12,14 +12,21 @@ from portable_verify import sample
 from runtime_inventory import OTHER
 
 
-def renderer(plan, drive, version, signer, directories, expected):
+def renderer(plan, drive, version, signer, directories, expected, digest=None):
     fields = dict(drive=drive, version=version, signer=signer, directories=directories)
+    if digest is not None:
+        fields["digest"] = digest
     subprocess.run(["node", "--input-type=module", "-e", """
         import {engineRepairState} from './desktop/engine-repair.mjs'
         import {readFileSync} from 'node:fs'
         import {strictEqual} from 'node:assert'
         const [plan, fields, expected] = JSON.parse(readFileSync(0))
         strictEqual(engineRepairState(plan, fields), expected)
+        if (fields.digest) {
+          const {digest, ...local} = fields
+          strictEqual(engineRepairState(plan, local), null)
+          strictEqual(engineRepairState(plan, {...fields, digest: '0'.repeat(64)}), null)
+        }
     """], input=json.dumps([plan, fields, expected]), text=True, check=True, timeout=10)
 
 
@@ -44,6 +51,113 @@ def removal_renderer(plan, drive, version, signer, release=False, pending=False)
         const [plan, fields] = JSON.parse(readFileSync(0))
         strictEqual(engineRemovalMatches(plan, fields), true)
     """], input=json.dumps([plan, fields]), text=True, check=True, timeout=10)
+
+
+def external_repair(root, vault, drive, version, target, signer, evidence, digest, server):
+    """A second profile can repair once without inheriting the original receipts."""
+    home = root / "new-profile"
+    env = dict(HOME=str(root), RELIQUARY_HOME=str(home), RELIQUARY_OFFLINE="1")
+    registration = subprocess.run(
+        ["target/debug/rlq", "--json", "--vault", vault, "vault", "register", vault, "--yes"],
+        env=env, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=45,
+    )
+    assert json.loads(registration.stdout)["data"]["vault_id"] == drive
+    local = dict(drive=drive, version=version, key=KEY)
+    request = dict(local, file=str(evidence), digest=digest)
+    raw = evidence.read_bytes()
+    receipts = json.loads(raw)["receipts"]
+    original = server.read_bytes()
+    server.unlink()
+
+    def snapshot():
+        return {p: (p.stat().st_ino, p.stat().st_mtime_ns) for p in root.rglob("*")}
+
+    def unadopted():
+        catalogue = (home / "drives.json").read_bytes()
+        assert "engine_recovery" not in json.loads(catalogue)
+        assert not (home / "identity.key").exists()
+        assert str(evidence).encode() not in catalogue
+        assert all(value.encode() not in catalogue for value in receipts.values())
+        send("repairengine", error="IDENTITY_UNCONFIRMED", **local)
+
+    with subprocess.Popen(
+        ["target/debug/examples/gallery"], env=env, text=True,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    ) as worker:
+        def send(op, error=None, **fields):
+            print(json.dumps(dict(op=op, **fields)), file=worker.stdin, flush=True)
+            while True:
+                line = worker.stdout.readline()
+                assert all(secret not in line for secret in (KEY, OTHER, evidence.name, *receipts.values()))
+                if op != "list":
+                    assert str(root) not in line
+                reply = json.loads(line)
+                if "event" in reply:
+                    assert op == "approve"
+                    continue
+                assert reply.get("error") == error, (op, reply.get("error"), error)
+                return reply.get("result")
+
+        def review():
+            before = snapshot()
+            plan = send("enginerecordrepair", **request)
+            assert before == snapshot() and plan["caller"] == "desktop"
+            assert plan["vault_id"] == drive and plan["offline"] and plan["trust_change"]
+            assert plan["input"] == dict(action="repair_engine", version=version,
+                                         signer=signer, recovery_sha256=digest)
+            assert plan["destination"] == "VAULT/engines/llama.cpp/" + version
+            assert not any(plan[k] for k in ("permanent", "execution", "network", "disclosure"))
+            assert {item["target"] for item in plan["engine_damage"]} == {"source", target}
+            return plan
+
+        def approve(plan, error=None, typed=signer):
+            fields = {} if typed is None else dict(confirmation=typed)
+            result = send("approve", hash=plan["plan_hash"], error=error, **fields)
+            send("approve", hash=plan["plan_hash"], confirmation=signer, error="PLAN_USED")
+            if error:
+                assert not server.exists()
+            else:
+                assert result == dict(operation_id=plan["plan_id"], vault_id=drive, model_id=None)
+
+        send("list", drive=drive)
+        before = snapshot()
+        unadopted()
+        for key in request:
+            send("enginerecordrepair", error="INVALID_INPUT",
+                 **{k: v for k, v in request.items() if k != key})
+        for bad in (dict(file="relative"), dict(digest="A" * 64), dict(digest=digest[:-1]),
+                    dict(version="latest"), dict(recovery_sha256=digest), dict(confirmation=signer)):
+            send("enginerecordrepair", error="INVALID_INPUT", **dict(request, **bad))
+        for bad in (dict(key=OTHER), dict(digest="0" * 64)):
+            send("enginerecordrepair", error="IDENTITY_UNCONFIRMED", **dict(request, **bad))
+        plan = review()
+        renderer(plan, drive, version, signer, [target], "repair", digest)
+        send("cancel")
+        approve(plan, "PLAN_USED")
+        for typed in (None, digest, signer[:12]):
+            approve(review(), "SOURCE_RESTRICTED", typed)
+        assert snapshot() == before
+
+        forged = json.loads(raw)
+        forged["receipts"][target] = receipts["source"]
+        wrong = evidence.with_name("untrusted.json")
+        wrong.write_text(json.dumps(forged))
+        send("enginerecordrepair", error="IDENTITY_UNCONFIRMED",
+             **dict(request, file=str(wrong), digest=sha256(wrong.read_bytes()).hexdigest()))
+        plan = review()
+        shutil.copy2(evidence, wrong)
+        wrong.replace(evidence)
+        before = snapshot()
+        approve(plan, "PLAN_CHANGED")
+        assert snapshot() == before
+        approve(review())
+        assert server.read_bytes() == original and server.stat().st_mode & 0o777 == 0o600
+        assert evidence.read_bytes() == raw and sha256(raw).hexdigest() == digest
+        unadopted()
+        renderer(review(), drive, version, signer, [target], "clean", digest)
+        send("cancel")
+        worker.stdin.close()
+        assert worker.wait(timeout=10) == 0
 
 
 def exercise(root):
@@ -293,7 +407,8 @@ def exercise(root):
                                       public_key=json.loads(descriptor)["public_key"])
         send("engineexport", error="PLAN_CHANGED", **export)
         assert evidence.read_bytes() == raw
-        evidence.rename(output / "retained.json")
+        retained = evidence.rename(output / "retained.json")
+        retained_digest = plan["files"][0]["sha256"]
         before = snapshot()
         saved = store.read_bytes()
         catalogue = json.loads(saved)
@@ -367,6 +482,12 @@ def exercise(root):
         assert all(row["intact"] for row in inspect()["engine_damage"])
         assert send("engines", drive=drive, key=KEY) == report
         assert previous == snapshot(active)
+
+        original_profile = snapshot(store.parent)
+        external_repair(root, vault, drive, version, target, signer, retained, retained_digest, server)
+        assert original_profile == snapshot(store.parent)
+        assert all(row["intact"] for row in inspect()["engine_damage"])
+        send("cancel")
 
         remove = dict(repair, retention="keep")
         expected = {str(p.relative_to(installed)): sha256(p.read_bytes()).hexdigest()

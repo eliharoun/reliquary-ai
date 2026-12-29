@@ -68,14 +68,7 @@ impl Context {
         let public = records::public(&key).map_err(|_| Fault::UnknownIdentity)?;
         self.engine_evidence = match (file, recovery_sha256.as_deref()) {
             (None, None) => None,
-            (Some(path), Some(hash))
-                if hash.len() == 64
-                    && hash
-                        .bytes()
-                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) =>
-            {
-                Some(host_path(path)?)
-            }
+            (Some(path), Some(hash)) if crate::catalogue::hex(hash, 64) => Some(host_path(path)?),
             _ => return Err(Fault::Invalid),
         };
         self.engine_key = Some(key);
@@ -110,7 +103,12 @@ impl Context {
                 version: selected,
                 signer: expected,
                 ..
-            }) => apply.is_none() && version == selected && signer == expected,
+            }) => {
+                apply.is_none()
+                    && recovery_sha256.is_none()
+                    && version == selected
+                    && signer == expected
+            }
             Some(action) => action == input,
             None => false,
         };
@@ -118,8 +116,7 @@ impl Context {
             && (!self.offline_desktop()
                 || !selected
                 || self.engine_source.is_some()
-                || self.engine_evidence.is_some()
-                || recovery_sha256.is_some())
+                || self.engine_evidence.is_some() != recovery_sha256.is_some())
         {
             return Err(Fault::Restricted);
         }
@@ -245,7 +242,9 @@ impl Context {
             host_key,
             &damage,
             observations,
-            &self.engine_evidence,
+            // Keep the physical record binding inside the private digest.
+            // Even an identical replacement needs a fresh review.
+            self.engine_evidence.as_ref().zip(state.external),
         ))?;
         members(&dir, receipts)?;
         current_authority()?;

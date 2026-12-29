@@ -1270,8 +1270,10 @@ func smoke(_ host: Host) {
       // any network operation, even independently of the offline profile.
       const drive='019246fc-8dd0-7a40-8c0e-b878580cd080'
       const fields={key,version,drive,selection:target,resume:''}
+      const requestFields=op=>op.startsWith('enginerecord')?{key,version,drive,digest:manifests[0]}:
+        op.startsWith('engineexport')?{key,version,drive}:fields
       const post=(op,extra={})=>window.webkit.messageHandlers.library.postMessage({
-        op,...(op.startsWith('engineexport')?{key,version,drive}:fields),...extra})
+        op,...requestFields(op),...extra})
       const refused=async(op,extra={})=>{
         const reply=await post(op,extra).catch(error=>{
           if(!String(error).includes('INVALID_INPUT'))throw error
@@ -1334,6 +1336,29 @@ func smoke(_ host: Host) {
         if(!report.includes(item))throw Error('missing installed runtime detail '+item)
       }
       if(report.includes(key))throw Error('runtime key retained in inventory')
+      for(const digest of ['', 'a'.repeat(63), 'A'.repeat(64), 'g'.repeat(64), 'a'.repeat(64)+' '])
+        await refused('enginerecordpicker',{digest})
+      const forged={file:sourcePath+'/source.json'}
+      await refused('enginerecordpicker',forged)
+      await refused('enginerecordrepair')
+      if((await post('enginerecordpicker')).result!==false)throw Error('record picker cancellation ignored')
+      await refused('enginerecordrepair')
+      const chooseRecord=async()=>{
+        const reply=await post('enginerecordpicker')
+        if(reply.result?.signer!==signer||Object.keys(reply.result).length!==1||JSON.stringify(reply).includes(sourcePath))
+          throw Error('wrong signer or leaked record path')
+      }
+      for(const extra of [forged,{digest:'b'.repeat(64)},{version:'v9.9.9'},{drive:drive.slice(0,-1)+'1'},{key:'wrong'}]){
+        await chooseRecord()
+        await refused('enginerecordrepair',extra)
+        await refused('enginerecordrepair')
+      }
+      await chooseRecord()
+      await window.webkit.messageHandlers.library.postMessage({op:'cancel'})
+      await refused('enginerecordrepair')
+      await chooseRecord()
+      if((await post('enginerecordrepair')).error!=='NOT_FOUND')throw Error('record grant did not reach drive check')
+      await refused('enginerecordrepair')
       await refused('engineexportfolder',{version:'../outside'})
       await refused('engineexportfolder',{folder:recoveryPath})
       await refused('engineexport')
@@ -1367,8 +1392,9 @@ func smoke(_ host: Host) {
         "outputPath": CommandLine.arguments[1], "recoveryPath": recovery.path]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        guard host.process.terminationStatus == 0, picks == 9, fetchMessages.count == 13,
+        guard host.process.terminationStatus == 0, picks == 9, fetchMessages.count == 13, recordPicks == 8,
           observedOperations.filter({ $0 == "fetchengine" }).count == 1,
+          observedOperations.filter({ $0 == "enginerecordrepair" }).count == 1,
           observedOperations.filter({ $0 == "engineexport" }).count == 1,
           (try? FileManager.default.contentsOfDirectory(atPath: recovery.path)) == [],
           !observedOperations.contains("checkengines")
@@ -1381,16 +1407,33 @@ func smoke(_ host: Host) {
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--repair-runtime" {
     check(openRuntimes + """
 
-      const {key,version,target,commit,manifests}=JSON.parse(installation)
+      const {key,version,target,commit,manifests,digest}=JSON.parse(installation)
       if(!one('.runtimeOnline').disabled || !one('dialog').innerText.includes(version))
         throw Error('expected installed offline runtime')
       click('.repairEngine')
       await wait(()=>one('.repairKey'))
+      click('.externalRepair')
+      await wait(()=>one('.repairDigest'))
       one('.repairKey').value=key
       one('.repairKey').dispatchEvent(new Event('input'))
-      click('.reviewEngineRepair')
+      one('.repairDigest').value='too short'
+      one('.repairDigest').dispatchEvent(new Event('input'))
+      click('.chooseRepairRecords')
+      await wait(()=>one('.repairDigest')?.getAttribute('aria-invalid')==='true')
+      if(digest){
+        one('.repairDigest').value=digest
+        one('.repairDigest').dispatchEvent(new Event('input'))
+        click('.chooseRepairRecords')
+      }else{
+        click('.localRepair')
+        await wait(()=>one('.reviewEngineRepair')&&!one('.repairDigest'))
+        one('.repairKey').value=key
+        one('.repairKey').dispatchEvent(new Event('input'))
+        click('.reviewEngineRepair')
+      }
       await wait(()=>one('.approveEngineRepair'))
       const review=one('dialog').innerText
+      if(digest && (!review.includes(digest)||!review.includes('this repair only')))throw Error('missing one-use review')
       for(const item of [version,target,...manifests]){
         if(!review.includes(item))throw Error('missing runtime repair detail '+item)
       }
@@ -1413,6 +1456,7 @@ func smoke(_ host: Host) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
         guard host.process.terminationStatus == 0, picks == 0,
+          recordPicks == (CommandLine.arguments[4].contains("\"digest\"") ? 1 : 0),
           observedOperations.filter({ $0 == "approve" }).count == (CommandLine.arguments[3] == "approve" ? 1 : 0),
           !observedOperations.contains("checkengines")
         else { exit(10) }
@@ -2264,6 +2308,19 @@ final class Resize: NSObject, WKScriptMessageHandlerWithReply {
 host.web.configuration.userContentController.addScriptMessageHandler(
   Resize(), contentWorld: .page, name: "resize")
 var picks = 0
+var recordPicks = 0
+host.pickEngineRecord = {
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--repair-runtime",
+    let home = ProcessInfo.processInfo.environment["RELIQUARY_HOME"] {
+    recordPicks += 1
+    return URL(fileURLWithPath: home).deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("independent-records/export.json").path
+  }
+  guard CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--install-runtime" else { exit(10) }
+  recordPicks += 1
+  if recordPicks == 1 { return nil }
+  return URL(fileURLWithPath: CommandLine.arguments[3]).appendingPathComponent("source.json").path
+}
 var fetchMessages = [String]()
 host.pickFetch = { message in
   guard CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--install-runtime",

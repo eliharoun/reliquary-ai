@@ -207,7 +207,7 @@ async function request(op, fields = {}, text = w.working, edit) {
         edit(reply)
         return
       }
-      if (['addengine','repairengine','engineexport'].includes(op) && edit && ['IDENTITY_UNCONFIRMED','DAMAGED','INVALID_INPUT','ALTERED','PLAN_CHANGED','NOT_FOUND'].includes(reply.error)) {
+      if (['addengine','repairengine','engineexport','enginerecordrepair'].includes(op) && edit && ['IDENTITY_UNCONFIRMED','DAMAGED','INVALID_INPUT','ALTERED','PLAN_CHANGED','NOT_FOUND'].includes(reply.error)) {
         edit(reply)
         return
       }

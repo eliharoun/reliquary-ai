@@ -332,7 +332,7 @@ source blocks verification. No local kit or engine key is trusted automatically.
 ## Repair a stored runtime version
 
 Keep an untouched copy on a separate drive before repairing files in place.
-Use the original installation computer and profile. To prepare for recovery
+Use the original installation profile if available. To prepare for recovery
 on another computer, [export a recovery record](#prepare-a-second-computer-for-offline-runtime-recovery)
 while the installation is healthy.
 
@@ -402,6 +402,20 @@ identifiers. Keep the private identity key on the installation computer.
 On the receiving computer supply the original runtime signer and the
 independently retained export digest. Never take the expected digest from
 the same untrusted media as the export. Check the damage preview first.
+
+On the receiving Mac, connect the original vault and follow these steps.
+
+1. Go to **Drives → Manage → Local runtimes** and choose **Check and repair runtime** for the same version.
+2. Choose **Use exported recovery records**. Enter the publisher’s public key and the 64 lowercase hexadecimal characters of the SHA-256 you saved separately.
+3. Choose **Choose recovery file** and select the exported JSON. Check the vault, signer fingerprint, SHA-256 and damage report. Close the review if any detail differs.
+4. If repair is offered, choose **Repair this version** and leave the vault and recovery file connected. Choose **Verify stored files** when it finishes.
+
+If the record moves or is replaced after review, check it again before approving.
+A matching filename or a checksum calculated from the received file alone
+cannot establish trust. If you lost the independent checksum, keep the
+damaged copy and use a verified backup or the original installation profile.
+
+For the CLI, use the following commands on the receiving computer.
 
 ```sh
 rlq --offline --json engines repair VERSION --verify-key KEY --recovery-file FILE --recovery-sha256 DIGEST --dry-run > restore-plan.json

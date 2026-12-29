@@ -1,9 +1,10 @@
+const engineReviewID = s => typeof s === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(s)
+
 // Bind the disclosure to the exact file reviewed by the native picker.
 export function engineExportMatches(p, {drive, version, signer, folder}) {
   const digest = s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s)
-  const id = s => typeof s === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(s)
   const count = n => Number.isSafeInteger(n) && n >= 0
-  if (!id(drive) || !digest(signer) || typeof version !== 'string' ||
+  if (!engineReviewID(drive) || !digest(signer) || typeof version !== 'string' ||
     !/^v(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$/.test(version) ||
     version.slice(1).split('.').some(n => Number(n) > 4294967295) ||
     typeof folder !== 'string' || !folder.startsWith('/') ||
@@ -15,7 +16,7 @@ export function engineExportMatches(p, {drive, version, signer, folder}) {
     i.to !== to || Object.keys(i).length !== 4 || p.destination !== to || p.vault_id !== drive ||
     p.caller !== 'desktop' || p.effect !== 'change' || p.version !== 1 || p.offline !== true ||
     p.disclosure !== true || p.network !== false || p.execution !== false || p.trust_change !== false ||
-    p.permanent !== false || p.download_bytes !== 0 || !digest(p.plan_hash) || !id(p.plan_id) ||
+    p.permanent !== false || p.download_bytes !== 0 || !digest(p.plan_hash) || !engineReviewID(p.plan_id) ||
     !count(p.created_at) || !count(p.expires_at) || p.expires_at !== p.created_at + 1800 ||
     !count(p.peak_bytes) || !count(p.free_bytes) || p.free_bytes < p.peak_bytes ||
     !Array.isArray(p.files) || p.files.length !== 1 ||
@@ -101,18 +102,27 @@ function engineExportReview(d, p, key, edit) {
   expireReview(approve, p.expires_at)
 }
 
-// Only local installation receipts are accepted here. Compare the entire
-// target list with the drive view that opened the repair dialog.
-export function engineRepairState(p, {drive, version, signer, directories}) {
+// Never switch from local receipts to an external file (or back) on fallback.
+// Both reviews cover every target in the drive view that opened this dialog.
+export function engineRepairState(p, {drive, version, signer, directories, digest:expected}) {
   const digest = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
+  const external = expected !== undefined
   const count = (n) => Number.isSafeInteger(n) && n >= 0
   const i = p?.input
   if (i?.action !== 'repair_engine' || i.version !== version || !digest(signer) || i.signer !== signer ||
-    'recovery_sha256' in i || p.vault_id !== drive || p.destination !== 'VAULT/engines/llama.cpp/' + version ||
+    (external ? !digest(expected) || i.recovery_sha256 !== expected : 'recovery_sha256' in i) ||
+    Object.keys(i).length !== (external ? 4 : 3) ||
+    p.vault_id !== drive || p.destination !== 'VAULT/engines/llama.cpp/' + version ||
     p.caller !== 'desktop' || p.offline !== true || p.network !== false || p.execution !== false ||
-    p.permanent !== false || p.trust_change !== false || p.disclosure !== false || p.effect !== 'costly' ||
+    p.permanent !== false || p.trust_change !== external || p.disclosure !== false || p.effect !== 'costly' ||
     p.download_bytes !== 0 || p.copy_bytes !== 0 || !count(p.peak_bytes) || !count(p.free_bytes) ||
-    !Array.isArray(p.engine_damage) || !directories.length || directories.length > 17) return null
+    (external && (p.version !== 1 || !digest(p.plan_hash) || !count(p.created_at) ||
+      !count(p.expires_at) || p.expires_at !== p.created_at + 1800 ||
+      !engineReviewID(p.plan_id) || !engineReviewID(drive) ||
+      !Array.isArray(p.files) || p.files.length !== 0)) ||
+    ['remote','deletions','pack_items','batch','kit','inverse','backup','removal','adoption',
+      'vault_contents','removal_history','evidence_storage','web_retry_bytes'].some(k => k in p) ||
+    !Array.isArray(p.engine_damage) || !Array.isArray(directories) || !directories.length || directories.length > 17) return null
   const remaining = new Set(['source', ...directories])
   if (remaining.size !== directories.length + 1) return null
   let state = 'clean'
@@ -134,41 +144,69 @@ export function engineRepairState(p, {drive, version, signer, directories}) {
   return remaining.size ? null : state
 }
 
-function engineRepairForm(d, row, initialKey) {
+function engineRepairForm(d, row, initialKey, external = false) {
   const version = row.version
   const field = el('input', 'rename repairKey')
   field.value = initialKey || ''
-  field.autocomplete = 'off'
-  field.spellcheck = false
+  const reference = el('input', 'rename repairDigest')
   const error = el('p', 'error')
   error.role = 'alert'
-  field.oninput = () => {
-    field.removeAttribute('aria-invalid')
-    error.textContent = ''
-  }
-  const show = () => sheet(w.repairEngine, fact(w.drive, driveInfo(d)), fact(w.runtimeChecked, version),
-    el('p', '', w.engineRepairScope), el('label', '', w.runtimeKey, field), el('p', 'muted', w.installKeyHint),
-    error, actions(close(), review))
-  const review = primary(w.reviewRepair, async () => {
-    const key = kitPublicKey(field.value)
-    if (!key) {
-      error.textContent = w.kitKeyInvalid
-      field.setAttribute('aria-invalid', 'true')
-      field.focus()
-      return
+  for (const input of [field, reference]) {
+    input.autocomplete = 'off'
+    input.spellcheck = false
+    input.oninput = () => {
+      input.removeAttribute('aria-invalid')
+      error.textContent = ''
     }
-    const result = await request('repairengine', {drive:d.id, version, key}, w.engineAssess, (reply) => {
-      error.textContent = w.engineRepairFailed + ' ' + safe(reply.error)
+  }
+  const invalid = (input, message) => {
+    error.textContent = message
+    input.setAttribute('aria-invalid', 'true')
+    input.focus()
+  }
+  const change = button(external ? w.localRepair : w.externalRepair,
+    () => engineRepairForm(d, row, field.value, !external), external ? 'localRepair' : 'externalRepair')
+  const show = () => sheet(external ? w.externalRepair : w.repairEngine,
+    fact(w.drive, driveInfo(d)), fact(w.runtimeChecked, version),
+    el('p', '', external ? w.externalRepairScope : w.engineRepairScope),
+    el('label', '', w.runtimeKey, field), el('p', 'muted', w.installKeyHint),
+    external ? el('label', '', w.engineExportHash, reference) : null,
+    external ? el('p', 'muted', w.repairDigestHint) : null,
+    error, actions(close(), change, review))
+  const review = primary(external ? w.chooseRepairRecords : w.reviewRepair, async () => {
+    if (busy || !review.isConnected) return
+    const key = kitPublicKey(field.value)
+    if (!key) return invalid(field, w.kitKeyInvalid)
+    const fields = {drive:d.id, version, key}
+    const retry = reply => {
+      error.textContent = (external ? w.externalRepairFailed : w.engineRepairFailed) + ' ' + safe(reply.error)
       show()
-    })
-    if (!result) return
-    const {plan, signer} = result
-    const state = engineRepairState(plan, {drive:d.id, version, signer, directories:row.directories})
+    }
+    let plan, signer
+    if (external) {
+      fields.digest = reference.value
+      if (!runtimeDigest(fields.digest)) return invalid(reference, w.repairDigestInvalid)
+      const pick = await request('enginerecordpicker', fields, null)
+      if (!pick) return
+      signer = pick.signer
+      if (!runtimeDigest(signer)) {
+        await request('cancel', {}, null)
+        return problem('PLAN_CHANGED')
+      }
+      plan = await request('enginerecordrepair', fields, w.engineAssess, retry)
+      if (plan === undefined) return
+    } else {
+      const result = await request('repairengine', fields, w.engineAssess, retry)
+      if (!result) return
+      plan = result.plan
+      signer = result.signer
+    }
+    const state = engineRepairState(plan, {...fields, signer, directories:row.directories})
     if (state !== 'repair') await request('cancel', {}, null)
     if (!state) return problem('PLAN_CHANGED')
     engineRepairReview(d, plan, key, state, show)
   })
-  review.classList.add('reviewEngineRepair')
+  review.classList.add(external ? 'chooseRepairRecords' : 'reviewEngineRepair')
   show()
 }
 
@@ -196,23 +234,28 @@ function engineRepairReview(d, p, key, state, edit) {
     if (await request('cancel', {}, null) !== undefined) edit()
   }, 'cancelEngineRepair')
   const approve = primary(w.engineRepairApply, async () => {
-    if (state !== 'repair' || busy || !approve.isConnected) return
+    if (state !== 'repair' || !reviewing || busy || !approve.isConnected || Date.now() >= p.expires_at * 1000) return
     reviewing = false
+    approve.disabled = true
     sequence = -1
     operation = {id:p.plan_id, online:false, summary:fact(w.drive, driveInfo(d))}
     const out = await request('approve', {hash:p.plan_hash, confirmation:i.signer}, w.engineRepairing)
     operation = null
     if (!out) return
-    if (out.operation_id !== p.plan_id || out.vault_id !== d.id) return problem('CHECK_INCOMPLETE')
+    if (out.operation_id !== p.plan_id || out.vault_id !== d.id ||
+      (i.recovery_sha256 && (out.model_id !== null || Object.keys(out).length !== 3))) return problem('CHECK_INCOMPLETE')
     const verify = primary(w.verifyInstalled, () => runtimeInventory(d, key))
     verify.classList.add('verifyRepaired')
     sheet(w.repairEngine, el('div', 'engineRepaired', success(w.engineRepaired)),
       fact(w.drive, driveInfo(d)), fact(w.runtimeChecked, i.version), fact(w.receipt, out.operation_id),
+      i.recovery_sha256 ? el('p', '', w.externalRepairDone) : null,
       el('p', 'muted', w.installVerifyHint), actions(close(), verify))
   })
   approve.classList.add('approveEngineRepair')
   sheet(w.reviewRepair, fact(w.drive, driveInfo(d)), fact(w.destination, p.destination),
     fact(w.runtimeChecked, i.version), fact(w.installSigner, i.signer),
+    i.recovery_sha256 ? fact(w.engineExportHash, i.recovery_sha256) : null,
+    i.recovery_sha256 && reviewing ? warning(w.externalRepairConsent) : null,
     state === 'clean' ? success(w.engineHealthy) : state === 'blocked' ? warning(w.engineBlocked) :
       warning(w.engineRepairConsent),
     ...p.engine_damage.map(engineDamageView),

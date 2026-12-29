@@ -358,6 +358,12 @@ def exercise(root):
         evidence.write_bytes(raw_evidence)
     change_during_write(alternate,vault,external,replace_evidence,
                          lambda:held_evidence.replace(evidence),data)
+    # The bytes are authentic again, but approving the prior observation
+    # must not silently authorize a different copy.
+    replace_evidence()
+    assert call(*replay, *external, status=4)["code"] == "PLAN_CHANGED"
+    assert not foreign.exists() and not data.exists()
+    saved.write_text(json.dumps(call(*external, "--dry-run")))
     call(*replay, *external)
     assert data.read_bytes() == raw
     assert not (foreign/"identity.key").exists()

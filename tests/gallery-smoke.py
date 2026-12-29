@@ -704,6 +704,27 @@ tasks:
         log = json.loads((fixture / "local/drives.json").read_bytes())["history"]
         assert [row[1] for row in log] == ["vault.create", "engines.add", "engines.repair"]
 
+        # Move the disposable vault to a fresh profile with no installer receipts.
+        record_dir = root / "independent-records"
+        record_dir.mkdir(mode=0o700)
+        evidence = record_dir / "export.json"
+        export = ("engines", "export-recovery", version, "--verify-key", install_key, "--to", evidence)
+        digest = cli(fixture, *export, "--dry-run")["files"][0]["sha256"]
+        cli(fixture, *export, "--yes")
+        assert sha256(evidence.read_bytes()).hexdigest() == digest
+        log = json.loads((fixture / "local/drives.json").read_bytes())["history"]
+        receiver = root / "receiving-mac"
+        receiver.mkdir()
+        server.unlink()
+        (fixture / "vault").rename(receiver / "vault")
+        cli(receiver, "vault", "register", receiver / "vault", "--yes")
+        cancel_then_approve("--repair-runtime", receiver, dict(info, digest=digest))
+        assert "engine_recovery" not in json.loads((receiver / "local/drives.json").read_bytes())
+        assert not (receiver / "local/identity.key").exists()
+        assert sha256(evidence.read_bytes()).hexdigest() == digest
+        (receiver / "vault").rename(fixture / "vault")
+        assert installed_hashes() == intact and not server.stat().st_mode & 0o111
+
         disconnected = fixture / "disconnected-runtime"
         originals = originals_snapshot(disconnected)
         # Unwitnessed history protects every version. Check the separate

@@ -1,10 +1,14 @@
-//! Repair and removal of installed versions require local receipts. A signed
-//! pending removal ticket can authorize only its own remaining staging tree.
+//! Only a dedicated repair review may use independently pinned external
+//! receipts. Removal and export still require the installing profile.
 use super::*;
 
 enum Maintenance {
     Export(PathBuf),
     Repair,
+    ExternalRepair {
+        file: PathBuf,
+        digest: String,
+    },
     Remove {
         release_retention: bool,
     },
@@ -18,6 +22,27 @@ enum Maintenance {
 impl DesktopReview {
     pub fn repair_engine(context: Context, version: String, key: String) -> Result<Self> {
         Self::installed_engine(context, version, key, Maintenance::Repair)
+    }
+
+    pub fn repair_engine_from_record(
+        context: Context,
+        version: String,
+        key: String,
+        file: PathBuf,
+        digest: String,
+    ) -> Result<Self> {
+        if !crate::catalogue::hex(&digest, 64) {
+            return Err(Fault::Invalid);
+        }
+        Self::installed_engine(
+            context,
+            version,
+            key,
+            Maintenance::ExternalRepair {
+                file: host_path(file)?,
+                digest,
+            },
+        )
     }
 
     /// Export a single verified record. The host chooses only the folder.
@@ -101,6 +126,14 @@ impl DesktopReview {
         );
         context.engine_key = Some(key);
         let input = match action {
+            Maintenance::ExternalRepair { file, digest } => {
+                context.engine_evidence = Some(file);
+                Input::RepairEngine {
+                    version,
+                    signer,
+                    recovery_sha256: Some(digest),
+                }
+            }
             Maintenance::Export(folder) => Input::ExportEngineRecovery {
                 to: host_path(folder)?
                     .join(format!("llama-{version}-recovery.json"))
@@ -199,14 +232,17 @@ impl Plan {
         let Input::RepairEngine {
             version,
             signer,
-            recovery_sha256: None,
+            recovery_sha256,
         } = &self.input
         else {
             return false;
         };
         self.caller == "desktop"
             && self.offline
-            && !self.trust_change
+            && self.trust_change == recovery_sha256.is_some()
+            && recovery_sha256
+                .as_deref()
+                .is_none_or(|hash| crate::catalogue::hex(hash, 64))
             && self.effect == Effect::Costly
             && !self.network
             && !self.execution

@@ -672,6 +672,40 @@ test('local engine repair requires the exact signer, drive and complete recovera
     assert.equal(state({engine_damage:[source,{...damaged,...change}]}),null)
 })
 
+test('external runtime repair requires an independent digest and cannot substitute a local review', () => {
+  const version = 'v1.2.3', signer = 'a'.repeat(64), digest = 'b'.repeat(64)
+  const drive = '0193a000-1111-7000-8000-1111ccdd1234'
+  const local = {drive,version,signer,directories:['macos-arm64-metal']}
+  const external = {...local,digest}
+  const source = {target:'source',manifest_sha256:'c'.repeat(64),intact:true,repairable:true,
+    valid_indexes:[true,true],damaged_blocks:0,damaged_recovery:0,differing_files:0,deficit:0,
+    lengths_changed:0,long_files:0,sums_match:true,recovery_length_changed:false}
+  const damaged = {...source,target:local.directories[0],intact:false,damaged_blocks:1}
+  const input = {action:'repair_engine',version,signer,recovery_sha256:digest}
+  const plan = {input,vault_id:drive,offline:true,caller:'desktop',network:false,execution:false,
+    version:1,plan_id:'0193a000-2222-7000-8000-1111ccdd1234',plan_hash:'e'.repeat(64),
+    created_at:1800000000,expires_at:1800001800,
+    permanent:false,trust_change:true,disclosure:false,effect:'costly',destination:'VAULT/engines/llama.cpp/'+version,
+    copy_bytes:0,download_bytes:0,peak_bytes:4096,free_bytes:5000,files:[],engine_damage:[damaged,source]}
+  const state = (changes, fields = external) => engineRepairState({...plan,...changes},fields)
+  assert.equal(state({}),'repair')
+  assert.equal(state({engine_damage:[{...source,target:damaged.target},source]}),'clean')
+  assert.equal(state({engine_damage:[{...damaged,repairable:false,deficit:1},source]}),'blocked')
+  assert.equal(state({},local),null)
+  const localPlan = {trust_change:false,input:{action:'repair_engine',version,signer}}
+  assert.equal(state(localPlan,local),'repair')
+  assert.equal(state(localPlan),null)
+  for (const bad of [null,'',digest.toUpperCase(),digest.slice(1),digest+'0',42])
+    assert.equal(state({input:{...input,recovery_sha256:bad}},{...external,digest:bad}),null)
+  for (const change of [{digest:signer},{signer:digest},{drive:'other'},{version:'v1.2.4'},{directories:[]}])
+    assert.equal(state({}, {...external,...change}),null)
+  for (const change of [{input:localPlan.input},{trust_change:false},{network:true},{execution:true},
+    {disclosure:true},{files:[{}]},{adoption:{}},{deletions:[]},{engine_damage:[source]},
+    {plan_hash:'bad'},{plan_id:'bad'},{expires_at:0},{version:2},
+    {input:{...input,recovery_sha256:signer}},{input:{...input,file:'/private/record.json'}}])
+    assert.equal(state(change),null)
+})
+
 import {engineRemovalMatches} from '../desktop/engine-remove.mjs'
 
 test('runtime removal requires a bound permanent review and fresh, explicit retention choice', () => {

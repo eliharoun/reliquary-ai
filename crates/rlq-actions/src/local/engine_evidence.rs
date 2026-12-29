@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct ReceiptState {
     local: Option<(Object, Option<Stamp>, Option<Stamp>)>,
-    external: Option<(Object, Stamp)>,
+    pub(super) external: Option<(Object, Stamp)>,
 }
 impl ReceiptState {
     pub(super) fn saved_catalogue(mut self, local: &Directory) -> Result<Self> {

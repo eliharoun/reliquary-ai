@@ -351,6 +351,71 @@ mod tests {
         std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
     }
 
+    #[test]
+    fn desktop_engine_external_record_requires_a_separate_review() -> Result<()> {
+        let (root, signer) = installed_engine()?;
+        let desktop = || Context::desktop(root.join("private"), root.join("vault"));
+        Directory::absolute(&root)?.mkdir("records")?;
+        let export = DesktopReview::export_engine_recovery(
+            desktop()?,
+            VERSION.into(),
+            KEY.into(),
+            root.join("records"),
+        )?;
+        let file = PathBuf::from(&export.plan().destination);
+        let digest = export
+            .plan()
+            .files
+            .first()
+            .ok_or(Fault::Missing)?
+            .sha256
+            .clone();
+        let hash = export.plan().plan_hash.clone();
+        export.approve_typed(&hash, Some(&signer), |_| {})?;
+        let review = |cx, digest: String| {
+            DesktopReview::repair_engine_from_record(
+                cx,
+                VERSION.into(),
+                KEY.into(),
+                file.clone(),
+                digest,
+            )
+        };
+        let mut online = desktop()?;
+        online.offline = false;
+        assert!(matches!(
+            review(online, digest.clone()),
+            Err(Fault::Restricted)
+        ));
+        assert!(matches!(
+            review(desktop()?, String::new()),
+            Err(Fault::Invalid)
+        ));
+        let record = review(desktop()?, digest)?;
+        let plan = record.plan();
+        assert!(plan.trust_change && plan.is_desktop_engine_repair());
+        assert!(Approval::desktop(plan).is_err());
+        assert!(DesktopReview::prepare(desktop()?, plan.input.clone()).is_err());
+        assert!(desktop()?.plan(plan.input.clone()).is_err());
+        let mut forged = plan.clone();
+        forged.trust_change = false;
+        assert!(!forged.is_desktop_engine_repair());
+        forged.trust_change = true;
+        if let Input::RepairEngine {
+            recovery_sha256, ..
+        } = &mut forged.input
+        {
+            *recovery_sha256 = Some("A".repeat(64));
+        }
+        assert!(!forged.is_desktop_engine_repair());
+        let hash = plan.plan_hash.clone();
+        assert_eq!(
+            record.approve_typed(&hash, Some(&signer), |_| {}).err(),
+            Some(Fault::Changed)
+        );
+        std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
+    }
+
     fn installed_engine() -> Result<(PathBuf, String)> {
         let root = engine_fixture()?;
         let cx = Context::desktop(root.join("private"), root.join("vault"))?;

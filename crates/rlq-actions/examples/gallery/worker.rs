@@ -131,6 +131,13 @@ enum Request {
         key: String,
         folder: String,
     },
+    Enginerecordrepair {
+        drive: String,
+        version: String,
+        key: String,
+        digest: String,
+        file: String,
+    },
     Repairengine {
         drive: String,
         version: String,
@@ -871,6 +878,22 @@ impl Session {
                     version,
                     key,
                     folder.into(),
+                )?;
+                return self.present_for_drive(&drive, review);
+            }
+            Request::Enginerecordrepair {
+                drive,
+                version,
+                key,
+                digest,
+                file,
+            } => {
+                let review = DesktopReview::repair_engine_from_record(
+                    self.connected_context(&drive)?,
+                    version,
+                    key,
+                    file.into(),
+                    digest,
                 )?;
                 return self.present_for_drive(&drive, review);
             }
